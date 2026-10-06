@@ -51,6 +51,11 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 15: Markdown extraction tracks fences, so a `# comment` inside a
+	// code fence is no longer a phantom `section`, and a closing fence is no
+	// longer a second `code_fence_N_text`. Removing those renumbers every later
+	// `code_fence_N` in the file.
+	//
 	// Revision 14: Go GraphQL request literals add service relations to
 	// snapshots of unchanged source. Invalidate cached graphs missing them.
 	//
@@ -114,7 +119,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "14"
+	IdentityRevision     = "15"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)

@@ -138,8 +138,8 @@ func TestTF142R11FallbackEntitiesStopWhenTheBudgetIsGone(t *testing.T) {
 // format that gained one.
 func TestTF142R11FallbackEntitiesUnbudgetedAreUnchanged(t *testing.T) {
 	t.Parallel()
-	if got := markdownEntities("# Heading\n\n```go\ncode\n```\n", nil); len(got) != 3 {
-		t.Fatalf("nil predicate changed markdownEntities output: got %d entities, want 3 (heading, opening fence, closing fence)", len(got))
+	if got := markdownEntities("# Heading\n\n```go\ncode\n```\n", nil); len(got) != 2 {
+		t.Fatalf("nil predicate changed markdownEntities output: got %d entities, want 2 (heading, fence)", len(got))
 	}
 	if got := jsonLikeEntities("{\n  \"a\": 1,\n  \"b\": 2\n}\n", nil); len(got) != 2 {
 		t.Fatalf("nil predicate changed jsonLikeEntities output: got %d entities, want 2", len(got))

@@ -181,6 +181,11 @@ auto-generated notes on
 
 ### Fixed
 
+- Markdown extraction now tracks code fences, so a `# comment` inside a fence
+  is no longer reported as a section and a closing fence is no longer a second
+  code fence. This re-keys later `code_fence_N` symbols (identity revision 15)
+  ([#324](https://github.com/entireio/entire-graph/issues/324)).
+
 - `index`, and every other command that runs Git on a checkout, no longer
   refuses a repository whose `.git/config` has a single plain `[include]`
   naming a file beside it, such as the `[include] path = ovnfs-remotes` line
