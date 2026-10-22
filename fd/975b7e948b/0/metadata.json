@@ -1,0 +1,54 @@
+{
+  "cli_version": "dev",
+  "checkpoint_id": "fd975b7e948b",
+  "session_id": "01a1646f-c9f0-79b2-9501-7784a6b15262",
+  "strategy": "manual-commit",
+  "created_at": "2026-10-22T22:34:27.51754Z",
+  "branch": "codex/pr351-review-fixes",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/adr/0001-ga-schema-contract.md",
+    "internal/sem/analyze.go",
+    "internal/sem/julia_signature_review_test.go",
+    "internal/sem/model.go",
+    "internal/sem/parser.go"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.1-sol",
+  "turn_id": "28dde112bfab",
+  "checkpoint_transcript_start": 825,
+  "transcript_lines_at_start": 825,
+  "compact_transcript_start": 107,
+  "token_usage": {
+    "input_tokens": 19475,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2489088,
+    "output_tokens": 10635,
+    "api_call_count": 14
+  },
+  "session_metrics": {
+    "turn_count": 1
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-10-22T22:34:27.472927Z",
+    "agent_lines": 83,
+    "agent_removed": 4,
+    "human_added": 0,
+    "human_modified": 0,
+    "human_removed": 0,
+    "total_committed": 83,
+    "total_lines_changed": 87,
+    "agent_percentage": 100,
+    "metric_version": 2
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 1,
+      "user_lines_added": 0,
+      "user_lines_removed": 0,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0
+    }
+  ]
+}
