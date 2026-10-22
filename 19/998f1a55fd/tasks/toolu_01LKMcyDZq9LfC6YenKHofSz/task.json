@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01LKMcyDZq9LfC6YenKHofSz",
+  "agent_id": "a523ef496809e3e94",
+  "subagent_type": "review-steward",
+  "task_description": "Steward PR 358 review loop",
+  "token_usage": {
+    "input_tokens": 36,
+    "cache_creation_tokens": 325275,
+    "cache_read_tokens": 1795646,
+    "output_tokens": 7330,
+    "api_call_count": 18
+  },
+  "started_at": "2026-10-22T14:49:49.890377+11:00",
+  "completed_at": "2026-10-22T15:07:44.265055+11:00"
+}

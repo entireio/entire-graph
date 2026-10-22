@@ -1,0 +1,31 @@
+{
+  "cli_version": "0.11.7-nightly.202610202101.fedd31ca10",
+  "checkpoint_id": "19998f1a55fd",
+  "strategy": "manual-commit",
+  "branch": "alex/fix-vulns",
+  "checkpoints_count": 7,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/19/998f1a55fd/0/metadata.json",
+      "transcript": "/19/998f1a55fd/0/full.jsonl",
+      "compact_transcript": "/19/998f1a55fd/0/transcript.jsonl",
+      "content_hash": "/19/998f1a55fd/0/content_hash.txt",
+      "prompt": "/19/998f1a55fd/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 16846,
+    "cache_read_tokens": 3385210,
+    "output_tokens": 8516,
+    "api_call_count": 19,
+    "subagent_tokens": {
+      "input_tokens": 36,
+      "cache_creation_tokens": 325275,
+      "cache_read_tokens": 1795646,
+      "output_tokens": 7330,
+      "api_call_count": 18
+    }
+  }
+}
