@@ -1,0 +1,139 @@
+name: semantic diff
+
+# Posts the entity-level changeset analysis on every pull request, so a reviewer
+# sees what the change touches and what resolves against it without asking.
+#
+# This exists because the trail-runner route cannot deliver it today. The
+# `trail-semantic-diff` runner executes in an E2B sandbox whose image does not
+# carry the graph plugin, so the runner falls back to a textual diff and labels
+# itself "Textual diff only:" (proven by run 01M8MNX1R38PMPPKZJAA4W9PFA on trail
+# 2944). CI has no such problem: it builds the graph from this repository's own
+# source, which is also why `graph risk` is available here while the released
+# v0.6.0 plugin predates it.
+#
+# This reports, it never gates. Every step that can fail is contained so a red
+# analysis cannot block a pull request.
+
+on:
+  pull_request:
+
+# Read the code; write only pull-request comments. No other scope is needed and
+# none is granted.
+permissions:
+  contents: read
+  pull-requests: write
+
+# A new push supersedes the previous analysis of the same pull request; its
+# comment would describe an old head.
+concurrency:
+  group: semantic-diff-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  semantic-diff:
+    # A pull request from a fork receives a read-only token, so the comment can
+    # never post there. Skip rather than fail a contributor's run with a 403.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: depot-ubuntu-24.04-4
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          # The analysis diffs against the base branch, which a shallow clone
+          # does not contain.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7.0.0
+        with: { go-version: "1.27.x" }
+
+      - name: Build the graph from this pull request's own source
+        run: go build -o "$RUNNER_TEMP/entire-graph" ./cmd/entire-graph
+
+      - name: Analyze the changeset
+        id: analyze
+        # The analysis reports; it does not gate. A non-zero exit here must not
+        # fail the pull request, so the outcome is recorded and read below.
+        continue-on-error: true
+        env:
+          # The base SHA, not the branch name. `persist-credentials: false`
+          # leaves no credential for a later `git fetch`, so this cannot rely on
+          # a remote-tracking ref existing; the SHA is in the event and is
+          # present in the full-history checkout above. Taking it from the
+          # environment also keeps event data out of shell source.
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/entire-graph" risk \
+            --repo . \
+            --base "$BASE_SHA" \
+            --head HEAD \
+            --format text \
+            --max-entities 10 \
+            > "$RUNNER_TEMP/risk.txt" 2> "$RUNNER_TEMP/risk.err"
+
+      - name: Post or update the comment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          ANALYSIS_OUTCOME: ${{ steps.analyze.outcome }}
+        run: |
+          set -euo pipefail
+
+          marker='<!-- entire-graph:semantic-diff -->'
+
+          if [ "$ANALYSIS_OUTCOME" = "success" ] && [ -s "$RUNNER_TEMP/risk.txt" ]; then
+            # A GitHub comment caps at 65536 characters. Ten entities is a few
+            # kilobytes, but truncate rather than lose the whole comment to a
+            # 422 on an unusually large changeset.
+            head -c 60000 "$RUNNER_TEMP/risk.txt" > "$RUNNER_TEMP/body.txt"
+            if [ "$(wc -c < "$RUNNER_TEMP/risk.txt")" -gt 60000 ]; then
+              printf '\n... truncated; run `entire graph risk` locally for the rest.\n' \
+                >> "$RUNNER_TEMP/body.txt"
+            fi
+          else
+            # Say what happened. Silence here would read as "nothing changed".
+            {
+              printf 'The changeset analysis did not complete, so this pull request has no\n'
+              printf 'semantic diff. This is a report, not a gate, and it does not block the\n'
+              printf 'pull request.\n\n'
+              printf 'Reason (stderr tail):\n\n'
+              tail -c 2000 "$RUNNER_TEMP/risk.err" 2>/dev/null || printf '(no stderr captured)\n'
+            } > "$RUNNER_TEMP/body.txt"
+          fi
+
+          # A fence longer than any the output can contain, so a backtick in a
+          # file path or identifier cannot break out of the code block.
+          {
+            printf '%s\n\n' "$marker"
+            printf '## Semantic diff\n\n'
+            printf 'Entity-level analysis from this pull request'"'"'s own build of the graph.\n'
+            printf 'Graph evidence is reported separately from the inferred risk; read the\n'
+            printf 'limitations before treating a zero as "nothing depends on this".\n\n'
+            printf '``````text\n'
+            cat "$RUNNER_TEMP/body.txt"
+            printf '\n``````\n'
+          } > "$RUNNER_TEMP/comment.md"
+
+          # Update the existing comment rather than adding one per push.
+          # --paginate applies --jq per page, so a match on more than one page
+          # prints more than one id. Capture them all and take the first in the
+          # shell rather than piping to `head`: under `set -o pipefail`, `head`
+          # closing the pipe early kills the producer with SIGPIPE (exit 141)
+          # and would fail this step on a pull request with many comments.
+          comment_ids="$(
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --paginate \
+              --jq ".[] | select(.body | contains(\"$marker\")) | .id"
+          )"
+          comment_id="${comment_ids%%$'\n'*}"
+
+          if [ -n "$comment_id" ]; then
+            gh api --method PATCH \
+              "repos/$GITHUB_REPOSITORY/issues/comments/$comment_id" \
+              -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
+            echo "updated comment $comment_id"
+          else
+            gh api --method POST \
+              "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+              -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
+            echo "created a new comment"
+          fi
