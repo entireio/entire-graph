@@ -445,7 +445,13 @@ Repository-local configuration remains available for structural settings
 required to read the selected repository, but the bounded metadata preflight
 rejects active `[include]` and `[includeIf]` sections before Git starts,
 including sections in `config.worktree` when `extensions.worktreeConfig`
-enables it. The same preflight parses and checks an active `core.worktree` path.
+enables it. The one exception is a single plain `[include]` in the repository
+config whose `path` is a bare filename beside that config: the preflight opens
+that file with the same rooted, regular-file, no-symlink and size checks, and
+applies the same checks to its contents where Git reads them. Any other include
+(a directory component, `~`, `%(prefix)/`, a second include, an include inside
+the included file, `[includeIf]`, or a missing or unreadable file) is still
+rejected. The same preflight parses and checks an active `core.worktree` path.
 It also detects active partial-clone/promisor
 configuration: `extensions.partialClone`, a true `remote.*.promisor`, or any
 `remote.*.partialCloneFilter`. Such a repository is admitted only when the Git
