@@ -9,7 +9,9 @@ fix does not reduce functionality or performance.
 The broad configuration-derived vectors that motivated this item are now
 bounded. Production Git subprocesses disable inherited global and system
 configuration; the metadata preflight rejects active repository-local
-`[include]` and `[includeIf]` sections and checks active `core.worktree` paths;
+`[include]` and `[includeIf]` sections (apart from one bare-filename
+`[include]` beside the repository config, which it reads and checks) and checks
+active `core.worktree` paths;
 protected command-scope `safe.directory` entries retain support for the
 explicitly selected directory and its discovery ancestors without using `*`;
 and command-scope configuration disables `core.fsmonitor`,
