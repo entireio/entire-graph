@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01GQzfA8FDWTig8dyBmha4Pt",
+  "agent_id": "aa61dbd8626a91c6c",
+  "subagent_type": "Explore",
+  "task_description": "Peregrine --scope semantics",
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 93360,
+    "cache_read_tokens": 1047194,
+    "output_tokens": 5881,
+    "api_call_count": 13
+  },
+  "started_at": "2026-11-30T12:13:09.487347+11:00",
+  "completed_at": "2026-11-30T15:14:35.919633+11:00"
+}

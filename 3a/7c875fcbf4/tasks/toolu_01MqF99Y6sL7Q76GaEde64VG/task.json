@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01MqF99Y6sL7Q76GaEde64VG",
+  "agent_id": "af3e9e4b05274c8f9",
+  "subagent_type": "Explore",
+  "task_description": "Graph cache + SQL parsing",
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 130323,
+    "cache_read_tokens": 2107401,
+    "output_tokens": 8088,
+    "api_call_count": 21
+  },
+  "started_at": "2026-11-30T12:13:05.618313+11:00",
+  "completed_at": "2026-11-30T15:14:34.84414+11:00"
+}
