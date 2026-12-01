@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_016w1xjXMcmKumxsWpCiRhf9",
+  "agent_id": "a014351f193ee9a84",
+  "subagent_type": "general-purpose",
+  "task_description": "Trace GitHub mirroring end to end",
+  "token_usage": {
+    "input_tokens": 80,
+    "cache_creation_tokens": 212763,
+    "cache_read_tokens": 6074404,
+    "output_tokens": 19548,
+    "api_call_count": 39
+  },
+  "started_at": "2026-12-01T15:16:13.654306+11:00",
+  "completed_at": "2026-12-01T20:23:06.432155+11:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_011EvFMM6ymC3CqMU5y42Wut",
+  "agent_id": "a2aa21911bd89a109",
+  "subagent_type": "general-purpose",
+  "task_description": "Describe entire.io web tier",
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 233315,
+    "cache_read_tokens": 6671993,
+    "output_tokens": 19995,
+    "api_call_count": 35
+  },
+  "started_at": "2026-12-01T14:46:09.888888+11:00",
+  "completed_at": "2026-12-01T20:23:05.492344+11:00"
+}

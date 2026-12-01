@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_012Q9ST18VUe8rZyXgcq6sQa",
+  "agent_id": "a5af984980977a6e0",
+  "subagent_type": "general-purpose",
+  "task_description": "Inventory entire.io guidance",
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 138406,
+    "cache_read_tokens": 821977,
+    "output_tokens": 7806,
+    "api_call_count": 8
+  },
+  "started_at": "2026-12-01T14:34:07.829983+11:00",
+  "completed_at": "2026-12-01T20:23:03.300265+11:00"
+}

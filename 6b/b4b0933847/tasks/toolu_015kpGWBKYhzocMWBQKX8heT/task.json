@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_015kpGWBKYhzocMWBQKX8heT",
+  "agent_id": "a1ea5968995c1863b",
+  "subagent_type": "general-purpose",
+  "task_description": "Sweep adjacent repos and librarian",
+  "token_usage": {
+    "input_tokens": 32,
+    "cache_creation_tokens": 128444,
+    "cache_read_tokens": 1872346,
+    "output_tokens": 12021,
+    "api_call_count": 16
+  },
+  "started_at": "2026-12-01T14:34:12.080636+11:00",
+  "completed_at": "2026-12-01T20:23:04.127814+11:00"
+}

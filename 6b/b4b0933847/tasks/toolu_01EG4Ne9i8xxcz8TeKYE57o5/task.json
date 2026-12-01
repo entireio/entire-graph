@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01EG4Ne9i8xxcz8TeKYE57o5",
+  "agent_id": "a217f22235259d7de",
+  "subagent_type": "general-purpose",
+  "task_description": "Describe the new entire-mcp",
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 190794,
+    "cache_read_tokens": 2136428,
+    "output_tokens": 13062,
+    "api_call_count": 15
+  },
+  "started_at": "2026-12-01T15:30:22.345257+11:00",
+  "completed_at": "2026-12-01T20:23:07.319901+11:00"
+}

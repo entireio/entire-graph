@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_016WPZi4XWdN9fNZKUi996nV",
+  "agent_id": "a7ddf90f08cf8b86f",
+  "subagent_type": "general-purpose",
+  "task_description": "Describe entire-core control plane",
+  "token_usage": {
+    "input_tokens": 66,
+    "cache_creation_tokens": 200799,
+    "cache_read_tokens": 5552521,
+    "output_tokens": 15176,
+    "api_call_count": 32
+  },
+  "started_at": "2026-12-01T14:46:09.838227+11:00",
+  "completed_at": "2026-12-01T20:23:04.50807+11:00"
+}

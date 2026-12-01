@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Xv3CFvcJXL1v17KY2LXJ7A",
+  "agent_id": "a3581e121332d340b",
+  "subagent_type": "general-purpose",
+  "task_description": "Inventory company-knowledge guidance",
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 141511,
+    "cache_read_tokens": 688644,
+    "output_tokens": 7304,
+    "api_call_count": 7
+  },
+  "started_at": "2026-12-01T14:34:07.630414+11:00",
+  "completed_at": "2026-12-01T20:23:03.237971+11:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01KinBnRcVt8myUkUKPu5bL9",
+  "agent_id": "a36b54be4392b396b",
+  "subagent_type": "general-purpose",
+  "task_description": "Trace auth flows end to end",
+  "token_usage": {
+    "input_tokens": 140,
+    "cache_creation_tokens": 263352,
+    "cache_read_tokens": 13707838,
+    "output_tokens": 25640,
+    "api_call_count": 70
+  },
+  "started_at": "2026-12-01T14:55:11.044819+11:00",
+  "completed_at": "2026-12-01T20:23:05.996039+11:00"
+}

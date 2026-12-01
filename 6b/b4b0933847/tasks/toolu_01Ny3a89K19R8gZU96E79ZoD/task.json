@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Ny3a89K19R8gZU96E79ZoD",
+  "agent_id": "afe46c5b4d1a654bf",
+  "subagent_type": "general-purpose",
+  "task_description": "Locate the newer public MCP",
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 116202,
+    "cache_read_tokens": 1226355,
+    "output_tokens": 5584,
+    "api_call_count": 11
+  },
+  "started_at": "2026-12-01T15:18:59.185394+11:00",
+  "completed_at": "2026-12-01T20:23:06.604623+11:00"
+}

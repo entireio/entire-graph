@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01GZVQuTmbqZBQp357sMaR2W",
+  "agent_id": "a401222cd148d0b66",
+  "subagent_type": "general-purpose",
+  "task_description": "Describe CLI architecture",
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 178514,
+    "cache_read_tokens": 1596522,
+    "output_tokens": 10553,
+    "api_call_count": 12
+  },
+  "started_at": "2026-12-01T14:55:10.971694+11:00",
+  "completed_at": "2026-12-01T20:23:05.647614+11:00"
+}

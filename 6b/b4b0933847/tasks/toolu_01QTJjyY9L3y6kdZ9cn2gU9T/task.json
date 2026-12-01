@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01QTJjyY9L3y6kdZ9cn2gU9T",
+  "agent_id": "ad3d382850fdc3eb3",
+  "subagent_type": "general-purpose",
+  "task_description": "Describe entire-api product API",
+  "token_usage": {
+    "input_tokens": 76,
+    "cache_creation_tokens": 198767,
+    "cache_read_tokens": 6463199,
+    "output_tokens": 21368,
+    "api_call_count": 38
+  },
+  "started_at": "2026-12-01T14:46:09.840603+11:00",
+  "completed_at": "2026-12-01T20:23:04.733993+11:00"
+}

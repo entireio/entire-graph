@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XhRmE5ozYXmWq1vhZb61iN",
+  "agent_id": "ad07784019f3e3bf2",
+  "subagent_type": "general-purpose",
+  "task_description": "Describe entiredb data plane",
+  "token_usage": {
+    "input_tokens": 40,
+    "cache_creation_tokens": 163317,
+    "cache_read_tokens": 2718040,
+    "output_tokens": 11420,
+    "api_call_count": 19
+  },
+  "started_at": "2026-12-01T14:46:09.84411+11:00",
+  "completed_at": "2026-12-01T20:23:04.923013+11:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Dmr6KDL5FmghXYsBeMrbKX",
+  "agent_id": "ac87447deee635fc5",
+  "subagent_type": "general-purpose",
+  "task_description": "Describe MCP server architecture",
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 139111,
+    "cache_read_tokens": 1579296,
+    "output_tokens": 9276,
+    "api_call_count": 13
+  },
+  "started_at": "2026-12-01T14:55:14.426164+11:00",
+  "completed_at": "2026-12-01T20:23:06.377732+11:00"
+}

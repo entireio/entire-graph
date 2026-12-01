@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XpqHdv7VY3EpbB3b97MRjF",
+  "agent_id": "a75955850a24d222d",
+  "subagent_type": "general-purpose",
+  "task_description": "Describe cross-system edges",
+  "token_usage": {
+    "input_tokens": 76,
+    "cache_creation_tokens": 187331,
+    "cache_read_tokens": 6066961,
+    "output_tokens": 22144,
+    "api_call_count": 38
+  },
+  "started_at": "2026-12-01T14:46:07.618738+11:00",
+  "completed_at": "2026-12-01T20:23:04.358508+11:00"
+}
