@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01547LqsrjEgpUg3bciSL6TV",
+  "agent_id": "a7e05238f1226f4d6",
+  "subagent_type": "general-purpose",
+  "task_description": "Survey review findings data",
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 151343,
+    "cache_read_tokens": 1801066,
+    "output_tokens": 13316,
+    "api_call_count": 15
+  },
+  "started_at": "2026-12-02T12:10:38.089934+11:00",
+  "completed_at": "2026-12-02T14:36:46.647866+11:00"
+}
