@@ -80,6 +80,25 @@
     "note": "the last ABI-14 generation; scanner.h is upstream's common/scanner.h, and scanner.c's include was rewritten from \"../../common/scanner.h\" to \"scanner.h\", which a refresh must redo by hand"
   },
   {
+    "language": "golang",
+    "url": "https://github.com/tree-sitter/tree-sitter-go",
+    "reference": "6204b7308a32e991a8daed2e9895a90be55a510a",
+    "revision": "6204b7308a32e991a8daed2e9895a90be55a510a",
+    "files": [
+      "LICENSE",
+      "parser.c",
+      "tree_sitter/alloc.h",
+      "tree_sitter/array.h",
+      "tree_sitter/parser.h"
+    ],
+    "abi": 14,
+    "note": "Recorded smacker bundled Go provenance. new-expression.patch backports tree-sitter/tree-sitter-go#202 special_argument_list type-or-expression support; retire when an upstream revision passes the new(expression) regressions. Regenerated at ABI 14 with the existing runtime unchanged.",
+    "local_build": {
+      "patch": "golang/new-expression.patch",
+      "tree_sitter_cli": "0.25.8"
+    }
+  },
+  {
     "language": "haskell",
     "url": "https://github.com/tree-sitter/tree-sitter-haskell",
     "reference": "v0.23.1",
