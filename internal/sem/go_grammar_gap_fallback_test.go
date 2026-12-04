@@ -2,6 +2,8 @@ package sem
 
 import (
 	"context"
+	"go/parser"
+	"go/token"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,6 +16,81 @@ type Alias[T any] = []T
 
 func control() int { return h() }
 `
+
+// These inputs model incomplete recovery; the current parser does not lose
+// declarations from this clean fixture. Classification must still count losses.
+func TestGoParseErrorStatus(t *testing.T) {
+	t.Parallel()
+	const source = `package demo
+
+type Box struct{}
+func Present() {}
+func (Box) Method() {}
+`
+	if _, err := parser.ParseFile(token.NewFileSet(), "fixture.go", source, parser.AllErrors); err != nil {
+		t.Fatal(err)
+	}
+	entities, language, status := (TreeSitterParser{}).ParseWithStatus("fixture.go", source)
+	if language != "Go" || status != (ParseStatus{}) {
+		t.Fatalf("clean fixture: language %q, status %+v", language, status)
+	}
+	var names []string
+	for _, entity := range entities {
+		names = append(names, entity.Name)
+	}
+	wantNames := []string{"Box", "Present", "Box.Method"}
+	for _, want := range wantNames {
+		found := false
+		for _, name := range names {
+			found = found || name == want
+		}
+		if !found {
+			t.Fatalf("clean fixture missing %s: %v", want, names)
+		}
+	}
+	const detail = "tree-sitter syntax error nodes present"
+	const lossPrefix = "; go/parser accepts the file, but the bundled tree-sitter Go grammar recovered no symbol for "
+	for _, tc := range []struct {
+		name string
+		keep []string
+		lost string
+	}{
+		{name: "fully_recovered", keep: wantNames},
+		{name: "missing_function", keep: []string{"Box", "Box.Method"}, lost: "Present"},
+		{name: "missing_type", keep: []string{"Present", "Box.Method"}, lost: "Box"},
+		{name: "missing_method", keep: []string{"Box", "Present"}, lost: "Box.Method"},
+		{name: "nil_recovery", lost: "Box, Present, Box.Method"},
+		{name: "partial_recovery", keep: []string{"Box"}, lost: "Present, Box.Method"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var recovered []Entity
+			for _, entity := range entities {
+				for _, name := range tc.keep {
+					if entity.Name == name {
+						recovered = append(recovered, entity)
+					}
+				}
+			}
+			want := ParseStatus{ParseError: true, GrammarGap: true, Code: GoGrammarGapCode, Detail: detail + "; go/parser accepts the file"}
+			if tc.lost != "" {
+				want = ParseStatus{ParseError: true, Code: "E_PARSE_ERROR", Detail: detail + lossPrefix + tc.lost}
+			}
+			if got := goParseErrorStatus([]byte(source), recovered, detail); got != want {
+				t.Fatalf("classification = %+v, want %+v", got, want)
+			}
+		})
+	}
+	t.Run("invalid_go", func(t *testing.T) {
+		const invalid = "package demo\nfunc broken("
+		if _, err := parser.ParseFile(token.NewFileSet(), "invalid.go", invalid, parser.AllErrors); err == nil {
+			t.Fatal("reference parser accepted invalid fixture")
+		}
+		want := ParseStatus{ParseError: true, Code: "E_PARSE_ERROR", Detail: detail}
+		if got := goParseErrorStatus([]byte(invalid), entities, detail); got != want {
+			t.Fatalf("classification = %+v, want %+v", got, want)
+		}
+	})
+}
 
 func TestParseStatusDefersGoGrammarGapToGoParser(t *testing.T) {
 	t.Parallel()
