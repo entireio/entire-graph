@@ -7,14 +7,14 @@ import (
 	"testing"
 )
 
-// goGrammarGapSource exercises Go 1.26 new(expression) through all consumers.
-const goGrammarGapSource = `package demo
+// goNewExpressionSource exercises Go 1.26 new(expression) through all consumers.
+const goNewExpressionSource = `package demo
 
 func onlyInsideNew() *int { return new(g()) }
 
 func control() int { return h() }
 
-func afterBroken() int {
+func afterExpression() int {
 	p := new(0)
 	_ = p
 	return h()
@@ -39,7 +39,7 @@ func broken( {
 func TestGoGrammarParsesNewExpression(t *testing.T) {
 	t.Parallel()
 
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("demo.go", goGrammarGapSource)
+	entities, language, status := TreeSitterParser{}.ParseWithStatus("demo.go", goNewExpressionSource)
 	if language != "Go" {
 		t.Fatalf("language = %q", language)
 	}
@@ -50,7 +50,7 @@ func TestGoGrammarParsesNewExpression(t *testing.T) {
 	for _, entity := range entities {
 		names[entity.Name] = true
 	}
-	for _, want := range []string{"onlyInsideNew", "control", "afterBroken"} {
+	for _, want := range []string{"onlyInsideNew", "control", "afterExpression"} {
 		if !names[want] {
 			t.Fatalf("entity %s missing from the recovered tree: %v", want, names)
 		}
@@ -62,22 +62,22 @@ func TestGoGrammarParsesNewExpression(t *testing.T) {
 	}
 }
 
-func goGrammarGapRepo(t *testing.T) string {
+func goNewExpressionRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
 	initRepo(t, repo)
-	writeFile(t, repo, "demo.go", goGrammarGapSource)
+	writeFile(t, repo, "demo.go", goNewExpressionSource)
 	writeFile(t, repo, "lib.go", goGrammarGapLib)
 	writeFile(t, repo, "broken/broken.go", goInvalidSource)
 	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-m", "grammar gap fixture")
+	git(t, repo, "commit", "-m", "new expression fixture")
 	return repo
 }
 
 func TestSnapshotGoGrammarNewExpression(t *testing.T) {
 	t.Parallel()
 
-	repo := goGrammarGapRepo(t)
+	repo := goNewExpressionRepo(t)
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
 	snapshot, err := BuildProviderSnapshotWithOptions(context.Background(), repo, "test", opts)
 	if err != nil {
@@ -118,7 +118,7 @@ func TestSnapshotGoGrammarNewExpression(t *testing.T) {
 			calls[ids[relation.FromID]+"->"+ids[relation.ToID]] = true
 		}
 	}
-	for _, want := range []string{"onlyInsideNew->g", "control->h", "afterBroken->h"} {
+	for _, want := range []string{"onlyInsideNew->g", "control->h", "afterExpression->h"} {
 		if !calls[want] {
 			t.Fatalf("CALLS %s missing: %v", want, calls)
 		}
@@ -171,10 +171,10 @@ func TestDiffGoGrammarNewExpression(t *testing.T) {
 	// demo.go changes, so the diff parses it on both sides; lib.go changes h,
 	// which demo.go calls, so the dependents scan parses demo.go too.
 	repo := buildLinearRepo(t, func(r string) {
-		write(t, r, "demo.go", goGrammarGapSource)
+		write(t, r, "demo.go", goNewExpressionSource)
 		write(t, r, "lib.go", goGrammarGapLib)
 	}, func(r string) {
-		write(t, r, "demo.go", strings.Replace(goGrammarGapSource, "func control() int { return h() }", "func control() int { return h() + 1 }", 1))
+		write(t, r, "demo.go", strings.Replace(goNewExpressionSource, "func control() int { return h() }", "func control() int { return h() + 1 }", 1))
 		write(t, r, "lib.go", strings.Replace(goGrammarGapLib, "return 2", "return 3", 1))
 	})
 	result, err := AnalyzeGitRange(context.Background(), repo.repo, repo.base, repo.head, nil)
@@ -214,19 +214,19 @@ func TestDiffGoGrammarNewExpression(t *testing.T) {
 	}
 }
 
-// goGrammarGapLostSource formerly swallowed the following declaration.
-const goGrammarGapLostSource = `package demo
+// goNewFunctionLiteralSource places declarations around a new(function-call) operand.
+const goNewFunctionLiteralSource = `package demo
 
 func keptBeforeNew() {}
 
 var f = new(func() int { return 1 }())
 
-func lostAfterNew() {}
+func afterNew() {}
 `
 
 func TestGoGrammarNewExpressionPreservesFollowingDeclaration(t *testing.T) {
 	t.Parallel()
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("lost.go", goGrammarGapLostSource)
+	entities, _, status := TreeSitterParser{}.ParseWithStatus("lost.go", goNewFunctionLiteralSource)
 	if status.ParseError || status.GrammarGap {
 		t.Fatalf("new(function literal call): %+v", status)
 	}
@@ -237,7 +237,7 @@ func TestGoGrammarNewExpressionPreservesFollowingDeclaration(t *testing.T) {
 		bodyHash string
 	}{
 		{"keptBeforeNew", 3, "func keptBeforeNew() {}", "b534ce615d277a82"},
-		{"lostAfterNew", 7, "func lostAfterNew() {}", "2d91c4934e4809f1"},
+		{"afterNew", 7, "func afterNew() {}", "9f7948cdef138ebf"},
 	} {
 		found := false
 		for _, entity := range entities {
@@ -246,8 +246,8 @@ func TestGoGrammarNewExpressionPreservesFollowingDeclaration(t *testing.T) {
 			}
 			found = true
 			if entity.StartLine != want.line || entity.EndLine != want.line || entity.nameLine != want.line ||
-				entity.sourceStartByte != strings.Index(goGrammarGapLostSource, want.text) ||
-				entity.sourceEndByte != strings.Index(goGrammarGapLostSource, want.text)+len(want.text) ||
+				entity.sourceStartByte != strings.Index(goNewFunctionLiteralSource, want.text) ||
+				entity.sourceEndByte != strings.Index(goNewFunctionLiteralSource, want.text)+len(want.text) ||
 				entity.BodyHash != want.bodyHash || entity.Fingerprint == "" {
 				t.Fatalf("original source range/hash lost: %+v", entity)
 			}
@@ -325,9 +325,9 @@ func TestSnapshotGoGrammarNewExpressionPreservesDeclarations(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	initRepo(t, repo)
-	writeFile(t, repo, "demo.go", goGrammarGapSource)
+	writeFile(t, repo, "demo.go", goNewExpressionSource)
 	writeFile(t, repo, "lib.go", goGrammarGapLib)
-	writeFile(t, repo, "lost.go", goGrammarGapLostSource)
+	writeFile(t, repo, "lost.go", goNewFunctionLiteralSource)
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-m", "new expression fixture")
 	snapshot, err := BuildProviderSnapshotWithOptions(context.Background(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull})
@@ -346,11 +346,11 @@ func TestSnapshotGoGrammarNewExpressionPreservesDeclarations(t *testing.T) {
 		t.Fatalf("Go health: %+v", health)
 	}
 	for _, symbol := range snapshot.Symbols {
-		if symbol.Name == "lostAfterNew" {
+		if symbol.Name == "afterNew" {
 			return
 		}
 	}
-	t.Fatal("snapshot lost lostAfterNew")
+	t.Fatal("snapshot lost afterNew")
 }
 
 // Rejecting expressions again or resolving the type/expression ambiguity the
