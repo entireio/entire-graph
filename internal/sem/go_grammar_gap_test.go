@@ -7,16 +7,14 @@ import (
 	"testing"
 )
 
-// goGrammarGapSource is valid Go 1.26: new accepts an expression as well as a
-// type. The bundled tree-sitter Go grammar (and upstream master) still requires a
-// type there, so it recovers each new(expr) as an ERROR node. go/parser accepts it.
-const goGrammarGapSource = `package demo
+// goNewExpressionSource exercises Go 1.26 new(expression) through all consumers.
+const goNewExpressionSource = `package demo
 
 func onlyInsideNew() *int { return new(g()) }
 
 func control() int { return h() }
 
-func afterBroken() int {
+func afterExpression() int {
 	p := new(0)
 	_ = p
 	return h()
@@ -38,27 +36,21 @@ func broken( {
 }
 `
 
-func TestParseStatusDefersGoGrammarGapToGoParser(t *testing.T) {
+func TestGoGrammarParsesNewExpression(t *testing.T) {
 	t.Parallel()
 
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("demo.go", goGrammarGapSource)
+	entities, language, status := TreeSitterParser{}.ParseWithStatus("demo.go", goNewExpressionSource)
 	if language != "Go" {
 		t.Fatalf("language = %q", language)
 	}
-	if !status.ParseError {
-		t.Fatal("the bundled grammar now parses new(expr) cleanly; this fixture no longer exercises a grammar gap")
-	}
-	if !status.GrammarGap || status.Code != GoGrammarGapCode {
-		t.Fatalf("valid Go reported as %+v, want a %s grammar gap", status, GoGrammarGapCode)
-	}
-	if !strings.Contains(status.Detail, "tree-sitter syntax error nodes present") || !strings.HasSuffix(status.Detail, "go/parser accepts the file") {
-		t.Fatalf("detail = %q", status.Detail)
+	if status.ParseError || status.GrammarGap || status.Code != "" {
+		t.Fatalf("valid new(expression) did not parse cleanly: %+v", status)
 	}
 	names := map[string]bool{}
 	for _, entity := range entities {
 		names[entity.Name] = true
 	}
-	for _, want := range []string{"onlyInsideNew", "control", "afterBroken"} {
+	for _, want := range []string{"onlyInsideNew", "control", "afterExpression"} {
 		if !names[want] {
 			t.Fatalf("entity %s missing from the recovered tree: %v", want, names)
 		}
@@ -70,22 +62,22 @@ func TestParseStatusDefersGoGrammarGapToGoParser(t *testing.T) {
 	}
 }
 
-func goGrammarGapRepo(t *testing.T) string {
+func goNewExpressionRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
 	initRepo(t, repo)
-	writeFile(t, repo, "demo.go", goGrammarGapSource)
+	writeFile(t, repo, "demo.go", goNewExpressionSource)
 	writeFile(t, repo, "lib.go", goGrammarGapLib)
 	writeFile(t, repo, "broken/broken.go", goInvalidSource)
 	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-m", "grammar gap fixture")
+	git(t, repo, "commit", "-m", "new expression fixture")
 	return repo
 }
 
-func TestSnapshotReportsGoGrammarGapAsWarning(t *testing.T) {
+func TestSnapshotGoGrammarNewExpression(t *testing.T) {
 	t.Parallel()
 
-	repo := goGrammarGapRepo(t)
+	repo := goNewExpressionRepo(t)
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
 	snapshot, err := BuildProviderSnapshotWithOptions(context.Background(), repo, "test", opts)
 	if err != nil {
@@ -96,19 +88,10 @@ func TestSnapshotReportsGoGrammarGapAsWarning(t *testing.T) {
 			t.Fatalf("valid Go still reported as a partial failure: %+v", failure)
 		}
 	}
-	var gap *ProviderWarning
-	for index, warning := range snapshot.Header.Warnings {
+	for _, warning := range snapshot.Header.Warnings {
 		if warning.Code == GoGrammarGapCode {
-			if gap != nil {
-				t.Fatalf("more than one grammar-gap warning: %+v", snapshot.Header.Warnings)
-			}
-			gap = &snapshot.Header.Warnings[index]
+			t.Fatalf("valid new(expression) reported a grammar gap: %+v", warning)
 		}
-	}
-	if gap == nil || gap.FilePath != "demo.go" || gap.Severity != "warning" ||
-		!strings.Contains(gap.EffectOnCompleteness, "valid Go") ||
-		!strings.Contains(gap.EffectOnCompleteness, "may be missing") {
-		t.Fatalf("grammar-gap warning = %+v; warnings %+v", gap, snapshot.Header.Warnings)
 	}
 	// Truly invalid Go keeps its partial failure.
 	brokenFailures := 0
@@ -124,7 +107,7 @@ func TestSnapshotReportsGoGrammarGapAsWarning(t *testing.T) {
 	if goHealth := snapshot.Header.Completeness.Health.Languages["Go"]; goHealth.FlaggedFiles != 1 {
 		t.Fatalf("Go health = %+v, want exactly the invalid file flagged", goHealth)
 	}
-	// The facts around the unparsed constructs survive.
+	// Calls inside and following new(expression) survive.
 	ids := map[string]string{}
 	for _, symbol := range snapshot.Symbols {
 		ids[symbol.ID] = symbol.Name
@@ -135,14 +118,13 @@ func TestSnapshotReportsGoGrammarGapAsWarning(t *testing.T) {
 			calls[ids[relation.FromID]+"->"+ids[relation.ToID]] = true
 		}
 	}
-	for _, want := range []string{"onlyInsideNew->g", "control->h", "afterBroken->h"} {
+	for _, want := range []string{"onlyInsideNew->g", "control->h", "afterExpression->h"} {
 		if !calls[want] {
 			t.Fatalf("CALLS %s missing: %v", want, calls)
 		}
 	}
 
-	// A selective view derived from the complete snapshot reports the warning
-	// exactly as a cold build of the same view does, and drops it with its file.
+	// Cached selective views and cold builds agree on symbols, relations and diagnostics.
 	indexed, _, err := PreindexProviderSnapshot(context.Background(), repo, "test", opts, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -158,6 +140,9 @@ func TestSnapshotReportsGoGrammarGapAsWarning(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !reflect.DeepEqual(cold.Symbols, derived.Symbols) || !reflect.DeepEqual(cold.Relations, derived.Relations) || !reflect.DeepEqual(cold.Header.PartialFailures, derived.Header.PartialFailures) {
+			t.Fatalf("view %v: cold and cached extraction differ", only)
+		}
 		if !reflect.DeepEqual(cold.Header.Warnings, derived.Header.Warnings) {
 			t.Fatalf("view %v: cold warnings %+v, derived %+v", only, cold.Header.Warnings, derived.Header.Warnings)
 		}
@@ -165,7 +150,7 @@ func TestSnapshotReportsGoGrammarGapAsWarning(t *testing.T) {
 		for _, warning := range derived.Header.Warnings {
 			hasGap = hasGap || warning.Code == GoGrammarGapCode
 		}
-		if hasGap != (len(only) == 2) {
+		if hasGap {
 			t.Fatalf("view %v: grammar-gap warning present = %v; %+v", only, hasGap, derived.Header.Warnings)
 		}
 	}
@@ -180,16 +165,16 @@ func diffWarning(result Result, code, path string) *ProviderWarning {
 	return nil
 }
 
-func TestDiffReportsGoGrammarGapAsWarning(t *testing.T) {
+func TestDiffGoGrammarNewExpression(t *testing.T) {
 	t.Parallel()
 
 	// demo.go changes, so the diff parses it on both sides; lib.go changes h,
 	// which demo.go calls, so the dependents scan parses demo.go too.
 	repo := buildLinearRepo(t, func(r string) {
-		write(t, r, "demo.go", goGrammarGapSource)
+		write(t, r, "demo.go", goNewExpressionSource)
 		write(t, r, "lib.go", goGrammarGapLib)
 	}, func(r string) {
-		write(t, r, "demo.go", strings.Replace(goGrammarGapSource, "func control() int { return h() }", "func control() int { return h() + 1 }", 1))
+		write(t, r, "demo.go", strings.Replace(goNewExpressionSource, "func control() int { return h() }", "func control() int { return h() + 1 }", 1))
 		write(t, r, "lib.go", strings.Replace(goGrammarGapLib, "return 2", "return 3", 1))
 	})
 	result, err := AnalyzeGitRange(context.Background(), repo.repo, repo.base, repo.head, nil)
@@ -199,21 +184,10 @@ func TestDiffReportsGoGrammarGapAsWarning(t *testing.T) {
 	if warning := diffWarning(result, "E_PARSE_ERROR", "demo.go"); warning != nil {
 		t.Fatalf("valid Go still reported as E_PARSE_ERROR in the diff: %+v", warning)
 	}
-	gaps := 0
-	sawKept, sawDependents := false, false
 	for _, warning := range result.Warnings {
-		if warning.Code != GoGrammarGapCode {
-			continue
+		if warning.Code == GoGrammarGapCode {
+			t.Fatalf("new(expression) grammar gap in diff/dependents scan: %+v", warning)
 		}
-		gaps++
-		if warning.FilePath != "demo.go" || !strings.Contains(warning.EffectOnCompleteness, "valid Go") {
-			t.Fatalf("grammar-gap warning = %+v", warning)
-		}
-		sawKept = sawKept || strings.Contains(warning.EffectOnCompleteness, "diff kept")
-		sawDependents = sawDependents || strings.Contains(warning.EffectOnCompleteness, "dependent references")
-	}
-	if !sawKept || !sawDependents {
-		t.Fatalf("want the diff's and the dependents scan's grammar-gap warnings, got %d: %+v", gaps, result.Warnings)
 	}
 	changed := false
 	for _, file := range result.Files {
@@ -240,41 +214,55 @@ func TestDiffReportsGoGrammarGapAsWarning(t *testing.T) {
 	}
 }
 
-// goGrammarGapLostSource is valid Go 1.26 whose new(expr) wraps a function
-// literal. The bundled grammar's recovery swallows the declaration that
-// follows it, so lostAfterNew has no entity although go/parser sees it.
-const goGrammarGapLostSource = `package demo
+// goNewFunctionLiteralSource places declarations around a new(function-call) operand.
+const goNewFunctionLiteralSource = `package demo
 
 func keptBeforeNew() {}
 
 var f = new(func() int { return 1 }())
 
-func lostAfterNew() {}
+func afterNew() {}
 `
 
-// A grammar gap is only a warning while the recovered tree still yields every
-// declaration. When go/parser sees a function, method or type the recovery has
-// no entity for, a symbol is known to be missing and the status must stay the
-// counted E_PARSE_ERROR.
-func TestParseStatusKeepsParseErrorWhenGrammarGapLosesDeclarations(t *testing.T) {
+func TestGoGrammarNewExpressionPreservesFollowingDeclaration(t *testing.T) {
 	t.Parallel()
+	entities, _, status := TreeSitterParser{}.ParseWithStatus("lost.go", goNewFunctionLiteralSource)
+	if status.ParseError || status.GrammarGap {
+		t.Fatalf("new(function literal call): %+v", status)
+	}
+	for _, want := range []struct {
+		name     string
+		line     int
+		text     string
+		bodyHash string
+	}{
+		{"keptBeforeNew", 3, "func keptBeforeNew() {}", "b534ce615d277a82"},
+		{"afterNew", 7, "func afterNew() {}", "9f7948cdef138ebf"},
+	} {
+		found := false
+		for _, entity := range entities {
+			if entity.Name != want.name {
+				continue
+			}
+			found = true
+			if entity.StartLine != want.line || entity.EndLine != want.line || entity.nameLine != want.line ||
+				entity.sourceStartByte != strings.Index(goNewFunctionLiteralSource, want.text) ||
+				entity.sourceEndByte != strings.Index(goNewFunctionLiteralSource, want.text)+len(want.text) ||
+				entity.BodyHash != want.bodyHash || entity.Fingerprint == "" {
+				t.Fatalf("original source range/hash lost: %+v", entity)
+			}
+		}
+		if !found {
+			t.Fatalf("missing declaration %s: %+v", want.name, entities)
+		}
+		foundID := false
+		for _, symbol := range entitySymbols("local/demo", "lost.go", "Go", entities) {
+			foundID = foundID || symbol.ID == "local/demo:Go:lost.go:function:"+want.name
+		}
+		if !foundID {
+			t.Fatalf("compound-v1 identity missing for %s", want.name)
+		}
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("lost.go", goGrammarGapLostSource)
-	names := map[string]bool{}
-	for _, entity := range entities {
-		names[entity.Name] = true
-	}
-	if names["lostAfterNew"] {
-		t.Fatal("the bundled grammar now recovers lostAfterNew; this fixture no longer loses a declaration")
-	}
-	if !names["keptBeforeNew"] {
-		t.Fatalf("keptBeforeNew missing: %v", names)
-	}
-	if !status.ParseError || status.GrammarGap || status.Code != "E_PARSE_ERROR" {
-		t.Fatalf("valid Go with a lost declaration reported as %+v, want a counted E_PARSE_ERROR", status)
-	}
-	if !strings.Contains(status.Detail, "go/parser accepts the file") || !strings.Contains(status.Detail, "recovered no symbol for lostAfterNew") {
-		t.Fatalf("detail does not name the lost declaration: %q", status.Detail)
 	}
 }
 
@@ -333,44 +321,91 @@ func Free() {}
 	}
 }
 
-// In a snapshot the two cases part ways: the fully recovered file is a
-// W_GO_GRAMMAR_GAP warning outside completeness, and the file that lost a
-// declaration stays in partial_failures, the completeness counts and health.
-func TestSnapshotKeepsGoGrammarGapWithLostDeclarationsAsPartialFailure(t *testing.T) {
+func TestSnapshotGoGrammarNewExpressionPreservesDeclarations(t *testing.T) {
 	t.Parallel()
-
 	repo := t.TempDir()
 	initRepo(t, repo)
-	writeFile(t, repo, "demo.go", goGrammarGapSource)
+	writeFile(t, repo, "demo.go", goNewExpressionSource)
 	writeFile(t, repo, "lib.go", goGrammarGapLib)
-	writeFile(t, repo, "lost.go", goGrammarGapLostSource)
+	writeFile(t, repo, "lost.go", goNewFunctionLiteralSource)
 	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-m", "grammar gap fixture")
-
+	git(t, repo, "commit", "-m", "new expression fixture")
 	snapshot, err := BuildProviderSnapshotWithOptions(context.Background(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var failed []string
-	for _, failure := range snapshot.Header.PartialFailures {
-		failed = append(failed, failure.Code+" "+failure.FilePath)
-		if failure.FilePath == "lost.go" && (failure.EffectScope != EffectScopeFile || !strings.Contains(failure.Detail, "lostAfterNew")) {
-			t.Fatalf("lost.go failure = %+v", failure)
-		}
+	if len(snapshot.Header.PartialFailures) != 0 {
+		t.Fatalf("partial failures: %+v", snapshot.Header.PartialFailures)
 	}
-	if !reflect.DeepEqual(failed, []string{"E_PARSE_ERROR lost.go"}) {
-		t.Fatalf("partial failures = %v, want only the file that lost a declaration", failed)
-	}
-	var gaps []string
 	for _, warning := range snapshot.Header.Warnings {
 		if warning.Code == GoGrammarGapCode {
-			gaps = append(gaps, warning.FilePath)
+			t.Fatalf("grammar gap: %+v", warning)
 		}
 	}
-	if !reflect.DeepEqual(gaps, []string{"demo.go"}) {
-		t.Fatalf("grammar-gap warnings = %v, want only the fully recovered file", gaps)
+	if health := snapshot.Header.Completeness.Health.Languages["Go"]; health.FlaggedFiles != 0 {
+		t.Fatalf("Go health: %+v", health)
 	}
-	if goHealth := snapshot.Header.Completeness.Health.Languages["Go"]; goHealth.FlaggedFiles != 1 {
-		t.Fatalf("Go health = %+v, want the file that lost a declaration flagged", goHealth)
+	for _, symbol := range snapshot.Symbols {
+		if symbol.Name == "afterNew" {
+			return
+		}
+	}
+	t.Fatal("snapshot lost afterNew")
+}
+
+// Rejecting expressions again or resolving the type/expression ambiguity the
+// wrong way must fail these real parser cases, not merely change diagnostics.
+func TestGoGrammarNewExpressionAndNewType(t *testing.T) {
+	t.Parallel()
+	for _, expression := range []string{
+		"new(g())", "new(int32(4))", "new(0)", "new(1.5)", `new("value")`, "new(true)",
+		"new(g() + h()*2)", "new(*new(g()))", "new(func() int { return g() }())",
+		"new([]int{g(), h()})", "new(struct{ X int }{X: g()})",
+		"new(int)", "new(*int)", "new([]int)", "new([2]int)", "new(map[string]int)",
+		"new(chan int)", "new(struct{ X int })", "new(interface{ M() })",
+		"new(func(int) int)", "new(pkg.Type)", "new(Box[int])", "new(pkg.Box[int])",
+	} {
+		t.Run(expression, func(t *testing.T) {
+			src := "package demo\nfunc before() {}\nfunc target() { _ = " + expression + " }\nfunc after() {}\n"
+			if _, ok := goReferenceParse([]byte(src)); !ok {
+				t.Fatal("invalid fixture")
+			}
+			entities, language, status := TreeSitterParser{}.ParseWithStatus("demo.go", src)
+			if language != "Go" || status.ParseError || status.GrammarGap || status.Code != "" {
+				t.Fatalf("%s: %+v", expression, status)
+			}
+			for _, name := range []string{"before", "target", "after"} {
+				found := false
+				for _, entity := range entities {
+					found = found || entity.Name == name
+				}
+				if !found {
+					t.Fatalf("lost %s: %+v", name, entities)
+				}
+			}
+		})
+	}
+}
+
+func TestGoGrammarNewControlsAndMalformedInput(t *testing.T) {
+	t.Parallel()
+	for _, src := range []string{
+		`package demo; func f() { new := func(v int) int { return v }; _ = new(1) }`,
+		`package demo; func f() { _ = pkg.new(1); _ = "new(func() int { return 1 }())" /* new(0) */ }`,
+	} {
+		_, _, status := TreeSitterParser{}.ParseWithStatus("demo.go", src)
+		if status.ParseError || status.GrammarGap {
+			t.Fatalf("control: %+v", status)
+		}
+	}
+	for _, src := range []string{
+		goInvalidSource,
+		`package demo; func f() { _ = new(func() int { return 1 }( }`,
+		`package demo; func f() { _ = new(1 +) }`,
+	} {
+		_, _, status := TreeSitterParser{}.ParseWithStatus("demo.go", src)
+		if !status.ParseError || status.GrammarGap || status.Code != "E_PARSE_ERROR" {
+			t.Fatalf("malformed Go: %+v", status)
+		}
 	}
 }

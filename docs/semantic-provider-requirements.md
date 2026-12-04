@@ -416,9 +416,9 @@ reported.
 
 A grammar that lags its language is not a malformed file. When the bundled
 tree-sitter Go grammar recovers a file from errors but `go/parser` accepts the
-same bytes (Go 1.26's `new(expr)` is the known case), the file is valid Go, and
-the provider reports a `W_GO_GRAMMAR_GAP` warning naming it instead of an
-`E_PARSE_ERROR` partial failure. The warning does not count against
+same bytes (generic aliases such as `type Alias[T any] = []T` remain a known
+case), the file is valid Go, and the provider reports a `W_GO_GRAMMAR_GAP`
+warning naming it instead of an `E_PARSE_ERROR` partial failure. It does not count against
 completeness; its effect says that facts inside the construct the grammar could
 not parse may be missing. The same decision reaches the snapshot, search and
 `diff` paths, including the `diff` dependents scan. Go that `go/parser` rejects
@@ -426,6 +426,10 @@ keeps `E_PARSE_ERROR`. So does valid Go whose recovery lost a declaration: when
 `go/parser` finds a top-level function, method or defined type the recovered
 tree has no symbol for, a fact is known to be missing, so the file stays a
 counted `E_PARSE_ERROR` partial failure whose `detail` names what was lost.
+Go 1.26's expression-form `new(...)` is supported by the vendored grammar:
+expression operands and `new(type)` retain declarations, calls and original
+source positions without a grammar-gap warning. Parser identity revision 9
+invalidates cached records and snapshots from the older type-only grammar.
 
 ## Git Subprocess Configuration Boundary
 

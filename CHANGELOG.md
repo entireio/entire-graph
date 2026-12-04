@@ -166,10 +166,16 @@ auto-generated notes on
   includes get no Gradle command for files in subproject directories, where the
   root suite was offered before.
 
-- Valid Go that the bundled tree-sitter grammar cannot fully parse (Go 1.26's
-  `new(expr)`, for example `new(0)`) is no longer reported as an `E_PARSE_ERROR`
-  partial failure. When `go/parser` accepts the file, snapshots, search and
-  `diff` report a `W_GO_GRAMMAR_GAP` warning naming it instead: it does not
+- Go 1.26 expression-form `new(...)`, including calls, conversions and function
+  literals, now parses without grammar-gap warnings or missing declarations and
+  calls. The narrow vendored grammar patch preserves `new(type)`, original source
+  positions and the existing Tree-sitter runtime. Parser identity revision 9
+  invalidates cached records and snapshots produced by the type-only grammar.
+
+- Valid Go that the bundled tree-sitter grammar cannot fully parse (for example,
+  generic aliases such as `type Alias[T any] = []T`) is no longer reported as an
+  `E_PARSE_ERROR` partial failure. When `go/parser` accepts the file, snapshots,
+  search and `diff` report a `W_GO_GRAMMAR_GAP` warning naming it instead: it does not
   count against completeness, and its effect says facts inside the construct the
   grammar could not parse may be missing. The downgrade applies only while the
   recovered tree still yields every top-level function, method and type
