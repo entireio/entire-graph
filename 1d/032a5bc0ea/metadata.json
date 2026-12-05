@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.13.6-nightly.202612010623.ed6f8d34f+dirty",
+  "checkpoint_id": "1d032a5bc0ea",
+  "strategy": "manual-commit",
+  "branch": "alex/cor-2413-js-delimiter-rescans",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/provider.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/1d/032a5bc0ea/0/metadata.json",
+      "transcript": "/1d/032a5bc0ea/0/full.jsonl",
+      "compact_transcript": "/1d/032a5bc0ea/0/transcript.jsonl",
+      "content_hash": "/1d/032a5bc0ea/0/content_hash.txt",
+      "prompt": "/1d/032a5bc0ea/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 204703,
+    "cache_read_tokens": 1632717,
+    "output_tokens": 9865,
+    "api_call_count": 11,
+    "subagent_tokens": {
+      "input_tokens": 38,
+      "cache_creation_tokens": 115706,
+      "cache_read_tokens": 1968823,
+      "output_tokens": 7246,
+      "api_call_count": 19
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
