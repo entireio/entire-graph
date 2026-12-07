@@ -27630,10 +27630,8 @@ func findMatchingStaticDelimiter(expr string, start int, open, close rune) int {
 	quote := rune(0)
 	escaped := false
 	templateDepth := 0
-	for i, r := range expr {
-		if i < start {
-			continue
-		}
+	for off, r := range expr[start:] {
+		i := start + off
 		if quote != 0 {
 			if escaped {
 				escaped = false
