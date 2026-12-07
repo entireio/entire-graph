@@ -396,7 +396,17 @@ func classifyEntityRisk(change sem.EntityChange, evidence riskEvidence) riskLeve
 	if evidence.DirectCallers >= 10 || evidence.TypeConsumers >= 10 || (change.Type == "signature_changed" && evidence.DirectCallers >= 5) || (change.Type == "removed" && change.DependentsCount >= 5) {
 		return riskHigh
 	}
-	if evidence.DirectCallers > 0 || evidence.TypeConsumers > 0 || change.DependentsCount > 0 || change.Type == "signature_changed" || change.Type == "removed" {
+	if evidence.DirectCallers > 0 || evidence.TypeConsumers > 0 || change.Type == "signature_changed" || change.Type == "removed" {
+		return riskMedium
+	}
+	// DependentsCount is sem's SHORT-NAME reference count, the same collision-prone
+	// signal riskChangeSeverity above refuses to lead with. It can corroborate a
+	// change type that is able to break an existing caller, but it cannot stand
+	// alone for an addition, which by construction has no callers to break: a new
+	// field named ID or a new JSON key named key scores in the hundreds purely
+	// because the name is common. A body change keeps its medium even when the
+	// count is unresolved, because there a zero must never read as safe.
+	if change.DependentsCount > 0 && change.Type != "added" {
 		return riskMedium
 	}
 	return riskLow

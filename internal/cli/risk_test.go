@@ -23,6 +23,19 @@ func TestClassifyEntityRisk(t *testing.T) {
 		{"signature no snapshot match", sem.EntityChange{Type: "signature_changed"}, riskEvidence{}, riskMedium},
 		{"ordinary caller", sem.EntityChange{Type: "body_changed"}, riskEvidence{DirectCallers: 1}, riskMedium},
 		{"isolated addition", sem.EntityChange{Type: "added"}, riskEvidence{}, riskLow},
+		// A bare DependentsCount is sem's SHORT-NAME tally (see riskChangeSeverity),
+		// so on an addition it is name noise: an entity named ID or key scores in the
+		// hundreds while nothing can call it yet. Measured on entire-graph 2026-11-28:
+		// a new test file's field ID reported 590 and a new JSON key reported 529,
+		// both with zero resolved callers, and both were classified medium.
+		{"addition with name-collision dependents only", sem.EntityChange{Type: "added", DependentsCount: 590}, riskEvidence{}, riskLow},
+		{"addition with a resolved caller stays medium", sem.EntityChange{Type: "added", DependentsCount: 110}, riskEvidence{DirectCallers: 1}, riskMedium},
+		// A body change CAN break an existing caller, so an unresolved count must not
+		// read as safe there. Only the causally-impossible case is downgraded.
+		{"body change with unresolved dependents stays medium", sem.EntityChange{Type: "body_changed", DependentsCount: 72}, riskEvidence{}, riskMedium},
+		{"removal with unresolved dependents stays medium", sem.EntityChange{Type: "removed", DependentsCount: 3}, riskEvidence{}, riskMedium},
+		// Pins the removed branch independently of the DependentsCount clause below it.
+		{"removal with no dependents at all stays medium", sem.EntityChange{Type: "removed"}, riskEvidence{}, riskMedium},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
