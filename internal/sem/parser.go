@@ -19,6 +19,7 @@ import (
 	dart "github.com/entireio/entire-graph/internal/sem/grammars/dart"
 	erlang "github.com/entireio/entire-graph/internal/sem/grammars/erlang"
 	fsharp "github.com/entireio/entire-graph/internal/sem/grammars/fsharp"
+	golang "github.com/entireio/entire-graph/internal/sem/grammars/golang"
 	haskell "github.com/entireio/entire-graph/internal/sem/grammars/haskell"
 	julia "github.com/entireio/entire-graph/internal/sem/grammars/julia"
 	objc "github.com/entireio/entire-graph/internal/sem/grammars/objc"
@@ -34,7 +35,6 @@ import (
 	"github.com/smacker/go-tree-sitter/cpp"
 	"github.com/smacker/go-tree-sitter/cue"
 	"github.com/smacker/go-tree-sitter/elixir"
-	"github.com/smacker/go-tree-sitter/golang"
 	"github.com/smacker/go-tree-sitter/hcl"
 	"github.com/smacker/go-tree-sitter/java"
 	"github.com/smacker/go-tree-sitter/javascript"
@@ -263,6 +263,24 @@ func goReferenceParse(src []byte) (*goast.File, bool) {
 		return nil, false
 	}
 	return file, true
+}
+
+func goParseErrorStatus(src []byte, entities []Entity, detail string) ParseStatus {
+	status := ParseStatus{ParseError: true, Code: "E_PARSE_ERROR", Detail: detail}
+	if file, valid := goReferenceParse(src); valid {
+		if lost := goDeclarationsLost(file, entities); len(lost) > 0 {
+			// Known declaration loss stays a counted error, not a grammar-gap warning.
+			status.Detail += goDeclarationsLostDetail(lost)
+		} else {
+			status = ParseStatus{
+				ParseError: true,
+				GrammarGap: true,
+				Code:       GoGrammarGapCode,
+				Detail:     status.Detail + "; go/parser accepts the file",
+			}
+		}
+	}
+	return status
 }
 
 // goDeclarationsLost names the top-level functions, methods and defined types
@@ -774,21 +792,7 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 			if stopped(stop) {
 				return nil, spec.language, parseStoppedStatus(ctx, "go syntax check")
 			}
-			if file, valid := goReferenceParse(src); valid {
-				if lost := goDeclarationsLost(file, entities); len(lost) > 0 {
-					// Valid Go, but the recovery dropped declarations: symbols
-					// are known to be missing, so this stays a counted
-					// E_PARSE_ERROR rather than a grammar-gap warning.
-					status.Detail += goDeclarationsLostDetail(lost)
-				} else {
-					status = ParseStatus{
-						ParseError: true,
-						GrammarGap: true,
-						Code:       GoGrammarGapCode,
-						Detail:     status.Detail + "; go/parser accepts the file",
-					}
-				}
-			}
+			status = goParseErrorStatus(src, entities, status.Detail)
 		}
 	}
 	return entities, spec.language, status

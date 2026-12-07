@@ -39,8 +39,9 @@ func TestEffectScopeOnEveryDiagnostic(t *testing.T) {
 	git(t, repo, "config", "user.name", "Effect Scope Test")
 	git(t, repo, "config", "user.email", "effect-scope@example.invalid")
 	write(t, repo, "lib.go", "package demo\n\nfunc Helper() int { return 2 }\n")
-	gap := "package demo\n\nfunc AfterNew() int {\n\tp := new(0)\n\t_ = p\n\treturn Helper()\n}\n"
-	write(t, repo, "demo.go", gap)
+	newExpression := "package demo\n\nfunc AfterNew() int {\n\tp := new(0)\n\t_ = p\n\treturn Helper()\n}\n"
+	write(t, repo, "demo.go", newExpression)
+	write(t, repo, "alias.go", "package demo\n\ntype Alias[T any] = []T\n")
 	write(t, repo, "broken/broken.go", "package broken\n\nfunc broken( {\n}\n")
 	write(t, repo, "fixtures/minified.json", "{\"k\":\""+strings.Repeat("x", 6000)+"\"}\n")
 	commit := func(message string) {
@@ -48,8 +49,9 @@ func TestEffectScopeOnEveryDiagnostic(t *testing.T) {
 		git(t, repo, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
 	}
 	commit("base")
-	write(t, repo, "demo.go", strings.Replace(gap, "return Helper()", "return Helper() + 1", 1))
+	write(t, repo, "demo.go", strings.Replace(newExpression, "return Helper()", "return Helper() + 1", 1))
 	write(t, repo, "lib.go", "package demo\n\nfunc Helper() int { return 3 }\n")
+	write(t, repo, "alias.go", "package demo\n\ntype Alias[T any] = []*T\n")
 	commit("change")
 
 	cacheDir := t.TempDir()
@@ -124,6 +126,13 @@ func TestEffectScopeOnEveryDiagnostic(t *testing.T) {
 			code, _ := diagnostic["code"].(string)
 			path, _ := diagnostic["file_path"].(string)
 			scope, _ := diagnostic["effect_scope"].(string)
+			if path == "demo.go" && (code == sem.GoGrammarGapCode || code == "E_PARSE_ERROR") {
+				t.Fatalf("%s: supported new(expression) reported a parse diagnostic: %v", s.name, diagnostic)
+			}
+			if code == sem.GoGrammarGapCode && path != "alias.go" {
+				t.Fatalf("%s: grammar gap path = %q, want alias.go", s.name, path)
+			}
+
 			if want := sem.DiagnosticEffectScope(code, path); scope != want {
 				t.Fatalf("%s: %s %q has effect_scope %q, want %q: %v", s.name, code, path, scope, want, diagnostic)
 			}

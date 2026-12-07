@@ -20,6 +20,7 @@ func TestGoGrammarGapStaysVisible(t *testing.T) {
 	git(t, repo, "config", "user.email", "grammar-gap@example.invalid")
 	write(t, repo, "lib.go", "package demo\n\nfunc Helper() int { return 2 }\n")
 	write(t, repo, "demo.go", "package demo\n\nfunc AfterNew() int {\n\tp := new(0)\n\t_ = p\n\treturn Helper()\n}\n")
+	write(t, repo, "alias.go", "package demo\n\ntype Alias[T any] = []T\n")
 	git(t, repo, "add", "-A")
 	git(t, repo, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture")
 	cacheDir := t.TempDir()
@@ -48,14 +49,17 @@ func TestGoGrammarGapStaysVisible(t *testing.T) {
 	}
 	gap := false
 	for _, warning := range response.Warnings {
-		gap = gap || (warning.Code == sem.GoGrammarGapCode && warning.FilePath == "demo.go")
+		if warning.FilePath == "demo.go" && (warning.Code == sem.GoGrammarGapCode || warning.Code == "E_PARSE_ERROR") {
+			t.Fatalf("supported new(expression) still warns: %+v", warning)
+		}
+		gap = gap || (warning.Code == sem.GoGrammarGapCode && warning.FilePath == "alias.go")
 	}
 	if !gap {
 		t.Fatalf("JSON lost the grammar-gap warning: %+v", response.Warnings)
 	}
 
 	agent := run("query", "--repo", repo, "--head", "--format", "agent", "--cache-dir", cacheDir, "--query", "AfterNew")
-	if !strings.Contains(agent, "Coverage: notice") || !strings.Contains(agent, "warning W_GO_GRAMMAR_GAP: demo.go") {
+	if !strings.Contains(agent, "Coverage: notice") || !strings.Contains(agent, "warning W_GO_GRAMMAR_GAP: alias.go") {
 		t.Fatalf("query agent output lost the grammar-gap warning:\n%s", agent)
 	}
 
