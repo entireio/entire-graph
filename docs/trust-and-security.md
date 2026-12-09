@@ -34,7 +34,10 @@ other is installation.
   remain usable without trusting unrelated repositories. The bounded
   repository-metadata preflight rejects active repository-local
   `[include]` and `[includeIf]` sections, including in an enabled
-  `config.worktree`. Repository-local configuration remains available for
+  `config.worktree`, except a single plain `[include]` in the repository
+  config that names a regular file beside it by bare filename; that file is
+  opened with the same rooted checks and its contents are checked in Git's
+  order. Repository-local configuration remains available for
   structural settings Git needs; active `core.worktree` paths are checked by
   the same rooted preflight. Active partial-clone/promisor configuration is
   admitted only when the Git that runs in the repository is proven to honour
