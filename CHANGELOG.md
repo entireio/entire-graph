@@ -136,6 +136,13 @@ auto-generated notes on
 
 ### Fixed
 
+- A Rust, Scala or Elixir function whose body ends in a bare identifier no
+  longer lists that identifier as its caller. In
+  `fn target(n: u32) -> u32 { n }`, the body was emitted as a `block` symbol
+  named `n`, a kind only HCL should produce, and `neighbors` then reported `n`
+  as a caller of `target`. Only HCL blocks are symbols now. `IdentityRevision`
+  moves to 9 so cached snapshots rebuild.
+
 - An ignore file whose first bytes are a UTF-8 byte-order mark no longer loses
   its first rule. Git drops exactly one mark at byte zero of an exclude file;
   this did not, so the first pattern of such a `.graphignore`, `.gitignore`,

@@ -6747,6 +6747,13 @@ func entityFromNode(ctx context.Context, node *sitter.Node, src []byte, language
 			name = qualify(scope, name)
 		}
 	case "block":
+		// Rust, Scala and Elixir have `block` nodes too. One that holds a bare
+		// identifier (`{ n }`, `(x)`) gave hclBlockName a label to collect, so
+		// the local became a symbol. Its range began on the enclosing
+		// signature, and the call scan read that signature's name as a call.
+		if language != "HCL" {
+			return Entity{}, false
+		}
 		kind = "block"
 		name = hclBlockName(node, src)
 	case "attribute":
