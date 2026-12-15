@@ -24,9 +24,9 @@ import (
 	objc "github.com/entireio/entire-graph/internal/sem/grammars/objc"
 	perl "github.com/entireio/entire-graph/internal/sem/grammars/perl"
 	rlang "github.com/entireio/entire-graph/internal/sem/grammars/r"
+	sqlgrammar "github.com/entireio/entire-graph/internal/sem/grammars/sql"
 	swift "github.com/entireio/entire-graph/internal/sem/grammars/swift"
 	zig "github.com/entireio/entire-graph/internal/sem/grammars/zig"
-	"github.com/entireio/entire-graph/internal/sem/pgsql"
 	"github.com/entireio/entire-graph/internal/sem/zsh"
 	sitter "github.com/smacker/go-tree-sitter"
 	"github.com/smacker/go-tree-sitter/bash"
@@ -449,7 +449,7 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		flowJS = true
 	}
 	if spec.language == "SQL" {
-		spec.grammar = pgsql.GetLanguage()
+		spec.grammar = sqlgrammar.GetLanguage()
 	}
 	// The stop predicate is built HERE, above the three return paths that never
 	// reach tree-sitter, not below them: the dedicated Groovy parser, every
@@ -7438,7 +7438,7 @@ func maskPostgresDoBlocks(ctx context.Context, masked []byte) {
 func postgresProjectionParses(ctx context.Context, projected string) bool {
 	parser := sitter.NewParser()
 	defer parser.Close()
-	parser.SetLanguage(pgsql.GetLanguage())
+	parser.SetLanguage(sqlgrammar.GetLanguage())
 	ctx, cancel := context.WithTimeout(ctx, treeSitterParseTimeout)
 	defer cancel()
 	tree, err := parser.ParseCtx(ctx, nil, []byte(maskPostgresUnsupportedSyntax(ctx, projected)))

@@ -136,6 +136,19 @@ auto-generated notes on
 
 ### Fixed
 
+- Valid PostgreSQL that Prisma writes into migrations no longer fails to parse:
+  a schema-qualified `ALTER TYPE "public"."Status" ADD VALUE 'B'` or
+  `DROP INDEX "public"."Item_email_key"`, and `EXTRACT(EPOCH FROM now())` for
+  any field. Each was an `E_PARSE_ERROR`, so a migrations folder could make
+  `health` report `unsafe`. SQL is now parsed by tree-sitter-sql
+  v0.3.13 instead of a March 2025 snapshot, with one local patch for the
+  `ALTER TYPE` name, and the grammar moved to `internal/sem/grammars/sql`,
+  where `grammar-refresh` can rebuild it. Across 6,784 `.sql` files in 12
+  repositories, 164 files stop being flagged and none starts. Files that
+  still have syntax errors, mostly other dialects, can recover different
+  declarations than before. The identity revision is now 9, so cached
+  snapshots are rebuilt.
+
 - An ignore file whose first bytes are a UTF-8 byte-order mark no longer loses
   its first rule. Git drops exactly one mark at byte zero of an exclude file;
   this did not, so the first pattern of such a `.graphignore`, `.gitignore`,

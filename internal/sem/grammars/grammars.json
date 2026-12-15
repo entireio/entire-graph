@@ -156,6 +156,26 @@
     "note": "upstream's tree_sitter/array.h was not vendored; a refresh adds it"
   },
   {
+    "language": "sql",
+    "url": "https://github.com/DerekStride/tree-sitter-sql",
+    "reference": "v0.3.13",
+    "revision": "4cd7224bfcf1fee23227c4d626760341c9b26772",
+    "files": [
+      "LICENSE",
+      "parser.c",
+      "scanner.c",
+      "tree_sitter/alloc.h",
+      "tree_sitter/array.h",
+      "tree_sitter/parser.h"
+    ],
+    "abi": 14,
+    "note": "sql/compatibility.patch accepts a schema-qualified ALTER TYPE name; see sql/README.md",
+    "local_build": {
+      "patch": "sql/compatibility.patch",
+      "tree_sitter_cli": "0.24.7"
+    }
+  },
+  {
     "language": "swift",
     "url": "https://github.com/alex-pinkus/tree-sitter-swift",
     "reference": "0.7.4-with-generated-files",
