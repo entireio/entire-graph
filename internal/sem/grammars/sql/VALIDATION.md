@@ -52,7 +52,7 @@ hand-written statements outside this change: a schema-qualified cast
 `UPDATE ... FROM`. The remaining prisma/prisma failures are its deliberately
 invalid fixtures and its MySQL, SQLite and SQL Server fixtures.
 
-## Grammar, size and speed
+## Grammar and size
 
 - Upstream's corpus at the recorded commit, with the patch applied: all 574
   parse tests (573 upstream, nine of them updated for the patched `ALTER TYPE`
@@ -63,6 +63,5 @@ invalid fixtures and its MySQL, SQLite and SQL Server fixtures.
   files byte for byte.
 - `parser.c` grows from 14.5 MB (14,876 states) to 46.9 MB (32,966 states),
   below Julia's 54.7 MB. The linux/amd64 binary grows from 97.6 MB to
-  108.8 MB. Snapshot time is unchanged within noise: postgres/postgres
-  6.9-7.0 s before and 6.8-7.2 s after, sqlfluff/sqlfluff 2.1-2.2 s and
-  2.0-2.1 s, calcom/cal.com 0.8-0.9 s on both.
+  108.8 MB. No timing is quoted here: none was taken as a registered run (see
+  `docs/benchmarks.md`).

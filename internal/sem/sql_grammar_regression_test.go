@@ -19,7 +19,7 @@ func TestSQLGrammarParsesPrismaPostgresStatements(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		source string
-		want   map[string]string // entity name -> kind
+		want   map[string]string // entity name -> kind, each expected exactly once
 	}{
 		{
 			name: "schema-qualified ALTER TYPE",
@@ -56,13 +56,9 @@ CREATE VIEW "public"."Ages" AS
 			if status.ParseError {
 				t.Fatalf("valid PostgreSQL flagged as a parse error: %s", status.Detail)
 			}
-			got := map[string]string{}
-			for _, e := range entities {
-				got[e.Name] = e.Kind
-			}
 			for name, kind := range tc.want {
-				if got[name] != kind {
-					t.Errorf("%s %s missing; entities = %v", kind, name, entityNames(entities))
+				if n := countEntity(entities, kind, name); n != 1 {
+					t.Errorf("%s %s found %d times, want 1; entities = %v", kind, name, n, entityNames(entities))
 				}
 			}
 		})
@@ -81,10 +77,12 @@ func TestSQLGrammarAlterTypeTakesObjectReference(t *testing.T) {
 	defer parser.Close()
 	parser.SetLanguage(sqlgrammar.GetLanguage())
 	tree, err := parser.ParseCtx(context.Background(), nil, src)
-	if err != nil {
-		t.Fatal(err)
+	if tree != nil {
+		defer tree.Close()
 	}
-	defer tree.Close()
+	if err != nil || tree == nil {
+		t.Fatalf("parse failed: tree=%v err=%v", tree != nil, err)
+	}
 	root := tree.RootNode()
 	if root.HasError() {
 		t.Fatalf("vendored grammar rejects a schema-qualified ALTER TYPE: %s", root.String())

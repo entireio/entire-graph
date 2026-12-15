@@ -29,11 +29,13 @@ At the recorded commit this reuses tree-sitter-cli 0.24.7 and reproduces the
 vendored files byte for byte. A newer ref uses the latest tree-sitter-cli and
 stops if the patch no longer applies; reconcile the patch, then run it again.
 To check the patch against upstream's corpus, apply it to a checkout of the
-recorded commit and run `npx tree-sitter-cli@0.24.7 test` there; all 574
-corpus tests and the highlight tests pass. The CLI caches the compiled parser
-by grammar name, so delete `~/.cache/tree-sitter/lib/sql.so` before testing a
-second checkout of this grammar. No generation or download occurs when building or running Graph.
-Update the identity revision whenever the resulting parser changes.
+recorded commit, run `npx tree-sitter-cli@0.24.7 generate --abi 14` there to
+build the parser, then `npx tree-sitter-cli@0.24.7 test`; all 574 corpus tests
+and the highlight tests pass. The CLI caches the compiled parser by grammar
+name, so delete `~/.cache/tree-sitter/lib/sql.so` before testing a second
+checkout of this grammar. No generation or download occurs when building or
+running Graph. Update the identity revision whenever the resulting parser
+changes.
 
 Regression coverage lives in `internal/sem/sql_grammar_regression_test.go`;
 the PostgreSQL masking tests in `parser_postgres_regression_test.go` and
