@@ -1,0 +1,134 @@
+diff --git a/grammar/statements/alter.js b/grammar/statements/alter.js
+index 7646598..37050d8 100644
+--- a/grammar/statements/alter.js
++++ b/grammar/statements/alter.js
+@@ -419,7 +419,7 @@ export default {
+   alter_type: $ => seq(
+     $.keyword_alter,
+     $.keyword_type,
+-    $.identifier,
++    $.object_reference,
+     choice(
+       $.change_ownership,
+       $.set_schema,
+diff --git a/test/corpus/custom_types.txt b/test/corpus/custom_types.txt
+index d2183ed..0c6120c 100644
+--- a/test/corpus/custom_types.txt
++++ b/test/corpus/custom_types.txt
+@@ -143,7 +143,8 @@ ALTER TYPE boxes RENAME TO cubes;
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (rename_object
+         (keyword_rename)
+         (keyword_to)
+@@ -164,7 +165,8 @@ RENAME ATTRIBUTE width TO height;
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (keyword_rename)
+       (keyword_attribute)
+       (identifier)
+@@ -185,7 +187,8 @@ OWNER TO user2
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (change_ownership
+         (keyword_owner)
+         (keyword_to)
+@@ -205,7 +208,8 @@ SET SCHEMA new_schema
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (set_schema
+         (keyword_set)
+         (keyword_schema)
+@@ -225,7 +229,8 @@ ADD VALUE  IF NOT EXISTS 'color' AFTER 'weight'
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (keyword_add)
+       (keyword_value)
+       (keyword_if)
+@@ -235,6 +240,26 @@ ADD VALUE  IF NOT EXISTS 'color' AFTER 'weight'
+       (keyword_after)
+       (literal))))
+ 
++================================================================================
++Alter type with a schema-qualified name
++================================================================================
++
++ALTER TYPE "public"."Status" ADD VALUE 'B';
++
++--------------------------------------------------------------------------------
++
++(program
++  (statement
++    (alter_type
++      (keyword_alter)
++      (keyword_type)
++      (object_reference
++        schema: (identifier)
++        name: (identifier))
++      (keyword_add)
++      (keyword_value)
++      (literal))))
++
+ ================================================================================
+ Alter type rename value
+ ================================================================================
+@@ -249,7 +274,8 @@ RENAME VALUE 'weight' TO 'mass'
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (keyword_rename)
+       (keyword_value)
+       (literal)
+@@ -270,7 +296,8 @@ ADD ATTRIBUTE label text
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (keyword_add)
+       (keyword_attribute)
+       (identifier)
+@@ -288,7 +315,8 @@ ALTER TYPE boxes DROP ATTRIBUTE IF EXISTS label
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (keyword_drop)
+       (keyword_attribute)
+       (keyword_if)
+@@ -309,7 +337,8 @@ ADD ATTRIBUTE label varchar(255)
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (keyword_add)
+       (keyword_attribute)
+       (identifier)
