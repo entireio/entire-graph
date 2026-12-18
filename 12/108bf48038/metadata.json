@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "12108bf48038",
+  "strategy": "manual-commit",
+  "branch": "codex/review-424",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/risk.go",
+    "internal/cli/risk_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/12/108bf48038/0/metadata.json",
+      "transcript": "/12/108bf48038/0/full.jsonl",
+      "compact_transcript": "/12/108bf48038/0/transcript.jsonl",
+      "content_hash": "/12/108bf48038/0/content_hash.txt",
+      "prompt": "/12/108bf48038/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 104286,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 26922539,
+    "output_tokens": 25442,
+    "api_call_count": 156,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 97,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 97,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
