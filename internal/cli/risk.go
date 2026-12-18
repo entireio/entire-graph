@@ -399,13 +399,7 @@ func classifyEntityRisk(change sem.EntityChange, evidence riskEvidence) riskLeve
 	if evidence.DirectCallers > 0 || evidence.TypeConsumers > 0 || change.Type == "signature_changed" || change.Type == "removed" {
 		return riskMedium
 	}
-	// DependentsCount is sem's SHORT-NAME reference count, the same collision-prone
-	// signal riskChangeSeverity above refuses to lead with. It can corroborate a
-	// change type that is able to break an existing caller, but it cannot stand
-	// alone for an addition, which by construction has no callers to break: a new
-	// field named ID or a new JSON key named key scores in the hundreds purely
-	// because the name is common. A body change keeps its medium even when the
-	// count is unresolved, because there a zero must never read as safe.
+	// Short-name references alone do not raise the risk of an addition.
 	if change.DependentsCount > 0 && change.Type != "added" {
 		return riskMedium
 	}
@@ -445,8 +439,11 @@ func collectAffectedTests(impact impactResponse) []string {
 }
 
 func riskInference(change sem.EntityChange, level riskLevel, evidence riskEvidence) string {
-	if evidence.DirectCallers > 0 {
+	if evidence.DirectCallers > 0 || evidence.TypeConsumers > 0 {
 		return fmt.Sprintf("%s change with %d direct graph caller%s and %d type consumer%s → %s risk.", change.Type, evidence.DirectCallers, plural(evidence.DirectCallers), evidence.TypeConsumers, plural(evidence.TypeConsumers), strings.ToUpper(string(level)))
+	}
+	if change.Type == "added" && change.DependentsCount > 0 {
+		return fmt.Sprintf("Addition has %d short-name reference%s and no confirmed callers or type consumers → %s risk.", change.DependentsCount, plural(change.DependentsCount), strings.ToUpper(string(level)))
 	}
 	if change.DependentsCount > 0 {
 		return fmt.Sprintf("%s change has %d semantic-diff dependent%s but no resolved current-snapshot callers → %s risk.", change.Type, change.DependentsCount, plural(change.DependentsCount), strings.ToUpper(string(level)))
