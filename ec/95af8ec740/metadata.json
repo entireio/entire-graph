@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "ec95af8ec740",
+  "strategy": "manual-commit",
+  "branch": "codex/review-407",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "docs/perf-ledger.md",
+    "docs/store-contract.md",
+    "docs/superpowers/plans/2026-11-03-kernel-scale-perf-and-statusline.md",
+    "docs/superpowers/specs/2026-11-04-store-native-index-design.md",
+    "internal/cli/focused_equivalence_test.go",
+    "internal/cli/help.go",
+    "internal/sem/search_store.go",
+    "internal/sem/search_store_default_test.go",
+    "internal/sem/search_store_focus.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ec/95af8ec740/0/metadata.json",
+      "transcript": "/ec/95af8ec740/0/full.jsonl",
+      "compact_transcript": "/ec/95af8ec740/0/transcript.jsonl",
+      "content_hash": "/ec/95af8ec740/0/content_hash.txt",
+      "prompt": "/ec/95af8ec740/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 378109,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 20880423,
+    "output_tokens": 40721,
+    "api_call_count": 194,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 25,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 25,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
