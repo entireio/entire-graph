@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"database/sql"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -65,5 +66,63 @@ func TestPreindexHitSurfacesStoreRepairFailureAsWarning(t *testing.T) {
 	}
 	if found == nil || found.Detail == "" || found.Severity != "warning" {
 		t.Fatalf("repair failure not surfaced as a %s warning: %+v", SearchStoreUnavailableCode, snapshot.Header.Warnings)
+	}
+}
+
+// A valid envelope does not prove the store can be decoded. A preindex
+// that fell back to the gz entry must repair the broken rows on that hit.
+func TestPreindexRepairsUnreadableStoreWithMatchingMeta(t *testing.T) {
+	for _, tc := range []struct{ name, damage string }{
+		{"symbol", "UPDATE symbols SET record = '{' WHERE name = 'grow'"},
+		{"missing counts", "DELETE FROM meta WHERE key = 'relation_type_counts'"},
+		{"wrong counts", "UPDATE meta SET value = '{}' WHERE key = 'relation_type_counts'"},
+		{"wrong total", "UPDATE meta SET value = json_set(value, '$.stats.relations', 0) WHERE key = 'header'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := indexFocusFixture(t)
+			path := strings.TrimSuffix(focusFixtureEntryPath(t, f), ".json.gz") + ".sqlite"
+			db, err := sql.Open("sqlite", "file:"+sqliteURLPath(path)+"?mode=rw")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = db.Exec(tc.damage)
+			if closeErr := db.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, focused, hit, err := LoadFocusedProviderSnapshot(t.Context(), f.repo, f.version, f.options, f.cacheDir, false, leafCallsFocus)
+			if err != nil || focused || !hit || !hasSymbol(before, "grow", "buffer.c") || before.Header.Stats.Relations != len(before.Relations) {
+				t.Fatalf("expected intact full snapshot, focused=%v hit=%v relations=%d/%d err=%v", focused, hit, before.Header.Stats.Relations, len(before.Relations), err)
+			}
+			_, hit, err = PreindexProviderSnapshot(t.Context(), f.repo, f.version, f.options, f.cacheDir)
+			if err != nil || !hit {
+				t.Fatalf("expected a hit on the intact gz entry, hit=%v err=%v", hit, err)
+			}
+			after := loadLeafFocus(t, f)
+			if !hasSymbol(after, "grow", "buffer.c") || after.Header.Stats.Relations != before.Header.Stats.Relations {
+				t.Fatal("repaired store lost grow or changed the relation count")
+			}
+		})
+	}
+}
+
+func TestPreindexKeepsHealthyStore(t *testing.T) {
+	f := indexFocusFixture(t)
+	path := strings.TrimSuffix(focusFixtureEntryPath(t, f), ".json.gz") + ".sqlite"
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, hit, err := PreindexProviderSnapshot(t.Context(), f.repo, f.version, f.options, f.cacheDir); err != nil || !hit {
+		t.Fatalf("expected a store hit, hit=%v err=%v", hit, err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatal("preindex rewrote a healthy store")
 	}
 }

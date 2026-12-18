@@ -199,8 +199,9 @@ type focusGuardFixture struct {
 	history bool
 	// fast fixtures run lookups with --profile fast, so prepare indexes that
 	// cache variant as well and storeAvailable checks its sidecar too.
-	fast    bool
-	symbols []focusGuardSymbol
+	fast      bool
+	fastNames map[string]bool
+	symbols   []focusGuardSymbol
 }
 
 type focusGuardSymbol struct {
@@ -298,20 +299,30 @@ func (f *focusGuardFixture) prepare(root string) error {
 	if !f.storeAvailable() {
 		return fmt.Errorf("%s: index built no sidecar", f.name)
 	}
-	stream, err := f.cli("", "symbols", "--repo", f.repo, "--profile", "full", "--format", "ndjson")
-	if err != nil {
-		return fmt.Errorf("%s: symbols: %w", f.name, err)
-	}
-	decoder := json.NewDecoder(strings.NewReader(stream))
-	for {
-		var symbol focusGuardSymbol
-		if err := decoder.Decode(&symbol); errors.Is(err, io.EOF) {
-			break
-		} else if err != nil {
+	// A full-profile name may be a genuine fuzzy miss in fast (e.g. the
+	// open field in c-kernelish). Check exactness against that profile.
+	f.fastNames = make(map[string]bool)
+	for _, profile := range f.profiles() {
+		stream, err := f.cli("", "symbols", "--repo", f.repo, "--profile", profile, "--format", "ndjson")
+		if err != nil {
 			return fmt.Errorf("%s: symbols: %w", f.name, err)
 		}
-		if symbol.RecordType == "symbol" {
-			f.symbols = append(f.symbols, symbol)
+		decoder := json.NewDecoder(strings.NewReader(stream))
+		for {
+			var symbol focusGuardSymbol
+			if err := decoder.Decode(&symbol); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				return fmt.Errorf("%s: symbols: %w", f.name, err)
+			}
+			if symbol.RecordType != "symbol" {
+				continue
+			}
+			if profile == "fast" {
+				f.fastNames[symbol.Name] = true
+			} else {
+				f.symbols = append(f.symbols, symbol)
+			}
 		}
 	}
 	sort.Slice(f.symbols, func(i, j int) bool { return f.symbols[i].ID < f.symbols[j].ID })
@@ -665,18 +676,25 @@ func (b *focusGuardBuilder) extraVariants(symbols []focusGuardSymbol, all bool) 
 	for index := range rounds {
 		symbol := symbols[index%len(symbols)]
 		plain, _ := focusGuardNameFormKinds[0](symbol)
-		fast := strings.Join(focusGuardFastProfile, " ")
+		extra := func(verb string, variant []string, add func()) {
+			start := len(b.lookups)
+			add()
+			for _, lookup := range b.lookups[start:] {
+				lookup.extra = verb + " " + strings.Join(variant, " ")
+				lookup.wantFocused = !slices.Equal(variant, focusGuardFastProfile) || b.fixture.fastNames[plain.symbol]
+			}
+		}
 		neighbors := func(variant []string, format string) {
-			b.extra("neighbors "+strings.Join(variant, " "), func() { b.neighbors(plain, variant, format) })
+			extra("neighbors", variant, func() { b.neighbors(plain, variant, format) })
 		}
 		impact := func(variant []string, format string) {
-			b.extra("impact "+strings.Join(variant, " "), func() { b.impact(plain, variant, format) })
+			extra("impact", variant, func() { b.impact(plain, variant, format) })
 		}
 		fastDef := func(format string) {
-			b.extra("def "+fast, func() { b.def(append([]string{plain.symbol}, focusGuardFastProfile...), format) })
+			extra("def", focusGuardFastProfile, func() { b.def(append([]string{plain.symbol}, focusGuardFastProfile...), format) })
 		}
 		fastExplain := func(format string) {
-			b.extra("explain "+fast, func() { b.explainWith(symbol, plain, focusGuardFastProfile, format) })
+			extra("explain", focusGuardFastProfile, func() { b.explainWith(symbol, plain, focusGuardFastProfile, format) })
 		}
 		if all {
 			for _, variant := range focusGuardNeighborExtraVariants {
@@ -699,16 +717,6 @@ func (b *focusGuardBuilder) extraVariants(symbols []focusGuardSymbol, all bool) 
 		} else {
 			fastExplain(focusGuardThreeFormats[(index/2)%3])
 		}
-	}
-}
-
-// extra tags the lookups added by add with the extra variant they run, which
-// the guard requires to have answered at least once per fixture.
-func (b *focusGuardBuilder) extra(name string, add func()) {
-	start := len(b.lookups)
-	add()
-	for _, lookup := range b.lookups[start:] {
-		lookup.extra = name
 	}
 }
 
@@ -808,13 +816,13 @@ func (b *focusGuardBuilder) everyFormKind(symbols []focusGuardSymbol) {
 		}
 	}
 	plain, _ := focusGuardNameFormKinds[0](symbols[0])
-	b.neighbors(plain, []string{"--relation", "USES_TYPE"}, "json")
+	b.focused(func() { b.neighbors(plain, []string{"--relation", "USES_TYPE"}, "json") })
 	b.extraVariants(symbols, false)
 	// Two-hop paths pair a focus's incoming and outgoing edges, so only
 	// --direction both (the default) at --depth 2 prints them.
 	for _, symbol := range symbols {
 		plain, _ := focusGuardNameFormKinds[0](symbol)
-		b.neighbors(plain, focusGuardNeighborPathsVariant, "json")
+		b.focused(func() { b.neighbors(plain, focusGuardNeighborPathsVariant, "json") })
 	}
 	for _, symbol := range symbols {
 		if strings.Contains(symbol.QualifiedName, ".") {
@@ -958,6 +966,10 @@ func (l *focusGuardLookup) equal() bool {
 		full, fullErr := focusGuardDecodeJSON(l.full.stdout)
 		if sidecarErr == nil && fullErr == nil {
 			return reflect.DeepEqual(sidecar, full)
+		}
+		// Identically malformed successful JSON is still a broken answer.
+		if l.sidecar.err == "" {
+			return false
 		}
 	}
 	return focusGuardMaskTelemetry(l.sidecar.stdout) == focusGuardMaskTelemetry(l.full.stdout)

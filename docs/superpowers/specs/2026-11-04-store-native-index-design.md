@@ -2,7 +2,7 @@
 
 Date: 2026-11-04 · Status: approved direction; spec reviewed (correctness,
 consistency, simplicity), findings folded
-Decision record: [ADR 0005](../../adr/0005-store-native-index.md)
+Milestone M3 calls for ADR 0005 to record this decision.
 Replaces: Tasks 6–7 (W2, W3) of
 [the kernel-scale plan](../plans/2026-11-03-kernel-scale-perf-and-statusline.md).
 Tasks 1–5 of that plan are done. Tasks 8–10 (status line) proceed, with one

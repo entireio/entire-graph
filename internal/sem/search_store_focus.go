@@ -312,13 +312,9 @@ func readFocusedSearchStore(ctx context.Context, db *sql.DB, meta searchStoreMet
 	if err := readSearchStoreMetaKey(ctx, db, "header", &cache.Snapshot.Header); err != nil {
 		return cachedSearchSnapshot{}, storedRelationCounts{}, err
 	}
-	var typeCounts map[string]int
-	if err := readSearchStoreMetaKey(ctx, db, "relation_type_counts", &typeCounts); err != nil {
+	stored, err := readSearchStoreRelationCounts(ctx, db, &cache)
+	if err != nil {
 		return cachedSearchSnapshot{}, storedRelationCounts{}, err
-	}
-	stored := storedRelationCounts{fileChangesWith: typeCounts["FILE_CHANGES_WITH"]}
-	for _, count := range typeCounts {
-		stored.total += count
 	}
 	if err := readSearchStoreFiles(ctx, db, &cache); err != nil {
 		return cachedSearchSnapshot{}, storedRelationCounts{}, err

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -43,12 +44,12 @@ import (
 // lookup load (search_store_focus.go); v4 stores lack them and are rebuilt.
 const searchStoreVersion = "search-store-sqlite-v5"
 
-// searchStoreEnv gates both the write and the read of the sidecar. It is ON
+// searchStoreEnv gates automatic sidecar writes and reads. It is ON
 // unless the operator opts out: the focused lookup reads depend on the store
 // existing without anyone having asked for it. An unset variable means
 // enabled; a set value keeps the original parse, so "", 0, false, off and no
-// disable it and anything else enables it. Disabled, every reader degrades to
-// the gz JSON entry, which stays authoritative either way.
+// disable it and anything else enables it. Explicit store and context
+// requests may still inspect an existing store.
 const searchStoreEnv = "ENTIRE_GRAPH_SEARCH_STORE"
 
 func searchStoreEnabled() bool {
@@ -450,6 +451,9 @@ func loadSearchStore(ctx context.Context, path, wantEntryDigest string) (cachedS
 		return cachedSearchSnapshot{}, err
 	}
 
+	if _, err := readSearchStoreRelationCounts(ctx, db, &cache); err != nil {
+		return cachedSearchSnapshot{}, err
+	}
 	if err := readSearchStoreFiles(ctx, db, &cache); err != nil {
 		return cachedSearchSnapshot{}, err
 	}
@@ -518,6 +522,27 @@ func (cache *cachedSearchSnapshot) applySearchStoreMeta(meta searchStoreMeta) {
 	cache.Worktree = meta.Worktree
 	cache.DerivedFrom = meta.DerivedFrom
 	cache.RepoScope = meta.RepoScope
+}
+
+// Both readers check the metadata used to refresh history. A full read
+// during index must reject a store that a focused lookup cannot use.
+func readSearchStoreRelationCounts(ctx context.Context, db *sql.DB, cache *cachedSearchSnapshot) (storedRelationCounts, error) {
+	var counts map[string]int
+	if err := readSearchStoreMetaKey(ctx, db, "relation_type_counts", &counts); err != nil {
+		return storedRelationCounts{}, err
+	}
+	header := &cache.Snapshot.Header
+	if counts == nil || !maps.Equal(counts, header.Completeness.Relations) {
+		return storedRelationCounts{}, errors.New("search store relation counts disagree with header")
+	}
+	stored := storedRelationCounts{fileChangesWith: counts["FILE_CHANGES_WITH"]}
+	for _, count := range counts {
+		stored.total += count
+	}
+	if stored.total != header.Stats.Relations {
+		return storedRelationCounts{}, errors.New("search store relation total disagrees with header")
+	}
+	return stored, nil
 }
 
 func readSearchStoreMetaKey(ctx context.Context, db *sql.DB, key string, value any) error {
@@ -823,9 +848,9 @@ func writeSearchStoreSidecar(ctx context.Context, entry cacheEntry, entryDigest 
 // the raw persisted bytes, not from the request-bound snapshot in memory, so
 // it mirrors the entry exactly as the fidelity contract demands.
 //
-// Whether a sidecar is needed is decided from its meta alone (version, entry
-// digest and tree, the check openExactSearchStore makes), never by loading it:
-// on a no-op index the hit has already decoded the store once, and a second
+// Only a hit that decoded the store can take the metadata-only fast path.
+// A hit from gz after a failed decode must repair even a matching envelope.
+// Recheck version, digest and tree without loading all rows again: a second
 // full decode just to learn it exists made the kernel no-op 104s with the
 // store against 51s without. The entry digest is the one that hit already
 // hashed, reused through the run's digest memo; a rebuild hashes the entry
@@ -834,10 +859,12 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 	if !searchStoreEnabled() {
 		return nil
 	}
-	memoized := func(entry cacheEntry) (cacheDigest, error) { return memoizedEntryDigest(ctx, entry) }
-	if _, db, err := openExactSearchStoreForEntry(ctx, entry, tree, memoized, false); err == nil {
-		_ = db.Close()
-		return nil
+	if decodedSearchStore(ctx, entry) {
+		memoized := func(entry cacheEntry) (cacheDigest, error) { return memoizedEntryDigest(ctx, entry) }
+		if _, db, err := openExactSearchStoreForEntry(ctx, entry, tree, memoized, false); err == nil {
+			_ = db.Close()
+			return nil
+		}
 	}
 	digest, err := entry.digest()
 	if err != nil {
@@ -909,14 +936,25 @@ func searchStoreUnavailableWarning(err error) ProviderWarning {
 // else, so a digest never outlives the command that computed it. Only callers
 // that do not write the entry in between may install one.
 type entryDigestMemo struct {
-	mu      sync.Mutex
-	digests map[string]cacheDigest
+	mu           sync.Mutex
+	digests      map[string]cacheDigest
+	decodedStore cacheEntry // last successful full read, for preindex repair
 }
 
 type entryDigestMemoKey struct{}
 
 func withEntryDigestMemo(ctx context.Context) context.Context {
 	return context.WithValue(ctx, entryDigestMemoKey{}, &entryDigestMemo{digests: map[string]cacheDigest{}})
+}
+
+func decodedSearchStore(ctx context.Context, entry cacheEntry) bool {
+	memo, _ := ctx.Value(entryDigestMemoKey{}).(*entryDigestMemo)
+	if memo == nil {
+		return false
+	}
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	return memo.decodedStore == entry
 }
 
 // memoizedEntryDigest is entry.digest(), served from the context's memo when
@@ -1043,6 +1081,11 @@ func loadSearchStoreForEntry(ctx context.Context, entry cacheEntry) (cachedSearc
 	cache, err := loadSearchStore(ctx, path, digest.String())
 	if err != nil {
 		return cachedSearchSnapshot{}, false
+	}
+	if memo, ok := ctx.Value(entryDigestMemoKey{}).(*entryDigestMemo); ok {
+		memo.mu.Lock()
+		memo.decodedStore = entry
+		memo.mu.Unlock()
 	}
 	return cache, true
 }

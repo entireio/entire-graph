@@ -864,7 +864,7 @@ Added after the user saw 3–4 console windows flash and steal focus. It fixes c
 - **Why this is safe:** the filter repeats exact resolution's own comparison, so the focused starting set holds exactly the symbols exact resolution can pick. Hops and kinship start from that set. The SQL and the sidecar schema are unchanged.
 - `def` and `explain` are unchanged. `--line` is not a filter.
 
-**#4: trust the stamp on the full-sidecar read.** *Reverted in fix round 1 (381c36a6).* It measured neutral: orbweaver 2.858 s → 2.853 s, and on the kernel it removes about 0.3 s of a 54–57 s read. The full-sidecar read hashes the entry every time again. The steps below are kept as a record and are not the shipped behaviour.
+**#4: trust the stamp on the full-sidecar read.** *Reverted in fix round 1 (5bb182b8).* It measured neutral: orbweaver 2.858 s → 2.853 s, and on the kernel it removes about 0.3 s of a 54–57 s read. The full-sidecar read hashes the entry every time again. The steps below are kept as a record and are not the shipped behaviour.
 - Extract `entryDigestForStore(ctx context.Context, db *sql.DB, entry cacheEntry) (cacheDigest, error)` from `openExactSearchStoreForEntry`. It returns the recorded digest when `searchEntryStampMatches` holds, and otherwise `memoizedEntryDigest`.
 - Use it in both `openExactSearchStoreForEntry` and `loadSearchStoreForEntry` (`search_store.go:999`).
   - `loadSearchStore` (`:409`) opens its own connection today. Restructure so that `loadSearchStoreForEntry` opens the sidecar once and hands that `db` to both `entryDigestForStore` and the load, rather than opening it twice.
@@ -919,7 +919,7 @@ Added after the user saw 3–4 console windows flash and steal focus. It fixes c
   - It is appended after the byte-budgeted output, outside `--max-context-bytes`, as `RenderExplainWithProvenance` does (`explain.go:647-651`). So `writeImpactBounded`'s truncation and `compactAgentNeighbors` cannot drop it.
   - It prints on every path that prints output, including no match, a fuzzy match and the ambiguous definition list.
 - **JSON:** the top-level `warnings` array is unchanged. `completeness_scope.in_scope_warnings` no longer lists the code; that is the intended change.
-- **`query` is unchanged.** Its `Coverage:` line counts the warning at level `notice`. The agent guide already says a Coverage line does not mean partial results.
+- **Follow-up for `query` (1e02b60a).** Text and agent output print the warning after the answer. It is excluded from `Coverage:` and the stored session payload.
 
 **#4: setup does not install a second copy of our status line.**
 - **Defect:** `ForeignStatusLine` (`agentsetup/claude_statusline.go:149`) returns `""` when the first scope that defines a status line holds ours, whether in `.claude/settings.json` or `~/.claude/settings.json`.

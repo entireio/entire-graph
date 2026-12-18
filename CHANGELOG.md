@@ -70,7 +70,8 @@ auto-generated notes on
 - The sqlite search store is now written and read by default. `index --head`
   and a cold `--head` lookup (`def`, `neighbors`, `impact`, `explain`) write it
   beside the gz cache entry, so `graph store` and `graph context` find it without
-  `ENTIRE_GRAPH_SEARCH_STORE=1`. Set `ENTIRE_GRAPH_SEARCH_STORE=0` to turn it off.
+  `ENTIRE_GRAPH_SEARCH_STORE=1`. Set `ENTIRE_GRAPH_SEARCH_STORE=0` to disable
+  automatic reads and writes. Both commands can still read an existing store.
   A store that cannot be written never fails the command and is never silent:
   `index` (a cold build, or a cache hit rebuilding a missing store) and a cold
   `def`, `neighbors`, `impact`, `explain` or `query` succeed with a

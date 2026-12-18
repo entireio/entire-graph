@@ -9,11 +9,13 @@ store exists.
 The store is written by default: `graph index --head`, and a cold `--head`
 lookup (`def`, `neighbors`, `impact`, `explain`) that persists a complete entry,
 write it beside the gz entry. `ENTIRE_GRAPH_SEARCH_STORE` set to `0`, `false`,
-`off`, `no` or the empty string turns both the write and the read off; unset or
-any other value leaves them on. A no-op `graph index --head` whose store is
-missing or stale rebuilds it from the entry. Whenever a store write fails (a
-full disk, for example), on that rebuild or on a cold build by `index`, a
-`--head` lookup or `query`, the command still succeeds and its `warnings` carry
+`off`, `no` or the empty string disables automatic store reads and writes.
+With the variable unset or any other value, both are enabled. Explicit
+`graph store` and `graph context` requests can still read an existing store
+with automatic use disabled. With it enabled, `graph index --head` rebuilds
+a missing, stale or undecodable store from the entry on a cache hit.
+If the store write fails during this repair or a cold build by `index`,
+a `--head` lookup or `query`, the command still succeeds. Its `warnings` carry
 `W_SEARCH_STORE_UNAVAILABLE` with the reason (`explain`'s `warnings` is present
 only when it carries one); lookups then take the full snapshot load. After a
 search-store version bump, an existing store is treated
