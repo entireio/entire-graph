@@ -1,0 +1,17 @@
+Extend the Rust spike to include parsing and relation resolution, then benchmark it end to end against Go on the same three repositories.
+
+---
+
+I am surprised Rust isn't more efficient. Explain that.
+
+---
+
+What's the difference between Compact Go and Production Go?
+
+---
+
+Uhm, so you built a cheater implementation. What for?
+
+---
+
+Do the proper experiment. Port the production parsing and relation resolution to Rust, verify semantic parity, then benchmark against Production Go on the same three repositories. Throw away the cheater Go thing you built without me asking.

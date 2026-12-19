@@ -1,0 +1,88 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "8d29f93b8858",
+  "strategy": "manual-commit",
+  "branch": "codex/graph-rust-core-spike",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "bench/rust-core/README.md",
+    "bench/rust-core/RESULTS.md",
+    "bench/rust-core/SOURCE.md",
+    "bench/rust-core/SOURCE_RESULTS.md",
+    "bench/rust-core/compare.py",
+    "bench/rust-core/export.go",
+    "bench/rust-core/go-control/go.mod",
+    "bench/rust-core/go-control/input.go",
+    "bench/rust-core/go-control/main.go",
+    "bench/rust-core/go-control/main_test.go",
+    "bench/rust-core/go-control/no_source.go",
+    "bench/rust-core/go-control/source.go",
+    "bench/rust-core/go-control/source_test.go",
+    "bench/rust-core/native/build.sh",
+    "bench/rust-core/source-trials.csv",
+    "bench/rust-core/test_source.py",
+    "bench/rust-production/README.md",
+    "bench/rust-production/build.py",
+    "bench/rust-production/compare.py",
+    "bench/rust-production/overlay/c.py",
+    "bench/rust-production/overlay/c_bridge.go",
+    "bench/rust-production/overlay/c_diff_test.go",
+    "bench/rust-production/overlay/go.mod",
+    "bench/rust-production/overlay/relations.py",
+    "bench/rust-production/overlay/relations_bridge.go",
+    "bench/rust-production/overlay/relations_bridge_test.go",
+    "bench/rust-production/overlay/relations_scan.go",
+    "bench/rust-production/overlay/structure.py",
+    "bench/rust-production/overlay/structure_bridge.go",
+    "bench/rust-production/overlay/structure_diff_test.go",
+    "bench/rust-production/overlay/syntax.py",
+    "bench/rust-production/overlay/syntax_bridge.go",
+    "bench/rust-production/overlay/syntax_corpus_test.go",
+    "bench/rust-production/overlay/syntax_diff_test.go",
+    "bench/rust-production/snapshot.go",
+    "bench/rust-production/src/c.rs",
+    "bench/rust-production/src/relations.rs",
+    "bench/rust-production/src/structure.rs",
+    "bench/rust-production/src/syntax.rs",
+    "bench/rust-production/test_compare.py",
+    "bench/rust-production/trials.json"
+  ],
+  "sessions": [
+    {
+      "metadata": "/8d/29f93b8858/0/metadata.json",
+      "transcript": "/8d/29f93b8858/0/full.jsonl",
+      "compact_transcript": "/8d/29f93b8858/0/transcript.jsonl",
+      "content_hash": "/8d/29f93b8858/0/content_hash.txt",
+      "prompt": "/8d/29f93b8858/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 143758,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 19843991,
+    "output_tokens": 32478,
+    "api_call_count": 138,
+    "subagent_tokens": {
+      "input_tokens": 198021,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 18177311,
+      "output_tokens": 37488,
+      "api_call_count": 154
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 321,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 365,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
