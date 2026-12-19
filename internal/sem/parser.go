@@ -4366,7 +4366,9 @@ func fastCFamilyTypeEntities(lines, originalLines []string, stop func() bool) []
 			}
 			seen[key] = true
 			end := fastCFamilyStatementEnd(lines, i, stop)
-			entities = append(entities, fastCFamilyEntity(kind, name, i+1, end, originalLines))
+			// This kind is a regexp capture into the stripped file. Other
+			// callers pass a literal kind.
+			entities = append(entities, fastCFamilyEntity(strings.Clone(kind), name, i+1, end, originalLines))
 		}
 		if !strings.HasPrefix(trimmed, "typedef ") {
 			continue
@@ -4525,10 +4527,17 @@ func fastCFamilyEntity(kind, name string, startLine, endLine int, lines []string
 	if signature == "" {
 		signature = kind + " " + name
 	}
+	// Regexp captures can pin the entire stripped file or a long pending
+	// statement. A one-field signature also aliases the original file:
+	// normalize joins fields with spaces and Join returns a lone field as is.
+	signature = normalize(signature)
+	if !strings.Contains(signature, " ") {
+		signature = strings.Clone(signature)
+	}
 	return Entity{
 		Kind:        kind,
-		Name:        name,
-		Signature:   normalize(signature),
+		Name:        strings.Clone(name),
+		Signature:   signature,
 		StartLine:   startLine,
 		EndLine:     maxInt(startLine, endLine),
 		BodyHash:    "",

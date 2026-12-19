@@ -4866,27 +4866,48 @@ func retainedSymbolsForProfile(records []SymbolRecord, spec profileSpec) []Symbo
 	return out
 }
 
+// definitionEmitter shares the file ID across its DEFINES edges. The symbol
+// path and repository key are authoritative, even for synthetic file records
+// with missing or noncanonical IDs. Files without symbols need no allocation.
+func definitionEmitter(repoKey, filePath, recordID string, emit func(RelationRecord)) func(string, string) {
+	var sourceID string
+	return func(path, symbolID string) {
+		if sourceID == "" {
+			sourceID = fileID(repoKey, filePath)
+			if sourceID == recordID {
+				sourceID = recordID
+			}
+		}
+		fromID := sourceID
+		if path != filePath {
+			fromID = fileID(repoKey, path)
+		}
+		emit(RelationRecord{
+			RecordType:    "relation",
+			FromID:        fromID,
+			ToID:          symbolID,
+			Type:          "DEFINES",
+			Confidence:    1,
+			Reason:        "symbol parsed from file",
+			RelationScope: "file",
+			Resolution:    "exact",
+			TargetKind:    "symbol",
+			WarningCodes:  []string{},
+		})
+	}
+}
+
 func emitStructuralRelations(repoKey string, files []FileRecord, recordsByFile map[string][]SymbolRecord, shouldStop func() bool, emit func(RelationRecord)) {
 	for _, file := range files {
 		if shouldStop != nil && shouldStop() {
 			return
 		}
+		emitDefinition := definitionEmitter(repoKey, file.Path, file.ID, emit)
 		for _, symbol := range recordsByFile[file.Path] {
 			if shouldStop != nil && shouldStop() {
 				return
 			}
-			emit(RelationRecord{
-				RecordType:    "relation",
-				FromID:        fileID(repoKey, symbol.FilePath),
-				ToID:          symbol.ID,
-				Type:          "DEFINES",
-				Confidence:    1,
-				Reason:        "symbol parsed from file",
-				RelationScope: "file",
-				Resolution:    "exact",
-				TargetKind:    "symbol",
-				WarningCodes:  []string{},
-			})
+			emitDefinition(symbol.FilePath, symbol.ID)
 			if symbol.ContainerID != "" {
 				emit(RelationRecord{
 					RecordType:    "relation",
@@ -4914,22 +4935,12 @@ func emitStructuralRelationsCompact(repoKey string, files []FileRecord, recordsB
 		if shouldStop != nil && shouldStop() {
 			return
 		}
+		emitDefinition := definitionEmitter(repoKey, file.Path, file.ID, emit)
 		for _, symbol := range recordsByFile[file.Path] {
 			if shouldStop != nil && shouldStop() {
 				return
 			}
-			emit(RelationRecord{
-				RecordType:    "relation",
-				FromID:        fileID(repoKey, symbol.FilePath),
-				ToID:          symbol.ID,
-				Type:          "DEFINES",
-				Confidence:    1,
-				Reason:        "symbol parsed from file",
-				RelationScope: "file",
-				Resolution:    "exact",
-				TargetKind:    "symbol",
-				WarningCodes:  []string{},
-			})
+			emitDefinition(symbol.FilePath, symbol.ID)
 			if symbol.ContainerID != "" {
 				emit(RelationRecord{
 					RecordType:    "relation",
@@ -5094,7 +5105,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	// building the closure up front costs nothing for repositories without
 	// TypeScript namespaces.
 	foreignJSNamespaceOf := jsCrossFileNamespaceLookup(ctx, readContent, recordsByFile)
-	typeLikeByShortName := map[string][]SymbolRecord{}
+	// The per-file slices stay fixed throughout resolution. Duplicate type
+	// names need only references to them, even for very large buckets.
+	typeLikeByShortName := map[string][]*SymbolRecord{}
 	if crossFileContainers {
 		for _, file := range files {
 			if shouldStop != nil && shouldStop() {
@@ -5105,8 +5118,8 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				if si%stopPollStride == 0 && shouldStop != nil && shouldStop() {
 					return
 				}
-				if typeLikeKind(records[si].Kind) {
-					indexSymbolName(typeLikeByShortName, records, si)
+				if symbol := &records[si]; typeLikeKind(symbol.Kind) {
+					typeLikeByShortName[symbol.Name] = append(typeLikeByShortName[symbol.Name], symbol)
 				}
 			}
 		}
@@ -5122,6 +5135,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			return
 		}
 		records := recordsByFile[file.Path]
+		emitDefinition := definitionEmitter(repoKey, file.Path, file.ID, emit)
 		for si, symbol := range records {
 			if shouldStop != nil && shouldStop() {
 				return
@@ -5140,7 +5154,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			}
 			if crossFileContainers && symbol.ContainerID == "" && (symbol.Kind == "method" || symbol.Kind == "field") {
 				if parent := containerName(symbol.QualifiedName); parent != "" {
-					if container, ok := resolveContainerAcrossFiles(parent, symbol.FilePath, typeLikeByShortName); ok && container.ID != symbol.ID {
+					if container := resolveContainerAcrossFiles(parent, symbol.FilePath, typeLikeByShortName); container != nil && container.ID != symbol.ID {
 						symbol.ContainerID = container.ID
 						// Write through so later passes (receiver-call scans read
 						// recordsByFile again) see the resolved container too.
@@ -5162,18 +5176,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					graphqlResolvers[endpoint] = append(graphqlResolvers[endpoint], symbol)
 				}
 			}
-			emit(RelationRecord{
-				RecordType:    "relation",
-				FromID:        fileID(repoKey, symbol.FilePath),
-				ToID:          symbol.ID,
-				Type:          "DEFINES",
-				Confidence:    1,
-				Reason:        "symbol parsed from file",
-				RelationScope: "file",
-				Resolution:    "exact",
-				TargetKind:    "symbol",
-				WarningCodes:  []string{},
-			})
+			emitDefinition(symbol.FilePath, symbol.ID)
 			if symbol.ContainerID != "" {
 				emit(RelationRecord{
 					RecordType:    "relation",
@@ -7523,30 +7526,36 @@ func uniqueImplementedMethod(start, name string, methodsByContainer map[string]m
 // type (a Go package — where methods routinely live in sibling files of their
 // receiver type — is a directory), then a workspace-unique type. Ambiguity at
 // the first populated tier resolves to nothing rather than wrongly.
-func resolveContainerAcrossFiles(name, file string, typesByShortName map[string][]SymbolRecord) (SymbolRecord, bool) {
+func resolveContainerAcrossFiles(name, file string, typesByShortName map[string][]*SymbolRecord) *SymbolRecord {
 	candidates := typesByShortName[name]
 	if len(candidates) == 0 {
-		return SymbolRecord{}, false
+		return nil
+	}
+	if len(candidates) == 1 {
+		return candidates[0]
 	}
 	dir := filepath.ToSlash(filepath.Dir(file))
-	var sameFile, sameDir []SymbolRecord
+	var sameFile, sameDir *SymbolRecord
+	var dirCount int
 	for _, candidate := range candidates {
 		switch {
 		case candidate.FilePath == file:
-			sameFile = append(sameFile, candidate)
+			if sameFile != nil {
+				return nil
+			}
+			sameFile = candidate
 		case filepath.ToSlash(filepath.Dir(candidate.FilePath)) == dir:
-			sameDir = append(sameDir, candidate)
+			sameDir = candidate
+			dirCount++
 		}
 	}
-	for _, tier := range [][]SymbolRecord{sameFile, sameDir, candidates} {
-		if len(tier) == 1 {
-			return tier[0], true
-		}
-		if len(tier) > 1 {
-			return SymbolRecord{}, false
-		}
+	if sameFile != nil {
+		return sameFile
 	}
-	return SymbolRecord{}, false
+	if dirCount == 1 {
+		return sameDir
+	}
+	return nil
 }
 
 // pkgQualType is a package-qualified type reference (alias.TypeName), used to

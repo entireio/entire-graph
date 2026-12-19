@@ -101,3 +101,29 @@ func TestProviderSignatureQualifiedImportOverridesLocalType(t *testing.T) {
 		t.Fatalf("unresolved qualified import captured a local type: %+v", got)
 	}
 }
+
+func TestResolveContainerAcrossFilesPrefersNearestUniqueType(t *testing.T) {
+	local := &SymbolRecord{FilePath: "pkg/a.go"}
+	peer := &SymbolRecord{FilePath: "pkg/b.go"}
+	other := &SymbolRecord{FilePath: "elsewhere/a.go"}
+	for _, tc := range []struct {
+		name       string
+		candidates []*SymbolRecord
+		want       *SymbolRecord
+	}{
+		{"missing", nil, nil},
+		{"unique workspace", []*SymbolRecord{other}, other},
+		{"unique directory", []*SymbolRecord{other, peer}, peer},
+		{"local beats ambiguous directory", []*SymbolRecord{peer, peer, local}, local},
+		{"ambiguous file", []*SymbolRecord{local, peer, local}, nil},
+		{"ambiguous directory", []*SymbolRecord{peer, other, peer}, nil},
+		{"ambiguous workspace", []*SymbolRecord{other, other}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			index := map[string][]*SymbolRecord{"T": tc.candidates}
+			if got := resolveContainerAcrossFiles("T", "pkg/a.go", index); got != tc.want {
+				t.Fatalf("got %p, want original record %p", got, tc.want)
+			}
+		})
+	}
+}
