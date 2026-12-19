@@ -59,7 +59,7 @@ before the Brain consumer that retires its duplicate code graph.
 
 ## Store key
 
-A store is a sidecar of one search snapshot entry and shares its key. The key is
+A store is a sidecar of one search snapshot entry. The snapshot key is
 `searchSnapshotKeyForSchema` (`internal/sem/search_cache.go`) and hashes exactly:
 
 - the search cache version and the provider schema version;
@@ -71,6 +71,15 @@ A store is a sidecar of one search snapshot entry and shares its key. The key is
 - the built-in secret rules digest;
 - the **ignore policy**: each `--ignore-file` and `--include-file` path with its
   content, and the repository-root `.graphignore` content or its absence.
+
+Local checkouts with different `local/<name>` keys can share a snapshot.
+`graph context` translates the stored IDs into the requesting checkout's
+namespace, including for ancestor results. Direct SQLite consumers need
+matching IDs on disk. Run `graph index --head` in each checkout to publish
+a separate SQLite file for each additional namespace. These files share
+the snapshot's entry digest and follow the same retention rules. Until a
+matching file exists, `graph store` reports `store_unavailable:true`.
+The descriptor's `header.repo_root` always names the requesting checkout.
 
 A trigger that wants to know when a new store is needed (Brain's watch step) can
 therefore watch three inputs: the HEAD tree, the provider version from

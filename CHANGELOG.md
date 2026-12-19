@@ -247,6 +247,11 @@ auto-generated notes on
   parsing and disappear from the index. Constraint recovery preserves commas,
   surrounding declarations and source locations; cached snapshots are rebuilt.
 
+- Local checkouts that share a search cache now get their own symbol, test
+  and relation IDs from `graph context`, including ancestor results. Running
+  `graph index --head` in each checkout also gives direct `graph store` readers
+  matching IDs without replacing another checkout's store.
+
 - Partial clones (`--filter=blob:none`, or any repository with a promisor
   remote) are no longer refused outright when the Git that runs in them is
   2.45.1 or newer (or, on an older release line, 2.39.4+, 2.40.2+, 2.41.1+,
