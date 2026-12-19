@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "52195fe7ad3c",
+  "session_id": "01a287fd-8f83-77b0-8816-88a7644ab48c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-19T08:28:21.335046Z",
+  "branch": "codex/review-398",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "cmd/grammar-refresh/copy_test.go"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "checkpoint_transcript_start": 4911,
+  "transcript_lines_at_start": 4911,
+  "compact_transcript_start": 567,
+  "token_usage": {
+    "input_tokens": 12061,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3135592,
+    "output_tokens": 4619,
+    "api_call_count": 17
+  },
+  "redaction": {
+    "replacements": 353,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 352,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 11
+  }
+}
