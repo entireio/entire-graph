@@ -62,10 +62,20 @@ func sharedHeaderBuild() *LocalBuild {
 	}
 }
 
+// Keep fixture bytes intact through both Git repositories, including the
+// temporary checkout created by refresh on systems with core.autocrlf=true.
+func preserveFixtureBytes(t *testing.T) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "false")
+}
+
 // A patch that embedded the header would still apply to a newer revision and
 // pair its parser with the old header. The copy is read from the checkout, so
 // the header always belongs to the revision being vendored.
 func TestRefreshCopiesTheHeaderOfTheRevisionBeingVendored(t *testing.T) {
+	preserveFixtureBytes(t)
 	repo := sharedHeaderRepo(t, "// header at the new revision\n")
 	manifest, root := copyManifest(t, repo, sharedHeaderBuild())
 	if err := refresh(options{Lang: "demo", Ref: "HEAD", ManifestPath: manifest, GrammarsDir: root}); err != nil {
@@ -226,6 +236,7 @@ func TestCommittedManifestLoads(t *testing.T) {
 // and checks it reproduces the vendored scanner files byte for byte. The
 // parser itself comes from the generator, which no test runs.
 func TestFSharpRecipeReproducesVendoredScanner(t *testing.T) {
+	preserveFixtureBytes(t)
 	dir := filepath.Join("..", "..", "internal", "sem", "grammars")
 	committed, err := loadManifest(filepath.Join(dir, "grammars.json"))
 	if err != nil {
