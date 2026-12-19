@@ -1,0 +1,99 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "f4754fac9882",
+  "session_id": "01a28f46-01a7-74c1-b01a-6cfb606ff689",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-19T23:04:34.067521Z",
+  "branch": "codex/graph-rust-core-spike",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    "bench/rust-production/compare.py",
+    "bench/rust-production/src/c.rs",
+    "bench/rust-production/src/relations.rs",
+    "bench/rust-production/src/structure.rs",
+    "bench/rust-production/src/syntax.rs",
+    "bench/rust-production/test_compare.py",
+    "bench/rust-standalone/.gitignore",
+    "bench/rust-standalone/Cargo.lock",
+    "bench/rust-standalone/Cargo.toml",
+    "bench/rust-standalone/README.md",
+    "bench/rust-standalone/build.rs",
+    "bench/rust-standalone/src/edges.rs",
+    "bench/rust-standalone/src/edges/imports.rs",
+    "bench/rust-standalone/src/edges/modules.rs",
+    "bench/rust-standalone/src/edges/python.rs",
+    "bench/rust-standalone/src/edges/routes.rs",
+    "bench/rust-standalone/src/edges/shell.rs",
+    "bench/rust-standalone/src/fallback.rs",
+    "bench/rust-standalone/src/inventory.rs",
+    "bench/rust-standalone/src/inventory/languages.rs",
+    "bench/rust-standalone/src/inventory/platform.rs",
+    "bench/rust-standalone/src/inventory/vendor.rs",
+    "bench/rust-standalone/src/main.rs",
+    "bench/rust-standalone/src/model.rs",
+    "bench/rust-standalone/src/routes.rs",
+    "bench/rust-standalone/src/stream.rs",
+    "bench/rust-standalone/src/symbols.rs",
+    "bench/rust-standalone/src/syntax.rs",
+    "bench/rust-standalone/src/syntax/mask.rs",
+    "bench/rust-standalone/src/syntax/proto.rs",
+    "bench/rust-standalone/src/syntax/recovery.rs",
+    "bench/rust-standalone/src/syntax/secondary.rs",
+    "bench/rust-standalone/src/yaml.rs",
+    "bench/rust-standalone/src/yaml/resources.rs",
+    "bench/rust-standalone/test_snapshot.py",
+    "bench/rust-standalone/trials.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "95fd7e1006b5",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 231258,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 26390204,
+    "output_tokens": 46084,
+    "api_call_count": 209,
+    "subagent_tokens": {
+      "input_tokens": 565465,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 42039021,
+      "output_tokens": 91319,
+      "api_call_count": 379
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1493498,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 180446108,
+    "output_tokens": 298113,
+    "api_call_count": 1332,
+    "subagent_tokens": {
+      "input_tokens": 2169397,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 195081281,
+      "output_tokens": 325755,
+      "api_call_count": 1516
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 554,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 598,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 18
+  }
+}
