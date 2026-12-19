@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"bytes"
 	"context"
 	"unicode"
 	"unicode/utf8"
@@ -55,6 +56,11 @@ const jsxBareAmpersandPollStride = 512
 // accepted. It is nil otherwise, including when a pass fails for another
 // reason: the last complete parse then stands, errors and all.
 func reparseJSXBareAmpersands(ctx context.Context, parser *sitter.Parser, tree *sitter.Tree, src []byte) (*sitter.Tree, []byte, error) {
+	// Both parsing phases pass every JS/TS tree here. Skip the walk for
+	// clean trees and for errors unrelated to ampersands.
+	if root := tree.RootNode(); !validNode(root) || !root.HasError() || bytes.IndexByte(src, '&') < 0 {
+		return tree, src, nil
+	}
 	current, currentSrc := tree, src
 	for pass := 0; pass < jsxBareAmpersandMaxPasses; pass++ {
 		root := current.RootNode()
@@ -178,7 +184,9 @@ func jsxChildrenFollow(node, parent *sitter.Node) bool {
 
 // appendTextRun appends the offsets of the bare `&` in the JSX text run that
 // starts at the first non-space byte at or after start, provided that byte is
-// itself a bare `&`. The run ends at the first `<` or `{`, where a child
+// an `&`. A valid reference can be a child of ERROR instead of jsx_element,
+// so keep scanning past it for a later bare `&` even if that reference
+// cannot anchor a scan itself. The run ends at `<` or `{`, where a child
 // element or expression starts, or at a `>` or `}`, which JSX text may not
 // contain. Character references such as `&amp;` in the run are kept.
 //
@@ -195,7 +203,7 @@ func (s *jsxAmpersandScan) appendTextRun(start int) {
 		s.scanned = make([]bool, len(src))
 	}
 	pos := s.skipRunSpace(start)
-	if pos >= len(src) || s.scanned[pos] || src[pos] != '&' || jsxCharacterReferenceAt(src, pos) {
+	if pos >= len(src) || s.scanned[pos] || src[pos] != '&' {
 		return
 	}
 	for ; pos < len(src) && !s.scanned[pos]; pos++ {

@@ -59,6 +59,15 @@ func TestJSXBareAmpersandParses(t *testing.T) {
 			names: []string{"First", "Second", "Second.render", "Third"},
 		},
 	}
+	// Recovery can place the first character reference directly under an
+	// ERROR and swallow the following declaration. Keep the reference and
+	// continue scanning the text after it.
+	for _, text := range []string{"&amp;&X & Y", "&a;&#999999;&amp;"} {
+		fixtures = append(fixtures, fixture{
+			src:   "export function Component() { return <p>" + text + "</p>; }\nexport function After() {}\n",
+			names: []string{"Component", "After"},
+		})
+	}
 	for _, jsx := range returns {
 		fixtures = append(fixtures, fixture{
 			src:   "export function Component() {\n  return " + jsx + "\n}\n",
@@ -82,8 +91,8 @@ func TestJSXBareAmpersandParses(t *testing.T) {
 			requireJSXAmpersandRouteParses(t, route.path, route.prefix+tc.src, tc.names)
 		}
 	}
-	if IdentityRevision == "8" {
-		t.Fatal("the bare-ampersand correction must invalidate revision-8 cached records")
+	if IdentityRevision == "10" {
+		t.Fatal("the bare-ampersand correction must invalidate revision-10 cached records")
 	}
 }
 
@@ -181,7 +190,7 @@ func TestJSXBareAmpersandOffsetsSkipCode(t *testing.T) {
 // a character reference in the run must still be kept.
 func TestJSXTextRunScansEachByteOnce(t *testing.T) {
 	t.Parallel()
-	src := []byte(strings.Repeat("&; ", 4000) + "&amp; <")
+	src := []byte("&amp;" + strings.Repeat("&; ", 4000) + "&amp; <")
 	var anchors, want []int
 	for pos := range src {
 		if src[pos] == '&' && !jsxCharacterReferenceAt(src, pos) {
@@ -190,7 +199,7 @@ func TestJSXTextRunScansEachByteOnce(t *testing.T) {
 		}
 	}
 	// A whitespace anchor too: its scan skips to the next `&`.
-	anchors = append(anchors, 2)
+	anchors = append(anchors, 0, len("&amp;")+2)
 	forward := slices.Clone(anchors)
 	reverse := slices.Clone(anchors)
 	slices.Reverse(reverse)
@@ -310,6 +319,36 @@ func TestJSXCharacterReferenceMatchesGrammar(t *testing.T) {
 			if parsed := !parseTree(t, grammar, src).RootNode().HasError(); parsed != want {
 				t.Errorf("grammar parses %q cleanly = %v, matcher says %v", ref, parsed, want)
 			}
+		}
+	}
+}
+
+// The relation phase parses the file independently. Error recovery must not
+// turn text into a namespace call or hide calls in real expressions.
+func TestJSXBareAmpersandScopeCalls(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		text string
+		want []int
+	}{
+		{"Tom & N.g() & Co", []int{3}},
+		{"Tom & Jerry & Co {N.g()}", []int{2, 3}},
+	} {
+		src := "namespace N { export function g() {return 1;} }\n" +
+			"export function View() {return <p>" + tc.text + "</p>;}\n" +
+			"export function After() { return N.g(); }\n"
+		state, err := newJSScanState(context.Background(), "page.tsx", src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lines []int
+		for _, call := range state.calls {
+			if strings.Join(call.parts, ".") == "N.g" {
+				lines = append(lines, call.line)
+			}
+		}
+		if !slices.Equal(lines, tc.want) {
+			t.Errorf("%q: N.g() call lines = %v, want %v", tc.text, lines, tc.want)
 		}
 	}
 }
