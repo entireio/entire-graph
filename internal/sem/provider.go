@@ -51,11 +51,27 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 9: SQL is parsed by tree-sitter-sql v0.3.13 (internal/sem/grammars/sql)
+	// Revision 12: SQL is parsed by tree-sitter-sql v0.3.13 (internal/sem/grammars/sql)
 	// instead of a March 2025 snapshot. Schema-qualified ALTER TYPE and DROP
 	// INDEX and EXTRACT(field FROM ...) now parse, so migrations flagged before
 	// yield their declarations, and recovery in files that still have syntax
 	// errors changes which declarations survive.
+	//
+	// Revision 11: a bare `&` in JSX text ("Terms & Privacy") or in a JSX
+	// attribute string (`href="/s?q=1&page=2"`) no longer fails the parse of a
+	// .tsx, .jsx or .js file (issue #409). Those files parsed with an ERROR node
+	// before; they now parse cleanly and may yield declarations and relations the
+	// recovered tree lost. The caches are keyed on the source tree, so revision-10
+	// records would keep serving the E_PARSE_ERROR.
+	//
+	// Revision 10: Rust is parsed by the vendored tree-sitter-rust v0.24.2
+	// grammar, regenerated at ABI 14, instead of the older one bundled with
+	// go-tree-sitter.
+	//
+	// Revision 9: only HCL `block` nodes become symbols. A Rust, Scala or Elixir
+	// block holding a bare identifier (`{ n }`, `(x)`) was emitted as a block
+	// symbol named after that identifier, which then showed up as a caller of
+	// the enclosing function. Snapshots cached under revision 8 still hold them.
 	//
 	// Revision 8: recover PostgreSQL identity columns, named CHECK constraints,
 	// and DO blocks with LANGUAGE clauses while preserving static declarations.
@@ -92,7 +108,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "9"
+	IdentityRevision     = "12"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)

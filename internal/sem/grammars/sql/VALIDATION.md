@@ -2,11 +2,13 @@
 
 Compared on linux/amd64 against main at
 `5400594834ce68d4fb20b1a0c0aa064b34dd98f7` (identity revision 8, the March
-2025 grammar) and this tree (v0.3.13 with `compatibility.patch`). Each corpus
+2025 grammar) and the initial v0.3.13 patch for qualified
+`ALTER TYPE` names. The comparison predates the identifier and alias fixes
+described in [README.md](README.md). Each corpus
 is every tracked `.sql` file of the repository at the listed commit, copied
 into a fresh repository and indexed with `snapshot --worktree --format
 ndjson`, so masking, entity extraction and relation resolution all run as in a
-real index. The first eleven commits are the ones pinned in
+real index. The first nine commits are the ones pinned in
 `bench/repos.lock.json`; the three Prisma applications are not in the lock and
 were read at their default branch on 2026-12-15.
 
@@ -52,16 +54,27 @@ hand-written statements outside this change: a schema-qualified cast
 `UPDATE ... FROM`. The remaining prisma/prisma failures are its deliberately
 invalid fixtures and its MySQL, SQLite and SQL Server fixtures.
 
+## Identifier compatibility
+
+A separate check of 687 synthetic files compared the previous grammar,
+the initial patch and the current patch. It covered identifiers and aliases
+that overlap with new keywords, the three Prisma examples and controls.
+The initial patch introduced 94 parse failures on files the previous grammar
+accepted. The current patch fixes 81 of those, including every tested
+`object_id` expression. The remaining 13 use the implicit alias `qualify`
+(see [README.md](README.md)). All three Prisma examples parse cleanly.
+
 ## Grammar and size
 
-- Upstream's corpus at the recorded commit, with the patch applied: all 574
-  parse tests (573 upstream, nine of them updated for the patched `ALTER TYPE`
-  shape, plus one for a schema-qualified name) and the highlight tests pass.
+- Upstream's corpus at the recorded commit, with the patch applied: 574
+  positive cases (573 upstream, nine updated for the patched `ALTER TYPE`
+  shape, plus one for a schema-qualified name), seven expected errors and
+  all four highlight files pass.
   Without the patch, `alter_type` takes a bare `identifier`, so the
   schema-qualified form is still an error.
 - `go run ./cmd/grammar-refresh -lang sql -ref v0.3.13` reproduces the vendored
   files byte for byte.
-- `parser.c` grows from 14.5 MB (14,876 states) to 46.9 MB (32,966 states),
-  below Julia's 54.7 MB. The linux/amd64 binary grows from 97.6 MB to
-  108.8 MB. No timing is quoted here: none was taken as a registered run (see
-  `docs/benchmarks.md`).
+- `parser.c` grows from 14.5 MB (14,876 states) to 47.5 MB (33,075 states).
+  On macOS amd64 with Go 1.27.1, `go build -trimpath -ldflags '-s -w'`
+  produces a 99.7 MB CLI, up from 88.3 MB on `371b9311`. These are decimal
+  sizes. No timing was measured.

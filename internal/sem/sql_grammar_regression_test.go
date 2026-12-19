@@ -65,6 +65,31 @@ CREATE VIEW "public"."Ages" AS
 	}
 }
 
+// New dialect-specific keywords in v0.3.13 must still work as ordinary
+// PostgreSQL identifiers. In particular, a column named object_id must not
+// require the argument list of SQL Server's OBJECT_ID function.
+func TestSQLGrammarPreservesIdentifiers(t *testing.T) {
+	t.Parallel()
+	for _, query := range []string{
+		"SELECT object_id FROM t",
+		"SELECT ObJeCt_Id, t.object_id FROM t WHERE object_id = 1 ORDER BY object_id",
+		"SELECT object_id.id FROM object_id",
+		"SELECT object_id(id) FROM t",
+		"SELECT OBJECT_ID(N'dbo.items', N'U')",
+		"SELECT pivot.id FROM t pivot WHERE pivot.id = 1",
+		"SELECT 1 FROM t unpivot",
+		"SELECT qualify.id FROM t AS qualify",
+		"SELECT id FROM t QUALIFY row_number() OVER (ORDER BY id) = 1",
+		"SELECT 1 FROM t refresh",
+		"SELECT 1 FROM t while",
+	} {
+		entities, _, status := TreeSitterParser{}.ParseWithStatus("migration.sql", "CREATE VIEW v AS "+query+";")
+		if status.ParseError || countEntity(entities, "view", "v") != 1 {
+			t.Errorf("%s: status=%+v, entities=%v", query, status, entityNames(entities))
+		}
+	}
+}
+
 // compatibility.patch is the only reason ALTER TYPE accepts a qualified name:
 // upstream v0.3.13 still takes a bare identifier there. A refresh that loses
 // the patch would bring the error back for every enum change Prisma writes, so

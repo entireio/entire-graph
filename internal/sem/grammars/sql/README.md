@@ -18,6 +18,17 @@ Upstream still accepts only a bare identifier there. The patch also updates the
 expected trees of upstream's nine `ALTER TYPE` corpus tests and adds one for a
 schema-qualified name.
 
+The patch keeps `object_id` usable as a PostgreSQL column, table or function
+name. The grammar considers both an ordinary identifier and the SQL Server
+`OBJECT_ID(...)` form when it sees an opening parenthesis. It also accepts
+`pivot`, `unpivot`, `refresh` and `while` as implicit table aliases
+in the same position where the previous grammar accepted them.
+
+One compatibility limit remains. The new grammar treats `QUALIFY` after a
+table name as the start of a window filter. A PostgreSQL query such as
+`SELECT 1 FROM t qualify` now reports a parse error. Explicit aliases such
+as `FROM t AS qualify` still parse.
+
 The manifest's `local_build` entry records the patch and generator version, so
 regenerating needs Node.js (`npx`) and one command from the repository root:
 
@@ -30,8 +41,8 @@ vendored files byte for byte. A newer ref uses the latest tree-sitter-cli and
 stops if the patch no longer applies; reconcile the patch, then run it again.
 To check the patch against upstream's corpus, apply it to a checkout of the
 recorded commit, run `npx tree-sitter-cli@0.24.7 generate --abi 14` there to
-build the parser, then `npx tree-sitter-cli@0.24.7 test`; all 574 corpus tests
-and the highlight tests pass. The CLI caches the compiled parser by grammar
+build the parser, then `npx tree-sitter-cli@0.24.7 test`; all 581 corpus cases
+(including seven expected errors) and the highlight tests pass. The CLI caches the compiled parser by grammar
 name in a per-user directory (`~/.cache/tree-sitter/lib/sql.so` on Linux; the
 location and extension differ by platform), so a second checkout of this
 grammar can silently reuse the first one's parser. Give each checkout its own
