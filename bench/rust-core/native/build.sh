@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the same pinned runtime and grammars for both experimental consumers.
+# Build the pinned runtime and grammars for the standalone Rust prototype.
 set -eu
 cd "$(dirname "$0")"
 ts=$(cd ../../.. && GOPROXY=off go list -m -f '{{.Dir}}' github.com/smacker/go-tree-sitter)

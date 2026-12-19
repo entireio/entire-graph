@@ -1,0 +1,119 @@
+"""Refuse timing until all production snapshot bytes match. Check timed runs too."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def inspect(path):
+    with path.open("rb") as f:
+        header = json.loads(f.readline())
+        size = f.seek(0, os.SEEK_END)
+        window = min(size, 65536)
+        while True:
+            f.seek(size - window)
+            lines = f.read().rstrip(b"\n").rsplit(b"\n", 1)
+            if len(lines) == 2 or window == size:
+                break
+            window = min(size, 2 * window)
+        summary = json.loads(lines[-1])
+    if (header["profile"] != "fast" or not header["tree"]
+            or summary.get("record_type") != "summary"
+            or not summary["stats"]["symbols"] or not summary["stats"]["relations"]):
+        raise ValueError(f"{path} lacks a complete nonempty fast snapshot stream")
+    return dict(tree=header["tree"], stats=summary["stats"], bytes=size, sha256=digest(path))
+
+
+def run(binary, repo, output):
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("GIT_", "ENTIRE_", "GOGC", "GOMEMLIMIT", "GOMAXPROCS", "GODEBUG"))}
+    env.update(GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1")
+    load = os.getloadavg()[0]
+    with output.open("wb") as stream:
+        start = time.monotonic()
+        with subprocess.Popen([binary, repo], stdout=stream, env=env) as child:
+            _, status, usage = os.wait4(child.pid, 0)
+            wall = time.monotonic() - start
+            child.returncode = os.waitstatus_to_exitcode(status)
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode, child.args)
+    divisor = 1048576 if sys.platform == "darwin" else 1024
+    return dict(wall_s=round(wall, 3), cpu_s=round(usage.ru_utime + usage.ru_stime, 3),
+                rss_mib=round(usage.ru_maxrss / divisor, 2), load1=round(load, 2))
+
+
+def verify(reference, candidate, name):
+    if subprocess.run(["cmp", "-s", reference, candidate]).returncode:
+        with reference.open("rb") as a, candidate.open("rb") as b:
+            n = 0
+            while True:
+                left, right = a.readline(), b.readline()
+                n += 1
+                if left != right or not left:
+                    raise ValueError(f"{name} mismatch at record {n}: {left[:360]!r} vs {right[:360]!r}")
+
+
+def compare(args):
+    machines = {"go": args.go.resolve(), "hybrid": args.hybrid.resolve()}
+    if machines["go"].samefile(machines["hybrid"]) or digest(machines["go"]) == digest(machines["hybrid"]):
+        raise ValueError("the two executables are identical")
+    report = {"binaries": {k: digest(v) for k, v in machines.items()}, "parity": {}, "runs": []}
+    args.work.mkdir(exist_ok=True, parents=True)
+    # Keep one Go output per repository for byte comparisons. The scratch
+    # output is truncated on each pass. Hashing and cmp are outside timing.
+    with tempfile.TemporaryDirectory(dir=args.work) as tmp:
+        tmp = Path(tmp)
+        trial = tmp / "trial"
+        refs = []
+        for i, repo in enumerate(args.repos):
+            name = repo.name
+            if name in report["parity"]:
+                raise ValueError("repository basenames must be unique")
+            ref = tmp / str(i)
+            print("Verifying", name, file=sys.stderr, flush=True)
+            run(machines["go"], repo, ref)
+            run(machines["hybrid"], repo, trial)
+            verify(ref, trial, name)
+            info = inspect(ref)
+            print("Matched", name, info, file=sys.stderr, flush=True)
+            report["parity"][name] = info
+            refs.append(ref)
+        for pair in range(args.pairs):
+            for i, (repo, ref) in enumerate(zip(args.repos, refs)):
+                order = list(machines)
+                if (i + pair) % 2:
+                    order.reverse()
+                for engine in order:
+                    sample = run(machines[engine], repo, trial)
+                    verify(ref, trial, repo.name)
+                    row = dict(repo=repo.name, engine=engine, pair=pair + 1, **sample)
+                    print(row, file=sys.stderr, flush=True)
+                    report["runs"].append(row)
+    return report
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--go", required=True, type=Path)
+    cli.add_argument("--hybrid", required=True, type=Path)
+    cli.add_argument("--work", required=True, type=Path)
+    cli.add_argument("--pairs", type=int, default=1)
+    cli.add_argument("repos", nargs="+", type=Path)
+    args = cli.parse_args()
+    if args.pairs < 1 or sys.platform not in ("darwin", "linux"):
+        cli.error("requires at least one pair on macOS or Linux")
+    print(json.dumps(compare(args), indent=2))

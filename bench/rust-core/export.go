@@ -1,6 +1,6 @@
 //go:build ignore
 
-// Export the same fast-profile topology to both experimental graph engines.
+// Export the fast-profile topology for the standalone Rust prototype.
 // Run this file explicitly from the root module. No CLI or schema changes.
 package main
 

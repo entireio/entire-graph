@@ -1,15 +1,10 @@
-# Experimental graph core
+# Standalone Rust prototype
 
-This local experiment has two modes. Both use a compact Rust graph and
-a Go control with the same layout. Neither executable is required to build
-or run Entire Graph.
-
-* [Source mode](SOURCE.md) reads raw Git blobs and builds relations
-  independently in Rust and Go using the same native Tree-sitter grammars.
-  See [end-to-end measurements](SOURCE_RESULTS.md).
-* Projection mode below uses the existing Go provider to parse a committed
-  tree and resolve relations once. The standalone executables use only
-  their standard libraries in this mode.
+This historical prototype works on a limited graph. See the [production
+experiment](../rust-production/README.md) for the comparison with the Go
+provider. The prototype can parse a subset of languages directly in
+[source mode](SOURCE.md), or load an EGR1 projection exported by the Go
+provider as shown below. Neither mode provides the full provider contract.
 
 ## Run it
 
@@ -23,26 +18,24 @@ set -eu
 work=$(mktemp -d)
 spike=bench/rust-core
 go build -o "$work/export" "$spike/export.go"
-(cd "$spike/go-control" && go build -o "$work/go-control" .)
 cargo build --manifest-path "$spike/Cargo.toml" --locked --offline --release --target-dir "$work/target"
 rust="$work/target/release/rust-core"
 
 "$work/export" . > "$work/graph.egr" 2> "$work/summary.json"
 "$rust" < "$work/graph.egr"
 "$rust" neighbors StreamSnapshot < "$work/graph.egr"
-python3 "$spike/compare.py" --go "$work/go-control" --rust "$rust" \
-    "$work/graph.egr" StreamSnapshot BuildProviderSnapshotWithOptions missing
+"$rust" query StreamSnapshot BuildProviderSnapshotWithOptions missing < "$work/graph.egr"
 ```
 
 Check the export exit status and read `summary.json` for the provider's
 diagnostics and partial failures. The fast profile runs without a file count
 limit. Normal ignore, file size and parsing rules still apply. The exporter
-also supports a direct pipe into either engine. Keep generated graphs outside
+also supports a direct pipe into the Rust executable. Keep generated graphs outside
 version control since they include repository identifiers.
 
 ## What this measures
 
-The executables intern stable IDs as dense 32-bit integers. Each builds a
+The executable interns stable IDs as dense 32-bit integers. It builds a
 short-name index and compressed sparse row arrays for outgoing and incoming
 edges. Outgoing entries retain relation types. Incoming entries contain only
 source IDs. Parallel edges, self-loops and repeated names are preserved.
@@ -59,19 +52,8 @@ A high-degree file can therefore connect many symbols.
   FNV-1a 64-bit checksum over the visited little-endian 32-bit node numbers
   in discovery order. Node numbers are local to the input stream.
 * `dump` emits the topology grouped by UTF-8 symbol name, then by first-seen
-  source ID, with ties in input order. This lets two engines compare every
-  typed edge and symbol mapping. Replaying a dump can change the original
+  source ID, with ties in input order. Replaying a dump can change the original
   encounter order and dense numbering.
-
-The comparison script checks counts, SHA-256 of both dumps and the query
-results before timing. Timed runs alternate execution order and report
-individual values and medians. A fresh process reads the fixture, builds its
-indexes, traverses the requested names and exits. Timings include process
-startup and teardown. Source parsing, relation resolution and fixture export
-are outside the measurement. The Go control uses the same compact layout
-as the Rust prototype. Production `index`, `query` and `neighbors` do more
-work, including metadata, cache handling, ranking or filtering. These figures
-cannot predict an end-to-end speedup.
 
 ## Private fixture format
 
@@ -90,10 +72,4 @@ local input that fits in memory.
 
 ```sh
 (cd bench/rust-core && cargo test --offline --locked)
-(cd bench/rust-core/go-control && go test -race ./...)
 ```
-
-## Initial measurements
-
-[Benchmark results and interpretation](RESULTS.md) cover Linux 6.12,
-Angular 19.0.0 and Kubernetes 1.32.0.

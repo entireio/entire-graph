@@ -1,5 +1,4 @@
-"""Integration check for both source-enabled executables on a local Git tree."""
-import json
+"""Integration check for the source-enabled Rust executable on a local Git tree."""
 import os
 from pathlib import Path
 import subprocess
@@ -7,7 +6,7 @@ import sys
 import tempfile
 
 
-def main(go, rust):
+def main(rust):
     with tempfile.TemporaryDirectory() as root:
         repo = Path(root)
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -37,10 +36,11 @@ def main(go, rust):
         git("add", ".")
         git("-c", "user.name=Test", "-c", "user.email=t@example.org",
             "commit", "-qm", "source fixture", "--no-gpg-sign")
-        (repo / "b.go").unlink()  # Both readers must still see HEAD.
-        for binary in (go, rust):
+        (repo / "b.go").unlink()  # The reader must still see HEAD.
+        previous = None
+        for jobs in ("1", "3"):
             probe = subprocess.run(
-                [binary, "--source", repo, "2"], check=True, capture_output=True,
+                [rust, "--source", repo, jobs, "query", "Start", "twice", "View", "run", "missing"], check=True, capture_output=True,
                 text=True, env=env,
             )
             diagnostics = probe.stderr.splitlines()
@@ -50,21 +50,12 @@ def main(go, rust):
             assert diagnostics[2] == (
                 "FACTS defines=7 contains=1 imports=1 calls=2 unresolved=0"
             ), diagnostics
-        script = Path(__file__).with_name("compare.py")
-        previous = None
-        for jobs in ("1", "3"):
-            result = subprocess.run(
-                [sys.executable, script, "--go", go, "--rust", rust, "--pairs", "1",
-                 "--source-jobs", jobs, repo, "Start", "twice", "View", "run", "missing"],
-                check=True, stdout=subprocess.PIPE, env=env,
-            )
-            data = json.loads(result.stdout)
-            assert [v.split()[0] for _, v in data["queries"]] == ["1", "1", "1", "1", "0"]
-            assert data["queries"][0][1].startswith("1 2 1 ")
-            current = (data["dump_sha256"], data["queries"])
+            rows = probe.stdout.splitlines()
+            assert [v.split()[0] for v in rows] == ["1", "1", "1", "1", "0"]
+            assert rows[0].startswith("1 2 1 ")
             if previous is not None:
-                assert current == previous
-            previous = current
+                assert previous == rows
+            previous = rows
 
 
 if __name__ == "__main__":
