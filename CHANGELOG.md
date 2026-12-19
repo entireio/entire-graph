@@ -79,6 +79,10 @@ auto-generated notes on
 
 ### Changed
 
+- Rust now uses tree-sitter-rust 0.24.2 at ABI 14. Raw borrows
+  (`&raw const`, `&raw mut`), `gen` blocks, async closures, precise captures
+  and shebang lines now parse correctly. Identity revision 10 invalidates
+  snapshots built with the previous grammar.
 - The sqlite search store is now written and read by default. `index --head`
   and a cold `--head` lookup (`def`, `neighbors`, `impact`, `explain`) write it
   beside the gz cache entry, so `graph store` and `graph context` find it without

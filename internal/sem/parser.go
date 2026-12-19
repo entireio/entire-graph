@@ -24,6 +24,7 @@ import (
 	objc "github.com/entireio/entire-graph/internal/sem/grammars/objc"
 	perl "github.com/entireio/entire-graph/internal/sem/grammars/perl"
 	rlang "github.com/entireio/entire-graph/internal/sem/grammars/r"
+	rust "github.com/entireio/entire-graph/internal/sem/grammars/rust"
 	swift "github.com/entireio/entire-graph/internal/sem/grammars/swift"
 	zig "github.com/entireio/entire-graph/internal/sem/grammars/zig"
 	"github.com/entireio/entire-graph/internal/sem/pgsql"
@@ -45,7 +46,6 @@ import (
 	"github.com/smacker/go-tree-sitter/protobuf"
 	"github.com/smacker/go-tree-sitter/python"
 	"github.com/smacker/go-tree-sitter/ruby"
-	"github.com/smacker/go-tree-sitter/rust"
 	"github.com/smacker/go-tree-sitter/scala"
 	treesittertsx "github.com/smacker/go-tree-sitter/typescript/tsx"
 	treesitterts "github.com/smacker/go-tree-sitter/typescript/typescript"
@@ -1027,6 +1027,7 @@ var rustItemWrapperMacroName = regexp.MustCompile(`^cfg_[A-Za-z0-9_]*$`)
 // whitespace so the contents parse at identical byte offsets. Wrappers nest
 // (`cfg_net! { cfg_io! { ... } }`), so unwrapping iterates to a fixed point.
 func maskRustUnsupportedSyntax(ctx context.Context, content string) string {
+	content = maskRustSplitInnerAttribute(content)
 	if !rustItemWrapperMacroHint.MatchString(content) {
 		return content
 	}
@@ -1038,6 +1039,54 @@ func maskRustUnsupportedSyntax(ctx context.Context, content string) string {
 		}
 	}
 	return string(src)
+}
+
+// tree-sitter-rust 0.24.2 can read a leading #! as a shebang even
+// after comments. Move it next to the attribute bracket so that the byte
+// offsets from the bracket onward and all declaration lines stay intact.
+func maskRustSplitInnerAttribute(content string) string {
+	if !strings.Contains(content, "#!") {
+		return content
+	}
+	first := rustAfterLeadingComments(content)
+	rest, ok := strings.CutPrefix(first, "#!")
+	if !ok {
+		return content
+	}
+	attr := strings.TrimLeft(rest, " \t\r\n\v\f")
+	gap := rest[:len(rest)-len(attr)]
+	if !strings.HasPrefix(attr, "[") || !strings.Contains(gap, "\n") {
+		return content
+	}
+	return content[:len(content)-len(first)] + gap + "#!" + attr
+}
+
+// Stop at the first token so a later #! in a literal or macro stays untouched.
+func rustAfterLeadingComments(src string) string {
+	src = strings.TrimPrefix(src, "\ufeff")
+	for {
+		src = strings.TrimLeft(src, " \t\r\n\v\f")
+		switch {
+		case strings.HasPrefix(src, "//"):
+			_, src, _ = strings.Cut(src, "\n")
+		case strings.HasPrefix(src, "/*"):
+			src = src[2:]
+			for depth := 1; depth > 0 && len(src) > 0; {
+				switch {
+				case strings.HasPrefix(src, "/*"):
+					depth++
+					src = src[2:]
+				case strings.HasPrefix(src, "*/"):
+					depth--
+					src = src[2:]
+				default:
+					src = src[1:]
+				}
+			}
+		default:
+			return src
+		}
+	}
 }
 
 // unwrapRustItemWrapperMacros blanks one layer of item-position cfg_*! macro
