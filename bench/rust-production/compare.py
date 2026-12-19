@@ -68,8 +68,9 @@ def verify(reference, candidate, name):
 
 
 def compare(args):
-    machines = {"go": args.go.resolve(), "hybrid": args.hybrid.resolve()}
-    if machines["go"].samefile(machines["hybrid"]) or digest(machines["go"]) == digest(machines["hybrid"]):
+    candidate = "rust" if args.rust is not None else "hybrid"
+    machines = {"go": args.go.resolve(), candidate: getattr(args, candidate).resolve()}
+    if machines["go"].samefile(machines[candidate]) or digest(machines["go"]) == digest(machines[candidate]):
         raise ValueError("the two executables are identical")
     report = {"binaries": {k: digest(v) for k, v in machines.items()}, "parity": {}, "runs": []}
     args.work.mkdir(exist_ok=True, parents=True)
@@ -85,8 +86,13 @@ def compare(args):
                 raise ValueError("repository basenames must be unique")
             ref = tmp / str(i)
             print("Verifying", name, file=sys.stderr, flush=True)
-            run(machines["go"], repo, ref)
-            run(machines["hybrid"], repo, trial)
+            if args.references is None:
+                run(machines["go"], repo, ref)
+            else:
+                # Resume from untimed Go output. Timing always runs both
+                # executables and independently checks their complete output.
+                ref = args.references / (name + ".ndjson")
+            run(machines[candidate], repo, trial)
             verify(ref, trial, name)
             info = inspect(ref)
             print("Matched", name, info, file=sys.stderr, flush=True)
@@ -109,7 +115,11 @@ def compare(args):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--go", required=True, type=Path)
-    cli.add_argument("--hybrid", required=True, type=Path)
+    alternative = cli.add_mutually_exclusive_group(required=True)
+    alternative.add_argument("--hybrid", type=Path)
+    alternative.add_argument("--rust", type=Path, help="standalone Rust executable")
+    cli.add_argument("--references", type=Path,
+                     help="reuse untimed Go streams named REPO_BASENAME.ndjson")
     cli.add_argument("--work", required=True, type=Path)
     cli.add_argument("--pairs", type=int, default=1)
     cli.add_argument("repos", nargs="+", type=Path)

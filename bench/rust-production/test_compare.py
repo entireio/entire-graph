@@ -2,11 +2,37 @@
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from compare import inspect, verify
+from compare import compare, inspect, verify
 
 
 class StreamParity(unittest.TestCase):
+    def test_mismatch_blocks_timing_or_rejects_timed_output(self):
+        stream = (b'{"profile":"fast","tree":"abc"}\n'
+                  b'{"record_type":"summary","stats":{"symbols":1,"relations":1}}\n')
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            go, rust = work / "go", work / "rust"
+            go.write_text("go")
+            rust.write_text("rust")
+            args = SimpleNamespace(go=go, rust=rust, work=work, references=None,
+                                   repos=[work / "one", work / "two"], pairs=1)
+            for failure in (4, 6):
+                calls = []
+
+                def run(machine, repo, output):
+                    calls.append((machine.name, repo.name))
+                    output.write_bytes(stream + (b" " if len(calls) == failure else b""))
+                    return {}
+
+                with patch("compare.run", run), self.assertRaisesRegex(ValueError, "record 3"):
+                    compare(args)
+                self.assertEqual(len(calls), failure)
+                self.assertEqual(calls[:4], [("go", "one"), ("rust", "one"),
+                                             ("go", "two"), ("rust", "two")])
+
     def test_metadata_only_difference(self):
         with tempfile.TemporaryDirectory() as root:
             a, b = Path(root) / "a", Path(root) / "b"

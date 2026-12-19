@@ -1,0 +1,615 @@
+//! Fast-profile imports and call edges. File order, sorted call names within
+//! each source block, and the final module-level block are part of the stream.
+use crate::model::*;
+use std::collections::{HashMap, HashSet};
+#[path = "../../rust-production/src/relations.rs"]
+mod resolver;
+#[path = "../../rust-production/src/structure.rs"]
+mod structure;
+
+macro_rules! re {
+    ($pattern:literal) => {{
+        static RE: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new($pattern).unwrap());
+        &*RE
+    }};
+}
+mod imports;
+mod modules;
+mod python;
+pub(crate) mod routes;
+mod shell;
+
+fn directory(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |p| p.0)
+}
+fn extension(path: &str) -> &str {
+    path.rsplit('/')
+        .next()
+        .unwrap()
+        .rsplit_once('.')
+        .map_or("", |p| p.1)
+}
+fn stem(path: &str) -> &str {
+    let ext = extension(path);
+    if ext.is_empty() {
+        path
+    } else {
+        &path[..path.len() - ext.len() - 1]
+    }
+}
+fn js(language: &str) -> bool {
+    matches!(language, "JavaScript" | "TypeScript")
+}
+fn scans(language: &str) -> bool {
+    matches!(
+        language,
+        "Bash"
+            | "C#"
+            | "Clojure"
+            | "ClojureScript"
+            | "Dart"
+            | "Elixir"
+            | "Erlang"
+            | "F#"
+            | "Go"
+            | "Groovy"
+            | "Haskell"
+            | "Java"
+            | "JavaScript"
+            | "Julia"
+            | "Kotlin"
+            | "Lua"
+            | "Objective-C"
+            | "OCaml"
+            | "Perl"
+            | "PHP"
+            | "Python"
+            | "R"
+            | "Ruby"
+            | "Rust"
+            | "Scala"
+            | "SQL"
+            | "Swift"
+            | "TypeScript"
+            | "Zig"
+            | "Zsh"
+    )
+}
+fn is_type(s: &Symbol) -> bool {
+    resolver::type_like(s.kind.as_bytes())
+}
+
+type ByName<'a> = HashMap<&'a str, Vec<&'a Symbol>>;
+fn index<'a>(symbols: impl Iterator<Item = &'a Symbol>) -> ByName<'a> {
+    let mut result = ByName::new();
+    for s in symbols.filter(|s| matches!(s.kind.as_str(), "function" | "method") || is_type(s)) {
+        result.entry(&s.name).or_default().push(s);
+    }
+    result
+}
+
+#[allow(dead_code)]
+pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    resolve_masked(inv, emit, &HashMap::new(), &HashSet::new())
+}
+
+pub fn resolve_masked(
+    inv: &Inventory,
+    emit: &mut dyn FnMut(Relation),
+    masks: &HashMap<String, Vec<(usize, usize)>>,
+    handled: &HashSet<String>,
+) {
+    let modules = modules::Modules::new(inv);
+    let global = index(
+        inv.files
+            .iter()
+            .filter(|f| scans(&f.language))
+            .flat_map(|f| f.symbols.iter()),
+    );
+    // Only explicit imports may reach declarations from a language
+    // excluded from the fast call scan. A flat name-sorted index avoids
+    // allocating a hash bucket and vector per C identifier.
+    let mut foreign: Vec<_> = inv
+        .files
+        .iter()
+        .filter(|f| !scans(&f.language))
+        .flat_map(|f| f.symbols.iter())
+        .filter(|s| s.kind == "function" || is_type(s))
+        .collect();
+    foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    for f in &inv.files {
+        if f.skip {
+            continue;
+        }
+        let source = String::from_utf8_lossy(&f.content);
+        let bindings = imports::scan(f, &source, &modules, emit);
+        if !scans(&f.language) {
+            continue;
+        }
+        let file = index(f.symbols.iter());
+        let children = f
+            .symbols
+            .iter()
+            .map(|s| (s.container_id.as_str(), s.name.as_str()))
+            .collect();
+        let calls = Calls {
+            file,
+            global: &global,
+            foreign: &foreign,
+            children,
+            bindings: &bindings,
+            source: f,
+        };
+        let offsets = std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+            .collect::<Vec<usize>>();
+        let mut top = source.as_bytes().to_vec();
+        let route_source = masks.get(&f.path).map(|ranges| {
+            let mut masked = top.clone();
+            for &(a, b) in ranges {
+                if let Some(span) = masked.get_mut(a..b) {
+                    for c in span {
+                        if *c != b'\n' {
+                            *c = b' '
+                        }
+                    }
+                }
+            }
+            String::from_utf8_lossy(&masked).into_owned()
+        });
+        let constants = std::cell::OnceCell::new();
+        for from in &f.symbols {
+            let range = if (js(&f.language) || f.language == "Julia")
+                && from.source_start_byte < from.source_end_byte
+                && from.source_end_byte <= source.len()
+            {
+                from.source_start_byte..from.source_end_byte
+            } else {
+                let Some(&start) = offsets.get(from.start_line.wrapping_sub(1)) else {
+                    continue;
+                };
+                let end = offsets.get(from.end_line).map_or(source.len(), |i| i - 1);
+                start..end
+            };
+            let Some(block) = source.get(range.clone()) else {
+                continue;
+            };
+            for c in &mut top[range.clone()] {
+                if *c != b'\n' {
+                    *c = b' '
+                }
+            }
+            if !is_type(from) {
+                calls.scan(Some(from), block, emit);
+            }
+            if matches!(
+                f.language.as_str(),
+                "Go" | "JavaScript" | "TypeScript" | "C#" | "PHP" | "Ruby" | "Java" | "Python"
+            ) {
+                let masked = route_source
+                    .as_ref()
+                    .and_then(|s| s.get(range))
+                    .unwrap_or(block);
+                routes::scan(&source, masked, from, &constants, handled, emit);
+            }
+        }
+        let mut top = String::from_utf8(top).unwrap();
+        if js(&f.language) {
+            let sig = re!(
+                r"(?m)^[ \t\r]*(?:export\s+)?(?:(?:public|private|protected|readonly|static|abstract|override|declare|async)\s+)*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>{}\n]*>)?\([^{};\n]*\)\s*:\s*[^{};\n]+;?\s*$"
+            );
+            top = sig.replace_all(&top, "").into_owned();
+        }
+        calls.scan(None, &top, emit);
+    }
+}
+
+struct Calls<'a> {
+    source: &'a File,
+    file: ByName<'a>,
+    children: HashSet<(&'a str, &'a str)>,
+    global: &'a ByName<'a>,
+    foreign: &'a [&'a Symbol],
+    bindings: &'a imports::Bindings<'a>,
+}
+
+impl Calls<'_> {
+    fn scan(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
+        let lang = self.source.language.as_str();
+        let id = from.map_or(&self.source.id, |s| &s.id);
+        let methods = matches!(
+            lang,
+            "Java"
+                | "C#"
+                | "C++"
+                | "Dart"
+                | "Elixir"
+                | "Groovy"
+                | "Kotlin"
+                | "Scala"
+                | "Ruby"
+                | "Swift"
+                | "Rust"
+        );
+        let eligible = |s: &&Symbol| {
+            (methods || s.kind != "method")
+                && &s.id != id
+                && (!s.local
+                    || from.is_some_and(|p| {
+                        s.file_path == p.file_path
+                            && (p.start_line..=p.end_line).contains(&s.start_line)
+                    }))
+        };
+        let python = (lang == "Python").then(|| python::mask(block));
+        let block = python.as_deref().unwrap_or(block);
+        let mut names = resolver::scan_names(block, js(lang), lang == "Dart", python.is_some());
+        let owner = from
+            .filter(|_| {
+                python.is_some() && names.keys().any(|name| self.bindings.contains_key(*name))
+            })
+            .and_then(|owner| python::owner_block(block, owner, &self.source.symbols));
+        let owned_calls = owner
+            .as_deref()
+            .map(|s| resolver::scan_names(s, false, false, true));
+        let rust;
+        if lang == "Rust" && block.contains("::") {
+            rust = resolver::masked(block);
+            for cap in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
+                names.insert(cap.get(1).unwrap().as_str(), false);
+            }
+        }
+        if from.is_some() && matches!(lang, "Bash" | "Zsh") {
+            shell::scan(block, &mut names);
+        }
+        for (name, callback_only) in names {
+            if from
+                .is_some_and(|s| s.name == name || self.children.contains(&(s.id.as_str(), name)))
+            {
+                continue;
+            }
+            let mut add = |to: &Symbol, confidence: f64, reason: &str, resolution: &str| {
+                if callback_only && is_type(to) {
+                    return;
+                }
+                emit(Relation {
+                    from_id: id.clone(),
+                    to_id: to.id.clone(),
+                    kind: if is_type(to) { "CONSTRUCTS" } else { "CALLS" }.into(),
+                    confidence: if from.is_some() {
+                        confidence
+                    } else {
+                        confidence.min(0.8)
+                    },
+                    reason: if from.is_some() {
+                        reason
+                    } else {
+                        "top-level call expression resolved to symbol"
+                    }
+                    .into(),
+                    relation_scope: if resolution == "exact" {
+                        "file"
+                    } else {
+                        "module"
+                    }
+                    .into(),
+                    resolution: resolution.into(),
+                    target_kind: "symbol".into(),
+                    ..Default::default()
+                });
+            };
+            let mut local = self
+                .file
+                .get(name)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(eligible);
+            if let Some(to) = local.next() {
+                if local.next().is_none() {
+                    add(
+                        to,
+                        0.92,
+                        "direct call expression resolved to same-file symbol",
+                        "exact",
+                    )
+                }
+                continue;
+            }
+            let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
+            let candidates = all
+                .iter()
+                .copied()
+                .filter(eligible)
+                .filter(|s| s.language == lang || (js(lang) && js(&s.language)));
+            if let Some(bound) = self.bindings.get(name) {
+                if owned_calls
+                    .as_ref()
+                    .is_some_and(|calls| !calls.contains_key(name))
+                {
+                    continue;
+                }
+                let mut imported = candidates
+                    .clone()
+                    .filter(|s| bound.matches(&self.source.path, &s.file_path));
+                if let Some(to) = imported.next() {
+                    let mut implementation = (!to.bodyless).then_some(to);
+                    let mut single = true;
+                    let mut overload = !to.qualified_name.is_empty() && !to.file_path.is_empty();
+                    for next in imported {
+                        single = false;
+                        overload &= to.file_path == next.file_path
+                            && to.language == next.language
+                            && to.qualified_name == next.qualified_name
+                            && to.kind == next.kind;
+                        if !next.bodyless && implementation.replace(next).is_some() {
+                            overload = false
+                        }
+                    }
+                    if let Some(target) = if single {
+                        Some(to)
+                    } else if overload {
+                        implementation
+                    } else {
+                        None
+                    } {
+                        add(
+                            target,
+                            0.86,
+                            "direct call expression resolved through import path",
+                            "import_resolved",
+                        );
+                    }
+                    continue;
+                }
+                if js(lang) {
+                    let mut exported = candidates.filter(|s| {
+                        resolver::exported(s.signature.trim().as_bytes(), name.as_bytes())
+                    });
+                    if let (Some(s), None) = (exported.next(), exported.next()) {
+                        add(
+                            s,
+                            0.64,
+                            "JS/TS imported name matched unique exported workspace symbol",
+                            "import_resolved",
+                        );
+                        continue;
+                    }
+                }
+                let first = self.foreign.partition_point(|s| s.name.as_str() < name);
+                let mut foreign = all
+                    .iter()
+                    .chain(self.foreign[first..].iter().take_while(|s| s.name == name))
+                    .copied()
+                    .filter(eligible)
+                    .filter(|s| bound.matches(&self.source.path, &s.file_path));
+                if let (Some(s), None) = (foreign.next(), foreign.next()) {
+                    add(
+                        s,
+                        0.84,
+                        "direct call expression resolved through imported module path",
+                        "import_resolved",
+                    );
+                }
+            } else if lang == "Go" {
+                let mut sibling =
+                    candidates.filter(|s| directory(&s.file_path) == directory(&self.source.path));
+                if let (Some(s), None) = (sibling.next(), sibling.next()) {
+                    add(
+                        s,
+                        0.8,
+                        "direct call expression resolved to same-package symbol",
+                        "package",
+                    );
+                }
+            }
+        }
+        if let (Some(from), Some(source)) = (from, python) {
+            self.dotted(from, &source, emit);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn file(path: &str, language: &str, content: &str) -> File {
+        File {
+            path: path.into(),
+            language: language.into(),
+            id: format!("file:{path}"),
+            content: content.into(),
+            ..Default::default()
+        }
+    }
+    fn function(f: &mut File, name: &str, line: usize) {
+        f.symbols.push(Symbol {
+            id: format!("{}:{name}", f.path),
+            name: name.into(),
+            qualified_name: name.into(),
+            kind: "function".into(),
+            language: f.language.clone(),
+            file_path: f.path.clone(),
+            start_line: line,
+            end_line: line,
+            ..Default::default()
+        })
+    }
+    #[test]
+    fn resolves_workspace_named_reexport_and_top_level_call() {
+        let mut target = file("pkg/src/lib.ts", "TypeScript", "function run() {}");
+        function(&mut target, "run", 1);
+        let inv = Inventory {
+            files: vec![
+                file(
+                    "app.ts",
+                    "TypeScript",
+                    "import {run} from 'widget';\nrun();",
+                ),
+                file("pkg/package.json", "JSON", r#"{"name":"widget"}"#),
+                file(
+                    "pkg/src/index.ts",
+                    "TypeScript",
+                    "export {run} from './lib';",
+                ),
+                target,
+            ],
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        resolve(&inv, &mut |r| out.push(r));
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].to_id, "file:pkg/src/index.ts");
+        assert_eq!(out[1].to_id, "pkg/src/lib.ts:run");
+        assert_eq!(out[1].resolution, "import_resolved");
+        assert_eq!(out[1].confidence, 0.8);
+    }
+
+    #[test]
+    fn go_package_import_prefers_production_file_and_call_resolves_sibling() {
+        let mut main = file(
+            "app/main.go",
+            "Go",
+            "import \"host/lib\"\nfunc main(){ start() }",
+        );
+        function(&mut main, "main", 2);
+        let mut sibling = file("app/other.go", "Go", "func start() {}");
+        function(&mut sibling, "start", 1);
+        let mut inv = Inventory {
+            files: vec![
+                main,
+                sibling,
+                file("lib/a_test.go", "Go", ""),
+                file("lib/z.go", "Go", ""),
+            ],
+            ..Default::default()
+        };
+        inv.manifests
+            .insert("go.mod".into(), b"module host\n".to_vec());
+        let mut out = Vec::new();
+        resolve(&inv, &mut |r| out.push(r));
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].to_id, "file:lib/z.go");
+        assert_eq!(out[1].to_id, "app/other.go:start");
+        assert_eq!(out[1].resolution, "package");
+    }
+
+    #[test]
+    fn route_scan_honors_claimed_routes_and_byte_masks() {
+        let mut f = file(
+            "main.go",
+            "Go",
+            "func init(){ get(\"/one\"); get(\"/two\"); get(\"/three\") }",
+        );
+        function(&mut f, "init", 1);
+        let inv = Inventory {
+            files: vec![f],
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        resolve_masked(
+            &inv,
+            &mut |r| out.push(r),
+            &HashMap::from([("main.go".into(), vec![(13, 25)])]),
+            &HashSet::from(["/three".into()]),
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].to_id, "external:route:/two");
+    }
+
+    #[test]
+    fn dynamic_imports_handle_static_paths_and_ignore_unknowns() {
+        let f = file(
+            "app.ts",
+            "TypeScript",
+            r#"
+const base = 'libs';
+import(path.join(base, 'one.js'));
+import('/' + 'app' + '/');
+import(unbound);
+"#,
+        );
+        let mut out = Vec::new();
+        resolve(
+            &Inventory {
+                files: vec![f],
+                ..Default::default()
+            },
+            &mut |r| out.push(r.to_id),
+        );
+        assert_eq!(
+            out,
+            ["external:import:/app/", "external:import:libs/one.js"]
+        );
+    }
+
+    #[test]
+    fn python_dotted_alias_calls_do_not_resolve_examples_or_bare_module_names() {
+        let mut f = file(
+            "main.py",
+            "Python",
+            "import helper as h\ndef main(): h.go(); \"h.example()\" # h.fail()",
+        );
+        function(&mut f, "main", 2);
+        let mut helper = file(
+            "helper.py",
+            "Python",
+            "def go(): pass\ndef example(): pass\ndef fail(): pass",
+        );
+        for (i, name) in ["go", "example", "fail"].iter().enumerate() {
+            function(&mut helper, name, i + 1);
+        }
+        let mut out = Vec::new();
+        resolve(
+            &Inventory {
+                files: vec![f, helper],
+                ..Default::default()
+            },
+            &mut |r| {
+                if r.kind == "CALLS" {
+                    out.push(r.to_id)
+                }
+            },
+        );
+        assert_eq!(out, ["helper.py:go"]);
+    }
+
+    #[test]
+    fn shell_commands_track_substitutions_quotes_and_assignments() {
+        let mut out = std::collections::BTreeMap::new();
+        shell::scan("name=$(get-name)\nif yes; then\n  ENV=x run-task\nfi\nlocal note=\"internal-only\"\n# comment\n",&mut out);
+        assert_eq!(
+            out.into_keys().collect::<Vec<_>>(),
+            ["get-name", "run-task", "yes"]
+        );
+    }
+
+    #[test]
+    fn nested_python_import_calls_only_belong_to_inner_function() {
+        let mut f = file(
+            "app.py",
+            "Python",
+            "from lib.py import run\ndef outer():\n  def child():\n    run()\n  child()",
+        );
+        function(&mut f, "outer", 2);
+        f.symbols[0].end_line = 5;
+        function(&mut f, "child", 3);
+        f.symbols[1].end_line = 4;
+        f.symbols[1].container_id = f.symbols[0].id.clone();
+        let mut helper = file("lib/native.c", "C", "void run(void){}");
+        function(&mut helper, "run", 1);
+        let mut out = Vec::new();
+        resolve(
+            &Inventory {
+                files: vec![f, helper],
+                ..Default::default()
+            },
+            &mut |r| {
+                if r.kind == "CALLS" {
+                    out.push(r.from_id)
+                }
+            },
+        );
+        assert_eq!(out, ["app.py:child"]);
+    }
+}

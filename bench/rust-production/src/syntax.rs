@@ -1,7 +1,5 @@
-//! Production AST walk for the Go, TS/TSX, and JS grammars. The pinned
-//! Tree-sitter runtime and tree are borrowed from the provider. No source
-//! bytes or Go pointers survive the synchronous call. The native tree must
-//! remain live until Go has consumed the declaration rows.
+// Shared AST walk for the Go, TS/TSX, and JS grammars. The caller must
+// keep the native tree live until all declaration rows have been consumed.
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -180,6 +178,18 @@ enum Kind {
     Method,
     Variable,
     Field,
+    #[cfg(feature = "standalone")]
+    Struct,
+    #[cfg(feature = "standalone")]
+    Trait,
+    #[cfg(feature = "standalone")]
+    Message,
+    #[cfg(feature = "standalone")]
+    Service,
+    #[cfg(feature = "standalone")]
+    Rpc,
+    #[cfg(feature = "standalone")]
+    Module,
 }
 const BODYLESS: u32 = 1;
 const LOCAL: u32 = 2;
@@ -449,6 +459,7 @@ fn visit(root: Node, src: &[u8], lang: u32, limit: u32, cancelled: &AtomicU32) -
     out
 }
 
+#[cfg(not(feature = "standalone"))]
 #[repr(C)]
 struct Output {
     rows: *const Row,
@@ -460,6 +471,7 @@ struct Output {
 
 // The caller lends the source and atomic flag for the duration of visit.
 // A boxed owner retains the native arrays until Go has copied the data.
+#[cfg(not(feature = "standalone"))]
 #[no_mangle]
 unsafe extern "C" fn rust_syntax_walk(
     node: Node,
@@ -484,6 +496,7 @@ unsafe extern "C" fn rust_syntax_walk(
     }
 }
 
+#[cfg(not(feature = "standalone"))]
 #[no_mangle]
 unsafe extern "C" fn rust_syntax_free(owner: *mut Declarations) {
     drop(unsafe { Box::from_raw(owner) })

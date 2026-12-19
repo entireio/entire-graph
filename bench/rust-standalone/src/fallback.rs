@@ -1,0 +1,244 @@
+use crate::model::*;
+use regex::Regex;
+use std::{collections::HashSet, sync::LazyLock};
+macro_rules! re {
+    ($p:literal) => {{
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($p).unwrap());
+        &*RE
+    }};
+}
+fn slug(s: &str) -> String {
+    re!(r"[^A-Za-z0-9_.:/-]+")
+        .replace_all(s.trim().trim_matches(['"', '\'']), "-")
+        .trim_matches('-')
+        .into()
+}
+fn simple(kind: &str, name: &str, sig: &str, start: usize, end: usize, block: &str) -> Entity {
+    let name = slug(name);
+    Entity {
+        kind: kind.into(),
+        name: if name.is_empty() { kind.into() } else { name },
+        signature: normalize(sig),
+        start_line: start,
+        end_line: end,
+        body_hash: hash(&normalize(block)),
+        ..Default::default()
+    }
+}
+pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
+    let mut result = Parsed::default();
+    let out = &mut result.entities;
+    let text = String::from_utf8_lossy(src);
+    let lines: Vec<_> = text.split('\n').collect();
+    let filename = path.rsplit('/').next().unwrap();
+    let stem = filename.rsplit_once('.').map_or(filename, |x| x.0);
+    match lang {
+        "Dockerfile" => {
+            let mut stages = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| {
+                    l.split_whitespace()
+                        .next()
+                        .is_some_and(|x| x.eq_ignore_ascii_case("from"))
+                })
+                .peekable();
+            while let Some((i, line)) = stages.next() {
+                let end = stages.peek().map_or(lines.len(), |x| x.0);
+                let fields: Vec<_> = line.split_whitespace().skip(2).collect();
+                let name = fields
+                    .windows(2)
+                    .find(|a| a[0].eq_ignore_ascii_case("as"))
+                    .map(|a| a[1].to_owned())
+                    .unwrap_or_else(|| format!("stage{}", out.len() + 1));
+                out.push(Entity {
+                    kind: "stage".into(),
+                    name,
+                    signature: normalize(line),
+                    start_line: i + 1,
+                    end_line: end,
+                    body_hash: hash(&normalize(&lines[i..end].join("\n"))),
+                    ..Default::default()
+                });
+            }
+            return result;
+        }
+        "HTML" => out.push(simple(
+            "document",
+            stem,
+            &format!("html document {stem}"),
+            1,
+            lines.len(),
+            stem,
+        )),
+        "JSON" | "JSON5" | "TOML" | "Make" | "Kustomize" | "CSS" | "Markdown" | "XML" => {}
+        _ => {
+            let base = if stem.is_empty() { filename } else { stem };
+            out.push(simple(
+                "document",
+                base,
+                &format!("{} document {base}", lang.to_lowercase()),
+                1,
+                lines.len(),
+                &text,
+            ));
+            return result;
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut fence = 0;
+    for (i, &line) in lines.iter().enumerate() {
+        let mut add = |kind: &str, name: &str, sig: String, unique: bool| {
+            if !unique || seen.insert((kind.to_owned(), name.to_owned())) {
+                out.push(simple(kind, name, &sig, i + 1, i + 1, line.trim()));
+            }
+        };
+        match lang {
+            "Kustomize" => {
+                if let Some(c) = re!(r"^([A-Za-z_][A-Za-z0-9_-]*):").captures(line.trim()) {
+                    add(
+                        "section",
+                        &format!("kustomize/{}", &c[1]),
+                        format!("section {}", &c[1]),
+                        false,
+                    )
+                }
+            }
+            "JSON" | "JSON5" => {
+                if let Some(c) =
+                    re!(r#"^\s*["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*:"#).captures(line)
+                {
+                    add("section", &c[1], format!("json key {}", &c[1]), true)
+                }
+            }
+            "TOML" => {
+                if let Some(c) = re!(r"^\s*\[+\s*([A-Za-z0-9_.-]+)\s*\]+").captures(line) {
+                    add("section", &c[1], format!("section {}", &c[1]), true)
+                } else if let Some(c) = re!(r"^\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*=").captures(line) {
+                    add("setting", &c[1], format!("setting {}", &c[1]), true)
+                }
+            }
+            "XML" => {
+                if let Some(c) = re!(r"<\s*([A-Za-z_][A-Za-z0-9_.:-]*)\b").captures(line) {
+                    add("element", &c[1], format!("xml element {}", &c[1]), true)
+                }
+            }
+            "Make" => {
+                if let Some(c) = re!(r"^([A-Za-z0-9_.%/-]+)\s*:").captures(line) {
+                    add("target", &c[1], format!("make target {}", &c[1]), false)
+                }
+            }
+            "Markdown" => {
+                if let Some(c) = re!(r"^(#{1,6})\s+(.+)$").captures(line) {
+                    let name = c[2].trim_matches('#').trim();
+                    add(
+                        "section",
+                        &slug(name),
+                        format!("markdown heading {name}"),
+                        false,
+                    )
+                } else if let Some(c) = re!(r"^\x60{3}\s*([A-Za-z0-9_+-]*)").captures(line) {
+                    fence += 1;
+                    let name = if c[1].is_empty() { "text" } else { &c[1] };
+                    add(
+                        "code_fence",
+                        &format!("code_fence_{fence}_{name}"),
+                        format!("markdown code fence {name}"),
+                        false,
+                    )
+                }
+            }
+            "HTML" => {
+                for c in re!(r#"\bid\s*=\s*["']([^"']+)["']"#).captures_iter(line) {
+                    let name = slug(&c[1]);
+                    if !name.is_empty() {
+                        add("element", &name, format!("html id {}", &c[1]), true)
+                    }
+                }
+            }
+            "CSS" => {
+                if let Some(c) = re!(r"^\s*([.#]?[A-Za-z_][A-Za-z0-9_-]*)\s*\{").captures(line) {
+                    add(
+                        "selector",
+                        c[1].trim_start_matches(['.', '#']),
+                        format!("css selector {}", &c[1]),
+                        false,
+                    )
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+    result
+}
+pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
+    for s in &file.symbols {
+        let (confidence, reason, prefix) = match (file.language.as_str(), s.kind.as_str()) {
+            ("JSON" | "JSON5", "section") => (
+                0.65,
+                "JSON project/config key detected",
+                if file.language == "JSON" {
+                    "json"
+                } else {
+                    "json5"
+                },
+            ),
+            ("XML", "element") => (0.65, "XML project/config element detected", "xml"),
+            ("TOML", "section" | "setting") => (0.7, "TOML project/config entry detected", "toml"),
+            ("Make", "target") => (0.75, "Make target configures build automation", "make"),
+            ("Dockerfile", "stage") => (
+                0.85,
+                "Dockerfile stage configures a container image",
+                "docker",
+            ),
+            ("Kustomize", _) => (
+                0.85,
+                "Kustomize manifest configures Kubernetes overlays and resources",
+                "kustomize",
+            ),
+            _ => continue,
+        };
+        emit(Relation {
+            from_id: s.id.clone(),
+            to_id: format!("external:config:{prefix}/{}", s.name),
+            kind: "CONFIGURES".into(),
+            confidence,
+            reason: reason.into(),
+            relation_scope: "external".into(),
+            resolution: "pattern".into(),
+            target_kind: "config".into(),
+            ..Default::default()
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dockerfile_stage_boundaries_and_hash() {
+        let p = parse(
+            "Dockerfile",
+            "Dockerfile",
+            b"FROM image AS build\nRUN echo hi\nFROM runtime\n",
+        );
+        assert_eq!(p.entities.len(), 2);
+        assert_eq!((&*p.entities[0].name, p.entities[0].end_line), ("build", 2));
+        assert_eq!(
+            (&*p.entities[1].name, p.entities[1].end_line),
+            ("stage2", 4)
+        );
+        assert_eq!(
+            p.entities[0].body_hash,
+            hash("FROM image AS build RUN echo hi")
+        );
+    }
+    #[test]
+    fn markdown_slug_preserves_signature_and_duplicate_order() {
+        let p = parse("doc.md", "Markdown", b"# Intro & Usage\n# Intro & Usage\n");
+        assert_eq!(p.entities.len(), 2);
+        assert_eq!(p.entities[0].name, "Intro-Usage");
+        assert_eq!(p.entities[1].signature, "markdown heading Intro & Usage");
+        assert_eq!(p.entities[1].start_line, 2);
+    }
+}

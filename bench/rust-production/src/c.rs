@@ -2,6 +2,7 @@
 //! The scanner operates on bytes, including in files with invalid UTF-8.
 //! Preserve the provider's regex semantics and its line-oriented recovery.
 
+#[cfg(not(feature = "standalone"))]
 use std::{ptr, slice};
 
 // Ordering matches the provider's lexicographic sort and c_bridge.go's table.
@@ -22,10 +23,12 @@ struct Entity {
     end: usize,
 }
 
+#[cfg(not(feature = "standalone"))]
 struct Stop {
     handle: usize,
     callback: extern "C" fn(usize) -> i32,
 }
+#[cfg(not(feature = "standalone"))]
 impl Stop {
     fn stopped(&self) -> bool {
         self.handle != 0 && (self.callback)(self.handle) != 0
@@ -34,7 +37,7 @@ impl Stop {
 
 // stripCodeLiteralsAndComments deliberately preserves newlines and skips
 // the byte immediately following a block comment, even for adjacent comments.
-fn strip(content: &[u8]) -> Vec<u8> {
+pub(crate) fn strip(content: &[u8]) -> Vec<u8> {
     let mut b = content.to_vec();
     let mut i = 0;
     while i < b.len() {
@@ -370,10 +373,9 @@ fn functions(lines: &[&[u8]], out: &mut Vec<Entity>, stop: &Stop) {
     }
 }
 
-fn parse(src: &[u8], stop: &Stop) -> Vec<u8> {
+fn declarations(src: &[u8], stop: &Stop) -> Vec<Entity> {
     let buf = strip(src);
     let lines: Vec<_> = buf.split(|&c| c == b'\n').collect();
-    let originals: Vec<_> = src.split(|&c| c == b'\n').collect();
     let mut entities = Vec::new();
     types(&lines, &mut entities, stop);
     if !stop.stopped() {
@@ -381,6 +383,13 @@ fn parse(src: &[u8], stop: &Stop) -> Vec<u8> {
         entities
             .sort_unstable_by(|a, b| (a.start, a.kind, &a.name).cmp(&(b.start, b.kind, &b.name)));
     }
+    entities
+}
+
+#[cfg(not(feature = "standalone"))]
+fn parse(src: &[u8], stop: &Stop) -> Vec<u8> {
+    let entities = declarations(src, stop);
+    let originals: Vec<_> = src.split(|&c| c == b'\n').collect();
     if entities.is_empty() {
         return Vec::new();
     }
@@ -403,6 +412,7 @@ fn parse(src: &[u8], stop: &Stop) -> Vec<u8> {
 
 // SAFETY: Go keeps the input string and stop handle alive for the call.
 // Only the byte buffer owned by Rust survives the call.
+#[cfg(not(feature = "standalone"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rust_parse_c(
     src: *const u8,
@@ -429,9 +439,43 @@ unsafe extern "C" fn rust_parse_c(
 
 // SAFETY: The bridge releases each nonempty result exactly once with the
 // length returned by rust_parse_c.
+#[cfg(not(feature = "standalone"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rust_free_c(p: *mut u8, size: usize) {
     unsafe {
         drop(Box::from_raw(ptr::slice_from_raw_parts_mut(p, size)));
+    }
+}
+
+// The standalone binary consumes the native rows directly. It shares the
+// scanner with the overlay but does not encode or decode bridge messages.
+#[cfg(feature = "standalone")]
+pub fn extract(src: &[u8]) -> Vec<crate::model::Entity> {
+    let entities = declarations(src, &Stop);
+    let originals: Vec<_> = src.split(|&c| c == b'\n').collect();
+    entities
+        .into_iter()
+        .map(|e| {
+            let sig = signature(originals[e.start - 1], &e);
+            crate::model::Entity {
+                kind: ["class", "enum", "function", "struct", "type", "union"][e.kind as usize]
+                    .into(),
+                name: String::from_utf8_lossy(&e.name).into_owned(),
+                start_line: e.start,
+                end_line: e.end,
+                signature: String::from_utf8_lossy(&sig).into_owned(),
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+#[cfg(feature = "standalone")]
+struct Stop;
+
+#[cfg(feature = "standalone")]
+impl Stop {
+    fn stopped(&self) -> bool {
+        false
     }
 }

@@ -1,14 +1,17 @@
 //! Production lexical and cross-file containment, local import resolution and
 //! Go package imports. All indices into Go slices are one-based (0 = absent).
 use std::collections::HashMap;
+#[cfg(not(feature = "standalone"))]
 use std::slice;
 
+#[cfg(not(feature = "standalone"))]
 #[repr(C)]
 pub struct View {
     bytes: *const u8,
     size: usize,
 }
 
+#[cfg(not(feature = "standalone"))]
 impl View {
     fn get(&self) -> &[u8] {
         if self.size == 0 {
@@ -19,6 +22,7 @@ impl View {
     }
 }
 
+#[cfg(not(feature = "standalone"))]
 #[repr(C)]
 pub struct Range {
     start: isize,
@@ -26,6 +30,7 @@ pub struct Range {
     parent: isize,
 }
 
+#[cfg(not(feature = "standalone"))]
 #[no_mangle]
 pub unsafe extern "C" fn rust_lexical(rows: *mut Range, count: usize) {
     if count == 0 {
@@ -69,20 +74,25 @@ pub unsafe extern "C" fn rust_lexical(rows: *mut Range, count: usize) {
 pub struct Index {
     files: HashMap<Vec<u8>, usize>,
     suffixes: HashMap<Vec<u8>, usize>,
+    #[cfg(not(feature = "standalone"))]
     types: HashMap<Vec<u8>, Vec<(Vec<u8>, usize)>>,
+    #[cfg(not(feature = "standalone"))]
     packages: HashMap<Vec<u8>, usize>,
 }
 
+#[cfg(not(feature = "standalone"))]
 #[no_mangle]
 pub extern "C" fn rust_index_new() -> *mut Index {
     Box::into_raw(Box::new(Index::default()))
 }
 
+#[cfg(not(feature = "standalone"))]
 #[no_mangle]
 pub unsafe extern "C" fn rust_index_free(index: *mut Index) {
     drop(Box::from_raw(index));
 }
 
+#[cfg(not(feature = "standalone"))]
 #[no_mangle]
 pub unsafe extern "C" fn rust_index_add(
     index: &mut Index,
@@ -93,23 +103,7 @@ pub unsafe extern "C" fn rust_index_add(
 ) {
     let name = name.get();
     match kind {
-        0 => {
-            if index.files.insert(name.to_vec(), n).is_some() {
-                return;
-            }
-            // Only multi-component suffixes are eligible for the C fallback.
-            for (i, _) in name.iter().enumerate().filter(|(_, c)| **c == b'/') {
-                let suffix = &name[i + 1..];
-                if !suffix.contains(&b'/') {
-                    break;
-                }
-                index
-                    .suffixes
-                    .entry(suffix.to_vec())
-                    .and_modify(|v| *v = 0)
-                    .or_insert(n);
-            }
-        }
+        0 => index.add_file(name, n),
         1 => index
             .types
             .entry(name.to_vec())
@@ -128,6 +122,7 @@ fn directory(path: &[u8]) -> &[u8] {
         .map_or(b".", |i| &path[..i.max(1)])
 }
 
+#[cfg(not(feature = "standalone"))]
 #[no_mangle]
 pub extern "C" fn rust_container(index: &Index, name: View, file: View) -> usize {
     let Some(bucket) = index.types.get(name.get()) else {
@@ -255,11 +250,13 @@ impl Index {
     }
 }
 
+#[cfg(not(feature = "standalone"))]
 #[no_mangle]
 pub extern "C" fn rust_local(index: &Index, path: View, spec: View) -> usize {
     index.local(path.get(), spec.get()).unwrap_or(0)
 }
 
+#[cfg(not(feature = "standalone"))]
 #[no_mangle]
 pub extern "C" fn rust_go_package(index: &Index, module: View, spec: View) -> usize {
     let (module, spec) = (module.get(), spec.get());
@@ -272,4 +269,33 @@ pub extern "C" fn rust_go_package(index: &Index, module: View, spec: View) -> us
         return 0;
     }
     index.packages.get(spec).copied().unwrap_or(0)
+}
+
+impl Index {
+    fn add_file(&mut self, name: &[u8], n: usize) {
+        if self.files.insert(name.to_vec(), n).is_some() {
+            return;
+        }
+        // Only multi-component suffixes are eligible for the C fallback.
+        for (i, _) in name.iter().enumerate().filter(|(_, c)| **c == b'/') {
+            let suffix = &name[i + 1..];
+            if !suffix.contains(&b'/') {
+                break;
+            }
+            self.suffixes
+                .entry(suffix.to_vec())
+                .and_modify(|v| *v = 0)
+                .or_insert(n);
+        }
+    }
+    // Standalone callers pass zero-based ordinals. Keep zero reserved for
+    // ambiguous includes internally in both variants.
+    #[cfg(feature = "standalone")]
+    pub(crate) fn push_file(&mut self, path: &str, ordinal: usize) {
+        self.add_file(path.as_bytes(), ordinal + 1);
+    }
+    #[cfg(feature = "standalone")]
+    pub(crate) fn import(&self, path: &str, spec: &str) -> Option<usize> {
+        self.local(path.as_bytes(), spec.as_bytes())?.checked_sub(1)
+    }
 }

@@ -10,6 +10,7 @@ pub struct Text {
     size: usize,
 }
 
+#[cfg(not(feature = "standalone"))]
 #[repr(C)]
 pub struct Symbol {
     id: Text,
@@ -30,6 +31,7 @@ pub struct Symbol {
 }
 
 // Discriminants are the private ABI shared with relTarget in Go.
+#[cfg(not(feature = "standalone"))]
 #[repr(usize)]
 #[derive(Clone, Copy)]
 enum Rule {
@@ -46,6 +48,7 @@ enum Rule {
     COverload,
 }
 
+#[cfg(not(feature = "standalone"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Choice {
@@ -54,6 +57,7 @@ pub struct Choice {
     count: usize,
 }
 
+#[cfg(not(feature = "standalone"))]
 impl Choice {
     fn new(pos: usize, rule: Rule, count: usize) -> Self {
         Self {
@@ -64,7 +68,7 @@ impl Choice {
     }
 }
 
-fn type_like(kind: &[u8]) -> bool {
+pub(crate) fn type_like(kind: &[u8]) -> bool {
     matches!(
         kind,
         b"class"
@@ -79,7 +83,7 @@ fn type_like(kind: &[u8]) -> bool {
     )
 }
 
-fn exported(signature: &[u8], name: &[u8]) -> bool {
+pub(crate) fn exported(signature: &[u8], name: &[u8]) -> bool {
     let prefixes: &[&[u8]] = &[
         b"export function ",
         b"export async function ",
@@ -95,6 +99,7 @@ fn exported(signature: &[u8], name: &[u8]) -> bool {
     })
 }
 
+#[cfg(not(feature = "standalone"))]
 struct Lookup<'a> {
     bytes: &'a [u8],
     symbols: &'a [Symbol],
@@ -106,6 +111,7 @@ struct Lookup<'a> {
     imports_only: bool,
 }
 
+#[cfg(not(feature = "standalone"))]
 impl Lookup<'_> {
     fn text(&self, t: Text) -> &[u8] {
         &self.bytes[t.start..t.start + t.size]
@@ -290,6 +296,7 @@ impl Lookup<'_> {
 /// Caller must supply the initialized arena and symbols, with entry zero
 /// the caller, plus a disjoint writable slice of n initialized choices.
 /// Go owns all three for this synchronous invocation only.
+#[cfg(not(feature = "standalone"))]
 #[no_mangle]
 pub unsafe extern "C" fn rust_call_targets(
     bytes: *const u8,
@@ -575,6 +582,7 @@ fn js_args(s: &[u8], out: &mut Vec<Text>) {
 /// # Safety
 /// Caller lends n source bytes until return, and provides a writable count.
 /// Returned spans are offsets into the original length-preserved source.
+#[cfg(not(feature = "standalone"))]
 #[no_mangle]
 pub unsafe extern "C" fn rust_call_names(
     src: *const u8,
@@ -613,6 +621,7 @@ pub unsafe extern "C" fn rust_call_names(
 
 /// # Safety
 /// The arguments must be the nonempty slice returned by rust_call_names.
+#[cfg(not(feature = "standalone"))]
 #[no_mangle]
 pub unsafe extern "C" fn rust_free_names(spans: *mut Text, count: usize) {
     unsafe {
@@ -620,4 +629,45 @@ pub unsafe extern "C" fn rust_free_names(spans: *mut Text, count: usize) {
             spans, count,
         )))
     }
+}
+
+// Safe, allocation-bounded scanner entry point for the standalone provider.
+// Spans refer to the unmasked source. Masking preserves byte positions.
+#[cfg(feature = "standalone")]
+pub(crate) fn scan_names(
+    content: &str,
+    javascript: bool,
+    dart: bool,
+    masked: bool,
+) -> std::collections::BTreeMap<&str, bool> {
+    let mut scratch;
+    let bytes = if masked {
+        content.as_bytes()
+    } else {
+        scratch = content.as_bytes().to_vec();
+        mask_calls(&mut scratch);
+        &scratch[..]
+    };
+    let mut spans = Vec::new();
+    bare_calls(bytes, dart, &mut spans);
+    let mut names = std::collections::BTreeMap::new();
+    for token in spans.drain(..) {
+        names.insert(&content[token.start..token.start + token.size], false);
+    }
+    if javascript {
+        js_args(bytes, &mut spans);
+        for token in spans {
+            names
+                .entry(&content[token.start..token.start + token.size])
+                .or_insert(true);
+        }
+    }
+    names
+}
+
+#[cfg(feature = "standalone")]
+pub(crate) fn masked(content: &str) -> String {
+    let mut bytes = content.as_bytes().to_vec();
+    mask_calls(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
 }

@@ -1,0 +1,455 @@
+//! Committed provider inventory. Always use object IDs from a single pinned
+//! listing, including when a path contains a newline or collides on disk.
+mod languages;
+mod platform;
+mod vendor;
+
+use crate::model::{Diagnostic, File, Inventory};
+use sha2::{Digest, Sha256};
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+const LIMIT: usize = 4 * 1024 * 1024;
+
+fn git(root: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            cmd.env_remove(name);
+        }
+    }
+    cmd.current_dir(root)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ALLOW_PROTOCOL", "");
+    cmd
+}
+
+fn read_git(root: &Path, args: &[&str]) -> io::Result<String> {
+    let out = git(root).args(args).output()?;
+    if !out.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        ));
+    }
+    String::from_utf8(out.stdout).map_err(|_| io::Error::other("expected UTF-8 repository paths"))
+}
+
+fn github(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let rel = [
+        "git@github.com:",
+        "https://github.com/",
+        "http://github.com/",
+        "ssh://git@github.com/",
+    ]
+    .iter()
+    .find_map(|p| url.strip_prefix(p))?;
+    let (owner, name) = rel.split_once('/')?;
+    let (owner, name) = (owner.trim(), name.trim());
+    (!owner.is_empty() && !name.is_empty() && !name.contains('/'))
+        .then(|| format!("gh/{owner}/{name}"))
+}
+
+fn key(root: &Path) -> String {
+    let mut origin = None;
+    let mut others = Vec::new();
+    if let Ok(config) = read_git(
+        root,
+        &[
+            "config",
+            "--local",
+            "--no-includes",
+            "--null",
+            "--get-regexp",
+            r"^remote\..*\.url$",
+        ],
+    ) {
+        for line in config.split('\0') {
+            if let Some((name, url)) = line.split_once('\n') {
+                if name == "remote.origin.url" {
+                    origin = Some(url)
+                } else {
+                    others.push(url)
+                }
+            }
+        }
+        if let Some(k) = origin.into_iter().chain(others).find_map(github) {
+            return k;
+        }
+    }
+    format!(
+        "local/{}",
+        root.file_name().unwrap_or_default().to_string_lossy()
+    )
+}
+
+struct Blob<'a> {
+    path: &'a str,
+    oid: &'a str,
+}
+struct Contents {
+    data: Vec<u8>,
+    size: usize,
+    digest: Option<String>,
+}
+
+// Over-limit objects still contribute their file size and digest. Only their
+// first KiB is retained for shebang detection, never the entire blob.
+fn read_blob(r: &mut impl BufRead, oid: &str) -> io::Result<Contents> {
+    let mut hdr = String::new();
+    r.read_line(&mut hdr)?;
+    let mut fields = hdr.split_whitespace();
+    if fields.next() != Some(oid) || fields.next() != Some("blob") {
+        return Err(io::Error::other(format!("expected blob {oid}, got {hdr}")));
+    }
+    let size = fields
+        .next()
+        .and_then(|n| n.parse::<usize>().ok())
+        .ok_or_else(|| io::Error::other("invalid blob size"))?;
+    let mut data = vec![0u8; if size > LIMIT { 1024 } else { size }];
+    r.read_exact(&mut data)?;
+    let digest = if size > LIMIT {
+        let mut h = Sha256::new();
+        h.update(&data);
+        let mut left = size - data.len();
+        while left != 0 {
+            let part = r.fill_buf()?;
+            if part.is_empty() {
+                return Err(io::Error::other("truncated oversized blob"));
+            }
+            let n = left.min(part.len());
+            h.update(&part[..n]);
+            r.consume(n);
+            left -= n;
+        }
+        Some(format!("{:x}", h.finalize()))
+    } else {
+        None
+    };
+    let mut end = [0];
+    r.read_exact(&mut end)?;
+    if end[0] != b'\n' {
+        return Err(io::Error::other("incorrect blob terminator"));
+    }
+    Ok(Contents { data, size, digest })
+}
+
+// Pipelining requests amortizes the per-process I/O cost without retaining
+// the entire raw Git response. Close both pipes before waiting on any error.
+fn batch(
+    root: &Path,
+    entries: &[&Blob<'_>],
+    mut consume: impl FnMut(&str, Contents) -> io::Result<()>,
+) -> io::Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let mut child = git(root)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let output = child.stdout.take().unwrap();
+    let input = child.stdin.take().unwrap();
+    let result = std::thread::scope(|s| -> io::Result<()> {
+        let tx = s.spawn(move || -> io::Result<()> {
+            let mut writer = BufWriter::new(input);
+            for item in entries {
+                writeln!(writer, "{}", item.oid)?;
+            }
+            writer.flush()
+        });
+        let mut reader = BufReader::with_capacity(256 * 1024, output);
+        for item in entries {
+            consume(item.path, read_blob(&mut reader, item.oid)?)?;
+        }
+        drop(reader);
+        tx.join()
+            .map_err(|_| io::Error::other("git batch writer panicked"))?
+    });
+    let status = child.wait()?;
+    result?;
+    if !status.success() {
+        return Err(io::Error::other("git cat-file failed"));
+    }
+    Ok(())
+}
+
+fn shebang(src: &[u8]) -> Option<&'static str> {
+    let prefix = &src[..src.len().min(1024)];
+    if prefix.contains(&0) {
+        return None;
+    }
+    let line = prefix
+        .strip_prefix(b"#!")?
+        .split(|&c| matches!(c, b'\r' | b'\n'))
+        .next()?;
+    let line = String::from_utf8_lossy(line);
+    let mut fields = line.split_whitespace();
+    let mut name = fields.next()?.rsplit('/').next()?;
+    if name == "env" {
+        name = fields
+            .find(|v| !v.starts_with('-') && !v.contains('='))?
+            .rsplit('/')
+            .next()?
+    }
+    match name
+        .to_ascii_lowercase()
+        .trim_end_matches(|c: char| c.is_ascii_digit() || c == '.')
+    {
+        "sh" | "bash" => Some("Bash"),
+        "zsh" => Some("Zsh"),
+        "python" => Some("Python"),
+        "perl" => Some("Perl"),
+        "ruby" => Some("Ruby"),
+        "node" | "nodejs" => Some("JavaScript"),
+        _ => None,
+    }
+}
+
+fn minified(src: &[u8]) -> bool {
+    src.len() > 5000
+        && src
+            .split(|&v| v == b'\n')
+            .map(<[u8]>::len)
+            .filter(|n| *n > 5000)
+            .sum::<usize>() as f64
+            >= 0.7 * src.len() as f64
+}
+
+fn failure(path: &str, code: &str, detail: String) -> Diagnostic {
+    Diagnostic {
+        code: code.into(),
+        severity: "warning".into(),
+        file_path: path.into(),
+        effect_on_semantic_completeness: if code == "E_UNSUPPORTED_LANGUAGE" {
+            "file omitted because no parser is available"
+        } else {
+            "file record emitted but symbol parsing skipped"
+        }
+        .into(),
+        effect_scope: "file".into(),
+        detail,
+        ..Default::default()
+    }
+}
+
+fn include(inv: &mut Inventory, path: &str, blob: Contents) {
+    let Contents {
+        mut data,
+        size,
+        digest,
+    } = blob;
+    let Some(language) = languages::for_path(path).or_else(|| shebang(&data)) else {
+        if let Some((_, ext)) = path.rsplit_once('.') {
+            if matches!(ext.to_ascii_lowercase().as_str(), "f90" | "for" | "fsharp") {
+                inv.failures.push(failure(
+                    path,
+                    "E_UNSUPPORTED_LANGUAGE",
+                    format!("unsupported source extension .{ext}"),
+                ));
+            }
+        }
+        if size <= LIMIT
+            && matches!(
+                path.rsplit('/').next(),
+                Some("go.mod" | "go.work" | "Cargo.toml" | "go.sum" | "setup.cfg")
+            )
+        {
+            inv.manifests.insert(path.to_owned(), data);
+        }
+        return;
+    };
+    if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
+        return;
+    }
+    let mut failures = Vec::new();
+    if size > LIMIT {
+        data.clear();
+        failures.push(failure(path,"E_FILE_TOO_LARGE",format!("file is {size} bytes, above max parser input {LIMIT} bytes; content was never held in memory")));
+    } else if minified(&data) {
+        failures.push(failure(
+            path,
+            "E_MINIFIED",
+            "file appears minified/bundled (very long lines); not analyzed as source".into(),
+        ));
+    }
+    inv.files.push(File {
+        record_type: "file",
+        id: format!("{}:file:{}", inv.key, path),
+        path: path.into(),
+        blob: digest.unwrap_or_else(|| format!("{:x}", Sha256::digest(&data))),
+        language: language.into(),
+        bytes: size,
+        content: data,
+        skip: !failures.is_empty(),
+        failures,
+        ..Default::default()
+    });
+}
+
+// Mirror the built-in credential-store exclusions before requesting any
+// contents from Git. A credentials/ source package is not itself a store.
+fn credential(path: &str) -> bool {
+    let path = path.to_lowercase();
+    let base = path.rsplit('/').next().unwrap();
+    if matches!(
+        base,
+        "credentials"
+            | ".git-credentials"
+            | "credentials.tfrc.json"
+            | "application_default_credentials.json"
+    ) || [".docker/config.json", ".kube/config"].iter().any(|key| {
+        path.strip_suffix(key)
+            .is_some_and(|p| p.is_empty() || p.ends_with('/'))
+    }) {
+        return true;
+    }
+    let mut store = false;
+    for part in path.split('/') {
+        let ext = part.rsplit_once('.').map_or("", |(_, ext)| ext);
+        if matches!(
+            part,
+            ".envrc"
+                | ".npmrc"
+                | ".netrc"
+                | "_netrc"
+                | ".pgpass"
+                | ".htpasswd"
+                | ".pypirc"
+                | ".dockercfg"
+                | ".boto"
+                | "id_rsa"
+                | "id_dsa"
+                | "id_ecdsa"
+                | "id_ed25519"
+        ) || part.starts_with(".env.")
+            || matches!(
+                ext,
+                "env"
+                    | "pem"
+                    | "key"
+                    | "pfx"
+                    | "p12"
+                    | "pkcs12"
+                    | "jks"
+                    | "keystore"
+                    | "truststore"
+                    | "ppk"
+                    | "kdbx"
+                    | "asc"
+                    | "gpg"
+            )
+            || (matches!(ext, "json" | "yml" | "yaml" | "ini" | "toml")
+                && (store
+                    || matches!(part.split_once('.').unwrap().0, "secrets" | "credentials")
+                        && part.matches('.').count() == 1))
+            || (store && matches!(ext, "cfg" | "conf" | "properties" | "txt" | "enc"))
+        {
+            return true;
+        }
+        store |= matches!(part, "secrets" | "credentials");
+    }
+    false
+}
+
+pub fn load(root: &Path) -> io::Result<Inventory> {
+    let root =
+        std::path::absolute(root)?
+            .components()
+            .fold(std::path::PathBuf::new(), |mut p, c| {
+                if c == std::path::Component::ParentDir {
+                    p.pop();
+                } else {
+                    p.push(c);
+                }
+                p
+            });
+    let commit = read_git(&root, &["rev-parse", "--verify", "HEAD^{commit}"])?
+        .trim()
+        .to_owned();
+    let tree = read_git(
+        &root,
+        &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
+    )?
+    .trim()
+    .to_owned();
+    let mut inv = Inventory {
+        root: root.to_string_lossy().into_owned(),
+        key: key(&root),
+        commit,
+        tree,
+        ..Default::default()
+    };
+    let raw = read_git(&root, &["ls-tree", "-rz", "--end-of-options", &inv.tree])?;
+    let mut paths = Vec::new();
+    for row in raw.split_terminator('\0') {
+        let (header, path) = row
+            .split_once('\t')
+            .ok_or_else(|| io::Error::other("malformed ls-tree record"))?;
+        let mut fields = header.split_whitespace();
+        let mode = fields
+            .next()
+            .and_then(|s| u32::from_str_radix(s, 8).ok())
+            .ok_or_else(|| io::Error::other("invalid git file mode"))?;
+        if mode & 0o170000 != 0o100000 || credential(path) {
+            continue;
+        }
+        let oid = fields
+            .nth(1)
+            .ok_or_else(|| io::Error::other("missing blob ID"))?;
+        paths.push(Blob { path, oid });
+    }
+    let policies: Vec<_> = paths
+        .iter()
+        .filter(|b| b.path.rsplit('/').next() == Some(".gitignore"))
+        .collect();
+    let mut rules = vendor::Rules::default();
+    batch(&root, &policies, |file, blob| {
+        if blob.size > LIMIT {
+            return Err(io::Error::other("oversize .gitignore"));
+        }
+        rules.add(file, &String::from_utf8_lossy(&blob.data));
+        Ok(())
+    })?;
+    let selected: Vec<_> = paths.iter().filter(|b| rules.keep(b.path)).collect();
+    batch(&root, &selected, |path, blob| {
+        include(&mut inv, path, blob);
+        Ok(())
+    })?;
+    Ok(inv)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn credential_exclusions() {
+        for path in [
+            ".npmrc",
+            ".env.prod",
+            "certs/key.PEM",
+            "examples/SecretS/keys/demo.YAML",
+            ".aws/credentials",
+            "secrets.json",
+            "a/.docker/config.json",
+        ] {
+            assert!(credential(path), "{path}");
+        }
+        for path in [
+            "credentials/provider.go",
+            "secrets/db.rs",
+            "other.json",
+            "secrets.list.yml",
+            "x.docker/config.json",
+        ] {
+            assert!(!credential(path), "{path}");
+        }
+    }
+}
