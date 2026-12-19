@@ -36,14 +36,15 @@ jobs:
         id: risk
         if: steps.go.outcome == 'success'
         continue-on-error: true
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+          # The event's base SHA can lag the base used to create the test
+          # merge. Its first parent isolates this PR from intervening changes.
+          base=$(git rev-parse --verify HEAD^1)
           report="$RUNNER_TEMP/risk.txt"
           if ! go build -o "$RUNNER_TEMP/entire-graph" ./cmd/entire-graph; then
             echo "The graph build failed. No semantic diff is available." > "$report"
-          elif ! "$RUNNER_TEMP/entire-graph" risk --repo . --base "$BASE_SHA" \
+          elif ! "$RUNNER_TEMP/entire-graph" risk --repo . --base "$base" \
               --head HEAD --format text --max-entities 10 > "$report"; then
             echo "The changeset analysis failed. No semantic diff is available." > "$report"
           elif ! grep -q '[^[:space:]]' "$report"; then
