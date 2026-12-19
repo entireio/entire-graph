@@ -167,6 +167,10 @@ auto-generated notes on
 
 ### Fixed
 
+- A same-file rename now requires a unique best match in both directions.
+  When multiple old or new symbols tie, Graph reports separate removals and
+  additions instead of choosing a different rename across runs or claiming a
+  cross-file move.
 - A bare `&` in JSX text (`<p>Terms & Privacy</p>`, or `&` between two
   elements) or in a JSX attribute string (`href="/s?q=1&page=2"`) no longer
   makes a valid `.tsx`, `.jsx` or `.js` file an `E_PARSE_ERROR` partial
@@ -246,6 +250,11 @@ auto-generated notes on
   sequence options) and named River-style `CHECK` constraints no longer fail
   parsing and disappear from the index. Constraint recovery preserves commas,
   surrounding declarations and source locations; cached snapshots are rebuilt.
+
+- Local checkouts that share a search cache now get their own symbol, test
+  and relation IDs from `graph context`, including ancestor results. Running
+  `graph index --head` in each checkout also gives direct `graph store` readers
+  matching IDs without replacing another checkout's store.
 
 - Partial clones (`--filter=blob:none`, or any repository with a promisor
   remote) are no longer refused outright when the Git that runs in them is

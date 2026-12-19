@@ -749,7 +749,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// start failing on, say, a full disk. The complete entry is durable and
 		// every lookup falls back to it. The failure is surfaced as a header
 		// warning instead, never dropped.
-		if err := repairSearchStoreSidecarForEntry(hitCtx, entry, tree); err != nil {
+		if err := repairSearchStoreSidecarForEntry(hitCtx, entry, tree, absRepo, repositoryKey); err != nil {
 			if ctx.Err() != nil {
 				return ProviderSnapshot{}, false, ctx.Err()
 			}
@@ -1752,13 +1752,7 @@ func rebindCachedSearchSnapshot(cache cachedSearchSnapshot, repoRoot, repository
 	if from == repositoryKey || !strings.HasPrefix(from, "local/") || !strings.HasPrefix(repositoryKey, "local/") {
 		return cache
 	}
-	prefix := from + ":"
-	rename := func(id string) string {
-		if strings.HasPrefix(id, prefix) {
-			return repositoryKey + ":" + id[len(prefix):]
-		}
-		return id
-	}
+	rename := localIDRewriter(from, repositoryKey)
 	snapshot := &cache.Snapshot
 	snapshot.Header.RepoKey = repositoryKey
 	for index := range snapshot.Files {
@@ -1788,6 +1782,17 @@ func rebindCachedSearchSnapshot(cache cachedSearchSnapshot, repoRoot, repository
 		snapshot.Externals[index].ID = rename(snapshot.Externals[index].ID)
 	}
 	return cache
+}
+
+// localIDRewriter rewrites only the repository prefix, leaving external IDs alone.
+func localIDRewriter(from, repositoryKey string) func(string) string {
+	prefix := from + ":"
+	return func(id string) string {
+		if strings.HasPrefix(id, prefix) {
+			return repositoryKey + ":" + id[len(prefix):]
+		}
+		return id
+	}
 }
 
 func readSearchSnapshot(entry cacheEntry) (cachedSearchSnapshot, error) {

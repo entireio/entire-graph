@@ -13,7 +13,7 @@ Pass `--repo .` (or a path) when running outside an Entire session.
 
 | Command | What it does |
 | --- | --- |
-| `setup` | Writes `.entire/agent-guide.md`, managed blocks in `AGENTS.md`/`CLAUDE.md`, and a Claude Code `SubagentStart` hook in `.claude/settings.local.json`. See [agent activation](agents.md). |
+| `setup` | Writes `.entire/agent-guide.md` and managed blocks in `AGENTS.md`/`CLAUDE.md`. Registers a Claude Code `SubagentStart` hook by default and offers an optional status line. See [agent activation](agents.md). |
 | `agent-guide` | Prints the operating guide `setup` installs, for inspection or piping elsewhere. |
 | `index` | Prewarms one committed-tree cache variant before a batch of `--head` queries. Defaults to `--profile full`; see the [operations cache guide](operations.md#cache). |
 | `capabilities` | Reports semantic vs inventory-only languages, relation types, profiles, and features as JSON. Feature-detect with this before relying on a relation family. |
@@ -25,28 +25,46 @@ default**; `--head` switches to the committed tree.
 
 | Command | What it does |
 | --- | --- |
-| `query` | Ranked source regions for a plain-language query. Defaults: `--format json`, `--profile fast` (the installed agent guide asks for `--profile full --head --format agent --max-context-bytes 4096`; agent is ~2.9x cheaper than the json default for the same results, and `--profile full --head` reuses the cache `index` warms). Formats: `json`, `ndjson`, `text`, `agent`. See [search results](search.md). |
-| `def` | One name's declaration, fields, and method surface. Default format is text. |
+| `query` | Ranked source regions for a plain-language query. Defaults to `--format json --profile fast`. The installed guide requests `--profile full --head --format agent --max-context-bytes 4096`, which matches the profile and tree that `index` warms. See [search results](search.md) for all formats. |
+| `def` | Declarations, fields, and methods for one or more names. Defaults to text. |
 | `explain` | Resolves symbols named by a failing build or test into definitions and context. |
 | `neighbors` | Direct relations of one symbol (`--relation`, `--direction`, `--depth 1\|2`). Ambiguous names return a definition list; disambiguate with `--file`. |
 | `impact` | One-shot blast radius for a symbol: direct and transitive callers (depth ≤ 2), callees, type consumers, data flows, co-change files, siblings. |
 
-Callers come from `CALLS` edges only. For a Go function or method, `neighbors`
-(direction `in` or `both`) and `impact` add a `W_VALUE_REFERENCES_UNMODELLED`
-warning to JSON and one line to agent and text output: references to the
-function as a value (assigned to a variable, passed as an argument, stored in a
-struct field or map) are not modelled, and the line gives a `grep` that finds
-them. Any non-comment hit that is not a call is a dependent the graph cannot see.
+For multi-name `def` requests, `--max-context-bytes` covers the entire invocation,
+including every card and body. A positive budget smaller than the number of names
+is rejected before indexing or writing output. Zero remains unbounded. JSON
+requests also fail when their complete structural envelope cannot fit.
 
-Cache visibility differs by command and format. JSON from `query`, `impact`,
+The default `neighbors --relation CALLS` includes both `CALLS` and `CONSTRUCTS`.
+The caller and callee lists in `impact` also include `ASYNC_CALLS`.
+For a Go function or method, `neighbors` (direction `in` or `both`) and
+`impact` warn that value references are unmodelled
+(`W_VALUE_REFERENCES_UNMODELLED` in JSON). Check the suggested `grep` hits for
+uses such as assigning the function to a variable, passing it as an argument,
+or storing it in a struct field or map. Confirm each hit refers to the same
+declaration before counting it as a dependent.
+
+Cache visibility differs by command and format. JSON from `def`, `query`, `impact`,
 and `neighbors` includes cache fields. Text output from `impact` and
 `neighbors` starts with an `Index: cache-hit` or `cache-miss` header. Agent
 output from `query` and `neighbors` normally uses that header, compacting it
 to `I:hit`/`I:miss` under a tight byte budget and potentially omitting it under
 an extreme cap. `query --format text` and `explain` report no cache state.
-`def` and `explain` also skip the per-user fallback cache directory that the
-other query commands use; details are in the
+`explain` alone skips the per-user fallback cache directory. See the
 [operations cache guide](operations.md#cache).
+
+## Read an existing index
+
+These commands read the committed-tree SQLite store without building it. If
+the store is unavailable, run `entire graph index --repo . --head` with the
+same profile, cache directory, and ignore/include policy. See the
+[store contract](store-contract.md) for matching and validation rules.
+
+| Command | What it does |
+| --- | --- |
+| `store` | Returns a JSON descriptor with the absolute path and entry digest for local read-only consumers. |
+| `context --task "…"` | Returns ranked symbols, relations, and test suggestions as JSON. On an exact miss, `--allow-ancestor N` permits up to five first-parent steps. An ancestor answer includes a `stale` block and withholds results from changed files. |
 
 ## Analyze changes
 
@@ -55,6 +73,7 @@ other query commands use; details are in the
 | `commit <ref>` | Entity-level change list for a commit vs its first parent, with heuristic dependent counts. |
 | `diff --base A --head B` | The same between two refs. `analyze` is an alias of `diff`. |
 | `checkpoint <id>` | Analyzes the commit behind an Entire-Checkpoint trailer. |
+| `risk` | Combines semantic diff and impact to classify risk and recommend tests. Defaults to `HEAD~1` through `HEAD` and up to five entities. Use `--base A --head B` or `--checkpoint <id>` to select the change. |
 
 ## Export
 
@@ -74,14 +93,27 @@ default is UTF-16LE. `snapshot-query` refuses such a file by name.
 Stream and record formats are specified in
 [snapshot format](snapshot-format.md).
 
+## Diagnostics
+
+| Command | What it does |
+| --- | --- |
+| `health` | Reports source indexing coverage and diagnostics for committed HEAD. Reuses a matching index or builds one. `--refresh` rebuilds and invalidates derived query caches. |
+| `doctor` | Checks the provider environment and reports its no-egress policy. `--assert "<command line>"` validates flags without running the command. |
+| `version` | Prints the installed version. `--json` also reports the provider and parser identity revision. |
+| `help` | Lists public commands. Use `<command> --help` for command-specific flags. |
+
 ## Report
 
-`stats` is a human-facing, read-only report of graph vs grep/read usage in
-local coding-agent transcripts. Its headline shows observed follow-up rates and a
-signed modeled balance with its assumption and comparison population. An absent
-follow-up does not prove an avoided call or measured savings. `--verbose` also
-retains the legacy unvalidated 1:1 context model. It is not part of the agent workflow; see
-[trust and security](trust-and-security.md) for what it reads.
+`statusline` renders index status, session token estimates, and context window
+usage when available. Claude Code runs it when you [opt in](agents.md).
+
+`stats` reports Graph and exploration usage in local coding-agent transcripts
+for humans. It caches summaries locally unless you pass `--no-cache`.
+The headline shows observed follow-up rates and a signed modeled balance with
+its assumption and comparison population. An absent follow-up does not prove
+an avoided call or measured savings. `--verbose` also retains the legacy
+unvalidated 1:1 context model. See [trust and security](trust-and-security.md)
+for what the command reads.
 
 The shell classifier is a heuristic over transcript text, not a shell interpreter.
 It recognizes quoted operators, pipeline heads, redirects and here-documents;
@@ -94,8 +126,3 @@ larger payload. The field totals the costed context blocks, not all response
 metadata. Stats reports retain the legacy positive-only savings fields and add
 signed `estimated_savings_bytes_unfloored` and
 `estimated_savings_est_tokens_unfloored` fields that keep modeled losses.
-
-For multi-name `def` requests, `--max-context-bytes` covers the entire invocation,
-including every card and body. A positive budget smaller than the number of names
-is rejected before indexing or writing output; zero remains unbounded. JSON
-requests also fail when their complete structural envelope cannot fit.

@@ -55,9 +55,11 @@ type StoreContextStale struct {
 // descriptor, so it cannot be handed to the store writer or rendered by
 // `graph store`.
 type ancestorSearchStore struct {
-	path        string
-	entryDigest string
-	stale       StoreContextStale
+	path          string
+	entryDigest   string
+	stale         StoreContextStale
+	storedKey     string
+	repositoryKey string
 }
 
 // ancestorStoreRefusal says why no ancestor could serve. Callers outside this
@@ -116,6 +118,7 @@ func loadSearchStoreContextFromAncestor(ctx context.Context, repo, providerVersi
 	if err != nil {
 		return SearchStoreContext{}, &ancestorStoreRefusal{reason: "query", cause: err}
 	}
+	result.rebindIDs(ancestor.storedKey, ancestor.repositoryKey)
 	stale := ancestor.stale
 	stale.ExcludedRecords = excluded
 	result.Stale = &stale
@@ -190,7 +193,7 @@ func resolveAncestorSearchStore(ctx context.Context, repo, providerVersion, cach
 		if err != nil {
 			return refuse("ancestor key", err)
 		}
-		store, db, err := openExactSearchStore(ctx, cacheDir, key, candidate.Tree)
+		store, db, err := openExactSearchStore(ctx, cacheDir, key, candidate.Tree, repositoryKey)
 		if errors.Is(err, ErrSearchStoreMissing) {
 			continue
 		}
@@ -221,8 +224,10 @@ func resolveAncestorSearchStore(ctx context.Context, repo, providerVersion, cach
 			changed = []string{}
 		}
 		return ancestorSearchStore{
-			path:        store.path,
-			entryDigest: store.entryDigest,
+			path:          store.path,
+			entryDigest:   store.entryDigest,
+			storedKey:     store.header.RepoKey,
+			repositoryKey: repositoryKey,
 			stale: StoreContextStale{
 				AncestorCommit: candidate.Commit,
 				AncestorTree:   candidate.Tree,

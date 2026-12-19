@@ -52,12 +52,11 @@ the cache directory costs a rebuild, nothing else.
 
 The cache root is resolved in order: `--cache-dir`, then
 `ENTIRE_PLUGIN_DATA_DIR`, then the per-user cache directory (`entire-graph`
-under the OS user cache path). The per-user fallback applies to `query`,
-`neighbors`, `impact`, `index`, `snapshot`, `symbols`, and `edges`. `def` and
-`explain` stop at `ENTIRE_PLUGIN_DATA_DIR`; with neither the flag nor the
-variable set they rebuild on every run. One directory is shared by every
-repository and worktree on the machine; keys, not directories, separate
-entries.
+under the OS user cache path). The per-user fallback applies to `def`, `query`,
+`neighbors`, `impact`, `index`, `snapshot`, `symbols`, and `edges`. Of the
+interactive commands, only `explain` stops at `ENTIRE_PLUGIN_DATA_DIR` and
+rebuilds when neither the flag nor the variable is set. Repositories and
+worktrees sharing a cache root use keys to separate entries.
 
 The caller-selected cache root is the filesystem trust boundary and may itself
 be a symlink. Beneath it, Entire Graph owns the family and version directories;
@@ -78,9 +77,10 @@ through the same writable namespace.
 
 ### Two cache families
 
-- The **search snapshot cache** backs `query`, `neighbors`, `impact`, and
-  `index`. It caches committed-tree (`--head`) queries; working-tree queries
-  always bypass it.
+- The **search snapshot cache** backs committed-tree lookups by `query`,
+  `def`, `explain`, `neighbors`, and `impact`, as well as `index` and `health`.
+  Working-tree queries always bypass it. The associated SQLite
+  [store](store-contract.md) serves read-only `store` and `context` requests.
 - The **provider records cache** backs the bulk streams (`snapshot`,
   `symbols`, `edges`). It is committed-tree only; `--worktree` streams always
   bypass it.
@@ -113,6 +113,11 @@ subdirectory. On a hit the loader rewrites what is specific to the
 checkout serving it: `repo_root` (which `def`, `neighbors`, and `impact` read
 source through), the commit, and, for a remote-less checkout, the
 `local/<name>` namespace in every symbol and file ID.
+
+For direct SQLite access, run `graph index --head` once per local namespace.
+A shared snapshot hit can still write a [store](store-contract.md#store-key)
+with the checkout's IDs. `graph context` can also translate the shared
+store's IDs when that checkout has no separate store yet.
 
 A provider-record entry binds the same graph-shaping inputs plus the exact
 commit and output mode, keyed on the full repository key; its header line's
@@ -152,9 +157,10 @@ only when they run with `--head` and matching profile, cache directory,
 ordered ignore/include inputs, and unchanged `.graphignore`. Two defaults make
 this easy to get wrong: `index` defaults to `--profile full` while `query`
 defaults to `--profile fast`, and `index` cannot warm the default
-working-tree path at all. To prewarm for the installed agent guide's
-committed-tree queries, `index`'s default profile is the right one, but the
-guide's queries use the working tree, so they do not reuse that entry.
+working-tree path at all. The installed agent guide explicitly asks
+for `--profile full --head --format agent --max-context-bytes 4096`, so its
+queries can reuse the default `index` entry. Drop `--head` when the answer
+depends on uncommitted changes.
 
 `index --report <path>` additionally writes a Markdown summary of the built
 graph for human review.
@@ -180,9 +186,8 @@ Old entries simply stop matching and can be deleted at leisure.
 
 Working-tree queries always rebuild. If a `--head` query rebuilds when you
 expect a hit, check in order: a changed committed tree or `.graphignore`, a
-profile mismatch between runs, and, for `def`/`explain`, a missing
-`--cache-dir`/`ENTIRE_PLUGIN_DATA_DIR`, since those two commands do not fall
-back to the per-user cache directory.
+profile or ignore/include policy mismatch, and a different cache root. For
+`explain`, also check that `--cache-dir` or `ENTIRE_PLUGIN_DATA_DIR` is set.
 
 ## Reports and the status line
 

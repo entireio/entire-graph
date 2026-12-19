@@ -30,10 +30,16 @@ compare the JSON-encoded `meta.entry_digest` on that connection to the descripto
 before reading. Publication replaces the file atomically; a digest mismatch is a
 retryable resolution race. Never persist the path as a portable artifact.
 
-Graph keeps the newest three stores per repository and checkout scope, plus
-any store built for the publishing checkout's current HEAD tree, and removes
-older ones when it publishes a new one. `ENTIRE_GRAPH_SEARCH_STORE_KEEP` changes
-the count; 0 or a negative value keeps every store. The gz snapshot entries are
+On publication, Graph considers stores in each repository and checkout scope
+newest first by modification time. The default window ends at three stores or
+just before the next store would push the total over 1 GiB. Graph always
+keeps the newest store, even if it alone exceeds 1 GiB. It also protects the
+store just published and stores for the publishing checkout's current HEAD
+tree, so retained stores can exceed both limits. Set
+`ENTIRE_GRAPH_SEARCH_STORE_KEEP` to change the count. Zero or a negative
+value disables eviction.
+
+The gz snapshot entries are
 never removed, and `graph index --head` rebuilds an evicted store from its entry
 without reparsing. A store removed after it was resolved reads as
 `store_unavailable` on the next resolution. On POSIX a connection that already
@@ -59,7 +65,7 @@ before the Brain consumer that retires its duplicate code graph.
 
 ## Store key
 
-A store is a sidecar of one search snapshot entry and shares its key. The key is
+A store is a sidecar of one search snapshot entry. The snapshot key is
 `searchSnapshotKeyForSchema` (`internal/sem/search_cache.go`) and hashes exactly:
 
 - the search cache version and the provider schema version;
@@ -71,6 +77,15 @@ A store is a sidecar of one search snapshot entry and shares its key. The key is
 - the built-in secret rules digest;
 - the **ignore policy**: each `--ignore-file` and `--include-file` path with its
   content, and the repository-root `.graphignore` content or its absence.
+
+Local checkouts with different `local/<name>` keys can share a snapshot.
+`graph context` translates the stored IDs into the requesting checkout's
+namespace, including for ancestor results. Direct SQLite consumers need
+matching IDs on disk. Run `graph index --head` in each checkout to publish
+a separate SQLite file for each additional namespace. These files share
+the snapshot's entry digest and follow the same retention rules. Until a
+matching file exists, `graph store` reports `store_unavailable:true`.
+The descriptor's `header.repo_root` always names the requesting checkout.
 
 A trigger that wants to know when a new store is needed (Brain's watch step) can
 therefore watch three inputs: the HEAD tree, the provider version from

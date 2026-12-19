@@ -1222,11 +1222,10 @@ func Compare(before, after []Entity) []EntityChange {
 }
 
 // compareEntities diffs two entity sets from the same file. It returns the
-// resolved changes (signature/body changes and within-file renames) plus the
-// removed and added entities that were not reconciled, sorted deterministically
-// so callers can run a cross-file reconciliation pass over the leftovers.
-// compareEntities matches before/after entities by key and reports what
-// changed. suppressOneSided drops removed, added, and renamed results — every
+// resolved changes plus the removals and additions still eligible for
+// cross-file reconciliation, sorted deterministically.
+//
+// suppressOneSided drops removed, added, and renamed results — every
 // one of which is derived from a key present on only one side — while keeping
 // signature_changed/body_changed results, which require the key to be present
 // (and extracted) on BOTH sides and so cannot be manufactured by one side's
@@ -1276,29 +1275,62 @@ func compareEntities(before, after []Entity, suppressOneSided bool) (changes []E
 		return changes, nil, nil
 	}
 
-	for oldKey, oldEntity := range deleted {
-		bestKey, bestEntity, score := bestRename(oldEntity, addedByKey)
-		if score >= renameThreshold {
-			delete(deleted, oldKey)
-			delete(addedByKey, bestKey)
+	oldEntities, newEntities := sortedEntities(deleted), sortedEntities(addedByKey)
+	if len(oldEntities) == 0 || len(newEntities) == 0 {
+		return changes, oldEntities, newEntities
+	}
+
+	// Score each pair once, before consuming any candidate. A rename must
+	// be the unique best match in both directions.
+	successors := make([]renameChoice, len(oldEntities))
+	predecessors := make([]renameChoice, len(newEntities))
+	for i, from := range oldEntities {
+		for j, to := range newEntities {
+			if from.Kind != to.Kind {
+				continue
+			}
+			if score := similarity(from, to); score >= renameThreshold {
+				successors[i].consider(j, score)
+				predecessors[j].consider(i, score)
+			}
+		}
+	}
+
+	// Report ties here so the cross-file pass cannot turn either endpoint
+	// of an ambiguous rename into a move.
+	for i, from := range oldEntities {
+		best := successors[i]
+		switch {
+		case best.ambiguous(predecessors):
+			changes = append(changes, removedChange(from))
+		case best.score == 0 || predecessors[best.index].index != i:
+			removed = append(removed, from)
+		default:
+			to := newEntities[best.index]
 			changes = append(changes, EntityChange{
 				Type:            "renamed",
-				Kind:            oldEntity.Kind,
-				Name:            bestEntity.Name,
-				OldName:         oldEntity.Name,
-				NewName:         bestEntity.Name,
-				OldSignature:    oldEntity.Signature,
-				NewSignature:    bestEntity.Signature,
-				BeforeStartLine: oldEntity.StartLine,
-				AfterStartLine:  bestEntity.StartLine,
-				Similarity:      score,
+				Kind:            from.Kind,
+				Name:            to.Name,
+				OldName:         from.Name,
+				NewName:         to.Name,
+				OldSignature:    from.Signature,
+				NewSignature:    to.Signature,
+				BeforeStartLine: from.StartLine,
+				AfterStartLine:  to.StartLine,
+				Similarity:      best.score,
 				Reconciliation:  "RENAMED",
 			})
 		}
 	}
-
-	removed = sortedEntities(deleted)
-	added = sortedEntities(addedByKey)
+	for j, to := range newEntities {
+		best := predecessors[j]
+		switch {
+		case best.ambiguous(successors):
+			changes = append(changes, addedChange(to))
+		case best.score == 0 || successors[best.index].index != j:
+			added = append(added, to)
+		}
+	}
 	return changes, removed, added
 }
 
@@ -1948,22 +1980,23 @@ func lineForSort(change EntityChange) int {
 	return change.BeforeStartLine
 }
 
-func bestRename(old Entity, added map[string]Entity) (string, Entity, float64) {
-	var bestKey string
-	var best Entity
-	var bestScore float64
-	for key, candidate := range added {
-		if candidate.Kind != old.Kind {
-			continue
-		}
-		score := similarity(old, candidate)
-		if score > bestScore {
-			bestKey = key
-			best = candidate
-			bestScore = score
-		}
+type renameChoice struct {
+	index int
+	score float64
+	tied  bool
+}
+
+func (best *renameChoice) consider(index int, score float64) {
+	switch {
+	case score > best.score:
+		*best = renameChoice{index: index, score: score}
+	case score == best.score:
+		best.tied = true
 	}
-	return bestKey, best, bestScore
+}
+
+func (best renameChoice) ambiguous(reverse []renameChoice) bool {
+	return best.tied || (best.score > 0 && reverse[best.index].tied && reverse[best.index].score == best.score)
 }
 
 func similarity(a, b Entity) float64 {
