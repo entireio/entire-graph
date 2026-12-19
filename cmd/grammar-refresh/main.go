@@ -243,22 +243,39 @@ func git(dir string, args ...string) error {
 // longer has the source, or already ships a file at the destination: either
 // way the manifest entry no longer describes this upstream.
 func copyUpstreamFile(checkout, subdir string, c FileCopy) error {
-	src := filepath.Join(checkout, c.From)
-	if info, err := os.Lstat(src); err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("copy %s: not a regular file at this revision; update local_build.copy", c.From)
-	}
-	dst := filepath.Join(checkout, subdir, c.To)
-	if _, err := os.Lstat(dst); err == nil {
-		return fmt.Errorf("copy %s: this revision already has %s; update local_build.copy", c.From, filepath.ToSlash(filepath.Join(subdir, c.To)))
-	}
-	data, err := os.ReadFile(src)
+	// A lexical path check cannot constrain symlinks in parent directories.
+	repo, err := os.OpenRoot(checkout)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	defer repo.Close()
+	src := filepath.Clean(c.From)
+	if info, err := repo.Lstat(src); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("copy %s: not a regular file at this revision; update local_build.copy", c.From)
+	}
+	data, err := repo.ReadFile(src)
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(dst, data, 0o644)
+
+	grammar, err := repo.OpenRoot(filepath.Clean(subdir))
+	if err != nil {
+		return err
+	}
+	defer grammar.Close()
+	dst := filepath.Clean(c.To)
+	if err := grammar.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	file, err := grammar.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("copy %s: this revision already has %s; update local_build.copy", c.From, filepath.ToSlash(filepath.Join(subdir, dst)))
+	}
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	return errors.Join(err, file.Close())
 }
 
 // applyPatch applies patchFile to the grammar at subdir inside checkout; the

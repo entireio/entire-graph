@@ -201,8 +201,11 @@ func TestCommittedManifestLoads(t *testing.T) {
 	if err := saveManifest(out, grammars); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(out); string(got) != string(original) {
-		t.Errorf("saving the committed manifest changes it:\n%s", got)
+	// Git can check out the JSON with CRLF, while the encoder emits LF.
+	if got, err := os.ReadFile(out); err != nil {
+		t.Fatal(err)
+	} else if string(got) != strings.ReplaceAll(string(original), "\r\n", "\n") {
+		t.Error("saving the committed manifest changes it")
 	}
 	for _, g := range grammars {
 		if g.LocalBuild == nil || g.LocalBuild.Patch == "" {
@@ -269,5 +272,32 @@ func TestFSharpRecipeReproducesVendoredScanner(t *testing.T) {
 		if got, _ := os.ReadFile(filepath.Join(root, "fsharp", name)); string(got) != want {
 			t.Errorf("fsharp/%s differs from the vendored file", name)
 		}
+	}
+}
+
+func TestCopyUpstreamFileStaysWithinRoots(t *testing.T) {
+	for _, link := range []string{"common", "sub", "sub/src"} {
+		t.Run(link, func(t *testing.T) {
+			checkout, outside := t.TempDir(), t.TempDir()
+			sourceDir := filepath.Join(checkout, "common")
+			if link == "common" {
+				sourceDir = outside
+				if err := os.Mkdir(filepath.Join(checkout, "sub"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeTestFile(t, filepath.Join(sourceDir, "scanner.h"), "header\n")
+			linkPath := filepath.Join(checkout, link)
+			if err := os.MkdirAll(filepath.Dir(linkPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, linkPath); err != nil {
+				t.Skip("symlinks unavailable:", err)
+			}
+			c := FileCopy{From: "common/scanner.h", To: "src/scanner.h"}
+			if err := copyUpstreamFile(checkout, "sub", c); err == nil {
+				t.Fatal("copy followed a directory symlink outside the checkout")
+			}
+		})
 	}
 }
