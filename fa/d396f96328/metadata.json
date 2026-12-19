@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "fad396f96328",
+  "strategy": "manual-commit",
+  "branch": "codex/review-426",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/semantic-diff.yml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/fa/d396f96328/0/metadata.json",
+      "transcript": "/fa/d396f96328/0/full.jsonl",
+      "compact_transcript": "/fa/d396f96328/0/transcript.jsonl",
+      "content_hash": "/fa/d396f96328/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10951,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1755399,
+    "output_tokens": 4469,
+    "api_call_count": 14
+  },
+  "redaction": {
+    "replacements": 278,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 277,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
