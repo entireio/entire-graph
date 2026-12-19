@@ -172,6 +172,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       shard-matrix: ${{ steps.shard-matrix.outputs.value }}
+      go-version: ${{ steps.setup-go.outputs.go-version }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -275,7 +276,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7.0.0
         with:
-          go-version: "1.27.x"
+          go-version: ${{ needs.windows-test-prepare.outputs.go-version }}
           cache-dependency-path: go.sum
       - uses: actions/setup-python@v7.0.0
         with:
@@ -318,7 +319,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7.0.0
         with:
-          go-version: "1.27.x"
+          go-version: ${{ needs.windows-test-prepare.outputs.go-version }}
           cache-dependency-path: go.sum
       - uses: actions/setup-python@v7.0.0
         with:
@@ -452,6 +453,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       shard-matrix: ${{ steps.shard-matrix.outputs.value }}
+      go-version: ${{ steps.setup-go.outputs.go-version }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -554,7 +556,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7.0.0
         with:
-          go-version: "1.27.x"
+          go-version: ${{ needs.macos-test-prepare.outputs.go-version }}
           cache-dependency-path: go.sum
       - uses: actions/setup-python@v7.0.0
         with:
@@ -593,7 +595,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7.0.0
         with:
-          go-version: "1.27.x"
+          go-version: ${{ needs.macos-test-prepare.outputs.go-version }}
           cache-dependency-path: go.sum
       - uses: actions/setup-python@v7.0.0
         with:

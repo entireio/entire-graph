@@ -10,6 +10,12 @@ once on a standard ephemeral runner, inventories every default-runnable root
 to deterministic weighted shards. The compiled binaries and immutable plan are
 downloaded by independent standard runners of the same target, one per shard.
 
+Each target's prepare job resolves `1.27.x` once and publishes the exact
+`go-version` output from `actions/setup-go`. Its shard and non-heavy jobs use
+that version through `needs`. During runner image rollouts, two machines can
+have different Go patches cached for the same range. The harness still
+rejects a runner whose `go version` differs from the plan.
+
 ## Targets
 
 `targets.py` is the single definition of what differs between targets. Every
