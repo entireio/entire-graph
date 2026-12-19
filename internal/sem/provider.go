@@ -51,9 +51,14 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 9: Rust is parsed by the vendored tree-sitter-rust v0.24.2
+	// Revision 10: Rust is parsed by the vendored tree-sitter-rust v0.24.2
 	// grammar, regenerated at ABI 14, instead of the older one bundled with
 	// go-tree-sitter.
+	//
+	// Revision 9: only HCL `block` nodes become symbols. A Rust, Scala or Elixir
+	// block holding a bare identifier (`{ n }`, `(x)`) was emitted as a block
+	// symbol named after that identifier, which then showed up as a caller of
+	// the enclosing function. Snapshots cached under revision 8 still hold them.
 	//
 	// Revision 8: recover PostgreSQL identity columns, named CHECK constraints,
 	// and DO blocks with LANGUAGE clauses while preserving static declarations.
@@ -90,7 +95,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "9"
+	IdentityRevision     = "10"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -27634,10 +27639,8 @@ func findMatchingStaticDelimiter(expr string, start int, open, close rune) int {
 	quote := rune(0)
 	escaped := false
 	templateDepth := 0
-	for i, r := range expr {
-		if i < start {
-			continue
-		}
+	for off, r := range expr[start:] {
+		i := start + off
 		if quote != 0 {
 			if escaped {
 				escaped = false

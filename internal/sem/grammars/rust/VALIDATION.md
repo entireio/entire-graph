@@ -4,7 +4,7 @@ Compared on macOS arm64. The baseline is the bundled go-tree-sitter Rust
 grammar, which this change replaces; the candidate adds only the vendored
 tree-sitter-rust v0.24.2. Both
 used the ten Rust repositories and commits in `bench/repos.lock.json`
-(2026-11-07).
+(2026-11-07). Both tables below predate the split inner attribute fix.
 
 ## Per-file parser audit
 
@@ -51,10 +51,10 @@ The two newly failing files keep their one symbol each:
   (`trait UnsafeCopy where Self: use<Self> {}`).
 - `tests/ui/parser/shebang/multiline-attrib.rs` is valid Rust: an inner
   attribute whose `#!` and `[` are on different lines. 0.24.2 lexes the `#!`
-  as a shebang. The audit above ran before the fix: the Rust pre-parse mask
-  (`maskRustSplitInnerAttribute` in `internal/sem/parser.go`) now moves the
-  `#!` next to its `[`, so this file parses cleanly again. Real shebang
-  lines, which the bundled grammar rejected, parse on 0.24.2 unaided.
+  as a shebang. The Rust pre-parse mask now moves the `#!` next to its `[`,
+  including after a byte-order mark, whitespace or leading comments. This
+  keeps declaration lines and byte offsets intact. Real shebang lines parse
+  on 0.24.2 unaided.
 
 Syntax both grammars still reject includes `safe fn` items in
 `unsafe extern` blocks, besides the const-trait syntax above.

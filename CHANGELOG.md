@@ -79,11 +79,37 @@ auto-generated notes on
 
 ### Changed
 
-- Rust now uses vendored tree-sitter-rust 0.24.2, regenerated at ABI 14, instead
-  of the older grammar bundled with go-tree-sitter, so raw borrows
-  (`&raw const`, `&raw mut`), `gen` blocks, async closures and shebang lines no
-  longer report a parse error. The parser identity revision is bumped to
-  rebuild cached snapshots.
+- Rust now uses tree-sitter-rust 0.24.2 at ABI 14. Raw borrows
+  (`&raw const`, `&raw mut`), `gen` blocks, async closures, precise captures
+  and shebang lines now parse correctly. Identity revision 10 invalidates
+  snapshots built with the previous grammar.
+- The sqlite search store is now written and read by default. `index --head`
+  and a cold `--head` lookup (`def`, `neighbors`, `impact`, `explain`) write it
+  beside the gz cache entry, so `graph store` and `graph context` find it without
+  `ENTIRE_GRAPH_SEARCH_STORE=1`. Set `ENTIRE_GRAPH_SEARCH_STORE=0` to disable
+  automatic reads and writes. Both commands can still read an existing store.
+  A store that cannot be written never fails the command and is never silent:
+  `index` (a cold build, or a cache hit rebuilding a missing store) and a cold
+  `def`, `neighbors`, `impact`, `explain` or `query` succeed with a
+  `W_SEARCH_STORE_UNAVAILABLE` warning in their `warnings`, and lookups take the
+  full snapshot load. `explain` gains a `warnings` array for this, present only
+  when there is one, and its text form prints a `- warning` line after the
+  declarations.
+- `--head` `def`, `neighbors`, `impact` and `explain` answer from a focused
+  subgraph read from the sqlite store instead of loading the full snapshot. On
+  the Linux kernel a lookup drops from about 55 s and 16-46 GB of memory to
+  about 1 s and under 200 MB. A name with no exact match still loads the full
+  snapshot for the fuzzy lookup. Output is unchanged.
+- When the search store cannot be written, text and agent `def`, `neighbors`,
+  `impact` and `query` print a `- warning W_SEARCH_STORE_UNAVAILABLE` line after
+  the answer, outside `--max-context-bytes`. The warning is no longer part of the
+  completeness banner, `completeness_scope.in_scope_warnings`, or `query`'s agent
+  `Coverage:` line and compact `!N W` count.
+- `def --format json` keeps `W_SEARCH_STORE_UNAVAILABLE` in `warnings` when it trims
+  its answer to `--max-context-bytes`; it counts against the budget. An answer
+  that still does not fit returns the budget error with no output when one name
+  was asked, and with several names is left out while the rest are written and
+  the command exits non-zero.
 - `stats` without `--sessions-dir` or `--transcript` reads transcripts from
   `$CLAUDE_CONFIG_DIR/projects/` when `CLAUDE_CONFIG_DIR` is set, as Claude Code
   writes them, instead of `~/.claude/projects/`.
@@ -140,6 +166,13 @@ auto-generated notes on
   `setup` last.
 
 ### Fixed
+
+- A Rust, Scala or Elixir function whose body ends in a bare identifier no
+  longer lists that identifier as its caller. In
+  `fn target(n: u32) -> u32 { n }`, the body was emitted as a `block` symbol
+  named `n`, a kind only HCL should produce, and `neighbors` then reported `n`
+  as a caller of `target`. Only HCL blocks are symbols now. `IdentityRevision`
+  moves to 9 so cached snapshots rebuild.
 
 - An ignore file whose first bytes are a UTF-8 byte-order mark no longer loses
   its first rule. Git drops exactly one mark at byte zero of an exclude file;

@@ -1,6 +1,9 @@
 package sem
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The bundled go-tree-sitter Rust grammar reported a parse error on each of
 // the "newer syntax" inputs; the vendored tree-sitter-rust 0.24.2 accepts
@@ -63,6 +66,27 @@ pub fn after_async_closure() {}
 			want: map[string]string{"run": "function", "after_async_closure": "function"},
 		},
 		{
+			name: "newer syntax: precise capturing",
+			source: `pub fn adder(n: u32) -> impl Fn(u32) -> u32 + use<> {
+    move |x| x + n
+}
+
+pub fn after_precise_capture() {}
+`,
+			want: map[string]string{"adder": "function", "after_precise_capture": "function"},
+		},
+		{
+			name: "newer syntax: typed async move closure",
+			source: `pub async fn run() -> u32 {
+    let add = async move |x: u32| x + 1;
+    add(2).await
+}
+
+pub fn after_async_move_closure() {}
+`,
+			want: map[string]string{"run": "function", "after_async_move_closure": "function"},
+		},
+		{
 			name: "newer syntax: half-open range pattern",
 			source: `pub fn bucket(value: u32) -> u32 {
     match value {
@@ -105,6 +129,12 @@ fn main() {
 			line:   map[string]int{"main": 4},
 		},
 		{
+			name:   "older surface: inner attribute split by a form feed and newline",
+			source: "#!\n\f[allow(dead_code)]\nfn main() {}\n",
+			want:   map[string]string{"main": "function"},
+			line:   map[string]int{"main": 3},
+		},
+		{
 			name: "older surface: inner attribute on one line",
 			source: `#! [allow(dead_code)]
 #![allow(unused_variables)]
@@ -136,6 +166,20 @@ fn main() {}
 	}
 }
 
+func TestRustSplitInnerAttributeAfterTrivia(t *testing.T) {
+	for _, prefix := range []string{
+		"\ufeff", "   ", "\n\n", "// license\n", "//! docs\n",
+		"/* outer /* nested */ end */\n", "// #!\n/* note */ ",
+	} {
+		source := prefix + "#!\n[allow(dead_code)]\nfn keep() {}\n"
+		entities, _, status := TreeSitterParser{}.ParseWithStatus("attr.rs", source)
+		if status.ParseError || status.Code != "" || len(entities) != 1 || entities[0].Name != "keep" ||
+			entities[0].StartLine != strings.Count(prefix, "\n")+3 {
+			t.Errorf("prefix %q: status=%+v entities=%+v", prefix, status, entities)
+		}
+	}
+}
+
 // A real shebang must stay a shebang: only whitespace may separate "#!" from
 // the "[" that makes it an inner attribute.
 func TestRustShebangMaskLeavesShebangsAlone(t *testing.T) {
@@ -143,6 +187,9 @@ func TestRustShebangMaskLeavesShebangsAlone(t *testing.T) {
 		"#!/usr/bin/env run-cargo-script\n[allow(dead_code)]\nfn main() {}\n",
 		"#!/usr/bin/env cargo\n\nfn main() {}\n",
 		"#![allow(dead_code)]\nfn main() {}\n",
+		"/* #!\n[allow(dead_code)] */\nfn main() {}\n",
+		"// comment\n#!/usr/bin/env cargo\nfn main() {}\n",
+		"/* unterminated #!\n[allow(dead_code)]\n",
 		"#!",
 		"#!\n",
 		"fn main() {}\n#!\n[allow(dead_code)]\n",

@@ -1041,26 +1041,52 @@ func maskRustUnsupportedSyntax(ctx context.Context, content string) string {
 	return string(src)
 }
 
-// maskRustSplitInnerAttribute keeps a leading `#!` that is separated from its
-// `[` by a line break parsing as an inner attribute. rustc treats `#!` at the
-// start of a file as a shebang only when the next token is not `[`, but
-// tree-sitter-rust 0.24.2 lexes `#!` up to the end of the line as a shebang
-// and then reports the `[...]` that follows as a syntax error (the grammar
-// bundled with go-tree-sitter accepted it). The `#!` swaps places with the
-// whitespace before the `[`, so the length, the line count and every offset
-// from the `[` onwards are unchanged. Only whitespace may sit in between: with
-// a comment there the bundled grammar failed as well, so that case is left
-// alone.
+// tree-sitter-rust 0.24.2 can read a leading #! as a shebang even
+// after comments. Move it next to the attribute bracket so that the byte
+// offsets from the bracket onward and all declaration lines stay intact.
 func maskRustSplitInnerAttribute(content string) string {
-	if !strings.HasPrefix(content, "#!") {
+	if !strings.Contains(content, "#!") {
 		return content
 	}
-	gap := strings.TrimLeft(content[2:], " \t\r\n")
-	bracket := len(content) - len(gap)
-	if !strings.HasPrefix(gap, "[") || !strings.Contains(content[2:bracket], "\n") {
+	first := rustAfterLeadingComments(content)
+	rest, ok := strings.CutPrefix(first, "#!")
+	if !ok {
 		return content
 	}
-	return content[2:bracket] + "#!" + content[bracket:]
+	attr := strings.TrimLeft(rest, " \t\r\n\v\f")
+	gap := rest[:len(rest)-len(attr)]
+	if !strings.HasPrefix(attr, "[") || !strings.Contains(gap, "\n") {
+		return content
+	}
+	return content[:len(content)-len(first)] + gap + "#!" + attr
+}
+
+// Stop at the first token so a later #! in a literal or macro stays untouched.
+func rustAfterLeadingComments(src string) string {
+	src = strings.TrimPrefix(src, "\ufeff")
+	for {
+		src = strings.TrimLeft(src, " \t\r\n\v\f")
+		switch {
+		case strings.HasPrefix(src, "//"):
+			_, src, _ = strings.Cut(src, "\n")
+		case strings.HasPrefix(src, "/*"):
+			src = src[2:]
+			for depth := 1; depth > 0 && len(src) > 0; {
+				switch {
+				case strings.HasPrefix(src, "/*"):
+					depth++
+					src = src[2:]
+				case strings.HasPrefix(src, "*/"):
+					depth--
+					src = src[2:]
+				default:
+					src = src[1:]
+				}
+			}
+		default:
+			return src
+		}
+	}
 }
 
 // unwrapRustItemWrapperMacros blanks one layer of item-position cfg_*! macro
@@ -6770,6 +6796,13 @@ func entityFromNode(ctx context.Context, node *sitter.Node, src []byte, language
 			name = qualify(scope, name)
 		}
 	case "block":
+		// Rust, Scala and Elixir have `block` nodes too. One that holds a bare
+		// identifier (`{ n }`, `(x)`) gave hclBlockName a label to collect, so
+		// the local became a symbol. Its range began on the enclosing
+		// signature, and the call scan read that signature's name as a call.
+		if language != "HCL" {
+			return Entity{}, false
+		}
 		kind = "block"
 		name = hclBlockName(node, src)
 	case "attribute":
