@@ -584,6 +584,11 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 	defer parser.Close()
 	parser.SetLanguage(spec.grammar)
 	tree, err := parser.ParseCtx(parseCtx, nil, parseSrc)
+	if err == nil && tree != nil && (spec.language == "JavaScript" || spec.language == "TypeScript") {
+		// Share the first parse's deadline. Defer Close only after recovery,
+		// which closes any tree it replaces.
+		tree, _, err = reparseJSXBareAmpersands(parseCtx, parser, tree, parseSrc)
+	}
 	if tree != nil {
 		defer tree.Close()
 	}

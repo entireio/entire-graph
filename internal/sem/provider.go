@@ -51,6 +51,13 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 11: a bare `&` in JSX text ("Terms & Privacy") or in a JSX
+	// attribute string (`href="/s?q=1&page=2"`) no longer fails the parse of a
+	// .tsx, .jsx or .js file (issue #409). Those files parsed with an ERROR node
+	// before; they now parse cleanly and may yield declarations and relations the
+	// recovered tree lost. The caches are keyed on the source tree, so revision-10
+	// records would keep serving the E_PARSE_ERROR.
+	//
 	// Revision 10: Rust is parsed by the vendored tree-sitter-rust v0.24.2
 	// grammar, regenerated at ABI 14, instead of the older one bundled with
 	// go-tree-sitter.
@@ -95,7 +102,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "10"
+	IdentityRevision     = "11"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)

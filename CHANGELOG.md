@@ -167,6 +167,17 @@ auto-generated notes on
 
 ### Fixed
 
+- A bare `&` in JSX text (`<p>Terms & Privacy</p>`, or `&` between two
+  elements) or in a JSX attribute string (`href="/s?q=1&page=2"`) no longer
+  makes a valid `.tsx`, `.jsx` or `.js` file an `E_PARSE_ERROR` partial
+  failure. TypeScript and Babel read it as text, but the bundled grammars
+  accept only a character reference such as `&amp;` there, and only decimal
+  references of up to five digits, so `&#128276;` failed too. When a parse has
+  errors, each such `&` is replaced by a space at the same offset and the file
+  is parsed again; `&` in code (`a & b`, `A & B` types, `{a & b}` inside JSX)
+  is left alone, and a file that parses cleanly costs nothing extra. Parser
+  identity revision `11` keeps cached records from replaying the old failure.
+
 - A Rust, Scala or Elixir function whose body ends in a bare identifier no
   longer lists that identifier as its caller. In
   `fn target(n: u32) -> u32 { n }`, the body was emitted as a `block` symbol
