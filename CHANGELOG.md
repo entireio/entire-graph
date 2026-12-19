@@ -167,6 +167,10 @@ auto-generated notes on
 
 ### Fixed
 
+- A same-file rename now requires a unique best match in both directions.
+  When multiple old or new symbols tie, Graph reports separate removals and
+  additions instead of choosing a different rename across runs or claiming a
+  cross-file move.
 - A bare `&` in JSX text (`<p>Terms & Privacy</p>`, or `&` between two
   elements) or in a JSX attribute string (`href="/s?q=1&page=2"`) no longer
   makes a valid `.tsx`, `.jsx` or `.js` file an `E_PARSE_ERROR` partial
