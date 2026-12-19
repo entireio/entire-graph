@@ -1,0 +1,18 @@
+{
+  "tool_use_id": "01a29011-773d-7c63-a100-9d7a71464b62",
+  "agent_id": "01a29011-773d-7c63-a100-9d7a71464b62",
+  "subagent_type": "worker",
+  "files": [
+    "bench/rust-core/src/main.rs",
+    "bench/rust-core/src/tests.rs"
+  ],
+  "token_usage": {
+    "input_tokens": 23204,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3416043,
+    "output_tokens": 6904,
+    "api_call_count": 27
+  },
+  "started_at": "2026-12-19T21:49:54.148822+01:00",
+  "completed_at": "2026-12-19T22:05:53.831427+01:00"
+}

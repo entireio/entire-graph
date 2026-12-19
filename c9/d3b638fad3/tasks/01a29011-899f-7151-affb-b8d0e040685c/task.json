@@ -1,0 +1,19 @@
+{
+  "tool_use_id": "01a29011-899f-7151-affb-b8d0e040685c",
+  "agent_id": "01a29011-899f-7151-affb-b8d0e040685c",
+  "subagent_type": "worker",
+  "files": [
+    "bench/rust-core/go-control/go.mod",
+    "bench/rust-core/go-control/main.go",
+    "bench/rust-core/go-control/main_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 24055,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3309007,
+    "output_tokens": 6344,
+    "api_call_count": 26
+  },
+  "started_at": "2026-12-19T21:49:59.744009+01:00",
+  "completed_at": "2026-12-19T22:05:53.86067+01:00"
+}

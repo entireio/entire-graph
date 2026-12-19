@@ -1,0 +1,1 @@
+Extend the Rust spike to include parsing and relation resolution, then benchmark it end to end against Go on the same three repositories.
