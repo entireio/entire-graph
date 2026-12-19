@@ -1,0 +1,23 @@
+Pull the latest main. Review all docs and code. Build an understanding of architecture and feature set.
+
+---
+
+Also update the local installation of brain and graph
+
+---
+
+<send_user_message_question_reply>
+[{"questionItemId":"[\"request_user_input_async\",\"call_7390f445e106479aa0d18545ff2ae333\",0]","question":"The updated Brain binary reports that this repository’s saved data uses an unsupported layout. The upgrade involves changing persisted history, which goes beyond replacing the binaries. Should I migrate this repository’s Brain data after testing on a separate copy and retaining the original?","answer":"Migrate this repo and keep the original as a backup"}]
+</send_user_message_question_reply>
+
+---
+
+Start separate sub agents to fix the documentation issues and the functional issues. Have each sub agent open trails for them.
+
+---
+
+Have the trails any findings?
+
+---
+
+Fix the CI issues
