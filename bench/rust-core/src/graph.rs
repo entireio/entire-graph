@@ -74,6 +74,10 @@ pub struct Builder {
 
 impl Builder {
     pub fn symbol(&mut self, id: &str, name: &str) -> io::Result<()> {
+        self.add_symbol(id, name).map(drop)
+    }
+
+    pub fn add_symbol(&mut self, id: &str, name: &str) -> io::Result<Id> {
         let node = self.nodes.intern(id)?;
         self.symbol_count += 1;
         if let Some(bucket) = self.symbols.get_mut(name) {
@@ -81,16 +85,23 @@ impl Builder {
         } else {
             self.symbols.insert(name.into(), vec![node]);
         }
-        Ok(())
+        Ok(node)
     }
 
     pub fn edge(&mut self, from: &str, to: &str, kind: &str) -> io::Result<()> {
+        let from = self.nodes.intern(from)?;
+        let to = self.nodes.intern(to)?;
+        self.edge_by_id(from, to, kind)
+    }
+
+    // Both endpoints must have come from this builder.
+    pub fn edge_by_id(&mut self, from: Id, to: Id, kind: &str) -> io::Result<()> {
         if self.edges.len() == u32::MAX as usize {
             return Err(io::Error::other("too many edges"));
         }
         self.edges.push(Edge {
-            from: self.nodes.intern(from)?,
-            to: self.nodes.intern(to)?,
+            from,
+            to,
             kind: self.kinds.intern(kind)?,
         });
         Ok(())

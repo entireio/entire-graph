@@ -1,4 +1,8 @@
 mod graph;
+#[cfg(feature = "source")]
+mod input;
+#[cfg(feature = "source")]
+mod source;
 
 use graph::{Builder, Graph};
 use std::io::{self, BufReader, BufWriter, ErrorKind::InvalidData, Read, Write};
@@ -101,11 +105,31 @@ fn neighbor(out: &mut impl Write, depth: usize, id: &str) -> io::Result<()> {
     writeln!(out)
 }
 
+type Loader<'a> = Box<dyn FnOnce() -> io::Result<Graph> + 'a>;
+
+fn loader(args: &[String]) -> io::Result<(&[String], Loader<'_>)> {
+    #[cfg(feature = "source")]
+    if let [flag, root, jobs, rest @ ..] = args
+        && flag == "--source"
+    {
+        let jobs = jobs
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=64).contains(n))
+            .ok_or_else(|| io::Error::new(InvalidData, "expected 1..64 workers"))?;
+        return Ok((rest, Box::new(move || source::build(root.as_ref(), jobs))));
+    }
+    Ok((
+        args,
+        Box::new(|| read_graph(BufReader::with_capacity(64 * 1024, io::stdin().lock()))),
+    ))
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let load = || read_graph(BufReader::with_capacity(64 * 1024, io::stdin().lock()));
+    let (args, load) = loader(&args)?;
     let mut out = BufWriter::with_capacity(64 * 1024, io::stdout().lock());
-    match args.as_slice() {
+    match args {
         [] => {
             let graph = load()?;
             let (n, s, e) = std::hint::black_box(&graph).counts();

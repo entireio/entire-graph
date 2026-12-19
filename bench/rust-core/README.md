@@ -1,11 +1,15 @@
 # Experimental graph core
 
-This is a local experiment in storing and traversing Entire Graph's topology. The
-existing Go provider parses a committed tree and resolves relations once. Two
-standalone executables read the same projection, build an in-memory graph and
-answer exact symbol-name queries. The Rust executable and compact Go control
-both use only their standard libraries. Neither is required to build or run
-Entire Graph.
+This local experiment has two modes. Both use a compact Rust graph and
+a Go control with the same layout. Neither executable is required to build
+or run Entire Graph.
+
+* [Source mode](SOURCE.md) reads raw Git blobs and builds relations
+  independently in Rust and Go using the same native Tree-sitter grammars.
+  See [end-to-end measurements](SOURCE_RESULTS.md).
+* Projection mode below uses the existing Go provider to parse a committed
+  tree and resolve relations once. The standalone executables use only
+  their standard libraries in this mode.
 
 ## Run it
 

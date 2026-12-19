@@ -252,13 +252,23 @@ func writeNeighbor(w *bufio.Writer, depth int, id string) {
 }
 
 func run(args []string, r io.Reader, out io.Writer) error {
+	var source []string
+	if len(args) >= 3 && args[0] == "--source" {
+		source, args = args[1:3], args[3:]
+	}
 	switch {
 	case len(args) == 0, len(args) == 1 && args[0] == "dump",
 		len(args) == 2 && args[0] == "neighbors", len(args) >= 2 && args[0] == "query":
 	default:
 		return errors.New("usage: go-control [dump | query NAME... | neighbors NAME]")
 	}
-	g, err := load(r)
+	var g *graph
+	var err error
+	if source == nil {
+		g, err = load(r)
+	} else {
+		g, err = fromSource(source)
+	}
 	if err != nil {
 		return err
 	}

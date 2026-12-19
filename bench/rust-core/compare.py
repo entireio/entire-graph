@@ -32,11 +32,11 @@ def measure(binary, fixture, args):
     }
 
 
-def digest(binary, fixture):
+def digest(binary, fixture, prefix=()):
     # Stream canonical output so comparison never materializes a kernel graph.
     h = hashlib.sha256()
     with fixture.open("rb") as source, subprocess.Popen(
-        [binary, "dump"], stdin=source, stdout=subprocess.PIPE
+        [binary, *prefix, "dump"], stdin=source, stdout=subprocess.PIPE
     ) as child:
         for chunk in iter(lambda: child.stdout.read(1024 * 1024), b""):
             h.update(chunk)
@@ -47,29 +47,47 @@ def digest(binary, fixture):
 
 def compare(args):
     programs = {"go": args.go.resolve(), "rust": args.rust.resolve()}
-    # Also warms both program images and the filesystem cache.
-    counts = [measure(path, args.fixture, [])[0] for path in programs.values()]
-    hashes = [digest(path, args.fixture) for path in programs.values()]
-    if counts[0] != counts[1] or hashes[0] != hashes[1]:
-        raise SystemExit("graph counts or canonical dumps differ")
-    query = ["query", *args.names]
-    answers = [measure(p, args.fixture, query)[0] for p in programs.values()]
-    if answers[0] != answers[1] or len(answers[0].splitlines()) != len(args.names):
-        raise SystemExit("two-hop traversal results differ")
-    if not any(int(line.split()[0]) for line in answers[0].splitlines()):
-        raise SystemExit("none of the requested names matched")
+    fixture = args.fixture
+    prefix = []
+    details = {}
+    if args.source_jobs:
+        prefix = ["--source", fixture.resolve(), str(args.source_jobs)]
+        fixture = Path(os.devnull)
+        details["jobs"] = args.source_jobs
+    else:
+        counts = [measure(path, fixture, [])[0] for path in programs.values()]
+        if counts[0] != counts[1]:
+            raise SystemExit("graph counts differ")
+        details["nodes_symbols_edges"] = list(map(int, counts[0].split()))
+
+    # Compare every symbol and edge once before timing. Source mode starts
+    # every run from Git, including this validation pass.
+    hashes = [digest(path, fixture, prefix) for path in programs.values()]
+    if hashes[0] != hashes[1]:
+        raise SystemExit("canonical graph dumps differ")
+    query = [*prefix, "query", *args.names]
+    reference = None
     runs = {key: [] for key in programs}
-    for i in range(args.pairs):
+    # Keep the original cheap EGR1 query warm-up. Source mode already
+    # parsed the tree with both engines for validation.
+    for i in range(0 if prefix else -1, args.pairs):
         for key in (reversed(programs) if i % 2 else programs):
-            data, metrics = measure(programs[key], args.fixture, query)
-            if data != answers[0]:
+            data, metrics = measure(programs[key], fixture, query)
+            if reference is None:
+                reference = data
+                if len(data.splitlines()) != len(args.names):
+                    raise SystemExit("unexpected query count")
+                if not any(int(line.split()[0]) for line in data.splitlines()):
+                    raise SystemExit("none of the requested names matched")
+            elif data != reference:
                 raise SystemExit(f"{key} output changed in pair {i + 1}")
-            runs[key].append(metrics)
+            if i >= 0:
+                runs[key].append(metrics)
     return {
-        "fixture": args.fixture.name,
-        "nodes_symbols_edges": list(map(int, counts[0].split())),
+        "fixture": args.fixture.resolve().name,
+        **details,
         "dump_sha256": hashes[0],
-        "queries": list(zip(args.names, answers[0].decode().splitlines())),
+        "queries": list(zip(args.names, reference.decode().splitlines())),
         "median": {
             name: {k: statistics.median(r[k] for r in rows) for k in rows[0]}
             for name, rows in runs.items()
@@ -83,9 +101,12 @@ if __name__ == "__main__":
     parser.add_argument("--go", required=True, type=Path)
     parser.add_argument("--rust", required=True, type=Path)
     parser.add_argument("--pairs", type=int, default=4)
-    parser.add_argument("fixture", type=Path)
+    parser.add_argument("--source-jobs", type=int, help="read Git HEAD with 1 to 64 parser workers")
+    parser.add_argument("fixture", type=Path, help="EGR1 file or local repo with --source-jobs")
     parser.add_argument("names", nargs="+")
     options = parser.parse_args()
+    if options.source_jobs is not None and not 1 <= options.source_jobs <= 64:
+        parser.error("--source-jobs must be between 1 and 64")
     if options.pairs < 1 or sys.platform not in ("darwin", "linux"):
         parser.error("requires macOS or Linux and at least one pair")
     print(json.dumps(compare(options), indent=2))

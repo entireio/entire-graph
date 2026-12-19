@@ -5,3 +5,10 @@ version = 4
 [[package]]
 name = "rust-core"
 version = "0.1.0"
+dependencies = [
+ "spike-parser",
+]
+
+[[package]]
+name = "spike-parser"
+version = "0.1.0"
