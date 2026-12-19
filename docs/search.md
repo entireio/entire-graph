@@ -64,13 +64,12 @@ The default format is JSON, one object per query:
 
 ## Formats
 
-- `json` (default): everything above; what the installed agent guide's
-  command produces.
+- `json` (CLI default): everything above, including the full diagnostics.
 - `ndjson`: the same data as a record stream with a trailing
   `search_summary`.
 - `text`: human-readable tiers with full snippets for top hits, terse locators
   after, then the `VERIFY:` line. Does not report cache state.
-- `agent`: compact ranked output opening with a latency/cache header
+- `agent` (installed guide): compact ranked output with a latency/cache header
   (`Index: cache-hit (…ms) | Query: …ms | …`), degrading gracefully under
   tight byte budgets.
 

@@ -30,10 +30,16 @@ compare the JSON-encoded `meta.entry_digest` on that connection to the descripto
 before reading. Publication replaces the file atomically; a digest mismatch is a
 retryable resolution race. Never persist the path as a portable artifact.
 
-Graph keeps the newest three stores per repository and checkout scope, plus
-any store built for the publishing checkout's current HEAD tree, and removes
-older ones when it publishes a new one. `ENTIRE_GRAPH_SEARCH_STORE_KEEP` changes
-the count; 0 or a negative value keeps every store. The gz snapshot entries are
+On publication, Graph considers stores in each repository and checkout scope
+newest first by modification time. The default window ends at three stores or
+just before the next store would push the total over 1 GiB. Graph always
+keeps the newest store, even if it alone exceeds 1 GiB. It also protects the
+store just published and stores for the publishing checkout's current HEAD
+tree, so retained stores can exceed both limits. Set
+`ENTIRE_GRAPH_SEARCH_STORE_KEEP` to change the count. Zero or a negative
+value disables eviction.
+
+The gz snapshot entries are
 never removed, and `graph index --head` rebuilds an evicted store from its entry
 without reparsing. A store removed after it was resolved reads as
 `store_unavailable` on the next resolution. On POSIX a connection that already

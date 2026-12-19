@@ -2,8 +2,7 @@
 
 This page is the reference for `entire graph setup`: what it writes, how
 reruns behave, how Claude inheritance is handled, how to verify that a coding
-agent loaded the guide, and how to recover from invalid instruction files. The
-behavior described here matches the 0.4.0 release target. Run
+agent loaded the guide, and how to recover from invalid instruction files. Run
 `entire graph setup --help` for the flags in your installed version.
 
 See [the coordination contract](agent-coordination.md) for generation-time mode
@@ -221,16 +220,28 @@ The error names the file and the condition that blocked the run. To recover:
 
 ## Removal
 
-There is no removal command. To deactivate, delete
-`.entire/agent-guide.md` and any legacy guide redirects, and remove the managed block, including both marker
-lines, from `AGENTS.md` and `CLAUDE.md`. Delete `.entire/` or either instruction
-file only if it is otherwise empty.
+There is no removal command. To keep Brain active, remove only `graph` from
+the activation metadata's `enabled` list and regenerate with Brain as described
+in the [coordination contract](agent-coordination.md#preview-and-lifecycle).
+To remove all activation, delete `.entire/agent-guide.md` and any legacy guide
+redirects. Remove the managed block, including its marker lines, from each
+independent `AGENTS.md` and `CLAUDE.md`. Delete directories and instruction files
+only if otherwise empty.
+
+In either case, check `.claude/settings.local.json` for Graph integrations.
+Under `hooks.SubagentStart`, remove the command hook that runs
+`entire graph hook claude-subagent-start`, including its shell wrapper. Remove
+its matcher group if that leaves the group empty. Keep unrelated commands,
+hooks, and settings. If `statusLine` runs `entire graph statusline`
+or the legacy `scripts/entire-graph-statusline.sh`, remove that key too.
+`--no-claude-hook` and `--no-statusline` skip installation and leave existing
+entries in place. Start a fresh session to load the updated configuration.
 
 ## Working-tree queries bypass the cache
 
 The interactive query family reads the working tree by default and rebuilds its
-snapshot on every query, whether or not the activation files are committed. Use
-`--head` when committed-tree semantics are acceptable and cache reuse matters.
+snapshot on every query. The installed guide explicitly includes `--head` for
+committed-tree queries. Drop it when uncommitted changes affect the answer.
 See the [operations cache guide](operations.md#working-tree-queries).
 
 ## Client notes
@@ -256,8 +267,7 @@ and model, so verify the behavior rather than assuming it.
 
 Each layer has an observable check:
 
-1. **Installation.** `entire version` and `entire graph version` both succeed;
-   the second prints the installed release, such as `v0.4.0`.
+1. **Installation.** `entire version` and `entire graph version` both succeed.
 2. **Files.** The three managed paths exist. Each independent instruction file
    has exactly one ordered marker pair, and
    `diff <(entire graph agent-guide) .entire/agent-guide.md` is empty. If
@@ -266,7 +276,8 @@ Each layer has an observable check:
 3. **Instruction load.** Start a fresh agent session and give it a
    code-location task. The client-side signal depends on the client; behavior
    is checked in the next step.
-4. **Adoption.** The agent follows the generated workflow, reusing existing task
-   context and useful locations without ceremonial queries. Combined mode uses
-   Brain for substantive orientation and Graph for further discovery.
+4. **Adoption.** For a code-location task, the agent runs a Graph query with
+   `--profile full --head --format agent --max-context-bytes 4096`. Combined
+   mode runs the Brain brief first. Later code and relationship questions
+   also go through Graph.
 5. **Grounding.** Claims cite inspected source and executed focused verification.

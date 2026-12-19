@@ -226,10 +226,10 @@ outputs, and the final answer verbatim.
 
 Activation succeeds when the managed guide and pointers are present and
 `agent-guide` matches the installed guide for the same target and invocation.
-Follow the [coordinated workflow](docs/agent-coordination.md): Brain supplies task
-context in combined mode; Graph handles further discovery and structural analysis.
-Sufficient task or brief locations permit direct source inspection. Ground claims
-in inspected source and executed verification.
+In the [coordinated workflow](docs/agent-coordination.md), tasks that require
+finding code start with a Graph query, preceded by a Brain brief in combined mode.
+Use Graph for subsequent code and relationship questions. Ground claims in
+inspected source and executed verification.
 
 ## Benchmarks
 
@@ -259,8 +259,9 @@ retractions, and reproduction steps.
 ## Working tree and cache
 
 The interactive query family (`query`, `def`, `explain`, `neighbors`, and
-`impact`) reads the working tree by default, so agents see uncommitted edits.
-Add `--head` to ask about the committed tree instead. Bulk streams
+`impact`) reads the working tree by default. The installed agent guide explicitly
+uses `--head` to query the committed tree. Drop that flag when uncommitted
+edits affect the answer. Bulk streams
 (`snapshot`, `symbols`, `edges`) and ref-based analysis (`diff`, `commit`)
 default to committed state.
 
@@ -284,9 +285,9 @@ not report cache state.
 
 `entire graph index` prewarms committed-tree (`--head`) queries only, and
 defaults to profile `full` while plain `query` defaults to `fast`. A default
-`index` run therefore does not warm the default working-tree path. One caveat
-inside the query family: `def` and `explain` only cache when `--cache-dir` or
-`ENTIRE_PLUGIN_DATA_DIR` is set, unlike the other query commands. Cache
+`index` run warms the guide's `--profile full --head` query when the other
+cache inputs match. Working-tree queries always rebuild. Only `explain`
+requires `--cache-dir` or `ENTIRE_PLUGIN_DATA_DIR` to cache lookups. Cache
 locations, key inputs, and prewarming are documented in
 [operations](docs/operations.md#cache).
 

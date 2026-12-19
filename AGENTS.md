@@ -37,7 +37,7 @@ entire graph query --repo . --query "<the task or bug in one plain sentence>" --
 - Working tree by default (always rebuilt and never cached); add `--head` for cached committed-tree semantics.
 - `--profile syntax-only|fast|full` (default `fast`); `--index-all-files` or `--max-indexed-files N` to widen/bound cold-search parsing.
 
-**When:** additional code discovery is needed; reuse locations already supplied by the task or Brain brief.
+**When:** every task that requires finding code, including when a task or Brain brief supplies locations.
 
 ### 🕸️ neighbors — *who calls this / what does it call* (targeted relations)
 Direct incoming/outgoing relations for **one** symbol, with definition locations, plus bounded two-hop paths at `--depth 2`. For the full blast radius of a change, prefer `impact`; use `neighbors` when you want one specific relation/direction. Never `edges` for this (full stream).
@@ -152,8 +152,8 @@ entire graph index --repo . --head --profile full --cache-dir /path/to/cache --f
 
 **When:** once, up front, on a large repo before a batch of `--head`
 searches/neighbors queries that use the same cache variant. `index` defaults to
-`--profile full` while `query` defaults to `fast`, so the command above warms
-neither a default `query --head` nor the default working-tree agent path.
+`--profile full` while `query` defaults to `fast`. The installed guide uses
+`query --profile full --head`, which can reuse that index in the same cache directory.
 Match the whole variant: unchanged keyed inputs and tree produce a hit, while
 a changed tree or changed input selects or builds another entry.
 
@@ -170,7 +170,7 @@ entire graph version [--json]       # provider name + plugin version
 entire graph stats --repo . [--since 30d|7d|all] [--format text|json] [--sessions-dir path|--transcript path]
 ```
 
-Local, read-only report over the coding-agent session transcripts already on disk
+Local report over the coding-agent session transcripts already on disk
 (`~/.claude/projects/<path-slug>/*.jsonl`; `--sessions-dir` overrides the lookup). Reports graph
 calls per verb vs. exploration calls (`Read` whole-file / `Read` line-range / `Grep` / `Glob` /
 shell `grep|find|cat|head|tail|sed|awk`), observed result bytes, session tokens reported by transcript
@@ -218,16 +218,14 @@ and `entire graph setup --no-statusline` skips it.
 
 ## Repository-specific workflow
 
-Follow `.entire/agent-guide.md`, generated from repository state. Both Graph-only
-and combined instructions make the same obligation: the first action on any task that
-requires finding code is a Graph query,
-`entire graph query --repo . --profile full --head --format agent --max-context-bytes 4096 --query "<task>"`,
-and each later locate or relationship question also goes through Graph (`def`,
-`neighbors`, `impact`, all with `--head`), with grep reserved for literal text.
-That holds for small edits, follow-ups, tasks that already name the file, and tasks
-where a Brain brief has already reported locations — a brief reports where code is,
-not what depends on it. Combined instructions also begin substantive orientation with
-`entire brain brief "<task>" --json` unless equivalent task context is available.
+Follow `.entire/agent-guide.md`, generated from repository state. For tasks that
+require finding code, combined mode starts with `entire brain brief "<task>" --json`.
+Both combined and Graph-only modes require
+`entire graph query --repo . --profile full --head --format agent --max-context-bytes 4096 --query "<task>"`
+even for small edits, follow-ups, or known locations. Each later locate or
+relationship question also goes through Graph (`def`, `neighbors`, `impact`,
+all with `--head`). Drop `--head` when the answer depends on uncommitted changes.
+Reserve grep for literal text.
 Use Graph for discovery, structural analysis, and semantic revision comparisons, and
 Brain for retained knowledge, prior decisions, and checkpoint/session history.
 
