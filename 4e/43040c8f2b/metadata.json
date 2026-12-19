@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "4e43040c8f2b",
+  "strategy": "manual-commit",
+  "branch": "codex/review-398",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "cmd/grammar-refresh/copy_test.go",
+    "cmd/grammar-refresh/main.go",
+    "internal/sem/grammars/fsharp/scanner-header.patch"
+  ],
+  "sessions": [
+    {
+      "metadata": "/4e/43040c8f2b/0/metadata.json",
+      "transcript": "/4e/43040c8f2b/0/full.jsonl",
+      "compact_transcript": "/4e/43040c8f2b/0/transcript.jsonl",
+      "content_hash": "/4e/43040c8f2b/0/content_hash.txt",
+      "prompt": "/4e/43040c8f2b/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 47922,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 9021324,
+    "output_tokens": 12003,
+    "api_call_count": 59,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 336,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 335,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
