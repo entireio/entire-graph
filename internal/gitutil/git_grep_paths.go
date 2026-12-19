@@ -70,7 +70,7 @@ func grepTreePathsInFiles(ctx context.Context, repo, treeish string, patterns, f
 			size += cost
 			end++
 		}
-		batch, err := grepTreePathsWithFiles(ctx, repo, treeish, patterns, textOnly, false, paths[start:end])
+		batch, err := grepTreePathsWithFiles(ctx, repo, treeish, patterns, textOnly, false, paths[start:end], nil)
 		if err != nil {
 			// Never return partial postings; callers can use their exhaustive fallback.
 			return nil, err

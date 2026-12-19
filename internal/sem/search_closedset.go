@@ -147,7 +147,7 @@ type searchClosedVariantSet struct {
 // nil.
 func buildSearchClosedSet(
 	results []SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	index *searchNeedleIndex,
 	maxBytes int,
@@ -222,7 +222,7 @@ func searchClosedSetProvenancePaths(declaredIn string, sites []SearchClosedSetSi
 // beside.
 func searchClosedVariantSetFor(
 	anchor SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	index *searchNeedleIndex,
 ) (searchClosedVariantSet, bool) {
@@ -259,7 +259,7 @@ func searchClosedVariantSetFor(
 func searchClosedSetCandidateSymbols(
 	anchor SearchResult,
 	anchorLines []string,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 ) []SymbolRecord {
 	seen := map[string]bool{}
@@ -272,9 +272,9 @@ func searchClosedSetCandidateSymbols(
 		out = append(out, symbol)
 	}
 	if anchor.SymbolID != "" {
-		if symbol, ok := symbolsByID[anchor.SymbolID]; ok {
+		if symbol, ok := symbolsByID.lookup(anchor.SymbolID); ok {
 			add(symbol)
-			if container, ok := symbolsByID[symbol.ContainerID]; ok {
+			if container, ok := symbolsByID.lookup(symbol.ContainerID); ok {
 				add(container)
 			}
 		}
@@ -291,7 +291,7 @@ func searchClosedSetCandidateSymbols(
 	})
 	for _, symbol := range containing {
 		add(symbol)
-		if container, ok := symbolsByID[symbol.ContainerID]; ok {
+		if container, ok := symbolsByID.lookup(symbol.ContainerID); ok {
 			add(container)
 		}
 	}
@@ -306,7 +306,7 @@ func searchClosedSetCandidateSymbols(
 func searchClosedSetNamedTypes(
 	anchor SearchResult,
 	anchorLines []string,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 ) []SymbolRecord {
 	tokens := searchIdentifierTokenSet(anchor.Signature)
 	start, end := anchor.StartLine, anchor.EndLine
@@ -324,7 +324,7 @@ func searchClosedSetNamedTypes(
 		return nil
 	}
 	named := make([]SymbolRecord, 0, searchClosedSetTypeCandidates)
-	for _, symbol := range symbolsByID {
+	for symbol := range symbolsByID.all {
 		if !searchClosedSetVariantSetKind(symbol.Kind) || !tokens[symbol.Name] {
 			continue
 		}

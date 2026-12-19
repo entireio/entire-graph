@@ -132,15 +132,16 @@ CREATE VIEW brain_symbol_fts_v1 AS SELECT id,
 // Secondary indexes land WITH their first reader, never speculatively: the
 // relation endpoint indexes serve the store context query's fan-out
 // (searchStoreRelationsForIDs) and the focused load's hops. The raw symbol
-// name/path columns stay unindexed — their reader scans with Go-side scoring,
-// and a B-tree cannot serve the substring match it does. The folded name
-// columns and container_id serve the focused load's starting set and kinship
-// reads; they are created after the rows are inserted, which is cheaper than
-// maintaining them row by row.
+// name stays unindexed because a B-tree cannot serve the context reader's
+// substring match. The folded name
+// columns and container_id serve the focused load's starting set and kinship.
+// The optional file_path index speeds up selective queries. Earlier v5 stores
+// have identical rows and can answer the same SQL without that index.
 const searchStoreFocusIndexes = `
 CREATE INDEX symbols_name_fold ON symbols(name_fold);
 CREATE INDEX symbols_qname_fold ON symbols(qname_fold);
 CREATE INDEX symbols_container ON symbols(container_id);
+CREATE INDEX symbols_file_path ON symbols(file_path);
 `
 
 // searchStoreRelationExtra carries the two composite RelationRecord fields.
@@ -690,13 +691,23 @@ const searchStoreRelationColumns = `from_id, to_id, type, confidence, reason,
 // scanSearchStoreRelation decodes one full relation row: every field the
 // record carries, Evidence and WarningCodes included.
 func scanSearchStoreRelation(scan rowScanner) (RelationRecord, error) {
-	relation := RelationRecord{RecordType: "relation"}
-	var extra sql.NullString
-	if err := scan(&relation.FromID, &relation.ToID, &relation.Type, &relation.Confidence,
-		&relation.Reason, &relation.RelationScope, &relation.Resolution,
-		&relation.TargetKind, &relation.EvidenceDropped, &extra); err != nil {
+	relation, extra, err := scanSearchStoreRelationFields(scan)
+	if err != nil {
 		return RelationRecord{}, err
 	}
+	return decodeSearchStoreRelation(relation, extra)
+}
+
+func scanSearchStoreRelationFields(scan rowScanner) (RelationRecord, sql.NullString, error) {
+	relation := RelationRecord{RecordType: "relation"}
+	var extra sql.NullString
+	err := scan(&relation.FromID, &relation.ToID, &relation.Type, &relation.Confidence,
+		&relation.Reason, &relation.RelationScope, &relation.Resolution,
+		&relation.TargetKind, &relation.EvidenceDropped, &extra)
+	return relation, extra, err
+}
+
+func decodeSearchStoreRelation(relation RelationRecord, extra sql.NullString) (RelationRecord, error) {
 	if extra.Valid {
 		var composite searchStoreRelationExtra
 		if err := json.Unmarshal([]byte(extra.String), &composite); err != nil {
@@ -708,8 +719,8 @@ func scanSearchStoreRelation(scan rowScanner) (RelationRecord, error) {
 	return relation, nil
 }
 
-func scanSearchStoreRows(ctx context.Context, db *sql.DB, query string, each func(rowScanner) error) error {
-	rows, err := db.QueryContext(ctx, query)
+func scanSearchStoreRows(ctx context.Context, db *sql.DB, query string, each func(rowScanner) error, args ...any) error {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}

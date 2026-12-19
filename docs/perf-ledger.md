@@ -53,3 +53,41 @@ most type consumers (`device` 62k, `dev` 112k). `impact` runs at its default
 `impact dev` over 1 GiB in v1 is what narrowed impact to terminal callee and
 type hops. Of `impact pr_err`'s 7.4 s, 4.9 s is the call-site source reads
 for its callers, which the full load does too.
+
+### Go search and indexing on the combined branch
+
+Compared the Go changes to `a19c58ef` using the same clean Entire Graph tree
+on macOS arm64 with Go 1.27.0. The full graph contained 1,171 files, 18,472
+symbols and 90,914 relations. Each round used separate empty Graph caches,
+then queried each binary's own store. The table gives medians from three
+rounds, alternating build order. The worktree case includes four additional
+pairs because its first three wall times overlapped.
+
+| Operation | Wall seconds | CPU seconds | Peak RSS MiB |
+| --- | ---: | ---: | ---: |
+| Cold full index | 14.69 → 13.56 | 32.36 → 28.84 | 315 → 294 |
+| Warm broad query, 823 files | 3.96 → 2.92 | 7.94 → 4.81 | 369 → 179 |
+| Warm identifier query, 237 files | 2.13 → 2.00 | 3.95 → 3.06 | 398 → 116 |
+| Warm deep query, 24 files | 5.01 → 4.78 | 5.35 → 5.08 | 186 → 61 |
+| Warm miss | 0.90 → 0.61 | 1.27 → 0.84 | 144 → 31 |
+| Fast worktree query, 384 files | 8.00 → 7.69 | 16.65 → 15.74 | 234 → 234 |
+
+Use `index --head --profile full`, then `query --head --profile full --format json
+--max-context-bytes 4096` with `shared cache checkout symbol identity mismatch`,
+`reparseJSXBareAmpersands`, `UI statusline` (add `--deep --max-indexed-files 24`),
+and `unfindablezzxwqgc2012notinthistree`. The worktree case omits `--head` and
+uses `--profile fast` with `where does Go HTTP route registration happen`.
+
+CPU is user plus system time from macOS `/usr/bin/time -lp`. Its RSS high
+water can reflect a Git subprocess. Direct process sampling showed that
+an exact literal search could make Git inflate ignored generated parsers.
+Excluding confirmed ignores before grep cut that subprocess from 351 to
+23 MiB on the identifier query. The output filter still enforces the ignore
+policy. The new SQLite file-path index cost 784 KiB on the full store.
+
+Selective reads, shared records and streamed signature edges reduced peak
+memory most on warm searches. The worktree path still builds a fresh graph.
+Small timing differences fall within run-to-run variation on this machine.
+The three NDJSON snapshots and compressed cache entries were byte-identical.
+All 29 CLI comparisons and 78 mixed-source comparisons matched after
+excluding latency fields.

@@ -194,7 +194,7 @@ func TestBuildSearchContractContextGatesOnlyTheCard(t *testing.T) {
 	for _, includeCard := range []bool{false, true} {
 		context := buildSearchContractContext(results, []SymbolRecord{symbols[0]},
 			buildSearchQuery("widen should grow the interval at both ends"),
-			nil, symbolsByID, symbolsByFile, read, includeCard)
+			nil, testSearchSymbolIndex(symbolsByID), symbolsByFile, read, includeCard)
 		if context.test == nil {
 			t.Fatalf("includeCard=%v dropped the covering test", includeCard)
 		}

@@ -37,6 +37,7 @@ var relationFlowPatterns = func() map[*regexp.Regexp]relationFlowPattern {
 
 func (facts *relationFacts) collectFlows(text string, boundaries []int) {
 	next := map[*regexp.Regexp]int{}
+	hasFallback := strings.Contains(text, "||") || strings.Contains(text, "??")
 	matchAt := func(re *regexp.Regexp, start int) {
 		if start < next[re] {
 			return
@@ -83,7 +84,9 @@ func (facts *relationFacts) collectFlows(text string, boundaries []int) {
 			matchAt(returnCallRe, start)
 			matchAt(returnVarRe, start)
 			matchAt(returnPropertyRe, start)
-			matchAt(jsFallbackReturnRe, start)
+			if hasFallback {
+				matchAt(jsFallbackReturnRe, start)
+			}
 		}
 		if word == "if" {
 			matchAt(branchAssignedReturnFlowsBranchRe, start)
@@ -95,14 +98,36 @@ func (facts *relationFacts) collectFlows(text string, boundaries []int) {
 		// trailing word boundary, so also retain matches such as "varname".
 		declaration := strings.HasPrefix(word, "const") || strings.HasPrefix(word, "let") || strings.HasPrefix(word, "var")
 		if declaration || text[after] == '=' || text[after] == ':' {
-			matchAt(assignCallRe, start)
-			matchAt(jsFallbackAssignRe, start)
-			matchAt(aliasAssignRe, start)
-			matchAt(parameterPropertyAliasForwardingFlowsAssignmentRe, start)
-			matchAt(localObjectVarRe, start)
-			matchAt(objectLiteralVarRe, start)
-			matchAt(localCollectionVarRe, start)
-			matchAt(collectionLiteralVarRe, start)
+			// A bare = or := fixes where the right side must start.
+			// For declarations and type annotations where that position
+			// isn't known, keep all candidates. Dollar identifiers take
+			// the separate regexp path in collectRelationFacts.
+			equal := after
+			if text[equal] == ':' {
+				equal++
+			}
+			known := equal < len(text) && text[equal] == '='
+			var rhs string
+			if known {
+				rhs = text[relationSkipSpace(text, equal+1):]
+			}
+			if !known || len(rhs) > 0 && relationWordStart(rhs[0]) {
+				matchAt(assignCallRe, start)
+				if hasFallback {
+					matchAt(jsFallbackAssignRe, start)
+				}
+				matchAt(aliasAssignRe, start)
+				matchAt(parameterPropertyAliasForwardingFlowsAssignmentRe, start)
+			}
+			constructor := strings.HasPrefix(rhs, "new")
+			if !known || constructor || strings.HasPrefix(rhs, "{") {
+				matchAt(localObjectVarRe, start)
+				matchAt(objectLiteralVarRe, start)
+			}
+			if !known || constructor || strings.HasPrefix(rhs, "[") {
+				matchAt(localCollectionVarRe, start)
+				matchAt(collectionLiteralVarRe, start)
+			}
 		}
 		if declaration || text[after] == ',' {
 			matchAt(destructuredAssignCallRe, start)

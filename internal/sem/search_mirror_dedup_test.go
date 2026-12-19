@@ -201,7 +201,7 @@ function checkFourth(value: unknown) { return isAsync(value); }
 		t.Context(),
 		[]searchCandidate{{score: 20, result: SearchResult{SymbolID: seed.ID}}},
 		buildSearchQuery("isAsync"),
-		map[string]SymbolRecord{seed.ID: seed},
+		testSearchSymbolIndex(map[string]SymbolRecord{seed.ID: seed}),
 		nil,
 		read,
 		map[string]string{sourcePath: "TypeScript", mirrorPath: "TypeScript"},
@@ -227,7 +227,7 @@ func TestDedupeSemanticMirrorCandidatesPrefersAuthoredSource(t *testing.T) {
 		searchMirrorTestCandidate(symbols["source"], 10, "body", "source-signal"),
 	}
 
-	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), symbols)
+	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), testSearchSymbolIndex(symbols))
 	if len(got) != 1 {
 		t.Fatalf("deduped candidates = %#v, want one", got)
 	}
@@ -254,7 +254,7 @@ func TestDedupeSemanticMirrorCandidatesRecognizesNestedRuntimeMirror(t *testing.
 		searchMirrorTestCandidate(symbols["source"], 12, "body"),
 	}
 
-	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), symbols)
+	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), testSearchSymbolIndex(symbols))
 	if len(got) != 1 || got[0].result.FilePath != "src/helpers/promise.ts" {
 		t.Fatalf("runtime mirror was not collapsed to authored path: %#v", got)
 	}
@@ -270,7 +270,7 @@ func TestDedupeSemanticMirrorCandidatesRecognizesAuthoredAnchorWithoutSharedDire
 		searchMirrorTestCandidate(symbols["source"], 12, "body"),
 	}
 
-	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), symbols)
+	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), testSearchSymbolIndex(symbols))
 	if len(got) != 1 || got[0].result.FilePath != "src/types.ts" {
 		t.Fatalf("authored anchor did not collapse runtime mirror: %#v", got)
 	}
@@ -288,7 +288,7 @@ func TestDedupeSemanticMirrorCandidatesKeepsDistinctTrackedLibAndDistCode(t *tes
 		searchMirrorTestCandidate(symbols["dist"], 10, "dist"),
 	}
 
-	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), symbols)
+	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), testSearchSymbolIndex(symbols))
 	if len(got) != len(candidates) {
 		t.Fatalf("distinct tracked lib/dist code was excluded: %#v", got)
 	}
@@ -304,7 +304,7 @@ func TestDedupeSemanticMirrorCandidatesKeepsUnrelatedExactCopies(t *testing.T) {
 		searchMirrorTestCandidate(symbols["right"], 11, "body"),
 	}
 
-	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), symbols)
+	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), testSearchSymbolIndex(symbols))
 	if len(got) != 2 {
 		t.Fatalf("unrelated same-basename definitions were collapsed: %#v", got)
 	}
@@ -320,7 +320,7 @@ func TestDedupeSemanticMirrorCandidatesKeepsSeparateMonorepoSources(t *testing.T
 		searchMirrorTestCandidate(symbols["right"], 11, "body"),
 	}
 
-	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), symbols)
+	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), testSearchSymbolIndex(symbols))
 	if len(got) != 2 {
 		t.Fatalf("separate monorepo package sources were collapsed: %#v", got)
 	}
@@ -336,7 +336,7 @@ func TestDedupeSemanticMirrorCandidatesKeepsSeparateMonorepoGeneratedTrees(t *te
 		searchMirrorTestCandidate(symbols["right"], 11, "body"),
 	}
 
-	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), symbols)
+	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), testSearchSymbolIndex(symbols))
 	if len(got) != 2 {
 		t.Fatalf("separate monorepo generated trees were collapsed: %#v", got)
 	}
@@ -352,7 +352,7 @@ func TestDedupeSemanticMirrorCandidatesKeepsSeparateMonorepoSourceAndGeneratedTr
 		searchMirrorTestCandidate(symbols["right"], 11, "body"),
 	}
 
-	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), symbols)
+	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), testSearchSymbolIndex(symbols))
 	if len(got) != 2 {
 		t.Fatalf("separate monorepo source/generated trees were collapsed: %#v", got)
 	}
@@ -368,7 +368,7 @@ func TestDedupeSemanticMirrorCandidatesCollapsesSourceAndGeneratedTreeWithinOneP
 		searchMirrorTestCandidate(symbols["source"], 11, "body"),
 	}
 
-	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), symbols)
+	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("parse user"), testSearchSymbolIndex(symbols))
 	if len(got) != 1 || got[0].result.FilePath != "packages/a/src/index.js" {
 		t.Fatalf("same-package source/generated mirror was not collapsed: %#v", got)
 	}
@@ -394,7 +394,7 @@ func TestDedupeSemanticMirrorCandidatesRequiresMatchingIdentity(t *testing.T) {
 	got := dedupeSemanticMirrorCandidates([]searchCandidate{
 		searchMirrorTestCandidate(left, 10, "body"),
 		searchMirrorTestCandidate(right, 9, "body"),
-	}, buildSearchQuery("parse user"), map[string]SymbolRecord{"left": left, "right": right})
+	}, buildSearchQuery("parse user"), testSearchSymbolIndex(map[string]SymbolRecord{"left": left, "right": right}))
 	if len(got) != 2 {
 		t.Fatalf("different symbol identities were collapsed: %#v", got)
 	}
@@ -409,7 +409,7 @@ func TestDedupeSemanticMirrorCandidatesAllowsBodyHashWithoutSignature(t *testing
 	got := dedupeSemanticMirrorCandidates([]searchCandidate{
 		searchMirrorTestCandidate(left, 10, "body"),
 		searchMirrorTestCandidate(right, 9, "body"),
-	}, buildSearchQuery("parse user"), map[string]SymbolRecord{"left": left, "right": right})
+	}, buildSearchQuery("parse user"), testSearchSymbolIndex(map[string]SymbolRecord{"left": left, "right": right}))
 	if len(got) != 1 || got[0].result.FilePath != "src/schema/user.ts" {
 		t.Fatalf("body-hash mirror without signature was not collapsed: %#v", got)
 	}
@@ -425,7 +425,7 @@ func TestDedupeSemanticMirrorCandidatesPreservesExplicitPathVariant(t *testing.T
 		searchMirrorTestCandidate(symbols["dist"], 9, "body"),
 	}
 
-	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("dist parse user"), symbols)
+	got := dedupeSemanticMirrorCandidates(candidates, buildSearchQuery("dist parse user"), testSearchSymbolIndex(symbols))
 	if len(got) != 2 {
 		t.Fatalf("query-requested path variant was collapsed: %#v", got)
 	}

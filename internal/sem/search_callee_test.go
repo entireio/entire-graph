@@ -86,7 +86,7 @@ func calleeHopSites(t *testing.T, members int, query string) ([]searchCalleeHopS
 	results, byID, byFile, relations, read := calleeHopFixture(members)
 	cache := newSearchRelatedFileCache(read, searchRelatedCandidateLimit)
 	sites := selectSearchCalleeHopSites(
-		results, buildSearchQuery(query), relations, byID, byFile, cache,
+		results, buildSearchQuery(query), relations, testSearchSymbolIndex(byID), byFile, cache,
 		searchCalleeHopRanks(results), searchCalleeHopSiteLimit,
 	)
 	return sites, cache
@@ -197,7 +197,7 @@ func TestSelectSearchCalleeHopSitesRefusesWhatItCannotJustify(t *testing.T) {
 				testCase.mutate(&results, byID, byFile, &relations)
 			}
 			sites := selectSearchCalleeHopSites(
-				results, buildSearchQuery(testCase.query), relations, byID, byFile,
+				results, buildSearchQuery(testCase.query), relations, testSearchSymbolIndex(byID), byFile,
 				newSearchRelatedFileCache(read, searchRelatedCandidateLimit),
 				searchCalleeHopRanks(results), searchCalleeHopSiteLimit,
 			)
@@ -290,7 +290,7 @@ func TestSearchCalleeHopAnchorsDoNotSlideDownTheRanking(t *testing.T) {
 		{Rank: 3, FilePath: helper.FilePath, StartLine: helper.StartLine, EndLine: helper.EndLine,
 			FocusLine: helper.StartLine, SymbolID: helper.ID},
 	}
-	anchors := searchCalleeHopAnchors(results, byID, byFile, 2)
+	anchors := searchCalleeHopAnchors(results, testSearchSymbolIndex(byID), byFile, 2)
 	if len(anchors) != 1 || anchors[0].symbol.ID != wrapper.ID || anchors[0].resultIndex != 1 {
 		t.Fatalf("anchors = %+v, want only rank 2's callable — the walk must not reach rank 3", anchors)
 	}

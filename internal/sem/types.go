@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"bytes"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -2649,6 +2650,34 @@ func httpCalls(content string) []httpCall {
 	return httpCallsWithConstants(content, nil)
 }
 
+// Most source lines have no HTTP client. Each alternative of httpClientRe
+// needs one of these literals. Use bounded scratch for ordinary ASCII lines.
+// Leave longer lines, Unicode folding (including ſ and K), and malformed
+// input entirely to the regexp.
+func httpClientLine(line string) bool {
+	var buf [256]byte
+	if len(line) > len(buf) {
+		return httpClientRe.MatchString(line)
+	}
+	lower := buf[:len(line)]
+	for i := range len(line) {
+		c := line[i]
+		if c >= 128 {
+			return httpClientRe.MatchString(line)
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		lower[i] = c
+	}
+	for _, hint := range [...]string{"fetch", "axios", "requests", "http", "async", "resttemplate", "webclient", "got", "ky"} {
+		if bytes.Contains(lower, []byte(hint)) {
+			return httpClientRe.MatchString(line)
+		}
+	}
+	return false
+}
+
 func httpCallsWithConstants(content string, constants map[string]string) []httpCall {
 	var out []httpCall
 	seen := map[string]bool{}
@@ -2664,8 +2693,10 @@ func httpCallsWithConstants(content string, constants map[string]string) []httpC
 		seen[key] = true
 		out = append(out, httpCall{Method: method, Path: path, Absolute: absolute})
 	}
-	for _, line := range strings.Split(content, "\n") {
-		if !httpClientRe.MatchString(line) {
+	for line := range strings.SplitSeq(content, "\n") {
+		// The three argument patterns require '(' and urlLiteralRe
+		// requires a single or double quote.
+		if !strings.ContainsAny(line, "(\"'") || !httpClientLine(line) {
 			continue
 		}
 		method := "GET"

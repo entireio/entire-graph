@@ -924,18 +924,25 @@ func GrepTreePathsCaseSensitiveIncludingBinary(ctx context.Context, repo, treeis
 // caller reads the matched files itself to get line numbers, so no output parsing beyond the
 // NUL-delimited path list this package already does.
 func GrepFixedStringPaths(ctx context.Context, repo, treeish, pattern string) ([]string, error) {
+	return GrepFixedStringPathsExcluding(ctx, repo, treeish, pattern, nil)
+}
+
+// GrepFixedStringPathsExcluding skips a bounded subset of the supplied
+// literal paths. As with GrepTreePatternFiles, callers must still filter
+// the returned paths. Unrepresentable names and over-budget paths are scanned.
+func GrepFixedStringPathsExcluding(ctx context.Context, repo, treeish, pattern string, exclude []string) ([]string, error) {
 	if pattern == "" {
 		return []string{}, nil
 	}
-	return grepTreePaths(ctx, repo, treeish, []string{pattern}, false, true)
+	return grepTreePathsWithFiles(ctx, repo, treeish, []string{pattern}, false, true, nil, exclude)
 }
 
 func grepTreePaths(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool) ([]string, error) {
-	return grepTreePathsWithFiles(ctx, repo, treeish, patterns, textOnly, caseSensitive, nil)
+	return grepTreePathsWithFiles(ctx, repo, treeish, patterns, textOnly, caseSensitive, nil, nil)
 }
 
-// files is nil for the whole tree; scoped callers must never pass an empty batch.
-func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files []string) ([]string, error) {
+// files is nil for the whole tree before exclusions. Scoped callers must never pass an empty batch.
+func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files, exclude []string) ([]string, error) {
 	if strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
 		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
 	}
@@ -979,6 +986,7 @@ func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns 
 	for _, path := range files {
 		args = append(args, ":(literal)"+path)
 	}
+	args = append(args, grepExcludePathspecs(exclude)...)
 	cmd := newGitCmdWithCallerLocale(ctx, repo, args...)
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer

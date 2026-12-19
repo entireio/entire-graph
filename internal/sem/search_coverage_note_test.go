@@ -60,7 +60,7 @@ func TestSelectSearchCoveringTestScoresEveryCandidateInOneFile(t *testing.T) {
 	cache := newSearchRelatedFileCache(fixture.reader(), searchCoveringTestFileReads)
 	shown, peers, found := selectSearchCoveringTest(
 		nil, fixture.symbol(t, "src:normalizePath"), buildSearchQuery("normalize path"),
-		fixture.relations, byID, byFile, cache,
+		fixture.relations, testSearchSymbolIndex(byID), byFile, cache,
 	)
 	if !found {
 		t.Fatal("no covering test selected for a mirror file full of covering tests")

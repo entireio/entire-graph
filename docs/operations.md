@@ -136,6 +136,14 @@ hits refresh co-change relations from at most 256 local commits so a different
 available history cannot supply stale edges. A failed or canceled refresh is a
 miss, rather than a reported hit with silently removed history relations.
 
+On a complete SQLite store hit, `query --head` reads the file inventory and
+selects candidate files before loading their symbols. Narrow selections use
+the relation endpoint index. Broad selections scan relations in order and
+decode evidence only for retained edges. This keeps memory use sensitive to
+how much of the repository matches. `--index-all-files` uses the full loader,
+as do queries that cannot read the selective view. Existing v5 stores work
+without rebuilding. Newly written stores add an index on `symbols.file_path`.
+
 ### Working-tree queries
 
 Interactive queries default to the working tree and always build a fresh

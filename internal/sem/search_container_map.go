@@ -140,7 +140,7 @@ func searchContainerMapFieldKind(kind string) bool {
 // is that callable's container. A hit on a top-level declaration maps the file's top level.
 func buildSearchContainerMap(
 	results []SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	read contentReader,
 ) *SearchContainerMap {
@@ -174,7 +174,7 @@ func buildSearchContainerMap(
 // symbol of their own.
 func searchContainerMapAnchor(
 	result SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	fileSymbols []SymbolRecord,
 ) (SymbolRecord, bool) {
 	if symbol, ok := enclosingCallableForResult(result, symbolsByID, symbolsByFileForPath(fileSymbols, result.FilePath)); ok {

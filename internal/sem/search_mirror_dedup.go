@@ -11,7 +11,7 @@ import (
 // fingerprint and their paths must look related. A directory name alone never
 // excludes a result, so first-party code kept in lib/, dist/, or build/ remains
 // searchable when it is not an exact copy of another result.
-func dedupeSemanticMirrorCandidates(candidates []searchCandidate, q searchQuery, symbolsByID map[string]SymbolRecord) []searchCandidate {
+func dedupeSemanticMirrorCandidates(candidates []searchCandidate, q searchQuery, symbolsByID *searchSymbolIndex) []searchCandidate {
 	if len(candidates) < 2 {
 		return candidates
 	}
@@ -63,7 +63,7 @@ func searchMirrorQueryDistinguishesPaths(q searchQuery, left, right string) bool
 	return pathSearchScore(q, left) != pathSearchScore(q, right)
 }
 
-func searchMirrorFingerprint(result SearchResult, symbolsByID map[string]SymbolRecord) (string, bool) {
+func searchMirrorFingerprint(result SearchResult, symbolsByID *searchSymbolIndex) (string, bool) {
 	language := strings.ToLower(strings.TrimSpace(result.Language))
 	kind := strings.ToLower(strings.TrimSpace(result.Kind))
 	qualified := normalize(result.QualifiedName)
@@ -71,7 +71,7 @@ func searchMirrorFingerprint(result SearchResult, symbolsByID map[string]SymbolR
 		qualified = normalize(result.SymbolName)
 	}
 	signature := normalize(result.Signature)
-	if symbol, ok := symbolsByID[result.SymbolID]; ok {
+	if symbol, ok := symbolsByID.lookup(result.SymbolID); ok {
 		if language == "" {
 			language = strings.ToLower(strings.TrimSpace(symbol.Language))
 		}

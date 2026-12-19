@@ -1223,13 +1223,16 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	indexStarted := time.Now()
 	if !options.Worktree && !searchCacheDisabled {
 		var err error
-		preindexBinding, preindexCacheHit, err = loadCachedCompleteSearchSnapshotBinding(
-			ctx, repo, providerVersion, baseSnapshotOptions, options.CacheDir,
+		preindexBinding, preindexCacheHit, err = loadSearchPreindex(
+			ctx, repo, providerVersion, baseSnapshotOptions, options.CacheDir, !options.IndexAllFiles,
 		)
 		if err != nil {
 			return SearchResponse{}, err
 		}
 		preindexedSnapshot = preindexBinding.snapshot
+		if preindexBinding.store != nil {
+			defer preindexBinding.store.db.Close()
+		}
 	}
 	if options.afterPreindexLoad != nil {
 		options.afterPreindexLoad()
@@ -1333,6 +1336,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			}
 			completeness = cachedSnapshot.Header.Completeness
 			symbolsConsidered = len(cachedSnapshot.Symbols)
+			if preindexBinding.store != nil {
+				symbolsConsidered = cachedSnapshot.Header.Stats.Symbols
+			}
 		} else {
 			// No graph was built or loaded, so there is no file to weigh. State
 			// that with the same function every other path uses instead of
@@ -1399,6 +1405,11 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		derivedFromComplete = &header
 	}
 	snapshot, cacheHit := preindexedSnapshot, preindexCacheHit
+	// A store-backed probe contains only the inventory and refreshed history.
+	// If preselection kept every file, use the complete loader as before.
+	if preindexBinding.store != nil && len(onlyFiles) == 0 {
+		cacheHit = false
+	}
 	indexLatency := preindexLoadLatency
 	if cacheHit && len(snapshotOptions.OnlyFiles) > 0 {
 		// The preindexed complete snapshot never serves a selective query
@@ -1444,6 +1455,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if selection.commit != "" && !searchSnapshotMatchesSelection(snapshot, selection) {
 		return SearchResponse{}, errors.New("repository identity or HEAD changed during search; retry against a stable repository")
 	}
+	// Only the header of a larger preindex is needed from here on. Let its
+	// inventory and history go before ranking allocates candidate records.
+	diagnostics := searchDiagnosticsHeader(snapshot, derivedFromComplete, preindexedSnapshot, preindexCacheHit)
 	queryStarted := time.Now()
 	useHead := !options.Worktree && snapshot.Header.Commit != ""
 	read, closeSource, err := openSearchContentReader(
@@ -1463,23 +1477,16 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	needleIndex := &searchNeedleIndex{read: read, corpus: selection.allFiles, inferredAbbreviations: q.inferredAbbreviations}
 	needleIndex.termFiles, needleIndex.termFileTotals = selection.termPostings.snapshot()
 	if selection.gitGrepUsable {
-		needleIndex.grep = newSearchNeedleGrep(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores)
+		needleIndex.grep = newSearchNeedleGrep(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles)
 	}
 
-	symbolsByFile := make(map[string][]SymbolRecord)
-	symbolsByID := make(map[string]SymbolRecord, len(snapshot.Symbols))
-	for _, symbol := range snapshot.Symbols {
-		symbolsByFile[symbol.FilePath] = append(symbolsByFile[symbol.FilePath], symbol)
-		symbolsByID[symbol.ID] = symbol
+	symbolsByFile, err := searchSymbolGroups(ctx, snapshot.Symbols)
+	if err != nil {
+		return SearchResponse{}, err
 	}
-	for filePath := range symbolsByFile {
-		sort.Slice(symbolsByFile[filePath], func(i, j int) bool {
-			left, right := symbolsByFile[filePath][i], symbolsByFile[filePath][j]
-			if left.StartLine != right.StartLine {
-				return left.StartLine < right.StartLine
-			}
-			return left.EndLine < right.EndLine
-		})
+	symbolsByID, err := indexSearchSymbols(ctx, snapshot.Symbols, symbolsByFile)
+	if err != nil {
+		return SearchResponse{}, err
 	}
 
 	fileLanguages := make(map[string]string, len(snapshot.Files))
@@ -2142,7 +2149,6 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if results == nil {
 		results = []SearchResult{}
 	}
-	diagnostics := searchDiagnosticsHeader(snapshot, derivedFromComplete, preindexedSnapshot, preindexCacheHit)
 	partialFailures := diagnostics.PartialFailures
 	if partialFailures == nil {
 		partialFailures = []PartialFailure{}
@@ -2201,13 +2207,35 @@ func searchDiagnosticsHeader(
 // can name a path the listing already excluded — a credential store denied by the built-in
 // rules in ignore.go, a tree the caller's --ignore-file removed, anything .graphignore names.
 //
-// Git has already inspected the broader tree to produce these paths. Re-applying the corpus's
+// Git can skip some ignored blobs up front. Re-applying the corpus's
 // own ignore verdict here is the output boundary: it keeps a denied path away from the needle
 // index's content reader and therefore out of search blocks. Using the same matcher rather than
 // a second predicate keeps a caller's --include-file meaning the same thing on both routes.
-func newSearchNeedleGrep(ctx context.Context, repoRoot, treeish string, ignores ignoreMatcher) func(string) ([]string, bool) {
+func newSearchNeedleGrep(ctx context.Context, repoRoot, treeish string, ignores ignoreMatcher, corpus []string) func(string) ([]string, bool) {
+	// Posting lists can answer without Git. Pay for at most one listing,
+	// and only if a needle actually needs the committed-tree grep.
+	exclude := sync.OnceValue(func() []string {
+		if treeish == "" {
+			return nil
+		}
+		allowed := make(map[string]bool, len(corpus))
+		for _, path := range corpus {
+			allowed[path] = true
+		}
+		paths := searchGitGrepExcludedPaths(ctx, repoRoot, treeish, allowed)
+		// The listing may omit files for other reasons (e.g. the file
+		// cap). Only the same ignore verdict as the output filter can
+		// rule a path out of repository-wide literal totals.
+		ignored := paths[:0]
+		for _, path := range paths {
+			if ignores.Ignored(filepath.ToSlash(path), false) {
+				ignored = append(ignored, path)
+			}
+		}
+		return ignored
+	})
 	return func(pattern string) ([]string, bool) {
-		paths, grepErr := gitutil.GrepFixedStringPaths(ctx, repoRoot, treeish, pattern)
+		paths, grepErr := gitutil.GrepFixedStringPathsExcluding(ctx, repoRoot, treeish, pattern, exclude())
 		// nil ledger: these paths come from Git's whole-tree grep, not from the
 		// corpus listing, so what is dropped here was never disclosed as corpus.
 		return filterIgnoredPaths(paths, ignores, nil), grepErr == nil
@@ -3438,6 +3466,29 @@ func searchSnapshotMatchesSelection(snapshot ProviderSnapshot, selection searchF
 	return snapshot.Header.Tree == selection.tree && snapshot.Header.RepoKey == selection.repoKey
 }
 
+// searchSymbolGroups borrows contiguous runs from the snapshot. Cap each run
+// at its end so a file that occurs again gets a private slice on append.
+func searchSymbolGroups(ctx context.Context, symbols []SymbolRecord) (map[string][]SymbolRecord, error) {
+	groups := make(map[string][]SymbolRecord)
+	for start := 0; start < len(symbols); {
+		path := symbols[start].FilePath
+		end := start
+		for end < len(symbols) && symbols[end].FilePath == path {
+			if end%stopPollStride == 0 && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			end++
+		}
+		run := symbols[start:end:end]
+		if previous := groups[path]; previous != nil {
+			run = append(previous, run...)
+		}
+		groups[path] = run
+		start = end
+	}
+	return groups, nil
+}
+
 func searchTermsSafeForGitGrep(terms []string) bool {
 	for _, term := range terms {
 		for index := 0; index < len(term); index++ {
@@ -4386,9 +4437,10 @@ func searchNameTokenMatchesTerm(tokens []string, term string) bool {
 	if searchKnownAbbreviations[term] && searchNameMatchesAlias(tokens, term) {
 		return true
 	}
-	termVariants := searchNameWordVariants(term)
+	var termBuf, tokenBuf [4]string
+	termVariants := appendSearchNameWordVariants(termBuf[:0], term)
 	for _, token := range tokens {
-		for _, tokenVariant := range searchNameWordVariants(token) {
+		for _, tokenVariant := range appendSearchNameWordVariants(tokenBuf[:0], token) {
 			for _, termVariant := range termVariants {
 				if tokenVariant == termVariant {
 					return true
@@ -4406,7 +4458,11 @@ func searchNameTokenMatchesTerm(tokens []string, term string) bool {
 // Every candidate form is emitted rather than one chosen by rule, since the rules disagree — "-es"
 // stripping is right for "processes" and wrong for "files".
 func searchNameWordVariants(word string) []string {
-	out := []string{word}
+	return appendSearchNameWordVariants(nil, word)
+}
+
+func appendSearchNameWordVariants(out []string, word string) []string {
+	out = append(out, word)
 	if strings.HasSuffix(word, "ies") && len(word) > 4 {
 		out = append(out, word[:len(word)-3]+"y")
 	}
@@ -4635,8 +4691,8 @@ func searchNameMatchesAbbreviation(tokens []string, term string) bool {
 
 // Preserve the original case until identifier splitting has found camel-case boundaries.
 func searchTextMatchesAlias(text, alias string) bool {
-	for _, word := range searchSourceWordPattern.FindAllString(text, -1) {
-		if searchNameMatchesAlias(searchTokenVariants(word), alias) {
+	for _, tokens := range searchSourceTokens(text) {
+		if searchNameMatchesAlias(tokens, alias) {
 			return true
 		}
 	}
@@ -4655,8 +4711,8 @@ func searchQueryNameTermMatches(q searchQuery, name, term string) bool {
 	if q.inferredAbbreviations[term] {
 		return searchQueryTermMatches(q, name, strings.ToLower(name), term)
 	}
-	for _, raw := range searchSourceWordPattern.FindAllString(name, -1) {
-		if searchNameTokenMatchesTerm(searchTokenVariants(raw), term) {
+	for _, tokens := range searchSourceTokens(name) {
+		if searchNameTokenMatchesTerm(tokens, term) {
 			return true
 		}
 	}
@@ -4665,8 +4721,8 @@ func searchQueryNameTermMatches(q searchQuery, name, term string) bool {
 
 func searchQueryTermMatches(q searchQuery, text, lower, term string) bool {
 	if q.inferredAbbreviations[term] {
-		for _, raw := range searchSourceWordPattern.FindAllString(text, -1) {
-			for _, token := range searchTokenVariants(raw) {
+		for _, tokens := range searchSourceTokens(text) {
+			for _, token := range tokens {
 				for _, alias := range q.aliasTokens[token] {
 					if alias == term {
 						return true
@@ -4837,7 +4893,7 @@ const (
 // implementation an agent wants than same-named test scaffolding, which has
 // no production in-edges. Callers under test paths are excluded so test
 // harnesses do not vote for each other.
-func searchGraphCallerBoosts(relations []RelationRecord, symbolsByID map[string]SymbolRecord) map[string]float64 {
+func searchGraphCallerBoosts(relations []RelationRecord, symbolsByID *searchSymbolIndex) map[string]float64 {
 	if len(relations) == 0 {
 		return nil
 	}
@@ -4849,11 +4905,11 @@ func searchGraphCallerBoosts(relations []RelationRecord, symbolsByID map[string]
 		if relation.FromID == relation.ToID {
 			continue
 		}
-		from, ok := symbolsByID[relation.FromID]
+		from, ok := symbolsByID.lookup(relation.FromID)
 		if !ok {
 			continue
 		}
-		if _, ok := symbolsByID[relation.ToID]; !ok {
+		if _, ok := symbolsByID.lookup(relation.ToID); !ok {
 			continue
 		}
 		if searchTestArtifactPath("/" + strings.ToLower(filepath.ToSlash(from.FilePath))) {
@@ -4939,7 +4995,7 @@ func searchBodyOnlyEvidence(signals []string) bool {
 	return sawBody
 }
 
-func expandGraphCandidates(seeds []searchCandidate, q searchQuery, relations []RelationRecord, symbolsByID map[string]SymbolRecord, callerBoosts map[string]float64, read contentReader, languages map[string]string, options SearchOptions) []searchCandidate {
+func expandGraphCandidates(seeds []searchCandidate, q searchQuery, relations []RelationRecord, symbolsByID *searchSymbolIndex, callerBoosts map[string]float64, read contentReader, languages map[string]string, options SearchOptions) []searchCandidate {
 	if len(seeds) == 0 || len(relations) == 0 {
 		return nil
 	}
@@ -4977,7 +5033,7 @@ func expandGraphCandidates(seeds []searchCandidate, q searchQuery, relations []R
 			if !ok {
 				continue
 			}
-			symbol, ok := symbolsByID[pair[1]]
+			symbol, ok := symbolsByID.lookup(pair[1])
 			if !ok || symbol.ID == pair[0] {
 				continue
 			}
@@ -5162,7 +5218,7 @@ func expandIdentifierUsageCandidates(
 	ctx context.Context,
 	seeds []searchCandidate,
 	q searchQuery,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	read contentReader,
 	languages map[string]string,
@@ -5189,7 +5245,7 @@ func expandIdentifierUsageCandidates(
 		if candidate.score < 0.35*bestScore {
 			continue
 		}
-		symbol, ok := symbolsByID[candidate.result.SymbolID]
+		symbol, ok := symbolsByID.lookup(candidate.result.SymbolID)
 		if !ok || seenSymbols[symbol.ID] || !expandableUsageIdentifier(symbol.Name) {
 			continue
 		}
@@ -5392,7 +5448,7 @@ func expandSameContainerNeighborCandidates(
 	ctx context.Context,
 	seeds []searchCandidate,
 	q searchQuery,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	read contentReader,
 	languages map[string]string,
@@ -5422,7 +5478,7 @@ func expandSameContainerNeighborCandidates(
 		if seed.score < 0.35*bestScore || !searchFlowSymbolKind(seed.result.Kind) {
 			continue
 		}
-		symbol, ok := symbolsByID[seed.result.SymbolID]
+		symbol, ok := symbolsByID.lookup(seed.result.SymbolID)
 		if !ok {
 			continue
 		}
@@ -6805,11 +6861,7 @@ func morphologicalSearchTerms(term string) []string {
 	return appendUnique(nil, out...)
 }
 
-func searchTokenVariants(raw string) []string {
-	raw = strings.Trim(raw, "./:-")
-	if raw == "" {
-		return nil
-	}
+func searchUnicodeTokenVariants(raw string) []string {
 	variants := []string{strings.ToLower(raw)}
 	for _, segment := range strings.FieldsFunc(raw, func(character rune) bool {
 		return !unicode.IsLetter(character) && !unicode.IsDigit(character)
@@ -6890,8 +6942,8 @@ func sparseSearchTermCounts(text string, q searchQuery) (map[string]int, int) {
 		}
 	}
 	if len(q.inferredAbbreviations) > 0 {
-		for _, raw := range searchSourceWordPattern.FindAllString(text, -1) {
-			countSearchAliases(counts, q, searchTokenVariants(raw))
+		for _, tokens := range searchSourceTokens(text) {
+			countSearchAliases(counts, q, tokens)
 		}
 	}
 	return counts, len(tokens)
@@ -6900,10 +6952,9 @@ func sparseSearchTermCounts(text string, q searchQuery) (map[string]int, int) {
 func searchTermCounts(text string, q searchQuery) (map[string]int, int) {
 	counts := map[string]int{}
 	length := 0
-	for _, raw := range searchSourceWordPattern.FindAllString(text, -1) {
-		wholeTokens := searchTokenVariants(raw)
+	for raw, wholeTokens := range searchSourceTokens(text) {
 		ordinaryTokens := wholeTokens
-		if strings.IndexFunc(raw, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 {
+		if !asciiString(raw) {
 			// Retain the ordinary ASCII-fragment evidence used before alias
 			// boundaries became Unicode-aware, plus full Unicode/folded terms.
 			ordinaryTokens = nil
@@ -6918,7 +6969,9 @@ func searchTermCounts(text string, q searchQuery) (map[string]int, int) {
 			}
 			length++
 			if q.termSet[token] && !q.inferredAbbreviations[token] {
-				counts[token]++
+				// Variants can be slices of the entire region or a long
+				// folded identifier. Keep only the matching term alive.
+				counts[strings.Clone(token)]++
 			}
 		}
 		countSearchAliases(counts, q, wholeTokens)
@@ -6953,8 +7006,8 @@ func textMatchesSearchQuery(q searchQuery, text string) bool {
 		}
 	}
 	if len(q.aliasTokens) > 0 {
-		for _, raw := range searchSourceWordPattern.FindAllString(text, -1) {
-			for _, token := range searchTokenVariants(raw) {
+		for _, tokens := range searchSourceTokens(text) {
+			for _, token := range tokens {
 				if len(q.aliasTokens[token]) > 0 {
 					return true
 				}

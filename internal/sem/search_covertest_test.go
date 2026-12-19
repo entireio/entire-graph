@@ -72,7 +72,7 @@ func selectCoveringTestForTest(t *testing.T, fixture relatedFixture, query, anch
 	byID, byFile := fixture.indexes()
 	cache := newSearchRelatedFileCache(fixture.reader(), searchCoveringTestFileReads)
 	test, _, found := selectSearchCoveringTest(
-		nil, fixture.symbol(t, anchorID), buildSearchQuery(query), fixture.relations, byID, byFile, cache,
+		nil, fixture.symbol(t, anchorID), buildSearchQuery(query), fixture.relations, testSearchSymbolIndex(byID), byFile, cache,
 	)
 	if !found {
 		return ""
@@ -224,7 +224,7 @@ func TestSelectSearchCoveringTestSkipsAlreadySurfaced(t *testing.T) {
 	cache := newSearchRelatedFileCache(fixture.reader(), searchCoveringTestFileReads)
 	if _, _, found := selectSearchCoveringTest(
 		results, fixture.symbol(t, "src:normalizePath"), buildSearchQuery("normalize path"),
-		fixture.relations, byID, byFile, cache,
+		fixture.relations, testSearchSymbolIndex(byID), byFile, cache,
 	); found {
 		t.Fatal("covering test was surfaced twice; the payload already prints it")
 	}

@@ -145,8 +145,8 @@ func (matcher searchTermMatcher) match(text string) []bool {
 		for index := range matcher.aliasTerms {
 			found[index] = false
 		}
-		for _, raw := range searchSourceWordPattern.FindAllString(text, -1) {
-			for _, token := range searchTokenVariants(raw) {
+		for _, tokens := range searchSourceTokens(text) {
+			for _, token := range tokens {
 				for _, index := range matcher.aliasTokens[token] {
 					found[index] = true
 				}

@@ -1624,7 +1624,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	externalsByID := map[string]ExternalRecord{}
 	relationsByType := map[string]int{}
 	var emitErr error
-	emitRelation := func(r RelationRecord, symbolsByID map[string]SymbolRecord, filesByID map[string]FileRecord) {
+	emitRelation := func(r RelationRecord, symbolsByID map[string]*SymbolRecord, filesByID map[string]*FileRecord) {
 		if emitErr != nil {
 			return
 		}
@@ -1701,8 +1701,8 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			emitRelation(r, nil, nil)
 		})
 	} else {
-		var symbolsByID map[string]SymbolRecord
-		var filesByID map[string]FileRecord
+		var symbolsByID map[string]*SymbolRecord
+		var filesByID map[string]*FileRecord
 		if spec.includeEvidence {
 			symbolsByID, filesByID = recordIndexes(files, recordsByFile, relationsShouldStop)
 		}
@@ -4840,6 +4840,18 @@ func compactStructuralSymbols(records []SymbolRecord) []structuralSymbol {
 	return out
 }
 
+// indexSymbolName borrows a single record from the stable per-file slice.
+// Cap the view at one so a second declaration always gets its own bucket
+// instead of overwriting a neighboring symbol. Readers never mutate buckets.
+func indexSymbolName(index map[string][]SymbolRecord, records []SymbolRecord, i int) {
+	name := records[i].Name
+	if bucket := index[name]; len(bucket) != 0 {
+		index[name] = append(bucket, records[i])
+	} else {
+		index[name] = records[i : i+1 : i+1]
+	}
+}
+
 func retainedSymbolsForProfile(records []SymbolRecord, spec profileSpec) []SymbolRecord {
 	if spec.name == ProfileFull {
 		return records
@@ -5060,9 +5072,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	needsGlobalSymbolsByShortName := spec.callResolution == "full" || spec.callResolution == "shallow" ||
 		needsReceiverCalls || needsFields || needsTypes || needsOverrides || needsAsyncCalls ||
 		needsDataFlow || needsSignatureTypeImports
-	needsGlobalSymbolsByFile := needsGlobalSymbolsByShortName
 	symbolsByShortName := map[string][]SymbolRecord{}
-	symbolsByFile := map[string][]SymbolRecord{}
 	childNamesByContainer := map[string]map[string]bool{}
 	methodsByContainer := map[string]map[string]SymbolRecord{}
 	ambiguousCPlusPlusMethods := map[string]map[string]bool{}
@@ -5090,12 +5100,13 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			if shouldStop != nil && shouldStop() {
 				return
 			}
-			for si, symbol := range recordsByFile[file.Path] {
+			records := recordsByFile[file.Path]
+			for si := range records {
 				if si%stopPollStride == 0 && shouldStop != nil && shouldStop() {
 					return
 				}
-				if typeLikeKind(symbol.Kind) {
-					typeLikeByShortName[symbol.Name] = append(typeLikeByShortName[symbol.Name], symbol)
+				if typeLikeKind(records[si].Kind) {
+					indexSymbolName(typeLikeByShortName, records, si)
 				}
 			}
 		}
@@ -5199,10 +5210,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				})
 			}
 			if needsGlobalSymbolsByShortName {
-				symbolsByShortName[symbol.Name] = append(symbolsByShortName[symbol.Name], symbol)
-			}
-			if needsGlobalSymbolsByFile {
-				symbolsByFile[symbol.FilePath] = append(symbolsByFile[symbol.FilePath], symbol)
+				indexSymbolName(symbolsByShortName, records, si)
 			}
 			if symbol.ContainerID != "" && (needsCallScan || needsReceiverCalls || needsFields || needsOverrides) {
 				if childNamesByContainer[symbol.ContainerID] == nil {
@@ -5316,7 +5324,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					continue
 				}
 				for _, edge := range supertypesFromSignature(symbol.Language, symbol.Signature) {
-					sup, ok := firstTypeLikeNamed(symbolsByFile[symbol.FilePath], edge.Super)
+					sup, ok := firstTypeLikeNamed(recordsByFile[symbol.FilePath], edge.Super)
 					if !ok || sup.ID == symbol.ID {
 						sup, ok = firstTypeLikeNamed(sharedTypeCandidates(symbol, symbolsByShortName[edge.Super]), edge.Super)
 					}
@@ -6716,7 +6724,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		}
 
 		if needsTypes {
-			for _, r := range typeRelationsForFile(repoKey, file, content, recordsByFile[file.Path], symbolsByFile[file.Path], symbolsByShortName) {
+			for _, r := range typeRelationsForFile(repoKey, file, content, recordsByFile[file.Path], symbolsByShortName) {
 				if r.Type == "EXTENDS" || r.Type == "IMPLEMENTS" {
 					result.inheritance = append(result.inheritance, r)
 				}
@@ -6724,7 +6732,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			}
 		}
 		if needsExtensionMembers {
-			for _, r := range extensionMemberRelations(repoKey, recordsByFile[file.Path], symbolsByFile[file.Path], symbolsByShortName) {
+			for _, r := range extensionMemberRelations(repoKey, recordsByFile[file.Path], symbolsByShortName) {
 				emit(r)
 			}
 		}
@@ -6832,24 +6840,8 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	if shouldStop != nil && shouldStop() {
 		return
 	}
-	if spec.emits("USES_TYPE") {
-		for _, r := range usesTypeRelations(shouldStop, recordsByFile, symbolsByFile, symbolsByShortName, resolvedImportsByFile) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r)
-		}
-	}
-	if shouldStop != nil && shouldStop() {
-		return
-	}
-	if spec.emits("PARAM_TYPE") || spec.emits("RETURNS_TYPE") {
-		for _, r := range signatureTypeRelations(shouldStop, recordsByFile, symbolsByFile, symbolsByShortName, resolvedImportsByFile, spec) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r)
-		}
+	if spec.emits("USES_TYPE") || spec.emits("PARAM_TYPE") || spec.emits("RETURNS_TYPE") {
+		emitSignatureRelations(shouldStop, recordsByFile, symbolsByShortName, resolvedImportsByFile, spec, emit)
 	}
 	if shouldStop != nil && shouldStop() {
 		return
@@ -7075,16 +7067,16 @@ func graphqlRootNameFromSignature(symbol SymbolRecord) string {
 // blocks and supertrait bounds, scanned from content. Each supertype is
 // resolved to a local type symbol when possible, otherwise to an external type
 // endpoint.
-func typeRelationsForFile(repoKey string, file FileRecord, content string, fileSymbols, sameFileSymbols []SymbolRecord, symbolsByShortName map[string][]SymbolRecord) []RelationRecord {
+func typeRelationsForFile(repoKey string, file FileRecord, content string, fileSymbols []SymbolRecord, symbolsByShortName map[string][]SymbolRecord) []RelationRecord {
 	var relations []RelationRecord
 	for _, symbol := range fileSymbols {
 		if !typeLikeKind(symbol.Kind) {
 			continue
 		}
 		for _, edge := range supertypesFromSignature(symbol.Language, symbol.Signature) {
-			relations = append(relations, buildTypeRelation(repoKey, symbol, edge.Super, edge.Relation, edge.Confidence, sameFileSymbols, symbolsByShortName))
+			relations = append(relations, buildTypeRelation(repoKey, symbol, edge.Super, edge.Relation, edge.Confidence, fileSymbols, symbolsByShortName))
 			if edge.Relation == "EXTENDS" {
-				relations = append(relations, buildTypeRelation(repoKey, symbol, edge.Super, "INHERITS", edge.Confidence, sameFileSymbols, symbolsByShortName))
+				relations = append(relations, buildTypeRelation(repoKey, symbol, edge.Super, "INHERITS", edge.Confidence, fileSymbols, symbolsByShortName))
 			}
 		}
 	}
@@ -7100,7 +7092,7 @@ func typeRelationsForFile(repoKey string, file FileRecord, content string, fileS
 			}
 			body := directTypeBodyLines(lines, symbol, fileSymbols)
 			for _, edge := range mixinSupertypeEdges(symbol.Language, body) {
-				relations = append(relations, buildMixinRelation(repoKey, symbol, edge, sameFileSymbols, symbolsByShortName))
+				relations = append(relations, buildMixinRelation(repoKey, symbol, edge, fileSymbols, symbolsByShortName))
 			}
 		}
 	}
@@ -7110,9 +7102,9 @@ func typeRelationsForFile(repoKey string, file FileRecord, content string, fileS
 			if !ok {
 				continue
 			}
-			relations = append(relations, buildTypeRelation(repoKey, anchor, edge.Super, edge.Relation, edge.Confidence, sameFileSymbols, symbolsByShortName))
+			relations = append(relations, buildTypeRelation(repoKey, anchor, edge.Super, edge.Relation, edge.Confidence, fileSymbols, symbolsByShortName))
 			if edge.Relation == "EXTENDS" {
-				relations = append(relations, buildTypeRelation(repoKey, anchor, edge.Super, "INHERITS", edge.Confidence, sameFileSymbols, symbolsByShortName))
+				relations = append(relations, buildTypeRelation(repoKey, anchor, edge.Super, "INHERITS", edge.Confidence, fileSymbols, symbolsByShortName))
 			}
 		}
 	}
@@ -7253,7 +7245,7 @@ func declaresPartialType(symbol SymbolRecord) bool {
 // type) and then through the workspace short-name index; unresolvable receivers
 // emit nothing rather than an external endpoint, because a membership edge to a
 // type the graph never saw cannot be navigated.
-func extensionMemberRelations(repoKey string, fileSymbols, sameFileSymbols []SymbolRecord, symbolsByShortName map[string][]SymbolRecord) []RelationRecord {
+func extensionMemberRelations(repoKey string, fileSymbols []SymbolRecord, symbolsByShortName map[string][]SymbolRecord) []RelationRecord {
 	var relations []RelationRecord
 	for _, symbol := range fileSymbols {
 		if symbol.Kind != "function" && symbol.Kind != "method" && symbol.Kind != "property" {
@@ -7265,7 +7257,7 @@ func extensionMemberRelations(repoKey string, fileSymbols, sameFileSymbols []Sym
 		}
 		// Same-language only: a Kotlin `fun Edit.isEmpty()` must not attach to a
 		// Rust struct that happens to also be called Edit.
-		target, ok := firstTypeLikeNamedInLanguage(sameFileSymbols, receiver, symbol.Language)
+		target, ok := firstTypeLikeNamedInLanguage(fileSymbols, receiver, symbol.Language)
 		resolution, confidence := "exact", 0.9
 		if !ok || target.ID == symbol.ID {
 			target, ok = firstTypeLikeNamedInLanguage(symbolsByShortName[receiver], receiver, symbol.Language)
@@ -12777,8 +12769,8 @@ func lookupHCLReference(index map[string]SymbolRecord, ref string) (SymbolRecord
 // subject must resolve to a non-test function/method/type symbol. This is a
 // high-precision convention match, not call-graph analysis.
 // testRelations materializes its whole result slice before returning, so a
-// between-stage budget check in the caller cannot interrupt it — the same gap
-// usesTypeRelations' doc describes. resolveTestSubject can itself scan a large
+// between-stage budget check in the caller cannot interrupt it.
+// resolveTestSubject can itself scan a large
 // same-name candidate set per call (a common test-subject name in a big
 // repository resolves against every symbol sharing it), making the pass
 // quadratic in the worst case rather than the single linear pass over symbols
@@ -12888,147 +12880,125 @@ func resolveTestSubject(stop func() bool, subject string, test SymbolRecord, can
 	return SymbolRecord{}, "", false
 }
 
-// usesTypeRelations emits USES_TYPE from a function/method to each local type
-// symbol whose name appears in its signature. Resolving against known type
-// symbols means primitives and library types (which have no local symbol) are
-// naturally excluded, keeping the edges high-precision without per-language
-// signature grammar.
-// usesTypeRelations resolves every identifier in every function signature
-// against the declarations visible to it. resolveTypeReference scans the whole
-// same-file symbol slice per reference (firstTypeLikeNamed), so the pass costs
-// symbols x references x symbols-in-file: it is QUADRATIC in symbols per file,
-// not the single linear pass the other producers are. Measured on one 16k-symbol
-// TypeScript file it charged 5.2 s to an already-expired budget, so it takes the
-// stop predicate rather than relying on the caller's guard between stages, which
-// cannot run until the whole slice has been materialized.
-func usesTypeRelations(stop func() bool, recordsByFile map[string][]SymbolRecord, symbolsByFile, symbolsByShortName map[string][]SymbolRecord, resolvedImportsByFile map[string]map[string][]string) []RelationRecord {
+// emitSignatureRelations preserves snapshot order: all USES_TYPE edges,
+// then PARAM_TYPE and RETURNS_TYPE together for each callable. Each pass
+// streams to the sink instead of buffering a repository's worth of edges.
+func emitSignatureRelations(stop func() bool, recordsByFile, symbolsByShortName map[string][]SymbolRecord, resolvedImportsByFile map[string]map[string][]string, spec profileSpec, emit func(RelationRecord)) {
+	if stopped(stop) {
+		return
+	}
 	paths := make([]string, 0, len(recordsByFile))
 	for path := range recordsByFile {
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
 
-	var relations []RelationRecord
-	for _, path := range paths {
-		if stop != nil && stop() {
-			return relations
-		}
-		for _, symbol := range recordsByFile[path] {
-			if stop != nil && stop() {
-				return relations
+	visit := func(uses bool) {
+		for _, path := range paths {
+			if stopped(stop) {
+				return
 			}
-			if symbol.Kind != "function" && symbol.Kind != "method" || symbol.Signature == "" {
-				continue
+			records := recordsByFile[path]
+			// Match firstTypeLikeNamed's first declaration, without rescanning
+			// the entire file for every identifier in every signature.
+			localTypes := make(map[string]*SymbolRecord)
+			for i := range records {
+				if i%stopPollStride == 0 && stopped(stop) {
+					return
+				}
+				sym := &records[i]
+				if typeLikeKind(sym.Kind) && localTypes[sym.Name] == nil {
+					localTypes[sym.Name] = sym
+				}
 			}
-			importsByName := resolvedImportsByFile[path]
-			qualifiedImportsByName := qualifiedTypeImports(symbol.Signature, importsByName)
-			names := make([]string, 0)
-			seen := map[string]bool{}
-			for name := range identifiersIn(symbol.Signature) {
-				if name == symbol.Name || seen[name] {
+			resolver := signatureResolver{
+				localTypes: localTypes,
+				byName:     symbolsByShortName,
+				imports:    resolvedImportsByFile[path],
+				stop:       stop,
+				emit:       emit,
+			}
+			for _, symbol := range records {
+				if stopped(stop) {
+					return
+				}
+				if symbol.Kind != "function" && symbol.Kind != "method" || symbol.Signature == "" {
 					continue
 				}
-				seen[name] = true
-				names = append(names, name)
-			}
-			sort.Strings(names)
-			emitted := map[string]bool{}
-			for _, name := range names {
-				target, resolution, scope, confidence, ok := resolveTypeReference(name, symbol, symbolsByFile[path], symbolsByShortName, importsByName, qualifiedImportsByName)
-				if !ok || emitted[target.ID] {
-					continue
+				qualified := qualifiedTypeImports(symbol.Signature, resolver.imports)
+				if uses {
+					var names []string
+					for name := range identifiersIn(symbol.Signature) {
+						if name != symbol.Name {
+							names = append(names, name)
+						}
+					}
+					resolver.emitNames(symbol, qualified, "USES_TYPE", names)
+				} else {
+					refs := symbolTypeReferences(symbol)
+					for _, kind := range []string{"PARAM_TYPE", "RETURNS_TYPE"} {
+						if spec.emits(kind) {
+							resolver.emitNames(symbol, qualified, kind, refs[kind])
+						}
+					}
 				}
-				emitted[target.ID] = true
-				relations = append(relations, RelationRecord{
-					RecordType:    "relation",
-					FromID:        symbol.ID,
-					ToID:          target.ID,
-					Type:          "USES_TYPE",
-					Confidence:    confidence,
-					Reason:        "type referenced in signature",
-					RelationScope: scope,
-					Resolution:    resolution,
-					TargetKind:    "symbol",
-					Evidence: []Evidence{{
-						Kind:      "signature",
-						FilePath:  symbol.FilePath,
-						StartLine: symbol.StartLine,
-						EndLine:   symbol.EndLine,
-						Detail:    name,
-					}},
-					WarningCodes: []string{},
-				})
 			}
 		}
 	}
-	return relations
+	if spec.emits("USES_TYPE") {
+		visit(true)
+	}
+	if spec.emits("PARAM_TYPE") || spec.emits("RETURNS_TYPE") {
+		visit(false)
+	}
 }
 
-// signatureTypeRelations shares resolveTypeReference with usesTypeRelations and
-// is quadratic in symbols per file for the same reason, so it takes the stop
-// predicate too.
-func signatureTypeRelations(stop func() bool, recordsByFile map[string][]SymbolRecord, symbolsByFile, symbolsByShortName map[string][]SymbolRecord, resolvedImportsByFile map[string]map[string][]string, spec profileSpec) []RelationRecord {
-	paths := make([]string, 0, len(recordsByFile))
-	for path := range recordsByFile {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
+type signatureResolver struct {
+	localTypes map[string]*SymbolRecord
+	byName     map[string][]SymbolRecord
+	imports    map[string][]string
+	stop       func() bool
+	emit       func(RelationRecord)
+}
 
-	var relations []RelationRecord
-	for _, path := range paths {
-		if stop != nil && stop() {
-			return relations
+func (r signatureResolver) emitNames(symbol SymbolRecord, qualified map[string][]string, kind string, names []string) {
+	sort.Strings(names)
+	emitted := map[string]bool{}
+	for _, name := range names {
+		if stopped(r.stop) {
+			return
 		}
-		for _, symbol := range recordsByFile[path] {
-			if stop != nil && stop() {
-				return relations
-			}
-			if symbol.Kind != "function" && symbol.Kind != "method" || symbol.Signature == "" {
-				continue
-			}
-			importsByName := resolvedImportsByFile[path]
-			qualifiedImportsByName := qualifiedTypeImports(symbol.Signature, importsByName)
-			refs := symbolTypeReferences(symbol)
-			for _, relationType := range []string{"PARAM_TYPE", "RETURNS_TYPE"} {
-				if !spec.emits(relationType) {
-					continue
-				}
-				names := refs[relationType]
-				sort.Strings(names)
-				emitted := map[string]bool{}
-				for _, name := range names {
-					target, resolution, scope, confidence, ok := resolveTypeReference(name, symbol, symbolsByFile[path], symbolsByShortName, importsByName, qualifiedImportsByName)
-					if !ok || emitted[target.ID] {
-						continue
-					}
-					emitted[target.ID] = true
-					relations = append(relations, RelationRecord{
-						RecordType:    "relation",
-						FromID:        symbol.ID,
-						ToID:          target.ID,
-						Type:          relationType,
-						Confidence:    confidence,
-						Reason:        signatureTypeReason(relationType),
-						RelationScope: scope,
-						Resolution:    resolution,
-						TargetKind:    "symbol",
-						Evidence: []Evidence{{
-							Kind:      "signature",
-							FilePath:  symbol.FilePath,
-							StartLine: symbol.StartLine,
-							EndLine:   symbol.EndLine,
-							Detail:    name,
-						}},
-						WarningCodes: []string{},
-					})
-				}
-			}
+		target, resolution, scope, confidence, ok := resolveTypeReference(name, symbol, r.localTypes, r.byName, r.imports, qualified)
+		if !ok || emitted[target.ID] {
+			continue
 		}
+		emitted[target.ID] = true
+		r.emit(RelationRecord{
+			RecordType:    "relation",
+			FromID:        symbol.ID,
+			ToID:          target.ID,
+			Type:          kind,
+			Confidence:    confidence,
+			Reason:        signatureTypeReason(kind),
+			RelationScope: scope,
+			Resolution:    resolution,
+			TargetKind:    "symbol",
+			Evidence: []Evidence{{
+				Kind:      "signature",
+				FilePath:  symbol.FilePath,
+				StartLine: symbol.StartLine,
+				EndLine:   symbol.EndLine,
+				Detail:    name,
+			}},
+			WarningCodes: []string{},
+		})
 	}
-	return relations
 }
 
 func signatureTypeReason(relationType string) string {
+	if relationType == "USES_TYPE" {
+		return "type referenced in signature"
+	}
 	if relationType == "RETURNS_TYPE" {
 		return "return type referenced in signature"
 	}
@@ -13122,7 +13092,12 @@ func typeNameOccursBare(signature, name string) bool {
 // the name. Filtering candidates rather than filtering emitted edges also
 // removes those impossible declarations from the ambiguity count, so a foreign
 // same-name declaration no longer suppresses the real, resolvable edge.
-func resolveTypeReference(name string, from SymbolRecord, sameFile []SymbolRecord, symbolsByShortName map[string][]SymbolRecord, importsByName, qualifiedImportsByName map[string][]string) (SymbolRecord, string, string, float64, bool) {
+func resolveTypeReference(name string, from SymbolRecord, localTypes map[string]*SymbolRecord, symbolsByShortName map[string][]SymbolRecord, importsByName, qualifiedImportsByName map[string][]string) (SymbolRecord, string, string, float64, bool) {
+	// A qualified import overrides the local declaration. Otherwise a local
+	// match needs no scan of potentially many same-named workspace symbols.
+	if sym := localTypes[name]; sym != nil && sym.ID != from.ID && len(qualifiedImportsByName[name]) == 0 {
+		return *sym, "exact", "file", 0.85, true
+	}
 	// The language filter is sharedTypeCandidates' job and only its job. Repeating
 	// languagesShareTypes here re-asked the LANGUAGE-pair question about a list
 	// already filtered by candidateSharesDeclarations, which is the finer of the
@@ -13142,9 +13117,6 @@ func resolveTypeReference(name string, from SymbolRecord, sameFile []SymbolRecor
 		// represented locally, dropping the edge is safer than binding its
 		// terminal name to an unrelated local declaration.
 		return SymbolRecord{}, "", "", 0, false
-	}
-	if sym, ok := firstTypeLikeNamed(sameFile, name); ok && sym.ID != from.ID {
-		return sym, "exact", "file", 0.85, true
 	}
 	if len(candidates) == 0 {
 		return SymbolRecord{}, "", "", 0, false
@@ -13651,23 +13623,28 @@ func minFloat(a, b float64) float64 {
 // externalRecordFor) already treats a missing id as "no evidence available"
 // rather than an error, so a partial index only degrades evidence richness,
 // never correctness.
-func recordIndexes(files []FileRecord, recordsByFile map[string][]SymbolRecord, stop func() bool) (map[string]SymbolRecord, map[string]FileRecord) {
-	filesByID := make(map[string]FileRecord, len(files))
-	for i, file := range files {
+//
+// The file and symbol slices are complete before this pass. Borrow their
+// entries rather than copying each full record into the evidence lookup.
+// Container resolution may update ContainerID before parallel reads begin,
+// but no boundary source field changes.
+func recordIndexes(files []FileRecord, recordsByFile map[string][]SymbolRecord, stop func() bool) (map[string]*SymbolRecord, map[string]*FileRecord) {
+	filesByID := make(map[string]*FileRecord, len(files))
+	for i := range files {
 		if i%stopPollStride == 0 && stopped(stop) {
-			return map[string]SymbolRecord{}, filesByID
+			return map[string]*SymbolRecord{}, filesByID
 		}
-		filesByID[file.ID] = file
+		filesByID[files[i].ID] = &files[i]
 	}
-	symbolsByID := map[string]SymbolRecord{}
+	symbolsByID := map[string]*SymbolRecord{}
 	count := 0
 	for _, records := range recordsByFile {
-		for _, symbol := range records {
+		for i := range records {
 			if count%stopPollStride == 0 && stopped(stop) {
 				return symbolsByID, filesByID
 			}
 			count++
-			symbolsByID[symbol.ID] = symbol
+			symbolsByID[records[i].ID] = &records[i]
 		}
 	}
 	return symbolsByID, filesByID
@@ -13676,7 +13653,7 @@ func recordIndexes(files []FileRecord, recordsByFile map[string][]SymbolRecord, 
 // externalRecordFor builds the external endpoint record implied by one relation
 // endpoint id, attaching a boundary source location when the relation provides
 // one.
-func externalRecordFor(relation RelationRecord, id string, symbolsByID map[string]SymbolRecord, filesByID map[string]FileRecord) ExternalRecord {
+func externalRecordFor(relation RelationRecord, id string, symbolsByID map[string]*SymbolRecord, filesByID map[string]*FileRecord) ExternalRecord {
 	kind, value := externalParts(id)
 	record := ExternalRecord{RecordType: "external", ID: id, Kind: kind, Value: value, External: true}
 	if source, ok := boundarySourceLocation(relation, id, symbolsByID, filesByID); ok {
@@ -13710,7 +13687,7 @@ type boundarySource struct {
 	SourceSymbol string
 }
 
-func boundarySourceLocation(relation RelationRecord, externalID string, symbolsByID map[string]SymbolRecord, filesByID map[string]FileRecord) (boundarySource, bool) {
+func boundarySourceLocation(relation RelationRecord, externalID string, symbolsByID map[string]*SymbolRecord, filesByID map[string]*FileRecord) (boundarySource, bool) {
 	if !isBoundaryRelation(relation.Type) {
 		return boundarySource{}, false
 	}

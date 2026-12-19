@@ -171,7 +171,7 @@ func selectSearchCoveringTest(
 	anchor SymbolRecord,
 	q searchQuery,
 	relations []RelationRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	cache *searchRelatedFileCache,
 ) (searchCoveringTest, []searchCoveringTest, bool) {
@@ -421,7 +421,7 @@ type searchCoveringTestCandidate struct {
 func searchCoveringTestCandidates(
 	anchor SymbolRecord,
 	relations []RelationRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 ) []searchCoveringTestCandidate {
 	seen := map[string]int{}
@@ -460,7 +460,7 @@ func searchCoveringTestCandidates(
 		if !searchRelatedCallRelation(relation.Type) && relation.Type != "TESTS" {
 			continue
 		}
-		if caller, known := symbolsByID[relation.FromID]; known {
+		if caller, known := symbolsByID.lookup(relation.FromID); known {
 			admit(caller, true, relation.Confidence)
 		}
 	}

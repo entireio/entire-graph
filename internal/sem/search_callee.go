@@ -126,7 +126,7 @@ func selectSearchCalleeHopSites(
 	results []SearchResult,
 	q searchQuery,
 	relations []RelationRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	cache *searchRelatedFileCache,
 	hopRanks, limit int,
@@ -157,7 +157,7 @@ func selectSearchCalleeHopSites(
 			continue
 		}
 		inspected[position]++
-		callee, resolved := symbolsByID[relation.ToID]
+		callee, resolved := symbolsByID.lookup(relation.ToID)
 		if !resolved || callee.ID == "" || seen[callee.ID] {
 			continue
 		}
@@ -209,7 +209,7 @@ type searchCalleeHopAnchor struct {
 // 5 to fill a quota would hop from a rank the gate had already excluded.
 func searchCalleeHopAnchors(
 	results []SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	hopRanks int,
 ) []searchCalleeHopAnchor {

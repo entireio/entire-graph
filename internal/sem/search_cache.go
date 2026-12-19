@@ -180,6 +180,9 @@ type preloadedCompleteSnapshot struct {
 	snapshot        ProviderSnapshot
 	generation      string
 	generationKnown bool
+	// Only query may defer materializing the records until preselection.
+	// When set, snapshot contains the full header, files and fresh history.
+	store *searchSelectionStore
 }
 
 func loadCachedCompleteSearchSnapshot(
@@ -205,6 +208,15 @@ func loadCachedCompleteSearchSnapshotBinding(
 	repo, providerVersion string,
 	options ProviderSnapshotOptions,
 	cacheDir string,
+) (preloadedCompleteSnapshot, bool, error) {
+	return loadSearchPreindex(ctx, repo, providerVersion, options, cacheDir, false)
+}
+
+// loadSearchPreindex may pin an immutable store for a selective query. The
+// caller closes it even on a no-hit query or a subsequent identity change.
+func loadSearchPreindex(
+	ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions,
+	cacheDir string, deferRecords bool,
 ) (preloadedCompleteSnapshot, bool, error) {
 	if cacheDir == "" {
 		return preloadedCompleteSnapshot{}, false, nil
@@ -247,6 +259,13 @@ func loadCachedCompleteSearchSnapshotBinding(
 	fullEntry, entryErr := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, fullKey)
 	if entryErr != nil {
 		return preloadedCompleteSnapshot{}, false, entryErr
+	}
+	if deferRecords && generationErr == nil && searchStoreEnabled() {
+		if preload, ok := openSearchSelectionStore(ctx, fullEntry, absRepo, commit, repositoryKey, providerVersion, tree, fullOptions); ok {
+			preload.generation = generation
+			preload.generationKnown = true
+			return preload, true, nil
+		}
 	}
 	cached, ok := loadCachedSearchSnapshot(fullEntry, absRepo, commit, repositoryKey, providerVersion, tree, fullOptions, ctx)
 	if !ok {
@@ -395,8 +414,8 @@ func loadOrBuildSearchSnapshotPersisting(
 	// even when that is not the one derived from the build.
 	var completeStoreErr error
 	if len(options.OnlyFiles) > 0 {
-		deriveFromFull := func(full ProviderSnapshot) (ProviderSnapshot, bool) {
-			selective, deriveErr := selectiveSearchSnapshotFromFull(ctx, absRepo, providerVersion, options, full)
+		deriveFromFull := func(full ProviderSnapshot, store *searchSelectionStore) (ProviderSnapshot, bool) {
+			selective, deriveErr := deriveSelectiveSearchSnapshot(ctx, absRepo, providerVersion, options, full, store)
 			if deriveErr != nil {
 				// Provenance or internal-metadata mismatches make this complete
 				// snapshot unsuitable for derivation. Fall through instead of
@@ -432,7 +451,7 @@ func loadOrBuildSearchSnapshotPersisting(
 		// falling through costs a decode and keeps the guarantee.
 		if generationKnown && preloadedFull != nil &&
 			preloadedFull.generationKnown && preloadedFull.generation == derivedFrom {
-			if selective, ok := deriveFromFull(preloadedFull.snapshot); ok {
+			if selective, ok := deriveFromFull(preloadedFull.snapshot, preloadedFull.store); ok {
 				return selective, true, nil
 			}
 		}
@@ -441,7 +460,7 @@ func loadOrBuildSearchSnapshotPersisting(
 			return ProviderSnapshot{}, false, entryErr
 		}
 		if cached, ok := loadCachedSearchSnapshot(fullEntry, absRepo, commit, repositoryKey, providerVersion, tree, completeOptions, ctx); ok {
-			if selective, ok := deriveFromFull(cached.Snapshot); ok {
+			if selective, ok := deriveFromFull(cached.Snapshot, nil); ok {
 				return selective, true, nil
 			}
 		}
@@ -476,7 +495,7 @@ func loadOrBuildSearchSnapshotPersisting(
 				}
 				defer lock.release()
 				if cached, ok := loadCachedSearchSnapshot(fullEntry, absRepo, commit, repositoryKey, providerVersion, tree, completeOptions, ctx); ok {
-					if selective, ok := deriveFromFull(cached.Snapshot); ok {
+					if selective, ok := deriveFromFull(cached.Snapshot, nil); ok {
 						return selective, true, true, nil
 					}
 				}
@@ -496,7 +515,7 @@ func loadOrBuildSearchSnapshotPersisting(
 					// fails, the fallback below carries it instead.
 					completeStoreErr, _ = writeSearchSnapshotAndStore(ctx, fullEntry, newCachedSearchSnapshot(providerVersion, commit, tree, completeOptions, full, ctx))
 					full = withSearchStoreUnavailable(full, completeStoreErr)
-					if selective, ok := deriveFromFull(full); ok {
+					if selective, ok := deriveFromFull(full, nil); ok {
 						return selective, false, true, nil
 					}
 				}
@@ -1039,6 +1058,15 @@ func selectiveSearchSnapshotFromFull(
 	options ProviderSnapshotOptions,
 	full ProviderSnapshot,
 ) (ProviderSnapshot, error) {
+	return deriveSelectiveSearchSnapshot(ctx, repo, providerVersion, options, full, nil)
+}
+
+// Both sources feed the same profile filters, external record construction,
+// deduplication and diagnostics. A store read error discards the entire view.
+func deriveSelectiveSearchSnapshot(
+	ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions,
+	full ProviderSnapshot, store *searchSelectionStore,
+) (ProviderSnapshot, error) {
 	sc, err := prepareSource(ctx, repo, options)
 	if err != nil {
 		return ProviderSnapshot{}, err
@@ -1077,6 +1105,19 @@ func selectiveSearchSnapshotFromFull(
 			selective.Files = append(selective.Files, file)
 		}
 	}
+	var paths string
+	var stringsForSelection selectionStrings
+	if store != nil {
+		paths, err = searchSelectionPaths(allowedFiles)
+		if err != nil {
+			return ProviderSnapshot{}, err
+		}
+		stringsForSelection = newSelectionStrings(selective.Files)
+		selective.Symbols, err = store.symbols(ctx, paths, stringsForSelection)
+		if err != nil {
+			return ProviderSnapshot{}, err
+		}
+	}
 	for i, symbol := range full.Symbols {
 		if i%stopPollStride == 0 && shouldStop() {
 			return ProviderSnapshot{}, ctx.Err()
@@ -1086,13 +1127,15 @@ func selectiveSearchSnapshotFromFull(
 		}
 	}
 
-	recordsByFile := make(map[string][]SymbolRecord)
+	// Syntax-only reconstructs structural edges. Full uses the same records
+	// for evidence. Fast needs neither and can skip this index altogether.
+	var recordsByFile map[string][]SymbolRecord
 	structuralByFile := make(map[string][]structuralSymbol)
-	for i, symbol := range selective.Symbols {
-		if i%stopPollStride == 0 && shouldStop() {
-			return ProviderSnapshot{}, ctx.Err()
+	if spec.name == ProfileSyntaxOnly || spec.includeEvidence {
+		recordsByFile, err = searchSymbolGroups(ctx, selective.Symbols)
+		if err != nil {
+			return ProviderSnapshot{}, err
 		}
-		recordsByFile[symbol.FilePath] = append(recordsByFile[symbol.FilePath], symbol)
 	}
 	if spec.name == ProfileSyntaxOnly {
 		for filePath, symbols := range recordsByFile {
@@ -1101,20 +1144,13 @@ func selectiveSearchSnapshotFromFull(
 			}
 			structuralByFile[filePath] = compactStructuralSymbols(symbols)
 		}
-	} else {
-		for filePath, symbols := range recordsByFile {
-			if shouldStop() {
-				return ProviderSnapshot{}, ctx.Err()
-			}
-			recordsByFile[filePath] = retainedSymbolsForProfile(symbols, spec)
-		}
 	}
 
 	seenRelations := make(map[uint64]struct{})
 	externalsByID := make(map[string]ExternalRecord)
 	relationsByType := make(map[string]int)
-	var symbolsByID map[string]SymbolRecord
-	var filesByID map[string]FileRecord
+	var symbolsByID map[string]*SymbolRecord
+	var filesByID map[string]*FileRecord
 	if spec.includeEvidence {
 		symbolsByID, filesByID = recordIndexes(selective.Files, recordsByFile, shouldStop)
 	}
@@ -1152,26 +1188,24 @@ func selectiveSearchSnapshotFromFull(
 		// about two files computed over history independently of the file set, so
 		// keeping the pairs whose files are both selected is exactly what a fresh
 		// selective build emits.
-		selectedIDs := make(map[string]bool, len(selective.Files)+len(selective.Symbols))
-		for i, file := range selective.Files {
+		// The membership lookup also supplies the existing ID bytes. Borrow
+		// from the completed record slices, which cannot grow in this phase.
+		selectedIDs := make(map[string]*string, len(selective.Files)+len(selective.Symbols))
+		for i := range selective.Files {
 			if i%stopPollStride == 0 && shouldStop() {
 				break
 			}
-			selectedIDs[file.ID] = true
+			id := &selective.Files[i].ID
+			selectedIDs[*id] = id
 		}
-		for i, symbol := range selective.Symbols {
+		for i := range selective.Symbols {
 			if i%stopPollStride == 0 && shouldStop() {
 				break
 			}
-			selectedIDs[symbol.ID] = true
+			id := &selective.Symbols[i].ID
+			selectedIDs[*id] = id
 		}
-		for _, relation := range full.Relations {
-			if shouldStop() {
-				break
-			}
-			if !selectiveRelationRetained(relation, selectedIDs) {
-				continue
-			}
+		emitSelected := func(relation RelationRecord) {
 			if relation.Type == "DATA_FLOWS" {
 				key := unmergedDataFlowEdgeKey(relation.FromID, relation.ToID)
 				if _, unmerged := full.unmergedDataFlowEdges[key]; unmerged {
@@ -1182,6 +1216,35 @@ func selectiveSearchSnapshotFromFull(
 				}
 			}
 			emitRelation(relation)
+		}
+		if store != nil {
+			for i := range selective.Symbols {
+				if i%stopPollStride == 0 && shouldStop() {
+					return ProviderSnapshot{}, ctx.Err()
+				}
+				symbol := &selective.Symbols[i]
+				if symbol.ContainerID != "" {
+					if id := selectedIDs[symbol.ContainerID]; id != nil {
+						symbol.ContainerID = *id
+					}
+				}
+			}
+			full.unmergedDataFlowEdges, err = store.unmergedEdges(ctx, selectedIDs)
+			if err != nil {
+				return ProviderSnapshot{}, err
+			}
+			if err := store.relations(ctx, paths, selectedIDs, stringsForSelection, emitSelected); err != nil {
+				return ProviderSnapshot{}, err
+			}
+		}
+		// With a store these are only the freshly computed co-change pairs.
+		for _, relation := range full.Relations {
+			if shouldStop() {
+				break
+			}
+			if bindSelectedRelation(&relation, selectedIDs) {
+				emitSelected(relation)
+			}
 		}
 	}
 	// The structural path and the loops above stop without a reason; the
@@ -1278,16 +1341,23 @@ func selectiveSearchSnapshotFromFull(
 	return selective, nil
 }
 
-// selectiveRelationRetained is the filter selectiveSearchSnapshotFromFull applies
+// bindSelectedRelation reuses selected IDs and applies the same filter
 // to the complete graph: the relation must start at a selected file or symbol and
 // end at a selected one or at an `external:` target. An edge into an unselected
 // symbol is dropped rather than kept dangling, because a fresh selective build
 // never names an unselected symbol either.
-func selectiveRelationRetained(relation RelationRecord, selectedIDs map[string]bool) bool {
-	if !selectedIDs[relation.FromID] {
+func bindSelectedRelation(relation *RelationRecord, selectedIDs map[string]*string) bool {
+	from := selectedIDs[relation.FromID]
+	if from == nil {
 		return false
 	}
-	return selectedIDs[relation.ToID] || strings.HasPrefix(relation.ToID, "external:")
+	if to := selectedIDs[relation.ToID]; to != nil {
+		relation.ToID = *to
+	} else if !strings.HasPrefix(relation.ToID, "external:") {
+		return false
+	}
+	relation.FromID = *from
+	return true
 }
 
 // filterSearchPartialFailures keeps the complete build's failures that belong to

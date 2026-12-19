@@ -79,6 +79,10 @@ auto-generated notes on
 
 ### Changed
 
+- On a warm SQLite store, `query --head` selects candidate files before
+  loading symbols and relations. Selective searches use less memory and
+  existing stores remain usable. Indexing now streams signature relations
+  and shares symbol records across indexes.
 - Rust now uses tree-sitter-rust 0.24.2 at ABI 14. Raw borrows
   (`&raw const`, `&raw mut`), `gen` blocks, async closures, precise captures
   and shebang lines now parse correctly. Identity revision 10 invalidates
