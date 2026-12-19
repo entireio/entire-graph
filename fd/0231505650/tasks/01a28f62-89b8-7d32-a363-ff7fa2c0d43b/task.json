@@ -1,0 +1,23 @@
+{
+  "tool_use_id": "01a28f62-89b8-7d32-a363-ff7fa2c0d43b",
+  "agent_id": "01a28f62-89b8-7d32-a363-ff7fa2c0d43b",
+  "files": [
+    "internal/sem/search_tokens.go",
+    "internal/sem/search.go",
+    "internal/sem/search_matcher.go",
+    "internal/sem/types.go",
+    "internal/sem/relation_flow_facts.go",
+    "internal/sem/relation_prefilter_test.go",
+    "internal/gitutil/git.go",
+    "internal/gitutil/git_grep_paths.go",
+    "internal/sem/search_needle_secrets_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 268410,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 22475623,
+    "output_tokens": 44985,
+    "api_call_count": 163
+  },
+  "completed_at": "2026-12-19T19:34:02.76404+01:00"
+}
