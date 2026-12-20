@@ -401,12 +401,12 @@ func TestJavaScriptReexportCandidateGatesNonJSPaths(t *testing.T) {
 // the capability table rather than repeating the language list, so the two
 // cannot drift apart again.
 func TestGraphQLBodyScanHonoursCapabilityTable(t *testing.T) {
-	for _, language := range []string{"TypeScript", "JavaScript", "Python", "GraphQL"} {
+	for _, language := range []string{"Go", "TypeScript", "JavaScript", "Python", "GraphQL"} {
 		if !serviceBoundaryScanLanguage(language) {
 			t.Errorf("%s declares HANDLES_GRAPHQL and must be scanned", language)
 		}
 	}
-	for _, language := range []string{"Go", "Java", "Ruby", "Rust", "Zig", "C#"} {
+	for _, language := range []string{"Java", "Ruby", "Rust", "Zig", "C#"} {
 		if serviceBoundaryScanLanguage(language) {
 			t.Errorf("%s does not declare HANDLES_GRAPHQL and must not be scanned", language)
 		}
@@ -422,7 +422,7 @@ func TestGraphQLBodyScanHonoursCapabilityTable(t *testing.T) {
 	}
 }
 
-// TestGraphQLBodyScanSkipsProseInUndeclaredLanguages is the end-to-end form:
+// TestGraphQLBodyScanSkipsProseInUndeclaredLanguages also guards against
 // Go source whose comments read like GraphQL must produce no boundary.
 func TestGraphQLBodyScanSkipsProseInUndeclaredLanguages(t *testing.T) {
 	repo := t.TempDir()
@@ -739,6 +739,33 @@ func TestGraphQLOperationGateIsPerMatch(t *testing.T) {
 	for _, prose := range []string{"query against", "query the"} {
 		if slicesContain(names, prose) {
 			t.Errorf("prose in the same literal as a real operation still emitted %q: %v", prose, names)
+		}
+	}
+}
+
+func TestGoGraphQLRequestEvidence(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "client.go", `package client
+func load() {
+    // graphql.NewRequest("query Comment { phantom }")
+    graphql.NewRequest("query GetViewer { viewer { id } }")
+    other.NewRequest("query Other { phantom }")
+    println("query Fixture { phantom }")
+    println("#graphql\n{ account { id } }")
+}
+`)
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"query GetViewer", "query viewer", "query account"} {
+		if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_GRAPHQL", "load", name) {
+			t.Errorf("missing %s: %+v", name, snapshot.Relations)
+		}
+	}
+	for _, name := range []string{"query Comment", "query Other", "query Fixture", "query phantom"} {
+		if hasRelationByLastSegment(snapshot.Relations, "HANDLES_GRAPHQL", "load", name) {
+			t.Errorf("spurious %s", name)
 		}
 	}
 }

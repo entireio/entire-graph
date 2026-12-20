@@ -1,9 +1,12 @@
 package sem
 
 import (
+	"go/scanner"
+	"go/token"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -524,6 +527,41 @@ func graphqlShorthandRootFields(text string) []string {
 	return graphqlRootSelectionFields(trimmed[1:close])
 }
 
+// goGraphQLDocuments requires a request constructor or an explicit document
+// marker. Bare query strings are common parser fixtures. Tokenizing Go also
+// keeps comments and quoted examples from masquerading as constructor calls.
+func goGraphQLDocuments(block string) []hostLanguageLiteral {
+	if !strings.Contains(block, "NewRequest") && !strings.Contains(block, "#graphql") {
+		return nil
+	}
+	var lex scanner.Scanner
+	file := token.NewFileSet().AddFile("", -1, len(block))
+	lex.Init(file, []byte(block), func(token.Position, string) {}, 0)
+	var docs []hostLanguageLiteral
+	var previous [4]string
+	for {
+		_, kind, value := lex.Scan()
+		if kind == token.EOF {
+			return docs
+		}
+		if kind == token.STRING {
+			text, err := strconv.Unquote(value)
+			marker, body, _ := strings.Cut(strings.TrimSpace(text), "\n")
+			marked := strings.TrimSpace(marker) == "#graphql"
+			if marked {
+				text = body
+			}
+			if err == nil && (marked || previous == [4]string{"graphql", ".", "NewRequest", "("}) {
+				docs = append(docs, hostLanguageLiteral{Text: text, Tag: "graphql"})
+			}
+		}
+		if kind != token.IDENT {
+			value = kind.String()
+		}
+		previous = [4]string{previous[1], previous[2], previous[3], value}
+	}
+}
+
 func serviceBoundaries(symbol SymbolRecord, block string) []serviceBoundary {
 	var out []serviceBoundary
 	seen := map[string]bool{}
@@ -594,9 +632,14 @@ func serviceBoundaries(symbol SymbolRecord, block string) []serviceBoundary {
 		// operation in a standalone .graphql/.gql document. Host languages
 		// still need the literal, because that is where their prose and code
 		// false positives come from.
-		scanned := hostLanguageLiterals(block)
-		if symbol.Language == "GraphQL" {
+		var scanned []hostLanguageLiteral
+		switch symbol.Language {
+		case "GraphQL":
 			scanned = []hostLanguageLiteral{{Text: block, Tag: "gql"}}
+		case "Go":
+			scanned = goGraphQLDocuments(block)
+		default:
+			scanned = hostLanguageLiterals(block)
 		}
 		for _, literal := range scanned {
 			// GraphQL query shorthand omits both the keyword and the name:
