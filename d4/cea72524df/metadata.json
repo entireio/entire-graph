@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "d4cea72524df",
+  "strategy": "manual-commit",
+  "branch": "codex/pin-go-1.27.5",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/lazy-fetch-git-matrix.yml",
+    ".github/workflows/locomo-nightly.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/semantic-diff.yml",
+    ".github/workflows/test.yml",
+    "CONTRIBUTING.md",
+    "docs/operations.md",
+    "go.mod",
+    "mise.toml",
+    "tools/ci-bench/windows-production/tests/test_workflow_contract.py",
+    "tools/ci-bench/windows-production/tests/test_workflow_yaml.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/d4/cea72524df/0/metadata.json",
+      "transcript": "/d4/cea72524df/0/full.jsonl",
+      "compact_transcript": "/d4/cea72524df/0/transcript.jsonl",
+      "content_hash": "/d4/cea72524df/0/content_hash.txt",
+      "prompt": "/d4/cea72524df/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 21033,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1675646,
+    "output_tokens": 6859,
+    "api_call_count": 24
+  },
+  "redaction": {
+    "replacements": 1594,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 5,
+      "credentialed_uri": 0,
+      "entropy": 1593,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
