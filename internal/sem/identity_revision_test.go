@@ -135,13 +135,13 @@ func TestMarkdownFenceCorrectionIsRevisioned(t *testing.T) {
 		"~~~",
 		"```text``` is inline code, not a fence",
 		"```",
-		"# swallowed by the unclosed fence",
+		"# kept: a fence that never closes is not a fence",
 	}, "\n"),
 		"section:Title@1",
 		"code_fence:code_fence_1_bash@2",
 		"section:Real@5",
 		"code_fence:code_fence_2_python@6",
-		"code_fence:code_fence_3_text@11",
+		"section:kept:-a-fence-that-never-closes-is-not-a-fence@12",
 	)
 	if IdentityRevision == "14" {
 		t.Fatal("Markdown fence correction must invalidate the previous parser revision")
@@ -169,11 +169,12 @@ func TestMarkdownLongerFenceHoldsAShorterOne(t *testing.T) {
 	)
 }
 
-// CommonMark lets an opening or closing fence be indented by up to three spaces;
-// four spaces or a tab make the line indented code instead. Both ends follow the
-// same rule, so neither an indented opener nor an indented delimiter inside a
-// fence can flip the state and swallow the headings that follow.
-func TestMarkdownFenceIndentFollowsCommonMark(t *testing.T) {
+// Fence state must never hide a heading the scan without it found. Both ends of
+// a fence may be indented by up to three spaces, and four spaces or a tab make
+// the line indented code. A fence on a list item's first line ends at its closer
+// or with the item. Any other fence counts only once a later delimiter closes
+// it, so a delimiter the scan misjudges cannot hide the rest of the document.
+func TestMarkdownFenceStateNeverHidesLaterHeadings(t *testing.T) {
 	for _, testCase := range []struct {
 		name    string
 		content string
@@ -195,13 +196,21 @@ func TestMarkdownFenceIndentFollowsCommonMark(t *testing.T) {
 		content: "\t```sh\n# Heading\n",
 		want:    []string{"section:Heading@2"},
 	}, {
-		name:    "fence on a bullet's first line closes at the item's column",
+		name:    "fence on a bullet's first line",
 		content: "- ```sh\n  echo hi\n  ```\n\n## After\n",
 		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@5"},
 	}, {
-		name:    "fence on a nested ordered item",
-		content: "- item\n  1. ```js\n     # x\n     ```\n## After\n",
-		want:    []string{"code_fence:code_fence_1_js@2", "section:After@5"},
+		name:    "unclosed fence ends with its list item",
+		content: "- ```sh\n  echo hi\n\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@4"},
+	}, {
+		name:    "fence on a nested ordered item closes at the item's column",
+		content: "- item\n  1. ```js\n     # x\n     ```\n## After\n```\ncode\n```\n",
+		want:    []string{"code_fence:code_fence_1_js@2", "section:After@5", "code_fence:code_fence_2_text@6"},
+	}, {
+		name:    "top-level fence that never closes is an ordinary line",
+		content: "## Before\n```sh\n# Heading\n",
+		want:    []string{"section:Before@1", "section:Heading@3"},
 	}} {
 		t.Run(testCase.name, func(t *testing.T) {
 			assertMarkdownEntities(t, testCase.content, testCase.want...)
