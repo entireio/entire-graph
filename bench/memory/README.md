@@ -243,6 +243,19 @@ fairness claim available: **the audit was run against our own interest, and we k
 
 The defects we found on our own side are listed in `RESULTS.md` §6 and were removed the same way.
 
+### Copied Graphify source
+
+When Git cannot describe `GRAPHIFY_SOURCE`, the implementation record uses
+`source_digest` (SHA-256 over sorted relative paths and content hashes of
+`.py` files). This covers the Python modules imported from the checkout.
+It excludes `.git`, `.venv`, `venv`, `__pycache__`, `build` and `dist`.
+Keep dependencies and generated files outside the source tree.
+
+Capture rejects links, non-regular Python files, unreadable trees and scans
+exceeding 8,192 directory entries, 512 Python files or 32 MiB of Python source.
+This prevents a partial digest from standing in for a complete one. An absent
+checkout is marked `unavailable`. The harness itself can still run outside Git.
+
 ## 4. What is in here
 
 | path | what |

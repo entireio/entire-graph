@@ -653,6 +653,54 @@ class ImplementationProvenanceTest(unittest.TestCase):
             recorded["digest"], "sha256:" + hashlib.sha256(b"default bridge\n").hexdigest()
         )
 
+    def test_copied_source_tracks_paths_and_bytes_without_git(self) -> None:
+        with tempfile.TemporaryDirectory() as root, \
+                patch.dict(os.environ, {"GRAPHIFY_SOURCE": root}), \
+                patch.object(subprocess, "run", side_effect=FileNotFoundError):
+            def record():
+                return runmeta.implementation_provenance()["GRAPHIFY_SOURCE"]
+
+            source = Path(root) / "impl.py"
+            source.write_bytes(b"one")
+            first = record()
+            self.assertEqual(first["commit"], "")
+            self.assertTrue(first["source_digest"].startswith("sha256:"))
+            cache = Path(root) / ".venv"
+            cache.mkdir()
+            (cache / "ignored.py").write_bytes(b"ignored")
+            (Path(root) / "output.bin").write_bytes(b"ignored")
+            self.assertEqual(record(), first)
+            source.write_bytes(b"two")
+            second = record()
+            self.assertNotEqual(first, second)
+            source.rename(Path(root) / "other.py")
+            self.assertNotEqual(second, record())
+
+    def test_source_budget_never_produces_a_partial_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)
+            (path / "a.py").write_bytes(b"ab")
+            (path / "b.py").write_bytes(b"cd")
+            with patch.object(runmeta, "_UNTRACKED_MAX_FILES", 1), self.assertRaises(ValueError):
+                runmeta._source_digest(path)
+            with patch.object(runmeta, "_UNTRACKED_MAX_BYTES", 3), self.assertRaises(ValueError):
+                runmeta._source_digest(path)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires a POSIX FIFO")
+    def test_source_digest_rejects_special_files(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            os.mkfifo(Path(root) / "pipe.py")
+            with self.assertRaises(ValueError):
+                runmeta._source_digest(Path(root))
+
+    @unittest.skipIf(os.name == "nt", "symlinks may require elevated privileges")
+    def test_source_digest_does_not_follow_links(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)
+            (path / "loop").symlink_to(path, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                runmeta._source_digest(path)
+
     def test_the_default_source_checkout_is_bound(self) -> None:
         """An arm that sets no override still imports a specific checkout."""
         module = types.SimpleNamespace(_DEFAULT_SOURCE="/repos/graphify")

@@ -601,13 +601,58 @@ def _untracked_digest_lines(root: str, run) -> list[str]:
     return lines
 
 
+def _source_digest(root: Path) -> str:
+    """Bind a copied Python checkout without trusting a partial tree hash."""
+    excluded = {".git", ".venv", "venv", "__pycache__", "build", "dist"}
+    pending = [root]
+    files = []
+    entries = 0
+    while pending:
+        with os.scandir(pending.pop()) as children:
+            for child in children:
+                entries += 1
+                if entries > 8192:
+                    raise ValueError("arm source scan exceeds 8192 entries")
+                if child.name in excluded:
+                    continue
+                path = Path(child.path)
+                if child.is_symlink() or path.is_junction():
+                    raise ValueError("arm source contains a link")
+                if child.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                elif path.suffix == ".py":
+                    if not child.is_file(follow_symlinks=False):
+                        raise ValueError("arm source contains a non-regular Python file")
+                    files.append(path)
+                    if len(files) > _UNTRACKED_MAX_FILES:
+                        raise ValueError("arm source exceeds Python file budget")
+
+    remaining = _UNTRACKED_MAX_BYTES
+    digest = hashlib.sha256()
+    for path in sorted(files, key=lambda p: p.relative_to(root).as_posix()):
+        content = hashlib.sha256()
+        with path.open("rb") as stream:
+            while chunk := stream.read(min(65536, remaining + 1)):
+                remaining -= len(chunk)
+                if remaining < 0:
+                    raise ValueError("arm source exceeds Python byte budget")
+                content.update(chunk)
+        digest.update(os.fsencode(path.relative_to(root).as_posix()) + b"\0")
+        digest.update(content.digest())
+    return "sha256:" + digest.hexdigest()
+
+
 def git_state(root: Path | str | None = None) -> dict:
     root = str(Path(root) if root else Path(__file__).resolve().parents[2])
+    failed = False
+
     def _run(*a):
+        nonlocal failed
         try:
             return subprocess.run(a, cwd=root, capture_output=True, text=True,
-                                  timeout=15).stdout.strip()
+                                  timeout=15, check=True).stdout.strip()
         except Exception:
+            failed = True
             return ""
     status = _run("git", "status", "--porcelain")
     state = {"commit": _run("git", "rev-parse", "HEAD"), "dirty": bool(status)}
@@ -620,6 +665,8 @@ def git_state(root: Path | str | None = None) -> dict:
         parts = [status, _run("git", "diff", "HEAD")]
         parts += _untracked_digest_lines(root, _run)
         state["dirty_digest"] = _fingerprint("\n".join(parts))
+    if failed:
+        return {"commit": "", "dirty": False}
     return state
 
 
@@ -742,7 +789,10 @@ def implementation_provenance() -> dict:
             root, source = _client_default(module, attribute), "default"
         if not root:
             continue
-        out[var] = {"path": _fingerprint(root), "source": source, **git_state(root)}
+        state = git_state(root)
+        if not state["commit"]:
+            state["source_digest"] = _source_digest(Path(root)) if Path(root).is_dir() else "unavailable"
+        out[var] = {"path": _fingerprint(root), "source": source, **state}
     return dict(sorted(out.items()))
 
 
