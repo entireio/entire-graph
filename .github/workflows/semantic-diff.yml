@@ -26,7 +26,7 @@ jobs:
           # Compare the test merge with its base, including on a private repo.
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         id: go
         if: steps.checkout.outcome == 'success'
         continue-on-error: true
