@@ -33,11 +33,18 @@ retryable resolution race. Never persist the path as a portable artifact.
 Graph keeps the newest three stores per repository and checkout scope, plus
 any store built for the publishing checkout's current HEAD tree, and removes
 older ones when it publishes a new one. `ENTIRE_GRAPH_SEARCH_STORE_KEEP` changes
-the count; 0 or a negative value keeps every store. The gz snapshot entries are
-never removed, and `graph index --head` rebuilds an evicted store from its entry
+the count. Zero or a negative value retains every store within the current
+cache version. Store eviction leaves the gz snapshot entries intact, so
+`graph index --head` rebuilds an evicted store from its entry
 without reparsing. A store removed after it was resolved reads as
 `store_unavailable` on the next resolution. On POSIX a connection that already
 has the store open keeps reading it; on Windows an open store is not removed.
+
+Separately, committed-tree cache users keep the current version and the newest
+previous cache in each family for rollback. They can reclaim versions older
+than that after 24 hours without recorded use. Successful `graph store` and `graph context`
+reads may refresh `last-used.marker` in the version directory. They do not
+prune versions or modify the SQLite store.
 
 The stable SQL surface consists of `brain_symbols_v1`, `brain_relations_v1`,
 `brain_files_v1`, `brain_reverse_relations_v1` and `brain_symbol_fts_v1`. These are
