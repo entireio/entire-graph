@@ -4134,21 +4134,13 @@ func markdownEntities(content string, stop func() bool) []Entity {
 	}
 	var entities []Entity
 	fenceIndex := 0
-	openFence, fenceItem := "", 0
+	var fence markdownFence
 	for i, line := range lines {
 		if i%stopPollStride == 0 && stopped(stop) {
 			return entities
 		}
-		if openFence != "" {
-			if fenceItem == 0 || strings.TrimSpace(line) == "" || markdownIndentColumns(line) >= fenceItem {
-				if markdownFenceCloses(line, openFence, fenceItem) {
-					openFence = ""
-				}
-				continue
-			}
-			// The list item ended, and its fence with it. The line belongs to
-			// what follows, so it is never this fence's closer.
-			openFence = ""
+		if fence.holds(line) {
+			continue
 		}
 		if match := markdownEntitiesHeadingRe.FindStringSubmatch(line); match != nil {
 			name := strings.TrimSpace(strings.Trim(match[2], "#"))
@@ -4156,16 +4148,43 @@ func markdownEntities(content string, stop func() bool) []Entity {
 			continue
 		}
 		if marker, lang, item, ok := markdownFenceOpens(line); ok && (item > 0 || closers.closeAfter(i, marker)) {
-			openFence, fenceItem = marker, item
+			fence = markdownFence{marker: marker, item: item}
 			fenceIndex++
-			if lang == "" {
-				lang = "text"
-			}
-			name := fmt.Sprintf("code_fence_%d_%s", fenceIndex, lang)
-			entities = append(entities, simpleFallbackEntity("code_fence", name, "markdown code fence "+lang, i+1, i+1, strings.TrimSpace(line)))
+			entities = append(entities, markdownFenceEntity(fenceIndex, lang, i+1, line))
 		}
 	}
 	return entities
+}
+
+// markdownFence is the fence a Markdown scan is inside, if any.
+type markdownFence struct {
+	marker string // the opening run; empty outside a fence
+	item   int    // content column of the list item it opened on, 0 outside one
+}
+
+// holds reports whether line belongs to the open fence, closing the fence when
+// line is its closer. A nonblank line that leaves the fence's list item ends
+// the fence without belonging to it, so it is never the fence's closer.
+func (fence *markdownFence) holds(line string) bool {
+	if fence.marker == "" {
+		return false
+	}
+	if fence.item > 0 && strings.TrimSpace(line) != "" && markdownIndentColumns(line) < fence.item {
+		fence.marker = "" // the list item ended, and its fence with it
+		return false
+	}
+	if markdownFenceCloses(line, fence.marker, fence.item) {
+		fence.marker = ""
+	}
+	return true
+}
+
+func markdownFenceEntity(index int, lang string, lineNumber int, line string) Entity {
+	if lang == "" {
+		lang = "text"
+	}
+	name := fmt.Sprintf("code_fence_%d_%s", index, lang)
+	return simpleFallbackEntity("code_fence", name, "markdown code fence "+lang, lineNumber, lineNumber, strings.TrimSpace(line))
 }
 
 // markdownFenceOpens reports whether line opens a code fence, returning its
