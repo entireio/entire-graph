@@ -14,10 +14,44 @@ macro_rules! re {
         &*RE
     }};
 }
+mod call_forms;
+mod dart;
+mod erlang;
+mod fsharp;
+mod haskell;
+mod julia;
+mod ocaml;
+
+fn resolved_call(
+    from: &Symbol,
+    to: &Symbol,
+    confidence: f64,
+    reason: &str,
+    scope: &str,
+    resolution: &str,
+) -> Relation {
+    Relation {
+        record_type: "relation",
+        from_id: from.id.clone(),
+        to_id: to.id.clone(),
+        kind: "CALLS".into(),
+        confidence,
+        reason: reason.into(),
+        relation_scope: scope.into(),
+        resolution: resolution.into(),
+        target_kind: "symbol".into(),
+        provenance: "EXTRACTED".into(),
+        ..Default::default()
+    }
+}
 mod imports;
+mod js_calls;
+mod js_maps;
 mod modules;
 mod python;
+mod python_modules;
 pub(crate) mod routes;
+mod ruby;
 mod shell;
 
 fn directory(path: &str) -> &str {
@@ -100,7 +134,22 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) {
+    let js_scans = inv
+        .files
+        .iter()
+        .filter(|f| !f.skip)
+        .filter_map(|f| crate::syntax::js_scopes::Scan::new(f).map(|scan| (f.path.as_str(), scan)))
+        .collect();
     let modules = modules::Modules::new(inv);
+    let fsharp = fsharp::Project::new(inv);
+    let erlang_modules: HashSet<_> = inv
+        .files
+        .iter()
+        .filter(|f| f.language == "Erlang")
+        .flat_map(|f| f.symbols.iter())
+        .filter(|s| s.kind == "module")
+        .map(|s| (s.file_path.as_str(), s.name.as_str()))
+        .collect();
     let global = index(
         inv.files
             .iter()
@@ -124,6 +173,10 @@ pub fn resolve_masked(
         }
         let source = String::from_utf8_lossy(&f.content);
         let bindings = imports::scan(f, &source, &modules, emit);
+        if f.language == "F#" {
+            fsharp.scan(f, &source, emit);
+            continue;
+        }
         if !scans(&f.language) {
             continue;
         }
@@ -134,16 +187,21 @@ pub fn resolve_masked(
             .map(|s| (s.container_id.as_str(), s.name.as_str()))
             .collect();
         let calls = Calls {
+            js: &js_scans,
             file,
             global: &global,
             foreign: &foreign,
             children,
             bindings: &bindings,
             source: f,
+            py: (f.language == "Python")
+                .then(|| crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)),
         };
         let offsets = std::iter::once(0)
             .chain(source.match_indices('\n').map(|(i, _)| i + 1))
             .collect::<Vec<usize>>();
+        let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
+        let opens = (f.language == "OCaml").then(|| ocaml::opened(&source));
         let mut top = source.as_bytes().to_vec();
         let route_source = masks.get(&f.path).map(|ranges| {
             let mut masked = top.clone();
@@ -180,7 +238,13 @@ pub fn resolve_masked(
                     *c = b' '
                 }
             }
-            if !is_type(from) {
+            if f.language == "Erlang" {
+                erlang::scan(from, block, &global, &erlang_modules, emit);
+            } else if let Some(imports) = &haskell_imports {
+                imports.scan(from, block, &global, emit);
+            } else if let Some(opens) = &opens {
+                ocaml::scan(from, block, &global, opens, emit);
+            } else if !is_type(from) {
                 calls.scan(Some(from), block, emit);
             }
             if matches!(
@@ -191,8 +255,19 @@ pub fn resolve_masked(
                     .as_ref()
                     .and_then(|s| s.get(range))
                     .unwrap_or(block);
-                routes::scan(&source, masked, from, &constants, handled, emit);
+                routes::scan(
+                    &source,
+                    masked,
+                    from,
+                    &constants,
+                    handled,
+                    (&f.symbols, &offsets),
+                    emit,
+                );
             }
+        }
+        if matches!(f.language.as_str(), "Erlang" | "Haskell" | "OCaml") {
+            continue;
         }
         let mut top = String::from_utf8(top).unwrap();
         if js(&f.language) {
@@ -200,12 +275,20 @@ pub fn resolve_masked(
                 r"(?m)^[ \t\r]*(?:export\s+)?(?:(?:public|private|protected|readonly|static|abstract|override|declare|async)\s+)*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>{}\n]*>)?\([^{};\n]*\)\s*:\s*[^{};\n]+;?\s*$"
             );
             top = sig.replace_all(&top, "").into_owned();
+        } else if f.language == "Python" {
+            // Ellipsis stubs have no symbol to mask their declaration line.
+            let stub = re!(
+                r"(?m)^[ \t\r]*(?:async[ \t]+)?def[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\([^{}\n]*\)[ \t]*(?:->[^:\n]+)?:[ \t]*\.\.\.[ \t\r]*$"
+            );
+            top = stub.replace_all(&top, "").into_owned();
         }
         calls.scan(None, &top, emit);
     }
 }
 
 struct Calls<'a> {
+    js: &'a js_calls::Scans<'a>,
+    py: Option<crate::syntax::python_scopes::Scopes>,
     source: &'a File,
     file: ByName<'a>,
     children: HashSet<(&'a str, &'a str)>,
@@ -242,8 +325,26 @@ impl Calls<'_> {
                     }))
         };
         let python = (lang == "Python").then(|| python::mask(block));
-        let block = python.as_deref().unwrap_or(block);
-        let mut names = resolver::scan_names(block, js(lang), lang == "Dart", python.is_some());
+        let template = (lang == "Rust")
+            .then(|| modules::mask_codegen(block))
+            .flatten();
+        let block = python.as_deref().or(template.as_deref()).unwrap_or(block);
+        let julia_mask = (lang == "Julia").then(|| julia::mask(block));
+        let ruby = (lang == "Ruby").then(|| ruby::mask(block));
+        let block = ruby.as_deref().unwrap_or(block);
+        let mut names = if julia_mask.is_some() {
+            std::collections::BTreeMap::new()
+        } else {
+            resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
+        };
+        call_forms::extend(lang, julia_mask.as_deref().unwrap_or(block), &mut names);
+        if ruby.is_some() {
+            ruby::suffixes(block, &mut names);
+        }
+        let julia_scope = julia_mask
+            .as_deref()
+            .filter(|_| !names.is_empty())
+            .and_then(|masked| julia::Scope::new(from, block, masked, &self.source.symbols));
         let owner = from
             .filter(|_| {
                 python.is_some() && names.keys().any(|name| self.bindings.contains_key(*name))
@@ -262,7 +363,20 @@ impl Calls<'_> {
         if from.is_some() && matches!(lang, "Bash" | "Zsh") {
             shell::scan(block, &mut names);
         }
+        if let Some(extra) = self
+            .js
+            .get(self.source.path.as_str())
+            .and_then(|scan| scan.calls.get(id))
+        {
+            for name in extra {
+                names.insert(name.as_str(), false);
+            }
+        }
         for (name, callback_only) in names {
+            if js(lang) && name.contains('.') {
+                self.namespace_call(from, name, emit);
+                continue;
+            }
             if from
                 .is_some_and(|s| s.name == name || self.children.contains(&(s.id.as_str(), name)))
             {
@@ -298,6 +412,31 @@ impl Calls<'_> {
                     ..Default::default()
                 });
             };
+            if let Some(scope) = &julia_scope {
+                match scope.resolution(name, self.file.get(name).map_or(&[], Vec::as_slice)) {
+                    julia::Resolution::Generic => {}
+                    julia::Resolution::Blocked => continue,
+                    julia::Resolution::Method(to) => {
+                        add(to, 0.92, call_forms::local_reason(lang, to), "exact");
+                        continue;
+                    }
+                }
+            }
+            let targets = self
+                .py
+                .as_ref()
+                .filter(|_| self.bindings.contains_key(name))
+                .map(|scopes| scopes.targets(from, name));
+            // A shadowed Python binding must not fall through to an
+            // unrelated same-file class. Calls made only in a nested
+            // callable still follow the ordinary block-local name scan.
+            if targets.is_some_and(|targets| targets.is_empty())
+                && !owned_calls
+                    .as_ref()
+                    .is_some_and(|calls| !calls.contains_key(name))
+            {
+                continue;
+            }
             let mut local = self
                 .file
                 .get(name)
@@ -307,100 +446,119 @@ impl Calls<'_> {
                 .filter(eligible);
             if let Some(to) = local.next() {
                 if local.next().is_none() {
-                    add(
-                        to,
-                        0.92,
-                        "direct call expression resolved to same-file symbol",
-                        "exact",
-                    )
+                    add(to, 0.92, call_forms::local_reason(lang, to), "exact")
                 }
                 continue;
             }
-            let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
-            let candidates = all
-                .iter()
-                .copied()
-                .filter(eligible)
-                .filter(|s| s.language == lang || (js(lang) && js(&s.language)));
-            if let Some(bound) = self.bindings.get(name) {
-                if owned_calls
-                    .as_ref()
-                    .is_some_and(|calls| !calls.contains_key(name))
-                {
-                    continue;
-                }
-                let mut imported = candidates
-                    .clone()
-                    .filter(|s| bound.matches(&self.source.path, &s.file_path));
-                if let Some(to) = imported.next() {
-                    let mut implementation = (!to.bodyless).then_some(to);
-                    let mut single = true;
-                    let mut overload = !to.qualified_name.is_empty() && !to.file_path.is_empty();
-                    for next in imported {
-                        single = false;
-                        overload &= to.file_path == next.file_path
-                            && to.language == next.language
-                            && to.qualified_name == next.qualified_name
-                            && to.kind == next.kind;
-                        if !next.bodyless && implementation.replace(next).is_some() {
-                            overload = false
-                        }
-                    }
-                    if let Some(target) = if single {
-                        Some(to)
-                    } else if overload {
-                        implementation
-                    } else {
-                        None
-                    } {
-                        add(
-                            target,
-                            0.86,
-                            "direct call expression resolved through import path",
-                            "import_resolved",
-                        );
-                    }
-                    continue;
-                }
-                if js(lang) {
-                    let mut exported = candidates.filter(|s| {
-                        resolver::exported(s.signature.trim().as_bytes(), name.as_bytes())
-                    });
-                    if let (Some(s), None) = (exported.next(), exported.next()) {
-                        add(
-                            s,
-                            0.64,
-                            "JS/TS imported name matched unique exported workspace symbol",
-                            "import_resolved",
-                        );
-                        continue;
-                    }
-                }
-                let first = self.foreign.partition_point(|s| s.name.as_str() < name);
-                let mut foreign = all
+            let local_name = name;
+            let bound_targets = targets
+                .into_iter()
+                .flatten()
+                .map(|(target, module)| (target.as_str(), Some(module)));
+            for (name, module) in bound_targets.chain(targets.is_none().then_some((name, None))) {
+                let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
+                let candidates = all
                     .iter()
-                    .chain(self.foreign[first..].iter().take_while(|s| s.name == name))
                     .copied()
                     .filter(eligible)
-                    .filter(|s| bound.matches(&self.source.path, &s.file_path));
-                if let (Some(s), None) = (foreign.next(), foreign.next()) {
-                    add(
-                        s,
-                        0.84,
-                        "direct call expression resolved through imported module path",
-                        "import_resolved",
-                    );
-                }
-            } else if lang == "Go" {
-                let mut sibling =
-                    candidates.filter(|s| directory(&s.file_path) == directory(&self.source.path));
-                if let (Some(s), None) = (sibling.next(), sibling.next()) {
-                    add(
-                        s,
-                        0.8,
-                        "direct call expression resolved to same-package symbol",
-                        "package",
-                    );
+                    .filter(|s| s.language == lang || (js(lang) && js(&s.language)));
+                if let Some(bound) = self.bindings.get(local_name) {
+                    if owned_calls
+                        .as_ref()
+                        .is_some_and(|calls| !calls.contains_key(local_name))
+                    {
+                        continue;
+                    }
+                    let scoped;
+                    let bound = if let Some(module) = module.filter(|_| bound.raw.len() > 1) {
+                        scoped = imports::Binding::python(module, name);
+                        &scoped
+                    } else {
+                        bound
+                    };
+                    let mut imported = candidates
+                        .clone()
+                        .filter(|s| bound.matches(&self.source.path, &s.file_path));
+                    if let Some(to) = imported.next() {
+                        let mut implementation = (!to.bodyless).then_some(to);
+                        let mut single = true;
+                        let mut overload =
+                            !to.qualified_name.is_empty() && !to.file_path.is_empty();
+                        for next in imported {
+                            single = false;
+                            overload &= to.file_path == next.file_path
+                                && to.language == next.language
+                                && to.qualified_name == next.qualified_name
+                                && to.kind == next.kind;
+                            if !next.bodyless && implementation.replace(next).is_some() {
+                                overload = false
+                            }
+                        }
+                        if let Some(target) = if single {
+                            Some(to)
+                        } else if overload {
+                            implementation
+                        } else {
+                            None
+                        } {
+                            add(
+                                target,
+                                0.86,
+                                "direct call expression resolved through import path",
+                                "import_resolved",
+                            );
+                        }
+                        continue;
+                    }
+                    if js(lang) {
+                        let mut exported = candidates.filter(|s| {
+                            resolver::exported(s.signature.trim().as_bytes(), name.as_bytes())
+                        });
+                        if let (Some(s), None) = (exported.next(), exported.next()) {
+                            add(
+                                s,
+                                0.64,
+                                "JS/TS imported name matched unique exported workspace symbol",
+                                "import_resolved",
+                            );
+                            continue;
+                        }
+                    }
+                    let first = self.foreign.partition_point(|s| s.name.as_str() < name);
+                    let mut foreign = all
+                        .iter()
+                        .chain(self.foreign[first..].iter().take_while(|s| s.name == name))
+                        .copied()
+                        .filter(eligible)
+                        .filter(|s| bound.matches(&self.source.path, &s.file_path));
+                    if let (Some(s), None) = (foreign.next(), foreign.next()) {
+                        add(
+                            s,
+                            0.84,
+                            "direct call expression resolved through imported module path",
+                            "import_resolved",
+                        );
+                    }
+                } else if lang == "Dart" {
+                    if let Some(to) = dart::sibling(&self.source.path, candidates) {
+                        add(
+                            to,
+                            0.8,
+                            "direct call expression resolved to same-directory symbol",
+                            "package",
+                        );
+                    }
+                } else if lang == "Go" {
+                    let mut sibling = candidates
+                        .filter(|s| directory(&s.file_path) == directory(&self.source.path));
+                    if let (Some(s), None) = (sibling.next(), sibling.next()) {
+                        add(
+                            s,
+                            0.8,
+                            "direct call expression resolved to same-package symbol",
+                            "package",
+                        );
+                    }
                 }
             }
         }

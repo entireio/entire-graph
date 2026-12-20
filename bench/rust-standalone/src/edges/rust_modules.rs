@@ -1,0 +1,390 @@
+// The Cargo source root, not the basename of a Rust file, determines
+// its module. Workspaces may contain many crates with identical module names.
+use super::*;
+
+#[derive(Default)]
+pub(super) struct Registry {
+    crates: HashSet<String>,
+    roots: Vec<(String, String)>,
+    default_crate: String,
+    modules: HashMap<String, usize>,
+    aliases: HashMap<String, String>,
+}
+
+fn join(base: &str, rest: &str) -> String {
+    match (base.trim_matches(':'), rest.trim_matches(':')) {
+        ("", s) | (s, "") => s.into(),
+        (a, b) => format!("{a}::{b}"),
+    }
+}
+
+fn manifest(content: &str) -> (String, String) {
+    let mut section = "";
+    let mut package = String::new();
+    let mut lib = String::new();
+    for line in content.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line;
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim().trim_matches(['"', '\'']);
+        if section == "[package]" && key.trim().eq_ignore_ascii_case("name") && package.is_empty() {
+            package = value.to_lowercase().replace('-', "_");
+        } else if section == "[lib]" && key.trim().eq_ignore_ascii_case("path") && lib.is_empty() {
+            lib = value.to_owned();
+        }
+    }
+    (package, lib)
+}
+
+fn normalize(spec: &str) -> &str {
+    let spec = spec.trim();
+    let spec = spec.split_once(" as ").map_or(spec, |p| p.0);
+    let spec = spec.split_once("::{").map_or(spec, |p| p.0);
+    spec.trim_matches(['{', '}', ' ']).trim_matches(':')
+}
+
+// CALLS uses complete use statements, unlike the line-based IMPORTS scanner.
+// Track prefix lengths so nested groups require no recursive descent.
+pub(in crate::edges) fn rust_bindings(content: &str, bind: &mut dyn FnMut(&str, &str)) {
+    if !content.contains("use ") {
+        return;
+    }
+    let masked = resolver::masked(content);
+    for cap in
+        re!(r"(?m)^[ \t]*(?:pub(?:\((?:crate|super|self)\))? )?use ([^;]+);").captures_iter(&masked)
+    {
+        let expr = cap[1].trim();
+        if expr.contains('*') || expr.matches('{').count() != expr.matches('}').count() {
+            continue;
+        }
+        let mut prefix = String::new();
+        let mut lengths = vec![];
+        let mut start = 0;
+        for (i, ch) in expr
+            .match_indices(['{', '}', ','])
+            .chain(std::iter::once((expr.len(), "")))
+        {
+            let item = expr[start..i].trim();
+            if ch == "{" {
+                lengths.push(prefix.len());
+                let part = item.trim_matches(':');
+                if !part.is_empty() {
+                    if !prefix.is_empty() {
+                        prefix.push_str("::");
+                    }
+                    prefix.push_str(part);
+                }
+            } else {
+                if !item.is_empty() {
+                    let (item, alias) = item.rsplit_once(" as ").unwrap_or((item, ""));
+                    let path = join(&prefix, item.trim());
+                    let path = path.strip_suffix("::self").unwrap_or(&path);
+                    let local = if alias.trim().is_empty() {
+                        path.rsplit("::").next().unwrap()
+                    } else {
+                        alias.trim()
+                    };
+                    if !matches!(local, "_" | "") && path != "self" {
+                        bind(local, path);
+                    }
+                }
+                if ch == "}" {
+                    let Some(len) = lengths.pop() else { break };
+                    prefix.truncate(len);
+                }
+            }
+            start = i + 1;
+        }
+    }
+}
+
+fn relative(current: &str, mut spec: &str) -> String {
+    let mut parent = current;
+    while let Some(tail) = spec.strip_prefix("super::") {
+        spec = tail;
+        parent = parent.rsplit_once("::").map_or("", |p| p.0);
+    }
+    join(parent, spec.strip_prefix("self::").unwrap_or(spec))
+}
+
+impl Registry {
+    pub fn new(inv: &Inventory) -> Self {
+        let mut this = Self::default();
+        for f in &inv.files {
+            if f.path != "Cargo.toml" && !f.path.ends_with("/Cargo.toml") {
+                continue;
+            }
+            let (package, lib) = manifest(&String::from_utf8_lossy(&f.content));
+            if package.is_empty() {
+                continue;
+            }
+            let dir = directory(&f.path);
+            let root = if lib.is_empty() {
+                clean(dir, "src")
+            } else {
+                directory(&clean(dir, &lib)).to_owned()
+            };
+            if dir.is_empty() {
+                this.default_crate = package.clone();
+            }
+            this.crates.insert(package.clone());
+            this.roots.push((format!("{root}/"), package));
+        }
+        this.roots.sort_by_key(|r| std::cmp::Reverse(r.0.len()));
+        // Inventory paths are sorted. When both lib.rs and main.rs declare
+        // the crate, take the first file as the module's canonical target.
+        for (i, file) in inv.files.iter().enumerate() {
+            if !file.path.ends_with(".rs") {
+                continue;
+            }
+            let (current, package) = this.context(&file.path);
+            let package = package.to_owned();
+            if !current.is_empty() {
+                this.modules.entry(current.clone()).or_insert(i);
+            }
+            let source = String::from_utf8_lossy(&file.content);
+            for c in re!(r#"#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"#).captures_iter(&source) {
+                let (target,_) = this.context(&clean(directory(&file.path),&c[1]));
+                if !target.is_empty() { this.aliases.insert(join(&current,&c[2]),target); }
+            }
+            for c in re!(r"(?m)^\s*pub\s+use\s+([^;]+);").captures_iter(&source) {
+                let spec = c[1].trim();
+                if spec.contains(['*', '{', '}']) {
+                    continue;
+                }
+                let (spec, alias) = spec.rsplit_once(" as ").unwrap_or((spec, ""));
+                let spec = normalize(spec);
+                let target = match spec.strip_prefix("crate::") {
+                    Some(rest) => join(&package, rest),
+                    None => relative(&current, spec),
+                };
+                if !target.is_empty() {
+                    let name = if alias.trim().is_empty() {
+                        target.rsplit("::").next().unwrap()
+                    } else {
+                        alias.trim()
+                    };
+                    this.aliases.insert(join(&current, name), target);
+                }
+            }
+        }
+        this
+    }
+
+    fn context(&self, path: &str) -> (String, &str) {
+        let Some((rel, package)) = self
+            .roots
+            .iter()
+            .find_map(|(prefix, package)| path.strip_prefix(prefix).map(|p| (p, package.as_str())))
+            .or_else(|| path.strip_prefix("src/").map(|p| (p, "")))
+        else {
+            return (String::new(), &self.default_crate);
+        };
+        let Some(stem) = rel.strip_suffix(".rs") else {
+            return (String::new(), package);
+        };
+        let module = match stem {
+            "lib" | "main" => String::new(),
+            _ => stem.strip_suffix("/mod").unwrap_or(stem).replace('/', "::"),
+        };
+        (
+            join(package, &module),
+            if package.is_empty() {
+                &self.default_crate
+            } else {
+                package
+            },
+        )
+    }
+
+    pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {
+        if self.modules.is_empty() {
+            return None;
+        }
+        let spec = normalize(spec);
+        let (current, package) = self.context(path);
+        let mut key = match spec.split_once("::").unwrap_or((spec, "")) {
+            ("crate", rest) => join(package, rest),
+            ("self" | "super", _) if spec.contains("::") => relative(&current, spec),
+            (head, _) if self.crates.contains(head) => spec.to_owned(),
+            _ => return None,
+        };
+        let mut seen = HashSet::new();
+        // Try the exact module, then rewrite the longest re-exported
+        // prefix, finally remove an item name and try its enclosing module.
+        for _ in 0..256 {
+            if let Some(&i) = self.modules.get(&key) {
+                return Some(i);
+            }
+            if key.is_empty() || !seen.insert(key.clone()) {
+                break;
+            }
+            let mut probe = key.as_str();
+            let mut expanded = None;
+            while !probe.is_empty() {
+                if let Some(target) = self.aliases.get(probe) {
+                    expanded = Some(join(target, &key[probe.len()..]));
+                    break;
+                }
+                probe = probe.rsplit_once("::").map_or("", |p| p.0);
+            }
+            if let Some(next) = expanded.filter(|next| *next != key) {
+                key = next;
+            } else {
+                let (parent, _) = key.rsplit_once("::")?;
+                key.truncate(parent.len());
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rust_item_bindings_expand_complete_statements() {
+        let source = "pub(crate) use crate::{\n util::trace::{self, blocking_task}, runtime::Id as TaskId,\n};\n// use fake::x;\nuse core::*;";
+        let mut names = vec![];
+        rust_bindings(source, &mut |local, path| {
+            names.push(format!("{local}={path}"))
+        });
+        assert_eq!(
+            names,
+            [
+                "trace=crate::util::trace",
+                "blocking_task=crate::util::trace::blocking_task",
+                "TaskId=crate::runtime::Id"
+            ]
+        );
+    }
+    #[test]
+    fn import_edges_follow_production_line_scanning() {
+        let inv = Inventory::default();
+        let modules = Modules::new(&inv);
+        let file = File {
+            path: "drivers/block/example.rs".into(),
+            language: "Rust".into(),
+            ..Default::default()
+        };
+        let mut edges = vec![];
+        imports::scan(
+            &file,
+            "use kernel::{\n    block,\n    error,\n};\nuse core::{fmt, mem};",
+            &modules,
+            &mut |r| edges.push(r.to_id),
+        );
+        assert_eq!(edges, ["external:import:core::{fmt, mem}"]);
+    }
+
+    #[test]
+    fn nearest_workspaces_aliases_and_use_trees() {
+        let inputs = [
+            ("Cargo.toml", "[package]\nname = \"app\""),
+            (
+                "core/Cargo.toml",
+                "[package]\nname = 'my-core'\n[lib]\npath = 'lib.rs'",
+            ),
+            ("core/config.rs", "pub struct Config;"),
+            ("core/lib.rs", "pub use crate::config::Config as Alias;"),
+            ("src/config/mod.rs", "pub struct Config;"),
+            ("src/generated/db.rs", "pub struct Data;"),
+            (
+                "src/lib.rs",
+                "#[path = \"generated/db.rs\"]\npub mod storage;",
+            ),
+            ("src/tools/entry.rs", ""),
+        ];
+        let inv = Inventory {
+            files: inputs
+                .into_iter()
+                .map(|(path, content)| File {
+                    path: path.into(),
+                    content: content.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let registry = Registry::new(&inv);
+        for (spec, expected) in [
+            ("my_core::Alias", Some(2)),
+            ("crate::config::{Config, Values}", Some(4)),
+            ("super::super::config::Config", Some(4)),
+            ("crate::storage::Data as D", Some(5)),
+            ("std::sync::Mutex", None),
+        ] {
+            assert_eq!(
+                registry.resolve("src/tools/entry.rs", spec),
+                expected,
+                "{spec}"
+            );
+        }
+        assert_eq!(
+            registry.resolve("core/lib.rs", "crate::config::Config"),
+            Some(2)
+        );
+    }
+}
+
+/// Procedural macro token templates describe generated code. Their bodies
+/// cannot contribute calls to the surrounding function or module.
+pub(in crate::edges) fn mask_codegen(block: &str) -> Option<String> {
+    if !block.contains("quote") || !block.contains('!') {
+        return None;
+    }
+    let masked = resolver::masked(block);
+    let bytes = masked.as_bytes();
+    let mut result = None;
+    let mut next = 0;
+    for m in
+        re!(r"\b(?:quote|quote_block|quote_spanned|parse_quote|parse_quote_spanned)\s*!\s*[\[({]")
+            .find_iter(&masked)
+    {
+        if m.start() < next {
+            continue;
+        }
+        let open = bytes[m.end() - 1];
+        let close = match open {
+            b'[' => b']',
+            b'(' => b')',
+            _ => b'}',
+        };
+        let mut depth = 1;
+        for (i, &ch) in bytes.iter().enumerate().skip(m.end()) {
+            if ch == open {
+                depth += 1
+            } else if ch == close {
+                depth -= 1;
+                if depth == 0 {
+                    let output = result.get_or_insert_with(|| block.as_bytes().to_vec());
+                    output[m.end()..i].fill(b' ');
+                    next = i + 1;
+                    break;
+                }
+            }
+        }
+    }
+    result.and_then(|out| String::from_utf8(out).ok())
+}
+
+#[cfg(test)]
+mod macro_tests {
+    use super::*;
+    #[test]
+    fn codegen_templates_do_not_contribute_calls() {
+        let block =
+            r#"a(); quote_block! { "}" /* } */ if x { generated(); } } b(); quote![c()]; d();"#;
+        let masked = mask_codegen(block).unwrap();
+        assert_eq!(block.len(), masked.len());
+        assert_eq!(block.find("b();"), masked.find("b();"));
+        assert!(!masked.contains("generated"));
+        assert!(!masked.contains("c()"));
+        assert!(mask_codegen("parse_quote! { unclosed()").is_none());
+    }
+}

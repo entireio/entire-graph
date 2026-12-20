@@ -7,7 +7,26 @@ the ordered schema 1.6 NDJSON snapshot to stdout. The comparison target is
 Both drivers include Git reads, parsing, resolution, diagnostics, encoding and
 a 256 KiB output buffer. Each starts in a fresh process with no graph cache.
 
-## Results
+## Checking semantic parity
+
+The [semantic test harness](parity/README.md) runs the original Go package
+tests and audits which assertions consume Rust results. It also reconstructs
+committed source trees from those tests and compares complete fast snapshots
+byte for byte. Run both checks before collecting new timing data. The
+[small differential test](test_snapshot.py) explicitly requires the Express
+`home` handler to resolve to `/hello`, along with tool registration, Python
+calls, Compose configuration and Terraform dependencies.
+
+The [correctness report](parity/RESULTS.md) separates tests that consumed
+Rust results, Go-only outcomes and byte comparisons. The
+[run data](parity/results.json) lists the original tests that exercised each
+Rust API, including cancellation, and preserves failures and retry outcomes.
+
+## Historical measurements before the route fix
+
+The figures below apply to the earlier implementation at `14195afa`.
+That version missed Express registrations outside the three benchmark
+trees. The figures do not measure the corrected resolver.
 
 The standalone executable used **27–47% less peak RSS** on these three trees.
 The largest absolute reduction was 983 MiB on Linux. All 2,700,739,880 bytes
@@ -32,6 +51,10 @@ ranged from 38 to 130 at process start. Treat the speedups as preliminary.
 The comparison covers two implementations with different algorithms and
 memory lifetimes. It cannot isolate the contribution of the language, removal
 of the bridge or any single optimization.
+
+The [Angular profiling follow-up](profile/README.md) measures the cost of
+repeated scans in Production Go and tests changes to those algorithms in
+isolation. It documents how the Express failure escaped the Angular comparison.
 
 The benchmark used the untimed Go streams generated during this run via
 `--references`. An additional pass ran the Rust binary with only Git on PATH.
@@ -66,13 +89,17 @@ Git fixture with a syntax error and an uncommitted source edit.
 
 This is a benchmark executable for committed-tree **fast** snapshots.
 It does not replace the CLI, full-profile analysis, worktree mode, search,
-SQLite storage or incremental caches. The semantic parser paths cover C/C++,
-Go, JavaScript/TypeScript, Bash, Python, Rust, Perl, Ruby, Objective-C,
-Protocol Buffers and YAML. Other inputs use inventory and format-specific
-extraction. Production supports additional grammars. Route inference,
-template handling, custom ignore policies, non-UTF-8 paths, and build tags
-outside the tested host configuration may produce different results on
-other trees. Use the parity gate when changing the corpus.
+SQLite storage or incremental caches. The parser now builds the additional pinned
+grammars in [build.rs](build.rs). The executable also resolves framework
+registrations, mounted routers, file-based routes and configuration references.
+The optional `parity` feature exposes a test-only raw parser interface.
+Use the default feature set for the standalone executable.
+
+The comparison covers the nine relation types in the fast profile. Full
+analysis includes other relations, evidence and deeper resolution. Tests of
+Go internals, time limits, cancellation, custom policies or private metadata
+need separate verification. The [coverage report](parity/README.md#reading-the-results)
+distinguishes direct assertions, projected inputs and uncovered tests.
 
 ## Reproduce
 

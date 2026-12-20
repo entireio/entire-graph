@@ -1,4 +1,5 @@
 //! Resolve Dockerfile stages, Kubernetes references, workload labels and Kustomize paths.
+mod controllers;
 use super::*;
 use std::collections::{BTreeMap, HashMap};
 type Labels<'a> = HashMap<&'a str, &'a str>;
@@ -222,6 +223,13 @@ fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, f64)) {
             continue;
         }
         let (default, confidence) = match key {
+            "dependsOn" if has(&["helmrelease"]) => ("helmrelease", 0.82),
+            "dependsOn" if has(&["kustomization"]) => ("kustomization", 0.82),
+            "providerConfigRef" => ("providerconfig", 0.84),
+            "compositionRef" => ("composition", 0.84),
+            "compositionRevisionRef" => ("compositionrevision", 0.82),
+            "writeConnectionSecretToRef" => ("secret", 0.82),
+            "resourceRef" | "resourceRefs" => ("", 0.82),
             "backendRefs" => ("service", 0.82),
             "parentRefs" => ("gateway", 0.82),
             "dataSource" | "dataSourceRef" if has(&["persistentvolumeclaim"]) => ("", 0.82),
@@ -334,6 +342,7 @@ fn references(content: &str) -> References {
     };
     scan(&RULES, &mut add);
     named_refs(content, &mut add);
+    controllers::references(content, &mut add);
     scan(&OWNER_AND_SERVICE_RULES, &mut add);
     refs
 }
@@ -379,7 +388,13 @@ fn kustomize(file: &File, emit: &mut dyn FnMut(Relation)) {
     }
 }
 
-fn local(source: &Symbol, target: &Symbol, scope: &str, confidence: f64, reason: &str) -> Relation {
+pub(super) fn local(
+    source: &Symbol,
+    target: &Symbol,
+    scope: &str,
+    confidence: f64,
+    reason: &str,
+) -> Relation {
     Relation {
         record_type: "relation",
         from_id: source.id.clone(),
@@ -510,6 +525,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut named = Vec::new();
     let mut workloads = Vec::new();
     let mut selectors = Vec::new();
+    let mut expressions = Vec::new();
     for (file, src) in &docs {
         let metadata = map_at(src, &["metadata"]);
         let namespace = metadata.get("namespace").copied().unwrap_or("");
@@ -549,6 +565,9 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             };
             let kind = kind.trim().to_lowercase();
             resources.insert((kind.clone(), clean(name).to_owned()), symbol);
+            if let Some(sel) = controllers::Selector::parse(&kind, src) {
+                expressions.push((symbol, kind == "servicemonitor", sel));
+            }
             if let Some(sel) = selector(&kind, src) {
                 selectors.push((symbol, kind == "servicemonitor", sel));
             }
@@ -601,6 +620,25 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 emit(local(source, target, "file", confidence, reason));
             }
         }
+    }
+    for (source, service, selector) in expressions {
+        for (target, is_service, labels) in &workloads {
+            if service == *is_service && target.id != source.id && selector.matches(labels) {
+                emit(local(
+                    source,
+                    target,
+                    "file",
+                    selector.confidence,
+                    selector.reason,
+                ));
+            }
+        }
+    }
+    for file in files
+        .iter()
+        .filter(|f| f.language == "YAML" && super::compose(&f.path))
+    {
+        super::services::relations(file, &String::from_utf8_lossy(&file.content), true, emit);
     }
     for f in files.into_iter().filter(|f| f.language == "Kustomize") {
         kustomize(f, emit);

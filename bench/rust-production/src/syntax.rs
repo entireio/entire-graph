@@ -190,6 +190,20 @@ enum Kind {
     Rpc,
     #[cfg(feature = "standalone")]
     Module,
+    #[cfg(feature = "standalone")]
+    Block,
+    #[cfg(feature = "standalone")]
+    Setting,
+    #[cfg(feature = "standalone")]
+    Protocol,
+    #[cfg(feature = "standalone")]
+    Table,
+    #[cfg(feature = "standalone")]
+    View,
+    #[cfg(feature = "standalone")]
+    Index,
+    #[cfg(feature = "standalone")]
+    Trigger,
 }
 const BODYLESS: u32 = 1;
 const LOCAL: u32 = 2;

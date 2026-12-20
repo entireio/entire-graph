@@ -174,6 +174,7 @@ impl<W: Write> Stream<W> {
         struct Summary<'a> {
             record_type: &'static str,
             languages: Vec<&'a str>,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
             language_tiers: BTreeMap<&'a str, &'static str>,
             warnings: &'a [Diagnostic],
             partial_failures: &'a [Diagnostic],
@@ -328,6 +329,25 @@ fn tier(l: &str) -> &'static str {
             | "Ruby"
             | "SQL"
             | "Zsh"
+            | "C#"
+            | "CUE"
+            | "Clojure"
+            | "ClojureScript"
+            | "Dart"
+            | "Elixir"
+            | "Erlang"
+            | "F#"
+            | "Groovy"
+            | "HCL"
+            | "Haskell"
+            | "Julia"
+            | "Kotlin"
+            | "OCaml"
+            | "PHP"
+            | "R"
+            | "Scala"
+            | "Swift"
+            | "Zig"
     ) {
         "semantic"
     } else {

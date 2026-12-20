@@ -66,6 +66,17 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                 b"function_definition" if lang == Language::ObjectiveC => n
                     .field(b"declarator")
                     .map_or(&b""[..], |d| d.first_name(src, LIMIT)),
+                // Objective-C typedefs are named by their last declarator.
+                // Walking the entire node would pick the source type or an
+                // anonymous aggregate's first member instead.
+                b"type_definition" if lang == Language::ObjectiveC => children
+                    .iter()
+                    .rev()
+                    .find(|c| c.ty() == b"type_identifier" || c.ty().ends_with(b"declarator"))
+                    .map_or_else(|| n.name(src, LIMIT), |c| c.first_name(src, LIMIT)),
+                b"struct_specifier" | b"enum_specifier" if lang == Language::ObjectiveC => n
+                    .field(b"name")
+                    .map_or(&b""[..], |name| trim(name.text(src))),
                 _ => n.name(src, LIMIT),
             };
             if !name.is_empty() {

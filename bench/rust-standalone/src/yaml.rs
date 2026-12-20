@@ -5,6 +5,7 @@ use regex::Regex;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 mod resources;
+mod services;
 pub use resources::resolve;
 
 fn workflow(path: &str) -> bool {
@@ -392,6 +393,9 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
         return;
     }
     let src = String::from_utf8_lossy(&file.content);
+    if compose(&file.path) {
+        services::relations(file, &src, false, emit);
+    }
     let kubernetes = manifest(&file.path, &src);
     let mut targets = None;
     for s in &file.symbols {

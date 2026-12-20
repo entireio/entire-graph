@@ -8,6 +8,83 @@ fn parent(qualified: &str) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
+fn type_like(kind: &str) -> bool {
+    matches!(
+        kind,
+        "class"
+            | "interface"
+            | "struct"
+            | "trait"
+            | "type"
+            | "enum"
+            | "record"
+            | "object"
+            | "protocol"
+    )
+}
+
+// Keep the declared name and compound ID unchanged. The leading type
+// argument of a C++ specialization supplies additional search aliases.
+fn specialization_head<'a>(name: &str, signature: &'a str) -> Option<&'a str> {
+    if name.is_empty() || !signature.contains('<') {
+        return None;
+    }
+    let identifier = |b: u8| b == b'_' || b.is_ascii_alphanumeric();
+    let offset = signature.match_indices(name).find_map(|(start, _)| {
+        if start > 0 {
+            let prev = signature.as_bytes()[start - 1];
+            if identifier(prev) || prev == b'.' {
+                return None;
+            }
+        }
+        let end = start + name.len();
+        (signature.as_bytes().get(end) == Some(&b'<')).then_some(end + 1)
+    })?;
+    let rest = &signature[offset..];
+    let mut depth = 1;
+    let end = rest.bytes().position(|b| {
+        if b == b'<' {
+            depth += 1
+        }
+        if b == b'>' {
+            depth -= 1
+        }
+        depth == 0
+    })?;
+    let args = &rest[..end];
+    let first = args
+        .bytes()
+        .position(|b| {
+            match b {
+                b'<' | b'(' | b'[' => depth += 1,
+                b'>' | b')' | b']' => depth -= 1,
+                _ => {}
+            }
+            b == b',' && depth == 0
+        })
+        .unwrap_or(args.len());
+    let mut head = args[..first]
+        .trim()
+        .split('<')
+        .next()?
+        .trim_end_matches(['*', '&', '.', ' ', '\t']);
+    while let Some((word, tail)) = head.split_once(' ') {
+        if !matches!(
+            word,
+            "const" | "volatile" | "typename" | "struct" | "class" | "unsigned" | "signed"
+        ) {
+            break;
+        }
+        head = tail.trim();
+    }
+    let head = head.rsplit("::").next()?.trim();
+    (head.len() >= 3
+        && head != name
+        && !head.as_bytes()[0].is_ascii_digit()
+        && head.bytes().all(identifier))
+    .then_some(head)
+}
+
 pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     let mut counts = HashMap::<(&str, &str), [usize; 2]>::new();
     for e in &entities {
@@ -51,13 +128,27 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             None => lexical,
         };
         let container_id = owner.map(|j| out[j].id.clone()).unwrap_or_default();
+        let name = e.name.rsplit('.').next().unwrap();
+        let aliases = if !matches!(lang.as_str(), "C" | "C++") {
+            Vec::new()
+        } else if type_like(&e.kind) {
+            specialization_head(name, &e.signature)
+                .map(|head| vec![head.to_owned(), format!("{name}<{head}>")])
+                .unwrap_or_default()
+        } else {
+            owner
+                .filter(|&j| type_like(&out[j].kind))
+                .map(|j| out[j].aliases.clone())
+                .unwrap_or_default()
+        };
         names.insert(&e.name, i);
         out.push(Symbol {
             record_type: "symbol",
             id,
             stable_id_version: "compound-v1",
             kind: e.kind.clone(),
-            name: e.name.rsplit('.').next().unwrap().into(),
+            name: name.into(),
+            aliases,
             qualified_name: e.name.clone(),
             file_path: path.clone(),
             start_line: e.start_line,
@@ -73,6 +164,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             ..Default::default()
         });
     }
+    crate::boundaries::append(key, file, &mut out);
     out
 }
 
@@ -80,23 +172,71 @@ fn directory(path: &str) -> &str {
     path.rsplit_once('/').map_or(".", |a| a.0)
 }
 
+// Count handlers across the parsed inventory before writing any symbols.
+// Non-callable names never make a command binding ambiguous.
+pub fn registration_aliases(inv: &mut Inventory) {
+    use std::{collections::BTreeSet, sync::LazyLock};
+    static HANDLER: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#""function"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)""#).unwrap()
+    });
+    let mut aliases = HashMap::<String, BTreeSet<String>>::new();
+    for file in &inv.files {
+        let Some((dir, name)) = file.path.rsplit_once('/') else {
+            continue;
+        };
+        if dir.rsplit('/').next() != Some("commands") {
+            continue;
+        }
+        let Some(alias) = name.strip_suffix(".json") else {
+            continue;
+        };
+        if let Some(c) = HANDLER.captures(&String::from_utf8_lossy(&file.content)) {
+            aliases
+                .entry(c[1].to_owned())
+                .or_default()
+                .insert(alias.to_owned());
+        }
+    }
+    if aliases.is_empty() {
+        return;
+    }
+    let mut unique = HashMap::<String, Option<&mut Symbol>>::new();
+    for s in inv.files.iter_mut().flat_map(|f| &mut f.symbols) {
+        if matches!(
+            s.kind.as_str(),
+            "function"
+                | "method"
+                | "constructor"
+                | "procedure"
+                | "subroutine"
+                | "macro"
+                | "closure"
+                | "lambda"
+        ) && aliases.contains_key(&s.name)
+        {
+            unique
+                .entry(s.name.clone())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(s));
+        }
+    }
+    for (name, names) in aliases {
+        if let Some(Some(s)) = unique.remove(&name) {
+            for alias in names {
+                if !s.aliases.contains(&alias) {
+                    s.aliases.push(alias);
+                }
+            }
+        }
+    }
+}
+
 pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
     // Resolve only after public symbol records are emitted. Keep per-file
     // references by index until we're ready to write back the container IDs.
     let mut types = HashMap::<&str, Vec<&Symbol>>::new();
     for s in inv.files.iter().flat_map(|f| &f.symbols) {
-        if matches!(
-            s.kind.as_str(),
-            "class"
-                | "interface"
-                | "struct"
-                | "trait"
-                | "type"
-                | "enum"
-                | "record"
-                | "object"
-                | "protocol"
-        ) {
+        if type_like(&s.kind) {
             types.entry(&s.name).or_default().push(s);
         }
     }
@@ -161,6 +301,19 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
                     target_kind: "symbol".into(),
                     ..Default::default()
                 });
+                if s.kind == "tool" {
+                    emit(Relation {
+                        from_id: container.clone(),
+                        to_id: s.id.clone(),
+                        kind: "HANDLES_TOOL".into(),
+                        confidence: 0.85,
+                        reason: "tool boundary inferred from handler symbol body".into(),
+                        relation_scope: "file".into(),
+                        resolution: "pattern".into(),
+                        target_kind: "symbol".into(),
+                        ..Default::default()
+                    });
+                }
             }
         }
     }
@@ -173,6 +326,43 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cpp_specialization_aliases_do_not_rekey_the_container_or_its_members() {
+        let file = File {
+            language: "C".into(),
+            path: "fmt.h".into(),
+            ..Default::default()
+        };
+        let class = Entity {
+            kind: "struct".into(),
+            name: "formatter".into(),
+            signature: "struct formatter<const detail::join_view<It, Char>&, Char> {".into(),
+            start_line: 1,
+            end_line: 8,
+            ..Default::default()
+        };
+        let member = Entity {
+            kind: "method".into(),
+            name: "formatter.parse".into(),
+            start_line: 2,
+            end_line: 4,
+            ..Default::default()
+        };
+        let records = records("local/test", &file, vec![class, member]);
+        assert_eq!(records[0].id, "local/test:C:fmt.h:struct:formatter");
+        assert_eq!(records[0].aliases, ["join_view", "formatter<join_view>"]);
+        assert_eq!(records[1].aliases, records[0].aliases);
+        assert_eq!(records[1].container_id, records[0].id);
+        for signature in [
+            "struct formatter<T, Char>",
+            "struct formatter : detail::fallback_formatter<T, Char>",
+            "struct formatter<formatter>",
+            "struct formatter<num",
+        ] {
+            assert!(specialization_head("formatter", signature).is_none());
+        }
+    }
+
     #[test]
     fn overloads_and_nested() {
         let file = File {

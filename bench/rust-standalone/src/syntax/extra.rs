@@ -1,0 +1,778 @@
+//! Declaration extraction for the other native grammars in parser.go.
+//! Keep the walk iterative and restrict generic node names by language.
+use super::*;
+
+extern "C" {
+    fn ts_node_next_named_sibling(n: Node) -> Node;
+    fn ts_node_prev_named_sibling(n: Node) -> Node;
+    fn ts_node_parent(n: Node) -> Node;
+}
+
+impl Node {
+    fn child(self, ty: &[u8]) -> Option<Node> {
+        self.children().into_iter().find(|c| c.ty() == ty)
+    }
+    fn sibling(self, next: bool) -> Option<Node> {
+        let n = unsafe {
+            if next {
+                ts_node_next_named_sibling(self)
+            } else {
+                ts_node_prev_named_sibling(self)
+            }
+        };
+        (!n.id.is_null()).then_some(n)
+    }
+    fn find(self, types: &[&[u8]]) -> Option<Node> {
+        let mut stack = vec![(self, 0)];
+        while let Some((n, depth)) = stack.pop() {
+            if depth >= LIMIT {
+                continue;
+            }
+            if types.contains(&n.ty()) {
+                return Some(n);
+            }
+            stack.extend(
+                n.children()
+                    .into_iter()
+                    .rev()
+                    .filter(|c| {
+                        !matches!(c.ty(), b"modifiers" | b"annotation" | b"type_parameters")
+                    })
+                    .map(|child| (child, depth + 1)),
+            );
+        }
+        None
+    }
+    fn ident(self, src: &[u8]) -> &[u8] {
+        let field = self.field(b"name").or_else(|| self.field(b"property"));
+        let n = field.unwrap_or(self);
+        let id = n.find(&[
+            b"alias",
+            b"bare_key",
+            b"class_name",
+            b"constant",
+            b"field_identifier",
+            b"field_name",
+            b"identifier",
+            b"id_name",
+            b"message_name",
+            b"module_name",
+            b"name",
+            b"package_identifier",
+            b"property_identifier",
+            b"rpc_name",
+            b"service_name",
+            b"simple_identifier",
+            b"template_literal",
+            b"type_constructor",
+            b"type_identifier",
+            b"value_name",
+            b"word",
+        ]);
+        id.or(field).map_or(b"", |c| trim(c.text(src)))
+    }
+}
+
+fn clojure_values(n: Node) -> Vec<Node> {
+    n.children()
+        .into_iter()
+        .filter(|c| {
+            !matches!(
+                c.ty(),
+                b"comment" | b"dis_expr" | b"meta_lit" | b"old_meta_lit"
+            )
+        })
+        .collect()
+}
+fn clojure_symbol(n: Node, src: &[u8]) -> Option<&[u8]> {
+    if n.ty() != b"sym_lit" {
+        return None;
+    }
+    trim(n.field(b"name").unwrap_or(n).text(src))
+        .rsplit(|&b| b == b'/')
+        .next()
+}
+
+fn haskell_adjacent(n: Node, next: bool) -> Option<Node> {
+    let mut other = n.sibling(next)?;
+    while matches!(other.ty(), b"comment" | b"haddock" | b"pragma" | b"cpp") {
+        other = other.sibling(next)?
+    }
+    Some(other)
+}
+fn erlang_clause(n: Node, src: &[u8]) -> Option<(&[u8], u32)> {
+    let clause = n.child(b"function_clause")?;
+    let name = clause.field(b"name")?.text(src);
+    let args = clause
+        .field(b"args")
+        .map_or(0, |a| unsafe { ts_node_named_child_count(a) });
+    Some((name, args))
+}
+fn julia_name(mut node: Node, src: &[u8]) -> Option<&[u8]> {
+    let signature = node.ty() == b"signature";
+    for _ in 0..LIMIT {
+        match node.ty() {
+            b"signature" | b"where_expression" | b"typed_expression" => {
+                node = *node.children().first()?
+            }
+            b"identifier" if signature => return Some(node.text(src)),
+            b"call_expression" => {
+                let callee = *node.children().first()?;
+                return match callee.ty() {
+                    b"identifier" | b"operator" | b"field_expression" => Some(callee.text(src)),
+                    b"curly_expression" | b"parametrized_type_expression" => {
+                        Some(callee.child(b"identifier")?.text(src))
+                    }
+                    _ => None,
+                };
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn r_assignment(n: Node, src: &[u8]) -> Option<(Node, Node)> {
+    let lhs = n.field(b"lhs")?;
+    let rhs = n.field(b"rhs")?;
+    match n.field(b"operator")?.text(src) {
+        b"=" | b"<-" | b"<<-" => Some((lhs, rhs)),
+        b"->" | b"->>" => Some((rhs, lhs)),
+        _ => None,
+    }
+}
+
+// Each suffix of a chain is a separate declaration. Cache the distance
+// to its terminal value as well as the kind, since a suffix can be inside
+// the depth budget even when the head is not.
+type RChains = std::collections::HashMap<(usize, usize), Option<(Kind, u32)>>;
+
+fn r_declaration<'a>(n: Node, src: &'a [u8], chains: &mut RChains) -> Option<(Kind, &'a [u8])> {
+    let (target, mut value) = r_assignment(n, src)?;
+    let name = match target.ty() {
+        b"identifier" => target.text(src),
+        b"string" => trim(target.child(b"string_content")?.text(src)),
+        _ => return None,
+    };
+    let mut path = Vec::new();
+    let mut terminal = loop {
+        if value.ty() != b"binary_operator" {
+            break match value.ty() {
+                b"function_definition" => Some((Kind::Function, 0)),
+                b"call"
+                    if value.field(b"function").is_some_and(|f| {
+                        matches!(
+                            trim(f.text(src)),
+                            b"R6Class" | b"R6::R6Class" | b"setRefClass" | b"methods::setRefClass"
+                        )
+                    }) =>
+                {
+                    Some((Kind::Class, 0))
+                }
+                _ => None,
+            };
+        }
+        let key = (value.start(), value.end());
+        if let Some(result) = chains.get(&key) {
+            break *result;
+        }
+        // The entity walk can visit at most LIMIT suffixes. Looking ahead
+        // another LIMIT assignments proves none can reach a declaration.
+        if path.len() >= 2 * LIMIT as usize {
+            path.truncate(LIMIT as usize);
+            break None;
+        }
+        path.push(key);
+        let Some((_, next)) = r_assignment(value, src) else {
+            break None;
+        };
+        value = next;
+    };
+    for key in path.into_iter().rev() {
+        terminal =
+            terminal.and_then(|(kind, depth)| (depth + 1 < LIMIT).then_some((kind, depth + 1)));
+        chains.insert(key, terminal);
+    }
+    terminal.map(|(kind, _)| (kind, name))
+}
+
+// Go refines a class-like node by the first non-modifier word of its
+// original source. Directives between an annotation and the declaration
+// therefore keep the class kind even when the AST contains "struct".
+fn class_kind(mut source: &[u8]) -> Kind {
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    loop {
+        source = source.trim_ascii_start();
+        if let Some(annotation) = source.strip_prefix(b"@") {
+            let end = annotation
+                .iter()
+                .position(|&b| !word(b) && b != b'.')
+                .unwrap_or(annotation.len());
+            source = annotation[end..].trim_ascii_start();
+            if source.starts_with(b"(") {
+                let mut depth = 0;
+                let mut quote = None;
+                let mut escaped = false;
+                let Some(close) = source.iter().position(|&b| {
+                    if escaped {
+                        escaped = false;
+                    } else if let Some(q) = quote {
+                        if b == q {
+                            quote = None;
+                        } else if b == b'\\' {
+                            escaped = true;
+                        }
+                    } else {
+                        match b {
+                            b'(' => depth += 1,
+                            b')' => depth -= 1,
+                            34 | 39 | 96 => quote = Some(b),
+                            _ => {}
+                        }
+                    }
+                    depth == 0
+                }) else {
+                    return Kind::Class;
+                };
+                source = &source[close + 1..];
+            }
+            continue;
+        }
+        let end = source
+            .iter()
+            .position(|&b| !word(b))
+            .unwrap_or(source.len());
+        let (token, rest) = source.split_at(end);
+        match token {
+            b"public" | b"private" | b"protected" | b"internal" | b"abstract" | b"final"
+            | b"open" | b"sealed" | b"static" | b"inner" | b"data" | b"value" | b"expect"
+            | b"actual" | b"external" | b"partial" | b"fun" | b"export" | b"default" => {}
+            b"interface" if rest.trim_ascii_start().starts_with(b"class ") => {}
+            b"interface" | b"protocol" => return Kind::Interface,
+            b"struct" => return Kind::Struct,
+            b"enum" => return Kind::Enum,
+            _ => return Kind::Class,
+        }
+        source = rest;
+    }
+}
+
+fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind, &[u8])> {
+    use Kind::*;
+    let kind = match n.ty() {
+        b"class_declaration"
+        | b"class_definition"
+        | b"abstract_class_declaration"
+        | b"object_definition" => {
+            if lang == Language::Swift && n.all_children().iter().any(|c| c.ty() == b"extension") {
+                return None;
+            }
+            class_kind(n.text(src))
+        }
+        b"class" if lang == Language::Haskell => Class,
+        b"record_declaration" if matches!(lang, Language::Java | Language::CSharp) => Class,
+        b"protocol_declaration" if lang == Language::Swift => Protocol,
+        b"interface_declaration" | b"interface_definition" => Interface,
+        b"struct_declaration" | b"struct_definition" if lang != Language::Zig => Struct,
+        b"enum_declaration" if lang != Language::Zig => Enum,
+        b"trait_definition" | b"trait_declaration" => Trait,
+        b"type_definition" if lang == Language::FSharp => {
+            return Some((Type, n.find(&[b"type_name"])?.ident(src)))
+        }
+        b"type_definition"
+        | b"type_alias_declaration"
+        | b"data_type"
+        | b"newtype"
+        | b"type_synomym"
+        | b"abstract_definition"
+        | b"primitive_definition" => Type,
+        b"module_definition" | b"module_attribute" => Module,
+        b"record_decl" if lang == Language::Erlang => Struct,
+        b"fun_decl" if lang == Language::Erlang => {
+            let pair = erlang_clause(n, src)?;
+            if n.sibling(false).and_then(|c| erlang_clause(c, src)) == Some(pair) {
+                return None;
+            }
+            return Some((Function, pair.0));
+        }
+        b"named_module" | b"module_defn" if lang == Language::FSharp => {
+            return Some((
+                Module,
+                n.field(b"name")
+                    .or_else(|| n.child(b"identifier"))?
+                    .text(src),
+            ))
+        }
+        b"function_or_value_defn" if lang == Language::FSharp => {
+            if let Some(head) = n.child(b"function_declaration_left") {
+                return Some((Function, head.child(b"identifier")?.text(src)));
+            }
+            let name = n
+                .child(b"value_declaration_left")?
+                .find(&[b"identifier_pattern"])?
+                .ident(src);
+            if n.field(b"body")
+                .is_some_and(|b| matches!(b.ty(), b"fun_expression" | b"function_expression"))
+            {
+                return Some((Function, name));
+            }
+            if local {
+                return None;
+            }
+            return Some((Variable, name));
+        }
+        b"member_defn" if lang == Language::FSharp => {
+            let head = n.find(&[b"property_or_ident", b"identifier"])?;
+            let name = head.text(src).rsplit(|&b| b == b'.').next()?;
+            return Some((Method, name));
+        }
+        b"method_declaration" | b"method_definition" => Method,
+        b"constructor_declaration" | b"compact_constructor_declaration"
+            if lang == Language::Java =>
+        {
+            Method
+        }
+        b"enum_constant" if lang == Language::Java && n.field(b"body").is_some() => Class,
+        b"method_signature" if lang == Language::Dart => {
+            if n.children().iter().any(|c| {
+                matches!(
+                    c.ty(),
+                    b"function_signature" | b"getter_signature" | b"setter_signature"
+                )
+            }) {
+                return None;
+            }
+            Method
+        }
+        b"getter_signature" | b"setter_signature" if lang == Language::Dart => Method,
+        b"function_signature" if lang == Language::Dart => Function,
+        b"function_declaration" if lang == Language::Kotlin => {
+            return Some((Function, n.child(b"simple_identifier")?.text(src)))
+        }
+        b"function_declaration" | b"value_definition" => Function,
+        b"function_definition" if lang == Language::R => return None,
+        b"function_definition" | b"macro_definition" if lang == Language::Julia => {
+            return Some((Function, julia_name(n.child(b"signature")?, src)?))
+        }
+        b"assignment" if lang == Language::Julia => {
+            return Some((Function, julia_name(*n.children().first()?, src)?))
+        }
+        b"function_definition" => Function,
+        b"function_statement" if lang == Language::Lua => {
+            let line = trim(n.text(src));
+            let head = trim(line.strip_prefix(b"local").unwrap_or(line));
+            let name = trim(head.strip_prefix(b"function")?)
+                .split(|&b| b == b'(')
+                .next()?;
+            return Some((Function, trim(name)));
+        }
+        b"function" | b"bind" | b"signature" if lang == Language::Haskell => {
+            let name = n.field(b"name")?.text(src);
+            if haskell_adjacent(n, n.ty() == b"signature").is_some_and(|other| {
+                matches!(other.ty(), b"function" | b"bind")
+                    && other.field(b"name").is_some_and(|c| c.text(src) == name)
+            }) {
+                return None;
+            }
+            return Some((Function, name));
+        }
+        b"variable_declaration" if lang == Language::Zig => {
+            let kind = n.children().into_iter().find_map(|c| match c.ty() {
+                b"struct_declaration" => Some(Struct),
+                b"enum_declaration" => Some(Enum),
+                b"union_declaration" => Some(Type),
+                _ => None,
+            })?;
+            return Some((kind, n.child(b"identifier")?.text(src)));
+        }
+        b"field" if lang == Language::Cue => {
+            let name = n.text(src).split(|&b| b == b':').next()?;
+            return Some((Field, trim(name)));
+        }
+        b"list_lit" if lang == Language::Clojure => {
+            let values = clojure_values(n);
+            let head = clojure_symbol(*values.first()?, src)?;
+            let kind = match head {
+                b"defn" | b"defn-" | b"defmacro" | b"defmulti" | b"defmethod" => Function,
+                b"def" | b"defonce" => Variable,
+                b"defrecord" | b"deftype" => Class,
+                b"defprotocol" | b"definterface" => Interface,
+                _ => return None,
+            };
+            return Some((kind, clojure_symbol(*values.get(1)?, src)?));
+        }
+        b"call" if lang == Language::Elixir => match n.child(b"identifier")?.text(src) {
+            b"defmodule" => return Some((Module, n.find(&[b"alias"])?.text(src))),
+            b"def" | b"defp" => {
+                return Some((
+                    Function,
+                    n.child(b"arguments")?
+                        .child(b"call")?
+                        .child(b"identifier")?
+                        .text(src),
+                ))
+            }
+            _ => return None,
+        },
+        b"create_table"
+        | b"create_function"
+        | b"create_view"
+        | b"create_materialized_view"
+        | b"create_trigger"
+        | b"create_index"
+            if lang == Language::Sql =>
+        {
+            let kind = match n.ty() {
+                b"create_table" => Table,
+                b"create_function" => Function,
+                b"create_index" => Index,
+                b"create_trigger" => Trigger,
+                _ => View,
+            };
+            let obj = if kind == Index {
+                n.child(b"identifier")
+            } else {
+                n.child(b"object_reference")
+            };
+            return Some((kind, obj.or_else(|| n.find(&[b"identifier"]))?.text(src)));
+        }
+        _ => return None,
+    };
+    Some((kind, n.ident(src)))
+}
+
+fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
+    match n.ty() {
+        b"field_declaration" if matches!(lang, Language::Java | Language::CSharp) => {
+            let declaration = n.child(b"variable_declaration").unwrap_or(n);
+            return declaration
+                .children()
+                .into_iter()
+                .filter(|c| c.ty() == b"variable_declarator")
+                .map(|c| c.ident(src))
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+        b"class_parameter" if lang == Language::Kotlin => {
+            // The production supplemental scan matches "class Name(" only,
+            // excluding generic or explicitly annotated constructors.
+            let ctor = unsafe { ts_node_parent(n) };
+            if ctor.id.is_null() || !trim(ctor.text(src)).starts_with(b"(") {
+                return vec![];
+            }
+            if src[..ctor.start()].trim_ascii_end().ends_with(b">") {
+                return vec![];
+            }
+            if !n
+                .all_children()
+                .iter()
+                .any(|c| matches!(c.text(src), b"val" | b"var"))
+            {
+                return vec![];
+            }
+            return n
+                .child(b"simple_identifier")
+                .map(|c| vec![c.text(src)])
+                .unwrap_or_default();
+        }
+        b"property_declaration"
+            if matches!(lang, Language::Swift | Language::CSharp | Language::Kotlin) =>
+        {
+            if lang == Language::Kotlin
+                && (local || unsafe { ts_node_parent(n) }.ty() != b"class_body")
+            {
+                return vec![];
+            }
+            let name = n.field(b"name").or_else(|| {
+                n.child(b"variable_declaration")?
+                    .child(b"simple_identifier")
+            });
+            if let Some(name) = name {
+                return vec![trim(name.text(src))];
+            }
+        }
+        _ => {}
+    }
+    vec![]
+}
+
+#[derive(Clone, Copy, Default)]
+struct Context {
+    owner: Option<usize>,
+    callable: bool,
+    local: bool,
+    initializer: bool,
+    nested_let: bool,
+}
+
+pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
+    use Kind::*;
+    let mut out = Declarations::default();
+    let mut r_chains = RChains::new();
+    let mut stack = vec![(root, 0, Context::default())];
+    let resets = matches!(lang, Language::Swift | Language::Kotlin | Language::Php);
+    while let Some((n, depth, mut ctx)) = stack.pop() {
+        if depth >= LIMIT {
+            out.exceeded = true;
+            continue;
+        }
+        // The Go walk only enters type bodies inside field initializers. Keep
+        // the field's owner but give anonymous-class members local visibility.
+        if ctx.initializer {
+            if !matches!(n.ty(), b"class_body" | b"interface_body" | b"enum_body") {
+                stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
+                continue;
+            }
+            ctx.initializer = false;
+        }
+        if ctx.owner.is_some() {
+            let names = fields(n, src, lang, ctx.local);
+            if !names.is_empty() {
+                for name in names {
+                    out.emit(n, Field, ctx.owner, name, 0);
+                }
+                ctx.initializer = true;
+                ctx.local = true;
+                stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
+                continue;
+            }
+        }
+        if lang == Language::Swift
+            && n.ty() == b"class_declaration"
+            && n.all_children().iter().any(|c| c.ty() == b"extension")
+        {
+            // An extension scopes its children, but does not re-declare the class.
+            let ty = n
+                .field(b"name")
+                .map_or_else(|| n.ident(src), |v| v.text(src));
+            let name = trim(ty.split(|&b| b == b'<').next().unwrap_or_default());
+            ctx.owner = Some(out.emit(n, Class, None, name, SCOPE_ONLY));
+        }
+        let declared = if lang == Language::R && n.ty() == b"binary_operator" {
+            r_declaration(n, src, &mut r_chains)
+        } else {
+            declaration(n, src, lang, ctx.local || ctx.nested_let)
+        };
+        if let Some((mut kind, name)) = declared.filter(|(_, name)| !name.is_empty()) {
+            let lua_name;
+            let name = if lang == Language::Lua && n.ty() == b"function_statement" {
+                // Both "A.B" and "A:B" publish the qualified name "A.B".
+                lua_name = n
+                    .child(b"function_name")
+                    .into_iter()
+                    .flat_map(Node::children)
+                    .filter(|child| child.ty() == b"identifier")
+                    .map(|child| trim(child.text(src)))
+                    .collect::<Vec<_>>()
+                    .join(&b'.');
+                if lua_name.is_empty() {
+                    name
+                } else {
+                    &lua_name
+                }
+            } else {
+                name
+            };
+            let callable = matches!(kind, Method | Function);
+            let scoped = callable
+                && !(matches!(
+                    lang,
+                    Language::FSharp | Language::Clojure | Language::Erlang
+                ) && kind == Function)
+                && !(matches!(lang, Language::Julia | Language::Lua) && name.contains(&b'.'));
+            if scoped && ctx.owner.is_some() {
+                if ctx.callable && resets {
+                    kind = Function
+                } else {
+                    kind = Method
+                }
+            }
+            let owner = if scoped || n.ty() == b"enum_constant" {
+                ctx.owner
+            } else {
+                None
+            };
+            let flags = if callable && ctx.local { LOCAL } else { 0 };
+            let id = out.emit(n, kind, owner, name, flags);
+            if matches!(kind, Class | Interface | Struct | Type | Trait | Module)
+                || kind == Enum && lang == Language::Java
+            {
+                ctx.owner = Some(id);
+                ctx.callable = false;
+            }
+            if callable {
+                if lang != Language::R {
+                    ctx.local = true
+                }
+                if resets && ctx.owner.is_some() {
+                    ctx.owner = Some(id);
+                    ctx.callable = true;
+                }
+            }
+        }
+        if lang == Language::FSharp && matches!(n.ty(), b"function_or_value_defn" | b"member_defn")
+        {
+            ctx.nested_let = true;
+        }
+        if lang == Language::R && n.ty() == b"function_definition" {
+            ctx.local = true
+        }
+        stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
+    }
+    out.rows.retain(|r| r.flags & SCOPE_ONLY == 0);
+    out
+}
+const SCOPE_ONLY: u32 = 1 << 31;
+
+fn dart_body(n: Node) -> Option<Node> {
+    let p = unsafe { ts_node_parent(n) };
+    let head = if !p.id.is_null() && p.ty() == b"method_signature" {
+        p
+    } else {
+        n
+    };
+    head.sibling(true).filter(|s| s.ty() == b"function_body")
+}
+
+fn extended(e: &mut Entity, last: Node, src: &[u8]) {
+    e.end_line = unsafe { ts_node_end_point(last).row as usize + 1 };
+    e.source_end_byte = last.end();
+    e.body_hash = hash(&normalize(&String::from_utf8_lossy(
+        &src[e.source_start_byte..last.end()],
+    )));
+}
+
+pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> Entity {
+    let n = row.node;
+    let header = |end: usize| normalize(&String::from_utf8_lossy(&src[n.start()..end]));
+    match lang {
+        Language::Clojure => {
+            let values = clojure_values(n);
+            e.signature = header(
+                values
+                    .get(2)
+                    .filter(|v| v.ty() == b"vec_lit")
+                    .unwrap_or(&values[1])
+                    .end(),
+            );
+        }
+        Language::Dart => {
+            if let Some(body) = dart_body(n) {
+                extended(&mut e, body, src)
+            }
+        }
+        Language::Erlang if n.ty() == b"fun_decl" => {
+            let pair = erlang_clause(n, src);
+            let mut last = n;
+            while let Some(next) = last
+                .sibling(true)
+                .filter(|s| s.ty() == b"fun_decl" && erlang_clause(*s, src) == pair)
+            {
+                last = next;
+            }
+            extended(&mut e, last, src);
+            e.signature = n
+                .child(b"function_clause")
+                .unwrap()
+                .signature(src)
+                .trim_end_matches("->")
+                .trim()
+                .to_owned();
+        }
+        Language::FSharp => {
+            let end = match n.ty() {
+                b"named_module" => n.field(b"name").map(Node::end),
+                b"module_defn" => n.child(b"identifier").map(Node::end),
+                b"type_definition" => n
+                    .children()
+                    .into_iter()
+                    .find(|c| c.ty().ends_with(b"_type_defn"))
+                    .and_then(|c| c.field(b"block"))
+                    .map(Node::start),
+                b"member_defn" => n
+                    .child(b"method_or_prop_defn")
+                    .and_then(|c| c.children().last().copied())
+                    .map(Node::start),
+                _ => None,
+            };
+            if let Some(end) = end.filter(|&end| end > n.start()) {
+                e.signature = header(end).trim_end_matches(['=', ':', ' ']).to_owned()
+            }
+        }
+        Language::Julia => {
+            let head = match n.ty() {
+                b"function_definition" | b"macro_definition" => n.child(b"signature"),
+                b"struct_definition" => n.child(b"type_head"),
+                b"abstract_definition" | b"primitive_definition" => Some(n),
+                b"module_definition" => n.field(b"name"),
+                b"assignment" => n.children().first().copied(),
+                _ => None,
+            };
+            if let Some(h) = head {
+                e.signature = header(h.end());
+                // Julia keeps its header as the signature but uses the full
+                // definition as rename evidence, including one-line bodies.
+                let block = String::from_utf8_lossy(n.text(src));
+                let name = e
+                    .name
+                    .get(e.name.len().saturating_sub(row.unqualified)..)
+                    .unwrap_or(&e.name);
+                e.fingerprint = match block.split_once('\n') {
+                    Some((_, tail)) => hash(&normalize(tail)),
+                    None => hash(&normalize(&block.replace(name, "<name>"))),
+                };
+                return e;
+            }
+        }
+        Language::Sql => {
+            e.name = e
+                .name
+                .split('.')
+                .map(|s| s.trim().trim_matches(['"', 96 as char]))
+                .collect::<Vec<_>>()
+                .join(".");
+        }
+        Language::Cue => {
+            e.signature = n.signature(src);
+            e.body_hash = hash(&normalize(&String::from_utf8_lossy(n.text(src))))
+        }
+        Language::CSharp | Language::Kotlin if row.kind == Kind::Field => {
+            let decl = n.child(b"variable_declaration").unwrap_or(n);
+            if let Some(ty) = decl.field(b"type").or_else(|| {
+                decl.children()
+                    .into_iter()
+                    .find(|c| matches!(c.ty(), b"user_type" | b"nullable_type"))
+            }) {
+                let ty = String::from_utf8_lossy(trim(ty.text(src)));
+                e.signature = format!("{} {}", e.name.rsplit('.').next().unwrap(), ty);
+                e.body_hash = if n.ty() == b"class_parameter" {
+                    let before = &src[..n.start()];
+                    let blank = before.len() - before.trim_ascii_end().len();
+                    e.start_line = e.start_line.saturating_sub(
+                        before[before.len() - blank..]
+                            .iter()
+                            .filter(|&&b| b == b'\n')
+                            .count(),
+                    );
+                    // The Kotlin grammar may stop at a shorter masked default
+                    // argument. The original source through ',' or ')' defines the field.
+                    let end = src[n.end()..]
+                        .iter()
+                        .position(|&b| matches!(b, b',' | b')' | b'\n'))
+                        .map_or(n.end(), |i| n.end() + i);
+                    hash(&normalize(&String::from_utf8_lossy(&src[n.start()..end])))
+                } else {
+                    hash(&ty)
+                };
+                e.fingerprint = hash(&normalize(&e.signature));
+            }
+            return e;
+        }
+        _ => return e,
+    }
+    e.fingerprint = fingerprint(
+        &e,
+        &String::from_utf8_lossy(&src[e.source_start_byte..e.source_end_byte]),
+    );
+    e
+}

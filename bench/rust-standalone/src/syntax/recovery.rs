@@ -233,6 +233,7 @@ pub(super) fn supplement(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
                 .get(&e.name)
                 .is_some_and(|ranges| ranges.iter().any(|r| r.contains(&e.start_line)))
     });
+    graph_fields(path, src, entities);
 }
 
 pattern!(
@@ -312,5 +313,117 @@ pub(super) fn objc_methods(src: &[u8], entities: &mut Vec<Entity>) {
         };
         set_block(&mut entity, &src[start..=close.unwrap_or(open)]);
         entities.push(entity);
+    }
+}
+
+fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
+    pattern!(ROOT, r"\b([A-Z][A-Za-z0-9_]*)\s*:\s*\{");
+    pattern!(
+        EXPORTED,
+        r"(?m)\b(?:export\s+)?(?:const|let|var)\s+([A-Z][A-Za-z0-9_]*)\s*=\s*\{"
+    );
+    pattern!(CONTEXT, r"(?i)\b(graphql|resolvers?)\b");
+    pattern!(OBJECT, r"\b(?:subscribe|resolve)\s*:");
+    pattern!(
+        REFERENCE,
+        r"^([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*)*(?:\s*\([^{};]*\))?\s*$"
+    );
+    pattern!(KEY, r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*([:(])");
+    let base = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    let relevant = ["resolver", "schema", "graphql"]
+        .iter()
+        .any(|s| base.contains(s));
+    if !relevant && !CONTEXT.is_match(src) {
+        return;
+    }
+    let mut seen = HashSet::new();
+    for root in ROOT.captures_iter(src).chain(EXPORTED.captures_iter(src)) {
+        let m = root.get(0).unwrap();
+        let Some(end) = delimiter(src, m.end() - 1, b'{', b'}') else {
+            continue;
+        };
+        if !relevant
+            && !CONTEXT.is_match(
+                &src[m.start().saturating_sub(300)..end.saturating_add(80).min(src.len())],
+            )
+        {
+            continue;
+        }
+        let mut i = m.end();
+        let mut start = i;
+        let mut depth = 0u32;
+        let mut quote = 0;
+        while i <= end {
+            let c = src[i];
+            i += 1;
+            if quote != 0 {
+                if c == quote {
+                    quote = 0
+                } else if c == b'\\' {
+                    i += 1
+                }
+                continue;
+            }
+            if matches!(c, 34 | 39 | 96) {
+                quote = c;
+                continue;
+            }
+            if matches!(c, b'{' | b'(' | b'[') {
+                depth += 1;
+                continue;
+            }
+            if matches!(c, b'}' | b')' | b']') && i <= end {
+                depth = depth.saturating_sub(1);
+                continue;
+            }
+            if i <= end && (depth != 0 || c != b',') {
+                continue;
+            }
+            let raw = &src[start..i - 1];
+            let offset = start;
+            start = i;
+            let Some(cap) = KEY.captures(raw) else {
+                continue;
+            };
+            let key = cap.get(1).unwrap();
+            let field = String::from_utf8_lossy(key.as_bytes());
+            let value = trim(&raw[cap.get(0).unwrap().end()..]);
+            let eligible = if &cap[2] == b"("
+                || value.starts_with(b"function")
+                || value.starts_with(b"async function")
+            {
+                true
+            } else if value.starts_with(b"{") {
+                OBJECT.is_match(value)
+            } else if value.windows(2).take(80).any(|s| s == b"=>") {
+                true
+            } else {
+                REFERENCE
+                    .captures(value)
+                    .is_some_and(|r| !matches!(&r[1], b"false" | b"null" | b"true" | b"undefined"))
+            };
+            if !eligible {
+                continue;
+            }
+            let type_name = String::from_utf8_lossy(&root[1]);
+            let name = format!("{type_name}.{field}");
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let from = offset + key.start();
+            let until = i - 1;
+            let mut e = Entity {
+                kind: "graphql_resolver".into(),
+                name,
+                signature: format!("GraphQL resolver {} {field}", type_name.to_lowercase()),
+                start_line: line(src, from),
+                end_line: line(src, until),
+                source_start_byte: from,
+                source_end_byte: until,
+                ..Default::default()
+            };
+            set_block(&mut e, &src[from..until]);
+            entities.push(e);
+        }
     }
 }

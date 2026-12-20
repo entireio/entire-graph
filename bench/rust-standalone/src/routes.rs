@@ -16,10 +16,14 @@ macro_rules! re {
         &*RE
     }};
 }
+#[path = "routes/go.rs"]
+mod go_placement;
+
 #[derive(Default)]
 pub(crate) struct Registered {
     pub masks: HashMap<String, Vec<(usize, usize)>>,
     pub handled: HashSet<String>,
+    pub failures: Vec<Diagnostic>,
 }
 const NAMED: &str = "Go net/http route registration resolved to local handler";
 const INLINE:&str="Go route registration with an inline handler; route composed from its router, attributed to the enclosing symbol";
@@ -71,7 +75,12 @@ fn tornado(f: &File, out: &mut Vec<Relation>) {
             .replace_all(&p, "{param}")
             .replace("\\/", "/")
             .replace("\\d+", "{param}");
-        out.push(edge(s, &format!("/{p}"), TORNADO, false));
+        out.push(edge(
+            s,
+            &crate::edges::routes::normalize(&format!("/{p}")),
+            TORNADO,
+            false,
+        ));
     }
 }
 fn handler<'a>(f: &'a File, h: &str) -> Option<&'a Symbol> {
@@ -89,6 +98,101 @@ fn handler<'a>(f: &'a File, h: &str) -> Option<&'a Symbol> {
     let mut found = symbols.by_ref().filter(|s| s.name == member);
     found.next().filter(|_| found.next().is_none())
 }
+// ServeMux patterns may have a method and host before the path. Explicit
+// wildcards must occupy a whole segment, and catch-alls must be last.
+fn mux_path(pattern: &str) -> Option<&str> {
+    if pattern.starts_with('/') {
+        return Some(pattern);
+    }
+    let rest = if let Some((method, rest)) = pattern.split_once([' ', '\t']) {
+        if method.is_empty() || !method.bytes().all(|c| c.is_ascii_uppercase()) {
+            return None;
+        }
+        rest.trim_start_matches([' ', '\t'])
+    } else {
+        pattern
+    };
+    let (host, path) = rest.split_at(rest.find('/')?);
+    if host.contains([' ', '\t', '{', '}']) || path.contains([' ', '\t']) || path.starts_with("//")
+    {
+        return None;
+    }
+    let mut segments = path.split('/').peekable();
+    while let Some(segment) = segments.next() {
+        if segment.contains(['{', '}'])
+            && (!re!(r"^\{(?:[A-Za-z_][A-Za-z0-9_]*(?:\.\.\.)?|\$)\}$").is_match(segment)
+                || (segments.peek().is_some() && (segment == "{$}" || segment.ends_with("...}"))))
+        {
+            return None;
+        }
+    }
+    Some(path)
+}
+
+// Store bindings in declaration order. Each expires at the lexical scope's
+// closing byte, including loop initializers, cases, and callback parameters.
+#[derive(Default)]
+struct Routers<'a> {
+    bindings: Vec<(&'a str, usize, Option<String>)>,
+}
+
+impl<'a> Routers<'a> {
+    fn expire(&mut self, offset: usize) {
+        while self
+            .bindings
+            .last()
+            .is_some_and(|(_, end, _)| *end <= offset)
+        {
+            self.bindings.pop();
+        }
+    }
+
+    fn prefix(&self, receiver: &str) -> Option<&str> {
+        self.bindings
+            .iter()
+            .rev()
+            .find(|(name, _, _)| *name == receiver)
+            .map_or(Some(""), |(_, _, path)| path.as_deref())
+    }
+
+    fn group(
+        &self,
+        receiver: &str,
+        arg: &str,
+        values: &crate::edges::routes::Values,
+    ) -> Option<String> {
+        let parent = self.prefix(receiver)?;
+        let prefix = expression(arg, values)?;
+        if !prefix.starts_with('/') || parent.len() + prefix.len() > 2048 {
+            return None;
+        }
+        Some(crate::edges::routes::join(parent, &prefix))
+    }
+}
+
+// Lexical uses matter for placement. A name inside a route string or a
+// comment cannot escape the mux. Ignore its selector uses (mux.Handle, etc.).
+fn mux_escapes(scope: Node, src: &str, name: &str, declaration_end: usize) -> bool {
+    let mut stack = vec![scope];
+    while let Some(node) = stack.pop() {
+        if node.end() <= declaration_end {
+            continue;
+        }
+        if node.ty() == b"identifier" && &src[node.start()..node.end()] == name {
+            return true;
+        }
+        if node.ty() == b"selector_expression"
+            && node
+                .field(b"operand")
+                .is_some_and(|operand| &src[operand.start()..operand.end()] == name)
+        {
+            continue;
+        }
+        stack.extend(node.children());
+    }
+    false
+}
+
 fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Vec<Relation>) {
     let Ok(src) = std::str::from_utf8(&f.content) else {
         return;
@@ -98,30 +202,82 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
     let Some(tree) = parser.parse(&f.content) else {
         return;
     };
-    let mut pending = vec![unsafe { ts_tree_root_node(tree.0) }];
+    let mut pending = vec![(unsafe { ts_tree_root_node(tree.0) }, src.len(), 0usize)];
+    let mut routers = Routers::default();
+    let mut budget = (1usize << 21) + 64 * src.len();
+    let named_start = named.len();
     let mut spans = Vec::new();
     let mut candidates = Vec::new();
     let text = |n: Node| &src[n.start()..n.end()];
     let mut values = None;
     let mut roots = HashSet::new();
+    let mut placed_roots = HashSet::new();
     let mut unknown = HashSet::new();
     let mut scope = src;
+    let mut scope_node = pending[0].0;
     let mut function_name = "";
-    let mut parameters = 0;
+    let malformed = scope_node.has_error();
+    let placements = go_placement::Placements::collect(scope_node, src, &mut values);
     let mut fields = HashSet::new();
-    while let Some(n) = pending.pop() {
+    let mut not_routers = HashSet::new();
+    let mut clients = HashSet::new();
+    for c in re!(r"\bvar\s+([A-Za-z_]\w*)\s*(?:=\s*&?|\*)?http\.Client\b").captures_iter(src) {
+        clients.insert(c.get(1).unwrap().as_str());
+    }
+    while let Some((n, mut end, mut depth)) = pending.pop() {
+        routers.expire(n.start());
+        if matches!(
+            n.ty(),
+            b"block"
+                | b"if_statement"
+                | b"for_statement"
+                | b"communication_case"
+                | b"expression_case"
+                | b"func_literal"
+        ) {
+            end = n.end();
+            depth += 1;
+        }
+        // Charge lexical lookups for the receiver and handler. The native
+        // syntax tree differs from Go's AST, so count both walks even when
+        // the cached binding is immediately available.
+        let steps = if n.ty() == b"call_expression" {
+            2 * depth + 1
+        } else {
+            1
+        };
+        let Some(left) = budget.checked_sub(steps) else {
+            named.truncate(named_start);
+            reg.masks.insert(f.path.clone(), vec![(0, src.len())]);
+            reg.failures.push(Diagnostic {
+                code:"E_GO_ROUTE_BUDGET_EXCEEDED".into(), severity:"warning".into(), file_path:f.path.clone(),
+                effect_on_semantic_completeness:"Go route analysis exceeded its work budget; HANDLES_ROUTE relations and literal fallback omitted for this file".into(),
+                effect_scope:"file".into(), detail:"Scoped Go receiver and middleware resolution exhausted its bounded step budget".into(),
+                ..Default::default()
+            });
+            return;
+        };
+        budget = left;
         if n.ty() == b"comment" {
             spans.push((n.start(), n.end()));
             continue;
         }
-        pending.extend(n.children().into_iter().rev());
+        pending.extend(
+            n.children()
+                .into_iter()
+                .rev()
+                .map(|child| (child, end, depth)),
+        );
         match n.ty() {
             b"function_declaration" | b"method_declaration" => {
                 roots.clear();
+                placed_roots.clear();
+                not_routers.clear();
+                routers.bindings.clear();
                 unknown.clear();
                 scope = text(n);
+                scope_node = n;
                 function_name = n.field(b"name").map(text).unwrap_or("");
-                parameters = 0;
             }
             b"field_declaration" => {
                 if let (Some(name), Some(t)) = (n.field(b"name"), n.field(b"type")) {
@@ -132,9 +288,65 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             }
             b"short_var_declaration" | b"assignment_statement" => {
                 if let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) {
-                    if text(right).starts_with("http.NewServeMux(") {
+                    placed_roots.remove(text(left));
+                    let rhs = text(right);
+                    let name = text(left);
+                    not_routers.remove(name);
+                    if let Some((receiver, arg)) =
+                        rhs.strip_suffix(')').and_then(|s| s.split_once(".Group("))
+                    {
+                        let prefix = routers.group(
+                            receiver,
+                            arg.split(',').next().unwrap_or(""),
+                            values.get_or_insert_with(|| constants(src)),
+                        );
+                        routers.bindings.push((name, end, prefix));
+                        unknown.remove(name);
+                    } else if matches!(
+                        rhs,
+                        "chi.NewRouter()"
+                            | "chi.NewMux()"
+                            | "gin.New()"
+                            | "gin.Default()"
+                            | "echo.New()"
+                            | "fiber.New()"
+                    ) {
+                        // A returned mountable router can be served under a prefix
+                        // invisible in this file. Omit its bare paths.
+                        let opaque = (rhs.starts_with("chi.") || rhs.starts_with("fiber."))
+                            && scope.lines().any(|line| {
+                                line.trim()
+                                    .strip_prefix("return ")
+                                    .is_some_and(|v| v.trim() == name)
+                            });
+                        routers.bindings.push((
+                            name,
+                            end,
+                            if opaque {
+                                None
+                            } else {
+                                placements.mounted_path((function_name, name))
+                            },
+                        ));
+                        unknown.remove(name);
+                    } else if rhs.starts_with("http.NewServeMux(")
+                        || rhs.starts_with("&http.ServeMux{")
+                    {
                         roots.insert(text(left));
                         unknown.remove(text(left));
+                        // Local usage confined to selector calls cannot pass
+                        // the mux to another owner that might prepend a path.
+                        let key = (function_name, name);
+                        if placements.served.contains(&key)
+                            || !mux_escapes(scope_node, src, name, n.end())
+                        {
+                            placed_roots.insert(name);
+                        }
+                        if placements.hidden.contains(&key) {
+                            unknown.insert(name);
+                        }
+                    } else if re!(r"^&?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?\{").is_match(rhs) {
+                        not_routers.insert(name);
                     } else if text(right).contains('(') {
                         unknown.insert(text(left));
                         roots.remove(text(left));
@@ -144,33 +356,33 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             b"parameter_declaration" => {
                 if let (Some(name), Some(t)) = (n.field(b"name"), n.field(b"type")) {
                     if text(t).ends_with("http.ServeMux") {
-                        // A helper invoked with distinct routers has no single placement.
-                        let args = src
-                            .match_indices(&format!("{function_name}("))
-                            .filter(|(i, _)| !src[..*i].ends_with("func "))
-                            .filter_map(|(i, _)| {
-                                src[i + function_name.len() + 1..]
-                                    .split(')')
-                                    .next()?
-                                    .split(',')
-                                    .nth(parameters)
-                            })
-                            .map(str::trim)
-                            .collect::<HashSet<_>>();
-                        if args.len() > 1 {
+                        let key = (function_name, text(name));
+                        if placements.hidden.contains(&key)
+                            || n.start()
+                                >= scope_node
+                                    .field(b"body")
+                                    .map_or(scope_node.end(), |b| b.start())
+                        {
                             unknown.insert(text(name));
                         } else {
                             roots.insert(text(name));
+                            if placements.served.contains(&key) {
+                                placed_roots.insert(text(name));
+                            }
                         }
-                    } else if text(t).contains('.') || text(t).contains("Group") {
+                    } else if matches!(text(t), "*gin.Context" | "*fiber.Ctx" | "*http.Client") {
+                        not_routers.insert(text(name));
+                    } else if (text(t).contains('.') || text(t).contains("Group"))
+                        && !routers
+                            .bindings
+                            .iter()
+                            .any(|(key, _, _)| *key == text(name))
+                    {
                         unknown.insert(text(name));
                     }
                 }
             }
             _ => {}
-        }
-        if n.ty() == b"parameter_declaration" {
-            parameters += 1;
         }
         if n.ty() != b"call_expression" {
             continue;
@@ -193,19 +405,45 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             if first.ty() != b"func_literal" {
                 spans.push((first.start(), first.end()));
             }
+            if matches!(method, "Route" | "Group") {
+                if let Some(closure) = args.last().filter(|n| n.ty() == b"func_literal") {
+                    if let Some(param) = closure
+                        .field(b"parameters")
+                        .and_then(|p| p.children().first().copied())
+                        .and_then(|p| p.field(b"name"))
+                    {
+                        let prefix = if first.ty() == b"func_literal" {
+                            routers.prefix(recv).map(str::to_owned)
+                        } else {
+                            routers.group(
+                                recv,
+                                text(first),
+                                values.get_or_insert_with(|| constants(src)),
+                            )
+                        };
+                        routers.bindings.push((text(param), closure.end(), prefix));
+                    }
+                }
+            }
             continue;
         }
-        if matches!(
-            name,
-            "http.Get"
-                | "http.Post"
-                | "http.Head"
-                | "http.PostForm"
-                | "http.NewRequest"
-                | "http.NewRequestWithContext"
-                | "httptest.NewRequest"
-                | "httptest.NewRequestWithContext"
-        ) {
+        if not_routers.contains(recv)
+            || clients.contains(recv)
+            || recv == "fiber"
+            || recv == "http.DefaultClient"
+            || recv.is_empty() && name.ends_with("Request")
+            || matches!(
+                name,
+                "http.Get"
+                    | "http.Post"
+                    | "http.Head"
+                    | "http.PostForm"
+                    | "http.NewRequest"
+                    | "http.NewRequestWithContext"
+                    | "httptest.NewRequest"
+                    | "httptest.NewRequestWithContext"
+            )
+        {
             for arg in &args {
                 if matches!(
                     arg.ty(),
@@ -234,9 +472,12 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
         if method == "Handle" && !text(first).starts_with("\"/") {
             spans.push((args[1].start(), args[1].end()));
         }
+        let chained = recv.strip_suffix(')').and_then(|s| s.split_once(".Group("));
         if recv.is_empty()
             || unknown.contains(recv)
-            || recv.contains('.') && !fields.contains(recv.rsplit('.').next().unwrap())
+            || chained.is_none()
+                && recv.contains('.')
+                && !fields.contains(recv.rsplit('.').next().unwrap())
         {
             continue;
         }
@@ -245,21 +486,37 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             if raw.starts_with(['"', '\x60']) && raw.ends_with(['"', '\x60']) && !raw.contains('+')
             {
                 raw[1..raw.len() - 1].to_owned()
-            } else if order == 2 && !raw.starts_with(['"', '\x60']) {
-                continue;
             } else {
                 let Some(p) = expression(raw, values.get_or_insert_with(|| constants(src))) else {
                     continue;
                 };
                 p
             };
-        let http = recv == "http" || roots.contains(recv) || recv.contains('.');
+        let http =
+            recv == "http" || roots.contains(recv) || (recv.contains('.') && chained.is_none());
+        let composed;
         let path = if http {
-            path.split_ascii_whitespace().last().unwrap_or("")
+            let Some(path) = mux_path(&path) else {
+                continue;
+            };
+            path
         } else {
-            &path
+            let prefix = match chained {
+                Some((receiver, arg)) => {
+                    routers.group(receiver, arg, values.get_or_insert_with(|| constants(src)))
+                }
+                None => routers.prefix(recv).map(str::to_owned),
+            };
+            let Some(prefix) = prefix else {
+                continue;
+            };
+            if !path.starts_with('/') {
+                continue;
+            }
+            composed = crate::edges::routes::join(&prefix, &path);
+            &composed
         };
-        if !path.starts_with('/') || http && order == 2 {
+        if !path.starts_with('/') || http && order == 2 || malformed && !http {
             continue;
         }
         let mut h = if index == 0 && args.len() == 2 {
@@ -278,6 +535,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
         let is_name = re!(r"^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)?$").is_match(h);
         let unplaced = http
             && recv != "http"
+            && !placed_roots.contains(recv)
             && !scope.contains(&format!("{recv}.ServeHTTP("))
             && !scope.contains(&format!("NewServer({recv})"))
             && !scope.contains(&format!("NewTLSServer({recv})"))
@@ -286,6 +544,9 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             && !scope.contains(&format!("Handler: {recv}"));
         if let Some(s) = handler(f, h) {
             named.push(edge(s, path, NAMED, unplaced));
+            continue;
+        }
+        if malformed {
             continue;
         }
         let line = unsafe { ts_node_start_point(n).row } as usize + 1;
@@ -302,12 +563,45 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             candidates.push((is_name, order, n.start(), edge(s, path, INLINE, unplaced)));
         }
     }
-    if !spans.is_empty() {
+    if malformed {
+        reg.failures.push(Diagnostic {
+            code: "E_PARSE_ERROR".into(),
+            severity: "warning".into(),
+            file_path: f.path.clone(),
+            effect_on_semantic_completeness: "Go route binding parse failed; only conservative named-handler token recovery retained and generic route-literal fallback omitted".into(),
+            effect_scope: "file".into(),
+            detail: "Go parser rejected the source, including package-clause recovery".into(),
+            ..Default::default()
+        });
+        reg.masks.insert(f.path.clone(), vec![(0, src.len())]);
+    } else if !spans.is_empty() {
         reg.masks.insert(f.path.clone(), spans);
     }
     candidates.sort_by_key(|x| (x.0, x.1, x.2));
     inline.extend(candidates.into_iter().map(|x| x.3));
 }
+pub(crate) fn mounted(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    crate::edges::routes::js::mounted(inv, emit);
+    crate::edges::routes::python::mounted(inv, emit);
+}
+
+// Keep the first emission position. A later registration with a known
+// serving prefix upgrades an unplaced registration on the same handler.
+fn prefer_placed(rows: Vec<Relation>) -> Vec<Relation> {
+    let mut unique: Vec<Relation> = Vec::new();
+    let mut indices = HashMap::new();
+    for row in rows {
+        let key = (row.from_id.clone(), row.to_id.clone());
+        let index = *indices.entry(key).or_insert(unique.len());
+        if index == unique.len() {
+            unique.push(row);
+        } else if row.warning_codes.is_empty() {
+            unique[index] = row;
+        }
+    }
+    unique
+}
+
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Registered {
     let mut reg = Registered::default();
     let (mut named, mut inline, mut python) = (Vec::new(), Vec::new(), Vec::new());
@@ -321,7 +615,17 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
     for list in [&mut named, &mut python] {
         list.sort_by(|a, b| (&a.to_id, &a.from_id).cmp(&(&b.to_id, &b.from_id)));
     }
-    for r in named.into_iter().chain(inline).chain(python) {
+    for r in prefer_placed(named)
+        .into_iter()
+        .chain(prefer_placed(inline))
+        .chain(crate::edges::routes::python::django(inv))
+        .chain(python)
+        .chain(crate::edges::routes::python::direct(inv))
+        .chain(crate::edges::routes::csharp::direct(inv))
+        .chain(crate::edges::routes::controllers::laravel(inv))
+        .chain(crate::edges::routes::controllers::rails(inv))
+        .chain(crate::edges::routes::js::direct(inv))
+    {
         if r.reason != INLINE && r.warning_codes.is_empty() {
             reg.handled
                 .insert(r.to_id["external:route:".len()..].to_string());
@@ -334,6 +638,23 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn serve_mux_patterns_and_placement() {
+        assert_eq!(mux_path("POST example.com/x"), Some("/x"));
+        assert_eq!(mux_path("GET /files/{name...}"), Some("/files/{name...}"));
+        for invalid in ["get /x", "GET /{a...}/b", "GET /a/{$}/b", "GET /{1}"] {
+            assert_eq!(mux_path(invalid), None);
+        }
+        let s = Symbol::default();
+        let rows = prefer_placed(vec![
+            edge(&s, "/a", NAMED, true),
+            edge(&s, "/b", NAMED, true),
+            edge(&s, "/a", NAMED, false),
+        ]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].resolution, "exact");
+        assert_eq!(rows[1].warning_codes, ["ROUTE_PREFIX_UNRESOLVED"]);
+    }
     #[test]
     fn routes_respect_function_scope_and_named_handler_order() {
         let mut inv = Inventory {

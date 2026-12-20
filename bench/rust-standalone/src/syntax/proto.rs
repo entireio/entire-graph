@@ -8,7 +8,9 @@ pub(super) fn parse(path: &str, src: &[u8]) -> Parsed {
     static LABEL: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\b(?:required|optional)\b").unwrap());
     static GROUP: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b(?:required|optional|repeated)\s+group\s+([A-Z][A-Za-z0-9_]*)\s*=\s*(?:0[xX][a-fA-F0-9]+|[0-9]+)\s*\{").unwrap()
+        // A group declaration must have a positive decimal, octal or hex tag.
+        // Leave malformed declarations intact for the grammar's error recovery.
+        Regex::new(r"\b(?:required|optional|repeated)\s+group\s+([A-Z][A-Za-z0-9_]*)\s*=\s*(?:0[xX]0*[a-fA-F1-9][a-fA-F0-9]*|0+([1-7][0-7]*)|[1-9][0-9]*)\s*\{").unwrap()
     });
     let bom = if src.starts_with(b"\xef\xbb\xbf") {
         3

@@ -266,6 +266,21 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         }
         return;
     };
+    let language = if language == "Kustomize"
+        && data.split(|b| *b == b'\n').any(|line| {
+            line.starts_with(b"apiVersion:")
+                && line[b"apiVersion:".len()..]
+                    .trim_ascii_start()
+                    .starts_with(b"kustomize.toolkit.fluxcd.io/")
+        })
+        && data.split(|b| *b == b'\n').any(|line| {
+            line.strip_prefix(b"kind:")
+                .is_some_and(|v| v.trim_ascii() == b"Kustomization")
+        }) {
+        "YAML"
+    } else {
+        language
+    };
     if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
         return;
     }
@@ -418,7 +433,11 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
         rules.add(file, &String::from_utf8_lossy(&blob.data));
         Ok(())
     })?;
-    let selected: Vec<_> = paths.iter().filter(|b| rules.keep(b.path)).collect();
+    let graph_ignore = vendor::GraphIgnore::load(&root)?;
+    let selected: Vec<_> = paths
+        .iter()
+        .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path))
+        .collect();
     batch(&root, &selected, |path, blob| {
         include(&mut inv, path, blob);
         Ok(())

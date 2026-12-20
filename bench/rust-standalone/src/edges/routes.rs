@@ -1,4 +1,8 @@
 use super::*;
+pub(crate) mod controllers;
+pub(crate) mod csharp;
+pub(crate) mod js;
+pub(crate) mod python;
 use std::collections::BTreeSet;
 
 pub type Values = HashMap<String, String>;
@@ -31,10 +35,82 @@ pub fn expression(s: &str, values: &Values) -> Option<String> {
     evaluate(s, values, 0)
 }
 
+// Runtime imports and route declarations share the same static string
+// evaluator. Only interpolate identifiers with known nonempty constants.
+fn python_f_string(s: &str, values: &Values) -> Option<String> {
+    let prefix = match s.as_bytes() {
+        [b'f' | b'F', b'r' | b'R', ..] | [b'r' | b'R', b'f' | b'F', ..] => 2,
+        [b'f' | b'F', ..] => 1,
+        _ => return None,
+    };
+    let quote = *s.as_bytes().get(prefix)?;
+    if !matches!(quote, b'\'' | b'"') || !s.ends_with(quote as char) {
+        return None;
+    }
+    let body = s.get(prefix + 1..s.len() - 1)?;
+    let result =
+        re!(r"\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}").replace_all(body, |c: &regex::Captures| {
+            values
+                .get(&c[1])
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .unwrap_or_else(|| c[0].to_owned())
+        });
+    (!result.contains(['{', '}'])).then(|| result.into_owned())
+}
+
 fn evaluate(s: &str, values: &Values, depth: usize) -> Option<String> {
     let mut s = s.trim().trim_end_matches(';').trim();
     if s.is_empty() || depth > 32 {
         return None;
+    }
+    if let Some(value) = python_f_string(s, values) {
+        return Some(value);
+    }
+    if let Some(template) = s
+        .strip_prefix("String.raw")
+        .filter(|arg| arg.starts_with('\x60') && arg.ends_with('\x60'))
+    {
+        return evaluate(template, values, depth + 1);
+    }
+    if let Some(array) = s.strip_prefix('[') {
+        if let Some(end) = delimiter(array, ']') {
+            if let Some(call) = array[end + 1..]
+                .trim()
+                .strip_prefix(".join")
+                .and_then(|x| x.trim().strip_prefix('('))
+                .and_then(|x| x.strip_suffix(')'))
+            {
+                let separator = if call.trim().is_empty() {
+                    ",".into()
+                } else {
+                    evaluate(call, values, depth + 1)?
+                };
+                let mut rest = array[..end].trim();
+                let mut items = Vec::new();
+                while !rest.is_empty() {
+                    let end = delimiter(rest, ',').unwrap_or(rest.len());
+                    items.push(evaluate(&rest[..end], values, depth + 1)?);
+                    if end == rest.len() {
+                        break;
+                    }
+                    rest = rest[end + 1..].trim();
+                    if rest.is_empty() {
+                        return None;
+                    }
+                }
+                return Some(items.join(&separator));
+            }
+        }
+    }
+    if let Some(args) = s
+        .strip_prefix("new URL")
+        .and_then(|x| x.trim().strip_prefix('('))
+        .and_then(|x| x.strip_suffix(".pathname"))
+        .and_then(|x| x.trim().strip_suffix(')'))
+    {
+        let end = delimiter(args, ',').unwrap_or(args.len());
+        return evaluate(&args[..end], values, depth + 1).filter(|s| s.starts_with('/'));
     }
     if let Some(args) = s
         .strip_prefix("path.join")
@@ -122,12 +198,60 @@ pub fn constants(source: &str) -> Values {
     values
 }
 
-fn normalize(route: &str) -> String {
+fn ordered(mut rows: Vec<Relation>) -> Vec<Relation> {
+    rows.sort_by(|a, b| (&a.to_id, &a.from_id).cmp(&(&b.to_id, &b.from_id)));
+    rows.dedup_by(|a, b| a.to_id == b.to_id && a.from_id == b.from_id);
+    rows
+}
+
+pub(crate) fn normalize(route: &str) -> String {
     let route = re!(r"\[\.{0,3}([A-Za-z_][A-Za-z0-9_]*)\]").replace_all(route, "{$1}");
     let route = re!(r"\$([A-Za-z_][A-Za-z0-9_]*)").replace_all(&route, "{$1}");
     re!(r"<(?:(?:[A-Za-z_][A-Za-z0-9_]*):)?([A-Za-z_][A-Za-z0-9_]*)>")
         .replace_all(&route, "{$1}")
         .into_owned()
+}
+
+// Production scans at most eight lines on either side of the symbol's
+// first line. Stop at unrelated source rather than borrowing annotations.
+fn annotation_lines(
+    src: &str,
+    offsets: &[usize],
+    s: &Symbol,
+    marker: char,
+    mut collect: impl FnMut(&str),
+) {
+    if offsets.is_empty() || s.start_line == 0 {
+        return;
+    }
+    let line = |idx: usize| {
+        let start = offsets[idx];
+        let end = offsets.get(idx + 1).copied().unwrap_or(src.len());
+        src[start..end].trim()
+    };
+    let idx = (s.start_line - 1).min(offsets.len() - 1);
+    if line(idx).starts_with(marker) {
+        for n in idx..(idx + 9).min(offsets.len()) {
+            let item = line(n);
+            if item.is_empty() {
+                continue;
+            }
+            if !item.starts_with(marker) {
+                break;
+            }
+            collect(item);
+        }
+    }
+    for n in (idx.saturating_sub(8)..idx).rev() {
+        let item = line(n);
+        if item.is_empty() {
+            continue;
+        }
+        if !item.starts_with(marker) {
+            break;
+        }
+        collect(item);
+    }
 }
 
 pub fn scan(
@@ -136,47 +260,73 @@ pub fn scan(
     from: &Symbol,
     constants_cache: &std::cell::OnceCell<Values>,
     handled: &HashSet<String>,
+    (symbols, offsets): (&[Symbol], &[usize]),
     emit: &mut dyn FnMut(Relation),
 ) {
-    let mut seen = BTreeSet::new();
-    let call = re!(
-        r"(?i)\b(?:get|post|put|patch|delete|head|options|route|handle|handlefunc|group|mapping|getmapping|postmapping|putmapping|deletemapping|patchmapping|requestmapping)\s*\("
-    );
-    let client = re!(
-        r"(?i)(\bfetch\s*\(|\baxios\b|\brequests\s*\.|\bhttpx\b|\bhttp::\s*(get|post|put|patch|delete|head)\s*\(|\bhttp\.(get|post|put|patch|delete|head)\b|\.(get|post|put|patch|delete|head)(?:fromjson|asjson)?async(?:<[^>]+>)?\s*\(|\bhttpclient\b|\bresttemplate\b|\bwebclient\b|\bgot\s*\(|\bky\s*\()"
-    );
-    for line in block
-        .lines()
-        .filter(|s| s.contains('(') && call.is_match(s) && !client.is_match(s))
-    {
-        let values = constants_cache.get_or_init(|| constants(source));
-        for m in call.find_iter(line) {
-            let argument = line[m.end()..]
-                .trim_start()
-                .split([',', ')'])
-                .next()
-                .unwrap();
-            if let Some(value) = expression(argument, values).filter(|s| s.starts_with('/')) {
-                seen.insert(normalize(&value));
-            }
-        }
-        for cap in
-            re!(r#"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\+\s*["']([^"']*)["']"#).captures_iter(line)
+    let js = super::js(&from.language);
+    let annotated = if js {
+        js::nest(source, from, symbols, offsets)
+    } else if from.language == "C#" {
+        csharp::annotations(source, from, symbols, offsets)
+    } else {
+        controllers::annotations(source, from, symbols, offsets)
+    };
+    let seen = if let Some(annotations) = annotated {
+        annotations
+    } else {
+        let mut seen = BTreeSet::new();
+        let call = re!(
+            r"(?i)\b(?:get|post|put|patch|delete|head|options|route|handle|handlefunc|group|mapping|getmapping|postmapping|putmapping|deletemapping|patchmapping|requestmapping)\s*\("
+        );
+        let client = re!(
+            r"(?i)(\bfetch\s*\(|\baxios\b|\brequests\s*\.|\bhttpx\b|\bhttp::\s*(get|post|put|patch|delete|head)\s*\(|\bhttp\.(get|post|put|patch|delete|head)\b|\.(get|post|put|patch|delete|head)(?:fromjson|asjson)?async(?:<[^>]+>)?\s*\(|\bhttpclient\b|\bresttemplate\b|\bwebclient\b|\bgot\s*\(|\bky\s*\()"
+        );
+        let decorated = if from.language == "Python" {
+            python::decorators(source, offsets, from)
+        } else {
+            Vec::new()
+        };
+        for line in block
+            .lines()
+            .chain(decorated)
+            .filter(|s| s.contains('(') && call.is_match(s) && !client.is_match(s))
         {
-            if let Some(prefix) = values.get(&cap[1]) {
-                let route = format!("{}/{}", prefix.trim_matches('/'), cap[2].trim_matches('/'));
-                seen.insert(format!("/{}", route.trim_matches('/')));
+            let values = constants_cache.get_or_init(|| constants(source));
+            for m in call.find_iter(line) {
+                let argument = line[m.end()..]
+                    .trim_start()
+                    .split([',', ')'])
+                    .next()
+                    .unwrap();
+                if let Some(value) = expression(argument, values).filter(|s| s.starts_with('/')) {
+                    seen.insert(normalize(&value));
+                }
             }
-        }
-        for cap in re!(r#"["'](/[A-Za-z0-9_\-/{}\[\]:.]*)["']"#).captures_iter(line) {
-            let m = cap.get(0).unwrap();
-            if !line[..m.start()].trim_end().ends_with('+')
-                && !line[m.end()..].trim_start().starts_with('+')
+            for cap in
+                re!(r#"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\+\s*["']([^"']*)["']"#).captures_iter(line)
             {
-                seen.insert(normalize(&cap[1]));
+                if let Some(prefix) = values.get(&cap[1]) {
+                    seen.insert(join(prefix, &cap[2]));
+                }
+            }
+            for cap in re!(r#"["'](/[A-Za-z0-9_\-/{}\[\]:.]*)["']"#).captures_iter(line) {
+                let m = cap.get(0).unwrap();
+                if !line[..m.start()].trim_end().ends_with('+')
+                    && !line[m.end()..].trim_start().starts_with('+')
+                {
+                    seen.insert(normalize(&cap[1]));
+                }
             }
         }
-    }
+        if js {
+            js::composed(
+                block,
+                || constants_cache.get_or_init(|| constants(source)),
+                &mut seen,
+            );
+        }
+        seen
+    };
     for route in seen {
         if handled.contains(&route) {
             continue;
@@ -193,4 +343,25 @@ pub fn scan(
             ..Default::default()
         })
     }
+}
+
+pub(crate) fn join(prefix: &str, path: &str) -> String {
+    let slash = |s: &str| {
+        if s.starts_with('/') {
+            s.to_owned()
+        } else {
+            format!("/{s}")
+        }
+    };
+    if matches!(prefix, "" | "/") {
+        return slash(path);
+    }
+    if matches!(path, "" | "/") {
+        return slash(prefix);
+    }
+    format!(
+        "{}/{}",
+        slash(prefix.trim_end_matches('/')),
+        path.trim_start_matches('/')
+    )
 }

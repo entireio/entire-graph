@@ -1,10 +1,23 @@
 use super::*;
 use serde_json::Value;
 
+#[path = "csharp.rs"]
+mod csharp;
+#[path = "packages.rs"]
+mod packages;
+#[path = "rust_modules.rs"]
+mod rust_modules;
+pub(super) use rust_modules::{mask_codegen, rust_bindings};
+
 pub struct Modules<'a> {
     local: structure::Index,
     inv: &'a Inventory,
     go: HashMap<String, usize>,
+    packages_by_name: packages::Packages,
+    python: python_modules::Registry,
+    csharp: csharp::Registry,
+    rust: rust_modules::Registry,
+    js_maps: js_maps::Maps,
     javascript: HashMap<&'a str, usize>,
     packages: Vec<Package>,
     exports: HashMap<usize, HashMap<String, Vec<usize>>>,
@@ -15,7 +28,7 @@ struct Package {
     name: String,
     exports: Value,
 }
-fn target(value: &Value) -> Option<&str> {
+pub(super) fn target(value: &Value) -> Option<&str> {
     match value {
         Value::String(s) => Some(s.trim()).filter(|s| !s.is_empty()),
         Value::Array(values) => values.iter().find_map(target),
@@ -29,24 +42,11 @@ fn target(value: &Value) -> Option<&str> {
 }
 
 fn lookup_export(exports: &Value, key: &str) -> Option<String> {
-    if let Some(map) = exports
+    if exports
         .as_object()
-        .filter(|m| m.keys().any(|k| k.starts_with('.')))
+        .is_some_and(|m| m.keys().any(|k| k.starts_with('.')))
     {
-        if let Some(v) = map.get(key).and_then(target) {
-            return Some(v.to_owned());
-        }
-        for (pat, value) in map {
-            if let Some((prefix, suffix)) = pat.split_once('*') {
-                if let Some(capture) = key
-                    .strip_prefix(prefix)
-                    .and_then(|s| s.strip_suffix(suffix))
-                {
-                    return target(value).map(|s| s.replace('*', capture));
-                }
-            }
-        }
-        None
+        js_maps::mapped(exports, key)
     } else if key == "." {
         target(exports).map(str::to_owned)
     } else {
@@ -81,6 +81,11 @@ impl<'a> Modules<'a> {
             local: Default::default(),
             inv,
             go: HashMap::new(),
+            packages_by_name: packages::Packages::new(inv),
+            python: python_modules::Registry::new(inv),
+            csharp: csharp::Registry::new(inv),
+            rust: rust_modules::Registry::new(inv),
+            js_maps: js_maps::Maps::new(inv),
             javascript: HashMap::new(),
             packages: Vec::new(),
             exports: HashMap::new(),
@@ -190,6 +195,19 @@ impl<'a> Modules<'a> {
         }
         let different = |&i: &usize| self.inv.files[i].path != path;
         match extension(path) {
+            "java" | "kt" | "kts" | "scala" | "sc" | "php" => self
+                .packages_by_name
+                .resolve(path, spec)
+                .filter(|(i, _, _)| different(i)),
+            "py" => self.python.resolve(spec).filter(|(i, _, _)| different(i)),
+            "cs" => self.csharp.resolve(spec).filter(|(i, _, _)| different(i)),
+            "rs" => self.rust.resolve(path, spec).filter(different).map(|i| {
+                (
+                    i,
+                    0.88,
+                    "Rust crate import resolved through local module files",
+                )
+            }),
             "go" => self
                 .go
                 .get(spec.trim())
@@ -235,7 +253,9 @@ impl<'a> Modules<'a> {
                         });
                     }
                 }
-                None
+                self.js_maps.resolve(path, spec, |key| {
+                    self.javascript.get(key).copied().filter(different)
+                })
             }
             _ => None,
         }

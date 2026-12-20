@@ -21,6 +21,10 @@ pub struct Entity {
     pub bodyless: bool,
     pub source_start_byte: usize,
     pub source_end_byte: usize,
+    #[cfg(feature = "parity")]
+    pub name_line: usize,
+    #[cfg(feature = "parity")]
+    pub parameter_names: Option<Vec<String>>,
 }
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Diagnostic {

@@ -16,3 +16,4 @@ cc = "1"
 [features]
 default=["standalone"]
 standalone=[]
+parity=["standalone"]

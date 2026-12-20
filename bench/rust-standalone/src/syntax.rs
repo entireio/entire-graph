@@ -2,12 +2,26 @@
 //! grammars are external. The AST walk is shared with the overlay experiment.
 include!("../../rust-production/src/syntax.rs");
 use crate::model::*;
+#[cfg(feature = "parity")]
+pub(crate) mod c_family;
+mod extra;
+mod flow;
+mod go_gap;
+mod groovy;
+mod hcl;
+#[cfg(feature = "parity")]
+mod js_parameters;
+pub(crate) mod js_scopes;
+pub(crate) mod julia_scopes;
 mod mask;
+pub(crate) use mask::{fsharp_calls, fsharp_direct};
 mod proto;
+pub(crate) mod python_scopes;
 mod recovery;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
 mod secondary;
+mod sql;
 
 const LIMIT: u32 = 5000;
 const TIMEOUT_MICROS: u64 = 5_000_000;
@@ -19,6 +33,27 @@ struct Point {
 }
 
 extern "C" {
+    fn tree_sitter_clojure() -> *const c_void;
+    fn tree_sitter_c_sharp() -> *const c_void;
+    fn tree_sitter_cue() -> *const c_void;
+    fn tree_sitter_dart() -> *const c_void;
+    fn tree_sitter_elixir() -> *const c_void;
+    fn tree_sitter_erlang() -> *const c_void;
+    fn tree_sitter_fsharp() -> *const c_void;
+    fn tree_sitter_haskell() -> *const c_void;
+    fn tree_sitter_hcl() -> *const c_void;
+    fn tree_sitter_java() -> *const c_void;
+    fn tree_sitter_julia() -> *const c_void;
+    fn tree_sitter_kotlin() -> *const c_void;
+    fn tree_sitter_lua() -> *const c_void;
+    fn tree_sitter_ocaml() -> *const c_void;
+    fn tree_sitter_php() -> *const c_void;
+    fn tree_sitter_r() -> *const c_void;
+    fn tree_sitter_scala() -> *const c_void;
+    fn tree_sitter_sql() -> *const c_void;
+    fn tree_sitter_swift() -> *const c_void;
+    fn tree_sitter_zig() -> *const c_void;
+    fn tree_sitter_zsh() -> *const c_void;
     fn tree_sitter_yaml() -> *const c_void;
     fn tree_sitter_proto() -> *const c_void;
     fn tree_sitter_bash() -> *const c_void;
@@ -173,6 +208,73 @@ fn fingerprint(entity: &Entity, block: &str) -> String {
     }
 }
 
+// The public snapshot stores declaration spans. Raw parser callers also
+// distinguish the identifier token from preceding annotations and types.
+#[cfg(feature = "parity")]
+fn declaration_name_line(node: Node, name: &[u8], src: &[u8]) -> usize {
+    let line = |n: Node| unsafe { ts_node_start_point(n).row as usize + 1 };
+    let short = trim(name)
+        .rsplit(|&b| b == b'.' || b == b':')
+        .next()
+        .unwrap_or_default();
+    if short.is_empty() {
+        return 0;
+    }
+    let limit = node.field(b"body").map_or(node.end(), |body| body.start());
+    let find = |root: Node, last: bool| {
+        let mut pending = vec![root];
+        for _ in 0..4096 {
+            let Some(n) = pending.pop() else { break };
+            if n.start() >= limit {
+                continue;
+            }
+            let ty = n.ty();
+            if matches!(
+                ty,
+                b"modifiers"
+                    | b"type_parameters"
+                    | b"type_parameter_list"
+                    | b"attributes"
+                    | b"attribute_list"
+                    | b"attribute_item"
+                    | b"inner_attribute_item"
+                    | b"attribute_group"
+                    | b"attribute_section"
+            ) || ["comment", "string", "heredoc", "annotation", "decorator"]
+                .iter()
+                .any(|token| ty.windows(token.len()).any(|w| w == token.as_bytes()))
+            {
+                continue;
+            }
+            let children = n.children();
+            if children.is_empty() {
+                if trim(n.text(src)) == short {
+                    return line(n);
+                }
+            } else if last {
+                pending.extend(children);
+            } else {
+                pending.extend(children.into_iter().rev());
+            }
+        }
+        0
+    };
+    // A qualified name may repeat the binding as its qualifier, as in A.A.
+    for field in [b"name".as_slice(), b"property"] {
+        if let Some(id) = node.field(field).filter(|n| n.start() < limit) {
+            let token = find(id, true);
+            if token > 0 {
+                return token;
+            }
+            let text = trim(id.text(src));
+            if text == name || text == short {
+                return line(id);
+            }
+        }
+    }
+    find(node, false)
+}
+
 fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
     let n = row.node;
     let qualified = &names[row.name..row.name + row.len];
@@ -192,6 +294,13 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
             "service",
             "rpc",
             "module",
+            "block",
+            "setting",
+            "protocol",
+            "table",
+            "view",
+            "index",
+            "trigger",
         ][row.kind as usize]
             .into(),
         name: String::from_utf8_lossy(qualified).into_owned(),
@@ -201,6 +310,8 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
         bodyless: row.flags & BODYLESS != 0,
         source_start_byte: n.start(),
         source_end_byte: n.end(),
+        #[cfg(feature = "parity")]
+        name_line: declaration_name_line(n, &qualified[row.len - row.unqualified..], src),
         ..Default::default()
     };
     if row.kind == Kind::Field {
@@ -231,6 +342,7 @@ fn diagnostic(path: &str, code: &str, detail: String) -> Diagnostic {
         code:code.into(),detail,file_path:path.into(),severity:"warning".into(),effect_scope:"file".into(),
         effect_on_semantic_completeness:match code{
             "E_PARSE_TIMEOUT"=>"file record emitted but symbol parsing skipped because parser time budget was exceeded",
+            "W_GO_GRAMMAR_GAP"=>"the file is valid Go (go/parser accepts it) that the bundled tree-sitter Go grammar cannot fully parse; symbols and relations inside the construct the grammar could not parse may be missing, and the rest of the file was extracted from the grammar's recovered tree",
             "E_PARSE_DEPTH_EXCEEDED"=>"file record and symbols above the parser depth limit emitted; more deeply nested declarations were not walked, so this file counts against completeness",
             _=>"file parsed with syntax errors; semantic facts may be incomplete"
         }.into(),
@@ -297,9 +409,63 @@ enum Language {
     Perl,
     Ruby,
     ObjectiveC,
+    Clojure,
+    CSharp,
+    Cue,
+    Dart,
+    Elixir,
+    Erlang,
+    FSharp,
+    Haskell,
+    Hcl,
+    Java,
+    Julia,
+    Kotlin,
+    Lua,
+    OCaml,
+    Php,
+    R,
+    Scala,
+    Sql,
+    Swift,
+    Zig,
+    Zsh,
+}
+
+pub fn supports(language: &str) -> bool {
+    matches!(
+        language,
+        "ClojureScript"
+            | "Groovy"
+            | "Clojure"
+            | "C#"
+            | "CUE"
+            | "Dart"
+            | "Elixir"
+            | "Erlang"
+            | "F#"
+            | "Haskell"
+            | "HCL"
+            | "Java"
+            | "Julia"
+            | "Kotlin"
+            | "Lua"
+            | "OCaml"
+            | "PHP"
+            | "R"
+            | "Scala"
+            | "SQL"
+            | "Swift"
+            | "Zig"
+            | "Zsh"
+    )
 }
 
 pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
+    if language == "Groovy" {
+        return groovy::parse(path, src);
+    }
+    let flow = language == "JavaScript" && flow::detected(src);
     let tsx = path.to_ascii_lowercase().ends_with(".tsx");
     let (lang, grammar) = unsafe {
         match language {
@@ -314,7 +480,7 @@ pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
             ),
             "JavaScript" => (
                 Language::JavaScript,
-                if path.to_ascii_lowercase().ends_with(".jsx") {
+                if flow || path.to_ascii_lowercase().ends_with(".jsx") {
                     tree_sitter_tsx()
                 } else {
                     tree_sitter_javascript()
@@ -326,12 +492,53 @@ pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
             "Perl" => (Language::Perl, tree_sitter_perl()),
             "Ruby" => (Language::Ruby, tree_sitter_ruby()),
             "Objective-C" => (Language::ObjectiveC, tree_sitter_objc()),
+            "Clojure" | "ClojureScript" => (Language::Clojure, tree_sitter_clojure()),
+            "C#" => (Language::CSharp, tree_sitter_c_sharp()),
+            "CUE" => (Language::Cue, tree_sitter_cue()),
+            "Dart" => (Language::Dart, tree_sitter_dart()),
+            "Elixir" => (Language::Elixir, tree_sitter_elixir()),
+            "Erlang" => (Language::Erlang, tree_sitter_erlang()),
+            "F#" => (Language::FSharp, tree_sitter_fsharp()),
+            "Haskell" => (Language::Haskell, tree_sitter_haskell()),
+            "HCL" => (Language::Hcl, tree_sitter_hcl()),
+            "Java" => (Language::Java, tree_sitter_java()),
+            "Julia" => (Language::Julia, tree_sitter_julia()),
+            "Kotlin" => (Language::Kotlin, tree_sitter_kotlin()),
+            "Lua" => (Language::Lua, tree_sitter_lua()),
+            "OCaml" => (Language::OCaml, tree_sitter_ocaml()),
+            "PHP" => (Language::Php, tree_sitter_php()),
+            "R" => (Language::R, tree_sitter_r()),
+            "Scala" => (Language::Scala, tree_sitter_scala()),
+            "SQL" => (Language::Sql, tree_sitter_sql()),
+            "Swift" => (Language::Swift, tree_sitter_swift()),
+            "Zig" => (Language::Zig, tree_sitter_zig()),
+            "Zsh" => (Language::Zsh, tree_sitter_zsh()),
             _ => unreachable!("unexpected language {language}"),
         }
     };
+    if lang == Language::Sql {
+        let (masked, mut ddl) = sql::prepare(src);
+        let mut parsed = parse_masked(path, src, masked.into(), lang, grammar, 0);
+        parsed.entities.append(&mut ddl);
+        parsed
+            .entities
+            .sort_by(|a, b| (a.start_line, &a.name).cmp(&(b.start_line, &b.name)));
+        return parsed;
+    }
     let masked = match lang {
         Language::TypeScript => std::borrow::Cow::Owned(mask::typescript(src, tsx)),
         Language::Bash => std::borrow::Cow::Owned(mask::bash(src)),
+        Language::Zsh => std::borrow::Cow::Owned(mask::zsh(src)),
+        Language::Java => std::borrow::Cow::Owned(mask::java(src)),
+        Language::Dart => std::borrow::Cow::Owned(mask::dart(src)),
+        Language::FSharp => std::borrow::Cow::Owned(mask::fsharp(src)),
+        Language::CSharp => std::borrow::Cow::Owned(mask::csharp(src)),
+        Language::Kotlin => std::borrow::Cow::Owned(mask::kotlin(src, path.ends_with(".kts"))),
+        Language::Swift => std::borrow::Cow::Owned(mask::swift(src)),
+        Language::OCaml if path.ends_with(".mli") => {
+            std::borrow::Cow::Owned(mask::ocaml_interface(src))
+        }
+        Language::JavaScript if flow => std::borrow::Cow::Owned(flow::mask(src)),
         Language::Rust => std::borrow::Cow::Owned(mask::rust(src)),
         Language::ObjectiveC => std::borrow::Cow::Owned(mask::objc(src)),
         _ => std::borrow::Cow::Borrowed(src),
@@ -392,13 +599,29 @@ fn parse_masked(
                 visit(root, src, lang as u32, LIMIT, &AtomicU32::new(0))
             }
             Language::Proto => proto::walk(root, src),
-            _ => secondary::walk(root, src, lang),
+            Language::Hcl => hcl::walk(root, src),
+            Language::Python
+            | Language::Rust
+            | Language::Bash
+            | Language::Ruby
+            | Language::ObjectiveC
+            | Language::Perl
+            | Language::Yaml => secondary::walk(root, src, lang),
+            _ => extra::walk(root, src, lang),
         };
         parsed.entities = out
             .rows
             .iter()
-            .map(|row| metadata(row, &out.names, src))
+            .map(|row| extra::adjust(row, src, lang, metadata(row, &out.names, src)))
             .collect();
+        #[cfg(feature = "parity")]
+        if js {
+            for (row, entity) in out.rows.iter().zip(&mut parsed.entities) {
+                if matches!(row.kind, Kind::Function | Kind::Method) {
+                    entity.parameter_names = Some(js_parameters::names(row, src));
+                }
+            }
+        }
         if line_offset > 0 {
             let bytes = src
                 .split_inclusive(|&b| b == b'\n')
@@ -407,6 +630,10 @@ fn parse_masked(
                 .sum();
             for entity in &mut parsed.entities {
                 entity.start_line = entity.start_line.saturating_sub(line_offset);
+                #[cfg(feature = "parity")]
+                {
+                    entity.name_line = entity.name_line.saturating_sub(line_offset);
+                }
                 entity.end_line = entity.end_line.saturating_sub(line_offset);
                 entity.source_start_byte = entity.source_start_byte.saturating_sub(bytes);
                 entity.source_end_byte = entity.source_end_byte.saturating_sub(bytes);
@@ -427,6 +654,16 @@ fn parse_masked(
             let mut detail = syntax_errors(root, src, line_offset);
             if out.exceeded {
                 detail.push_str(&format!("; AST nesting also exceeded the {LIMIT}-level walk limit, so declarations nested deeper than that were not extracted"))
+            } else if lang == Language::Go {
+                if let Some(lost) = go_gap::check(src, &out) {
+                    detail.push_str(&go_gap::detail(&lost));
+                    if lost.is_empty() {
+                        parsed
+                            .warnings
+                            .push(diagnostic(path, "W_GO_GRAMMAR_GAP", detail));
+                        break;
+                    }
+                }
             }
             parsed
                 .failures
@@ -444,10 +681,14 @@ pub fn parse_proto(path: &str, src: &[u8]) -> Parsed {
 }
 
 #[cfg(test)]
+#[path = "syntax/tests.rs"]
+mod language_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn lookup<'a>(parsed: &'a Parsed, kind: &str, name: &str) -> &'a Entity {
+    pub(super) fn lookup<'a>(parsed: &'a Parsed, kind: &str, name: &str) -> &'a Entity {
         parsed
             .entities
             .iter()

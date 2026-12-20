@@ -5,10 +5,23 @@ pub type Bindings<'a> = HashMap<String, Binding<'a>>;
 #[derive(Default)]
 pub struct Binding<'a> {
     pub(super) raw: Vec<String>,
+    pub(super) python_modules: Vec<String>,
     resolved: HashSet<&'a str>,
 }
 
 impl Binding<'_> {
+    pub fn python(module: &str, name: &str) -> Self {
+        let spec = if module.trim_matches('.').is_empty() {
+            format!("{module}{name}")
+        } else {
+            module.to_owned()
+        };
+        Self {
+            raw: vec![spec],
+            ..Default::default()
+        }
+    }
+
     pub fn matches(&self, path: &str, target: &str) -> bool {
         let same_go_package = |s: &str| {
             s.ends_with(".go")
@@ -23,6 +36,21 @@ impl Binding<'_> {
         }
         let base = stem(target);
         self.raw.iter().any(|s| {
+            if path.ends_with(".py") && s.starts_with('.') {
+                // In a bare relative import, each dot after the first
+                // moves up a package. This also applies to foreign targets
+                // that are not in the Python module registry.
+                let module = s.trim_start_matches('.');
+                let mut dir = directory(path);
+                for _ in 1..s.len() - module.len() {
+                    if dir.is_empty() {
+                        return false;
+                    }
+                    dir = directory(dir);
+                }
+                let key = modules::clean(dir, &module.replace('.', "/"));
+                return base == key || base.strip_suffix("/__init__") == Some(key.as_str());
+            }
             if !s.starts_with('.') && matches!(extension(s), "js" | "ts" | "jsx" | "tsx") {
                 return s == target;
             }
@@ -71,43 +99,135 @@ pub fn names(item: &str) -> (&str, &str) {
     (original, local)
 }
 
-fn python(content: &str, specs: &mut BTreeSet<String>, bind: &mut impl FnMut(&str, &str)) {
-    for c in
-        re!(r"(?m)^\s*import\s+([A-Za-z0-9_.]+)(?:\s+as\s+([A-Za-z0-9_]+))?").captures_iter(content)
-    {
-        specs.insert(c[1].to_owned());
-        bind(c.get(2).map_or(&c[1], |m| m.as_str()), &c[1]);
+fn python<'a>(
+    f: &File,
+    content: &str,
+    specs: &mut BTreeSet<String>,
+    modules: &modules::Modules<'a>,
+    bindings: &mut Bindings<'a>,
+) {
+    let mut bind = |local: &str, spec: &str, target: Option<&str>| {
+        if local.is_empty() {
+            return;
+        }
+        let entry = bindings.entry(local.into()).or_default();
+        entry.raw.push(spec.to_owned());
+        if let Some((i, ..)) = modules.resolve(&f.path, spec) {
+            entry.resolved.insert(modules.path(i));
+        }
+        if let Some(name) = target {
+            if name.starts_with('.') {
+                if let Some((i, ..)) = modules.resolve(&f.path, name) {
+                    let path = stem(modules.path(i));
+                    entry.python_modules.push(
+                        path.strip_suffix("/__init__")
+                            .unwrap_or(path)
+                            .replace('/', "."),
+                    );
+                }
+            } else {
+                entry.python_modules.push(name.to_owned());
+            }
+        }
+    };
+    let mut importlib = HashSet::from(["importlib".to_owned()]);
+    let mut functions = HashSet::from(["__import__".to_owned()]);
+    for c in re!(r"(?m)^\s*import\s+([^\n#]+)").captures_iter(content) {
+        for (i, item) in c[1].split(',').enumerate() {
+            let item = item.trim();
+            let Some(name) = re!(r"^[A-Za-z0-9_.]+").find(item).map(|s| s.as_str()) else {
+                continue;
+            };
+            if i == 0 && !name.trim_matches('.').is_empty() {
+                specs.insert(name.to_owned());
+            }
+            let alias = item[name.len()..]
+                .trim()
+                .strip_prefix("as ")
+                .and_then(|s| s.split_whitespace().next());
+            let first = name.split('.').next().unwrap();
+            let local = alias.unwrap_or(first);
+            if name == "importlib" {
+                importlib.insert(local.to_owned());
+            }
+            bind(
+                local,
+                name,
+                Some(if alias.is_some() { name } else { first }),
+            );
+        }
     }
     let joined = re!(r"\\\r?\n").replace_all(content, " ");
-    for c in re!(r"(?m)^\s*from\s+([A-Za-z0-9_.]+)\s+import\s+(?:\(([^)]*)\)|([^\n#]+))")
-        .captures_iter(&joined)
+    for c in
+        re!(r"(?m)^[ \t]*from[ \t]+([A-Za-z0-9_.]+)[ \t]+import\b[ \t]*").captures_iter(&joined)
     {
         let module = &c[1];
+        let tail = &joined[c.get(0).unwrap().end()..];
+        let items = if let Some(list) = tail.strip_prefix('(') {
+            // Recover at the next statement when a continued import
+            // never closes. A later function's ')' is not its terminator.
+            let Some(items) = re!(r"^((?:[^()#:;]|#[^\n]*)*)\)").captures(list) else {
+                continue;
+            };
+            let items = items.get(1).unwrap().as_str();
+            if items
+                .lines()
+                .any(|line| line.trim_start().starts_with("from "))
+            {
+                continue;
+            }
+            items
+        } else {
+            tail.split([';', '\n', '#']).next().unwrap()
+        };
         let relative = module.trim_matches('.').is_empty();
         if !relative {
             specs.insert(module.into());
         }
-        for item in c.get(2).or_else(|| c.get(3)).unwrap().as_str().split(',') {
+        for item in items
+            .lines()
+            .flat_map(|line| line.split('#').next().unwrap().split(','))
+        {
             let (name, local) = names(item);
             if name.is_empty() || name == "*" {
                 continue;
             }
-            if relative {
-                let target = format!("{module}{name}");
-                specs.insert(target.clone());
-                bind(local, &target);
-            } else {
-                if !module.contains('.') {
-                    specs.insert(format!("{module}.{name}"));
-                }
-                bind(local, module);
+            if module == "importlib" && name == "import_module" {
+                functions.insert(local.to_owned());
             }
+            let child = if relative {
+                format!("{module}{name}")
+            } else {
+                format!("{module}.{name}")
+            };
+            if relative || !module.contains('.') {
+                specs.insert(child.clone());
+            }
+            let submodule = modules.resolve(&f.path, &child).map(|_| child.as_str());
+            bind(local, if relative { &child } else { module }, submodule);
         }
     }
-    for c in re!(r#"\b(?:importlib\s*\.\s*import_module|__import__)\s*\(\s*["']([^"']+)["']"#)
+    let constants = std::cell::OnceCell::new();
+    for c in re!(r"(?m)\b([a-zA-Z_]\w*)\s*(\.\s*import_module)?\s*\(\s*([^,\n)]+)")
         .captures_iter(content)
     {
-        specs.insert(c[1].trim().into());
+        if !(if c.get(2).is_some() {
+            importlib.contains(&c[1])
+        } else {
+            functions.contains(&c[1])
+        }) {
+            continue;
+        }
+        if let Some(lit) = re!(r#"^["']([^"']+)["']"#).captures(&c[3]) {
+            specs.insert(lit[1].trim().to_owned());
+        }
+        if let Some(spec) =
+            routes::expression(&c[3], constants.get_or_init(|| routes::constants(content)))
+        {
+            if !spec.trim().is_empty() {
+                specs.insert(spec.trim().to_owned());
+            }
+        }
     }
 }
 
@@ -131,6 +251,9 @@ pub fn scan<'a>(
         }
     };
     let ext = extension(&f.path).to_ascii_lowercase();
+    if ext == "rs" {
+        modules::rust_bindings(content, &mut bind);
+    }
     let lines = content.lines().take_while(|line| line.len() < 65536);
     match ext.as_str() {
         "go" => {
@@ -221,8 +344,35 @@ pub fn scan<'a>(
                 }
             }
         }
-        "py" => python(content, &mut specs, &mut bind),
-        _ if f.language == "Python" => python(content, &mut BTreeSet::new(), &mut bind),
+        "py" => python(f, content, &mut specs, modules, &mut bindings),
+        _ if f.language == "Python" => {
+            python(f, content, &mut BTreeSet::new(), modules, &mut bindings)
+        }
+        "kt" | "kts" => {
+            // IMPORTS is file-oriented. A Kotlin function can instead be
+            // declared at package scope in a differently named .kt file,
+            // so retain the authored name for the call resolver as well.
+            let spec = re!(r"^\s*import\s+(?:static\s+)?([A-Za-z0-9_.*]+)");
+            for line in lines {
+                if let Some(c) = spec.captures(line) {
+                    specs.insert(c[1].to_owned());
+                }
+            }
+            let imported = re!(
+                r"(?m)^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?"
+            );
+            for c in imported.captures_iter(content) {
+                let module = &c[1];
+                if module.ends_with(".*") {
+                    continue;
+                }
+                let local = c.get(2).map_or_else(
+                    || module.rsplit('.').next().unwrap(),
+                    |alias| alias.as_str(),
+                );
+                bind(local, module);
+            }
+        }
         ext => {
             let re = match ext {
                 "sh" | "bash" | "zsh" => re!(r#"^\s*(?:source|\.)\s+["']?([^"'\s]+)"#),
@@ -233,7 +383,7 @@ pub fn scan<'a>(
                 "cue" => re!(r#"^\s*import\s+(?:\(\s*)?"([^"]+)""#),
                 "ex" | "exs" => re!(r"^\s*(?:alias|import|require|use)\s+([A-Za-z0-9_.]+)"),
                 "gradle" | "groovy" | "gvy" => re!(r"^\s*import\s+([A-Za-z0-9_.]+)"),
-                "java" | "kt" | "kts" | "scala" | "sc" | "sbt" => {
+                "java" | "scala" | "sc" | "sbt" => {
                     re!(r"^\s*import\s+(?:static\s+)?([A-Za-z0-9_.*]+)")
                 }
                 "lua" => re!(r#"require\s*(?:\(|\s)\s*["']([^"']+)["']"#),
@@ -283,4 +433,72 @@ pub fn scan<'a>(
         emit(r);
     }
     bindings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn python_runtime_imports_expand_only_known_constants() {
+        let file = File {
+            path: "loader.py".into(),
+            language: "Python".into(),
+            ..Default::default()
+        };
+        let inv = Inventory::default();
+        let modules = modules::Modules::new(&inv);
+        let mut imports = Vec::new();
+        scan(
+            &file,
+            r#"
+PREFIX = "acme"
+MODULE = Fr"{PREFIX}.handlers"
+__import__(MODULE)
+__import__(f"{PREFIX}.tasks")
+__import__(rf"{unknown}.other")
+__import__(f"{PREFIX!r}.unknown")
+"#,
+            &modules,
+            &mut |r| imports.push(r.to_id),
+        );
+        assert_eq!(
+            imports,
+            [
+                "external:import:acme.handlers",
+                "external:import:acme.tasks"
+            ]
+        );
+    }
+
+    #[test]
+    fn kotlin_top_level_function_and_import_aliases() {
+        let file = File {
+            path: "src/p/Main.kt".into(),
+            language: "Kotlin".into(),
+            ..Default::default()
+        };
+        let inv = Inventory::default();
+        let modules = modules::Modules::new(&inv);
+        let bindings = scan(
+            &file,
+            "import org.p.api.flatten\nimport org.p.Type as Name\nimport org.p.wild.*",
+            &modules,
+            &mut |_| {},
+        );
+        assert!(bindings["flatten"].matches(&file.path, "src/org/p/api/Module.kt"));
+        assert!(bindings.contains_key("Name"));
+        assert!(!bindings.contains_key("Type"));
+        assert!(!bindings.contains_key("*"));
+    }
+
+    #[test]
+    fn relative_python_ffi_modules_use_their_own_directory() {
+        let sibling = Binding::python(".", "compute");
+        let parent = Binding::python("..", "compute");
+        let source = "pkg/sub/app.py";
+        assert!(sibling.matches(source, "pkg/sub/compute.c"));
+        assert!(!sibling.matches(source, "pkg/compute.c"));
+        assert!(parent.matches(source, "pkg/compute.c"));
+        assert!(!parent.matches(source, "pkg/sub/compute.c"));
+    }
 }

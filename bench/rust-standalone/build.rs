@@ -12,11 +12,18 @@ fn main() {
         path.join("api.h").exists(),
         "set TREE_SITTER_DIR to the pinned Tree-sitter native sources"
     );
+    // Each grammar ships its own Tree-sitter parser.h. Build the vendored
+    // grammars with their own include root so angle-bracket includes (Dart)
+    // and quoted includes both resolve to the pinned header.
+    let mut vendored = Vec::new();
     let mut native = cc::Build::new();
     native
         .warnings(false)
         .flag_if_supported("-std=gnu11")
         .opt_level(2);
+    // The full grammar is used only by the raw parser API. Production fast
+    // snapshots use the same structural C/C++ scanner as the Go fast profile.
+    let raw = env::var_os("CARGO_FEATURE_PARITY").is_some();
     for dir in [
         "",
         "javascript",
@@ -28,7 +35,19 @@ fn main() {
         "ruby",
         "yaml",
         "protobuf",
-    ] {
+        "cue",
+        "elixir",
+        "hcl",
+        "java",
+        "kotlin",
+        "lua",
+        "ocaml",
+        "php",
+        "scala",
+    ]
+    .into_iter()
+    .chain(["c", "cpp"].into_iter().filter(|_| raw))
+    {
         let dir = path.join(dir);
         println!("cargo:rerun-if-changed={}", dir.display());
         for entry in fs::read_dir(dir).unwrap() {
@@ -40,15 +59,43 @@ fn main() {
             }
         }
     }
-    for name in ["objc", "perl", "rust"] {
+    for name in [
+        "objc", "perl", "rust", "clojure", "csharp", "dart", "erlang", "fsharp", "haskell",
+        "julia", "r", "swift", "zig",
+    ] {
         let dir = PathBuf::from("../../internal/sem/grammars").join(name);
         println!("cargo:rerun-if-changed={}", dir.display());
-        native.file(dir.join("parser.c"));
-        if dir.join("scanner.c").exists() {
-            native.file(dir.join("scanner.c"));
-        }
+        vendored.push((name, dir));
     }
-    native.compile("grammars");
+    for dir in ["../../internal/sem/pgsql/src", "../../internal/sem/zsh"] {
+        let path = PathBuf::from(dir);
+        println!("cargo:rerun-if-changed={dir}");
+        native
+            .file(path.join("parser.c"))
+            .file(path.join("scanner.c"));
+    }
+    std::thread::scope(|scope| {
+        // Keep a bound on native compilation. Several generated parsers are
+        // tens of MB and compiling one process per grammar can exhaust RAM.
+        for group in vendored.chunks(5) {
+            scope.spawn(move || {
+                for (name, dir) in group {
+                    let mut grammar = cc::Build::new();
+                    grammar
+                        .warnings(false)
+                        .flag_if_supported("-std=gnu11")
+                        .opt_level(2)
+                        .include(dir)
+                        .file(dir.join("parser.c"));
+                    if dir.join("scanner.c").exists() {
+                        grammar.file(dir.join("scanner.c"));
+                    }
+                    grammar.compile(&format!("grammar_{name}"));
+                }
+            });
+        }
+        native.compile("grammars");
+    });
     cc::Build::new()
         .cpp(true)
         .warnings(false)

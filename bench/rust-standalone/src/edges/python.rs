@@ -78,7 +78,24 @@ impl Calls<'_> {
                 continue;
             }
             let tail = pieces.collect::<Vec<_>>().join("/");
-            for module in &bound.raw {
+            // os.path delegates to these local stdlib modules. Do not
+            // turn those fallback hints into external imports.
+            if bound.raw.iter().any(|module| {
+                module == "os.path"
+                    || (module == "os" && alias == "os" && tail.split('/').next() == Some("path"))
+                    || (module == "os" && alias == "path" && tail.is_empty())
+            }) {
+                names
+                    .entry(name)
+                    .or_default()
+                    .extend(["os/path", "genericpath", "posixpath", "ntpath"].map(str::to_owned));
+            }
+            // An unrenamed relative import binds the module itself.
+            // Single-selector method calls go through the receiver pass.
+            if tail.is_empty() && bound.raw.iter().all(|s| s.trim_start_matches('.') == alias) {
+                continue;
+            }
+            for module in &bound.python_modules {
                 if module == alias && tail.is_empty() {
                     continue;
                 }

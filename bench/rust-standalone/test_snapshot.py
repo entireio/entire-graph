@@ -23,6 +23,27 @@ service API { rpc Send(Ping) returns (Ping) {} }
         "cmd.ts": """export function run(): string { return '<&>' }
 export function main() { return run() }
 """,
+        "express.js": (Path(__file__).parent / "profile/route-fixture.js").read_text(),
+        "src/app/items/[id]/route.ts": "export function GET() { return 'ok' }\n",
+        "tools.ts": "export function handleMCPToolCall() { return true }\n",
+        "scripts/main.py": "from scripts.check import check\ndef run():\n    return check()\n",
+        "compose.yaml": """services:
+  cache:
+    image: redis
+  web:
+    image: example
+    depends_on:
+      - cache
+    environment:
+      - ENV_NAME=value
+    ports:
+      - "8080:80"
+""",
+        "main.tf": """resource "aws_vpc" "main" {}
+resource "aws_subnet" "first" {
+  vpc_id = aws_vpc.main.id
+}
+""",
         "lib.c": "int add(int a, int b) { return a + b; }\n",
         "config.json": '{\n  "enabled": true\n}\n',
         "scripts/check.py": "def check():\n    return True\n",
@@ -61,6 +82,18 @@ def check(go, rust):
         summary = json.loads(result.splitlines()[-1])
         if not summary["partial_failures"] or not summary["completeness"]["relations"]["CALLS"]:
             raise AssertionError("fixture must exercise diagnostics and call resolution")
+        edges = [row for row in map(json.loads, result.splitlines()) if row.get("record_type") == "relation"]
+        for kind, source, target in [
+            ("HANDLES_ROUTE", "express.js:function:home", "external:route:/hello"),
+            ("HANDLES_TOOL", "handleMCPToolCall", "handleMCPToolCall"),
+            ("CALLS", "main.py:function:run", "check.py:function:check"),
+            ("RESOURCE_DEPENDS_ON", "compose.service.web", "compose.service.cache"),
+            ("CONFIGURES", "compose.service.web", "compose/env/ENV_NAME"),
+            ("RESOURCE_DEPENDS_ON", "aws_subnet.first", "aws_vpc.main"),
+        ]:
+            if not any(row["type"] == kind and row["from_id"].endswith(source)
+                       and row["to_id"].endswith(target) for row in edges):
+                raise AssertionError(f"missing expected {kind} edge from {source} to {target}")
         print("Matched", len(result), "bytes", summary["stats"])
 
 

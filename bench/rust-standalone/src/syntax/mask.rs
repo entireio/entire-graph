@@ -26,6 +26,20 @@ pattern!(
     r"^&(#([xX][0-9a-fA-F]{1,6}|[0-9]{1,5})|[A-Za-z]{1,30});"
 );
 
+pub(super) fn dart(input: &[u8]) -> Vec<u8> {
+    // The pinned Dart grammar knows "abstract class", but newer class
+    // modifiers (which can be stacked) require a position-preserving mask.
+    pattern!(
+        MODIFIERS,
+        r"\b((?:(?:final|base|interface|sealed|mixin)\s+)+)class\b"
+    );
+    let mut out = input.to_vec();
+    for cap in MODIFIERS.captures_iter(input) {
+        blank(&mut out[cap.get(1).unwrap().range()]);
+    }
+    out
+}
+
 pub(super) fn typescript(input: &[u8], tsx: bool) -> Vec<u8> {
     let mut masked = input.to_vec();
     for m in BARE_IMPORT.captures_iter(input) {
@@ -420,4 +434,386 @@ pub(super) fn objc(input: &[u8]) -> Vec<u8> {
         }
     }
     src
+}
+
+pub(super) fn csharp(src: &[u8]) -> Vec<u8> {
+    pattern!(PRE, r"(?m)^[ \t]*#[^\n]*");
+    pattern!(CAST, r"\*+\(\s*[A-Za-z_@][\w<>,.\s]*?\*+\s*\)");
+    pattern!(ASYNC, r"[(,]\s*(async)\s*[,)]");
+    pattern!(DICT, r"\{\s*\[[^\]\n]+\]\s*=\s*[^{}\n]+\}");
+    let mut out = src.to_vec();
+    if out.starts_with(&[0xef, 0xbb, 0xbf]) {
+        out[..3].fill(b' ')
+    }
+    for cap in CAST.find_iter(src) {
+        for c in &mut out[cap.range()] {
+            if *c == b'*' {
+                *c = b' '
+            }
+        }
+    }
+    for cap in ASYNC.captures_iter(src) {
+        out[cap.get(1).unwrap().range()].copy_from_slice(b"arg__");
+    }
+    replace(&mut out, &DICT, b"{}");
+    replace(&mut out, &PRE, b"");
+    out
+}
+pub(super) fn java(src: &[u8]) -> Vec<u8> {
+    pattern!(MODULE, r"(?m)^\s*import\s+(module)\s+");
+    pattern!(
+        ANNOTATION,
+        r"@[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\s*\.\.\."
+    );
+    let mut out = src.to_vec();
+    for cap in MODULE.captures_iter(src) {
+        out[cap.get(1).unwrap().range()].fill(b' ')
+    }
+    for m in ANNOTATION.find_iter(src) {
+        out[m.start()..m.end() - 3].fill(b' ')
+    }
+    out
+}
+pub(super) fn zsh(src: &[u8]) -> Vec<u8> {
+    let mut out = src.to_vec();
+    let mut i = 0;
+    while i + 1 < src.len() {
+        if src[i..].starts_with(b">|") {
+            out[i + 1] = b' '
+        }
+        if !src[i..].starts_with(b"${") {
+            i += 1;
+            continue;
+        }
+        let mut depth = 1;
+        let start = i;
+        i += 2;
+        while depth > 0 && i < src.len() {
+            match src[i] {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => {}
+            }
+            i += 1;
+        }
+        if depth != 0 {
+            break;
+        }
+        let inner = &src[start + 2..i - 1];
+        if matches!(inner.first(), Some(b'(' | b'+'))
+            || [
+                &b"${"[..],
+                b":#",
+                b":|",
+                b":gs",
+                b":h",
+                b"[(I",
+                b"[(r",
+                b"[(R",
+            ]
+            .iter()
+            .any(|token| inner.windows(token.len()).any(|w| w == *token))
+        {
+            pad(&mut out[start..i], b"0")
+        }
+    }
+    for line in out.split_mut(|&b| b == b'\n') {
+        match line.trim_ascii() {
+            b"() {" => pad(line, b"f(){"),
+            b"function {" => pad(line, b"anon() {"),
+            _ => {}
+        }
+    }
+    bash(&out)
+}
+pub(super) fn ocaml_interface(src: &[u8]) -> Vec<u8> {
+    pattern!(VAL, r"^(\s*)val\s+(\([^)\n]*\)|[A-Za-z_][\w']*)\b");
+    let mut out = src.to_vec();
+    let mut continuation = false;
+    let mut depth = 0usize;
+    for line in out.split_mut(|&b| b == b'\n') {
+        let t = line.trim_ascii();
+        if continuation && (t.starts_with(b":") || t.starts_with(b"->") || t.starts_with(b"*")) {
+            line.fill(b' ');
+            continue;
+        }
+        continuation = false;
+        if depth == 0 {
+            if let Some(cap) = VAL.captures(line) {
+                let replacement = [&cap[1], b"let ", &cap[2], b" = ()"].concat();
+                pad(line, &replacement);
+                continuation = true;
+                continue;
+            }
+        }
+        for word in t.split(|c| c.is_ascii_whitespace()) {
+            match word {
+                b"sig" => depth += 1,
+                b"end" => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+pub(super) fn swift(src: &[u8]) -> Vec<u8> {
+    pattern!(THROWS, r"throws\([A-Za-z_][A-Za-z0-9_.<>]*\)");
+    pattern!(
+        WRAPPER,
+        r"(?m)^([ \t]*@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?[ \t]+)(?:var|let)\s+"
+    );
+    pattern!(FOR, r"(?m)^(\s*)for try await (\w+) in try ([^\n{]+)\{");
+    pattern!(MULTI, r#"(?s)""".*?""""#);
+    let mut out = src.to_vec();
+    replace(&mut out, &THROWS, b"throws");
+    for c in WRAPPER.captures_iter(src) {
+        out[c.get(1).unwrap().range()].fill(b' ')
+    }
+    for c in FOR.captures_iter(src) {
+        let replacement = [&c[1], b"for ", &c[2], b" in ", &c[3], b"{"].concat();
+        pad(&mut out[c.get(0).unwrap().range()], &replacement)
+    }
+    for m in MULTI.find_iter(src) {
+        blank(&mut out[m.range()]);
+        out[m.start()..m.start() + 2].fill(b'"')
+    }
+    out
+}
+pub(super) fn kotlin(src: &[u8], script: bool) -> Vec<u8> {
+    pattern!(PREFIX, r#"\bsuspend\s+\{|\$+\s*""#);
+    pattern!(FUN, r"\bfun\s+interface\s+[A-Za-z_]");
+    pattern!(GENERIC, r"\b([A-Za-z_]\w*)<[^<>\n(){}]+>(\(|\s*\{)");
+    pattern!(ARR, r"=\s*\[\]");
+    pattern!(OVERRIDE, r"\boverride\(\)");
+    pattern!(COMMA, r",\s*\n\s*[\])]");
+    pattern!(OPTIONS, r"(?ms)( withOptions \{[^}]*\})");
+    pattern!(VIEW, r"(?m)findViewById\([^\n]*\)\.[^\n]*=[^\n]*");
+    pattern!(GRADLE, r"(?m)^[^\n]*\.value = (?:listOf\([^)]*\)|[^\n]+)");
+    pattern!(OPEN, r"(?s)\ballOpen\s*\{[^}]*\}");
+    let mut out = src.to_vec();
+    for m in PREFIX.find_iter(src) {
+        out[m.start()..m.end() - 1].fill(b' ')
+    }
+    for m in FUN.find_iter(src) {
+        out[m.start()..m.start() + 3].fill(b' ')
+    }
+    for c in GENERIC.captures_iter(src) {
+        pad(
+            &mut out[c.get(0).unwrap().range()],
+            &[&c[1], &c[2]].concat(),
+        )
+    }
+    replace(&mut out, &ARR, b"= 0");
+    replace(&mut out, &OVERRIDE, b"masked__()");
+    for m in COMMA.find_iter(src) {
+        out[m.start()] = b' '
+    }
+    for m in OPTIONS.find_iter(src) {
+        blank(&mut out[m.range()]);
+    }
+    replace(&mut out, &VIEW, b"findViewById(R.id.masked)");
+    if script {
+        for (regex, replacement) in [
+            (&*GRADLE, &b"maskedGradleOptionValue()"[..]),
+            (&*OPEN, b"run {}"),
+        ] {
+            for m in regex.find_iter(src) {
+                let lines = &mut out[m.range()];
+                blank(lines);
+                if let Some(line) = lines.split_mut(|&c| c == b'\n').next() {
+                    pad(line, replacement)
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The F# grammar supports ordinary interpolation, but rejects verbatim,
+/// multi-dollar and escaped-brace variants. Remove their sigils, leaving
+/// verbatim escaping and all source spans intact.
+pub(super) fn fsharp(input: &[u8]) -> Vec<u8> {
+    fsharp_scan(input, false, 0)
+}
+
+// Both scans must agree on where a literal ends. During call resolution,
+// leave an operand in place of each literal and retain byte and line offsets.
+pub(crate) fn fsharp_calls(source: &str) -> String {
+    String::from_utf8(fsharp_scan(source.as_bytes(), true, 32)).unwrap()
+}
+
+// Go's unqualified parenthesized and juxtaposition scans skip the entire
+// string. Only the pipeline and qualified scans look through interpolation.
+pub(crate) fn fsharp_direct(source: &str) -> String {
+    String::from_utf8(fsharp_scan(source.as_bytes(), true, 0)).unwrap()
+}
+
+// Keep only the expressions of interpolated strings visible to call scanning.
+// A format/alignment suffix starts at the top level, never in e.g. pair(x,y).
+fn interpolation_ranges(s: &[u8], dollars: usize) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    while i < s.len() {
+        if s[i] != b'{' {
+            i += 1;
+            continue;
+        }
+        let open = i;
+        while s.get(i) == Some(&b'{') {
+            i += 1;
+        }
+        if ((i - open) / dollars) % 2 == 0 {
+            continue;
+        }
+        let start = i;
+        let mut end = None;
+        let mut depth = 0usize;
+        let mut comment = 0usize;
+        while i < s.len() {
+            if s[i..].starts_with(b"(*") {
+                comment += 1;
+                i += 2;
+            } else if comment > 0 && s[i..].starts_with(b"*)") {
+                comment -= 1;
+                i += 2;
+            } else if comment > 0 {
+                i += 1;
+            } else if s[i..].starts_with(b"//") {
+                i += s[i..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .unwrap_or(s.len() - i);
+            } else if depth == 0 && s[i] == b'}' {
+                let close = i;
+                while s.get(i) == Some(&b'}') {
+                    i += 1;
+                }
+                if i - close >= dollars {
+                    ranges.push(start..end.unwrap_or(close));
+                    break;
+                }
+            } else {
+                match s[i] {
+                    b'(' | b'[' | b'{' => depth += 1,
+                    b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                    b':' | b',' if depth == 0 && end.is_none() => end = Some(i),
+                    _ => {}
+                }
+                i += 1;
+            }
+        }
+    }
+    ranges
+}
+
+fn fsharp_scan(input: &[u8], calls: bool, remaining: u8) -> Vec<u8> {
+    let mut out = input.to_vec();
+    let mut i = 0;
+    while i < input.len() {
+        let token = i;
+        let mut literal = false;
+        let mut interpolation = None;
+        if input[i..].starts_with(b"//") {
+            i += input[i..]
+                .iter()
+                .position(|b| *b == b'\n')
+                .unwrap_or(input.len() - i);
+        } else if input[i..].starts_with(b"(*") {
+            let mut depth = 1;
+            i += 2;
+            while i < input.len() && depth > 0 {
+                if input[i..].starts_with(b"(*") {
+                    depth += 1;
+                    i += 2
+                } else if input[i..].starts_with(b"*)") {
+                    depth -= 1;
+                    i += 2
+                } else {
+                    i += 1
+                }
+            }
+        } else if input[i..].starts_with(b"'\"'") {
+            literal = true;
+            i += 3
+        } else if matches!(input[i], b'@' | b'$' | b'"') {
+            let start = i;
+            let mut verbatim = false;
+            let mut dollars = 0;
+            while let Some(c) = input.get(i) {
+                match c {
+                    b'$' => dollars += 1,
+                    b'@' if !verbatim => verbatim = true,
+                    _ => break,
+                }
+                i += 1;
+            }
+            if input.get(i) != Some(&b'"') {
+                continue;
+            }
+            literal = true;
+            let quote = i;
+            let triple = !verbatim && input[i..].starts_with(b"\"\"\"");
+            if triple {
+                i += 3;
+                i += input[i..]
+                    .windows(3)
+                    .position(|s| s == b"\"\"\"")
+                    .map_or(input.len() - i, |pos| pos + 3);
+            } else {
+                i += 1;
+                while i < input.len() {
+                    let c = input[i];
+                    i += 1;
+                    if verbatim && c == b'"' && input.get(i) == Some(&b'"') {
+                        i += 1
+                    } else if c == b'"' {
+                        break;
+                    } else if !verbatim && c == b'\\' && i < input.len() {
+                        i += 1
+                    }
+                }
+            }
+            if calls && dollars > 0 && remaining > 0 {
+                interpolation = Some((quote + 1, dollars));
+            }
+            if !calls
+                && dollars > 0
+                && (verbatim
+                    || dollars > 1
+                    || !triple
+                        && input[quote + 1..i]
+                            .windows(2)
+                            .any(|s| matches!(s, b"{{" | b"}}")))
+            {
+                out[start..quote].fill(b' ');
+                if verbatim {
+                    out[quote - 1] = b'@'
+                }
+            }
+        } else {
+            i += 1;
+            continue;
+        }
+        if calls {
+            for b in &mut out[token..i] {
+                if *b != b'\n' {
+                    *b = b' ';
+                }
+            }
+            if literal {
+                out[token] = b'0';
+            }
+            if let Some((base, dollars)) = interpolation {
+                for part in interpolation_ranges(&input[base..i], dollars) {
+                    let span = base + part.start..base + part.end;
+                    out[span.clone()].copy_from_slice(&fsharp_scan(
+                        &input[span],
+                        true,
+                        remaining - 1,
+                    ));
+                }
+            }
+        }
+    }
+    out
 }

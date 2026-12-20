@@ -25,6 +25,7 @@ fn simple(kind: &str, name: &str, sig: &str, start: usize, end: usize, block: &s
         ..Default::default()
     }
 }
+mod graphql;
 pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
     let mut result = Parsed::default();
     let out = &mut result.entities;
@@ -32,6 +33,20 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
     let lines: Vec<_> = text.split('\n').collect();
     let filename = path.rsplit('/').next().unwrap();
     let stem = filename.rsplit_once('.').map_or(filename, |x| x.0);
+    if matches!(lang, "Vue" | "Svelte") {
+        out.push(simple(
+            "component",
+            stem,
+            &format!("{lang} component {stem}"),
+            1,
+            lines.len(),
+            stem,
+        ));
+        if lang == "Vue" {
+            out.extend(parse(path, "HTML", src).entities);
+        }
+        return result;
+    }
     match lang {
         "Dockerfile" => {
             let mut stages = lines
@@ -82,6 +97,9 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
                 lines.len(),
                 &text,
             ));
+            if lang == "GraphQL" {
+                graphql::fields(&text, out);
+            }
             return result;
         }
     }
