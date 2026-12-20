@@ -27,8 +27,8 @@ import (
 //     treated as an empty cache, never as an error and never as a reason to serve what it
 //     happened to contain.
 //   - The window is NOT part of the key. A summary is a whole-file fact with no notion of
-//     --since; windowing happens after merge, from record timestamps. So one warm cache serves
-//     every window, and no --since can ever read another's answer.
+//     --since. Before merging, the collector rescans files crossing the cutoff or replaying
+//     older calls and usage. These filtered summaries never replace the full-file memo.
 //
 // v2: summaryCall carries a follow-up class (Disp), request-relative (never released).
 // v3: the class is delivery-relative with error/censored/ineligible outcomes. A v2 memo's classes

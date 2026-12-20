@@ -1834,3 +1834,66 @@ func TestStatsSinceFiltersCallsWithinSession(t *testing.T) {
 		}
 	}
 }
+
+func TestStatsSinceExcludesReplaysAcrossTranscripts(t *testing.T) {
+	t.Parallel()
+	sessions, cache := t.TempDir(), t.TempDir()
+	old, recent := statsTime(-60*24*time.Hour), statsTime(-time.Hour)
+	query := map[string]any{"command": "entire graph query --query x"}
+	usage := func(ts string) string {
+		return usageBlocksLine(t, ts, "billed", []any{textBlock("ok")}, 100, 0, 0, 9)
+	}
+	// The new transcript sorts before the original. A replay must neither
+	// count as a new query nor look like a follow-up to the real new query.
+	writeTranscript(t, sessions, "s.jsonl",
+		toolUseLine(t, recent, "Bash", "new", query),
+		toolResultLine(t, recent, "new", "1. pkg/a.go:1-5 A"),
+		toolUseLine(t, recent, "Bash", "replayed", query),
+		toolResultLine(t, recent, "replayed", "stale"),
+		usage(recent),
+	)
+	dir := filepath.Join(sessions, "s", "subagents")
+	writeTranscript(t, dir, "original.jsonl", toolUseLine(t, old, "Bash", "replayed", query), usage(old))
+	// Force the memo on. A small fixture alone wouldn't exercise it.
+	for i := 2; i < statsCacheMinTranscripts; i++ {
+		writeTranscript(t, dir, fmt.Sprintf("empty-%d.jsonl", i), "{}")
+	}
+	args := []string{"--sessions-dir", sessions, "--cache-dir", cache, "--format", "json", "--since"}
+	for i, window := range []string{"7d", "all", "7d"} {
+		r := runStatsJSON(t, append(args, window)...)
+		if i == 2 && r.TranscriptsFromCache != statsCacheMinTranscripts-1 {
+			t.Fatalf("warm 7d: cache hits=%d, expected only the replay file to be rescanned", r.TranscriptsFromCache)
+		}
+		if window == "all" {
+			if r.GraphCalls != 2 || r.SessionTokens.Input != 100 || r.TranscriptsFromCache != statsCacheMinTranscripts {
+				t.Fatalf("all: graph=%d input=%d cache hits=%d", r.GraphCalls, r.SessionTokens.Input, r.TranscriptsFromCache)
+			}
+		} else if r.GraphCalls != 1 || r.GraphReturnedBytes != int64(len("1. pkg/a.go:1-5 A")) || r.GraphLocateRequery != 0 || r.GraphLocateCensored != 1 || r.SessionTokens.Input != 0 {
+			t.Fatalf("7d: graph=%d bytes=%d requery=%d censored=%d input=%d", r.GraphCalls, r.GraphReturnedBytes, r.GraphLocateRequery, r.GraphLocateCensored, r.SessionTokens.Input)
+		}
+	}
+}
+
+func TestStatsSinceSkipsReplayedUsageInMixedTranscript(t *testing.T) {
+	t.Parallel()
+	sessions := t.TempDir()
+	cutoff := time.Now().UTC().Add(-time.Hour)
+	old, recent := cutoff.Add(-time.Nanosecond).Format(time.RFC3339Nano), cutoff.Format(time.RFC3339Nano)
+	writeTranscript(t, sessions, "s.jsonl",
+		usageBlocksLine(t, old, "old", []any{textBlock("ok")}, 100, 0, 0, 9),
+		usageBlocksLine(t, recent, "old", []any{textBlock("ok")}, 100, 0, 0, 9),
+		usageLine(t, recent, 7, 0, 0, 0),
+		usageLine(t, "", 3, 0, 0, 0),
+	)
+	files, err := listTranscriptFiles(sessions, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	collector := newStatsCollector()
+	collector.run(files, cutoff)
+	var r statsResponse
+	collector.finish(&r, cutoff)
+	if r.SessionTokens.Input != 10 || r.SessionTokens.Output != 0 {
+		t.Fatalf("replayed usage counted again: %+v", r.SessionTokens)
+	}
+}
