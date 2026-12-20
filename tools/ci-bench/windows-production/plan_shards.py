@@ -10,7 +10,7 @@ import math
 import re
 import sys
 from collections import defaultdict
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PureWindowsPath
 from typing import Any, Iterable
 
 import targets
@@ -63,29 +63,15 @@ def write_json(path: Path, value: Any) -> None:
     temporary.replace(path)
 
 
-def _safe_relative_directory(value: Any, label: str) -> str:
-    if (
-        not isinstance(value, str)
-        or not value
-        or "\\" in value
-        or "\x00" in value
-        or value.startswith("/")
-        or value.endswith("/")
-        or "//" in value
-        or any(component in ("", ".", "..") for component in value.split("/"))
-    ):
-        raise ValueError(f"{label} must be a non-empty normalized POSIX path")
-    path = PurePosixPath(value)
-    # PurePosixPath normalizes repeated separators and trailing separators, so
-    # compare its rendering with the original to enforce a canonical path.
-    if (
-        path.is_absolute()
-        or ".." in path.parts
-        or "." in path.parts
-        or str(path) != value
-    ):
-        raise ValueError(f"{label} is unsafe or not normalized: {value!r}")
-    return value
+def _is_safe_relative_directory(value: Any) -> bool:
+    if not isinstance(value, str) or "\\" in value or "\x00" in value:
+        return False
+    # Check raw components before pathlib can collapse empty or dot segments.
+    # The Windows runner joins each component separately, so none may set a drive.
+    return all(
+        part not in ("", ".", "..") and not PureWindowsPath(part).drive
+        for part in value.split("/")
+    )
 
 
 def load_settings(path: Path) -> dict[str, Any]:
@@ -138,14 +124,10 @@ def load_settings(path: Path) -> dict[str, Any]:
         if (
             not isinstance(argument, str)
             or not argument.startswith("./")
-            or "\\" in argument
             or any(character.isspace() for character in argument)
+            or not _is_safe_relative_directory(argument[2:])
         ):
             raise ValueError(f"{path}: unsafe heavy package argument {argument!r}")
-        try:
-            _safe_relative_directory(argument[2:], f"{path}: heavy package argument")
-        except ValueError:
-            raise ValueError(f"{path}: unsafe heavy package argument {argument!r}") from None
         if not isinstance(import_path, str) or not import_path or any(c.isspace() for c in import_path):
             raise ValueError(f"{path}: unsafe heavy package importPath {import_path!r}")
         if (
@@ -348,9 +330,9 @@ def load_inventories(
             "goToolDirectoryPrependedToPath": True,
         }:
             raise ValueError(f"{path}: direct binary listing contract is missing or unexpected")
-        relative = _safe_relative_directory(
-            value.get("packageDirectoryRelative"), f"{path}: packageDirectoryRelative"
-        )
+        relative = value.get("packageDirectoryRelative")
+        if not _is_safe_relative_directory(relative):
+            raise ValueError(f"{path}: unsafe or non-normalized packageDirectoryRelative {relative!r}")
         if not isinstance(roots, list) or not roots:
             raise ValueError(f"{path}: roots must be a non-empty list")
         names: set[str] = set()
