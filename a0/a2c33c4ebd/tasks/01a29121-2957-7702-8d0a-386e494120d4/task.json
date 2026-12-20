@@ -1,0 +1,23 @@
+{
+  "tool_use_id": "01a29121-2957-7702-8d0a-386e494120d4",
+  "agent_id": "01a29121-2957-7702-8d0a-386e494120d4",
+  "subagent_type": "worker",
+  "files": [
+    "bench/rust-standalone/src/edges/routes.rs",
+    "bench/rust-standalone/parity/coverage.py",
+    "bench/rust-standalone/parity/direct.py",
+    "bench/rust-standalone/parity/README.md",
+    "bench/rust-standalone/parity/replay.py",
+    "bench/rust-standalone/parity/direct.go.txt",
+    "bench/rust-standalone/parity/test_parity.py"
+  ],
+  "token_usage": {
+    "input_tokens": 375908,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 59498742,
+    "output_tokens": 87207,
+    "api_call_count": 423
+  },
+  "started_at": "2026-12-20T02:46:41.130973+01:00",
+  "completed_at": "2026-12-20T05:08:17.774987+01:00"
+}
