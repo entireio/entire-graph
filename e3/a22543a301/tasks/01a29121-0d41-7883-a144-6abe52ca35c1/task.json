@@ -1,0 +1,32 @@
+{
+  "tool_use_id": "01a29121-0d41-7883-a144-6abe52ca35c1",
+  "agent_id": "01a29121-0d41-7883-a144-6abe52ca35c1",
+  "files": [
+    "bench/rust-standalone/src/routes.rs",
+    "bench/rust-standalone/src/edges/routes/js.rs",
+    "bench/rust-standalone/src/edges/imports.rs",
+    "bench/rust-standalone/src/edges/modules.rs",
+    "bench/rust-standalone/src/edges.rs",
+    "bench/rust-standalone/src/edges/routes.rs",
+    "bench/rust-standalone/src/edges/rust_modules.rs",
+    "bench/rust-standalone/parity/parser.go.txt",
+    "bench/rust-standalone/src/parity.rs",
+    "bench/rust-standalone/src/syntax/extra.rs",
+    "bench/rust-standalone/parity/direct.py",
+    "bench/rust-standalone/src/model.rs",
+    "bench/rust-standalone/src/syntax.rs",
+    "bench/rust-standalone/src/syntax/js_parameters.rs",
+    "bench/rust-standalone/src/edges/full_calls/receivers/swift.rs",
+    "bench/rust-standalone/src/edges/full_calls.rs",
+    "bench/rust-standalone/src/edges/full_calls/receivers.rs",
+    "bench/rust-standalone/src/edges/full_calls/receivers/dynamic.rs"
+  ],
+  "token_usage": {
+    "input_tokens": 1002383,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 133693047,
+    "output_tokens": 193558,
+    "api_call_count": 933
+  },
+  "completed_at": "2026-12-20T17:32:30.310224+01:00"
+}

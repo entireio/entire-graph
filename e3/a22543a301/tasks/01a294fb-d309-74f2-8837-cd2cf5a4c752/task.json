@@ -1,0 +1,17 @@
+{
+  "tool_use_id": "01a294fb-d309-74f2-8837-cd2cf5a4c752",
+  "agent_id": "01a294fb-d309-74f2-8837-cd2cf5a4c752",
+  "subagent_type": "worker",
+  "files": [
+    "internal/cli/rust_engine_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 27756,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3682715,
+    "output_tokens": 4965,
+    "api_call_count": 35
+  },
+  "started_at": "2026-12-20T20:44:23.004213+01:00",
+  "completed_at": "2026-12-20T21:54:57.539416+01:00"
+}

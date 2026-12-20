@@ -1,0 +1,20 @@
+{
+  "tool_use_id": "01a29023-6255-7bb0-b9e8-eb889b490608",
+  "agent_id": "01a29023-6255-7bb0-b9e8-eb889b490608",
+  "files": [
+    "bench/rust-standalone/src/edges/full_go.rs",
+    "bench/rust-standalone/src/edges/full_calls.rs",
+    "bench/rust-standalone/src/edges/full_calls/direct.rs",
+    "bench/rust-standalone/src/edges/full_calls/sql.rs",
+    "bench/rust-standalone/src/edges/full_go/signatures.rs",
+    "bench/rust-standalone/src/edges/full_go/tests.rs"
+  ],
+  "token_usage": {
+    "input_tokens": 647197,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 42160781,
+    "output_tokens": 61974,
+    "api_call_count": 334
+  },
+  "completed_at": "2026-12-20T17:32:30.124928+01:00"
+}

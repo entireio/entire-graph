@@ -1,0 +1,21 @@
+{
+  "tool_use_id": "01a294f5-195a-7b81-aaa5-e43b4c6f886f",
+  "agent_id": "01a294f5-195a-7b81-aaa5-e43b4c6f886f",
+  "subagent_type": "worker",
+  "files": [
+    "internal/sem/cache_key.go",
+    "internal/sem/head_indexed.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/cache_engine_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 73566,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3403688,
+    "output_tokens": 6218,
+    "api_call_count": 57
+  },
+  "started_at": "2026-12-20T20:37:01.433237+01:00",
+  "completed_at": "2026-12-20T21:54:57.539309+01:00"
+}
