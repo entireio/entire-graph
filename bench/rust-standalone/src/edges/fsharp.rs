@@ -2,74 +2,214 @@
 //! file rules out a same-file homonym even when fast resolution cannot follow
 //! the call across files. Within a module, only scan initialization code here.
 //! The individual declarations are scanned separately.
+mod application;
 use super::*;
+use crate::syntax::fsharp_calls as mask;
 use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub(super) struct Project<'a> {
+    full: bool,
+    global: ByName<'a>,
     scopes: HashMap<&'a str, String>,
     declared: HashSet<String>,
+    module_members: HashMap<&'a str, Vec<(&'a str, &'a Symbol)>>,
+}
+
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+enum Scope {
+    Exact(String),
+    Suffix(String),
+}
+impl Scope {
+    fn admits(&self, path: &str) -> bool {
+        match self {
+            Self::Exact(name) => path == name,
+            Self::Suffix(suffix) => path.ends_with(suffix),
+        }
+    }
+}
+
+fn callable(s: &Symbol) -> bool {
+    matches!(s.kind.as_str(), "function" | "method")
+}
+
+fn short_name(s: &Symbol) -> &str {
+    s.name.rsplit('.').next().unwrap_or_default()
 }
 
 fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
-use crate::syntax::fsharp_calls as mask;
 
 impl<'a> Project<'a> {
     pub fn new(inv: &'a Inventory) -> Self {
-        let mut project = Self::default();
+        let mut project = Self {
+            full: inv.full,
+            ..Default::default()
+        };
+        if inv.full && inv.files.iter().any(|f| f.language == "F#") {
+            project.global = index(
+                inv.files
+                    .iter()
+                    .filter(|f| matches!(f.language.as_str(), "F#" | "C#"))
+                    .flat_map(|f| f.symbols.iter()),
+            );
+        }
         for f in inv.files.iter().filter(|f| f.language == "F#") {
             let src = String::from_utf8_lossy(&f.content);
-            let mut namespaces = src
+            let text = if src.contains("namespace") {
+                mask(&src)
+            } else {
+                String::new()
+            };
+            let mut namespaces = text
                 .lines()
                 .enumerate()
-                .filter_map(|(i, l)| Some((i + 1, l.trim().strip_prefix("namespace ")?.trim())))
+                .filter_map(|(i, l)| {
+                    Some((
+                        i + 1,
+                        re!(r"^namespace[ \t]+(?:rec[ \t]+)?([A-Za-z_][A-Za-z0-9_'.]*)[ \t]*$")
+                            .captures(l)?
+                            .get(1)?
+                            .as_str(),
+                    ))
+                })
                 .peekable();
             let mut ns = "";
-            let mut stack: Vec<(usize, String)> = Vec::new();
+            // Match the explicit containment chain. A same-line declaration
+            // can share the module's range without being its child.
+            let by_id: HashMap<_, _> = f.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
             for s in &f.symbols {
                 while namespaces.peek().is_some_and(|(n, _)| *n <= s.start_line) {
                     ns = namespaces.next().unwrap().1;
-                    stack.clear();
                 }
-                while stack.last().is_some_and(|(end, _)| *end < s.start_line) {
-                    stack.pop();
-                }
-                let mut path = stack.last().map_or(ns, |(_, n)| n.as_str()).to_owned();
-                if s.kind == "module" {
-                    if !path.is_empty() {
-                        path.push('.')
+                let mut modules = Vec::new();
+                let mut parent_id = s.container_id.as_str();
+                for depth in 0..f.symbols.len() {
+                    let Some(parent) = by_id.get(parent_id) else {
+                        break;
+                    };
+                    if parent.kind == "module" {
+                        modules.push(parent.name.as_str());
+                        if callable(s) && inv.full && depth == 0 {
+                            project
+                                .module_members
+                                .entry(short_name(parent))
+                                .or_default()
+                                .push((&parent.name, s));
+                        }
                     }
-                    path.push_str(&s.name);
-                    project.declared.insert(path.clone());
-                    stack.push((s.end_line, path.clone()));
+                    parent_id = &parent.container_id;
                 }
-                project.scopes.insert(&s.id, path);
+                if !ns.is_empty() && ns != "global" {
+                    modules.push(ns);
+                }
+                modules.reverse();
+                if s.kind == "module" {
+                    modules.push(&s.name);
+                    project.declared.insert(modules.join("."));
+                    modules.pop();
+                }
+                project.scopes.insert(&s.id, modules.join("."));
             }
         }
         project
     }
 
-    fn scope(&self, caller: &str, qualifier: &str) -> Option<String> {
+    fn scope(&self, caller: &str, qualifier: &str) -> Option<Scope> {
         if let Some(root) = qualifier.strip_prefix("global.") {
-            return self.declared.contains(root).then(|| root.to_owned());
+            return self
+                .declared
+                .contains(root)
+                .then(|| Scope::Exact(root.to_owned()));
         }
         let mut parent = caller;
         while !parent.is_empty() {
             let name = format!("{parent}.{qualifier}");
             if self.declared.contains(&name) {
-                return Some(name);
+                return Some(Scope::Exact(name));
             }
             parent = parent.rsplit_once('.').map_or("", |x| x.0);
         }
         if self.declared.contains(qualifier) {
-            return Some(qualifier.to_owned());
+            return Some(Scope::Exact(qualifier.to_owned()));
         }
         let suffix = format!(".{qualifier}");
-        let mut candidates = self.declared.iter().filter(|m| m.ends_with(&suffix));
-        let found = candidates.next()?;
-        candidates.next().is_none().then(|| found.clone())
+        // An ambiguous suffix still rules out every unrelated module.
+        self.declared
+            .iter()
+            .any(|m| m.ends_with(&suffix))
+            .then_some(Scope::Suffix(suffix))
+    }
+
+    fn resolve(
+        &self,
+        index: &ByName,
+        from: &Symbol,
+        name: &str,
+        scope: Option<&Scope>,
+        allow_methods: bool,
+    ) -> Option<Relation> {
+        let eligible = index.get(name)?.iter().copied().filter(|s| {
+            s.id != from.id
+                && (s.kind == "function" || allow_methods && s.kind == "method" || is_type(s))
+                && (!s.local
+                    || s.file_path == from.file_path
+                        && s.start_line >= from.start_line
+                        && s.end_line <= from.end_line)
+                && scope.is_none_or(|m| self.scopes.get(s.id.as_str()).is_some_and(|p| m.admits(p)))
+        });
+        let mut local = eligible.clone().filter(|s| s.file_path == from.file_path);
+        let mut count = 0;
+        let nearest = local
+            .by_ref()
+            .inspect(|_| count += 1)
+            .min_by_key(|s| s.start_line.abs_diff(from.start_line));
+        let (target, mut r) = if let Some(to) = nearest {
+            if count == 1 {
+                (
+                    to,
+                    resolved_call(
+                        from,
+                        to,
+                        0.92,
+                        "direct call expression resolved to same-file symbol",
+                        "file",
+                        "exact",
+                    ),
+                )
+            } else if self.full {
+                let reason = format!("ambiguous same-file call: nearest candidate among {count} same-name declarations");
+                (
+                    to,
+                    resolved_call(from, to, 0.62, &reason, "file", "name_only"),
+                )
+            } else {
+                return None;
+            }
+        } else {
+            let mut candidates = eligible;
+            let to = candidates.next()?;
+            if !self.full || candidates.next().is_some() {
+                return None;
+            }
+            (
+                to,
+                resolved_call(
+                    from,
+                    to,
+                    0.68,
+                    "direct call expression matched globally unique symbol name",
+                    "workspace",
+                    "name_only",
+                ),
+            )
+        };
+        if is_type(target) {
+            r.kind = "CONSTRUCTS".into();
+        }
+        Some(r)
     }
 
     pub fn scan(&self, file: &File, source: &str, emit: &mut dyn FnMut(Relation)) {
@@ -81,11 +221,45 @@ impl<'a> Project<'a> {
         let lines: Vec<_> = text.split('\n').collect();
         let file_symbol = Symbol {
             id: file.id.clone(),
+            file_path: file.path.clone(),
+            language: file.language.clone(),
             start_line: 1,
             end_line: lines.len(),
             ..Default::default()
         };
-        let index = index(file.symbols.iter());
+        let local;
+        let index = if self.full {
+            &self.global
+        } else {
+            local = index(file.symbols.iter());
+            &local
+        };
+        // Juxtaposition is only recognized for local declarations and
+        // immediate members brought into scope by an open declaration.
+        let mut callable_names: HashSet<_> = file
+            .symbols
+            .iter()
+            .filter(|s| callable(s))
+            .map(short_name)
+            .collect();
+        if self.full {
+            for cap in
+                re!(r"(?m)^\s*open\s+(?:type\s+)?([A-Za-z_][A-Za-z0-9_'.]*)").captures_iter(&text)
+            {
+                let opened = &cap[1];
+                let short = opened.rsplit('.').next().unwrap_or_default();
+                if let Some(members) = self.module_members.get(short) {
+                    let suffix =
+                        |a: &str, b: &str| a.strip_suffix(b).is_some_and(|p| p.ends_with('.'));
+                    for &(module, symbol) in members {
+                        if module == opened || suffix(module, opened) || suffix(opened, module) {
+                            callable_names.insert(short_name(symbol));
+                        }
+                    }
+                }
+            }
+        }
+        let raw: Vec<_> = source.split('\n').collect();
         for from in file.symbols.iter().chain([&file_symbol]) {
             let top = from.id == file.id;
             let Some(slice) = lines.get(from.start_line.saturating_sub(1)..from.end_line) else {
@@ -123,7 +297,7 @@ impl<'a> Project<'a> {
             let direct_code = bare.as_deref().unwrap_or(&code);
             let mut names = resolver::scan_names(direct_code, false, false, false);
             if !top {
-                call_forms::application("F#", direct_code, &index, &mut names);
+                application::scan(direct_code, &callable_names, &mut names);
             }
             let mut sites = BTreeSet::new();
             for name in names.keys() {
@@ -163,25 +337,40 @@ impl<'a> Project<'a> {
                 if name == from.name {
                     continue;
                 }
-                let mut candidates = index.get(name).into_iter().flatten().filter(|s| {
-                    s.kind == "function"
-                        && s.id != from.id
-                        && scope
-                            .as_ref()
-                            .is_none_or(|m| self.scopes.get(s.id.as_str()) == Some(m))
-                });
-                let Some(to) = candidates.next() else {
+                let Some(mut r) = self.resolve(index, from, name, scope.as_ref(), false) else {
                     continue;
                 };
-                if candidates.next().is_some() {
-                    continue;
+                if top {
+                    r.confidence = r.confidence.min(0.8);
+                    r.reason = "top-level call expression resolved to symbol".into();
                 }
-                let (confidence, reason) = if top {
-                    (0.8, "top-level call expression resolved to symbol")
+                r.evidence.push(if top {
+                    Evidence::new("top_level_call_site", &file.path, 0, 0, name)
                 } else {
-                    (0.92, "direct call expression resolved to same-file symbol")
+                    Evidence::symbol("call_site", from, name)
+                });
+                emit(r);
+            }
+            if self.full && !top && from.kind != "module" {
+                // Forwarding resolves the terminal call name independently
+                // of module qualifiers, as in the provider's data-flow pass.
+                let body = raw[from.start_line - 1..from.end_line].join("\n");
+                let targets = |n: &str| {
+                    self.resolve(index, from, n, None, true)
+                        .into_iter()
+                        .collect()
                 };
-                emit(resolved_call(from, to, confidence, reason, "file", "exact"));
+                flows::scan(from, &body, targets, emit);
+                full_calls::async_calls(
+                    from,
+                    &body,
+                    |n| {
+                        self.resolve(index, from, n, None, false)
+                            .into_iter()
+                            .collect()
+                    },
+                    emit,
+                );
             }
         }
     }
@@ -224,7 +413,7 @@ fn shadow(lines: &[&str], line: usize, current: &str, qualifier: &str) -> Option
         let same_binding = last == line || depth < scope;
         scope = scope.min(depth);
         if declaration {
-            if first == root && !rhs.is_empty() {
+            if first == root && re!(r"^[A-Za-z_][A-Za-z0-9_'.]*$").is_match(rhs) {
                 return Some(format!(
                     "{}{}",
                     rhs.split_whitespace().next()?,
@@ -283,6 +472,50 @@ fn shadow(lines: &[&str], line: usize, current: &str, qualifier: &str) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opened_modules_enable_application_but_qualified_calls_use_the_named_module() {
+        let file = |path: &str, text: &str| File {
+            path: path.into(),
+            language: "F#".into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let mut inv=Inventory{
+            key:"local/unit".into(), full:true,
+            files:vec![
+                file("Json.fs", "module Json\nlet serialize (x: int) = x + 1\nlet add n = n + 2\n"),
+                file("Use.fs", "module Use\nopen Json\nlet serialize (x: int) = x * 2\nlet run (x: int) =\n    let Json = Json.serialize(x) in Json\nlet apply n = add n\n"),
+                file("Silent.fs", "module Silent\nlet quiet n = add n\n"),
+            ],..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "DATA_FLOWS") {
+                edges.push((r.kind, r.from_id, r.to_id));
+            }
+        });
+        let destinations = |kind: &str, name: &str| {
+            edges
+                .iter()
+                .filter(|(k, f, _)| k == kind && f.ends_with(name))
+                .map(|(_, _, t)| t.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            destinations("CALLS", ":run"),
+            ["local/unit:F#:Json.fs:function:serialize"]
+        );
+        assert_eq!(
+            destinations("DATA_FLOWS", ":run"),
+            ["local/unit:F#:Use.fs:function:serialize"]
+        );
+        assert_eq!(
+            destinations("CALLS", ":apply"),
+            ["local/unit:F#:Json.fs:function:add"]
+        );
+        assert!(destinations("CALLS", ":quiet").is_empty());
+    }
     #[test]
     fn masks_nested_comments_and_strings_independently() {
         let text = "let token = \"(*\"\n(* outer (* nested *) ignored *)\nlet run x = M.send x";

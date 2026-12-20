@@ -3,7 +3,7 @@
 use crate::model::*;
 use std::collections::{HashMap, HashSet};
 #[path = "../../rust-production/src/relations.rs"]
-mod resolver;
+pub(crate) mod resolver;
 #[path = "../../rust-production/src/structure.rs"]
 mod structure;
 
@@ -17,10 +17,17 @@ macro_rules! re {
 mod call_forms;
 mod dart;
 mod erlang;
+mod flows;
 mod fsharp;
+pub(crate) mod full_c;
+mod full_calls;
+mod full_go;
 mod haskell;
 mod julia;
 mod ocaml;
+pub(crate) mod services;
+pub(crate) mod signature;
+mod swift_exposure;
 
 fn resolved_call(
     from: &Symbol,
@@ -125,7 +132,7 @@ fn index<'a>(symbols: impl Iterator<Item = &'a Symbol>) -> ByName<'a> {
 
 #[allow(dead_code)]
 pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
-    resolve_masked(inv, emit, &HashMap::new(), &HashSet::new())
+    resolve_masked(inv, emit, &HashMap::new(), &HashSet::new());
 }
 
 pub fn resolve_masked(
@@ -133,7 +140,10 @@ pub fn resolve_masked(
     emit: &mut dyn FnMut(Relation),
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
-) {
+) -> Vec<Diagnostic> {
+    let extra = inv.full.then(|| full_calls::Index::new(inv));
+    let go = inv.full.then(|| full_go::Index::new(inv));
+    let c = inv.full.then(|| full_c::Index::new(inv));
     let js_scans = inv
         .files
         .iter()
@@ -153,18 +163,19 @@ pub fn resolve_masked(
     let global = index(
         inv.files
             .iter()
-            .filter(|f| scans(&f.language))
+            .filter(|f| scans(&f.language) || inv.full && f.language == "C++")
             .flat_map(|f| f.symbols.iter()),
     );
-    // Only explicit imports may reach declarations from a language
-    // excluded from the fast call scan. A flat name-sorted index avoids
-    // allocating a hash bucket and vector per C identifier.
+    // Explicit imports and full-profile Clang interoperability can reach
+    // declarations excluded from the fast call scan. Keep the index flat
+    // to avoid a hash bucket and vector per C identifier. Imported receiver
+    // selectors can also target macros, while bare calls cannot.
     let mut foreign: Vec<_> = inv
         .files
         .iter()
-        .filter(|f| !scans(&f.language))
+        .filter(|f| !(scans(&f.language) || inv.full && f.language == "C++"))
         .flat_map(|f| f.symbols.iter())
-        .filter(|s| s.kind == "function" || is_type(s))
+        .filter(|s| s.kind == "function" || is_type(s) || inv.full && s.kind == "macro")
         .collect();
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     for f in &inv.files {
@@ -177,7 +188,11 @@ pub fn resolve_masked(
             fsharp.scan(f, &source, emit);
             continue;
         }
-        if !scans(&f.language) {
+        let c = c
+            .as_ref()
+            .filter(|_| matches!(f.language.as_str(), "C" | "C++"));
+        let go = go.as_ref().filter(|_| f.language == "Go");
+        if !scans(&f.language) && !inv.full {
             continue;
         }
         let file = index(f.symbols.iter());
@@ -194,7 +209,7 @@ pub fn resolve_masked(
             children,
             bindings: &bindings,
             source: f,
-            py: (f.language == "Python")
+            py: (f.language == "Python" && (inv.full || source.contains("import")))
                 .then(|| crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)),
         };
         let offsets = std::iter::once(0)
@@ -243,9 +258,34 @@ pub fn resolve_masked(
             } else if let Some(imports) = &haskell_imports {
                 imports.scan(from, block, &global, emit);
             } else if let Some(opens) = &opens {
-                ocaml::scan(from, block, &global, opens, emit);
+                ocaml::scan(from, block, &global, opens, inv.full, emit);
             } else if !is_type(from) {
-                calls.scan(Some(from), block, emit);
+                if let Some(go) = go {
+                    go.scan(f, Some(from), block, range.start, emit);
+                } else if let Some(c) = c {
+                    c.scan(f, Some(from), block, &calls.children, emit);
+                } else if scans(&f.language) {
+                    calls.scan_profile(extra.as_ref(), Some(from), block, range.start, emit);
+                }
+            }
+            if inv.full {
+                if !is_type(from) && from.kind != "module" {
+                    flows::scan(
+                        from,
+                        block,
+                        |name| {
+                            if let Some(go) = go {
+                                go.targets(from, name)
+                            } else if let Some(c) = c {
+                                c.targets(from, name)
+                            } else {
+                                calls.targets(Some(from), name, true)
+                            }
+                        },
+                        emit,
+                    );
+                }
+                services::boundaries(from, block, emit);
             }
             if matches!(
                 f.language.as_str(),
@@ -253,7 +293,7 @@ pub fn resolve_masked(
             ) {
                 let masked = route_source
                     .as_ref()
-                    .and_then(|s| s.get(range))
+                    .and_then(|s| s.get(range.clone()))
                     .unwrap_or(block);
                 routes::scan(
                     &source,
@@ -264,6 +304,14 @@ pub fn resolve_masked(
                     (&f.symbols, &offsets),
                     emit,
                 );
+            }
+            if let Some(extra) = extra.as_ref() {
+                services::scan(from, block, &source, &offsets, &constants, emit);
+                if let Some(go) = go {
+                    go.receivers(f, from, block, range.start, &bindings, emit);
+                } else if f.language == "C++" || c.is_none() && scans(&f.language) {
+                    calls.receivers(extra, from, block, range.start, emit);
+                }
             }
         }
         if matches!(f.language.as_str(), "Erlang" | "Haskell" | "OCaml") {
@@ -282,8 +330,21 @@ pub fn resolve_masked(
             );
             top = stub.replace_all(&top, "").into_owned();
         }
-        calls.scan(None, &top, emit);
+        if let Some(go) = go {
+            go.scan(f, None, &top, 0, emit);
+        } else if let Some(c) = c {
+            c.scan(f, None, &top, &calls.children, emit);
+        } else if scans(&f.language) {
+            calls.scan_profile(extra.as_ref(), None, &top, 0, emit);
+        }
+        if inv.full && matches!(f.language.as_str(), "C#" | "Kotlin") {
+            signature::extensions(f, &global, emit);
+        }
     }
+    if let Some(extra) = extra {
+        extra.finish(emit);
+    }
+    go.map(|index| index.failures()).unwrap_or_default()
 }
 
 struct Calls<'a> {

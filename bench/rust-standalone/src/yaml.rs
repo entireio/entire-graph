@@ -302,6 +302,7 @@ fn external(
     name: &str,
     confidence: f64,
     reason: &str,
+    evidence_kind: &str,
     dependency: bool,
 ) -> Relation {
     Relation {
@@ -324,10 +325,22 @@ fn external(
         } else {
             Vec::new()
         },
+        evidence: vec![Evidence::symbol(
+            evidence_kind,
+            source,
+            if dependency {
+                name.strip_prefix("kubernetes/")
+                    .or_else(|| name.strip_prefix("kustomize/file/"))
+                    .unwrap_or(name)
+            } else {
+                name
+            },
+        )],
         provenance: "AMBIGUOUS".into(),
+        ..Default::default()
     }
 }
-type Target = (String, f64, &'static str);
+type Target = (String, f64, &'static str, &'static str);
 fn resource_configs(content: &str) -> Vec<Target> {
     static IMAGE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"(?im)^\s*image:\s*["']?([^"'\s#]+)"#).unwrap());
@@ -349,6 +362,7 @@ fn resource_configs(content: &str) -> Vec<Target> {
             format!("kubernetes/image/{v}"),
             0.82,
             "Kubernetes resource references a container image",
+            "kubernetes_image",
         ));
     }
     let mut env = BTreeSet::new();
@@ -373,6 +387,7 @@ fn resource_configs(content: &str) -> Vec<Target> {
             format!("kubernetes/env/{v}"),
             0.78,
             "Kubernetes resource declares an environment variable",
+            "kubernetes_env",
         ));
     }
     let ports = PORT
@@ -384,6 +399,7 @@ fn resource_configs(content: &str) -> Vec<Target> {
             format!("kubernetes/port/{v}"),
             0.78,
             "Kubernetes resource declares a port",
+            "kubernetes_port",
         ));
     }
     cfg
@@ -406,11 +422,12 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
                     &format!("kubernetes/{}", s.qualified_name.to_lowercase()),
                     0.9,
                     "YAML manifest declares a Kubernetes resource",
+                    "kubernetes_resource",
                     false,
                 ));
                 let targets = targets.get_or_insert_with(|| resource_configs(&src));
-                for (target, confidence, reason) in targets.iter() {
-                    emit(external(s, target, *confidence, reason, false));
+                for (target, confidence, reason, evidence) in targets.iter() {
+                    emit(external(s, target, *confidence, reason, evidence, false));
                 }
             } else {
                 emit(external(
@@ -418,6 +435,7 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
                     &format!("kubernetes/{}", s.name),
                     0.75,
                     "YAML manifest configures a Kubernetes resource",
+                    "kubernetes_yaml",
                     false,
                 ));
             }
@@ -427,6 +445,7 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
                 &format!("github-actions/{}", s.name),
                 0.85,
                 "GitHub Actions workflow/job configures automation",
+                "workflow_yaml",
                 false,
             ));
         }

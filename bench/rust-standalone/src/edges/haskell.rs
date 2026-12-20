@@ -117,7 +117,10 @@ impl<'a> Imports<'a> {
                         2=>self.open.iter().any(|m|defines(m)),
                         _=>self.aliases.get(qualifier).is_some_and(|m|defines(m)),
                     }{
-                        emit(resolved_call(from,to,confidence,reason,scope,resolution));
+                        let mut r=resolved_call(from,to,confidence,reason,scope,resolution);
+                        let detail=if qualifier.is_empty(){name.to_owned()}else{format!("{qualifier}.{name}")};
+                        r.evidence.push(Evidence::symbol("call_site",from,&detail));
+                        emit(r);
                         found=true;
                     }
                 }

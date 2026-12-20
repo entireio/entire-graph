@@ -335,6 +335,7 @@ pub fn scan(
             from_id: from.id.clone(),
             to_id: format!("external:route:{route}"),
             kind: "HANDLES_ROUTE".into(),
+            evidence: vec![Evidence::symbol("route_literal", from, &route)],
             confidence: 0.7,
             reason: "route-like string literal found inside handler symbol".into(),
             relation_scope: "external".into(),

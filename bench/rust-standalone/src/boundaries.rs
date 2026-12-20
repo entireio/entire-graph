@@ -230,6 +230,9 @@ pub fn append(key: &str, file: &File, symbols: &mut Vec<Symbol>) {
             kind: "tool".into(),
             signature: format!("tool {}", source.qualified_name),
             container_id: source.id.clone(),
+            // The synthetic tool has its own signature, with no parameters.
+            parameter_names: None,
+            signature_types: None,
             local: false,
             bodyless: false,
             aliases: Vec::new(),

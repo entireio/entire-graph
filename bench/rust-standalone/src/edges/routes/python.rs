@@ -6,7 +6,7 @@ const DJANGO: &str = "Django URL pattern resolved to local handler";
 const DIRECT: &str = "Python direct route registration resolved to local handler";
 const MOUNT: &str = "Python router route resolved through local include_router mount";
 
-fn edge(s: &Symbol, path: &str, reason: &str) -> Relation {
+fn edge(s: &Symbol, path: &str, reason: &str, kind: &str, detail: &str) -> Relation {
     Relation {
         from_id: s.id.clone(),
         to_id: format!("external:route:{path}"),
@@ -21,6 +21,7 @@ fn edge(s: &Symbol, path: &str, reason: &str) -> Relation {
         }
         .into(),
         target_kind: "route".into(),
+        evidence: vec![Evidence::symbol(kind, s, detail)],
         ..Default::default()
     }
 }
@@ -60,7 +61,7 @@ pub(crate) fn direct(inv: &Inventory) -> Vec<Relation> {
             continue;
         }
         let values = constants(src);
-        for pattern in [
+        for (i,pattern) in [
             re!(
                 r"\b[A-Za-z_]\w*\.add_api_route\s*\(\s*([^,\n]+)\s*,\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)"
             ),
@@ -70,7 +71,7 @@ pub(crate) fn direct(inv: &Inventory) -> Vec<Relation> {
             re!(
                 r"\b[A-Za-z_]\w*\.add_url_rule\s*\(\s*([^,\n]+)\s*,\s*[^,\n)]+\s*,\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?\.as_view\s*\([^)\n]*\)|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)"
             ),
-        ] {
+        ].into_iter().enumerate() {
             for c in pattern.captures_iter(src) {
                 let Some(route) = expression(&c[1], &values).filter(|s| s.starts_with('/')) else {
                     continue;
@@ -79,7 +80,9 @@ pub(crate) fn direct(inv: &Inventory) -> Vec<Relation> {
                 if let Some(handler) =
                     find(f, name, false).or_else(|| if class { find(f, name, true) } else { None })
                 {
-                    rows.push(edge(handler, &normalize(&route), DIRECT));
+                    let kind=if i==0{"python_add_api_route"}else{"python_flask_add_url_rule"};
+                    let route=normalize(&route);
+                    rows.push(edge(handler, &route, DIRECT,kind,&format!("{route} -> {name}")));
                 }
             }
         }
@@ -219,8 +222,8 @@ pub(crate) fn django(inv: &Inventory) -> Vec<Relation> {
             let Some(s)=found else {continue;};
             let route=django_path(&c[2], &c[1]=="re_path");
             if let Some(mounts)=prefixes.get(&i) {
-                for prefix in mounts {rows.push(edge(s,&join(prefix,&route),DJANGO));}
-            } else {rows.push(edge(s,&route,DJANGO));}
+                for prefix in mounts {rows.push(edge(s,&join(prefix,&route),DJANGO,"django_include",&format!("{prefix} + {route} -> {handler}")));}
+            } else {rows.push(edge(s,&route,DJANGO,if &c[1]=="re_path"{"django_re_path"}else{"django_path"},&format!("{route} -> {handler}")));}
         }
     }
     ordered(rows)
@@ -304,7 +307,7 @@ pub(crate) fn mounted(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     for s in file.symbols.iter().filter(|s| !is_type(s)) {
                         for line in decorators(text, &offsets, s) {
                             if let Some(c)=re!(r#"^@([A-Za-z_]\w*)\.(?:get|post|put|patch|delete|head|options|route)\s*\(\s*["'](/[^"']*)["']"#).captures(line) {
-                                if &c[1]==receiver {rows.push(edge(s,&join(prefix,&normalize(&c[2])),MOUNT));}
+                                if &c[1]==receiver {let route=normalize(&c[2]); rows.push(edge(s,&join(prefix,&route),MOUNT,"python_router_mount",&format!("{prefix} + {receiver}.{route}")));}
                             }
                         }
                     }
@@ -349,6 +352,7 @@ mod tests {
         assert_eq!(routes[0].to_id, "external:route:/api/users/{id}");
         assert!(routes[0].from_id.ends_with(":class:UserView"));
         assert_eq!(routes[0].confidence, 0.84);
+        assert_eq!(routes[0].evidence[0].kind, "django_include");
     }
     #[test]
     fn direct_handlers_and_blueprint_aliases() {
@@ -366,5 +370,6 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].to_id, "external:route:/v1/{id}");
         assert_eq!(rows[0].resolution, "import_resolved");
+        assert_eq!(rows[0].evidence[0].kind, "python_router_mount");
     }
 }

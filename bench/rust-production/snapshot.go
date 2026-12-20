@@ -15,14 +15,19 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: snapshot REPOSITORY")
+	args := os.Args[1:]
+	profile := sem.ProfileFast
+	if len(args) == 3 && args[0] == "--profile" {
+		profile, args = sem.Profile(args[1]), args[2:]
+	}
+	if len(args) != 1 || (profile != sem.ProfileFast && profile != sem.ProfileFull) {
+		fmt.Fprintln(os.Stderr, "usage: snapshot [--profile fast|full] REPOSITORY")
 		os.Exit(2)
 	}
 	out := bufio.NewWriterSize(os.Stdout, 256<<10)
 	encoder := json.NewEncoder(out)
-	options := sem.ProviderSnapshotOptions{NoNetwork: true, Profile: sem.ProfileFast, MaxFiles: -1}
-	err := sem.StreamSnapshot(context.Background(), os.Args[1], "dev", options, func(record any) error {
+	options := sem.ProviderSnapshotOptions{NoNetwork: true, Profile: profile, MaxFiles: -1}
+	err := sem.StreamSnapshot(context.Background(), args[0], "dev", options, func(record any) error {
 		return encoder.Encode(record)
 	})
 	if err == nil {

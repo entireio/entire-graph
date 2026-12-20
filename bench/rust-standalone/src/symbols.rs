@@ -143,6 +143,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         };
         names.insert(&e.name, i);
         out.push(Symbol {
+            cpp: e.cpp.clone(),
             record_type: "symbol",
             id,
             stable_id_version: "compound-v1",
@@ -161,6 +162,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             bodyless: e.bodyless,
             source_start_byte: e.source_start_byte,
             source_end_byte: e.source_end_byte,
+            parameter_names: e.parameter_names.clone(),
+            signature_types: e.signature_types.clone(),
             ..Default::default()
         });
     }
@@ -235,9 +238,24 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
     // Resolve only after public symbol records are emitted. Keep per-file
     // references by index until we're ready to write back the container IDs.
     let mut types = HashMap::<&str, Vec<&Symbol>>::new();
+    let mut partials = HashMap::new();
+    let mut anchors = HashMap::new();
     for s in inv.files.iter().flat_map(|f| &f.symbols) {
         if type_like(&s.kind) {
             types.entry(&s.name).or_default().push(s);
+            if inv.full
+                && matches!(s.language.as_str(), "C#" | "F#")
+                && s.signature
+                    .split_whitespace()
+                    .any(|token| token == "partial")
+            {
+                let key = (&s.language, &s.kind, &s.qualified_name);
+                partials.insert(&s.id, key);
+                let anchor = anchors.entry(key).or_insert(s);
+                if (&s.file_path, s.start_line) < (&anchor.file_path, anchor.start_line) {
+                    *anchor = s;
+                }
+            }
         }
     }
     let mut updates = Vec::new();
@@ -245,6 +263,16 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
         for (si, s) in f.symbols.iter().enumerate() {
             let mut container = &s.container_id;
             let mut scope = "file";
+            if let Some(key) = partials.get(container) {
+                let anchor = anchors[key];
+                if anchor.id != *container {
+                    container = &anchor.id;
+                    if anchor.file_path != s.file_path {
+                        scope = "module";
+                    }
+                    updates.push((fi, si, anchor.id.clone()));
+                }
+            }
             if container.is_empty() && matches!(s.kind.as_str(), "method" | "field") {
                 if let Some(bucket) = parent(&s.qualified_name).and_then(|p| types.get(p)) {
                     let chosen = if bucket.len() == 1 {
@@ -306,6 +334,7 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
                         from_id: container.clone(),
                         to_id: s.id.clone(),
                         kind: "HANDLES_TOOL".into(),
+                        evidence: vec![Evidence::symbol("symbol_body", s, &s.qualified_name)],
                         confidence: 0.85,
                         reason: "tool boundary inferred from handler symbol body".into(),
                         relation_scope: "file".into(),

@@ -6,6 +6,7 @@ struct Controllers<'a> {
     methods: HashMap<(&'a str, &'a str), &'a Symbol>,
     rows: Vec<Relation>,
     reason: &'static str,
+    source: &'a str,
 }
 
 impl<'a> Controllers<'a> {
@@ -28,11 +29,23 @@ impl<'a> Controllers<'a> {
         Self {
             methods,
             reason,
+            source: "",
             rows: vec![],
         }
     }
 
-    fn register(&mut self, route: String, owner: &str, action: &str) {
+    fn register(&mut self, route: String, owner: &str, action: &str, kind: &str) {
+        let class;
+        let (owner, detail) = if kind.starts_with("rails_") {
+            class = camelize(owner);
+            (
+                class.as_str(),
+                format!("{route} -> {}#{action}", owner.trim_matches('/')),
+            )
+        } else {
+            let short = owner.rsplit(['.', '\\']).next().unwrap_or(owner);
+            (owner, format!("{route} -> {short}.{action}"))
+        };
         let short = owner.rsplit(['.', '\\']).next().unwrap_or(owner);
         let Some(handler) = self
             .methods
@@ -50,6 +63,7 @@ impl<'a> Controllers<'a> {
             relation_scope: "external".into(),
             resolution: "exact".into(),
             target_kind: "route".into(),
+            evidence: vec![Evidence::new(kind, self.source, 0, 0, &detail)],
             ..Default::default()
         });
     }
@@ -73,6 +87,7 @@ pub(crate) fn laravel(inv: &Inventory) -> Vec<Relation> {
     );
     for file in files {
         let source = String::from_utf8_lossy(&file.content);
+        controllers.source = &file.path;
         let mut start = 0;
         for c in group.captures_iter(&source) {
             let span = c.get(0).unwrap();
@@ -98,7 +113,9 @@ fn laravel_routes(src: &str, prefix: &str, owner: Option<&str>, routes: &mut Con
         let controller = c.get(2).or_else(||c.get(4)).map(|m|m.as_str()).or(owner);
         if let Some(controller) = controller {
             let action = c.get(3).or_else(||c.get(5)).unwrap().as_str();
-            routes.register(join(prefix,&c[1]), controller, action);
+            let kind=if c.get(2).is_some(){"laravel_route_controller_array"}else if c.get(4).is_some(){"laravel_route_controller_string"}else{"laravel_route_controller_group"};
+            let suffix=if !prefix.is_empty() && owner.is_none() {"_prefix_group"}else{""};
+            routes.register(join(prefix,&c[1]), controller, action,&format!("{kind}{suffix}"));
         }
     }
 }
@@ -122,7 +139,14 @@ fn camelize(path: &str) -> String {
     class
 }
 
-fn resources(routes: &mut Controllers, prefix: &str, controller: &str, name: &str, options: &str) {
+fn resources(
+    routes: &mut Controllers,
+    prefix: &str,
+    controller: &str,
+    name: &str,
+    options: &str,
+    suffix: &str,
+) {
     let mut only = HashSet::new();
     let mut except = HashSet::new();
     for c in re!(r"(?i)\b(only|except):\s*(?:(?:%i)?\[([^\]]*)\]|:([A-Za-z_][A-Za-z0-9_]*))")
@@ -142,6 +166,19 @@ fn resources(routes: &mut Controllers, prefix: &str, controller: &str, name: &st
                 .filter(|action| !action.is_empty()),
         );
     }
+    let modifier = if !only.is_empty() {
+        "_only"
+    } else if !except.is_empty() {
+        "_except"
+    } else {
+        ""
+    };
+    let suffix = if options.trim_end().ends_with("do") {
+        "_nested_parent"
+    } else {
+        suffix
+    };
+    let kind = format!("rails_resources{modifier}{suffix}");
     let base = join(prefix, name);
     for (action, suffix) in [
         ("index", ""),
@@ -157,7 +194,7 @@ fn resources(routes: &mut Controllers, prefix: &str, controller: &str, name: &st
         } else {
             only.contains(action)
         } {
-            routes.register(format!("{base}{suffix}"), controller, action);
+            routes.register(format!("{base}{suffix}"), controller, action, &kind);
         }
     }
 }
@@ -177,7 +214,8 @@ pub(crate) fn rails(inv: &Inventory) -> Vec<Relation> {
         if !f.path.ends_with("config/routes.rb") && !source.contains(".routes.draw") {
             continue;
         }
-        let mut scopes = vec![(String::new(), String::new())];
+        routes.source = &f.path;
+        let mut scopes = vec![(String::new(), String::new(), "")];
         for line in source.lines().map(str::trim) {
             if line == "end" {
                 if scopes.len() > 1 {
@@ -185,7 +223,7 @@ pub(crate) fn rails(inv: &Inventory) -> Vec<Relation> {
                 }
                 continue;
             }
-            let (prefix, namespace) = scopes.last().unwrap();
+            let (prefix, namespace, suffix) = scopes.last().unwrap();
             if let Some(c) =
                 re!(r#"^(?:scope\s+["']([^"']+)["']|namespace\s+:([A-Za-z_][A-Za-z0-9_]*))\s+do\b"#)
                     .captures(line)
@@ -196,7 +234,15 @@ pub(crate) fn rails(inv: &Inventory) -> Vec<Relation> {
                 } else {
                     namespace.clone()
                 };
-                scopes.push((join(prefix, name), next));
+                scopes.push((
+                    join(prefix, name),
+                    next,
+                    if c.get(2).is_some() {
+                        "_namespace"
+                    } else {
+                        "_scope"
+                    },
+                ));
                 continue;
             }
             if let Some(c) = re!(r"^resources\s+:([A-Za-z_][A-Za-z0-9_]*)\b(.*)$").captures(line) {
@@ -204,9 +250,10 @@ pub(crate) fn rails(inv: &Inventory) -> Vec<Relation> {
                 resources(
                     &mut routes,
                     prefix,
-                    &camelize(&join(namespace, name)),
+                    &join(namespace, name),
                     name,
                     &c[2],
+                    suffix,
                 );
                 if line.ends_with(" do") {
                     let singular =
@@ -218,12 +265,14 @@ pub(crate) fn rails(inv: &Inventory) -> Vec<Relation> {
                     scopes.push((
                         join(prefix, &format!("{name}/:{singular}_id")),
                         namespace.clone(),
+                        "_nested_resources",
                     ));
                 }
                 continue;
             }
             for c in re!(r#"(?i)\b(?:get|post|put|patch|delete|match)\s+["']([^"']+)["']\s*(?:,\s*to:|=>)\s*["']([A-Za-z0-9_/]+)#([A-Za-z_][A-Za-z0-9_]*)["']"#).captures_iter(line) {
-                routes.register(join(prefix,&c[1]),&camelize(&join(namespace,&c[2])),&c[3]);
+                let kind=if c[0].contains("=>"){"rails_route_hash_rocket"}else{"rails_route_to"};
+                routes.register(join(prefix,&c[1]),&join(namespace,&c[2]),&c[3],&format!("{kind}{suffix}"));
             }
         }
     }
@@ -389,6 +438,12 @@ mod tests {
         let rows = laravel(&inv);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].to_id, "external:route:/api/tasks");
+        assert_eq!(rows[0].evidence[0].kind, "laravel_route_controller_group");
+        assert_eq!(rows[0].evidence[0].file_path, "routes/web.php");
+        assert_eq!(
+            rows[0].evidence[0].detail,
+            "/api/tasks -> TaskController.index"
+        );
     }
 
     #[test]

@@ -6,21 +6,21 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(crate) struct Scopes {
+    pub(crate) malformed: bool,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
+    generic: HashMap<String, HashMap<String, bool>>,
 }
 
 impl Scopes {
     pub(crate) fn new(source: &str, symbols: &[Symbol]) -> Self {
         let mut state = Self::default();
-        if !source.contains("import") {
-            return state;
-        }
         let mut parser = Parser::new(unsafe { tree_sitter_python() });
         let Some(tree) = parser.parse(source.as_bytes()) else {
             return state;
         };
         let root = unsafe { ts_tree_root_node(tree.0) };
         if root.has_error() {
+            state.malformed = true;
             return state;
         }
         let mut walker = Walker {
@@ -31,10 +31,20 @@ impl Scopes {
         };
         walker.collect(root);
         for (frame, name, pos) in &walker.calls {
-            if let Some((target, module)) = walker.lookup(*frame, name, *pos) {
+            let (binding, generic) = walker.lookup(*frame, name, *pos);
+            let owner = walker.frames[*frame].owner;
+            // A name can be called several times with different bindings. One
+            // unshadowed site is enough to allow ordinary workspace resolution.
+            *state
+                .generic
+                .entry(owner.to_owned())
+                .or_default()
+                .entry((*name).to_owned())
+                .or_default() |= generic;
+            if let Some((target, module)) = binding {
                 let targets = state
                     .calls
-                    .entry(walker.frames[*frame].owner.to_owned())
+                    .entry(owner.to_owned())
                     .or_default()
                     .entry((*name).to_owned())
                     .or_default();
@@ -44,6 +54,14 @@ impl Scopes {
             }
         }
         state
+    }
+
+    pub(crate) fn generic_allowed(&self, from: Option<&Symbol>, local: &str) -> bool {
+        self.generic
+            .get(from.map_or("", |s| s.id.as_str()))
+            .and_then(|owner| owner.get(local))
+            .copied()
+            .unwrap_or(true)
     }
 
     pub(crate) fn targets(&self, from: Option<&Symbol>, local: &str) -> &[(String, String)] {
@@ -89,28 +107,35 @@ impl<'a> Walker<'a> {
     fn text(&self, n: Node) -> &'a str {
         &self.source[n.start()..n.end()]
     }
-    fn lookup(&self, mut i: usize, name: &str, pos: usize) -> Option<Imported<'a>> {
+    fn lookup(&self, mut i: usize, name: &str, pos: usize) -> (Option<Imported<'a>>, bool) {
         let mut hidden = None;
         loop {
             let frame = &self.frames[i];
             if let Some(bindings) = frame.bindings.get(name) {
                 for &(at, member) in bindings.iter().rev() {
                     if at <= pos && hidden != Some((name, at)) {
-                        return member;
+                        // Module definitions are ordinary targets. Parameters
+                        // and other function-local bindings hide workspace names.
+                        let generic =
+                            member.map_or(frame.owner.is_empty(), |(target, _)| target == name);
+                        return (member, generic);
                     }
                 }
                 if matches!(frame.kind, Kind::Function | Kind::Comprehension)
                     && !frame.globals.contains(name)
                     && !frame.nonlocals.contains(name)
                 {
-                    return None;
+                    return (None, false);
                 }
             }
             hidden = frame.class_name;
             i = if i != 0 && frame.globals.contains(name) {
                 0
             } else {
-                frame.parent?
+                let Some(parent) = frame.parent else {
+                    return (None, true);
+                };
+                parent
             };
         }
     }
@@ -346,6 +371,22 @@ impl<'a> Walker<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parameter_blocks_workspace_fallback_but_declaration_is_not_a_call() {
+        let source =
+            "def check(compare, arg):\n    def nested(arg): pass\n    return compare(arg)\n";
+        let symbol = Symbol {
+            id: "check".into(),
+            name: "check".into(),
+            kind: "function".into(),
+            start_line: 1,
+            end_line: 3,
+            ..Default::default()
+        };
+        let scopes = Scopes::new(source, std::slice::from_ref(&symbol));
+        assert!(!scopes.generic_allowed(Some(&symbol), "compare"));
+        assert!(scopes.generic_allowed(Some(&symbol), "nested"));
+    }
     fn target(body: &str) -> Option<String> {
         let source = format!("from helper import compute as call\ndef f():\n    {body}\n");
         let symbol = Symbol {

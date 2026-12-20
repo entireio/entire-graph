@@ -189,51 +189,6 @@ pub(super) fn extend<'a>(lang: &str, text: &'a str, names: &mut BTreeMap<&'a str
     }
 }
 
-// Only count unqualified applications of known file bindings. Exclude the
-// declaration head, parameters, patterns, type names and qualified selectors.
-pub(super) fn application<'a>(
-    lang: &str,
-    block: &'a str,
-    file: &ByName<'_>,
-    names: &mut BTreeMap<&'a str, bool>,
-) {
-    if lang != "F#" {
-        return;
-    }
-    let Some((head, body)) = block.split_once('=') else {
-        return;
-    };
-    let params: HashSet<_> = head
-        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\''))
-        .collect();
-    let masked = re!(r####"(?s)""".*?"""|"(?:\\.|[^"\\])*"|\(\*.*?\*\)|//[^\n]*"####).replace_all(
-        body,
-        |c: &regex::Captures| {
-            let mut mask = " ".repeat(c[0].len());
-            if c[0].starts_with('"') {
-                mask.replace_range(..1, "0");
-            }
-            mask
-        },
-    );
-    for m in re!(r"\b[a-z_][A-Za-z0-9_']*").find_iter(&masked) {
-        let Some(name) = body.get(m.range()) else {
-            continue;
-        };
-        if !file.contains_key(name) || params.contains(name) || masked[..m.start()].ends_with('.') {
-            continue;
-        }
-        let rest = &masked[m.end()..];
-        if rest.starts_with(char::is_whitespace)
-            && rest
-                .trim_start()
-                .starts_with(|c: char| c.is_alphanumeric() || "_([{".contains(c))
-        {
-            names.insert(name, false);
-        }
-    }
-}
-
 pub(super) fn local_reason(lang: &str, to: &Symbol) -> &'static str {
     match lang {
         "Julia" if to.kind == "method" => {

@@ -96,7 +96,15 @@ pub(super) fn scan(
                     "module",
                 )
             };
-            emit(resolved_call(from, to, confidence, reason, scope, "exact"));
+            let mut r = resolved_call(from, to, confidence, reason, scope, "exact");
+            let detail = if module.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{module}:{name}")
+            };
+            r.evidence
+                .push(Evidence::symbol("call_site", from, &detail));
+            emit(r);
         }
     }
 }

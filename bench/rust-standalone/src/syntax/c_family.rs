@@ -1,7 +1,9 @@
-//! Full C and C++ grammar walk used by raw parser parity tests. The production
-//! fast profile, like Go's fast profile, has a separate structural scanner.
+//! Shared C and C++ grammar walk for full snapshots and the raw parser API.
+//! The fast profile uses a separate structural scanner.
 use super::*;
+mod linkage;
 mod mask;
+mod order;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -19,14 +21,38 @@ fn text(node: Node, src: &[u8]) -> &str {
 fn line(node: Node) -> usize {
     unsafe { ts_node_start_point(node).row as usize + 1 }
 }
+pub(crate) fn classify(file: &mut File) {
+    use regex::bytes::Regex;
+    static OBJC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?m-u)^\s*(?:@(?:interface|implementation|protocol|class|end)\b|#import\s+[<"])"#,
+        )
+        .unwrap()
+    });
+    static CPP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?m-u)^\s*(?:namespace|template\s*<|class\s+\w|struct\s+\w+\s*:|using\s+\w+\s*=|(?:inline\s+)?auto\s+\w+\s*\()|extern "C"|::"#).unwrap()
+    });
+    if file.language == "C"
+        && file
+            .path
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("h"))
+    {
+        if OBJC.is_match(&file.content) {
+            file.language = "Objective-C".into();
+        } else if CPP.is_match(&file.content) {
+            file.language = "C++".into();
+        }
+    }
+}
 fn qualify(scope: &str, name: &str) -> String {
-    if scope.is_empty() {
+    if scope.is_empty() || name.is_empty() {
         name.into()
     } else {
         format!("{scope}.{name}")
     }
 }
-fn entity(node: Node, src: &[u8], kind: &str, name: String, token: Node) -> Entity {
+fn entity(node: Node, src: &[u8], kind: &str, name: String, _token: Node) -> Entity {
     let block = text(node, src);
     let mut e = Entity {
         kind: kind.into(),
@@ -36,7 +62,7 @@ fn entity(node: Node, src: &[u8], kind: &str, name: String, token: Node) -> Enti
         end_line: unsafe { ts_node_end_point(node).row as usize + 1 },
         source_start_byte: node.start(),
         source_end_byte: node.end(),
-        name_line: line(token),
+        name_line: line(_token),
         body_hash: hash(&normalize(block)),
         ..Default::default()
     };
@@ -87,12 +113,13 @@ fn conversion(n: Node, src: &[u8]) -> String {
 // Walk the declarator chain toward the identifier. The innermost binding
 // distinguishes (*callback)(int), a data member, from (*make())(int), a method.
 fn binding(mut n: Node, src: &[u8], definition: bool) -> Option<(Node, String, bool)> {
+    let root = n;
     let mut callable = false;
     for _ in 0..LIMIT {
         match n.ty() {
             b"operator_cast" => return Some((n, conversion(n, src), true)),
             b"operator_name" => return Some((n, canonical_operator(text(n, src)), true)),
-            b"qualified_identifier" | b"destructor_name" if definition => {
+            b"qualified_identifier" | b"template_function" | b"destructor_name" if definition => {
                 n = n.field(b"name").or_else(|| n.children().last().copied())?;
                 continue;
             }
@@ -118,13 +145,41 @@ fn binding(mut n: Node, src: &[u8], definition: bool) -> Option<(Node, String, b
             }
             _ => {}
         }
-        n = n.field(b"declarator").or_else(|| {
+        let next = n.field(b"declarator").or_else(|| {
             n.children().into_iter().find(|c| {
                 c.ty().ends_with(b"declarator")
-                    || c.ty().ends_with(b"identifier")
-                    || c.ty() == b"operator_name"
+                    // In C++ an initialized parenthesized field is parsed as
+                    // a definition with an unlabeled field_identifier.
+                    || n.ty() == b"parenthesized_declarator" && c.ty() == b"field_identifier"
+                    || !definition
+                        && (c.ty().ends_with(b"identifier") || c.ty() == b"operator_name")
             })
-        })?;
+        });
+        if let Some(node) = next {
+            // A function-pointer field must have a parenthesized inner
+            // declarator. Error recovery can also nest array declarators
+            // inside functions, where the identifiers are not member names.
+            if !definition && n.ty() == b"function_declarator" && node.ty() == b"array_declarator" {
+                return None;
+            }
+            n = node;
+        } else if definition {
+            // Unlabelled C declarators fall back to a pre-order identifier
+            // search, which includes names recovered inside ERROR nodes.
+            let mut queue = vec![(root, 0)];
+            while let Some((node, depth)) = queue.pop() {
+                if depth >= LIMIT {
+                    continue;
+                }
+                if node.ty() == b"identifier" {
+                    return Some((node, text(node, src).into(), callable));
+                }
+                queue.extend(node.children().into_iter().rev().map(|c| (c, depth + 1)));
+            }
+            return None;
+        } else {
+            return None;
+        }
     }
     None
 }
@@ -138,13 +193,17 @@ fn members(
     entities: &mut Vec<Entity>,
 ) -> Vec<String> {
     let mut fields = Vec::new();
+    let mut anonymous = None;
     let decls = declarators(n);
     let span = template.unwrap_or(n);
     for &decl in &decls {
+        if decl.ty() == b"ERROR" {
+            continue;
+        }
         let Some((token, name, method)) = binding(decl, src, false) else {
             continue;
         };
-        if name.is_empty() {
+        if name.is_empty() && decl.ty() != b"field_identifier" {
             continue;
         }
         if method {
@@ -160,24 +219,53 @@ fn members(
                     text(decl, src)
                 ));
             }
+            e.cpp = Some(Box::new(CppMetadata {
+                owners: linkage::owners(n, scope, src),
+                ..Default::default()
+            }));
             e.bodyless = true;
+            let mut method = decl;
+            while method.ty() != b"function_declarator" {
+                let Some(next) = method.field(b"declarator") else {
+                    break;
+                };
+                method = next;
+            }
+            e.signature_types = signature_types(method, src);
+            if let (Some(types), Some(ret)) = (&mut e.signature_types, n.field(b"type")) {
+                types.1 = text(ret, src).into();
+            }
+            e.parameter_names = parameter_names(method, src);
             e.body_hash = hash(&normalize(&e.signature));
             e.fingerprint = e.body_hash.clone();
             entities.push(e);
         } else if n.ty() == b"field_declaration" {
             let mut e = entity(n, src, "field", qualify(scope, &name), token);
+            // The provider finds bitfield width by name. Repeated anonymous
+            // padding fields therefore share the first width in a declaration.
+            let decl = if name.is_empty() {
+                *anonymous.get_or_insert(decl)
+            } else {
+                decl
+            };
             let mut spelling = text(decl, src).to_string();
             if let Some(width) = n
                 .children()
                 .into_iter()
-                .find(|c| c.start() >= decl.end())
+                // An anonymous bitfield has a zero-width field_identifier.
+                // Its start and end coincide, so skip the declarator itself.
+                .find(|c| c.id != decl.id && c.start() >= decl.end() && c.ty() != b"comment")
                 .filter(|c| c.ty() == b"bitfield_clause")
             {
                 spelling.push(' ');
                 spelling.push_str(text(width, src));
             }
             let ty = String::from_utf8_lossy(n.field_type(src));
-            e.signature = format!("{spelling} {ty}").trim().to_string();
+            e.signature = if ty.is_empty() {
+                spelling.clone()
+            } else {
+                format!("{spelling} {ty}")
+            };
             e.body_hash = hash(format!("{ty} {}", spelling.replacen(&name, "", 1)).trim());
             e.fingerprint = hash(&normalize(&e.signature));
             fields.push(e.name.clone());
@@ -189,19 +277,76 @@ fn members(
 
 fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
     let mut exceeded = false;
-    let mut stack = vec![(root, 0, String::new(), false, None, false)];
-    while let Some((n, depth, mut scope, member, template, mut local)) = stack.pop() {
+    let mut stack = vec![(
+        root,
+        0,
+        std::rc::Rc::<str>::from(""),
+        false,
+        None,
+        false,
+        false,
+    )];
+    while let Some((n, depth, mut scope, member, template, mut local, in_c)) = stack.pop() {
         if depth >= LIMIT {
             exceeded = true;
             continue;
         }
         let children = n.children();
+        let in_c = linkage::c_scope(n, src, in_c);
+        let first = out.len();
         match n.ty() {
             b"type_definition" => {
-                for decl in declarators(n) {
-                    if let Some((token, name, _)) = binding(decl, src, false) {
-                        scope = name.clone();
-                        out.push(entity(n, src, "type", name, token));
+                let declarations = declarators(n);
+                let mut aliases = Vec::new();
+                for &decl in &declarations {
+                    let alias = String::from_utf8_lossy(decl.first_name(src, LIMIT)).into_owned();
+                    if !alias.is_empty() && !aliases.iter().any(|(s, _)| s == &alias) {
+                        aliases.push((alias, decl))
+                    }
+                }
+                // Go first uses the trailing typedef name. On a function
+                // pointer that pattern does not match; the fallback then
+                // descends the entire type_definition in source order.
+                static TRAILING: LazyLock<Regex> = LazyLock::new(|| {
+                    Regex::new(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*$").unwrap()
+                });
+                static COMMENTS: LazyLock<Regex> =
+                    LazyLock::new(|| Regex::new(r#"(?s)/\*.*?\*/|//[^\n]*"#).unwrap());
+                let content = COMMENTS.replace_all(text(n, src), " ");
+                let declaration = content.trim().trim_end_matches(';');
+                let alias = declaration
+                    .strip_prefix("typedef ")
+                    .and_then(|_| TRAILING.captures(declaration))
+                    .map(|c| c[1].to_owned())
+                    .filter(|name| {
+                        !matches!(
+                            name.as_str(),
+                            "alignof"
+                                | "catch"
+                                | "do"
+                                | "for"
+                                | "if"
+                                | "return"
+                                | "sizeof"
+                                | "switch"
+                                | "typeof"
+                                | "while"
+                        )
+                    })
+                    .unwrap_or_else(|| String::from_utf8_lossy(n.name(src, LIMIT)).into_owned());
+                if !alias.is_empty() {
+                    let token = aliases
+                        .iter()
+                        .find(|(s, _)| s == &alias)
+                        .map_or(n, |(_, decl)| *decl);
+                    scope = alias.as_str().into();
+                    out.push(entity(n, src, "type", alias, token));
+                    if aliases.len() > 1 {
+                        for (name, decl) in aliases {
+                            if name != scope.as_ref() {
+                                out.push(entity(n, src, "type", name, decl));
+                            }
+                        }
                     }
                 }
             }
@@ -216,20 +361,30 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     };
                     // Specializations carry a template_type rather than a
                     // bare type_identifier. Go's nodeName uses its base name.
-                    scope = String::from_utf8_lossy(n.name(src, LIMIT)).into_owned();
-                    out.push(entity(n, src, kind, scope.clone(), token));
+                    scope = String::from_utf8_lossy(n.name(src, LIMIT)).as_ref().into();
+                    out.push(entity(n, src, kind, scope.to_string(), token));
                 }
             }
-            b"declaration" | b"field_declaration" if member && !scope.is_empty() => {
-                let fields = members(n, &scope, template, src, cpp, out);
+            b"declaration" | b"field_declaration"
+                if (member || n.ty() == b"field_declaration") && !scope.is_empty() =>
+            {
+                let fields = members(n, &scope, template, src, cpp && member, out);
                 if !fields.is_empty() {
                     if let Some(ty) = n.field(b"type") {
                         if let Some(body) = ty.field(b"body") {
                             if ty.field(b"name").is_some() {
-                                stack.push((ty, depth + 1, scope, false, None, local));
+                                stack.push((ty, depth + 1, scope, false, None, local, in_c));
                             } else {
                                 for field in fields {
-                                    stack.push((body, depth + 1, field, false, None, local));
+                                    stack.push((
+                                        body,
+                                        depth + 1,
+                                        field.into(),
+                                        false,
+                                        None,
+                                        local,
+                                        in_c,
+                                    ));
                                 }
                             }
                         }
@@ -238,8 +393,17 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                 }
             }
             b"function_definition" => {
-                if let Some((token, name, callable)) =
-                    n.field(b"declarator").and_then(|d| binding(d, src, true))
+                if let Some((token, name, callable)) = n
+                    .field(b"declarator")
+                    .and_then(|d| binding(d, src, true))
+                    .filter(|(_, name, _)| !name.is_empty())
+                    .or_else(|| {
+                        // A macro used in the place of a declarator can be
+                        // parsed as the type plus a missing identifier.
+                        let name = n.name(src, LIMIT);
+                        (!name.is_empty())
+                            .then(|| (n, String::from_utf8_lossy(name).into_owned(), true))
+                    })
                 {
                     let data =
                         !callable && children.iter().any(|c| c.ty() == b"pure_virtual_clause");
@@ -254,18 +418,35 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     if data {
                         e.fingerprint = hash(&normalize(&e.signature));
                     } else {
+                        e.signature_types = signature_types(n, src);
+                        e.parameter_names = parameter_names(n, src);
                         e.local = local;
                         local = true;
+                    }
+                    if cpp {
+                        if let Some(qualified) = linkage::definition(n, src) {
+                            e.cpp = Some(Box::new(CppMetadata {
+                                definition_name: qualified,
+                                ..Default::default()
+                            }));
+                        }
                     }
                     out.push(e);
                 }
             }
             _ => {}
         }
+        if in_c {
+            for e in &mut out[first..] {
+                if !e.bodyless {
+                    e.cpp.get_or_insert_with(Default::default).c_linkage = true;
+                }
+            }
+        }
         let template = (n.ty() == b"template_declaration").then_some(n);
         let member = n.ty() == b"field_declaration_list" || template.is_some() && member;
         for c in children.into_iter().rev() {
-            stack.push((c, depth + 1, scope.clone(), member, template, local));
+            stack.push((c, depth + 1, scope.clone(), member, template, local, in_c));
         }
     }
     exceeded
@@ -279,7 +460,13 @@ fn supplement(src: &[u8], cpp: bool, out: &mut Vec<Entity>) {
         .unwrap()
     });
     static DEFINE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\s*#\s*define\s+([A-Za-z_]\w*)").unwrap());
+        LazyLock::new(|| Regex::new(r"(?-u)^\s*#\s*define\s+([A-Za-z_]\w*)").unwrap());
+    let mut seen = std::collections::HashSet::new();
+    if cpp {
+        for e in out.iter().filter(|e| e.kind == "type") {
+            seen.insert(("type", e.name.clone()));
+        }
+    }
     let mut depth = 0usize;
     for (i, s) in String::from_utf8_lossy(src).lines().enumerate() {
         let line = s.trim();
@@ -291,7 +478,7 @@ fn supplement(src: &[u8], cpp: bool, out: &mut Vec<Entity>) {
                 continue;
             };
             let name = &cap[1];
-            if out.iter().any(|e| e.kind == kind && e.name == name) {
+            if !seen.insert((kind, name.to_owned())) {
                 continue;
             }
             let mut e = Entity {
@@ -306,7 +493,7 @@ fn supplement(src: &[u8], cpp: bool, out: &mut Vec<Entity>) {
             e.fingerprint = fingerprint(&e, line);
             out.push(e);
         }
-        if !line.starts_with('#') {
+        if cpp && !line.starts_with('#') {
             depth = (depth + line.matches('{').count()).saturating_sub(line.matches('}').count());
         }
     }
@@ -314,6 +501,9 @@ fn supplement(src: &[u8], cpp: bool, out: &mut Vec<Entity>) {
 pub(crate) fn parse(file: &File) -> Parsed {
     let path = &file.path;
     let src = &file.content;
+    if file.language == "Objective-C" {
+        return super::parse(path, &file.language, src);
+    }
     let cpp = file.language == "C++";
     let grammar = unsafe {
         if cpp {
@@ -336,9 +526,7 @@ pub(crate) fn parse(file: &File) -> Parsed {
     let root = unsafe { ts_tree_root_node(tree.0) };
     let exceeded = walk(root, src, cpp, &mut parsed.entities);
     supplement(src, cpp, &mut parsed.entities);
-    parsed
-        .entities
-        .sort_by(|a, b| (a.start_line, &a.name).cmp(&(b.start_line, &b.name)));
+    order::sort(&mut parsed.entities);
     if root.has_error() {
         let mut detail = syntax_errors(root, src, 0);
         if exceeded {
@@ -366,6 +554,22 @@ mod tests {
     }
 
     #[test]
+    fn initialized_parenthesized_members_do_not_become_methods() {
+        let parsed = raw(
+            "C++",
+            "class Config { int (parens_) = 0; virtual int *method() = 0; };",
+        );
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.name == "Config.parens_" && e.kind == "field"));
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.name == "Config.method" && e.kind == "method"));
+    }
+
+    #[test]
     fn deeply_nested_function_declarators_are_bounded() {
         let depth = LIMIT as usize + 100;
         let body = format!(
@@ -383,10 +587,39 @@ mod tests {
     }
 
     #[test]
+    fn preprocessor_and_recovery_follow_c_declarator_boundaries() {
+        let p = raw(
+            "C",
+            "#define Moiré 5\nenum CAT2(NAME_LOWER, _requests) { };\n",
+        );
+        assert!(p
+            .entities
+            .iter()
+            .any(|e| e.name == "Moir" && e.kind == "macro"));
+        assert!(p
+            .entities
+            .iter()
+            .any(|e| e.name == "NAME_LOWER" && e.kind == "function"));
+        let src = b"  call(x,\n     ARG(struct header,\n         y));\n";
+        assert_eq!(mask::mask(src, false), src);
+    }
+    #[test]
+    fn anonymous_bitfields_reuse_the_first_width() {
+        let p = raw("C", "struct Flags { unsigned flag:1, :6, next:1, :2; };");
+        let blank: Vec<_> = p
+            .entities
+            .iter()
+            .filter(|e| e.kind == "field" && e.name.is_empty())
+            .map(|e| e.signature.as_str())
+            .collect();
+        assert_eq!(blank, [" :6 unsigned", " :6 unsigned"]);
+    }
+    #[test]
     fn cpp_method_declarators_preserve_the_operator_token_line() {
         let parsed = raw("C++", "class C {\n bool\n operator ==(const C& c) { return true; }\n int (*callback)(int);\n void Start(), Stop();\n};");
         assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
         let named = |name| parsed.entities.iter().find(|e| e.name == name).unwrap();
+        assert_eq!(named("C.operator ==").kind, "method");
         assert_eq!(named("C.operator ==").name_line, 3);
         assert_eq!(named("C.callback").kind, "field");
         assert_eq!(named("C.Stop").signature, "void Stop()");

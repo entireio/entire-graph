@@ -8,8 +8,18 @@ pub fn normalize(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+// Full-profile ABI and member resolution. Keep this sparse: ordinary C
+// symbols and the other language frontends need none of these allocations.
+#[derive(Default, Debug, Clone)]
+pub struct CppMetadata {
+    pub c_linkage: bool,
+    pub owners: Vec<String>,
+    pub definition_name: String,
+}
+
 #[derive(Default, Debug, Clone)]
 pub struct Entity {
+    pub cpp: Option<Box<CppMetadata>>,
     pub kind: String,
     pub name: String,
     pub signature: String,
@@ -21,10 +31,9 @@ pub struct Entity {
     pub bodyless: bool,
     pub source_start_byte: usize,
     pub source_end_byte: usize,
-    #[cfg(feature = "parity")]
     pub name_line: usize,
-    #[cfg(feature = "parity")]
     pub parameter_names: Option<Vec<String>>,
+    pub signature_types: Option<Box<(String, String)>>,
 }
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Diagnostic {
@@ -64,6 +73,7 @@ pub struct File {
 }
 #[derive(Default, Debug)]
 pub struct Inventory {
+    pub full: bool,
     pub manifests: std::collections::BTreeMap<String, Vec<u8>>,
     pub root: String,
     pub key: String,
@@ -75,6 +85,12 @@ pub struct Inventory {
 }
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Symbol {
+    #[serde(skip)]
+    pub signature_types: Option<Box<(String, String)>>,
+    #[serde(skip)]
+    pub parameter_names: Option<Vec<String>>,
+    #[serde(skip)]
+    pub cpp: Option<Box<CppMetadata>>,
     pub record_type: &'static str,
     pub id: String,
     pub stable_id_version: &'static str,
@@ -113,7 +129,11 @@ pub struct Relation {
     pub relation_scope: String,
     pub resolution: String,
     pub target_kind: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<Evidence>,
     pub warning_codes: Vec<String>,
+    #[serde(skip_serializing_if = "zero")]
+    pub evidence_dropped: usize,
     pub provenance: String,
 }
 
@@ -122,5 +142,36 @@ pub fn number<S: serde::Serializer>(v: &f64, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_u64(*v as u64)
     } else {
         s.serialize_f64(*v)
+    }
+}
+
+fn zero(n: &usize) -> bool {
+    *n == 0
+}
+
+#[derive(Default, Debug, Clone, Serialize)]
+pub struct Evidence {
+    pub kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub file_path: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub start_line: usize,
+    #[serde(skip_serializing_if = "zero")]
+    pub end_line: usize,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+impl Evidence {
+    pub fn new(kind: &str, path: &str, start: usize, end: usize, detail: &str) -> Self {
+        Self {
+            kind: kind.into(),
+            file_path: path.into(),
+            start_line: start,
+            end_line: end,
+            detail: detail.into(),
+        }
+    }
+    pub fn symbol(kind: &str, s: &Symbol, detail: &str) -> Self {
+        Self::new(kind, &s.file_path, s.start_line, s.end_line, detail)
     }
 }

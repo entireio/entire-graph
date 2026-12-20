@@ -37,6 +37,25 @@ class ParityTests(unittest.TestCase):
                 audit()
         return json.loads((self.root / "coverage.json").read_text())
 
+    def test_replay_rejects_an_identical_wrong_profile(self):
+        a, b = self.root / "go.ndjson", self.root / "rust.ndjson"
+        a.write_bytes(b'{"profile":"fast"}\n{"record_type":"summary","stats":{"files":1}}\n')
+        b.write_bytes(a.read_bytes())
+        with self.assertRaisesRegex(ValueError, "full snapshot header"):
+            replay["compare_streams"]([a, b], profile="full")
+
+    def test_full_profile_cannot_reuse_fast_snapshot(self):
+        repo = self.root / "repo"
+        repo.mkdir()
+        (self.root / "go.ndjson").write_text(json.dumps({"repo_root": str(repo), "profile": "fast"}))
+        stamp = self.root / "go.sha256"
+        stamp.write_text("binary")
+        with patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            replay["execute"](self.root, "go", "mock", "binary", 10, profile="full")
+            self.assertEqual(run.call_args.args[0], ["mock", "--profile", "full", repo.resolve()])
+        self.assertEqual(stamp.read_text(), "full:binary")
+
     def test_cache_requires_digest_and_resolved_root(self):
         repo = self.root / "repo"
         repo.mkdir()

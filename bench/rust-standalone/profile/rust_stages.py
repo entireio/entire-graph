@@ -108,14 +108,14 @@ def build(directory):
     (src / "profile.rs").write_text(PROFILE)
     main = src / "main.rs"
     patch(main, "mod stream;", "mod profile;\nmod stream;")
-    patch(main, "    let path = std::env::", "    let mut phase=profile::Phase::start();\n    let path = std::env::")
+    patch(main, "    let args: Vec<_> = std::env::", "    let mut phase=profile::Phase::start();\n    let args: Vec<_> = std::env::")
     for marker, phase in [
-            ("out.header(&inv)?;", "inventory_and_header"),
+            ("out.header(&inv, full)?;", "inventory_and_header"),
             ("populate(&mut inv);", "parse_and_ids"),
             ("    let mut seen = HashSet::new();", "file_symbol_output"),
-            ("symbols::structural(&mut inv, &mut emit);", "structure"),
-            ("syntax::registrations::resolve(&inv, &mut emit);", "route_registration"),
-            ("edges::resolve_masked(&inv, &mut emit, &routes.masks, &routes.handled);", "imports_calls_routes"),
+            ("symbols::structural(&mut inv, &mut observe);", "structure"),
+            ("syntax::registrations::resolve(&inv, &mut observe);", "route_registration"),
+            ("edges::resolve_masked(&inv, &mut observe, &routes.masks, &routes.handled);", "imports_calls_routes"),
             ("yaml::resolve(&inv, &mut emit);", "resources"),
             ("    status?;", "configs")]:
         patch(main, marker, marker + f'\n    phase.end("{phase}");')
@@ -124,7 +124,7 @@ def build(directory):
     profile::flush();
     Ok(())''')
     patch(main, "                warnings\n", "                profile::flush();\n                warnings\n")
-    timed(main, "parse(f)", "parse")
+    timed(main, "                        parse(f)", "parse")
     timed(main, "symbols::records(key, f, parsed.entities)", "ids")
     syntax = src / "syntax.rs"
     timed(syntax, "parser.parse(&masked)", "tree_sitter")
@@ -138,13 +138,21 @@ def build(directory):
     edges = src / "edges.rs"
     timed(edges, "modules::Modules::new(inv)", "modules")
     timed(edges, "imports::scan(f, &source, &modules, emit)", "imports")
-    timed(edges, "calls.scan(Some(from), block, emit)", "symbol_calls")
-    timed(edges, "calls.scan(None, &top, emit)", "top_level_calls")
+    timed(edges, "calls.scan_profile(extra.as_ref(), Some(from), block, range.start, emit)", "symbol_calls")
+    timed(edges, "calls.scan_profile(extra.as_ref(), None, &top, 0, emit)", "top_level_calls")
     route, = re.findall(r"routes::scan\([^;]+\)", edges.read_text())
     timed(edges, route, "route_literals")
     subprocess.run(["cargo", "build", "--release", "--offline", "--locked"],
                    cwd=crate, check=True)
     return crate / "target/release/standalone-graph"
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def run(binary, repo, reference, output):
@@ -162,7 +170,7 @@ def run(binary, repo, reference, output):
                 raise RuntimeError(log.read_text())
     subprocess.run(["cmp","-s",reference,output],check=True)
     stats=dict(wall_s=wall,cpu_s=usage.ru_utime+usage.ru_stime,load1=load,
-               sha256=hashlib.sha256(output.read_bytes()).hexdigest(),
+               sha256=digest(output),
                phases={},thread_detail={})
     for line in log.read_text().splitlines():
         event=json.loads(line)

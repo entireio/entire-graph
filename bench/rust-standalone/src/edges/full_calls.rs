@@ -1,0 +1,755 @@
+//! Full profile call resolution. Unlike the shallow scanner this keeps
+//! ambiguous, name-only and external callees, together with their evidence.
+use super::*;
+use std::collections::BTreeSet;
+
+mod direct;
+mod hierarchy;
+mod python_calls;
+mod receivers;
+mod sql;
+pub(in crate::edges) use receivers::rank;
+pub(super) mod variables;
+
+#[derive(Default)]
+pub(super) struct Index<'a> {
+    bases: HashMap<&'a str, Vec<hierarchy::Base<'a>>>,
+    overrides: Vec<(&'a str, &'a str)>,
+    other_named: ByName<'a>,
+    methods: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
+    fields: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
+    parent: HashMap<&'a str, &'a str>,
+    children: HashMap<&'a str, Vec<&'a str>>,
+    returns: HashMap<&'a str, HashMap<&'a str, Vec<String>>>,
+    swift_fields: ByName<'a>,
+    swift_cases: HashMap<&'a str, HashMap<String, String>>,
+    php_properties: HashMap<&'a str, HashMap<String, String>>,
+    properties: HashMap<&'a str, HashMap<String, String>>,
+}
+
+fn evidence(r: &mut Relation, from: &Symbol, kind: &str, detail: &str) {
+    r.evidence.push(Evidence::new(
+        kind,
+        &from.file_path,
+        from.start_line,
+        from.end_line,
+        detail,
+    ))
+}
+
+fn external(
+    from: &Symbol,
+    module: &str,
+    member: &str,
+    detail: &str,
+    emit: &mut dyn FnMut(Relation),
+) {
+    let module = module.trim().trim_matches(['\'', '"']);
+    if module.is_empty() || module.starts_with('.') || member.is_empty() {
+        return;
+    }
+    let mut r = Relation {
+        from_id: from.id.clone(),
+        to_id: format!(
+            "external:symbol:{}.{}",
+            module.strip_suffix('/').unwrap_or(module),
+            member
+        ),
+        kind: "CALLS".into(),
+        confidence: 0.78,
+        reason: "call expression resolved to imported external symbol".into(),
+        relation_scope: "external".into(),
+        resolution: "import_external".into(),
+        target_kind: "external".into(),
+        ..Default::default()
+    };
+    evidence(&mut r, from, "imported_call_site", detail);
+    emit(r)
+}
+
+fn compatible(source: &str, target: &str) -> bool {
+    let jvm = |s: &str| matches!(s, "Kotlin" | "Java" | "Groovy" | "Scala" | "Clojure");
+    source == target
+        || (js(source) && js(target))
+        || (jvm(source) && jvm(target))
+        || matches!(
+            (source, target),
+            ("C#" | "F#", "C#" | "F#")
+                | ("Bash" | "Zsh", "Bash" | "Zsh")
+                | ("Clojure" | "ClojureScript", "Clojure" | "ClojureScript")
+                | ("Swift", "Objective-C" | "C" | "C++")
+                | ("Objective-C", "Swift" | "C")
+        )
+}
+
+impl Calls<'_> {
+    pub(super) fn scan_profile(
+        &self,
+        index: Option<&Index<'_>>,
+        from: Option<&Symbol>,
+        block: &str,
+        _offset: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        let Some(index) = index else {
+            return self.scan(from, block, emit);
+        };
+        let lang = self.source.language.as_str();
+        if matches!(lang, "C" | "C++" | "Go") {
+            return self.scan(from, block, emit);
+        }
+        if lang == "Python" {
+            self.python_calls(index, from, block, emit);
+        } else {
+            self.direct(from, block, emit);
+        }
+        if let Some(from) = from {
+            async_calls(
+                from,
+                block,
+                |name| self.targets(Some(from), name, false),
+                emit,
+            );
+        } else {
+            index.inheritance(self, emit);
+        }
+    }
+
+    fn call_site(&self, r: &mut Relation, from: Option<&Symbol>, name: &str) {
+        if let Some(from) = from {
+            evidence(r, from, "call_site", name)
+        } else {
+            r.evidence.push(Evidence::new(
+                "top_level_call_site",
+                &self.source.path,
+                0,
+                0,
+                name,
+            ));
+            r.confidence = r.confidence.min(0.8);
+            r.reason = "top-level call expression resolved to symbol".into();
+        }
+    }
+
+    fn direct(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
+        let lang = self.source.language.as_str();
+        let id = from.map_or(&self.source.id, |s| &s.id);
+        let template = (lang == "Rust")
+            .then(|| modules::mask_codegen(block))
+            .flatten();
+        let ruby = (lang == "Ruby").then(|| ruby::mask(block));
+        let block = ruby.as_deref().or(template.as_deref()).unwrap_or(block);
+        let julia_mask = (lang == "Julia").then(|| julia::mask(block));
+        let mut names = if julia_mask.is_some() {
+            std::collections::BTreeMap::new()
+        } else {
+            resolver::scan_names(block, js(lang), lang == "Dart", false)
+        };
+        call_forms::extend(lang, julia_mask.as_deref().unwrap_or(block), &mut names);
+        let scope = julia_mask
+            .as_deref()
+            .filter(|_| !names.is_empty())
+            .and_then(|masked| julia::Scope::new(from, block, masked, &self.source.symbols));
+        if ruby.is_some() {
+            ruby::suffixes(block, &mut names);
+        }
+        if from.is_some() && matches!(lang, "Bash" | "Zsh") {
+            shell::scan(block, &mut names);
+        }
+        let rust;
+        if lang == "Rust" && block.contains("::") {
+            rust = resolver::masked(block);
+            for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
+                names.insert(c.get(1).unwrap().as_str(), false);
+            }
+        }
+        if let Some(extra) = self
+            .js
+            .get(self.source.path.as_str())
+            .and_then(|s| s.calls.get(id))
+        {
+            for name in extra {
+                names.insert(name, false);
+            }
+        }
+        for (name, callback_only) in names {
+            if js(lang) && name.contains('.') {
+                self.namespace_call(from, name, &mut |mut r| {
+                    self.call_site(&mut r, from, name);
+                    emit(r)
+                });
+                continue;
+            }
+            if from
+                .is_some_and(|s| s.name == name || self.children.contains(&(s.id.as_str(), name)))
+            {
+                continue;
+            }
+            if let (Some(scope), Some(from)) = (&scope, from) {
+                if flows::params(from).contains(name) {
+                    continue;
+                }
+                match scope.resolution(name, self.file.get(name).map_or(&[][..], Vec::as_slice)) {
+                    julia::Resolution::Generic => {}
+                    julia::Resolution::Blocked => continue,
+                    julia::Resolution::Method(to) => {
+                        let mut r = resolved_call(
+                            from,
+                            to,
+                            0.92,
+                            call_forms::local_reason(lang, to),
+                            "file",
+                            "exact",
+                        );
+                        evidence(&mut r, from, "call_site", name);
+                        emit(r);
+                        continue;
+                    }
+                }
+            }
+            let targets = self.targets(from, name, false);
+            if targets.is_empty() {
+                if let (Some(from), Some(binding)) = (from, self.bindings.get(name)) {
+                    for module in &binding.raw {
+                        external(from, module, name, name, emit)
+                    }
+                }
+            }
+            for mut r in targets {
+                if callback_only && r.kind == "CONSTRUCTS" {
+                    continue;
+                }
+                self.call_site(&mut r, from, name);
+                emit(r)
+            }
+        }
+    }
+}
+
+pub(super) fn async_calls(
+    from: &Symbol,
+    block: &str,
+    mut targets: impl FnMut(&str) -> Vec<Relation>,
+    emit: &mut dyn FnMut(Relation),
+) {
+    if ![
+        "await",
+        "go",
+        "Promise.",
+        "asyncio.gather",
+        "tokio::spawn",
+        "Task.Run",
+    ]
+    .iter()
+    .any(|needle| block.contains(needle))
+    {
+        return;
+    }
+    let stripped = resolver::masked(block);
+    let mut names = BTreeSet::new();
+    for pattern in [
+        re!(r"(?-u)\bawait\s+([A-Za-z_$][\w$]*)\s*\("),
+        re!(r"(?-u)\bgo\s+([A-Za-z_]\w*)\s*\("),
+        re!(
+            r"\b(?:Promise\.all|Promise\.race|asyncio\.gather|tokio::spawn|Task\.Run)\s*\([^)]*?([A-Za-z_]\w*)\s*\("
+        ),
+    ] {
+        for c in pattern.captures_iter(&stripped) {
+            let n = c.get(1).unwrap().as_str();
+            names.insert(n.strip_prefix('$').unwrap_or(n));
+        }
+    }
+    for name in names {
+        if name == from.name {
+            continue;
+        }
+        for mut r in targets(name) {
+            if r.kind == "CONSTRUCTS" {
+                continue;
+            }
+            r.kind = "ASYNC_CALLS".into();
+            r.confidence = r.confidence.min(0.85);
+            r.reason = "async call site resolved to symbol".into();
+            evidence(&mut r, from, "async_call_site", name);
+            emit(r);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn snapshot(files: &[(&str, &str)], full: bool) -> Vec<Relation> {
+        let mut inv = Inventory {
+            full,
+            key: "local/unit".into(),
+            ..Default::default()
+        };
+        for &(path, text) in files {
+            let mut f = File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: match extension(path) {
+                    "py" | "" => "Python",
+                    "m" => "Objective-C",
+                    "c" | "h" => "C",
+                    "java" => "Java",
+                    "rb" => "Ruby",
+                    "rs" => "Rust",
+                    "cs" => "C#",
+                    "kt" => "Kotlin",
+                    "dart" => "Dart",
+                    "jl" => "Julia",
+                    "js" => "JavaScript",
+                    "php" => "PHP",
+                    "pm" => "Perl",
+                    "swift" => "Swift",
+                    "ml" => "OCaml",
+                    _ => "TypeScript",
+                }
+                .into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let parsed = if full && f.language == "C" {
+                crate::syntax::c_family::classify(&mut f);
+                crate::syntax::c_family::parse(&f)
+            } else {
+                crate::parse(&f)
+            };
+            f.symbols = crate::symbols::records(&inv.key, &f, parsed.entities);
+            inv.files.push(f)
+        }
+        let mut rows = Vec::new();
+        resolve(&inv, &mut |r| rows.push(r));
+        rows
+    }
+
+    #[test]
+    fn typed_receivers_and_nested_constructor_calls() {
+        let files = [(
+            "handler.ts",
+            r#"class Service {
+    load() {}
+}
+class Handler {
+    private api = inject(Service);
+    status: number;
+    run() {
+        this.api.load();
+        this.status = this.status + 1;
+    }
+}
+function check() {
+    return wrap(new Service().load());
+}
+"#,
+        )];
+        let rows = snapshot(&files, true);
+        let relation = |kind: &str, detail: &str| {
+            rows.iter()
+                .find(|r| r.kind == kind && r.evidence.first().is_some_and(|e| e.detail == detail))
+                .unwrap()
+        };
+        assert_eq!(relation("CALLS", "api.load").confidence, 0.8);
+        assert!(relation("CALLS", "new Service().load")
+            .to_id
+            .ends_with(":method:Service.load"));
+        for kind in ["READS_FIELD", "WRITES_FIELD"] {
+            assert!(relation(kind, "this.status")
+                .to_id
+                .ends_with(":field:Handler.status"));
+        }
+        let fast = snapshot(&files, false);
+        assert!(!fast
+            .iter()
+            .any(|r| r.to_id.ends_with(":method:Service.load") || r.kind.ends_with("_FIELD")));
+    }
+
+    #[test]
+    fn external_imports_and_async_calls_use_distinct_evidence() {
+        let rows = snapshot(
+            &[(
+                "worker.ts",
+                r#"import {send} from 'transport';
+async function work() { await run(); send(); }
+function run() {}
+"#,
+            )],
+            true,
+        );
+        let external = rows
+            .iter()
+            .find(|r| r.to_id == "external:symbol:transport.send")
+            .unwrap();
+        assert_eq!(external.evidence[0].kind, "imported_call_site");
+        assert_eq!(external.evidence[0].detail, "send");
+        let call = rows.iter().find(|r| r.kind == "ASYNC_CALLS").unwrap();
+        assert_eq!(call.evidence[0].kind, "async_call_site");
+        assert_eq!(call.evidence[0].detail, "run");
+        assert_eq!(call.confidence, 0.85);
+    }
+
+    #[test]
+    fn imports_allow_callable_variables_for_receiver_calls() {
+        let rows = snapshot(
+            &[
+                ("api.ts", "export const element = injector.get();\n"),
+                (
+                    "use.ts",
+                    "import * as api from './api';\nfunction make() { api.element(); }\n",
+                ),
+            ],
+            true,
+        );
+        let edge = rows
+            .iter()
+            .find(|r| r.kind == "CALLS" && r.to_id.ends_with(":variable:element"))
+            .unwrap();
+        assert_eq!(edge.resolution, "import_resolved");
+        assert_eq!(edge.evidence[0].detail, "api.element");
+    }
+
+    #[test]
+    fn module_selectors_and_bare_imports_in_python() {
+        let rows=snapshot(&[("paths.py","import os\nfrom io import StringIO\ndef collect(p):\n    b = StringIO()\n    return os.path.basename(p)\n")],true);
+        let external: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.target_kind == "external")
+            .map(|r| (r.to_id.as_str(), r.evidence[0].detail.as_str()))
+            .collect();
+        assert_eq!(
+            external,
+            [
+                ("external:symbol:io.StringIO", "StringIO"),
+                ("external:symbol:os.path.basename", "basename")
+            ]
+        );
+    }
+
+    #[test]
+    fn full_receiver_calls_preserve_language_specific_evidence() {
+        let examples = [
+            (
+                "parser.rs",
+                "struct Parser;\nimpl Parser { fn parse(&self) {} }\n\
+                 fn run() { let parser = Parser::new(); parser.parse(); }\n",
+                "Parser.parse",
+                "parser.parse",
+                0.85,
+            ),
+            (
+                "Box.java",
+                "class Box {\n  int span() { return 1; }\n  void use() { new Box().span(); }\n}\n",
+                "Box.span",
+                "new Box().span",
+                0.78,
+            ),
+            (
+                "job.rb",
+                "class Job\n  def run\n    perform\n  end\n  def perform\n    true\n  end\nend\n",
+                "Job.perform",
+                "perform",
+                0.85,
+            ),
+            (
+                "Service.cs",
+                "public class Service { public void Run() {} }\npublic class Handler {\n  \
+                 public Service Target {get;set;}\n  public void Invoke() { Target.Run(); }\n}\n",
+                "Service.Run",
+                "Target.Run",
+                0.8,
+            ),
+            (
+                // The exact same-file method wins before extension dispatch.
+                "task.kt",
+                "class Task {\n  fun run() {}\n}\nfun Task.execute() { run() }\n",
+                "Task.run",
+                "run",
+                0.92,
+            ),
+        ];
+        for (path, code, target, detail, confidence) in examples {
+            let rows = snapshot(&[(path, code)], true);
+            let edge = rows
+                .iter()
+                .find(|r| r.kind == "CALLS" && r.to_id.ends_with(target))
+                .unwrap_or_else(|| panic!("{path} did not resolve {target}"));
+            assert_eq!(edge.confidence, confidence, "{path}");
+            assert_eq!(edge.evidence[0].detail, detail, "{path}");
+        }
+    }
+
+    #[test]
+    fn python_parser_recovery_keeps_external_fallback_distinct_from_shadowing() {
+        for (source, expected) in [
+            (
+                "from lib import compute\ndef run():\n    return compute(1)\nbroken = (\n",
+                true,
+            ),
+            (
+                "from lib import compute\ndef run(compute):\n    return compute(1)\n",
+                false,
+            ),
+        ] {
+            let rows = snapshot(&[("app.py", source)], true);
+            assert_eq!(
+                rows.iter()
+                    .any(|r| r.kind == "CALLS" && r.to_id == "external:symbol:lib.compute"),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn python_selector_imports_follow_the_file_extension_and_sort_modules() {
+        let code = "#!/usr/bin/env python3\nimport signals\ndef run():\n    signals.z.stop()\n    signals.a.stop()\n";
+        for (path, expected) in [
+            (
+                "tool.py",
+                vec![
+                    "external:symbol:signals.a.stop",
+                    "external:symbol:signals.z.stop",
+                ],
+            ),
+            ("tool", vec![]),
+        ] {
+            let rows = snapshot(&[(path, code)], true);
+            let calls = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS")
+                .map(|r| r.to_id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(calls, expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn full_imported_receiver_reaches_a_macro_but_bare_calls_ignore_it() {
+        let rows = snapshot(
+            &[
+                ("logging.h", "#define trace(value) do {} while(0)\n"),
+                (
+                    "app.py",
+                    "import logging\ndef run():\n    logging.trace(1)\n",
+                ),
+                ("main.m", "trace(1);\n"),
+            ],
+            true,
+        );
+        let edge = rows
+            .iter()
+            .find(|r| r.kind == "CALLS" && r.to_id.ends_with(":macro:trace"))
+            .unwrap();
+        assert_eq!(edge.resolution, "import_resolved");
+        assert_eq!(edge.evidence[0].detail, "logging.trace");
+        assert!(!rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.from_id.ends_with("main.m")));
+    }
+
+    #[test]
+    fn nested_python_header_can_forward_enclosing_parameters() {
+        let rows = snapshot(
+            &[(
+                "outer.py",
+                "def outer(arg):\n    def inner(arg):\n        return arg\n    return inner\n",
+            )],
+            true,
+        );
+        assert!(rows
+            .iter()
+            .any(|r| r.kind == "DATA_FLOWS" && r.evidence[0].detail == "arg -> inner()"));
+        assert!(!rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.evidence[0].detail == "inner"));
+    }
+
+    #[test]
+    fn dart_setter_and_objective_c_messages_have_receiver_evidence() {
+        let cases = [
+            ("code.dart","class Request {\n  set data(String body) {}\n}\nvoid send() {\n  var req = Request();\n  req.data = 'body';\n}\n","req.data"),
+            ("code.m","@implementation Example\n- (int)read { return 1; }\n- (int)run { return [self read]; }\n@end\n","self.read"),
+        ];
+        for (path, code, detail) in cases {
+            let rows = snapshot(&[(path, code)], true);
+            assert!(
+                rows.iter()
+                    .any(|r| r.kind == "CALLS" && r.evidence[0].detail == detail),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn computed_require_and_malformed_python_alias_keep_authored_target() {
+        for (path, code, expected) in [
+            ("loader.js", "const prefix = 'node:'\nconst mod = prefix + 'fs'\nconst fs = require(mod)\nfunction load(path) { return fs.readFileSync(path); }\n", "external:symbol:node:fs.readFileSync"),
+            ("app.py", "from source import compute as c\ndef run():\n    return c(1)\nbroken=(\n", "external:symbol:source.compute"),
+        ] {
+            let rows=snapshot(&[(path,code)],true);
+            assert!(rows.iter().any(|r|r.kind=="CALLS"&&r.to_id==expected),"{path}");
+        }
+    }
+
+    #[test]
+    fn julia_arguments_and_php_heredoc_are_not_method_calls() {
+        for (path, code) in [
+            ("scope.jl", "module Scope\nhelper() = 1\nrun(helper) = helper()\nend\n"),
+            ("sender.php", "<?php\nclass Transport { public static function leak() {} }\nfunction send() {\n  # Transport::leak()\n  $x = <<<TXT\nTransport::leak()\nTXT;\n}\n"),
+        ] {
+            let rows=snapshot(&[(path,code)],true);
+            assert!(!rows.iter().any(|r|r.kind=="CALLS"&&matches!(r.evidence[0].detail.as_str(),"helper"|"Transport::leak")),"{path}");
+        }
+    }
+
+    #[test]
+    fn nested_factory_disambiguates_receiver_overload_across_files() {
+        let rows=snapshot(&[
+            ("Events.java","class Events {\n  public static void send(Other value) {}\n  public static void send(Payload value) {}\n}\n"),
+            ("Producer.java","class Producer {\n  Payload build() { return new Payload(); }\n  void publish() { Events.send(build()); }\n}\n"),
+        ],true);
+        let edge = rows
+            .iter()
+            .find(|r| r.kind == "CALLS" && r.evidence[0].detail == "Events.send")
+            .unwrap();
+        assert_eq!(edge.resolution, "type_inferred");
+        assert_eq!(edge.confidence, 0.78);
+        assert!(edge.reason.contains("nested argument return type"));
+    }
+
+    #[test]
+    fn malformed_top_level_alias_uses_original_name() {
+        let rows = snapshot(
+            &[("app.py", "from one import compute as c\nc(1)\nbroken=(\n")],
+            true,
+        );
+        let edge = rows.iter().find(|r| r.kind == "CALLS").unwrap();
+        assert_eq!(edge.from_id, "file:app.py");
+        assert_eq!(edge.to_id, "external:symbol:one.compute");
+        assert_eq!(edge.evidence[0].detail, "compute");
+        assert_eq!(edge.evidence[0].start_line, 0);
+    }
+
+    #[test]
+    fn perl_generic_and_arrow_scanners_apply_different_comment_masks() {
+        let rows = snapshot(
+            &[(
+                "lib/App.pm",
+                r#"package App;
+sub set_variable { return 1 }
+sub ignored { return 2 }
+sub read_config {
+    # $object->ignored
+    # overrides the previous one.
+    set_variable($name, $value);
+}
+"#,
+            )],
+            true,
+        );
+        let receivers = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.reason.starts_with("Perl receiver"))
+            .map(|r| (r.evidence[0].detail.as_str(), r.confidence))
+            .collect::<Vec<_>>();
+        assert_eq!(receivers, [("one.set_variable", 0.68)]);
+    }
+
+    #[test]
+    fn perl_reassignment_invalidates_package_inference() {
+        let rows=snapshot(&[
+            ("lib/Foo.pm","package Foo;\nsub greet { return 1 }\n"),
+            ("lib/Other.pm","package Other;\nsub greet { return 2 }\n"),
+            ("lib/App.pm","package App;\nsub run {\n  my $x = Foo->new;\n  ($x, $y) = fetch();\n  return $x->greet;\n}\n"),
+        ],true);
+        assert!(!rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.evidence[0].detail == "x.greet"));
+    }
+
+    #[test]
+    fn ocaml_reference_filter_only_applies_in_full_profile() {
+        let files = [(
+            "code.ml",
+            "let run x =\n  let value = 1 in\n  consume x value\n",
+        )];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            assert_eq!(
+                rows.iter()
+                    .any(|r| r.kind == "CALLS" && r.to_id.ends_with(":function:value")),
+                !full
+            );
+        }
+    }
+
+    #[test]
+    fn swift_existential_property_falls_back_to_argument_labels() {
+        let rows = snapshot(
+            &[(
+                "Request.swift",
+                r#"protocol Delegate: AnyObject {
+    func retry(after delay: Int)
+}
+class Session: Delegate {
+    func retry(after delay: Int) {}
+}
+class Request {
+    public private(set) weak var delegate: (any Delegate)?
+    func run() {
+        guard let delegate else { return }
+        delegate.retry(after: 1)
+    }
+}
+"#,
+            )],
+            true,
+        );
+        let calls = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.to_id.ends_with("Session.retry"))
+            .map(|r| {
+                (
+                    r.evidence[0].detail.as_str(),
+                    r.resolution.as_str(),
+                    r.confidence,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls, [("delegate.retry", "signature", 0.66)]);
+    }
+
+    #[test]
+    fn swift_optional_and_inout_receivers_ignore_multiline_text() {
+        let rows = snapshot(
+            &[(
+                "Store.swift",
+                r#"struct Buffer {
+    mutating func clear() {}
+}
+struct Store {
+    private var cache: Buffer?
+    func run(_ value: inout Buffer) {
+        cache?.clear()
+        value.clear()
+    }
+    func describe(_ value: inout Buffer) {
+        let message = """
+            value.clear()
+            """
+    }
+}
+"#,
+            )],
+            true,
+        );
+        let mut calls = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.to_id.ends_with("Buffer.clear"))
+            .map(|r| (r.evidence[0].detail.as_str(), r.confidence))
+            .collect::<Vec<_>>();
+        calls.sort_by_key(|r| r.0);
+        assert_eq!(calls, [("cache.clear", 0.8), ("value.clear", 0.83)]);
+    }
+}

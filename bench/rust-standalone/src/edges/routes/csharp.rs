@@ -69,6 +69,11 @@ pub(crate) fn direct(inv: &Inventory) -> Vec<Relation> {
                 relation_scope: "external".into(),
                 resolution: "exact".into(),
                 target_kind: "route".into(),
+                evidence: vec![Evidence::symbol(
+                    "csharp_minimal_api_route",
+                    handler,
+                    &format!("{route} -> {}", &c[4]),
+                )],
                 ..Default::default()
             });
         }

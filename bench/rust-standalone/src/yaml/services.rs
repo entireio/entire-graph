@@ -111,9 +111,16 @@ pub(super) fn relations(
             }
         }
         if dependencies {
-            for ((dep, _), (confidence, reason)) in refs {
+            for ((dep, key), (confidence, reason)) in refs {
                 if let Some(target) = services.get(dep).filter(|t| t.id != s.id) {
-                    emit(resources::local(s, target, "file", confidence, reason));
+                    emit(resources::local(
+                        s,
+                        target,
+                        "file",
+                        confidence,
+                        reason,
+                        Evidence::symbol(&format!("compose_{key}"), s, &format!("{name} -> {dep}")),
+                    ));
                 }
             }
             continue;
@@ -123,6 +130,7 @@ pub(super) fn relations(
             &format!("compose/service/{name}"),
             0.9,
             "Docker Compose file declares a service",
+            "compose_service",
             false,
         ));
         static IMAGE: LazyLock<Regex> =
@@ -138,6 +146,7 @@ pub(super) fn relations(
                 &format!("compose/image/{image}"),
                 0.82,
                 "Docker Compose service references a container image",
+                "compose_image",
                 false,
             ));
         }
@@ -147,6 +156,7 @@ pub(super) fn relations(
                 &format!("compose/env/{var}"),
                 0.78,
                 "Docker Compose service declares an environment variable",
+                "compose_env",
                 false,
             ));
         }
@@ -156,6 +166,7 @@ pub(super) fn relations(
                 &format!("compose/port/{port}"),
                 0.78,
                 "Docker Compose service declares a port mapping",
+                "compose_port",
                 false,
             ));
         }

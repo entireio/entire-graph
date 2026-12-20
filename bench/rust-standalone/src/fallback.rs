@@ -220,6 +220,18 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
             from_id: s.id.clone(),
             to_id: format!("external:config:{prefix}/{}", s.name),
             kind: "CONFIGURES".into(),
+            evidence: vec![Evidence::symbol(
+                match prefix {
+                    "json" | "json5" => "json_config",
+                    "xml" => "xml_config",
+                    "toml" => "toml_config",
+                    "make" => "make_target",
+                    "docker" => "dockerfile_stage",
+                    _ => "kustomize_yaml",
+                },
+                s,
+                &format!("{prefix}/{}", s.name),
+            )],
             confidence,
             reason: reason.into(),
             relation_scope: "external".into(),

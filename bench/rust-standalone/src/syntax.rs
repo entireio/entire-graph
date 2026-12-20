@@ -2,15 +2,15 @@
 //! grammars are external. The AST walk is shared with the overlay experiment.
 include!("../../rust-production/src/syntax.rs");
 use crate::model::*;
-#[cfg(feature = "parity")]
 pub(crate) mod c_family;
 mod extra;
 mod flow;
 mod go_gap;
 mod groovy;
 mod hcl;
-#[cfg(feature = "parity")]
 mod js_parameters;
+mod parameters;
+use parameters::{parameter_names, signature_types};
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
 mod mask;
@@ -210,7 +210,6 @@ fn fingerprint(entity: &Entity, block: &str) -> String {
 
 // The public snapshot stores declaration spans. Raw parser callers also
 // distinguish the identifier token from preceding annotations and types.
-#[cfg(feature = "parity")]
 fn declaration_name_line(node: Node, name: &[u8], src: &[u8]) -> usize {
     let line = |n: Node| unsafe { ts_node_start_point(n).row as usize + 1 };
     let short = trim(name)
@@ -310,7 +309,6 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
         bodyless: row.flags & BODYLESS != 0,
         source_start_byte: n.start(),
         source_end_byte: n.end(),
-        #[cfg(feature = "parity")]
         name_line: declaration_name_line(n, &qualified[row.len - row.unqualified..], src),
         ..Default::default()
     };
@@ -614,12 +612,14 @@ fn parse_masked(
             .iter()
             .map(|row| extra::adjust(row, src, lang, metadata(row, &out.names, src)))
             .collect();
-        #[cfg(feature = "parity")]
-        if js {
-            for (row, entity) in out.rows.iter().zip(&mut parsed.entities) {
-                if matches!(row.kind, Kind::Function | Kind::Method) {
-                    entity.parameter_names = Some(js_parameters::names(row, src));
-                }
+        for (row, entity) in out.rows.iter().zip(&mut parsed.entities) {
+            if matches!(row.kind, Kind::Function | Kind::Method) {
+                entity.parameter_names = if js {
+                    Some(js_parameters::names(row, src))
+                } else {
+                    parameter_names(row.node, src)
+                };
+                entity.signature_types = signature_types(row.node, src);
             }
         }
         if line_offset > 0 {
@@ -630,7 +630,6 @@ fn parse_masked(
                 .sum();
             for entity in &mut parsed.entities {
                 entity.start_line = entity.start_line.saturating_sub(line_offset);
-                #[cfg(feature = "parity")]
                 {
                     entity.name_line = entity.name_line.saturating_sub(line_offset);
                 }

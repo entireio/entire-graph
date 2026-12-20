@@ -200,6 +200,12 @@ fn c_inline(line: &mut [u8]) {
     }
 }
 fn balanced_end(lines: &[&mut [u8]], i: usize) -> usize {
+    macro_span(lines, i).0
+}
+
+// A statement macro must balance exactly. A negative depth closes an
+// enclosing function call, so its argument is not a standalone statement.
+fn macro_span(lines: &[&mut [u8]], i: usize) -> (usize, bool) {
     let mut depth = 0;
     for (j, text) in lines.iter().enumerate().skip(i) {
         for b in text.iter() {
@@ -210,10 +216,10 @@ fn balanced_end(lines: &[&mut [u8]], i: usize) -> usize {
             }
         }
         if depth <= 0 {
-            return j;
+            return (j, depth == 0);
         }
     }
-    lines.len() - 1
+    (lines.len() - 1, false)
 }
 fn c_line(lines: &mut [&mut [u8]], i: usize) -> usize {
     let t = lines[i].trim_ascii();
@@ -233,7 +239,10 @@ fn c_line(lines: &mut [&mut [u8]], i: usize) -> usize {
     } else if CATALOG_STRUCT.is_match(t) {
         rewrite(lines[i], b"struct c_catalog");
     } else if CONTROL_ITERATOR_MACRO.is_match(t) {
-        let end = balanced_end(lines, i);
+        let end = lines[i..]
+            .iter()
+            .position(|l| l.contains(&b')'))
+            .map_or(lines.len() - 1, |j| i + j);
         let braces = lines[i..=end].iter().any(|l| l.contains(&b'{'));
         rewrite(lines[i], if braces { b"for (;;) {" } else { b"for (;;)" });
         for line in &mut lines[i + 1..=end] {
@@ -244,15 +253,21 @@ fn c_line(lines: &mut [&mut [u8]], i: usize) -> usize {
         || DECLARATION_STATEMENT_MACRO.is_match(t)
         || GENERATE_MACRO.is_match(t)
     {
-        let end = if GENERATE_MACRO.is_match(t) {
-            lines[i..]
-                .iter()
-                .position(|l| l.contains(&b';'))
-                .map_or(lines.len() - 1, |j| i + j)
+        let (end, standalone) = if FILE_SCOPE_STATEMENT_MACRO.is_match(t) {
+            (balanced_end(lines, i), true)
+        } else if GENERATE_MACRO.is_match(t) {
+            (
+                lines[i..]
+                    .iter()
+                    .position(|l| l.contains(&b';'))
+                    .map_or(lines.len() - 1, |j| i + j),
+                true,
+            )
         } else {
-            balanced_end(lines, i)
+            let (end, balanced) = macro_span(lines, i);
+            (end, balanced && lines[end].trim_ascii().ends_with(b";"))
         };
-        if !DECLARATION_STATEMENT_MACRO.is_match(t) || lines[end].trim_ascii().ends_with(b";") {
+        if standalone {
             for line in &mut lines[i..=end] {
                 line.fill(b' ');
             }
@@ -263,8 +278,9 @@ fn c_line(lines: &mut [&mut [u8]], i: usize) -> usize {
         let semi = t.ends_with(b";");
         rewrite(lines[i], if semi { b";" } else { b"" });
     } else if BARE_MACRO_OPEN_LINE.is_match(t) {
-        let end = balanced_end(lines, i);
-        if matches!(lines[end].trim_ascii(), b")" | b");")
+        let (end, balanced) = macro_span(lines, i);
+        if balanced
+            && matches!(lines[end].trim_ascii(), b")" | b");")
             && lines[i + 1..end].iter().any(|l| l.contains(&b';'))
         {
             lines[i].fill(b' ');
@@ -336,21 +352,28 @@ pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
                 }
                 _ => {}
             }
-            let mut comment = false;
-            loop {
-                let t = lines[i].trim_ascii();
-                if !cpp && t.windows(2).any(|s| s == b"/*") {
-                    comment = true;
-                }
-                if t.windows(2).any(|s| s == b"*/") {
-                    comment = false;
-                }
-                let more = comment || t.ends_with(b"\\");
+            // Finish backslash continuations first. If the last directive
+            // line opened a block comment, blank through its close. A
+            // backslash on that closing line cannot resume the directive.
+            while lines[i].trim_ascii_end().ends_with(b"\\") && i + 1 < lines.len() {
                 lines[i].fill(b' ');
-                if !more || i + 1 >= lines.len() {
-                    break;
-                }
                 i += 1;
+            }
+            let comment = !cpp
+                && lines[i]
+                    .windows(2)
+                    .rposition(|s| s == b"/*")
+                    .is_some_and(|open| !lines[i][open + 2..].windows(2).any(|s| s == b"*/"));
+            lines[i].fill(b' ');
+            if comment {
+                while i + 1 < lines.len() {
+                    i += 1;
+                    let closed = lines[i].windows(2).any(|s| s == b"*/");
+                    lines[i].fill(b' ');
+                    if closed {
+                        break;
+                    }
+                }
             }
         } else if branches.contains(&true) {
             lines[i].fill(b' ');
@@ -875,4 +898,16 @@ fn cpp_line(lines: &mut [&mut [u8]], i: usize) -> usize {
     cpp_replacements(line);
     replace(line, &CPP_ANNOTATION_MACRO, b"");
     i
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn comment_close_does_not_resume_a_directive() {
+        let input = b"#define M \\\n /* comment\n */ \\\nint x;\n";
+        let masked = mask(input, false);
+        assert!(masked.ends_with(b"\nint x;\n"));
+        assert!(!masked.contains(&b'/'));
+    }
 }

@@ -1,5 +1,6 @@
 //! Committed provider inventory. Always use object IDs from a single pinned
 //! listing, including when a path contains a newline or collides on disk.
+pub(crate) mod history;
 mod languages;
 mod platform;
 mod vendor;

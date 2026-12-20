@@ -1,7 +1,7 @@
 //! Additional controller references, and the expression form of a label selector.
 use super::*;
 
-pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64)) {
+pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'static str)) {
     let lines = src.lines().collect::<Vec<_>>();
     let top = map_at(src, &[]);
     let kind = top.get("kind").copied().unwrap_or("");
@@ -25,7 +25,16 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64)) {
                 _ => continue,
             };
             for name in names.split([',', ';', '\n']) {
-                add(target, name, 0.82)
+                add(
+                    target,
+                    name,
+                    0.82,
+                    if target == "configmap" {
+                        "kubernetes_reloader_configmap_ref"
+                    } else {
+                        "kubernetes_reloader_secret_ref"
+                    },
+                )
             }
         }
     }
@@ -33,7 +42,16 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64)) {
         let template = map_at(src, &["spec", "template", "metadata"]);
         let meta = map_at(src, &["metadata"]);
         if let Some(name) = template.get("name").or_else(|| meta.get("name")) {
-            add("secret", name, 0.84)
+            add(
+                "secret",
+                name,
+                0.84,
+                if template.contains_key("name") {
+                    "kubernetes_sealed_secret_template"
+                } else {
+                    "kubernetes_sealed_secret_name"
+                },
+            )
         }
     }
     for (i, &line) in lines.iter().enumerate() {
@@ -72,23 +90,31 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64)) {
                 if let Some(name) = item.trim().strip_prefix("- ") {
                     let name = clean(name).rsplit('/').next().unwrap();
                     if !name.eq_ignore_ascii_case("mesh") {
-                        add("gateway", name, 0.78);
+                        add("gateway", name, 0.78, "kubernetes_istio_gateway_ref");
                     }
                 }
             }
         }
         if matches!(kind, "VirtualService" | "DestinationRule") && key == "destination" {
             if let Some(host) = nested("host") {
-                add("service", &service(host), 0.80);
+                add(
+                    "service",
+                    &service(host),
+                    0.80,
+                    "kubernetes_istio_destination_host",
+                );
             }
         }
         if kind == "DestinationRule" && key == "host" {
-            add("service", &service(value), 0.78);
+            add("service", &service(value), 0.78, "kubernetes_istio_host");
         }
         let target = match (kind, key) {
-            ("ScaledObject", "scaleTargetRef") if nested("kind").is_none() => {
-                ("deployment", nested("name").unwrap_or(""), 0.8)
-            }
+            ("ScaledObject", "scaleTargetRef") if nested("kind").is_none() => (
+                "deployment",
+                nested("name").unwrap_or(""),
+                0.8,
+                "kubernetes_keda_scale_target",
+            ),
             ("Rollout" | "AnalysisRun" | "Experiment", "templateName")
                 if api.starts_with("argoproj.io/") =>
             {
@@ -100,6 +126,7 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64)) {
                     },
                     value,
                     0.84,
+                    "kubernetes_argo_rollouts_analysis_template_ref",
                 )
             }
             (
@@ -113,43 +140,71 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64)) {
                 },
                 nested("name").unwrap_or(""),
                 if key == "templateRef" { 0.8 } else { 0.84 },
+                if key == "templateRef" {
+                    "kubernetes_argo_template_ref"
+                } else {
+                    "kubernetes_argo_workflow_template_ref"
+                },
             ),
             ("Application" | "ApplicationSet", "project") if api.starts_with("argoproj.io/") => {
-                ("appproject", value, 0.82)
+                ("appproject", value, 0.82, "kubernetes_argocd_project_ref")
             }
-            ("Sensor" | "EventSource", "eventBusName") if api.starts_with("argoproj.io/") => {
-                ("eventbus", value, 0.82)
-            }
-            ("Sensor", "eventSourceName") if api.starts_with("argoproj.io/") => {
-                ("eventsource", value, 0.84)
-            }
+            ("Sensor" | "EventSource", "eventBusName") if api.starts_with("argoproj.io/") => (
+                "eventbus",
+                value,
+                0.82,
+                "kubernetes_argo_events_event_bus_ref",
+            ),
+            ("Sensor", "eventSourceName") if api.starts_with("argoproj.io/") => (
+                "eventsource",
+                value,
+                0.84,
+                "kubernetes_argo_events_event_source_ref",
+            ),
             ("Trigger", "broker") if api.starts_with("eventing.knative.dev/") => {
-                ("broker", value, 0.82)
+                ("broker", value, 0.82, "kubernetes_knative_broker_ref")
             }
             ("Route" | "Service", "configurationName")
                 if api.starts_with("serving.knative.dev/") =>
             {
-                ("configuration", value, 0.82)
+                (
+                    "configuration",
+                    value,
+                    0.82,
+                    "kubernetes_knative_traffic_configuration_ref",
+                )
             }
-            ("Route" | "Service", "revisionName") if api.starts_with("serving.knative.dev/") => {
-                ("revision", value, 0.82)
-            }
-            ("ExternalSecret" | "ClusterExternalSecret", "target") => {
-                ("secret", nested("name").unwrap_or(""), 0.82)
-            }
-            ("Issuer" | "ClusterIssuer", _) if key.ends_with("SecretRef") => {
-                ("secret", nested("name").unwrap_or(""), 0.82)
-            }
+            ("Route" | "Service", "revisionName") if api.starts_with("serving.knative.dev/") => (
+                "revision",
+                value,
+                0.82,
+                "kubernetes_knative_traffic_revision_ref",
+            ),
+            ("ExternalSecret" | "ClusterExternalSecret", "target") => (
+                "secret",
+                nested("name").unwrap_or(""),
+                0.82,
+                "kubernetes_external_secret_target",
+            ),
+            ("Issuer" | "ClusterIssuer", _) if key.ends_with("SecretRef") => (
+                "secret",
+                nested("name").unwrap_or(""),
+                0.82,
+                "kubernetes_cert_manager_issuer_secret_ref",
+            ),
             (
                 "ServiceMonitor" | "PodMonitor" | "Probe" | "ScrapeConfig",
                 "keySecret" | "bearerTokenSecret" | "username" | "password" | "clientSecret"
                 | "credentials",
-            ) if api.starts_with("monitoring.coreos.com/") => {
-                ("secret", nested("name").unwrap_or(""), 0.82)
-            }
+            ) if api.starts_with("monitoring.coreos.com/") => (
+                "secret",
+                nested("name").unwrap_or(""),
+                0.82,
+                "kubernetes_prometheus_monitor_secret_ref",
+            ),
             _ => continue,
         };
-        add(target.0, target.1, target.2);
+        add(target.0, target.1, target.2, target.3);
     }
 }
 
@@ -279,7 +334,7 @@ mod tests {
     #[test]
     fn reloader_annotations_and_secret_names_survive_quotes() {
         let mut refs = vec![];
-        references("metadata:\n  annotations:\n    secret.reloader.stakater.com/reload: 'api; token,other'\n", &mut |k,v,_|refs.push((k.to_owned(),clean(v).to_owned())));
+        references("metadata:\n  annotations:\n    secret.reloader.stakater.com/reload: 'api; token,other'\n", &mut |k,v,_,_|refs.push((k.to_owned(),clean(v).to_owned())));
         assert_eq!(
             refs,
             [

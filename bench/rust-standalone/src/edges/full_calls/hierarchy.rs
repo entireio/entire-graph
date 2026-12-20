@@ -1,0 +1,430 @@
+use super::*;
+
+pub(super) struct Base<'a> {
+    from: &'a Symbol,
+    to: Option<&'a Symbol>,
+    name: String,
+    extends: bool,
+    confidence: f64,
+}
+
+pub(super) fn strip_generics(text: &str) -> String {
+    let mut depth = 0usize;
+    text.chars()
+        .filter(|ch| match ch {
+            '<' => {
+                depth += 1;
+                false
+            }
+            '>' => {
+                depth = depth.saturating_sub(1);
+                false
+            }
+            _ => depth == 0,
+        })
+        .collect()
+}
+pub(super) fn last_segment(text: &str) -> &str {
+    text.trim()
+        .trim_end_matches('{')
+        .trim()
+        .rsplit(['.', ':', '\\'])
+        .next()
+        .unwrap_or("")
+        .trim()
+}
+fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
+    let mut out = vec![];
+    let lang = symbol.language.as_str();
+    let mut add = |part: &str, extends: bool| {
+        for item in part.split(',') {
+            if lang == "Python" && item.contains('=') {
+                continue;
+            }
+            let name = last_segment(item);
+            if re!(r"^[A-Za-z_][A-Za-z_0-9]*$").is_match(name) {
+                let interface = lang == "C#"
+                    && name.starts_with('I')
+                    && name.as_bytes().get(1).is_some_and(u8::is_ascii_uppercase);
+                out.push((name.to_owned(), extends && !interface));
+            }
+        }
+    };
+    match lang {
+        "Java" | "Groovy" | "TypeScript" | "JavaScript" | "PHP" => {
+            let signature = strip_generics(&symbol.signature);
+            if let Some(c) = re!(r"(?is)\bextends\b(.*?)(?:\bimplements\b|$)").captures(&signature)
+            {
+                add(&c[1], true)
+            }
+            if let Some(c) = re!(r"(?is)\bimplements\b(.*)$").captures(&signature) {
+                add(&c[1], false)
+            }
+        }
+        "C#" => {
+            let signature = strip_generics(&symbol.signature);
+            if let Some((_, tail)) = signature.split(" where ").next().unwrap().split_once(':') {
+                add(tail, true)
+            }
+        }
+        "Python" => {
+            if let Some(c) = re!(r"\(([^)]*)\)").captures(&symbol.signature) {
+                add(&strip_generics(&c[1]), true)
+            }
+        }
+        _ => {}
+    }
+    out
+}
+/// Rust records trait implementations on impl blocks. Production resolves
+/// those after the declaration pass and uses them solely for inheritance
+/// relations and overrides, not for explicit receiver resolution.
+fn rust_bases(file: &File) -> Vec<(&Symbol, String, bool, f64)> {
+    let source = String::from_utf8_lossy(&file.content);
+    let mut types = HashMap::new();
+    for s in file.symbols.iter().filter(|s| is_type(s)) {
+        types.entry(s.name.as_str()).or_insert(s);
+    }
+    let mut out = Vec::new();
+    for c in re!(r"\bimpl\b(?:\s*<[^>]*>)?\s+([A-Za-z_][\w:]*)(?:<[^>]*>)?\s+for\s+([A-Za-z_]\w*)")
+        .captures_iter(&source)
+    {
+        let name = last_segment(&c[1]);
+        if let Some(&from) = types.get(&c[2]).filter(|_| !name.is_empty()) {
+            out.push((from, name.to_owned(), false, 0.9))
+        }
+    }
+    for c in re!(r"\btrait\s+([A-Za-z_]\w*)(?:<[^>]*>)?\s*:\s*([^{\n]+)").captures_iter(&source) {
+        let Some(&from) = types.get(&c[1]) else {
+            continue;
+        };
+        for name in strip_generics(&c[2]).split(',').map(last_segment) {
+            if re!(r"^[A-Za-z_][A-Za-z_0-9]*$").is_match(name) {
+                out.push((from, name.to_owned(), true, 0.85));
+            }
+        }
+    }
+    out
+}
+
+fn php_returns(source: &str) -> HashMap<&str, String> {
+    let mut out = HashMap::new();
+    for c in re!(r"(?s)/\*\*(.*?)\*/\s*(?:(?:abstract|final|public|protected|private|static)\s+)*function\s+&?([A-Za-z_]\w*)\s*\(").captures_iter(source) {
+        let Some(tag)=re!(r"@return\s+([\\\w|]+)").captures(&c[1]) else{continue};
+        for ty in tag[1].split('|').map(last_segment){
+            if !ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase) || matches!(ty.to_ascii_lowercase().as_str(),
+                "array"|"bool"|"boolean"|"callable"|"false"|"float"|"int"|"integer"|"iterable"|"mixed"|"never"|"null"|"object"|"resource"|"self"|"static"|"string"|"true"|"void"|"this"){continue}
+            out.entry(c.get(2).unwrap().as_str()).or_insert_with(||ty.into());
+            break;
+        }
+    }
+    out
+}
+impl<'a> Index<'a> {
+    pub(in crate::edges) fn new(inv: &'a Inventory) -> Self {
+        let mut index = Self::default();
+        let mut ambiguous = HashSet::new();
+        let mut types: ByName<'a> = HashMap::new();
+        let files = inv
+            .files
+            .iter()
+            .filter(|f| f.language == "C++" || (f.language != "Go" && scans(&f.language)));
+        for file in files.clone() {
+            if file.language == "Swift" && !file.skip {
+                let (props, cases) = receivers::swift_annotations(file);
+                index.properties.insert(&file.path, props);
+                index.swift_cases.insert(&file.path, cases);
+            }
+            if file.language == "TypeScript" && !file.skip {
+                let properties = variables::properties(file);
+                if !properties.is_empty() {
+                    index.properties.insert(&file.path, properties);
+                }
+            }
+            for s in &file.symbols {
+                if s.language == "Swift" && s.kind == "field" {
+                    index.swift_fields.entry(&s.name).or_default().push(s);
+                }
+                if is_type(s) {
+                    types.entry(&s.name).or_default().push(s);
+                } else {
+                    if !matches!(s.kind.as_str(), "function" | "method" | "field") {
+                        // Imported receiver members can also bind exported
+                        // variables, which the bare-name index excludes.
+                        index.other_named.entry(&s.name).or_default().push(s);
+                    }
+                    let returns = signature::returns(s);
+                    if !returns.is_empty() {
+                        index
+                            .returns
+                            .entry(&s.file_path)
+                            .or_default()
+                            .entry(&s.name)
+                            .or_default()
+                            .extend(returns);
+                    }
+                }
+                if s.container_id.is_empty() {
+                    continue;
+                }
+                if s.kind == "method" {
+                    let methods = index.methods.entry(&s.container_id).or_default();
+                    if s.language == "C++" {
+                        let key = (s.container_id.as_str(), s.name.as_str());
+                        if ambiguous.contains(&key) {
+                            continue;
+                        }
+                        // A name-only index cannot distinguish overloaded members.
+                        if methods.get(s.name.as_str()).is_some_and(|other| {
+                            normalize(&s.signature) != normalize(&other.signature)
+                        }) {
+                            methods.remove(s.name.as_str());
+                            ambiguous.insert(key);
+                            continue;
+                        }
+                    }
+                    let method = methods.entry(&s.name).or_insert(s);
+                    if method.bodyless && !s.bodyless {
+                        *method = s
+                    }
+                } else if s.kind == "field" {
+                    index
+                        .fields
+                        .entry(&s.container_id)
+                        .or_default()
+                        .insert(&s.name, s);
+                }
+            }
+        }
+        for file in files {
+            if file.language == "PHP" {
+                if let Ok(source) = std::str::from_utf8(&file.content) {
+                    index
+                        .php_properties
+                        .insert(&file.path, receivers::php_properties(source));
+                    for (name, ty) in php_returns(source) {
+                        index
+                            .returns
+                            .entry(&file.path)
+                            .or_default()
+                            .entry(name)
+                            .or_default()
+                            .push(ty);
+                    }
+                }
+            }
+            let mut edges = if file.language == "Rust" {
+                rust_bases(file)
+            } else {
+                Vec::new()
+            };
+            for from in file.symbols.iter().filter(|s| is_type(s)) {
+                let confidence = if from.language == "C#" { 0.7 } else { 0.9 };
+                edges.extend(
+                    bases(from)
+                        .into_iter()
+                        .map(|(name, extends)| (from, name, extends, confidence)),
+                );
+            }
+            for (from, name, extends, confidence) in edges {
+                let pool = types.get(name.as_str()).map_or(&[][..], Vec::as_slice);
+                let to = pool
+                    .iter()
+                    .copied()
+                    .find(|s| s.file_path == from.file_path)
+                    .filter(|s| s.id != from.id)
+                    .or_else(|| {
+                        pool.iter()
+                            .copied()
+                            .find(|s| compatible(&from.language, &s.language))
+                            .filter(|s| s.id != from.id)
+                    });
+                if let Some(to) = to {
+                    if from.language != "Rust" {
+                        if extends {
+                            index.parent.entry(&from.id).or_insert(&to.id);
+                        }
+                        index.children.entry(&to.id).or_default().push(&from.id);
+                    }
+                    if !file.skip {
+                        index.overrides.push((&from.id, &to.id));
+                    }
+                }
+                index.bases.entry(&file.path).or_default().push(Base {
+                    from,
+                    to,
+                    name,
+                    extends,
+                    confidence,
+                });
+            }
+        }
+        index
+    }
+
+    pub(in crate::edges) fn finish(&self, emit: &mut dyn FnMut(Relation)) {
+        for &(child, parent) in &self.overrides {
+            let (Some(methods), Some(inherited)) =
+                (self.methods.get(child), self.methods.get(parent))
+            else {
+                continue;
+            };
+            let mut names: Vec<_> = methods.keys().copied().collect();
+            names.sort_unstable();
+            for name in names {
+                let Some(to) = inherited.get(name) else {
+                    continue;
+                };
+                let from = methods[name];
+                if from.id == to.id {
+                    continue;
+                }
+                let mut r = resolved_call(
+                    from,
+                    to,
+                    0.85,
+                    "method shares a name with a method on a resolved supertype",
+                    "module",
+                    "exact",
+                );
+                r.kind = "OVERRIDES".into();
+                evidence(&mut r, from, "method_declaration", name);
+                emit(r)
+            }
+        }
+    }
+    pub(super) fn inheritance(&self, calls: &Calls<'_>, emit: &mut dyn FnMut(Relation)) {
+        for base in self
+            .bases
+            .get(calls.source.path.as_str())
+            .into_iter()
+            .flatten()
+        {
+            let from = base.from;
+            let kinds: &[&str] = if base.extends {
+                &["EXTENDS", "INHERITS"]
+            } else {
+                &["IMPLEMENTS"]
+            };
+            let (id, kind, scope, confidence) = match base.to {
+                Some(s) if s.file_path == from.file_path => {
+                    (s.id.clone(), "symbol", "file", base.confidence)
+                }
+                Some(s) => (s.id.clone(), "symbol", "module", base.confidence.min(0.85)),
+                None => (
+                    format!("external:type:{}", base.name),
+                    "external",
+                    "external",
+                    base.confidence.min(0.8),
+                ),
+            };
+            for &relation in kinds {
+                let mut r = Relation {
+                    from_id: from.id.clone(),
+                    to_id: id.clone(),
+                    kind: relation.into(),
+                    confidence,
+                    reason: format!(
+                        "{relation} {}",
+                        if scope == "file" {
+                            "resolved to local type declaration"
+                        } else {
+                            "matched a type by name"
+                        }
+                    ),
+                    relation_scope: scope.into(),
+                    resolution: if scope == "file" {
+                        "exact"
+                    } else {
+                        "name_only"
+                    }
+                    .into(),
+                    target_kind: kind.into(),
+                    ..Default::default()
+                };
+                evidence(&mut r, from, "type_declaration", &base.name);
+                emit(r)
+            }
+        }
+        self.mixins(calls, emit);
+    }
+
+    fn mixins(&self, calls: &Calls<'_>, emit: &mut dyn FnMut(Relation)) {
+        let file = calls.source;
+        let pattern = match file.language.as_str() {
+            "Ruby" => re!(
+                r"^[ \t]*(?:include|prepend|extend)[ \t]+([A-Z][\w:]*(?:[ \t]*,[ \t]*[A-Z][\w:]*)*)[ \t]*(?:#.*)?$"
+            ),
+            "PHP" => re!(
+                r"^[ \t]*use[ \t]+([A-Za-z_\\][\w\\]*(?:[ \t]*,[ \t]*[A-Za-z_\\][\w\\]*)*)[ \t]*[;{]"
+            ),
+            _ => return,
+        };
+        let source = String::from_utf8_lossy(&file.content);
+        let lines = source.split('\n').collect::<Vec<_>>();
+        let types = file.symbols.iter().filter(|s| is_type(s));
+        for anchor in types.clone() {
+            let start = anchor.start_line.saturating_sub(1);
+            let Some(body) = lines.get(start..anchor.end_line.min(lines.len())) else {
+                continue;
+            };
+            let mut seen = HashSet::new();
+            for (offset, line) in body.iter().enumerate() {
+                let Some(names) = pattern.captures(line) else {
+                    continue;
+                };
+                // A nested type owns its own trait uses and includes.
+                let at = start + offset + 1;
+                if types.clone().any(|t| {
+                    t.start_line > anchor.start_line
+                        && t.end_line <= anchor.end_line
+                        && (t.start_line..=t.end_line).contains(&at)
+                }) {
+                    continue;
+                }
+                for name in names.get(1).unwrap().as_str().split(',').map(last_segment) {
+                    if name.is_empty() || !seen.insert(name) {
+                        continue;
+                    }
+                    let to = file
+                        .symbols
+                        .iter()
+                        .chain(calls.global.get(name).into_iter().flatten().copied())
+                        .chain(self.other_named.get(name).into_iter().flatten().copied())
+                        .find(|t| {
+                            t.language == anchor.language
+                                && t.id != anchor.id
+                                && t.name == name
+                                && (is_type(t) || t.kind == "module")
+                        });
+                    let local = to.is_some_and(|t| t.file_path == file.path);
+                    let mut r = Relation {
+                        from_id: anchor.id.clone(),
+                        to_id: to.map_or_else(|| format!("external:type:{name}"), |t| t.id.clone()),
+                        kind: "INHERITS".into(),
+                        confidence: if to.is_some() { 0.85 } else { 0.8 },
+                        reason: if local {
+                            "INHERITS resolved to local type declaration"
+                        } else {
+                            "INHERITS matched a type by name"
+                        }
+                        .into(),
+                        relation_scope: if local {
+                            "file"
+                        } else if to.is_some() {
+                            "module"
+                        } else {
+                            "external"
+                        }
+                        .into(),
+                        resolution: if local { "exact" } else { "name_only" }.into(),
+                        target_kind: if to.is_some() { "symbol" } else { "external" }.into(),
+                        ..Default::default()
+                    };
+                    evidence(&mut r, anchor, "mixin_declaration", name);
+                    emit(r);
+                }
+            }
+        }
+    }
+}

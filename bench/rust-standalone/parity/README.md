@@ -8,13 +8,13 @@ executable exposes. This harness reports these checks.
   bytes and records the originating top-level test when available on its
   stack. These tests run against Go. Timing-sensitive tests may be affected
   by collecting inputs.
-- **Fast snapshot comparisons** run the real Go and Rust executables on
-  separate captures of those inputs, reconstructed as clean, committed Git
+- **Snapshot comparisons** run the real Go and Rust executables on
+  the same captured inputs, reconstructed as clean, committed Git
   trees. They must produce byte-identical complete NDJSON. This tests each
-  program on the same input without changing either program. Worktree,
-  full-profile, isolated parser and relation fixtures are explicitly
-  projections onto the fast profile. A match does not establish parity for
-  the original profile, partial input, cancellation or helper semantics.
+  program without changing it. The replay selects one profile for every tree.
+  Worktree, isolated parser and relation fixtures become committed snapshots.
+  A match only establishes equality for the selected snapshot profile and
+  source bytes. Cancellation, partial input and internal APIs need direct tests.
 - **Direct assertions** rerun original Go tests against Rust parser
   results and typed Rust records for compatible committed fast requests.
   The overlay leaves the existing Git preflight in place. It runs the Rust executable and decodes its
@@ -40,10 +40,15 @@ go test -list '^(Test|Fuzz)' ./internal/sem > "$work/list"
 python3 -B "$p/collect.py" "$work"
 GRAPH_FIXTURES="$work/fixtures" go test -count=1 -timeout 120m -json \
     -overlay="$work/overlay.json" ./internal/sem > "$work/tests.jsonl"
-python3 -B "$p/replay.py" "$work" --go "$work/go" --rust "$work/rust" \
+python3 -B "$p/replay.py" "$work" --profile full --go "$work/go" --rust "$work/rust" \
     --timeout 7200 --recheck-timeouts
 python3 -B "$p/coverage.py" "$work" --list "$work/list"
 ```
+
+Use `--profile fast` for the earlier fast snapshot experiment. The replay
+records the selected profile as `replay_profile` alongside the original
+request. Switching profiles invalidates the cached streams and replaces
+`replay.jsonl`, so preserve the first report before switching.
 
 The replay above allows up to two hours per process because it runs deadline
 fixtures to completion. One nested JavaScript input produces over 1 GB of

@@ -1,28 +1,110 @@
-# Standalone fast snapshot experiment
+# Standalone snapshot experiment
 
-`standalone-graph REPOSITORY` reads the complete committed Git tree and writes
+`standalone-graph [--profile fast|full] REPOSITORY` reads the complete committed Git tree and writes
 the ordered schema 1.6 NDJSON snapshot to stdout. The comparison target is
 [Production Go](../rust-production/snapshot.go), which invokes
-`sem.StreamSnapshot` with `ProfileFast`, `NoNetwork` and `MaxFiles: -1`.
+`sem.StreamSnapshot` with the requested profile, `NoNetwork` and `MaxFiles: -1`.
+Both drivers default to `fast` for compatibility with the earlier experiments.
 Both drivers include Git reads, parsing, resolution, diagnostics, encoding and
 a 256 KiB output buffer. Each starts in a fresh process with no graph cache.
+
+## Full analysis
+
+Pass `--profile full` to both drivers or to the comparison script.
+Full analysis selects the C and C++ grammar walk and preserves declaration
+metadata for type and data-flow analysis. The resolver adds receiver and
+interface dispatch, inheritance, field accesses, async calls, data flows,
+protocol endpoints, event channels, HTTP route links, signature types,
+test subjects and MinHash similarity. It serializes evidence and source
+locations for resolved boundary records. The native ordering and summary
+are part of the comparison. The history pass reads up to 256 local commits for `FILE_CHANGES_WITH`.
+A single-commit tree cannot produce repeated file pairs.
+
+### Full-profile release benchmark
+
+Rust used **41.9–59.5% less peak RSS** than Production Go on these runs.
+The largest absolute saving was 2,876 MiB on Linux. Each pair shows
+Production Go → standalone Rust. CPU is user time plus system time.
+
+| Repository | Wall seconds | Speedup | CPU seconds | CPU reduction | Peak RSS MiB | RSS reduction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux 6.12 | 2,084.72 → 187.21 | 11.14× | 4,626.35 → 445.12 | 90.4% | 6,861.36 → 3,985.59 | 41.9% |
+| Angular 19.0.0 | 69.41 → 5.40 | 12.86× | 159.39 → 10.39 | 93.5% | 502.70 → 226.14 | 55.0% |
+| Kubernetes 1.32.0 | 127.82 → 28.12 | 4.55× | 279.54 → 44.78 | 84.0% | 1,745.70 → 706.98 | 59.5% |
+
+The [raw results](trials-full.json) record the six runs in execution order,
+binary hashes, Git tree IDs and SHA-256 digests of the reference streams.
+The trees match the [previous fast benchmark](trials-corrected.json).
+All three untimed comparisons passed before timing. The harness waited for
+the fixture replay to finish, then ran one pair per repository sequentially.
+Each timed stream matched the corresponding reference again. The Go driver
+called the production provider directly. The Rust executable used Git with
+no Go runtime or bridge.
+
+These are single observations on an eight-core Apple M2 with 24 GiB RAM,
+macOS 27.2, Go 1.27.0 and Rust 1.97.1. The one-minute load average at process
+launch ranged from 6.60 to 20.02. During the Linux Go run, system-wide swap
+usage reached about 38 GiB and load rose above 100. Paging can increase wall
+time and lower resident memory. Peak RSS excludes swapped-out pages. Treat
+the Linux ratios in particular as host-dependent. The implementations differ
+in algorithms and memory layout as well as language.
+
+### Full-profile snapshot parity
+
+The standalone release matched all **7,997,006,602 bytes** of the uncapped
+Production Go snapshots before timing. The comparison includes record order,
+evidence, source ranges, confidence scores, external endpoints, diagnostics
+and health summaries. Both engines advertised all 30 relation types.
+
+| Tree | Files | Symbols | Relations | Data flows | Partial failures | Bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux 6.12 | 74,021 | 4,935,860 | 9,893,914 | 208,446 | 28,288 | 7,045,752,466 |
+| Angular 19.0.0 | 8,056 | 73,475 | 242,733 | 7,796 | 289 | 176,915,042 |
+| Kubernetes 1.32.0 | 17,394 | 253,141 | 1,106,509 | 35,604 | 41 | 774,339,094 |
+
+Both implementations marked Linux `unsafe`. They reported 28,254 parse
+errors and 34 oversized files. Angular and Kubernetes were rated `ok`.
+No reference snapshot reported a parser timeout. Equal output preserves
+Go's limitations. For example, the generic receiver scanner reads a Perl
+comment ending in `one.` followed by a call to `set_variable` on the next
+line as a receiver call in `tools/testing/ktest/ktest.pl`. Both snapshots
+include that false positive.
 
 ## Checking semantic parity
 
 The [semantic test harness](parity/README.md) runs the original Go package
 tests and audits which assertions consume Rust results. It also reconstructs
-committed source trees from those tests and compares complete fast snapshots
+committed source trees from those tests and compares complete snapshots in the selected profile
 byte for byte. Run both checks before collecting new timing data. The
 [small differential test](test_snapshot.py) explicitly requires the Express
 `home` handler to resolve to `/hello`, along with tool registration, Python
 calls, Compose configuration and Terraform dependencies.
 
-The [correctness report](parity/RESULTS.md) separates tests that consumed
+The [fast-profile correctness report](parity/RESULTS.md) separates tests that consumed
 Rust results, Go-only outcomes and byte comparisons. The
 [run data](parity/results.json) lists the original tests that exercised each
 Rust API, including cancellation, and preserves failures and retry outcomes.
 
-## Corrected release benchmark
+For the full port, the standalone release and Production Go produced
+identical full snapshots on **2,364 unique trees** from 1,179 Go tests.
+The [replay](parity/README.md#capture-and-compare) reused the source
+captures from the fast experiment. Seven of the 2,686 captures contained
+no source. The rest were deduplicated and projected into committed Git
+trees. The same release also matched the saved fast-profile Go snapshots
+on all 2,364 trees. These comparisons cover the serialized outputs.
+The original Go package tests ran separately in Go.
+
+An intermediate full replay found 136 differing trees and stopped two Go
+processes at the six-minute harness limit. Both completed with a two-hour
+outer limit, including a JavaScript case that wrote 6,614,824,927 bytes per
+engine. A later comparison caught a Swift existential delegate resolving
+to the right method with the wrong confidence. The final replay checked
+the corrected release against all Go streams without filtering, normalizing
+or skipping differing records. The full Go package also passed with a
+90-minute package timeout after earlier deadline failures. Individual
+parser deadlines were unchanged.
+
+## Corrected fast-profile release benchmark
 
 At `0ec42181`, the corrected Rust fast snapshot used **31.7–46.7% less
 peak RSS** than Production Go. Linux had the largest absolute saving at
@@ -117,18 +199,18 @@ Git fixture with a syntax error and an uncommitted source edit.
 
 ## Scope
 
-This is a benchmark executable for committed-tree **fast** snapshots.
-It does not replace the CLI, full-profile analysis, worktree mode, search,
+The benchmark executable covers committed-tree snapshots. The production
+CLI also provides worktree mode, search,
 SQLite storage or incremental caches. The parser now builds the additional pinned
 grammars in [build.rs](build.rs). The executable also resolves framework
 registrations, mounted routers, file-based routes and configuration references.
 The optional `parity` feature exposes a test-only raw parser interface.
 Use the default feature set for the standalone executable.
 
-The comparison covers the nine relation types in the fast profile. Full
-analysis includes other relations, evidence and deeper resolution. Tests of
-Go internals, time limits, cancellation, custom policies or private metadata
-need separate verification. The [coverage report](parity/README.md#reading-the-results)
+The historical fast measurements cover nine relation types. Equality on
+these inputs does not establish parity for arbitrary source, Go internals,
+time limits, cancellation, custom policies or private metadata.
+The [coverage report](parity/README.md#reading-the-results)
 distinguishes direct assertions, projected inputs and uncovered tests.
 
 ## Reproduce
@@ -145,12 +227,13 @@ set -eu
 work=$(mktemp -d)
 spike=bench/rust-standalone
 driver=bench/rust-production
+profile=full
 cargo build --manifest-path "$spike/Cargo.toml" --locked --release --offline
 cargo test --manifest-path "$spike/Cargo.toml" --locked --release --offline
 python3 -B "$driver/test_compare.py"
 go build -buildvcs=false -o "$work/production" "$driver/snapshot.go"
-python3 -B "$spike/test_snapshot.py" --go "$work/production" --rust "$spike/target/release/standalone-graph"
-python3 -B "$driver/compare.py" --work "$work" --pairs 2 \
+python3 -B "$spike/test_snapshot.py" --profile "$profile" --go "$work/production" --rust "$spike/target/release/standalone-graph"
+python3 -B "$driver/compare.py" --profile "$profile" --work "$work" --pairs 1 \
     --go "$work/production" --rust "$spike/target/release/standalone-graph" \
     "$angular" "$kubernetes" "$linux" > "$work/report.json"
 ```
@@ -160,7 +243,7 @@ starting any timed pair. It compares every timed stream again to the Go
 reference and aborts on a mismatch. For a resumed run, `--references DIR`
 accepts the same untimed Go output under `DIR/REPO_BASENAME.ndjson`.
 These files are read only by the comparison harness. Each executable receives
-only the repository path. The reference includes the absolute repository root,
+only the profile and repository path. The reference includes the absolute repository root,
 so a checkout in another directory has a different stream digest.
 
 The harness measures elapsed time and wait4 user plus system CPU seconds.

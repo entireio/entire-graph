@@ -1,0 +1,455 @@
+//! Full-profile C and C++ call and construction resolution. Preserve declaration
+//! order in overload sets, and do not allocate a Vec for every global name.
+use super::{is_type, resolved_call, resolver};
+use crate::model::*;
+use std::collections::{HashMap, HashSet};
+
+enum Bucket<'a> {
+    One(&'a Symbol),
+    Many(Vec<&'a Symbol>),
+}
+impl<'a> Bucket<'a> {
+    fn push(&mut self, s: &'a Symbol) {
+        match self {
+            Self::One(first) => *self = Self::Many(vec![*first, s]),
+            Self::Many(v) => v.push(s),
+        }
+    }
+    fn all(&self) -> &[&'a Symbol] {
+        match self {
+            Self::One(s) => std::slice::from_ref(s),
+            Self::Many(v) => v,
+        }
+    }
+}
+
+pub(crate) struct Index<'a> {
+    members: HashMap<&'a str, &'a [Symbol]>,
+    by_name: HashMap<&'a str, Bucket<'a>>,
+}
+
+pub(crate) fn compatible(lang: &str, to: &Symbol) -> bool {
+    match to.language.as_str() {
+        "C" => true,
+        "C++" => lang == "C++" || to.cpp.as_ref().is_some_and(|c| c.c_linkage),
+        "Objective-C" => !matches!(to.kind.as_str(), "class" | "interface" | "method"),
+        _ => false,
+    }
+}
+
+// Ignore template arguments in owner segments while retaining namespace
+// boundaries. An inline namespace can be named explicitly or left out.
+fn owner_matches(owner: &str, qualified: &str, name: &str) -> bool {
+    let Some((head, tail)) = qualified.rsplit_once("::") else {
+        return false;
+    };
+    if tail.trim() != name {
+        return false;
+    }
+    let mut depth = 0;
+    let head = head
+        .chars()
+        .filter(|&ch| match ch {
+            '<' => {
+                depth += 1;
+                false
+            }
+            '>' => {
+                depth -= 1;
+                false
+            }
+            _ => depth == 0,
+        })
+        .collect::<String>();
+    if depth != 0 {
+        return false;
+    }
+    let parts = head.split("::").map(str::trim).collect::<Vec<_>>();
+    // Dynamic programming handles repeated inline segments without expanding
+    // an exponential number of possible qualified names.
+    let mut reachable = vec![false; parts.len() + 1];
+    reachable[0] = true;
+    for segment in owner.split("::") {
+        let optional = segment.starts_with('\0');
+        let segment = segment.trim_start_matches('\0');
+        for i in (0..parts.len()).rev() {
+            reachable[i + 1] = optional && reachable[i + 1] || reachable[i] && parts[i] == segment;
+        }
+        reachable[0] &= optional;
+    }
+    reachable[parts.len()]
+}
+
+pub(super) fn definition<'a>(decl: &Symbol, candidates: &[&'a Symbol]) -> Option<&'a Symbol> {
+    if !decl.bodyless || decl.language != "C++" {
+        return None;
+    }
+    let owners = &decl.cpp.as_ref()?.owners;
+    let mut matches = candidates.iter().copied().filter(|s| {
+        !s.bodyless
+            && s.language == "C++"
+            && s.cpp.as_ref().is_some_and(|m| {
+                !m.definition_name.is_empty()
+                    && owners
+                        .iter()
+                        .any(|o| owner_matches(o, &m.definition_name, &decl.name))
+            })
+    });
+    let found = matches.next()?;
+    matches.next().is_none().then_some(found)
+}
+
+impl<'a> Index<'a> {
+    pub(crate) fn new(inv: &'a Inventory) -> Self {
+        let mut by_name = HashMap::<_, Bucket<'a>>::new();
+        let mut members = HashMap::new();
+        for f in &inv.files {
+            if !matches!(f.language.as_str(), "C" | "C++" | "Objective-C") {
+                continue;
+            }
+            for s in &f.symbols {
+                // One borrowed slice per aggregate avoids a second global
+                // index of every Linux field. Only a typed access looks up
+                // an actual field in this file, in last-declaration order.
+                if s.kind == "field" && !s.container_id.is_empty() {
+                    members
+                        .entry(s.container_id.as_str())
+                        .or_insert(f.symbols.as_slice());
+                }
+                if matches!(s.kind.as_str(), "function" | "method") || is_type(s) {
+                    by_name
+                        .entry(s.name.as_str())
+                        .and_modify(|b| b.push(s))
+                        .or_insert(Bucket::One(s));
+                }
+            }
+        }
+        Self { by_name, members }
+    }
+
+    fn resolve(
+        &self,
+        from: &Symbol,
+        name: &str,
+        allow_methods: bool,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        let Some(bucket) = self.by_name.get(name) else {
+            return;
+        };
+        let all = bucket.all();
+        let candidates = all.iter().copied().filter(|to| {
+            from.id != to.id
+                && (allow_methods || from.language == "C++" || to.kind != "method")
+                && (!to.local
+                    || from.file_path == to.file_path
+                        && from.start_line <= to.start_line
+                        && to.start_line <= from.end_line)
+                && compatible(&from.language, to)
+        });
+        let mut send = |to: &Symbol, confidence, reason: &str, scope: &str, resolution: &str| {
+            let mapped = definition(to, all);
+            let target = mapped.unwrap_or(to);
+            let mut r = resolved_call(from, target, confidence, reason, scope, resolution);
+            if mapped.is_some() {
+                if resolution == "name_only" {
+                    r.reason.push_str("; C++ candidate mapped through member declaration to out-of-line definition");
+                } else {
+                    r.reason =
+                        "C++ call resolved through member declaration to out-of-line definition"
+                            .into();
+                }
+                if from.file_path != target.file_path {
+                    r.relation_scope = "module".into();
+                }
+            }
+            if is_type(target) {
+                r.kind = "CONSTRUCTS".into();
+            }
+            emit(r);
+        };
+        let mut best: Option<&Symbol> = None;
+        let mut n = 0;
+        for to in candidates.clone().filter(|s| s.file_path == from.file_path) {
+            n += 1;
+            if best.is_none_or(|b| {
+                b.start_line.abs_diff(from.start_line) > to.start_line.abs_diff(from.start_line)
+            }) {
+                best = Some(to);
+            }
+        }
+        if let Some(to) = best {
+            if n == 1 {
+                send(
+                    to,
+                    0.92,
+                    "direct call expression resolved to same-file symbol",
+                    "file",
+                    "exact",
+                );
+            } else {
+                send(to,0.62,&format!("ambiguous same-file call: nearest candidate among {n} same-name declarations"),"file","name_only");
+            }
+            return;
+        }
+        let mut remaining = candidates.clone();
+        let Some(first) = remaining.next() else {
+            return;
+        };
+        let mut multiple = false;
+        for to in remaining {
+            if to.file_path != first.file_path || to.language != first.language {
+                return;
+            }
+            multiple = true;
+        }
+        if !multiple {
+            send(
+                first,
+                0.68,
+                "direct call expression matched globally unique symbol name",
+                "workspace",
+                "name_only",
+            );
+        } else {
+            for to in candidates {
+                send(
+                    to,
+                    0.62,
+                    "direct call expression matched C/C++ overload set in one file",
+                    "workspace",
+                    "name_only",
+                );
+            }
+        }
+    }
+
+    pub(crate) fn targets(&self, from: &Symbol, name: &str) -> Vec<Relation> {
+        let mut out = vec![];
+        self.resolve(from, name, true, &mut |r| out.push(r));
+        out
+    }
+
+    pub(crate) fn scan(
+        &self,
+        file: &File,
+        from: Option<&Symbol>,
+        block: &str,
+        children: &HashSet<(&str, &str)>,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        let top = from.is_none();
+        let file_symbol;
+        let from = match from {
+            Some(s) => s,
+            None => {
+                file_symbol = Symbol {
+                    id: file.id.clone(),
+                    file_path: file.path.clone(),
+                    language: file.language.clone(),
+                    ..Default::default()
+                };
+                &file_symbol
+            }
+        };
+        let fields = from.language == "C"
+            && matches!(from.kind.as_str(), "function" | "method")
+            && !self.members.is_empty()
+            && (block.contains('.') || block.contains("->"))
+            && (!from.container_id.is_empty()
+                || block.as_bytes().iter().any(u8::is_ascii_uppercase)
+                || block.contains("new"));
+        let stripped = fields.then(|| resolver::masked(block));
+        for name in resolver::scan_names(stripped.as_deref().unwrap_or(block), false, false, fields)
+            .into_keys()
+        {
+            // A nested #define is a child even though it is not callable.
+            // Neither its declaration nor its uses name a workspace function.
+            if name == from.name || !top && children.contains(&(from.id.as_str(), name)) {
+                continue;
+            }
+            self.resolve(from, name, false, &mut |mut r| {
+                if top {
+                    r.confidence = r.confidence.min(0.8);
+                    r.reason = "top-level call expression resolved to symbol".into();
+                    r.evidence
+                        .push(Evidence::new("top_level_call_site", &file.path, 0, 0, name));
+                } else {
+                    r.evidence.push(Evidence::symbol("call_site", from, name));
+                }
+                emit(r);
+            });
+        }
+        if !top && matches!(from.kind.as_str(), "function" | "method") {
+            super::full_calls::async_calls(
+                from,
+                block,
+                |name| {
+                    let mut out = Vec::new();
+                    self.resolve(from, name, false, &mut |r| out.push(r));
+                    out
+                },
+                emit,
+            );
+        }
+        if let Some(stripped) = stripped {
+            let (types, _) = super::full_calls::variables::field_types(from, &stripped);
+            if !types.is_empty() || !from.container_id.is_empty() {
+                super::full_calls::Index::field_accesses(
+                    from,
+                    &stripped,
+                    &types,
+                    |ty| {
+                        self.by_name
+                            .get(ty)?
+                            .all()
+                            .iter()
+                            .copied()
+                            .filter(|s| is_type(s) && compatible("C", s))
+                            .min_by_key(|s| super::full_calls::rank(&s.file_path, &from.file_path))
+                    },
+                    |id, name| {
+                        self.members
+                            .get(id)?
+                            .iter()
+                            .rev()
+                            .find(|f| f.kind == "field" && f.container_id == id && f.name == name)
+                    },
+                    emit,
+                );
+            }
+        }
+    }
+}
+
+// C++ default construction, direct initializers and pointer declarations put
+// the useful type on the left. The generic assignment scanner sees only the
+// right-hand side. Work on already-masked text so comments cannot add types.
+pub(super) fn cpp_locals(block: &str, methods: &mut super::full_calls::variables::Types) {
+    use super::full_calls::variables::Source;
+    let statements = block.replace(';', ";\n");
+    let mut declared = HashMap::new();
+    for c in re!(r"(?m)(?:^|[;{}])[ \t]*(?:(?:const|constexpr|consteval|static|volatile|mutable|thread_local|inline|extern|register|struct|class|typename|unsigned|signed)[ \t]+)*(?:[A-Za-z_][A-Za-z_0-9]*[ \t]*::[ \t]*)*([A-Z][A-Za-z_0-9]*)(?:[ \t]*<[^<>;{}()]*>)?(?:[ \t]*[*&]+[ \t]*|[ \t]+)([A-Za-z_][A-Za-z_0-9]*)[ \t]*(?:;|\(|\{|=[^=])").captures_iter(&statements) {
+        let ty = c.get(1).unwrap().as_str();
+        let name = c.get(2).unwrap().as_str();
+        let keyword = |word:&str| matches!(word,"NULL"|"TRUE"|"FALSE"|"return");
+        if keyword(ty) || keyword(name) || matches!(methods.get(name),Some((_,Source::Parameter))) {
+            continue;
+        }
+        let value = declared.entry(name).or_insert(Some(ty));
+        if *value!=Some(ty) {
+            *value=None;
+        }
+    }
+    for (name, ty) in declared {
+        if let Some(ty) = ty {
+            methods.insert(name.into(), (ty.into(), Source::Local));
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::super::full_calls::variables::{Source, Types};
+    use super::*;
+    #[test]
+    fn objective_c_calls_into_cpp_require_c_linkage() {
+        let file = |language: &str, path: &str, text: &str| File {
+            path: path.into(),
+            language: language.into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let mut inv=Inventory {
+            key:"local/unit".into(), full:true,
+            files:vec![
+                file("C++","engine.hpp", "extern \"C\" { inline int width(void) { return 1; } }\ninline int hidden(void) { return 2; }\n"),
+                file("Objective-C","use.m", "int render(void) { return width(); }\nint skip(void) { return hidden(); }\n"),
+            ],..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut calls = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push((r.from_id, r.to_id));
+            }
+        });
+        assert_eq!(
+            calls,
+            [(
+                "local/unit:Objective-C:use.m:function:render".to_string(),
+                "local/unit:C++:engine.hpp:function:width".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn nested_macros_shadow_global_functions_and_types_only_in_their_container() {
+        for (language, ext) in [("C", "c"), ("C++", "cpp")] {
+            let file = |stem: &str, content: &str| File {
+                language: language.into(),
+                path: format!("{stem}.{ext}"),
+                content: content.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let mut inv = Inventory {
+                full: true,
+                key: "local/unit".into(),
+                files: vec![
+                    file("defs", "int INDEX(int i) { return i; }\nstruct Widget { int x; };\n"),
+                    file("use", "int inside(int n) {\n#define INDEX(i) ((i) & 7)\n#define Widget(i) (i)\nreturn INDEX(Widget(n));\n#undef Widget\n#undef INDEX\n}\nint outside(int n) { return INDEX(n); }\n"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            let mut targets = Vec::new();
+            super::super::resolve(&inv, &mut |r| {
+                if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                    assert!(
+                        !r.from_id.ends_with(":inside"),
+                        "{language} emitted {} to {}",
+                        r.kind,
+                        r.to_id
+                    );
+                    if r.from_id.ends_with(":outside") {
+                        targets.push(r.to_id);
+                    }
+                }
+            });
+            assert_eq!(
+                targets,
+                [format!("local/unit:{language}:defs.{ext}:function:INDEX")]
+            );
+        }
+    }
+    #[test]
+    fn typed_c_receivers_keep_read_write_and_address_evidence() {
+        let mut inv=Inventory{key:"local/unit".into(),full:true,files:vec![File{language:"C".into(),path:"types.c".into(),content:b"typedef struct { int a; int b; } User;\nint f(User x) { x.a += 1; return x.b; }\nint *p(User x) { return &x.b; }\n".to_vec(),..Default::default()}],..Default::default()};
+        crate::populate(&mut inv);
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if matches!(r.kind.as_str(), "WRITES_FIELD" | "READS_FIELD" | "ACCESSES") {
+                edges.push((r.kind, r.confidence, r.evidence[0].detail.clone()));
+            }
+        });
+        assert_eq!(
+            edges,
+            vec![
+                ("WRITES_FIELD".into(), 0.83, "x.a".into()),
+                ("READS_FIELD".into(), 0.83, "x.b".into()),
+                ("ACCESSES".into(), 0.83, "x.b".into())
+            ]
+        );
+    }
+    #[test]
+    fn declared_locals_respect_parameters_and_conflicts() {
+        let mut methods = Types::new();
+        methods.insert("ledger".into(), ("Ledger".into(), Source::Parameter));
+        methods.insert("ptr".into(), ("acct".into(), Source::Local));
+        cpp_locals("if (x) { Account ledger; } Ledger a; Ledger b(seed); const Ledger c{arg}; acct::Ledger* ptr = new acct::Ledger(); Ledger tmp; Account tmp;", &mut methods);
+        for name in ["ledger", "a", "b", "c", "ptr"] {
+            assert_eq!(methods[name].0, "Ledger");
+        }
+        assert!(!methods.contains_key("tmp"));
+        assert!(matches!(methods["ledger"].1, Source::Parameter));
+    }
+}

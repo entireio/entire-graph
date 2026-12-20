@@ -45,6 +45,11 @@ fn edge(s: &Symbol, path: &str, reason: &str, unplaced: bool) -> Relation {
         from_id: s.id.clone(),
         to_id: format!("external:route:{path}"),
         kind: "HANDLES_ROUTE".into(),
+        evidence: vec![if reason == TORNADO {
+            Evidence::symbol("python_tornado_route", s, &format!("{path} -> {}", s.name))
+        } else {
+            Evidence::symbol("go_router_inline", s, path)
+        }],
         confidence,
         reason: reason.into(),
         relation_scope: "external".into(),
@@ -494,6 +499,13 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             };
         let http =
             recv == "http" || roots.contains(recv) || (recv.contains('.') && chained.is_none());
+        let verb = if http {
+            path.split_once([' ', '\t'])
+                .filter(|(method, _)| method.bytes().all(|c| c.is_ascii_uppercase()))
+                .map(|p| p.0)
+        } else {
+            None
+        };
         let composed;
         let path = if http {
             let Some(path) = mux_path(&path) else {
@@ -542,8 +554,17 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             && !scope.contains(&format!("NewUnstartedServer({recv})"))
             && !scope.contains(&format!(", {recv})"))
             && !scope.contains(&format!("Handler: {recv}"));
+        let detail = verb.map_or_else(|| path.to_string(), |v| format!("{v} {path}"));
         if let Some(s) = handler(f, h) {
-            named.push(edge(s, path, NAMED, unplaced));
+            let kind = match order {
+                0 => "go_http_handle_func",
+                1 => "go_http_handler_func",
+                _ if chained.is_some() => "go_router_group_method",
+                _ => "go_router_method",
+            };
+            let mut r = edge(s, path, NAMED, unplaced);
+            r.evidence[0] = Evidence::symbol(kind, s, &format!("{detail} -> {h}"));
+            named.push(r);
             continue;
         }
         if malformed {
@@ -560,7 +581,9 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             })
             .min_by_key(|s| s.end_line - s.start_line)
         {
-            candidates.push((is_name, order, n.start(), edge(s, path, INLINE, unplaced)));
+            let mut r = edge(s, path, INLINE, unplaced);
+            r.evidence[0].detail = detail;
+            candidates.push((is_name, order, n.start(), r));
         }
     }
     if malformed {
@@ -595,8 +618,27 @@ fn prefer_placed(rows: Vec<Relation>) -> Vec<Relation> {
         let index = *indices.entry(key).or_insert(unique.len());
         if index == unique.len() {
             unique.push(row);
-        } else if row.warning_codes.is_empty() {
-            unique[index] = row;
+        } else {
+            let first = &mut unique[index];
+            // ServeMux registrations for several HTTP methods share a
+            // single endpoint. Retain the first site and each distinct verb.
+            if let Some(item) = row.evidence.first() {
+                let detail = &item.detail;
+                if detail.split_once(' ').is_some_and(|(verb, _)| {
+                    !verb.is_empty() && verb.bytes().all(|c| c.is_ascii_uppercase())
+                }) && !first.evidence.iter().any(|e| e.detail == *detail)
+                {
+                    let mut evidence = first.evidence[0].clone();
+                    evidence.detail.clone_from(detail);
+                    first.evidence.push(evidence);
+                }
+            }
+            if row.warning_codes.is_empty() && !first.warning_codes.is_empty() {
+                first.confidence = row.confidence;
+                first.reason = row.reason;
+                first.resolution = row.resolution;
+                first.warning_codes.clear();
+            }
         }
     }
     unique

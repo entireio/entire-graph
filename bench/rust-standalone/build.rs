@@ -21,11 +21,10 @@ fn main() {
         .warnings(false)
         .flag_if_supported("-std=gnu11")
         .opt_level(2);
-    // The full grammar is used only by the raw parser API. Production fast
-    // snapshots use the same structural C/C++ scanner as the Go fast profile.
-    let raw = env::var_os("CARGO_FEATURE_PARITY").is_some();
     for dir in [
         "",
+        "c",
+        "cpp",
         "javascript",
         "typescript/typescript",
         "typescript/tsx",
@@ -44,10 +43,7 @@ fn main() {
         "ocaml",
         "php",
         "scala",
-    ]
-    .into_iter()
-    .chain(["c", "cpp"].into_iter().filter(|_| raw))
-    {
+    ] {
         let dir = path.join(dir);
         println!("cargo:rerun-if-changed={}", dir.display());
         for entry in fs::read_dir(dir).unwrap() {

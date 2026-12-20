@@ -1,4 +1,4 @@
-"""Reproject admitted source into clean Git trees and compare real fast snapshots."""
+"""Reproject admitted source into clean Git trees and compare real committed-tree snapshots."""
 import argparse
 import base64
 import collections
@@ -80,14 +80,17 @@ def matches_repo(stream, repo):
         return False
     return isinstance(header, dict) and header.get("repo_root") == str(repo)
 
-def execute(case, name, binary, sha, timeout, *, refresh=False):
+def execute(case, name, binary, sha, timeout, *, refresh=False, profile="fast"):
+    if profile != "fast":
+        sha = f"{profile}:{sha}"
     repo = (case / "repo").resolve()
     stream = case / (name + ".ndjson")
     stamp = case / (name + ".sha256")
     if not refresh and stamp.exists() and stamp.read_text() == sha and matches_repo(stream, repo):
         return stream
     with stream.with_suffix(".tmp").open("wb") as out:
-        p = subprocess.run([binary, repo], stdout=out, stderr=subprocess.PIPE,
+        command = [binary, repo] if profile == "fast" else [binary, "--profile", profile, repo]
+        p = subprocess.run(command, stdout=out, stderr=subprocess.PIPE,
                            env=ENV, timeout=timeout)
     if p.returncode:
         raise RuntimeError(f"{name} exited {p.returncode}: {p.stderr[:320]!r}")
@@ -99,17 +102,19 @@ def execute(case, name, binary, sha, timeout, *, refresh=False):
     return stream
 
 def compare(case, args, *, refresh=False):
-    streams = [execute(case, key, path, sha, args.timeout, refresh=refresh)
+    streams = [execute(case, key, path, sha, args.timeout, refresh=refresh, profile=getattr(args, "profile", "fast"))
                for key, path, sha in args.engines]
-    return compare_streams(streams)
+    return compare_streams(streams, profile=getattr(args, "profile", "fast"))
 
-def compare_streams(streams):
+def compare_streams(streams, *, profile=None):
     with streams[0].open("rb") as a, streams[1].open("rb") as b:
         last = None
         for i, (go, rust) in enumerate(itertools.zip_longest(a, b), 1):
             if go != rust:
                 return dict(status="different", line=i, go=(go or b"")[:240].decode(errors="replace"),
                             rust=(rust or b"")[:240].decode(errors="replace"))
+            if i == 1 and profile is not None and json.loads(go).get("profile") != profile:
+                raise ValueError(f"expected a {profile} snapshot header")
             last = go
         if not last or json.loads(last).get("record_type") != "summary":
             raise ValueError("no summary")
@@ -195,7 +200,7 @@ def consume(args, seen, results, pool):
             raise
         seen.add(fixture)
         files = row.pop("Files")
-        row.update(capture=fixture.stem, inputs=len(files))
+        row.update(capture=fixture.stem, inputs=len(files), replay_profile=getattr(args, "profile", "fast"))
         if not files:
             row.update(status="no-source")
             yield row
@@ -214,6 +219,7 @@ def consume(args, seen, results, pool):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path)
+    parser.add_argument("--profile", choices=("fast", "full"), default="fast")
     parser.add_argument("--go", required=True, type=Path)
     parser.add_argument("--rust", required=True, type=Path)
     parser.add_argument("--follow", action="store_true", help="watch for more fixtures until WORK/done exists")

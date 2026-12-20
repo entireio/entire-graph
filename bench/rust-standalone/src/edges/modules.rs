@@ -76,6 +76,10 @@ fn go_module(content: &[u8]) -> Option<&str> {
 }
 
 impl<'a> Modules<'a> {
+    pub(super) fn full(&self) -> bool {
+        self.inv.full
+    }
+
     pub fn new(inv: &'a Inventory) -> Self {
         let mut this = Self {
             local: Default::default(),

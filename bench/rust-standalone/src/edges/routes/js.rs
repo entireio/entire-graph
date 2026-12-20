@@ -166,7 +166,12 @@ const DIRECT: &str = "JavaScript route registration resolved to local handler";
 const LOCAL: &str = "JavaScript router route resolved through local router mount";
 const IMPORTED: &str = "JavaScript router route resolved through local imported router mount";
 const PLUGIN: &str = "Fastify plugin route resolved through local imported register prefix";
-fn edge(s: &Symbol, path: &str, reason: &str) -> Relation {
+fn edge(s: &Symbol, path: &str, reason: &str, detail: &str) -> Relation {
+    let kind = match reason {
+        DIRECT => "js_direct_route",
+        PLUGIN => "fastify_plugin_register",
+        _ => "js_router_mount",
+    };
     Relation {
         from_id: s.id.clone(),
         to_id: format!("external:route:{path}"),
@@ -181,6 +186,7 @@ fn edge(s: &Symbol, path: &str, reason: &str) -> Relation {
         }
         .into(),
         target_kind: "route".into(),
+        evidence: vec![Evidence::symbol(kind, s, detail)],
         ..Default::default()
     }
 }
@@ -200,7 +206,8 @@ pub(crate) fn direct(inv: &Inventory) -> Vec<Relation> {
                 "app" | "server" | "fastify"
             ) {
                 if let Some(s) = handlers.resolve(route.handler) {
-                    rows.push(edge(s, &route.path, DIRECT));
+                    let detail = format!("{}.{} -> {}", route.receiver, route.path, route.handler);
+                    rows.push(edge(s, &route.path, DIRECT, &detail));
                 }
             }
         }
@@ -360,7 +367,8 @@ impl<'a> Router<'a> {
                 continue;
             }
             if let Some(handler) = self.handlers.resolve(route.handler) {
-                out.push(edge(handler, &join(prefix, &route.path), reason));
+                let detail = format!("{prefix} + {receiver}.{}", route.path);
+                out.push(edge(handler, &join(prefix, &route.path), reason, &detail));
             }
         }
     }
@@ -531,6 +539,8 @@ function install() { app.get("/hello", home); }
         assert_eq!(rows[0].resolution, "exact");
         assert!(rows[0].from_id.ends_with(":function:home"));
         assert_eq!(rows[0].to_id, "external:route:/hello");
+        assert_eq!(rows[0].evidence[0].kind, "js_direct_route");
+        assert_eq!(rows[0].evidence[0].detail, "app./hello -> home");
     }
 
     #[test]

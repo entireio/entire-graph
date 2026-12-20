@@ -1,4 +1,4 @@
-// Ordered schema 1.6 fast-profile records. Map fields use lexical order.
+// Ordered schema 1.6 records. Map fields use lexical order.
 use crate::model::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -39,7 +39,7 @@ impl<W: Write> Stream<W> {
         }
         self.out.write_all(&buf[start..])
     }
-    pub fn header(&mut self, inv: &Inventory) -> io::Result<()> {
+    pub fn header(&mut self, inv: &Inventory, full: bool) -> io::Result<()> {
         #[derive(Serialize)]
         struct Header<'a> {
             schema_version: &'a str,
@@ -101,69 +101,168 @@ impl<W: Write> Stream<W> {
                 "go-tree-sitter",
                 "github.com/smacker/go-tree-sitter",
             )]),
-            profile: "fast",
+            profile: if full { "full" } else { "fast" },
             profile_limits: Limits {
-                evidence: "none",
-                call_resolution: "shallow",
+                evidence: if full { "full" } else { "none" },
+                call_resolution: if full { "full" } else { "shallow" },
             },
-            relation_set: &[
-                "CALLS",
-                "CONFIGURES",
-                "CONSTRUCTS",
-                "CONTAINS",
-                "DEFINES",
-                "HANDLES_ROUTE",
-                "HANDLES_TOOL",
-                "IMPORTS",
-                "RESOURCE_DEPENDS_ON",
-            ],
-            skipped_relation_families: &[
-                "ACCESSES",
-                "ASYNC_CALLS",
-                "DATA_FLOWS",
-                "EMITS",
-                "EXTENDS",
-                "FILE_CHANGES_WITH",
-                "HANDLES_GRAPHQL",
-                "HANDLES_GRPC",
-                "HANDLES_TRPC",
-                "HTTP_CALLS",
-                "IMPLEMENTS",
-                "INHERITS",
-                "LISTENS_ON",
-                "OVERRIDES",
-                "PARAM_TYPE",
-                "READS_FIELD",
-                "RETURNS_TYPE",
-                "SIMILAR_TO",
-                "TESTS",
-                "USES_TYPE",
-                "WRITES_FIELD",
-            ],
+            relation_set: if full {
+                &[
+                    "ACCESSES",
+                    "ASYNC_CALLS",
+                    "CALLS",
+                    "CONFIGURES",
+                    "CONSTRUCTS",
+                    "CONTAINS",
+                    "DATA_FLOWS",
+                    "DEFINES",
+                    "EMITS",
+                    "EXTENDS",
+                    "FILE_CHANGES_WITH",
+                    "HANDLES_GRAPHQL",
+                    "HANDLES_GRPC",
+                    "HANDLES_ROUTE",
+                    "HANDLES_TOOL",
+                    "HANDLES_TRPC",
+                    "HTTP_CALLS",
+                    "IMPLEMENTS",
+                    "IMPORTS",
+                    "INHERITS",
+                    "LISTENS_ON",
+                    "OVERRIDES",
+                    "PARAM_TYPE",
+                    "READS_FIELD",
+                    "RESOURCE_DEPENDS_ON",
+                    "RETURNS_TYPE",
+                    "SIMILAR_TO",
+                    "TESTS",
+                    "USES_TYPE",
+                    "WRITES_FIELD",
+                ]
+            } else {
+                &[
+                    "CALLS",
+                    "CONFIGURES",
+                    "CONSTRUCTS",
+                    "CONTAINS",
+                    "DEFINES",
+                    "HANDLES_ROUTE",
+                    "HANDLES_TOOL",
+                    "IMPORTS",
+                    "RESOURCE_DEPENDS_ON",
+                ]
+            },
+            skipped_relation_families: if full {
+                &[]
+            } else {
+                &[
+                    "ACCESSES",
+                    "ASYNC_CALLS",
+                    "DATA_FLOWS",
+                    "EMITS",
+                    "EXTENDS",
+                    "FILE_CHANGES_WITH",
+                    "HANDLES_GRAPHQL",
+                    "HANDLES_GRPC",
+                    "HANDLES_TRPC",
+                    "HTTP_CALLS",
+                    "IMPLEMENTS",
+                    "INHERITS",
+                    "LISTENS_ON",
+                    "OVERRIDES",
+                    "PARAM_TYPE",
+                    "READS_FIELD",
+                    "RETURNS_TYPE",
+                    "SIMILAR_TO",
+                    "TESTS",
+                    "USES_TYPE",
+                    "WRITES_FIELD",
+                ]
+            },
             warnings: &[],
             partial_failures: &[],
             stats: Stats::default(),
             completeness: Completeness::default(),
         })
     }
-    pub fn external(&mut self, id: &str) -> io::Result<()> {
-        #[derive(Serialize)]
+    pub fn externals(
+        &mut self,
+        inv: &Inventory,
+        records: BTreeMap<String, Option<(String, String)>>,
+    ) -> io::Result<()> {
+        #[derive(Default, Serialize)]
         struct External<'a> {
             record_type: &'static str,
             id: &'a str,
             kind: &'a str,
             value: &'a str,
-            #[serde(rename = "external")]
-            external_endpoint: bool,
+            #[serde(skip_serializing_if = "str::is_empty")]
+            file_path: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            start_line: Option<usize>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            end_line: Option<usize>,
+            #[serde(skip_serializing_if = "str::is_empty")]
+            signature: &'a str,
+            #[serde(skip_serializing_if = "str::is_empty")]
+            language: &'a str,
+            external: bool,
+            #[serde(skip_serializing_if = "str::is_empty")]
+            source_symbol: &'a str,
+            #[serde(skip_serializing_if = "str::is_empty")]
+            source_details: &'a str,
         }
-        let (kind, value) = id["external:".len()..].split_once(':').unwrap();
-        self.row(&External {
-            record_type: "external",
-            id,
-            kind,
-            value,
-            external_endpoint: true,
-        })
+        // Only index sources requested by boundary relations. No reverse
+        // symbol index is needed to emit an unresolved external import.
+        let mut sources: HashMap<_, _> = records
+            .values()
+            .flatten()
+            .map(|(id, _)| (id.as_str(), None))
+            .collect();
+        if !sources.is_empty() {
+            for f in &inv.files {
+                if let Some(slot) = sources.get_mut(f.id.as_str()) {
+                    *slot = Some((&f.path, 1, 1, &f.path, &f.language, ""))
+                }
+                for s in &f.symbols {
+                    if let Some(slot) = sources.get_mut(s.id.as_str()) {
+                        *slot = Some((
+                            &s.file_path,
+                            s.start_line,
+                            s.end_line,
+                            &s.signature,
+                            &s.language,
+                            &s.qualified_name,
+                        ))
+                    }
+                }
+            }
+        }
+        for (id, source) in &records {
+            let (kind, value) = id["external:".len()..].split_once(':').unwrap();
+            let mut row = External {
+                record_type: "external",
+                id,
+                kind,
+                value,
+                external: true,
+                ..Default::default()
+            };
+            if let Some((id, reason)) = source {
+                if let Some(Some((path, start, end, sig, lang, name))) = sources.get(id.as_str()) {
+                    row.file_path = path;
+                    row.start_line = (*start > 0).then_some(*start);
+                    row.end_line = (*end > 0).then_some(*end);
+                    row.signature = sig;
+                    row.language = lang;
+                    row.external = false;
+                    row.source_symbol = name;
+                    row.source_details = reason;
+                }
+            }
+            self.row(&row)?;
+        }
+        Ok(())
     }
     pub fn summary(
         &mut self,

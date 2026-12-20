@@ -64,11 +64,33 @@ fn keyword(word: &str) -> bool {
     )
 }
 
+fn reference_target(symbol: &Symbol) -> bool {
+    let sig = symbol.signature.trim();
+    if sig.is_empty() || sig.contains(" = fun ") || sig.contains(" -> ") {
+        return true;
+    }
+    for prefix in ["let rec ", "let ", "and "] {
+        let Some(after) = sig
+            .strip_prefix(prefix)
+            .and_then(|s| s.trim().strip_prefix(&symbol.name))
+            .map(str::trim)
+        else {
+            continue;
+        };
+        if after.is_empty() || after.starts_with('=') {
+            return false;
+        }
+        return !after.starts_with(':') || after.contains("->") || after.contains("= fun");
+    }
+    false
+}
+
 pub(super) fn scan(
     from: &Symbol,
     block: &str,
     global: &ByName,
     opens: &[&str],
+    full: bool,
     emit: &mut dyn FnMut(Relation),
 ) {
     if !matches!(from.kind.as_str(), "function" | "method") || from.file_path.ends_with(".mli") {
@@ -136,6 +158,7 @@ pub(super) fn scan(
     for ((path, name), reference) in sites {
         let eligible = global[name].iter().filter(|s| {
             s.language == "OCaml"
+                && (!full || !reference || reference_target(s))
                 && s.id != from.id
                 && matches!(s.kind.as_str(), "function" | "method")
         });
@@ -186,9 +209,15 @@ pub(super) fn scan(
             } else {
                 reason
             };
-            emit(resolved_call(
-                from, to, confidence, reason, scope, resolution,
-            ));
+            let mut r = resolved_call(from, to, confidence, reason, scope, resolution);
+            let detail = if path.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{path}.{name}")
+            };
+            r.evidence
+                .push(Evidence::symbol("call_site", from, &detail));
+            emit(r);
         }
     }
 }

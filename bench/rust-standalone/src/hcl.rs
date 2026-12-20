@@ -1,7 +1,7 @@
 //! HCL block references and configuration endpoints.
 use crate::model::*;
 use regex::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 fn reference(name: &str) -> String {
@@ -33,11 +33,12 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             let Some(body) = lines.get(from.start_line.saturating_sub(1)..from.end_line) else {
                 continue;
             };
+            let mut emitted = HashSet::new();
             for token in REF.find_iter(&body.join("\n")) {
                 let mut key = token.as_str();
                 while let Some((parent, _)) = key.rsplit_once('.') {
                     if let Some(to) = targets.get(key) {
-                        if from.id != to.id {
+                        if from.id != to.id && emitted.insert(&to.id) {
                             emit(Relation {
                                 from_id: from.id.clone(),
                                 to_id: to.id.clone(),
@@ -47,6 +48,11 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                                 relation_scope: "module".into(),
                                 resolution: "exact".into(),
                                 target_kind: "symbol".into(),
+                                evidence: vec![Evidence::symbol(
+                                    "hcl_reference",
+                                    from,
+                                    token.as_str(),
+                                )],
                                 ..Default::default()
                             });
                         }
@@ -70,6 +76,11 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
             relation_scope: "external".into(),
             resolution: "pattern".into(),
             target_kind: "config".into(),
+            evidence: vec![Evidence::symbol(
+                "hcl_block",
+                s,
+                &reference(&s.qualified_name),
+            )],
             ..Default::default()
         });
     }

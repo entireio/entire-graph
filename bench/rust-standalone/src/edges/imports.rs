@@ -6,6 +6,9 @@ pub type Bindings<'a> = HashMap<String, Binding<'a>>;
 pub struct Binding<'a> {
     pub(super) raw: Vec<String>,
     pub(super) python_modules: Vec<String>,
+    // Preserve renamed members for parse recovery, when the AST cannot
+    // provide lexical import contexts. An empty member is a module object.
+    pub(super) python_aliases: Vec<(String, String)>,
     resolved: HashSet<&'a str>,
 }
 
@@ -106,12 +109,17 @@ fn python<'a>(
     modules: &modules::Modules<'a>,
     bindings: &mut Bindings<'a>,
 ) {
-    let mut bind = |local: &str, spec: &str, target: Option<&str>| {
+    let mut bind = |local: &str, spec: &str, target: Option<&str>, member: &str| {
         if local.is_empty() {
             return;
         }
         let entry = bindings.entry(local.into()).or_default();
         entry.raw.push(spec.to_owned());
+        if modules.full() && member != local {
+            entry
+                .python_aliases
+                .push((spec.to_owned(), member.to_owned()));
+        }
         if let Some((i, ..)) = modules.resolve(&f.path, spec) {
             entry.resolved.insert(modules.path(i));
         }
@@ -141,10 +149,11 @@ fn python<'a>(
             if i == 0 && !name.trim_matches('.').is_empty() {
                 specs.insert(name.to_owned());
             }
-            let alias = item[name.len()..]
-                .trim()
-                .strip_prefix("as ")
-                .and_then(|s| s.split_whitespace().next());
+            let alias = item[name.len()..].trim().strip_prefix("as ").and_then(|s| {
+                re!(r"^[A-Za-z_]\w*")
+                    .find(s.trim_start())
+                    .map(|m| m.as_str())
+            });
             let first = name.split('.').next().unwrap();
             let local = alias.unwrap_or(first);
             if name == "importlib" {
@@ -154,6 +163,7 @@ fn python<'a>(
                 local,
                 name,
                 Some(if alias.is_some() { name } else { first }),
+                "",
             );
         }
     }
@@ -204,7 +214,12 @@ fn python<'a>(
                 specs.insert(child.clone());
             }
             let submodule = modules.resolve(&f.path, &child).map(|_| child.as_str());
-            bind(local, if relative { &child } else { module }, submodule);
+            bind(
+                local,
+                if relative { &child } else { module },
+                submodule,
+                name,
+            );
         }
     }
     let constants = std::cell::OnceCell::new();
@@ -322,6 +337,17 @@ pub fn scan<'a>(
                 {
                     if !value.trim().is_empty() {
                         specs.insert(value.trim().to_owned());
+                        // Nonliteral CommonJS expressions need a name binding
+                        // in addition to the file-level IMPORTS record.
+                        if modules.full() && !arg.trim().starts_with(['\'', '"']) {
+                            let prefix = &content[..call.start()];
+                            let line = prefix.rsplit([';', '\n']).next().unwrap();
+                            if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
+                                for item in c.get(1).or_else(|| c.get(2)).unwrap().as_str().split(',') {
+                                    bind(names(item).1, value.trim());
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -430,6 +456,54 @@ pub fn scan<'a>(
                 r.warning_codes.push("UNRESOLVED_RELATIVE_IMPORT".into());
             }
         }
+        let kind = match r.reason.as_str() {
+            "Go module import resolved through go.mod" => "go_mod_import",
+            "JS/TS workspace package import resolved through nested package.json" => {
+                "package_workspace_import"
+            }
+            "JS/TS workspace package export resolved through nested package.json" => {
+                "package_workspace_exports_import"
+            }
+            "JS/TS package export resolved through package.json exports" => {
+                "package_exports_import"
+            }
+            "JS/TS package self-import resolved through package.json" => "package_json_import",
+            "Rust crate import resolved through local module files" => {
+                if matches!(spec.split("::").next(), Some("crate" | "self" | "super")) {
+                    "rust_crate_import"
+                } else {
+                    "cargo_package_import"
+                }
+            }
+            "Python module import resolved through local module files" => "python_module_import",
+            "Python namespace package import resolved through discovered source roots" => {
+                "python_namespace_import"
+            }
+            "Python package import resolved through project metadata" => "python_project_import",
+            "JS/TS package import alias resolved through package.json imports" => {
+                "package_imports_import"
+            }
+            "JS/TS import resolved through scoped import map" => "import_map_scoped_import",
+            "JS/TS import resolved through import map" => "import_map_import",
+            "JS/TS path alias resolved through tsconfig.json" => "tsconfig_paths_import",
+            "JS/TS bare module import resolved through tsconfig.json baseUrl" => {
+                "tsconfig_baseurl_import"
+            }
+            "JVM package import resolved through package declaration" => "jvm_package_import",
+            "JVM package import resolved through Maven/Gradle package identity" => {
+                "jvm_manifest_package_import"
+            }
+            "C# namespace import resolved through .csproj root namespace" => {
+                "csharp_csproj_namespace_import"
+            }
+            "C# namespace import resolved through local namespace" => "csharp_namespace_import",
+            "PHP namespace import resolved through composer PSR-4 autoload" => {
+                "composer_psr4_import"
+            }
+            reason if reason.starts_with("PHP namespace import") => "php_namespace_import",
+            _ => "import_statement",
+        };
+        r.evidence.push(Evidence::new(kind, &f.path, 0, 0, &spec));
         emit(r);
     }
     bindings

@@ -1,0 +1,288 @@
+use super::*;
+
+impl Calls<'_> {
+    /// Resolve a direct call in the same order used for call, async and flow
+    /// sites. Return the target metadata before the caller adds its evidence.
+    pub(in crate::edges) fn targets(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        allow_methods: bool,
+    ) -> Vec<Relation> {
+        if let Some(scopes) = &self.py {
+            let bindings = scopes.targets(from, name);
+            if !bindings.is_empty() {
+                return bindings
+                    .iter()
+                    .flat_map(|(member, module)| {
+                        self.python_target(from, name, member, module, allow_methods)
+                    })
+                    .collect();
+            }
+            // An enclosing body can contain a call owned by a nested scope.
+            // When no import is visible to this owner, use ordinary name
+            // resolution unless the lexical scope explicitly shadows it.
+            if scopes.malformed
+                && self
+                    .bindings
+                    .get(name)
+                    .is_some_and(|b| !b.python_aliases.is_empty())
+            {
+                return vec![];
+            }
+            if !scopes.generic_allowed(from, name) {
+                return vec![];
+            }
+            if !scopes.malformed {
+                return self.bound_targets(from, name, allow_methods, None, false);
+            }
+        }
+        self.bound_targets(from, name, allow_methods, self.bindings.get(name), false)
+    }
+    pub(super) fn python_target(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        member: &str,
+        module: &str,
+        allow_methods: bool,
+    ) -> Vec<Relation> {
+        let custom;
+        let bound = if let Some(b) = self.bindings.get(name).filter(|b| b.raw.len() == 1) {
+            b
+        } else {
+            custom = imports::Binding::python(module, member);
+            &custom
+        };
+        self.bound_targets(from, member, allow_methods, Some(bound), member != name)
+    }
+    fn bound_targets(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        allow_methods: bool,
+        binding: Option<&imports::Binding<'_>>,
+        alias: bool,
+    ) -> Vec<Relation> {
+        let lang = self.source.language.as_str();
+        let id = from.map_or(&self.source.id, |s| &s.id);
+        let methods = allow_methods
+            || matches!(
+                lang,
+                "Java"
+                    | "C#"
+                    | "C++"
+                    | "Dart"
+                    | "Elixir"
+                    | "Groovy"
+                    | "Kotlin"
+                    | "Scala"
+                    | "Ruby"
+                    | "Swift"
+                    | "Rust"
+            );
+        let eligible = |s: &&Symbol| {
+            s.kind != "macro"
+                && (methods || s.kind != "method")
+                && &s.id != id
+                && (!s.local
+                    || from.is_some_and(|p| {
+                        s.file_path == p.file_path
+                            && (p.start_line..=p.end_line).contains(&s.start_line)
+                    }))
+        };
+        let build =
+            |to: &Symbol, confidence: f64, reason: &str, scope: &str, resolution: &str| Relation {
+                from_id: id.clone(),
+                to_id: to.id.clone(),
+                kind: if is_type(to) { "CONSTRUCTS" } else { "CALLS" }.into(),
+                confidence,
+                reason: reason.into(),
+                relation_scope: scope.into(),
+                resolution: resolution.into(),
+                target_kind: "symbol".into(),
+                ..Default::default()
+            };
+        let mut local = self
+            .file
+            .get(name)
+            .filter(|_| !alias)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(eligible);
+        if let Some(mut best) = local.next() {
+            let at = from.map_or(0, |s| s.start_line);
+            let mut count = 1;
+            for other in local {
+                count += 1;
+                if other.start_line.abs_diff(at) < best.start_line.abs_diff(at) {
+                    best = other
+                }
+            }
+            if count == 1 {
+                let mut targets = vec![build(
+                    best,
+                    0.92,
+                    call_forms::local_reason(lang, best),
+                    "file",
+                    "exact",
+                )];
+                if lang == "SQL" {
+                    for to in sql::canonical(best, self.global) {
+                        targets.push(build(
+                            to,
+                            0.54,
+                            "SQL migration-script call also linked to canonical same-qualified routine",
+                            "workspace",
+                            "name_only",
+                        ));
+                    }
+                }
+                return targets;
+            }
+            return vec![build(best,0.62,&format!("ambiguous same-file call: nearest candidate among {count} same-name declarations"),"file","name_only")];
+        }
+        let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
+        // Objective-C and Swift may use C definitions directly, including
+        // from the file-level call scan, without a named import binding.
+        let foreign = if matches!(lang, "Objective-C" | "Swift") {
+            let start = self.foreign.partition_point(|s| s.name.as_str() < name);
+            &self.foreign[start..]
+        } else {
+            &[][..]
+        };
+        let candidates = all
+            .iter()
+            .chain(foreign.iter().take_while(|s| s.name == name))
+            .copied()
+            .filter(eligible)
+            .filter(|s| {
+                if lang == "Objective-C" && s.language == "Swift" {
+                    return swift_exposure::visible(s);
+                }
+                compatible(lang, &s.language)
+                    || lang == "Objective-C" && s.language == "C++" && full_c::compatible(lang, s)
+            });
+        if let Some(bound) = binding {
+            let mut selected: Vec<_> = candidates
+                .clone()
+                .filter(|s| bound.matches(&self.source.path, &s.file_path))
+                .collect();
+            if let Some(&first) = selected.first() {
+                if selected.len() > 1
+                    && !first.qualified_name.is_empty()
+                    && !first.file_path.is_empty()
+                    && selected.iter().all(|s| {
+                        s.file_path == first.file_path
+                            && s.language == first.language
+                            && s.qualified_name == first.qualified_name
+                            && s.kind == first.kind
+                    })
+                    && selected.iter().filter(|s| !s.bodyless).count() == 1
+                {
+                    selected.retain(|s| !s.bodyless);
+                }
+                if selected.len() == 1 {
+                    return vec![build(
+                        selected[0],
+                        0.86,
+                        "direct call expression resolved through import path",
+                        "module",
+                        "import_resolved",
+                    )];
+                }
+                let reason = format!(
+                    "ambiguous imported call: candidate among {} same-name declarations",
+                    selected.len()
+                );
+                return selected
+                    .into_iter()
+                    .map(|to| build(to, 0.62, &reason, "module", "name_only"))
+                    .collect();
+            }
+            if js(lang) {
+                let mut exported = candidates
+                    .filter(|s| resolver::exported(s.signature.trim().as_bytes(), name.as_bytes()));
+                if let (Some(s), None) = (exported.next(), exported.next()) {
+                    return vec![build(
+                        s,
+                        0.64,
+                        "JS/TS imported name matched unique exported workspace symbol",
+                        "module",
+                        "import_resolved",
+                    )];
+                }
+            }
+            if self.py.as_ref().is_some_and(|scopes| scopes.malformed) {
+                // Incomplete scope information cannot prove a cross-language import.
+                return vec![];
+            }
+            let start = self.foreign.partition_point(|s| s.name.as_str() < name);
+            let mut raw = all
+                .iter()
+                .chain(self.foreign[start..].iter().take_while(|s| s.name == name))
+                .copied()
+                .filter(eligible)
+                .filter(|s| bound.matches(&self.source.path, &s.file_path));
+            if let (Some(to), None) = (raw.next(), raw.next()) {
+                return vec![build(
+                    to,
+                    0.84,
+                    "direct call expression resolved through imported module path",
+                    "module",
+                    "import_resolved",
+                )];
+            }
+            // An explicit binding suppresses the workspace fallback, even
+            // when only the external module is present.
+            return vec![];
+        }
+        if matches!(lang, "Go" | "Dart") {
+            let mut siblings = candidates.clone().filter(|s| {
+                s.kind != "method" && directory(&s.file_path) == directory(&self.source.path)
+            });
+            if let (Some(to), None) = (siblings.next(), siblings.next()) {
+                return vec![build(
+                    to,
+                    0.8,
+                    if lang == "Go" {
+                        "direct call expression resolved to same-package symbol"
+                    } else {
+                        "direct call expression resolved to same-directory symbol"
+                    },
+                    "module",
+                    "package",
+                )];
+            }
+        }
+        let mut it = candidates;
+        let Some(first) = it.next() else {
+            return vec![];
+        };
+        let Some(second) = it.next() else {
+            return vec![build(
+                first,
+                0.68,
+                "direct call expression matched globally unique symbol name",
+                "workspace",
+                "name_only",
+            )];
+        };
+        if lang == "PHP" {
+            let mut remaining = vec![first, second];
+            remaining.extend(it);
+            let reason = format!(
+                "ambiguous bare call: candidate among {} same-name declarations",
+                remaining.len()
+            );
+            remaining.sort_by_key(|s| std::cmp::Reverse(s.end_line.saturating_sub(s.start_line)));
+            return remaining
+                .into_iter()
+                .take(4)
+                .map(|s| build(s, 0.55, &reason, "workspace", "name_only"))
+                .collect();
+        }
+        vec![]
+    }
+}

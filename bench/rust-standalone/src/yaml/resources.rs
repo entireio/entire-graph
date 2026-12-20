@@ -48,6 +48,7 @@ struct Rule {
     expr: Regex,
     confidence: f64,
     guard: &'static str,
+    evidence: &'static str,
 }
 static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     compile([
@@ -56,108 +57,126 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             r"(?is)\bconfigMapRef:\s*\n(?:\s+[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+name:\s*([A-Za-z0-9_.-]+)",
             0.8,
             "",
+            "kubernetes_configmap_ref",
         ),
         (
             "configmap",
             r"(?is)\bconfigMapKeyRef:[ \t]*\n(?:[ \t]+[A-Za-z0-9_-]+:[^\n]*\n)*[ \t]+name:\s*([A-Za-z0-9_.-]+)",
             0.8,
             "",
+            "kubernetes_configmap_key_ref",
         ),
         (
             "configmap",
             r"(?im)^\s*(?:-\s*)?configMap:\s*\n\s+name:\s*([A-Za-z0-9_.-]+)\s*$",
             0.8,
             "",
+            "kubernetes_configmap_volume",
         ),
         (
             "secret",
             r"(?is)\bsecretRef:\s*\n(?:\s+[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+name:\s*([A-Za-z0-9_.-]+)",
             0.8,
             "",
+            "kubernetes_secret_ref",
         ),
         (
             "secret",
             r"(?is)\bsecretKeyRef:[ \t]*\n(?:[ \t]+[A-Za-z0-9_-]+:[^\n]*\n)*[ \t]+name:\s*([A-Za-z0-9_.-]+)",
             0.8,
             "",
+            "kubernetes_secret_key_ref",
         ),
         (
             "secret",
             r"(?im)^\s*(?:-\s*)?secret:\s*\n\s+name:\s*([A-Za-z0-9_.-]+)\s*$",
             0.8,
             "",
+            "kubernetes_secret_volume",
         ),
         (
             "secret",
             r"(?im)^\s*secretName:\s*([A-Za-z0-9_.-]+)\s*$",
             0.8,
             "",
+            "kubernetes_secret_name",
         ),
         (
             "secret",
             r"(?is)\bimagePullSecrets:\s*\n(?:\s+-\s*)?name:\s*([A-Za-z0-9_.-]+)",
             0.8,
             "",
+            "kubernetes_image_pull_secret",
         ),
         (
             "serviceaccount",
             r"(?im)^\s*serviceAccountName:\s*([A-Za-z0-9_.-]+)\s*$",
             0.8,
             "",
+            "kubernetes_service_account",
         ),
         (
             "persistentvolumeclaim",
             r"(?im)^\s*claimName:\s*([A-Za-z0-9_.-]+)\s*$",
             0.78,
             "",
+            "kubernetes_pvc_claim",
         ),
         (
             "storageclass",
             r"(?im)^\s*storageClassName:\s*([A-Za-z0-9_.-]+)\s*$",
             0.78,
             "",
+            "kubernetes_storage_class",
         ),
         (
             "persistentvolume",
             r"(?im)^\s*volumeName:\s*([A-Za-z0-9_.-]+)\s*$",
             0.78,
             "",
+            "kubernetes_persistent_volume",
         ),
         (
             "persistentvolumeclaim",
             r"(?im)^\s*persistentVolumeClaimName:\s*([A-Za-z0-9_.-]+)\s*$",
             0.82,
             "volumesnapshot",
+            "kubernetes_volume_snapshot_pvc_ref",
         ),
         (
             "ingressclass",
             r"(?im)^\s*ingressClassName:\s*([A-Za-z0-9_.-]+)\s*$",
             0.8,
             "",
+            "kubernetes_ingress_class",
         ),
         (
             "runtimeclass",
             r"(?im)^\s*runtimeClassName:\s*([A-Za-z0-9_.-]+)\s*$",
             0.78,
             "",
+            "kubernetes_runtime_class",
         ),
         (
             "priorityclass",
             r"(?im)^\s*priorityClassName:\s*([A-Za-z0-9_.-]+)\s*$",
             0.78,
             "",
+            "kubernetes_priority_class",
         ),
         (
             "",
             r"(?is)\broleRef:\s*\n(?:\s+(?:-\s*)?[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+(?:-\s*)?kind:\s*([A-Za-z][A-Za-z0-9_.-]+)\s*\n(?:\s+(?:-\s*)?[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+name:\s*([A-Za-z0-9_.-]+)",
             0.82,
             "",
+            "kubernetes_rbac_role_ref",
         ),
         (
             "",
             r"(?is)\bscaleTargetRef:\s*\n(?:\s+(?:-\s*)?[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+(?:-\s*)?kind:\s*([A-Za-z][A-Za-z0-9_.-]+)\s*\n(?:\s+(?:-\s*)?[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+name:\s*([A-Za-z0-9_.-]+)",
             0.84,
             "",
+            "kubernetes_hpa_scale_target",
         ),
     ])
 });
@@ -170,43 +189,50 @@ static OWNER_AND_SERVICE_RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             r"(?is)\bownerReferences:\s*\n(?:\s+(?:-\s*)?[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+(?:-\s*)?kind:\s*([A-Za-z][A-Za-z0-9_.-]+)\s*\n(?:\s+(?:-\s*)?[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+name:\s*([A-Za-z0-9_.-]+)",
             0.78,
             "",
+            "kubernetes_owner_reference",
         ),
         (
             "serviceaccount",
             r"(?is)\bsubjects:\s*\n(?:\s+-\s*)?kind:\s*ServiceAccount\s*\n(?:\s+[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+name:\s*([A-Za-z0-9_.-]+)",
             0.82,
             "",
+            "kubernetes_rbac_subject",
         ),
         (
             "service",
             r"(?is)\bservice:\s*\n(?:\s+[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+name:\s*([A-Za-z0-9_.-]+)",
             0.82,
             "",
+            "kubernetes_ingress_service",
         ),
         (
             "service",
             r"(?im)^\s*serviceName:\s*([A-Za-z0-9_.-]+)\s*$",
             0.8,
             "",
+            "kubernetes_ingress_service_name",
         ),
     ])
 });
 
-fn compile<const N: usize>(patterns: [(&'static str, &str, f64, &'static str); N]) -> Vec<Rule> {
+fn compile<const N: usize>(
+    patterns: [(&'static str, &str, f64, &'static str, &'static str); N],
+) -> Vec<Rule> {
     patterns
         .into_iter()
-        .map(|(kind, pat, confidence, guard)| Rule {
+        .map(|(kind, pat, confidence, guard, evidence)| Rule {
             kind,
             expr: Regex::new(pat).unwrap(),
             confidence,
             guard,
+            evidence,
         })
         .collect()
 }
 
 // A list entry begins a new reference. As in the provider, only indented
 // children belong to a named block and explicit kinds take precedence.
-fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, f64)) {
+fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, f64, &'static str)) {
     let lines = content.lines().collect::<Vec<_>>();
     let kinds = lines
         .iter()
@@ -222,37 +248,77 @@ fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, f64)) {
         if trimmed.starts_with("- ") && key != "backendRefs" {
             continue;
         }
-        let (default, confidence) = match key {
-            "dependsOn" if has(&["helmrelease"]) => ("helmrelease", 0.82),
-            "dependsOn" if has(&["kustomization"]) => ("kustomization", 0.82),
-            "providerConfigRef" => ("providerconfig", 0.84),
-            "compositionRef" => ("composition", 0.84),
-            "compositionRevisionRef" => ("compositionrevision", 0.82),
-            "writeConnectionSecretToRef" => ("secret", 0.82),
-            "resourceRef" | "resourceRefs" => ("", 0.82),
-            "backendRefs" => ("service", 0.82),
-            "parentRefs" => ("gateway", 0.82),
-            "dataSource" | "dataSourceRef" if has(&["persistentvolumeclaim"]) => ("", 0.82),
-            "volumeSnapshotRef" if has(&["volumesnapshotcontent"]) => ("volumesnapshot", 0.82),
-            "targetRef" if has(&["verticalpodautoscaler"]) => ("deployment", 0.84),
+        let (default, confidence, evidence) = match key {
+            "dependsOn" if has(&["helmrelease"]) => {
+                ("helmrelease", 0.82, "kubernetes_flux_depends_on")
+            }
+            "dependsOn" if has(&["kustomization"]) => {
+                ("kustomization", 0.82, "kubernetes_flux_depends_on")
+            }
+            "providerConfigRef" => (
+                "providerconfig",
+                0.84,
+                "kubernetes_crossplane_provider_config_ref",
+            ),
+            "compositionRef" => ("composition", 0.84, "kubernetes_crossplane_composition_ref"),
+            "compositionRevisionRef" => (
+                "compositionrevision",
+                0.82,
+                "kubernetes_crossplane_composition_revision_ref",
+            ),
+            "writeConnectionSecretToRef" => (
+                "secret",
+                0.82,
+                "kubernetes_crossplane_connection_secret_ref",
+            ),
+            "resourceRef" | "resourceRefs" => ("", 0.82, "kubernetes_crossplane_resource_ref"),
+            "backendRefs" => ("service", 0.82, "kubernetes_gateway_backend_ref"),
+            "parentRefs" => ("gateway", 0.82, "kubernetes_gateway_parent_ref"),
+            "dataSource" | "dataSourceRef" if has(&["persistentvolumeclaim"]) => {
+                ("", 0.82, "kubernetes_pvc_data_source_ref")
+            }
+            "volumeSnapshotRef" if has(&["volumesnapshotcontent"]) => (
+                "volumesnapshot",
+                0.82,
+                "kubernetes_volume_snapshot_content_ref",
+            ),
+            "targetRef" if has(&["verticalpodautoscaler"]) => {
+                ("deployment", 0.84, "kubernetes_vpa_target_ref")
+            }
             "targetRef" | "targetRefs"
                 if content.contains("gateway.networking.k8s.io/")
                     && kinds.iter().any(|k| k.ends_with("policy")) =>
             {
-                ("", 0.84)
+                ("", 0.84, "kubernetes_gateway_policy_target_ref")
             }
-            "certificateRefs" if has(&["gateway"]) => ("secret", 0.84),
+            "certificateRefs" if has(&["gateway"]) => {
+                ("secret", 0.84, "kubernetes_gateway_certificate_ref")
+            }
             "secretStoreRef" if has(&["externalsecret", "clusterexternalsecret", "pushsecret"]) => {
-                ("secretstore", 0.84)
+                ("secretstore", 0.84, "kubernetes_external_secret_store_ref")
             }
-            "issuerRef" if has(&["certificate", "certificaterequest"]) => ("issuer", 0.84),
-            "authenticationRef" if has(&["scaledobject", "scaledjob"]) => {
-                ("triggerauthentication", 0.84)
+            "issuerRef" if has(&["certificate", "certificaterequest"]) => {
+                ("issuer", 0.84, "kubernetes_cert_manager_issuer_ref")
             }
-            "pipelineRef" if has(&["pipelinerun", "taskrun", "pipeline"]) => ("pipeline", 0.84),
-            "taskRef" if has(&["pipelinerun", "taskrun", "pipeline"]) => ("task", 0.82),
-            "service" if has(&["servicebinding"]) => ("service", 0.84),
-            "workload" if has(&["servicebinding"]) => ("deployment", 0.84),
+            "authenticationRef" if has(&["scaledobject", "scaledjob"]) => (
+                "triggerauthentication",
+                0.84,
+                "kubernetes_keda_authentication_ref",
+            ),
+            "pipelineRef" if has(&["pipelinerun", "taskrun", "pipeline"]) => {
+                ("pipeline", 0.84, "kubernetes_tekton_pipeline_ref")
+            }
+            "taskRef" if has(&["pipelinerun", "taskrun", "pipeline"]) => {
+                ("task", 0.82, "kubernetes_tekton_task_ref")
+            }
+            "service" if has(&["servicebinding"]) => {
+                ("service", 0.84, "kubernetes_service_binding_service_ref")
+            }
+            "workload" if has(&["servicebinding"]) => (
+                "deployment",
+                0.84,
+                "kubernetes_service_binding_workload_ref",
+            ),
             "sourceRef"
                 if has(&[
                     "helmrelease",
@@ -263,13 +329,22 @@ fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, f64)) {
                     "imageupdateautomation",
                 ]) =>
             {
-                ("", 0.84)
+                ("", 0.84, "kubernetes_flux_source_ref")
             }
-            "chartRef" if has(&["helmrelease"]) => ("helmchart", 0.84),
-            "valuesFrom" if has(&["helmrelease"]) => ("", 0.82),
-            "subscriber" | "reply" if has(&["subscription"]) => ("service", 0.82),
-            "channel" if has(&["subscription"]) => ("", 0.84),
-            "ref" if has(&["trigger"]) => ("service", 0.82),
+            "chartRef" if has(&["helmrelease"]) => ("helmchart", 0.84, "kubernetes_flux_chart_ref"),
+            "valuesFrom" if has(&["helmrelease"]) => ("", 0.82, "kubernetes_flux_values_from"),
+            "subscriber" if has(&["subscription"]) => (
+                "service",
+                0.82,
+                "kubernetes_knative_subscription_subscriber_ref",
+            ),
+            "reply" if has(&["subscription"]) => {
+                ("service", 0.82, "kubernetes_knative_subscription_reply_ref")
+            }
+            "channel" if has(&["subscription"]) => {
+                ("", 0.84, "kubernetes_knative_subscription_channel_ref")
+            }
+            "ref" if has(&["trigger"]) => ("service", 0.82, "kubernetes_knative_subscriber_ref"),
             _ => continue,
         };
         let mut flush = |kind: &str, name: &str| {
@@ -285,7 +360,7 @@ fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, f64)) {
             if key == "valuesFrom" && !matches!(&*kind.to_lowercase(), "secret" | "configmap") {
                 return;
             }
-            emit(kind, name, confidence);
+            emit(kind, name, confidence, evidence);
         };
         let mut kind = "";
         let mut name = "";
@@ -310,17 +385,17 @@ fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, f64)) {
         flush(kind, name);
     }
 }
-type References = BTreeMap<(String, String), f64>;
+type References = BTreeMap<(String, String), (f64, &'static str)>;
 fn references(content: &str) -> References {
     let mut refs = References::new();
-    let mut add = |kind: &str, name: &str, confidence: f64| {
+    let mut add = |kind: &str, name: &str, confidence: f64, evidence: &'static str| {
         let name = clean(name);
         if !name.is_empty() {
             refs.entry((kind.to_lowercase(), name.into()))
-                .or_insert(confidence);
+                .or_insert((confidence, evidence));
         }
     };
-    let scan = |rules: &[Rule], add: &mut dyn FnMut(&str, &str, f64)| {
+    let scan = |rules: &[Rule], add: &mut dyn FnMut(&str, &str, f64, &'static str)| {
         for rule in rules {
             if !rule.guard.is_empty()
                 && !content.lines().any(|l| {
@@ -333,9 +408,9 @@ fn references(content: &str) -> References {
             }
             for m in rule.expr.captures_iter(content) {
                 if rule.kind.is_empty() {
-                    add(&m[1], &m[2], rule.confidence)
+                    add(&m[1], &m[2], rule.confidence, rule.evidence)
                 } else {
-                    add(rule.kind, &m[1], rule.confidence)
+                    add(rule.kind, &m[1], rule.confidence, rule.evidence)
                 }
             }
         }
@@ -383,6 +458,7 @@ fn kustomize(file: &File, emit: &mut dyn FnMut(Relation)) {
             &format!("kustomize/file/{p}"),
             0.82,
             "Kustomize manifest references another resource file",
+            "kustomize_file_reference",
             true,
         ));
     }
@@ -394,6 +470,7 @@ pub(super) fn local(
     scope: &str,
     confidence: f64,
     reason: &str,
+    evidence: Evidence,
 ) -> Relation {
     Relation {
         record_type: "relation",
@@ -406,6 +483,7 @@ pub(super) fn local(
         resolution: "exact".into(),
         target_kind: "symbol".into(),
         provenance: "EXTRACTED".into(),
+        evidence: vec![evidence],
         ..Default::default()
     }
 }
@@ -467,6 +545,27 @@ fn selector<'a>(kind: &str, src: &'a str) -> Option<(Labels<'a>, f64, &'static s
     (!map.is_empty()).then_some((map, weight, reason))
 }
 
+fn selector_evidence(source: &Symbol, target: &Symbol, expression: bool) -> Evidence {
+    let (kind, from) = source.qualified_name.split_once('.').unwrap();
+    let (_, to) = target.qualified_name.split_once('.').unwrap();
+    let kind = match kind.to_ascii_lowercase().as_str() {
+        "poddisruptionbudget" => "pdb",
+        "networkpolicy" => "network_policy",
+        "servicemonitor" => "service_monitor",
+        "podmonitor" => "pod_monitor",
+        _ => "service",
+    };
+    let suffix = if expression {
+        "match_expression_selector"
+    } else {
+        "selector"
+    };
+    Evidence::symbol(
+        &format!("kubernetes_{kind}_{suffix}"),
+        source,
+        &format!("{from} -> {to}"),
+    )
+}
 fn dockerfile(file: &File, emit: &mut dyn FnMut(Relation)) {
     static COPY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?im)^\s*COPY\s+(?:--[^\s=]+(?:=\S+)?\s+)*--from=([A-Za-z0-9_.-]+)\b").unwrap()
@@ -488,13 +587,14 @@ fn dockerfile(file: &File, emit: &mut dyn FnMut(Relation)) {
         for m in COPY.captures_iter(&body) {
             let name = m[1].to_lowercase();
             if let Some(target) = targets.get(&name) {
-                if source.id != target.id && seen.insert(name) {
+                if source.id != target.id && seen.insert(name.clone()) {
                     emit(local(
                         source,
                         target,
                         "file",
                         0.9,
                         "Dockerfile stage copies artifacts from another stage",
+                        Evidence::symbol("dockerfile_copy_from", source, &name),
                     ));
                 }
             }
@@ -531,10 +631,13 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         let namespace = metadata.get("namespace").copied().unwrap_or("");
         let mut deps = references(src);
         if !namespace.is_empty() {
-            deps.insert(("namespace".into(), namespace.into()), 0.84);
+            deps.insert(
+                ("namespace".into(), namespace.into()),
+                (0.84, "kubernetes_metadata_namespace"),
+            );
         }
         if let Some(source) = first(file, &["spec", "template", "metadata"]) {
-            for ((kind, name), &confidence) in &deps {
+            for ((kind, name), &(confidence, evidence)) in &deps {
                 for prefix in
                     ["", namespace]
                         .into_iter()
@@ -554,6 +657,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                         &path,
                         confidence,
                         "Kubernetes manifest references another resource",
+                        evidence,
                         true,
                     ));
                 }
@@ -598,7 +702,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             .iter()
             .filter(|s| s.kind == "resource" && s.qualified_name.contains('.'))
         {
-            for (key, confidence) in &deps {
+            for (key, (confidence, evidence)) in &deps {
                 if let Some(target) = resources.get(key).filter(|t| t.id != source.id) {
                     emit(local(
                         source,
@@ -606,6 +710,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                         "workspace",
                         (confidence + 0.08).min(0.9),
                         "Kubernetes resource reference resolved to local resource manifest",
+                        Evidence::symbol(evidence, source, &format!("{}/{}", key.0, key.1)),
                     ));
                 }
             }
@@ -617,7 +722,14 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 && target.id != source.id
                 && sel.iter().all(|(k, v)| labels.get(k) == Some(v))
             {
-                emit(local(source, target, "file", confidence, reason));
+                emit(local(
+                    source,
+                    target,
+                    "file",
+                    confidence,
+                    reason,
+                    selector_evidence(source, target, false),
+                ));
             }
         }
     }
@@ -630,6 +742,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     "file",
                     selector.confidence,
                     selector.reason,
+                    selector_evidence(source, target, true),
                 ));
             }
         }
@@ -665,7 +778,10 @@ mod tests {
     fn data_source_wins_over_owner() {
         let refs=references("kind: PersistentVolumeClaim\nmetadata:\n  ownerReferences:\n    - kind: Pod\n      name: example\nspec:\n  dataSource:\n    name: example\n    kind: Pod\n");
         assert_eq!(refs.len(), 1);
-        assert_eq!(refs[&("pod".into(), "example".into())], 0.82);
+        assert_eq!(
+            refs[&("pod".into(), "example".into())],
+            (0.82, "kubernetes_pvc_data_source_ref")
+        );
     }
     #[test]
     fn namespace_expansion_and_local_link() {
