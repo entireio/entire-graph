@@ -390,7 +390,7 @@ type SearchStats struct {
 	PreselectionPasses             int      `json:"preselection_passes,omitempty"`
 	PreselectionFilesExamined      int      `json:"preselection_files_examined,omitempty"`
 	PreselectionConfidence         *float64 `json:"preselection_confidence,omitempty"`
-	PreselectionBoundaryGap        float64  `json:"preselection_boundary_gap,omitempty"`
+	PreselectionBoundaryGap        *float64 `json:"preselection_boundary_gap,omitempty"`
 	PreselectionCoverage           float64  `json:"preselection_coverage,omitempty"`
 	PreselectionDiversity          float64  `json:"preselection_diversity,omitempty"`
 	PreselectionWidened            bool     `json:"preselection_widened,omitempty"`
@@ -2563,7 +2563,7 @@ type searchFileSelection struct {
 	preselectionPasses        int
 	preselectionFilesExamined int
 	preselectionConfidence    *float64
-	preselectionBoundaryGap   float64
+	preselectionBoundaryGap   *float64
 	preselectionCoverage      float64
 	preselectionDiversity     float64
 	preselectionWidened       bool
@@ -3110,8 +3110,6 @@ func preselectSearchFiles(
 		}
 	}
 	progressive := options.progressivePreselection && len(legacyFiles) > options.MaxIndexedFiles
-	// truncated is the fixed cut a TopK-adaptive (or explicit) limit makes instead.
-	truncated := false
 	if progressive {
 		evidence := make([]searchPreselectionEvidence, len(files))
 		for index, file := range files {
@@ -3129,7 +3127,10 @@ func preselectSearchFiles(
 		)
 		selection.files = assessment.Files
 		selection.preselectionPasses = assessment.Passes
-		selection.preselectionBoundaryGap = assessment.BoundaryGap
+		// A capped selection has already used every slot the registration
+		// bridge can spend, so its coverage describes the final selection.
+		selection.preselectionConfidence = &assessment.Confidence
+		selection.preselectionBoundaryGap = &assessment.BoundaryGap
 		selection.preselectionCoverage = assessment.Coverage
 		selection.preselectionDiversity = assessment.Diversity
 		selection.preselectionWidened = assessment.Widened
@@ -3143,7 +3144,16 @@ func preselectSearchFiles(
 		})
 		if len(legacyFiles) > options.MaxIndexedFiles {
 			legacyFiles = legacyFiles[:options.MaxIndexedFiles]
-			truncated = true
+			// A TopK-adaptive limit also cuts the candidate pool, but never
+			// runs rank fusion. Report coverage without inventing a gap.
+			if !options.explicitMaxIndexedFiles {
+				kept := make([]searchPreselectionEvidence, len(legacyFiles))
+				for i, file := range legacyFiles {
+					kept[i].MatchedTerms = file.matchedTerms
+				}
+				confidence := searchPreselectionCoverage(kept, matchedAnywhere, q)
+				selection.preselectionConfidence = &confidence
+			}
 		}
 		selection.files = make([]string, len(legacyFiles))
 		for index, file := range legacyFiles {
@@ -3151,30 +3161,9 @@ func preselectSearchFiles(
 		}
 		selection.preselectionPasses = 1
 	}
-	// Either cut, the capped selection or the fixed cut of a TopK-adaptive limit, can leave
-	// out every file holding a query term. An explicit MaxIndexedFiles is an exact limit the
-	// caller chose, so it gets no confidence, as before.
-	assessConfidence := !options.explicitMaxIndexedFiles && (progressive || truncated)
 	// An explicit MaxIndexedFiles is an exact compatibility limit, so the bridge
 	// spends only what preselection left unused.
 	selection.files = bridgeRegistrationHandlerFiles(ctx, source, selection.files, options.MaxIndexedFiles-len(selection.files))
-	if assessConfidence {
-		// The confidence describes the files indexed, so it is taken after the bridge: a
-		// handler file it adds can hold a term every file the cut kept lacks.
-		confidence := searchKeptTermCoverage(files, selection.files, matchedAnywhere, q, func(filePath string) []bool {
-			content, ok := source.read(filePath)
-			if !ok {
-				return nil
-			}
-			// The content pass is over, so this read is counted without its lock.
-			contentReads++
-			if strings.IndexByte(content, 0) >= 0 {
-				return nil
-			}
-			return matcher.match(content)
-		})
-		selection.preselectionConfidence = &confidence
-	}
 	selection.filesContentRead += contentReads
 	selection.preselectionBackend = "go-content"
 	selection.preselectionFilesExamined = len(scanPaths)

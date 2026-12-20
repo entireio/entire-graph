@@ -167,19 +167,16 @@ auto-generated notes on
 
 ### Fixed
 
-- `query --format json`'s `preselection_confidence` now reports how much of the
-  query's matched-term weight the files a capped cold working-tree selection
-  kept, 1 when they hold every query term found in the files the content pass
-  read, the same terms `preselection_coverage` counts. As before, a limit set
-  with `--max-indexed-files` reports none. It used to report the relative
-  fused-score drop at the cut, which reciprocal-rank fusion keeps near
-  1/(61+rank) at almost every cut (about 0.0022 at the 384-file cap), so it read
-  as near-zero confidence on every query. That drop still decides widening, so
-  which files are indexed is unchanged; it is now reported as
-  `preselection_boundary_gap`. When a capped selection left out every file
-  matching part of the query, the `LOW CONFIDENCE:` notice in agent and text
-  output now says so, also when the query returns no results, and advises
-  re-querying with the identifier's exact spelling or `--index-all-files`.
+- `query` now reports the share of matched query-term weight retained by
+  automatic file selection in `preselection_confidence`. A score of 1 means
+  the selected files cover every term found in the files read during
+  preselection. Explicit `--max-indexed-files` limits still omit the score.
+  The previous metric, the relative score gap at the cutoff, still controls
+  widening and appears as `preselection_boundary_gap` when rank fusion ran.
+  A tie reports zero. File selection and ranking are unchanged.
+  If the selection misses every file matching a term, agent and text output
+  warn even when there are no results and suggest the exact identifier or
+  `--index-all-files` (#273).
 
 - `query --format json`, `ndjson` and `text` no longer fail with
   `search result context exceeds byte budget` when a step that runs after the

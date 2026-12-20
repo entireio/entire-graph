@@ -47,8 +47,7 @@ type searchPreselectionAssessment struct {
 	// so it is near zero at almost every cut. Confidence, which the stats report as
 	// preselection_confidence, is Coverage instead: below 1, a query term that
 	// matches files in the repository matches none of the files kept, so the
-	// ranking cannot see an answer that lives in the files left out. The reported value
-	// is recomputed over the files finally indexed (see searchKeptTermCoverage).
+	// index omits that term. Coverage counts only terms the content pass saw.
 	BoundaryGap float64
 }
 
@@ -175,40 +174,6 @@ func searchPreselectionBoundaryGap(evidence []searchPreselectionEvidence, limit 
 		return 0
 	}
 	return math.Max(0, 1-next/current)
-}
-
-// searchKeptTermCoverage is the coverage of the kept files against every term matchedAnywhere
-// marks, from the files the content pass scored. A kept file the content pass did not score
-// (the registration bridge can add one) gets its terms from termsOf, and they count as
-// matched in the repository too, since that file holds them. With no such file it equals the
-// capped selection's own Coverage.
-func searchKeptTermCoverage(
-	files []searchFileCandidate,
-	kept []string,
-	matchedAnywhere []bool,
-	q searchQuery,
-	termsOf func(path string) []bool,
-) float64 {
-	matched := append([]bool(nil), matchedAnywhere...)
-	keptPaths := make(map[string]bool, len(kept))
-	for _, path := range kept {
-		keptPaths[path] = true
-	}
-	selected := make([]searchPreselectionEvidence, 0, len(kept))
-	for _, file := range files {
-		if keptPaths[file.path] {
-			selected = append(selected, searchPreselectionEvidence{Path: file.path, MatchedTerms: file.matchedTerms})
-			delete(keptPaths, file.path)
-		}
-	}
-	for _, path := range kept {
-		if keptPaths[path] && termsOf != nil {
-			terms := termsOf(path)
-			markSearchHits(matched, terms)
-			selected = append(selected, searchPreselectionEvidence{Path: path, MatchedTerms: terms})
-		}
-	}
-	return searchPreselectionCoverage(selected, matched, q)
 }
 
 func searchPreselectionCoverage(selected []searchPreselectionEvidence, matchedAnywhere []bool, q searchQuery) float64 {

@@ -141,8 +141,8 @@ const (
 // SearchConfidence summarises how much a payload's own numbers support treating its top
 // result as an answer.
 type SearchConfidence struct {
-	// Low is true when the top score is below the hard floor, or below the ceiling AND
-	// corroborated by dispersion.
+	// Low flags a weak or ambiguous ranking, or a capped selection that
+	// missed every file containing one of the matched query terms.
 	Low bool
 	// TopScore is the top result's relevance score, 0 when there are no results.
 	TopScore float64

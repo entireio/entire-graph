@@ -348,7 +348,7 @@ func TestSearchRepositoryReportsPreselectionConfidenceFromTheFilesKept(t *testin
 	if confidenceValue(stats.PreselectionConfidence) != 1 {
 		t.Fatalf("preselection confidence = %v, want 1: every indexed file holds the only term", confidenceValue(stats.PreselectionConfidence))
 	}
-	if stats.PreselectionBoundaryGap <= 0 || stats.PreselectionBoundaryGap >= searchPreselectionMinBoundaryGap {
+	if gap := stats.PreselectionBoundaryGap; gap == nil || *gap <= 0 || *gap >= searchPreselectionMinBoundaryGap {
 		t.Fatalf("boundary gap = %v, want the small RRF step that keeps widening", stats.PreselectionBoundaryGap)
 	}
 
@@ -435,6 +435,9 @@ func TestSearchRepositoryReportsPreselectionConfidenceForAnAdaptiveLimit(t *test
 		t.Fatalf("files indexed = %d, want the adaptive 120", response.Stats.FilesIndexed)
 	}
 	requirePreselectionNotice(t, query, response)
+	if response.Stats.PreselectionBoundaryGap != nil {
+		t.Fatal("adaptive selection did not run rank fusion, so it has no boundary gap")
+	}
 
 	response, err = SearchRepository(t.Context(), repo, "test", query, SearchOptions{
 		Worktree:        true,
@@ -478,5 +481,29 @@ func TestSearchStatsKeepAZeroPreselectionConfidenceInJSON(t *testing.T) {
 		if strings.Contains(string(encoded), `"preselection_confidence":0`) != tc.want {
 			t.Fatalf("json = %s, want preselection_confidence present: %v", encoded, tc.want)
 		}
+	}
+}
+
+// One file leads both channels. The next 192 path-only hits and 192
+// content-only hits tie in pairs, so ranks 384 and 385 have equal scores.
+func TestSearchStatsReportTiedPreselectionBoundaryInJSON(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	write(t, repo, "needle.md", "needle\n")
+	for i := 0; i < 192; i++ {
+		write(t, repo, fmt.Sprintf("needle_%03d.md", i), "other\n")
+		write(t, repo, fmt.Sprintf("other_%03d.md", i), "needle\n")
+	}
+	stats := searchColdWorktree(t, repo, "needle", false).Stats
+	encoded, err := json.Marshal(stats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if stats.FilesIndexed != 384 || string(fields["preselection_boundary_gap"]) != "0" {
+		t.Fatalf("expected an explicit zero gap at the 384-file cut, got %s", encoded)
 	}
 }
