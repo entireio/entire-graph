@@ -123,7 +123,11 @@ func readLinuxMountPoints() (map[string]struct{}, error) {
 		return nil, err
 	}
 	defer file.Close()
-	limited := &io.LimitedReader{R: file, N: maxLinuxMountInfoBytes + 1}
+	return parseLinuxMountPoints(file)
+}
+
+func parseLinuxMountPoints(reader io.Reader) (map[string]struct{}, error) {
+	limited := &io.LimitedReader{R: reader, N: maxLinuxMountInfoBytes + 1}
 	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	mounts := make(map[string]struct{})
@@ -131,8 +135,11 @@ func readLinuxMountPoints() (map[string]struct{}, error) {
 		if lines >= maxLinuxMountInfoLines {
 			return nil, errors.New("Linux mount table exceeded its line bound")
 		}
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 5 {
+		// mountinfo separates fields with ASCII spaces and escapes spaces
+		// inside paths. Other whitespace, including a nonbreaking space in
+		// either the root or mount point, is part of the filename.
+		fields := strings.SplitN(scanner.Text(), " ", 6)
+		if len(fields) < 6 || fields[3] == "" || !filepath.IsAbs(fields[4]) {
 			return nil, errors.New("malformed Linux mount table entry")
 		}
 		mounts[filepath.Clean(linuxMountInfoEscapes.Replace(fields[4]))] = struct{}{}

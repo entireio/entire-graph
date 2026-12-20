@@ -34,6 +34,21 @@ func syntheticMountRoot(t *testing.T, repo string, mounts ...string) (*sweepDire
 	return root, anchor
 }
 
+func TestLinuxMountInfoPreservesWhitespaceInPaths(t *testing.T) {
+	t.Parallel()
+	table := "36 25 0:32 / /repo/dir\u00a0name rw - tmpfs tmpfs rw\n" +
+		"37 25 0:33 /source\u2003tree /repo/a\\040b\\011c rw - tmpfs tmpfs rw\n"
+	mounts, err := parseLinuxMountPoints(strings.NewReader(table))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/repo/dir\u00a0name", "/repo/a b\tc"} {
+		if _, ok := mounts[path]; !ok {
+			t.Errorf("mount %q missing from %q", path, mounts)
+		}
+	}
+}
+
 func TestLinuxSweepClassifiesOnlyTheFinalComponentAsAMountPoint(t *testing.T) {
 	for _, testCase := range []struct {
 		name       string
