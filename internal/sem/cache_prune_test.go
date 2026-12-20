@@ -268,10 +268,12 @@ func TestPruneStaleCacheVersionsSkipsAVersionWithAHeldLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Close()
 	if err := tryLockBuildLockFile(holder); err != nil {
+		_ = holder.Close()
 		t.Skipf("file locks unavailable: %v", err)
 	}
+	lock := &completeBuildLock{file: holder}
+	defer lock.release()
 	cachePruneBackdate(t, version, old)
 
 	PruneStaleCacheVersions(cacheDir)
@@ -281,14 +283,14 @@ func TestPruneStaleCacheVersionsSkipsAVersionWithAHeldLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tryLockBuildLockFile(other); err != errBuildLockBusy {
-		t.Fatalf("lock is no longer held after a prune pass: %v", err)
-	}
+	lockErr := tryLockBuildLockFile(other)
 	_ = other.Close()
-
-	if err := unlockBuildLockFile(holder); err != nil {
-		t.Fatal(err)
+	if lockErr != errBuildLockBusy {
+		t.Fatalf("lock is no longer held after a prune pass: %v", lockErr)
 	}
+
+	// Windows also needs the file handle closed before the directory can go.
+	lock.release()
 	cachePruneBackdate(t, version, old)
 	PruneStaleCacheVersions(cacheDir)
 	cachePruneExpectGone(t, version)
