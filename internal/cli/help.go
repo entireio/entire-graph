@@ -12,9 +12,13 @@ import (
 // per-command detail view from it. Adding a command here (and to the Run switch)
 // is what makes it show up in help and answer `--help`.
 
-// cmdGroup buckets commands in the root listing by what the user is trying to do.
-const streamOutputNote = " A stalled stdout reader can block output indefinitely. Resume reading or interrupt the command. Treat an interrupted NDJSON stream without its summary as incomplete."
+const (
+	stalledOutputNote  = "A stalled stdout reader can block output indefinitely. Resume reading or press Ctrl+C to interrupt the command."
+	streamOutputNote   = "\n\n" + stalledOutputNote + " An NDJSON stream without its final summary is incomplete."
+	analysisBudgetNote = " If --max-seconds cuts analysis short, the partial result includes W_ANALYSIS_BUDGET_EXCEEDED warnings about skipped work."
+)
 
+// cmdGroup buckets commands in the root listing by what the user is trying to do.
 type cmdGroup int
 
 const (
@@ -415,7 +419,7 @@ var commandDocs = []commandDoc{
 		group:   groupAnalyze,
 		summary: "Entity-level change list for a commit vs its first parent",
 		usage:   []string{"entire graph commit [rev] [--json] [--progress] [--max-seconds n] [--repo path]"},
-		long:    "Entity-level change list (added / removed / renamed / signature-changed / body-changed) with a heuristic dependent count, so a signature change with many dependents stands out. When the --max-seconds analysis budget expires, emits partial results with W_ANALYSIS_BUDGET_EXCEEDED warnings listing what was skipped. --repo must name the checkout root; subdirectories are rejected.",
+		long:    "Entity-level change list (added / removed / renamed / signature-changed / body-changed) with a heuristic dependent count, so a signature change with many dependents stands out." + analysisBudgetNote + " --repo must name the checkout root. Subdirectories are rejected.",
 		args: []argDoc{
 			{name: "rev", desc: "Commit to analyze (default: HEAD)"},
 		},
@@ -427,7 +431,7 @@ var commandDocs = []commandDoc{
 		group:   groupAnalyze,
 		summary: "Entity-level change list between two refs",
 		usage:   []string{"entire graph diff --base <rev> --head <rev> [--json] [--progress] [--max-seconds n] [--repo path] [-- path...]"},
-		long:    "Entity-level change list between two refs, with heuristic dependent counts. High dependent counts on a signature change mean run tests first. `analyze` is an alias for this command. When the --max-seconds analysis budget expires, emits partial results with W_ANALYSIS_BUDGET_EXCEEDED warnings. --repo must name the checkout root; subdirectories are rejected.",
+		long:    "Entity-level change list between two refs, with heuristic dependent counts. High dependent counts on a signature change mean run tests first. `analyze` is an alias for this command." + analysisBudgetNote + " --repo must name the checkout root. Subdirectories are rejected.",
 		flags: append([]flagDoc{
 			{name: "--base", arg: "rev", def: "HEAD~1", desc: "Base revision"},
 			{name: "--head", arg: "rev", def: "HEAD", desc: "Head revision"},
@@ -561,7 +565,7 @@ var snapshotFlagDocs = []flagDoc{
 var commonFlagDocs = []flagDoc{
 	{name: "--json", desc: "Emit the result as JSON"},
 	{name: "--progress", desc: "Emit progress events to stderr"},
-	{name: "--max-seconds", arg: "n", def: "120", desc: "Analysis budget; 0 = unlimited. Output writes can outlast the budget. If the reader stalls, resume reading or interrupt the command."},
+	{name: "--max-seconds", arg: "n", def: "120", desc: "Seconds for analysis only (0 = unlimited). Output writes can outlast the budget. " + stalledOutputNote},
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 }
 

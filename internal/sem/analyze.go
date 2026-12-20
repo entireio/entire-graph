@@ -31,12 +31,10 @@ func AnalyzeGitRange(ctx context.Context, repo, base, head string, paths []strin
 // AnalyzeOptions configures optional semantic diff behavior.
 type AnalyzeOptions struct {
 	Progress func(AnalyzeProgressEvent)
-	// MaxDuration bounds analysis work. It does not bound the caller’s writes
-	// of partial results and warnings to a potentially stalled output stream.
-	// On expiry the analysis stops cleanly and returns the partial result built
-	// so far, with machine-readable W_ANALYSIS_BUDGET_EXCEEDED warnings
-	// enumerating what was skipped. Zero means no budget (historical
-	// behavior).
+	// MaxDuration sets a time budget for analysis. Zero disables the budget.
+	// If work is skipped, the partial result includes W_ANALYSIS_BUDGET_EXCEEDED
+	// warnings. The budget does not limit how long the caller can spend writing
+	// that result to a stalled output stream.
 	MaxDuration time.Duration
 }
 
