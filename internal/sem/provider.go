@@ -51,6 +51,12 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 12: SQL is parsed by tree-sitter-sql v0.3.13 (internal/sem/grammars/sql)
+	// instead of a March 2025 snapshot. Schema-qualified ALTER TYPE and DROP
+	// INDEX and EXTRACT(field FROM ...) now parse, so migrations flagged before
+	// yield their declarations, and recovery in files that still have syntax
+	// errors changes which declarations survive.
+	//
 	// Revision 11: a bare `&` in JSX text ("Terms & Privacy") or in a JSX
 	// attribute string (`href="/s?q=1&page=2"`) no longer fails the parse of a
 	// .tsx, .jsx or .js file (issue #409). Those files parsed with an ERROR node
@@ -102,7 +108,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "11"
+	IdentityRevision     = "12"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
