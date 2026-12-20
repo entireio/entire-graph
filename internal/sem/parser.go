@@ -4140,14 +4140,15 @@ func markdownEntities(content string, stop func() bool) []Entity {
 			return entities
 		}
 		if openFence != "" {
-			if markdownFenceCloses(line, openFence, fenceItem) {
-				openFence = ""
-				continue
-			}
 			if fenceItem == 0 || strings.TrimSpace(line) == "" || markdownIndentColumns(line) >= fenceItem {
+				if markdownFenceCloses(line, openFence, fenceItem) {
+					openFence = ""
+				}
 				continue
 			}
-			openFence = "" // the list item ended, and its fence with it
+			// The list item ended, and its fence with it. The line belongs to
+			// what follows, so it is never this fence's closer.
+			openFence = ""
 		}
 		if match := markdownEntitiesHeadingRe.FindStringSubmatch(line); match != nil {
 			name := strings.TrimSpace(strings.Trim(match[2], "#"))

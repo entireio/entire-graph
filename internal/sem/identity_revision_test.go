@@ -204,6 +204,13 @@ func TestMarkdownFenceStateNeverHidesLaterHeadings(t *testing.T) {
 		content: "- ```sh\n  echo hi\n\n## After\n",
 		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@4"},
 	}, {
+		name:    "an outdented delimiter after an unclosed list fence opens the next fence",
+		content: "- ```sh\n  echo hi\n\n```\nfirst example\n```\n## Between\n```\nsecond example\n```\n## End\n",
+		want: []string{
+			"code_fence:code_fence_1_sh@1", "code_fence:code_fence_2_text@4", "section:Between@7",
+			"code_fence:code_fence_3_text@8", "section:End@11",
+		},
+	}, {
 		name:    "fence on a nested ordered item closes at the item's column",
 		content: "- item\n  1. ```js\n     # x\n     ```\n## After\n```\ncode\n```\n",
 		want:    []string{"code_fence:code_fence_1_js@2", "section:After@5", "code_fence:code_fence_2_text@6"},
