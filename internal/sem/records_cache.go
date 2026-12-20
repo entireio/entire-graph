@@ -283,6 +283,7 @@ func BeginProviderRecordsCache(ctx context.Context, repo, providerVersion, commi
 	if err != nil {
 		return nil, err
 	}
+	noteCacheVersionUse(cacheDir, "records", providerRecordsCacheVersion)
 	transaction.enabled = true
 	return transaction, nil
 }
