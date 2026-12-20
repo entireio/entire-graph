@@ -167,6 +167,17 @@ auto-generated notes on
 
 ### Fixed
 
+- `query` now reports the share of matched query-term weight retained by
+  automatic file selection in `preselection_confidence`. A score of 1 means
+  the selected files cover every term found in the files read during
+  preselection. Explicit `--max-indexed-files` limits still omit the score.
+  The previous metric, the relative score gap at the cutoff, still controls
+  widening and appears as `preselection_boundary_gap` when rank fusion ran.
+  A tie reports zero. File selection and ranking are unchanged.
+  If the selection misses every file matching a term, agent and text output
+  warn even when there are no results and suggest the exact identifier or
+  `--index-all-files` (#273).
+
 - `query --format json`, `ndjson` and `text` no longer fail with
   `search result context exceeds byte budget` when a step that runs after the
   byte fitter adds bytes the ceiling no longer has room for. The payload is
