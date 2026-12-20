@@ -396,7 +396,11 @@ func classifyEntityRisk(change sem.EntityChange, evidence riskEvidence) riskLeve
 	if evidence.DirectCallers >= 10 || evidence.TypeConsumers >= 10 || (change.Type == "signature_changed" && evidence.DirectCallers >= 5) || (change.Type == "removed" && change.DependentsCount >= 5) {
 		return riskHigh
 	}
-	if evidence.DirectCallers > 0 || evidence.TypeConsumers > 0 || change.DependentsCount > 0 || change.Type == "signature_changed" || change.Type == "removed" {
+	if evidence.DirectCallers > 0 || evidence.TypeConsumers > 0 || change.Type == "signature_changed" || change.Type == "removed" {
+		return riskMedium
+	}
+	// Short-name references alone do not raise the risk of an addition.
+	if change.DependentsCount > 0 && change.Type != "added" {
 		return riskMedium
 	}
 	return riskLow
@@ -435,8 +439,11 @@ func collectAffectedTests(impact impactResponse) []string {
 }
 
 func riskInference(change sem.EntityChange, level riskLevel, evidence riskEvidence) string {
-	if evidence.DirectCallers > 0 {
+	if evidence.DirectCallers > 0 || evidence.TypeConsumers > 0 {
 		return fmt.Sprintf("%s change with %d direct graph caller%s and %d type consumer%s → %s risk.", change.Type, evidence.DirectCallers, plural(evidence.DirectCallers), evidence.TypeConsumers, plural(evidence.TypeConsumers), strings.ToUpper(string(level)))
+	}
+	if change.Type == "added" && change.DependentsCount > 0 {
+		return fmt.Sprintf("Addition has %d short-name reference%s and no confirmed callers or type consumers → %s risk.", change.DependentsCount, plural(change.DependentsCount), strings.ToUpper(string(level)))
 	}
 	if change.DependentsCount > 0 {
 		return fmt.Sprintf("%s change has %d semantic-diff dependent%s but no resolved current-snapshot callers → %s risk.", change.Type, change.DependentsCount, plural(change.DependentsCount), strings.ToUpper(string(level)))

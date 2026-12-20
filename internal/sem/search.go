@@ -602,6 +602,11 @@ type SearchResponse struct {
 	// and contents could influence preselection, scores, ordering, and rendered
 	// confidence. It stays out of schema 1.x and is used only by session replay.
 	replayProvenancePaths []string
+	// budgetRefitShed counts the removals the budget re-fit had to make, plus one when the passes
+	// after the anchored blocks had to fall back (search_refit.go). The payload reports removals
+	// through its stats; this total exists so a test can tell a pass that held its own share of the
+	// ceiling from one the re-fit had to rescue. It stays out of schema 1.x.
+	budgetRefitShed int
 }
 
 // boundedWorktreeSearchReplayProvenance sorts and deduplicates the already
@@ -1432,7 +1437,14 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			retry := requestedOptions
 			retry.coldCompleteUnavailable = true
 			retry.coldCompleteRetryLatency = time.Since(searchStarted)
-			return searchRepository(ctx, repo, providerVersion, query, retry)
+			response, retryErr := searchRepository(ctx, repo, providerVersion, query, retry)
+			// A refused build may still have tried, and failed, to write the
+			// store; the retry is the answer that has to say so.
+			var refusal coldCompleteRefusal
+			if retryErr == nil && errors.As(err, &refusal) {
+				response.Warnings = appendSearchStoreUnavailable(response.Warnings, refusal.storeErr)
+			}
+			return response, retryErr
 		}
 		if err != nil {
 			return SearchResponse{}, err
@@ -1978,6 +1990,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	//     result that is.
 	var typeCard []TypeCardEntry
 	var coverageNote *SearchCoverageNote
+	var protected map[searchRefitKey]bool
 	if anchors := searchTypeCardAnchor(results, symbolsByID, symbolsByFile, searchEnclosureHeadRanks); len(anchors) > 0 {
 		context := buildSearchContractContext(
 			results, anchors, q, snapshot.Relations, symbolsByID, symbolsByFile, read,
@@ -1985,6 +1998,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		)
 		results, typeCard, coverageNote, stats.CoveringTests, stats.TypeCardEntries =
 			mergeSearchContractContext(results, context, options.MaxContextBytes, options.TopK)
+		if stats.CoveringTests > 0 {
+			protected = context.protected
+		}
 	}
 	var signatureTypes []SearchSignatureType
 	if options.IncludeSignatureTypes {
@@ -1992,12 +2008,28 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			block := searchSignatureTypeSurface(
 				anchors[0], symbolsByID, symbolsByFile, snapshot.Relations, searchSignatureTypeLimit,
 			)
-			results, signatureTypes = fundSearchSignatureTypes(results, block, searchEnclosureHeadRanks)
+			results, signatureTypes = fundSearchSignatureTypes(results, block, searchEnclosureHeadRanks, protected)
 		}
 	}
 	stats.SignatureTypes = len(signatureTypes)
 	if len(signatureTypes) > 0 {
 		stats.SignatureTypeBytes = serializedSearchResultBytes(signatureTypes)
+	}
+	// The ceiling is held ONCE more, after the last pass that grows the ranking or the reference
+	// blocks and BEFORE any block below picks its anchor, so a pass that overshot its own share
+	// degrades the response instead of making Validate reject it (issue 208), and every block below
+	// still describes results that go out. A payload that already fits is untouched. See
+	// search_refit.go for the removal order and why it never edits a snippet.
+	refit := refitSearchPayloadToBudget(
+		results, typeCard, signatureTypes, options.MaxContextBytes, searchEnclosureHeadRanks, protected,
+	)
+	budgetRefitShed := refit.shed()
+	if budgetRefitShed > 0 {
+		results, typeCard, signatureTypes = settleSearchBudgetRefit(refit, &stats)
+		if stats.CoveringTests == 0 {
+			// The note describes the test it accompanies, so it cannot outlive it.
+			coverageNote = nil
+		}
 	}
 	// The three agent-asked blocks. Each one replaces a specific tool call an agent measurably
 	// makes anyway — a repo-wide grep, a fumbled test invocation, and the read that discovers a
@@ -2099,6 +2131,8 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// Containment is resolved before promotion, not after, so the slots a duplicate was occupying
 	// are handed back to the expansion and spent on regions the payload does not already show.
 	results = dropContainedProseResults(results)
+	// The ranking the blocks above were built from, kept so an overshoot below can fall back to it.
+	settled := append([]SearchResult(nil), results...)
 	reserved := stats.SignatureTypeBytes
 	if len(typeCard) > 0 {
 		reserved += serializedSearchResultBytes(typeCard)
@@ -2116,6 +2150,13 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		results, ranked[:minInt(bodyHeadRanks, len(ranked))], symbolsByID, read,
 		options.MaxContextBytes, reserved,
 	)
+	// Promotion and certification run after the blocks chose their anchors, so an overshoot here is
+	// not shed in yield order (that could remove a result a block describes). Both passes are
+	// enrichment of a ranking that already fits, so the payload falls back to that ranking instead.
+	if searchPayloadOverBudget(results, typeCard, signatureTypes, options.MaxContextBytes) {
+		results, certified = settled, 0
+		budgetRefitShed++
+	}
 	stats.CompleteSymbols += certified
 	stats.CandidatesSelected = len(results)
 	stats.ProsePassages, stats.ProsePassageBytes = searchPassageStats(results)
@@ -2128,7 +2169,8 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// re-derived from three separate counters. See search_blocks.go.
 	stats.ContextBlockBytes = searchContextBlockBytes(stats)
 	stats.ContextBudgetBytes = callerContextBytes
-	stats.ResultsDropped = dropped
+	// Added to, not assigned: the budget re-fit above has already counted its own drops.
+	stats.ResultsDropped += dropped
 	stats.SnippetsTruncated = truncated
 	// Query and usage counters are disjoint physical reads. Identifier lookups
 	// already satisfied by the shared content cache add zero usage bytes.
@@ -2169,6 +2211,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		PartialFailures:       withFailureEffectScopes(withRepoIgnorePartialFailures(partialFailures, selection.repoIgnored)),
 		Completeness:          diagnostics.Completeness,
 		replayProvenancePaths: replayProvenancePaths,
+		budgetRefitShed:       budgetRefitShed,
 	}, nil
 }
 
@@ -7453,7 +7496,7 @@ func (response SearchResponse) Validate() error {
 		return fmt.Errorf("search prose passage accounting mismatch: %d/%d != %d/%d",
 			response.Stats.ProsePassages, response.Stats.ProsePassageBytes, passages, passageBytes)
 	}
-	if response.Stats.ContextBudgetBytes > 0 && response.Stats.ResultBytes > response.Stats.ContextBudgetBytes {
+	if response.Stats.ContextBudgetBytes > 0 && response.Stats.ResultBytes > searchFundedCeiling(response.Stats.ContextBudgetBytes) {
 		return fmt.Errorf("search result context exceeds byte budget: %d > %d", response.Stats.ResultBytes, response.Stats.ContextBudgetBytes)
 	}
 	// Every block outside `results` — signature types, type card, container map — is accounted
