@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "1005b37b93f5",
+  "strategy": "manual-commit",
+  "branch": "codex/pin-go-1.27.5",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/lazy-fetch-git-matrix.yml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/10/05b37b93f5/0/metadata.json",
+      "transcript": "/10/05b37b93f5/0/full.jsonl",
+      "compact_transcript": "/10/05b37b93f5/0/transcript.jsonl",
+      "content_hash": "/10/05b37b93f5/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 31386,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5131710,
+    "output_tokens": 10176,
+    "api_call_count": 53
+  },
+  "redaction": {
+    "replacements": 1649,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 5,
+      "credentialed_uri": 0,
+      "entropy": 1648,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
