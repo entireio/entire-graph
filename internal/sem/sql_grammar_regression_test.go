@@ -78,6 +78,17 @@ func TestSQLGrammarPreservesIdentifiers(t *testing.T) {
 		"SELECT OBJECT_ID(N'dbo.items', N'U')",
 		"SELECT pivot.id FROM t pivot WHERE pivot.id = 1",
 		"SELECT 1 FROM t unpivot",
+		"SELECT 1 FROM t qualify",
+		"SELECT qualify.id FROM t qualify WHERE qualify.id > 0",
+		"SELECT qualify.* FROM public.t QuAliFy ORDER BY qualify.id",
+		`SELECT * FROM "public"."T" /* comment */ qualify LEFT JOIN u ON qualify.id = u.id`,
+		"SELECT * FROM t JOIN u qualify ON t.id = qualify.id",
+		"SELECT * FROM (SELECT id FROM t) qualify",
+		"SELECT qualify.id FROM t qualify WHERE qualify.id IN (SELECT qualify.id FROM u qualify)",
+		"SELECT * FROM t, u qualify",
+		"SELECT * FROM t qualify LIMIT 1",
+		"SELECT * FROM t qualify CROSS JOIN u",
+		"SELECT 1 FROM t qualify (id) WHERE qualify.id > 1",
 		"SELECT qualify.id FROM t AS qualify",
 		"SELECT id FROM t QUALIFY row_number() OVER (ORDER BY id) = 1",
 		"SELECT 1 FROM t refresh",
@@ -87,6 +98,30 @@ func TestSQLGrammarPreservesIdentifiers(t *testing.T) {
 		if status.ParseError || countEntity(entities, "view", "v") != 1 {
 			t.Errorf("%s: status=%+v, entities=%v", query, status, entityNames(entities))
 		}
+	}
+}
+
+func TestSQLQualifyAliasBoundaries(t *testing.T) {
+	t.Parallel()
+	// Force recovery in a file that also contains real filters, references,
+	// literals and an explicit alias. Only the two implicit aliases need it.
+	const src = `CREATE VIEW v AS SELECT qualify.id FROM t qualify WHERE qualify.id > 0;
+SELECT 'FROM t qualify;', $$FROM t qualify;$$, "FROM t qualify;" FROM t AS qualify;
+SELECT id FROM t QUALIFY row_number() OVER (ORDER BY id) = 1;
+SELECT id FROM t QUALIFY (ranked) ORDER BY id;
+SELECT id FROM t QUALIFY offset = 1;
+SELECT qualify.id FROM qualify WHERE qualify.id > 0;
+CREATE VIEW w AS SELECT * FROM u qualify;`
+	entities, _, status := TreeSitterParser{}.ParseWithStatus("mixed.sql", src)
+	if status.ParseError || countEntity(entities, "view", "v") != 1 || countEntity(entities, "view", "w") != 1 {
+		t.Fatalf("mixed aliases and filters: status=%+v, entities=%v", status, entityNames(entities))
+	}
+
+	// Broadening the grammar to accept arbitrary keywords as aliases can
+	// make USING look like an alias with a column list after a NATURAL JOIN.
+	_, _, status = TreeSitterParser{}.ParseWithStatus("bad.sql", src+"SELECT * FROM a NATURAL JOIN b USING (id);")
+	if !status.ParseError {
+		t.Error("accepted USING after NATURAL JOIN")
 	}
 }
 
