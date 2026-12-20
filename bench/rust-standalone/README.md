@@ -22,6 +22,36 @@ Rust results, Go-only outcomes and byte comparisons. The
 [run data](parity/results.json) lists the original tests that exercised each
 Rust API, including cancellation, and preserves failures and retry outcomes.
 
+## Corrected release benchmark
+
+At `0ec42181`, the corrected Rust fast snapshot used **31.7–46.7% less
+peak RSS** than Production Go. Linux had the largest absolute saving at
+1,110 MiB. Angular had the largest relative reduction in memory and CPU time.
+
+Paired values show Production Go → Rust, using arithmetic means of two
+runs per executable. Speedups and reductions use the unrounded means.
+
+| Repository | Wall seconds | Speedup | CPU seconds | CPU reduction | Peak RSS MiB | RSS reduction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux 6.12 | 71.65 → 23.17 | 3.1× | 186.84 → 35.50 | 81.0% | 3,498.2 → 2,388.1 | 31.7% |
+| Angular 19.0.0 | 55.97 → 3.73 | 15.0× | 115.72 → 7.80 | 93.3% | 305.7 → 162.8 | 46.7% |
+| Kubernetes 1.32.0 | 72.42 → 12.74 | 5.7× | 108.43 → 26.04 | 76.0% | 821.8 → 511.7 | 37.7% |
+
+The [raw results](trials-corrected.json) include both pairs in execution order.
+Each engine went first once on each repository. The uncapped Git trees and
+binary hashes matched the [correctness run](parity/results.json). Before timing,
+the harness compared 2,700,739,880 bytes of fresh Rust output against saved
+Production Go streams. All 12 timed outputs also matched those references
+byte for byte. This verifies the fast snapshots on these trees, including
+their partial failures. See the [coverage limits](parity/RESULTS.md#limits)
+for APIs outside that comparison.
+
+The host was an eight-core Apple M2 with 24 GiB of RAM on macOS 27.2,
+using Go 1.27.0 and Rust 1.97.1. The one-minute load average ranged from
+8.60 to 14.58 at launch. Two pairs give a short comparison. Host load and
+filesystem caching can affect wall time. Differences from earlier runs
+cannot be attributed solely to the route fix or to the language.
+
 ## Historical measurements before the route fix
 
 The figures below apply to the earlier implementation at `14195afa`.
@@ -120,7 +150,7 @@ cargo test --manifest-path "$spike/Cargo.toml" --locked --release --offline
 python3 -B "$driver/test_compare.py"
 go build -buildvcs=false -o "$work/production" "$driver/snapshot.go"
 python3 -B "$spike/test_snapshot.py" --go "$work/production" --rust "$spike/target/release/standalone-graph"
-python3 -B "$driver/compare.py" --work "$work" --pairs 1 \
+python3 -B "$driver/compare.py" --work "$work" --pairs 2 \
     --go "$work/production" --rust "$spike/target/release/standalone-graph" \
     "$angular" "$kubernetes" "$linux" > "$work/report.json"
 ```
@@ -136,4 +166,4 @@ so a checkout in another directory has a different stream digest.
 The harness measures elapsed time and wait4 user plus system CPU seconds.
 RSS is the operating system's peak resident memory in MiB, which does not
 sum concurrent Git processes. Comparison, digesting and compilation are
-outside the timed interval. Pair order alternates by repository.
+outside the timed interval. Pair order alternates by repository and reverses on the second pair.
