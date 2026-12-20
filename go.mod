@@ -1,6 +1,6 @@
 module github.com/entireio/entire-graph
 
-go 1.27
+go 1.27.5
 
 require (
 	charm.land/bubbles/v2 v2.2.1

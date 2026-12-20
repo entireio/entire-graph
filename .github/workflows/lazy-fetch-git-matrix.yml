@@ -38,7 +38,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-go@v7.0.0
-        with: { go-version: "1.27.x" }
+        with: { go-version-file: go.mod }
       - name: Build boundary Git releases from source
         working-directory: ${{ runner.temp }}
         run: |
