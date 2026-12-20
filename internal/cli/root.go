@@ -1030,12 +1030,9 @@ func includeRecord(mode string, record any) bool {
 	}
 }
 
-// defaultMaxSeconds is the wall-clock budget applied to diff/commit/analyze
-// when --max-seconds is not given. Large repos with hot changed names can
-// otherwise grind for many minutes and produce nothing; with the budget the
-// command stops cleanly at the limit and emits the partial result plus
-// machine-readable W_ANALYSIS_BUDGET_EXCEEDED warnings. --max-seconds 0
-// disables the budget.
+// defaultMaxSeconds sets the analysis budget for diff, commit and analyze.
+// Passing --max-seconds 0 disables it. The caller's context still governs
+// writing the result and any W_ANALYSIS_BUDGET_EXCEEDED warnings to stdout.
 const defaultMaxSeconds = 120
 
 type commonFlags struct {
