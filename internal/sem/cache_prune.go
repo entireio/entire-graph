@@ -1,10 +1,12 @@
 package sem
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -196,12 +198,9 @@ func (version cacheVersionOrder) olderThan(current cacheVersionOrder) bool {
 	return version.generation <= current.generation && version.revision <= current.revision && version != current
 }
 
-// PruneStaleCacheVersions removes version directories that are older than the
-// one this build addresses and show no use within cacheVersionGracePeriod. A
-// cache version is hashed into every entry key, so bumping it moves new entries
-// to a fresh directory and this build never reads the old one again; without
-// this, every bump keeps its predecessor's bytes forever (an observed cache
-// root was 95% dead versions).
+// PruneStaleCacheVersions keeps the current version and the most recent
+// previous version of each family for rollback, even before this build has
+// written its first entry. Only older, idle versions can be removed.
 //
 // "Older and idle" is deliberately narrower than "not this build's":
 //
@@ -213,8 +212,8 @@ func (version cacheVersionOrder) olderThan(current cacheVersionOrder) bool {
 //   - Use is the later of the directory's mtime and its use marker. A build
 //     that carries this code touches the marker whenever it uses the cache, so
 //     a hit-only older build is seen. A build that predates the marker is seen
-//     only when it writes a top-level entry; one that has done nothing but hit
-//     for the whole grace period loses its entries and rebuilds them.
+//     only when it writes a top-level entry, so a hit-only version older than
+//     the rollback version may have to rebuild.
 //   - A directory holding a lock file another process has locked is skipped:
 //     that process is mid-build or mid-publish there, and unlinking a held lock
 //     file breaks the lock (see acquireCompleteBuildLock).
@@ -247,22 +246,71 @@ func PruneStaleCacheVersions(cacheDir string) {
 		if err != nil {
 			continue
 		}
-		names, err := cacheDirectoryNames(directory)
-		if err != nil {
-			_ = directory.Close()
+		pruneCacheFamily(directory, family.prefix, current, now)
+		_ = directory.Close()
+	}
+}
+
+func pruneCacheFamily(directory *os.Root, prefix string, current cacheVersionOrder, now time.Time) {
+	names, err := cacheDirectoryNames(directory)
+	if err != nil {
+		return
+	}
+	type candidate struct {
+		name    string
+		version cacheVersionOrder
+	}
+	var older []candidate
+	for _, name := range names {
+		if version, ok := parseCacheVersion(name, prefix); ok && version.olderThan(current) {
+			older = append(older, candidate{name, version})
+		}
+	}
+	slices.SortFunc(older, func(a, b candidate) int {
+		return cmp.Or(cmp.Compare(b.version.generation, a.version.generation),
+			cmp.Compare(b.version.revision, a.version.revision))
+	})
+
+	// In descending generation order, a higher revision than any seen so
+	// far identifies an incomparable branch. Keep its predecessor too.
+	var rollback cacheVersionOrder
+	for _, item := range older {
+		if !item.version.olderThan(rollback) {
+			if cacheVersionHasEntries(directory, item.name) {
+				rollback = item.version
+			}
 			continue
 		}
-		for _, name := range names {
-			version, ok := parseCacheVersion(name, family.prefix)
-			if !ok || !version.olderThan(current) || !cacheVersionIdle(directory, name, now) {
-				continue
-			}
-			// The version handle is closed again by now (Windows does not remove
-			// an open directory). RemoveAll on an os.Root does not follow a link
-			// swapped in at name since the check; it removes the link.
-			_ = directory.RemoveAll(name)
+		if cacheVersionIdle(directory, item.name, now) {
+			// Close the version handle before removal on Windows.
+			_ = directory.RemoveAll(item.name)
 		}
-		_ = directory.Close()
+	}
+}
+
+// A failed build can leave just a lock or use marker. Such a directory
+// must not displace the last populated cache. Stop at the first entry.
+func cacheVersionHasEntries(family *os.Root, name string) bool {
+	directory, err := openExistingCacheComponent(family, name)
+	if err != nil {
+		return false
+	}
+	defer directory.Close()
+	handle, err := directory.Open(".")
+	if err != nil {
+		return false
+	}
+	defer handle.Close()
+	for {
+		names, err := handle.Readdirnames(32)
+		for _, entry := range names {
+			if entry != cacheVersionUseMarkerName && !strings.HasSuffix(entry, ".lock") {
+				return true
+			}
+		}
+		if err != nil {
+			return false
+		}
 	}
 }
 

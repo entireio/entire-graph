@@ -81,11 +81,14 @@ auto-generated notes on
 
 - Committed-tree queries, lookups, indexing and record exports can now reclaim
   older search and records cache versions after 24 hours without recorded use.
+  Each family keeps its current version and the newest previous cache for
+  rollback, even before the current build writes its first entry. If two
+  previous versions cannot be ordered, both are kept.
   Cleanup skips newer or unrecognized versions, symlinked or junction directories,
   and versions whose locks are held or cannot be checked. Cache hits, including
   `graph store` and `graph context` reads, refresh `last-used.marker` at most
-  once an hour. Builds that predate the marker can still lose a cache used
-  only for hits and will rebuild it on the next request.
+  once an hour. Builds older than the retained rollback version that predate
+  the marker may need to rebuild a cache used only for hits.
 - Rust now uses tree-sitter-rust 0.24.2 at ABI 14. Raw borrows
   (`&raw const`, `&raw mut`), `gen` blocks, async closures, precise captures
   and shebang lines now parse correctly. Identity revision 10 invalidates

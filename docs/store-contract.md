@@ -40,8 +40,9 @@ without reparsing. A store removed after it was resolved reads as
 `store_unavailable` on the next resolution. On POSIX a connection that already
 has the store open keeps reading it; on Windows an open store is not removed.
 
-Separately, committed-tree cache users can reclaim entire older cache versions
-after 24 hours without recorded use. Successful `graph store` and `graph context`
+Separately, committed-tree cache users keep the current version and the newest
+previous cache in each family for rollback. They can reclaim versions older
+than that after 24 hours without recorded use. Successful `graph store` and `graph context`
 reads may refresh `last-used.marker` in the version directory. They do not
 prune versions or modify the SQLite store.
 

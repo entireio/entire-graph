@@ -10,8 +10,10 @@ import (
 // Version directory names this build must treat as provably older, in both
 // families, whatever the current counters are.
 const (
-	olderSearchVersion  = "search-snapshot-v1-1"
-	olderRecordsVersion = "provider-records-v1-1"
+	olderSearchVersion     = "search-snapshot-v1-1"
+	olderRecordsVersion    = "provider-records-v1-1"
+	previousSearchVersion  = "search-snapshot-v10-2"
+	previousRecordsVersion = "provider-records-v10-2"
 )
 
 // cachePruneDir creates a populated directory under the cache root (a top-level
@@ -65,11 +67,7 @@ func cachePruneExpectKept(t *testing.T, paths ...string) {
 	}
 }
 
-// TestPruneStaleCacheVersionsRemovesOnlyOlderIdleVersions pins the boundary: a
-// populated, idle version directory that is provably older than this build's
-// goes, and everything else stays: the current version, a newer one, one from
-// a divergent line, a name that cannot be ordered, a foreign directory and a
-// plain file.
+// The current and rollback versions survive even when both are idle.
 func TestPruneStaleCacheVersionsRemovesOnlyOlderIdleVersions(t *testing.T) {
 	cacheDir := t.TempDir()
 	old := cachePruneIdleTime()
@@ -78,6 +76,8 @@ func TestPruneStaleCacheVersionsRemovesOnlyOlderIdleVersions(t *testing.T) {
 	legacySearch := cachePruneDir(t, cacheDir, "search", "search-snapshot-v5", old)
 	staleRecords := cachePruneDir(t, cacheDir, "records", olderRecordsVersion, old)
 	kept := []string{
+		cachePruneDir(t, cacheDir, "search", previousSearchVersion, old),
+		cachePruneDir(t, cacheDir, "records", previousRecordsVersion, old),
 		cachePruneDir(t, cacheDir, "search", searchSnapshotCacheVersion, old),
 		cachePruneDir(t, cacheDir, "records", providerRecordsCacheVersion, old),
 		// A newer build's cache: both counters, then each alone, ahead of ours.
@@ -109,10 +109,63 @@ func TestPruneStaleCacheVersionsRemovesOnlyOlderIdleVersions(t *testing.T) {
 	}
 }
 
+func TestPruneStaleCacheVersionsKeepsRollbackBeforeFirstWrite(t *testing.T) {
+	cacheDir := t.TempDir()
+	old := cachePruneIdleTime()
+	// Neither family has a current directory. Even a build that predates
+	// usage markers must keep its only cache on the first upgrade.
+	search := cachePruneDir(t, cacheDir, "search", "search-snapshot-v9", old)
+	records := cachePruneDir(t, cacheDir, "records", "provider-records-v4", old)
+	PruneStaleCacheVersions(cacheDir)
+	cachePruneExpectKept(t, search, records)
+
+	// A later generation and then a later identity revision supersede v9.
+	// Use an older timestamp so a last-write or lexical sort would be wrong.
+	intermediate := cachePruneDir(t, cacheDir, "search", "search-snapshot-v10-1", old)
+	rollback := cachePruneDir(t, cacheDir, "search", previousSearchVersion, old.Add(-time.Hour))
+	PruneStaleCacheVersions(cacheDir)
+	cachePruneExpectGone(t, search, intermediate)
+	cachePruneExpectKept(t, filepath.Join(rollback, "entry.json.gz"), filepath.Join(records, "entry.json.gz"))
+}
+
+func TestPruneStaleCacheVersionsKeepsIncomparablePredecessors(t *testing.T) {
+	cacheDir := t.TempDir()
+	old := cachePruneIdleTime()
+	first := cachePruneDir(t, cacheDir, "search", "search-snapshot-v10-1", old)
+	second := cachePruneDir(t, cacheDir, "search", "search-snapshot-v9-3", old)
+	stale := cachePruneDir(t, cacheDir, "search", "search-snapshot-v8-2", old)
+	PruneStaleCacheVersions(cacheDir)
+	cachePruneExpectKept(t, first, second)
+	cachePruneExpectGone(t, stale)
+}
+
+func TestPruneStaleCacheVersionsIncompleteBuildDoesNotDisplaceRollback(t *testing.T) {
+	cacheDir := t.TempDir()
+	old := cachePruneIdleTime()
+	rollback := cachePruneDir(t, cacheDir, "search", olderSearchVersion, old)
+	family := filepath.Dir(rollback)
+	incomplete := filepath.Join(family, "search-snapshot-v4-1")
+	if err := os.Mkdir(incomplete, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		filepath.Join(family, "search-snapshot-v5-1"), // A plain file cannot be a rollback version.
+		filepath.Join(incomplete, cacheVersionUseMarkerName),
+		filepath.Join(incomplete, "key.build.lock"),
+	} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	PruneStaleCacheVersions(cacheDir)
+	cachePruneExpectKept(t, filepath.Join(rollback, "entry.json.gz"))
+}
+
 func TestPruneStaleCacheVersionsKeepsUnverifiableActivity(t *testing.T) {
 	for _, name := range []string{"key.build.lock", searchStoreRetentionLockName, cacheVersionUseMarkerName} {
 		t.Run(name, func(t *testing.T) {
 			cacheDir := t.TempDir()
+			cachePruneDir(t, cacheDir, "search", previousSearchVersion, cachePruneIdleTime())
 			version := cachePruneDir(t, cacheDir, "search", olderSearchVersion, time.Time{})
 			path := filepath.Join(version, name)
 			if err := os.Mkdir(path, 0o700); err != nil {
@@ -128,6 +181,7 @@ func TestPruneStaleCacheVersionsKeepsUnverifiableActivity(t *testing.T) {
 
 func TestCacheVersionStoreReadMarksButOnlyLookupPrunes(t *testing.T) {
 	fixture := indexFocusFixture(t)
+	cachePruneDir(t, fixture.cacheDir, "search", previousSearchVersion, cachePruneIdleTime())
 	stale := cachePruneDir(t, fixture.cacheDir, "search", olderSearchVersion, cachePruneIdleTime())
 	marker := filepath.Join(fixture.cacheDir, "search", searchSnapshotCacheVersion, cacheVersionUseMarkerName)
 	// Simulate a new command after the index build.
@@ -145,6 +199,7 @@ func TestCacheVersionStoreReadMarksButOnlyLookupPrunes(t *testing.T) {
 // directory touched within the period is left alone.
 func TestPruneStaleCacheVersionsKeepsRecentlyTouchedVersions(t *testing.T) {
 	cacheDir := t.TempDir()
+	cachePruneDir(t, cacheDir, "search", previousSearchVersion, cachePruneIdleTime())
 	recent := cachePruneDir(t, cacheDir, "search", olderSearchVersion, time.Time{})
 
 	PruneStaleCacheVersions(cacheDir)
@@ -159,6 +214,7 @@ func TestPruneStaleCacheVersionsKeepsRecentlyTouchedVersions(t *testing.T) {
 func TestPruneStaleCacheVersionsKeepsHitOnlyVersions(t *testing.T) {
 	cacheDir := t.TempDir()
 	old := cachePruneIdleTime()
+	cachePruneDir(t, cacheDir, "search", previousSearchVersion, old)
 	version := cachePruneDir(t, cacheDir, "search", olderSearchVersion, time.Time{})
 
 	// What the older build does on a cache hit.
@@ -239,6 +295,7 @@ func TestPruneStaleCacheVersionsRefusesRedirectingComponents(t *testing.T) {
 		}
 		escaping := filepath.Join(cacheDir, "search", olderSearchVersion)
 		staying := filepath.Join(cacheDir, "search", "search-snapshot-v2-1")
+		rollback := cachePruneDir(t, cacheDir, "search", "search-snapshot-v1", old)
 		if err := os.Symlink(victim, escaping); err != nil {
 			t.Skipf("symlinks unavailable: %v", err)
 		}
@@ -249,7 +306,7 @@ func TestPruneStaleCacheVersionsRefusesRedirectingComponents(t *testing.T) {
 		PruneStaleCacheVersions(cacheDir)
 		markCacheVersionUsed(cacheDir, "search", olderSearchVersion, time.Now())
 
-		cachePruneExpectKept(t, escaping, staying,
+		cachePruneExpectKept(t, escaping, staying, rollback,
 			filepath.Join(victim, "entry.json.gz"), filepath.Join(inside, "entry.json.gz"))
 		cachePruneExpectGone(t, filepath.Join(victim, cacheVersionUseMarkerName))
 	})
@@ -262,6 +319,7 @@ func TestPruneStaleCacheVersionsRefusesRedirectingComponents(t *testing.T) {
 func TestPruneStaleCacheVersionsSkipsAVersionWithAHeldLock(t *testing.T) {
 	cacheDir := t.TempDir()
 	old := cachePruneIdleTime()
+	cachePruneDir(t, cacheDir, "search", previousSearchVersion, old)
 	version := cachePruneDir(t, cacheDir, "search", olderSearchVersion, time.Time{})
 	lockPath := filepath.Join(version, "key.build.lock")
 	holder, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o600)
@@ -330,6 +388,8 @@ func TestCacheVersionsArePrunedOnlyByCommandsThatUseTheCache(t *testing.T) {
 	staleSearch := cachePruneDir(t, cacheDir, "search", olderSearchVersion, old)
 	staleRecords := cachePruneDir(t, cacheDir, "records", olderRecordsVersion, old)
 
+	previousSearch := cachePruneDir(t, cacheDir, "search", previousSearchVersion, old)
+	previousRecords := cachePruneDir(t, cacheDir, "records", previousRecordsVersion, old)
 	options := ProviderSnapshotOptions{Profile: ProfileFast}
 	worktree := options
 	worktree.Worktree = true
@@ -345,6 +405,7 @@ func TestCacheVersionsArePrunedOnlyByCommandsThatUseTheCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	cachePruneExpectGone(t, staleSearch, staleRecords)
+	cachePruneExpectKept(t, previousSearch, previousRecords)
 
 	// The first run created the version directory, so there was nothing to mark
 	// yet; a later process (a fresh throttle) marks it on a plain hit.
