@@ -422,8 +422,7 @@ func TestGraphQLBodyScanHonoursCapabilityTable(t *testing.T) {
 	}
 }
 
-// TestGraphQLBodyScanSkipsProseInUndeclaredLanguages also guards against
-// Go source whose comments read like GraphQL must produce no boundary.
+// Go declares GraphQL support, but prose in its comments must produce no boundary.
 func TestGraphQLBodyScanSkipsProseInUndeclaredLanguages(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "store.go", `package store
@@ -747,25 +746,43 @@ func TestGoGraphQLRequestEvidence(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "client.go", `package client
 func load() {
-    // graphql.NewRequest("query Comment { phantom }")
-    graphql.NewRequest("query GetViewer { viewer { id } }")
-    other.NewRequest("query Other { phantom }")
-    println("query Fixture { phantom }")
+    graphql.NewRequest(/* document */ "query GetViewer { viewer { id } }")
     println("#graphql\n{ account { id } }")
+    graphql.NewRequest(`+"`"+`# query Old { obsolete }
+        mutation Save { save(text: "query Fake { bogus }", note: """query Sample { ghost }""") { id } }
+    `+"`"+`,)
 }
+func ignored(suffix string) {
+    // graphql.NewRequest("query Comment { phantom }")
+    other.NewRequest("query Other { phantom }")
+    client.graphql.NewRequest("query Nested { phantom }")
+    graphql.NewRequest("query Computed { phantom }" + suffix)
+    println(suffix + "#graphql\nquery Joined { phantom }")
+    println("query Fixture { phantom }")
+    println("graphql.NewRequest(\"query Quoted { phantom }\")")
+}
+func neighbor() {}; func request() { graphql.NewRequest("{ current }") }
 `)
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"query GetViewer", "query viewer", "query account"} {
-		if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_GRAPHQL", "load", name) {
-			t.Errorf("missing %s: %+v", name, snapshot.Relations)
+	want := [][2]string{
+		{"load", "query GetViewer"}, {"load", "query viewer"}, {"load", "query account"},
+		{"load", "mutation Save"}, {"load", "mutation save"}, {"request", "query current"},
+	}
+	for _, edge := range want {
+		if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_GRAPHQL", edge[0], edge[1]) {
+			t.Errorf("missing GraphQL edge %s -> %s", edge[0], edge[1])
 		}
 	}
-	for _, name := range []string{"query Comment", "query Other", "query Fixture", "query phantom"} {
-		if hasRelationByLastSegment(snapshot.Relations, "HANDLES_GRAPHQL", "load", name) {
-			t.Errorf("spurious %s", name)
+	var got []string
+	for _, r := range snapshot.Relations {
+		if r.Type == "HANDLES_GRAPHQL" {
+			got = append(got, r.FromID+" -> "+r.ToID)
 		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("want exactly %d GraphQL edges, got %d:\n%s", len(want), len(got), strings.Join(got, "\n"))
 	}
 }

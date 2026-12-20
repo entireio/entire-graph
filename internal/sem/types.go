@@ -527,9 +527,14 @@ func graphqlShorthandRootFields(text string) []string {
 	return graphqlRootSelectionFields(trimmed[1:close])
 }
 
-// goGraphQLDocuments requires a request constructor or an explicit document
-// marker. Bare query strings are common parser fixtures. Tokenizing Go also
-// keeps comments and quoted examples from masquerading as constructor calls.
+// GraphQL comments, block strings and quoted argument values can contain
+// complete examples of operations. Mask them together so a # inside a string
+// cannot hide the rest of the request.
+var goGraphQLNonCode = regexp.MustCompile(`(?s)#[^\r\n]*|"""(?:\\"""|.)*?"""|"(?:\\.|[^"\\])*"`)
+
+// goGraphQLDocuments accepts literal first arguments to graphql.NewRequest
+// and explicitly marked documents. Go tokenization skips comments and keeps
+// a constructor written inside a fixture string from looking like a call.
 func goGraphQLDocuments(block string) []hostLanguageLiteral {
 	if !strings.Contains(block, "NewRequest") && !strings.Contains(block, "#graphql") {
 		return nil
@@ -538,28 +543,29 @@ func goGraphQLDocuments(block string) []hostLanguageLiteral {
 	file := token.NewFileSet().AddFile("", -1, len(block))
 	lex.Init(file, []byte(block), func(token.Position, string) {}, 0)
 	var docs []hostLanguageLiteral
-	var previous [4]string
-	for {
-		_, kind, value := lex.Scan()
-		if kind == token.EOF {
-			return docs
-		}
-		if kind == token.STRING {
+	var prev [5]string
+	_, kind, value := lex.Scan()
+	for kind != token.EOF {
+		_, next, nextValue := lex.Scan()
+		if kind == token.STRING && prev[4] != "+" && next != token.ADD && next != token.LBRACK {
+			// Reject a longer selector (client.graphql.NewRequest) and
+			// require the literal to be the entire argument.
+			direct := prev[0] != "." && prev[1] == "graphql" && prev[2] == "." &&
+				prev[3] == "NewRequest" && prev[4] == "(" && (next == token.RPAREN || next == token.COMMA)
 			text, err := strconv.Unquote(value)
-			marker, body, _ := strings.Cut(strings.TrimSpace(text), "\n")
-			marked := strings.TrimSpace(marker) == "#graphql"
-			if marked {
-				text = body
-			}
-			if err == nil && (marked || previous == [4]string{"graphql", ".", "NewRequest", "("}) {
+			first, _, _ := strings.Cut(text, "\n")
+			if err == nil && (direct || strings.TrimSpace(first) == "#graphql") {
+				text = goGraphQLNonCode.ReplaceAllString(text, " ")
 				docs = append(docs, hostLanguageLiteral{Text: text, Tag: "graphql"})
 			}
 		}
 		if kind != token.IDENT {
 			value = kind.String()
 		}
-		previous = [4]string{previous[1], previous[2], previous[3], value}
+		prev = [5]string{prev[1], prev[2], prev[3], prev[4], value}
+		kind, value = next, nextValue
 	}
+	return docs
 }
 
 func serviceBoundaries(symbol SymbolRecord, block string) []serviceBoundary {
