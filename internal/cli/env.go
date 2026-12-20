@@ -13,6 +13,10 @@ const (
 	// interactive user does not have to add flags to every call. Its value is a comma-separated list
 	// of `container-map`, `signature-types`, `type-card`, or `all`. See searchReferenceBlocks.
 	envReferenceBlocks = "ENTIRE_GRAPH_REFERENCE_BLOCKS"
+	// envVerifyBlock is the session-wide default for `--verify-block on|off`. An explicit flag wins.
+	// It exists so an A/B harness can suppress the VERIFY block for a whole arm without editing the
+	// agent's command line. See searchVerifyBlock.
+	envVerifyBlock = "ENTIRE_GRAPH_VERIFY_BLOCK"
 	// envPresearch names a file holding the payload for this session, computed BEFORE the agent
 	// started. When it is set, `search` echoes those bytes instead of querying — see
 	// echoPresearchPayload for the measurement that motivates it.
@@ -29,6 +33,11 @@ const (
 	// envMaxSearches is how many searches of that session actually run a query (default 1, `0`
 	// disables the echo). See searchSession for the measurement.
 	envMaxSearches = "EG_MAX_SEARCHES"
+	// envTraceLoad, set to 1, makes a lookup verb (neighbors, def, impact, explain) write one
+	// stderr line naming the load that served it, focused or full, so a test at the process
+	// boundary can tell a focused read that failed quietly from one that answered. It is never
+	// verb output and is not documented for users.
+	envTraceLoad = "ENTIRE_GRAPH_TRACE_LOAD"
 )
 
 // cacheDirName is this provider's directory inside the platform's per-user cache
@@ -74,6 +83,8 @@ type EntireEnv struct {
 	PluginDataDir string
 	// ReferenceBlocks is the session-wide default for the off-by-default search reference blocks.
 	ReferenceBlocks string
+	// VerifyBlock is the session-wide default for whether search emits its VERIFY block ("on"/"off").
+	VerifyBlock string
 	// PresearchPath is the file holding this session's pre-computed search payload, or "" when the
 	// caller has not pre-delivered one. See envPresearch.
 	PresearchPath string
@@ -81,6 +92,9 @@ type EntireEnv struct {
 	SearchSession string
 	// MaxSearches is how many of that task's searches run a query; empty means the default of 1.
 	MaxSearches string
+	// TraceLoad makes each lookup verb write which load served it to stderr
+	// (traceLookupLoad). It is a test hook, not a user feature; see envTraceLoad.
+	TraceLoad bool
 }
 
 func EnvFromOS() EntireEnv {
@@ -93,9 +107,11 @@ func EnvFromOS() EntireEnv {
 		RepoRoot:        os.Getenv(envRepoRoot),
 		PluginDataDir:   os.Getenv(envPluginDataDir),
 		ReferenceBlocks: os.Getenv(envReferenceBlocks),
+		VerifyBlock:     os.Getenv(envVerifyBlock),
 		PresearchPath:   presearch,
 		SearchSession:   os.Getenv(envSearchSession),
 		MaxSearches:     os.Getenv(envMaxSearches),
+		TraceLoad:       os.Getenv(envTraceLoad) == "1",
 	}
 }
 

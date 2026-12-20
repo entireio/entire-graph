@@ -20,6 +20,14 @@ import (
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
+// EffectiveSearchTopK is the number of results a search with SearchOptions.TopK = topK is cut at.
+func EffectiveSearchTopK(topK int) int {
+	if topK <= 0 {
+		return defaultSearchTopK
+	}
+	return topK
+}
+
 const (
 	// Keep default search responses compact enough for agent context. Larger top-k and snippet
 	// defaults produced ~15KB responses that are repeatedly carried through later turns; this
@@ -88,6 +96,27 @@ type SearchOptions struct {
 	// standard cold default may widen adaptively; explicit and TopK-adaptive
 	// MaxIndexedFiles values remain exact compatibility limits.
 	progressivePreselection bool
+	// explicitMaxIndexedFiles is internal: the caller set MaxIndexedFiles. That limit is
+	// an exact one the caller chose, so preselection reports no confidence for its cut.
+	// A TopK-adaptive limit is not explicit.
+	explicitMaxIndexedFiles bool
+	// coldCompleteEligible is internal policy, set by searchRepository: this query
+	// missed the complete preindex, and nothing it asked for rules out the
+	// cold-complete build (a cache directory is in use, the search is on HEAD, and
+	// neither --max-indexed-files nor --index-all-files was given). preselectSearchFiles
+	// adds the one input it alone knows, the corpus size, and when that build will
+	// follow it selects with the warm Git tree grep instead of the content scan.
+	// It is a prefilter only: the snapshot loader serves that selection from a
+	// complete snapshot or refuses it (coldCompletePolicy.required).
+	coldCompleteEligible bool
+	// coldCompleteUnavailable marks the second attempt of a search whose
+	// cold-complete selection the loader refused (errColdCompleteUnavailable): it
+	// selects with the bounded content scan and does not attempt the complete
+	// build again, which is what a cold query did before the warm route existed.
+	// coldCompleteRetryLatency is the refused attempt's wall time, charged to this
+	// attempt's index and total latency.
+	coldCompleteUnavailable  bool
+	coldCompleteRetryLatency time.Duration
 	// afterCachePolicyCapture is a deterministic test seam for policy-file
 	// mutation between transaction capture and the first cache lookup. It is
 	// deliberately unexported and nil in production.
@@ -96,6 +125,15 @@ type SearchOptions struct {
 	// mutation between a complete cache lookup and source preselection. It is
 	// deliberately unexported and nil in production.
 	afterPreindexLoad func()
+	// idfObserver is a deterministic test seam: it receives the idf statistics a search scored
+	// with, so a test can check the call-site wiring rather than only the helper. Per search, so
+	// concurrent tests cannot capture each other's calls. Unexported and nil in production.
+	idfObserver func(df map[string]int, files int, exact bool)
+	// defaultIndexedFilesForTest replaces the DEFAULT preselection pool (the one
+	// used when MaxIndexedFiles is unset), so a few-file fixture can exercise a
+	// selective query that is not an explicit --max-indexed-files bound.
+	// Unexported and zero in production.
+	defaultIndexedFilesForTest int
 	// BodyHeadRanks caps how deep the COMPLETE-BODY upgrade reaches, independently of the
 	// locator head. 0 means the built-in depth (searchEnclosureHeadRanks). It may only narrow
 	// the head, never widen it, so the growth allowance stays sized for the bodies it funds.
@@ -155,6 +193,17 @@ type SearchOptions struct {
 	// VerifyPreFixStatus is one caller-computed line rendered verbatim as `PRE-FIX:` under the emitted
 	// command, capped at searchVerifyPreFixStatusMaxBytes.
 	VerifyPreFixStatus string
+	// OmitVerifyCommand suppresses the VERIFY block at its producer: no command is derived, the
+	// response carries no VerifyCommand (the JSON `verify_command` member is ABSENT, not null), and
+	// Stats.VerifyOmitted says so, so a structured consumer can tell "suppressed on request" from
+	// "nothing derivable". Off (the default) is byte-for-byte the payload without this field.
+	//
+	// It exists for fair A/B comparisons. The block is not retrieval: it carries a runnable test
+	// command plus run-once/fix/stop instructions that would help an arm with NO tool just as much,
+	// and the benchmark fairness rule is "both arms or neither". Suppressing it here, rather than
+	// scraping `VERIFY:` lines out of the rendered payload, cannot touch retrieved source text that
+	// happens to look like a VERIFY record.
+	OmitVerifyCommand bool
 	// CalleeHop admits the top hit's OUTGOING CALLS targets as candidate fix sites — up to three,
 	// same-repo and resolved only. Off by default.
 	//
@@ -267,6 +316,12 @@ type SearchResult struct {
 	QualifiedName   string   `json:"qualified_name,omitempty"`
 	Signature       string   `json:"signature,omitempty"`
 	Signals         []string `json:"signals"`
+	// SymbolNameLine is the line of the token that NAMES the enclosing symbol, as the parser saw
+	// it (see declaration_name_line.go). It differs from SymbolStartLine whenever annotations,
+	// attributes, decorators or a multi-line header precede the name. Absent (0) when the symbol
+	// came from an extractor with no parse tree; a consumer then falls back to
+	// DeclarationLineIndex. Additive: set only alongside SymbolStartLine, from the same symbol.
+	SymbolNameLine int `json:"symbol_name_line,omitempty"`
 	// Section groups a result for presentation. Empty (omitted) means the primary list of
 	// candidate fix sites; see search_section.go for the other values and why the grouping is
 	// a label rather than a filter.
@@ -282,6 +337,17 @@ type SearchResult struct {
 	// case; when it is present the snippet is the verbatim, unelided text of the whole range,
 	// which is the fact that stops a reader spending a turn bridging the gap itself.
 	MergedRanks []int `json:"merged_ranks,omitempty"`
+	// MergedDeclLines are the declaration lines (the line that names the symbol) of the members a
+	// merged span absorbed, ascending, when they lie inside the span. The survivor's own is not
+	// listed; its symbol fields carry it. They exist so a renderer that windows a merged span can
+	// still show the reader where each absorbed callable starts (search_decl_line.go). Present only
+	// on a merged span. Schema 1.x additive.
+	MergedDeclLines []int `json:"merged_decl_lines,omitempty"`
+	// MergedDeclStarts is parallel to MergedDeclLines: for each, the first line of that absorbed
+	// member's declaration region (its first line, clamped to the span) when the declaration line is
+	// the parser's name line, 0 when the text fallback found it. Absent when no entry is the
+	// parser's. A renderer keeps every line of a region it would otherwise have shown.
+	MergedDeclStarts []int `json:"merged_decl_starts,omitempty"`
 	// UnitStartLine/UnitEndLine are the TRUE span of the enclosing unit when --full-unit-top asked
 	// for that unit whole and searchFullUnitMaxLines clipped it. They are set ONLY on a clipped
 	// forced unit — their absence is the ordinary case and means the printed span IS the unit — and
@@ -319,18 +385,19 @@ type SearchStats struct {
 	// ignore rules removed from this corpus before FilesScanned was taken. It sits
 	// beside FilesScanned deliberately: read alone, "scanned N files" invites the
 	// reading that N is what the repository contains.
-	RepoIgnoredFiles               int     `json:"files_excluded_by_repo_ignore_rules,omitempty"`
-	PreselectionBackend            string  `json:"preselection_backend,omitempty"`
-	PreselectionPasses             int     `json:"preselection_passes,omitempty"`
-	PreselectionFilesExamined      int     `json:"preselection_files_examined,omitempty"`
-	PreselectionConfidence         float64 `json:"preselection_confidence,omitempty"`
-	PreselectionCoverage           float64 `json:"preselection_coverage,omitempty"`
-	PreselectionDiversity          float64 `json:"preselection_diversity,omitempty"`
-	PreselectionWidened            bool    `json:"preselection_widened,omitempty"`
-	PreselectionBounded            bool    `json:"preselection_bounded,omitempty"`
-	UsagePreselectionBackend       string  `json:"identifier_usage_preselection_backend,omitempty"`
-	UsagePreselectionPasses        int     `json:"identifier_usage_preselection_passes,omitempty"`
-	UsagePreselectionFilesExamined int     `json:"identifier_usage_preselection_files_examined,omitempty"`
+	RepoIgnoredFiles               int      `json:"files_excluded_by_repo_ignore_rules,omitempty"`
+	PreselectionBackend            string   `json:"preselection_backend,omitempty"`
+	PreselectionPasses             int      `json:"preselection_passes,omitempty"`
+	PreselectionFilesExamined      int      `json:"preselection_files_examined,omitempty"`
+	PreselectionConfidence         *float64 `json:"preselection_confidence,omitempty"`
+	PreselectionBoundaryGap        *float64 `json:"preselection_boundary_gap,omitempty"`
+	PreselectionCoverage           float64  `json:"preselection_coverage,omitempty"`
+	PreselectionDiversity          float64  `json:"preselection_diversity,omitempty"`
+	PreselectionWidened            bool     `json:"preselection_widened,omitempty"`
+	PreselectionBounded            bool     `json:"preselection_bounded,omitempty"`
+	UsagePreselectionBackend       string   `json:"identifier_usage_preselection_backend,omitempty"`
+	UsagePreselectionPasses        int      `json:"identifier_usage_preselection_passes,omitempty"`
+	UsagePreselectionFilesExamined int      `json:"identifier_usage_preselection_files_examined,omitempty"`
 	// Content-read counters report blobs hydrated into the Go process. Git's
 	// own immutable-tree scans are represented by the backend/pass/examined
 	// counters above; their internal byte IO is deliberately not estimated.
@@ -425,6 +492,9 @@ type SearchStats struct {
 	FileOutlineBytes   int `json:"file_outline_bytes,omitempty"`
 	FileOutlineRows    int `json:"file_outline_rows,omitempty"`
 	VerifyCommandBytes int `json:"verify_command_bytes,omitempty"`
+	// VerifyOmitted is true when the caller suppressed the VERIFY block (SearchOptions.OmitVerifyCommand),
+	// so an absent verify_command is attributable to the request rather than to a failed derivation.
+	VerifyOmitted bool `json:"verify_omitted,omitempty"`
 	// VerifyExplainSuffixBytes is the caller-configured `| <explain cmd>` tail appended to the verify
 	// command. It is reported separately because it is fixed overhead the caller opted into, so it is
 	// added to the block's allowance instead of competing with the command the ranking derived.
@@ -532,6 +602,11 @@ type SearchResponse struct {
 	// and contents could influence preselection, scores, ordering, and rendered
 	// confidence. It stays out of schema 1.x and is used only by session replay.
 	replayProvenancePaths []string
+	// budgetRefitShed counts the removals the budget re-fit had to make, plus one when the passes
+	// after the anchored blocks had to fall back (search_refit.go). The payload reports removals
+	// through its stats; this total exists so a test can tell a pass that held its own share of the
+	// ceiling from one the re-fit had to rescue. It stays out of schema 1.x.
+	budgetRefitShed int
 }
 
 // boundedWorktreeSearchReplayProvenance sorts and deduplicates the already
@@ -1073,6 +1148,9 @@ func SearchRepository(ctx context.Context, repo, providerVersion, query string, 
 }
 
 func searchRepository(ctx context.Context, repo, providerVersion, query string, options SearchOptions) (SearchResponse, error) {
+	// The options as the caller passed them, before the defaults below are
+	// applied: a retry after errColdCompleteUnavailable starts from these.
+	requestedOptions := options
 	q := buildSearchQuery(query)
 	if len(q.terms) == 0 {
 		return SearchResponse{}, errors.New("search query has no meaningful terms")
@@ -1095,8 +1173,15 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if options.MaxRegionsPerFile <= 0 {
 		options.MaxRegionsPerFile = defaultSearchMaxRegionsPerFile
 	}
+	// An explicit --max-indexed-files bounds cold parsing, so it also rules out
+	// building the complete snapshot on a cold miss (see coldCompletePolicy).
+	explicitIndexedFileBound := options.MaxIndexedFiles > 0
+	options.explicitMaxIndexedFiles = explicitIndexedFileBound
 	if options.MaxIndexedFiles <= 0 {
 		options.MaxIndexedFiles = defaultSearchIndexedFiles(options.TopK)
+		if options.defaultIndexedFilesForTest > 0 {
+			options.MaxIndexedFiles = options.defaultIndexedFilesForTest
+		}
 		options.progressivePreselection = options.MaxIndexedFiles == defaultSearchMaxIndexedFiles
 	} else {
 		options.progressivePreselection = false
@@ -1109,7 +1194,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		options.Profile = ProfileFast
 	}
 	sparseQuery := buildSparseSearchQueryExpanded(query, q)
-	searchStarted := time.Now()
+	searchStarted := time.Now().Add(-options.coldCompleteRetryLatency)
 	baseSnapshotOptions := ProviderSnapshotOptions{
 		NoNetwork:     true,
 		Worktree:      options.Worktree,
@@ -1160,7 +1245,14 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if options.afterPreindexLoad != nil {
 		options.afterPreindexLoad()
 	}
-	preindexLoadLatency := time.Since(indexStarted)
+	// Whether a cold-complete build can follow, as far as this search can tell
+	// before selecting; preselection adds the corpus-size bound. The loader makes
+	// the actual decision and refuses the warm selection when no complete
+	// snapshot can serve it, so this only spares a doomed grep and retry.
+	options.coldCompleteEligible = !preindexCacheHit && !options.Worktree && !searchCacheDisabled &&
+		options.CacheDir != "" && !explicitIndexedFileBound && !options.IndexAllFiles &&
+		!options.coldCompleteUnavailable
+	preindexLoadLatency := time.Since(indexStarted) + options.coldCompleteRetryLatency
 	preselectStarted := time.Now()
 	selection, err := preselectSearchFiles(
 		ctx, repo, q, sparseQuery, options, baseSnapshotOptions, preindexedSnapshot, preindexCacheHit,
@@ -1252,6 +1344,12 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			}
 			completeness = cachedSnapshot.Header.Completeness
 			symbolsConsidered = len(cachedSnapshot.Symbols)
+		} else {
+			// No graph was built or loaded, so there is no file to weigh. State
+			// that with the same function every other path uses instead of
+			// leaving health unset, so a reader keyed on health.status never
+			// meets an empty status.
+			completeness.Health = calculateGraphHealth(nil, nil, ProviderStats{})
 		}
 		return SearchResponse{
 			Query:                 query,
@@ -1269,6 +1367,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 				PreselectionPasses:        selection.preselectionPasses,
 				PreselectionFilesExamined: selection.preselectionFilesExamined,
 				PreselectionConfidence:    selection.preselectionConfidence,
+				PreselectionBoundaryGap:   selection.preselectionBoundaryGap,
 				PreselectionCoverage:      selection.preselectionCoverage,
 				PreselectionDiversity:     selection.preselectionDiversity,
 				PreselectionWidened:       selection.preselectionWidened,
@@ -1285,8 +1384,8 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 				SearchLatencyMS:           totalLatency,
 			},
 			RepoIgnored:     selection.repoIgnored,
-			Warnings:        withRepoIgnoreDisclosure(warnings, selection.repoIgnored),
-			PartialFailures: withRepoIgnorePartialFailures(partialFailures, selection.repoIgnored),
+			Warnings:        withWarningEffectScopes(withRepoIgnoreDisclosure(warnings, selection.repoIgnored)),
+			PartialFailures: withFailureEffectScopes(withRepoIgnorePartialFailures(partialFailures, selection.repoIgnored)),
 			Completeness:    completeness,
 		}, nil
 	}
@@ -1302,6 +1401,15 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	snapshotOptions := baseSnapshotOptions
 	snapshotOptions.OnlyFiles = onlyFiles
+	snapshotOptions.coldComplete = coldCompletePolicy{
+		disabled:    explicitIndexedFileBound || options.coldCompleteUnavailable,
+		sourceFiles: selection.filesScanned,
+		required:    selection.coldCompleteRoute,
+	}
+	var derivedFromComplete *SnapshotHeader
+	snapshotOptions.onCompleteDerivation = func(header SnapshotHeader) {
+		derivedFromComplete = &header
+	}
 	snapshot, cacheHit := preindexedSnapshot, preindexCacheHit
 	indexLatency := preindexLoadLatency
 	if cacheHit && len(snapshotOptions.OnlyFiles) > 0 {
@@ -1320,6 +1428,24 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	} else if !cacheHit {
 		indexStarted = time.Now()
 		snapshot, cacheHit, err = loadOrBuildSearchGraphSnapshot(ctx, repo, providerVersion, snapshotOptions, options.CacheDir, searchCacheDisabled)
+		if errors.Is(err, errColdCompleteUnavailable) && !options.coldCompleteUnavailable {
+			// No complete snapshot can serve the warm selection: the cache
+			// generation is unreadable, the cache policy changed, HEAD moved, or
+			// the complete build failed. Search again from the caller's options,
+			// selecting with the bounded content scan, so the fallback builds the
+			// same bounded view a cold query always built.
+			retry := requestedOptions
+			retry.coldCompleteUnavailable = true
+			retry.coldCompleteRetryLatency = time.Since(searchStarted)
+			response, retryErr := searchRepository(ctx, repo, providerVersion, query, retry)
+			// A refused build may still have tried, and failed, to write the
+			// store; the retry is the answer that has to say so.
+			var refusal coldCompleteRefusal
+			if retryErr == nil && errors.As(err, &refusal) {
+				response.Warnings = appendSearchStoreUnavailable(response.Warnings, refusal.storeErr)
+			}
+			return response, retryErr
+		}
 		if err != nil {
 			return SearchResponse{}, err
 		}
@@ -1374,6 +1500,11 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 
 	fileDF := make(map[string]int, len(q.terms))
+	// contentDF counts CONTENT matches only — the same rule preselection's posting totals follow —
+	// so every backend computes idf from one definition of document frequency.
+	contentDF := make(map[string]int, len(q.terms))
+	selectedReadFailures := 0
+	selectedInspected := 0
 	sparseDF := selection.sparseDF
 	if sparseDF == nil {
 		sparseDF = make(map[string]int, len(sparseQuery.terms))
@@ -1396,6 +1527,14 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			return SearchResponse{}, err
 		}
 		content, ok := read(filePath)
+		if !ok {
+			// An unread selected file is UNKNOWN, not zero: its matches would be missing from
+			// the counts while its path stays in N. See searchCorpusIDFStatistics.
+			selectedReadFailures++
+		} else {
+			// Read, NUL-containing or not: inspected, so it counts toward N.
+			selectedInspected++
+		}
 		if !ok || strings.IndexByte(content, 0) >= 0 {
 			continue
 		}
@@ -1406,22 +1545,58 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			if contentMatches[index] || pathMatches[index] {
 				fileDF[term]++
 			}
+			if contentMatches[index] {
+				contentDF[term]++
+			}
 		}
 	}
 	q = q.withCorpusPresence(fileDF)
 	statisticsPassFiles, statisticsPassBytes := queryReads.files, queryReads.bytes
-	for _, filePath := range indexableFiles {
-		if err := ctx.Err(); err != nil {
+	// Candidate construction is pure per-file CPU over content the statistics
+	// pass above already read and memoized, so the reads stay serial (same
+	// memo, same telemetry) and only the computation fans out. Files are
+	// independent and the ordered pipeline appends in exactly the sequential
+	// loop's order, so output bytes are unchanged. Measured at 1.5s of a warm
+	// query single-threaded on entire-brain — the largest Query-stage cost.
+	// Chunked so the contents pinned for the workers stay bounded: a single
+	// whole-corpus pre-read would hold every indexable file at once and defeat
+	// the content cache's bound on large repositories. Chunks are processed in
+	// order and the ordered reduce appends in order within each, so output
+	// bytes are unchanged.
+	workers := runtime.GOMAXPROCS(0)
+	chunkSize := max(workers*8, 64)
+	for start := 0; start < len(indexableFiles); start += chunkSize {
+		chunk := indexableFiles[start:min(start+chunkSize, len(indexableFiles))]
+		chunkContents := make([]string, len(chunk))
+		chunkRead := make([]bool, len(chunk))
+		for index, filePath := range chunk {
+			if err := ctx.Err(); err != nil {
+				return SearchResponse{}, err
+			}
+			chunkContents[index], chunkRead[index] = read(filePath)
+		}
+		if err := runIndexedStreamingPipeline(ctx, len(chunk), workers,
+			func(_ context.Context, index int, emitCandidate func(searchCandidate)) struct{} {
+				if !chunkRead[index] {
+					return struct{}{}
+				}
+				filePath := chunk[index]
+				lines := strings.Split(chunkContents[index], "\n")
+				for _, candidate := range candidatesForFile(
+					q, filePath, fileLanguages[filePath], lines, symbolsByFile[filePath], options,
+				) {
+					emitCandidate(candidate)
+				}
+				return struct{}{}
+			},
+			func(_ int, candidate searchCandidate) error {
+				candidates = append(candidates, candidate)
+				return nil
+			},
+			func(int, struct{}) error { return nil },
+		); err != nil {
 			return SearchResponse{}, err
 		}
-		content, ok := read(filePath)
-		if !ok {
-			continue
-		}
-		lines := strings.Split(content, "\n")
-		candidates = append(candidates, candidatesForFile(
-			q, filePath, fileLanguages[filePath], lines, symbolsByFile[filePath], options,
-		)...)
 	}
 	// Re-reading a file the content cache had to drop pulls in the same file, not another
 	// one, so it must not inflate what the query is reported to have read.
@@ -1478,6 +1653,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		PreselectionPasses:        selection.preselectionPasses,
 		PreselectionFilesExamined: selection.preselectionFilesExamined,
 		PreselectionConfidence:    selection.preselectionConfidence,
+		PreselectionBoundaryGap:   selection.preselectionBoundaryGap,
 		PreselectionCoverage:      selection.preselectionCoverage,
 		PreselectionDiversity:     selection.preselectionDiversity,
 		PreselectionWidened:       selection.preselectionWidened,
@@ -1492,7 +1668,19 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		IndexLatencyMS:            indexLatency.Milliseconds(),
 		PreselectLatencyMS:        preselectLatency.Milliseconds(),
 	}
-	scoreSearchCandidates(candidates, q, fileDF, maxInt(1, len(selectedFiles)))
+	idfDF, idfFiles, idfExact := searchChooseIDFStatistics(searchIDFInputs{
+		sampleDF:             fileDF,
+		selectedInspected:    selectedInspected,
+		selectedReadFailures: selectedReadFailures,
+		postingTotals:        needleIndex.termFileTotals,
+		selectedContentDF:    contentDF,
+		corpusFiles:          selection.corpusFiles,
+		corpusFromSelected:   selection.corpusFromSelected,
+	})
+	if options.idfObserver != nil {
+		options.idfObserver(idfDF, idfFiles, idfExact)
+	}
+	scoreSearchCandidates(candidates, q, idfDF, idfFiles)
 	callerBoosts := searchGraphCallerBoosts(snapshot.Relations, symbolsByID)
 	stats.CallerBoostedCandidates += applySearchCallerBoosts(candidates, callerBoosts)
 	sortSearchCandidates(candidates)
@@ -1784,7 +1972,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		sites := selectSearchRelatedSites(
 			results, anchors, q, snapshot.Relations, symbolsByID, symbolsByFile, read, searchRelatedSiteLimit,
 		)
-		results, stats.RelatedSites = mergeSearchRelatedSites(results, sites, read, options.MaxContextBytes)
+		results, stats.RelatedSites = mergeSearchRelatedSites(results, sites, read, options.MaxContextBytes, options.TopK)
 	}
 	// The three context blocks below share one budget. Their construction order is FIXED and
 	// load-bearing — see the policy in search_blocks.go. In short:
@@ -1802,13 +1990,17 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	//     result that is.
 	var typeCard []TypeCardEntry
 	var coverageNote *SearchCoverageNote
+	var protected map[searchRefitKey]bool
 	if anchors := searchTypeCardAnchor(results, symbolsByID, symbolsByFile, searchEnclosureHeadRanks); len(anchors) > 0 {
 		context := buildSearchContractContext(
 			results, anchors, q, snapshot.Relations, symbolsByID, symbolsByFile, read,
 			options.IncludeTypeCard,
 		)
 		results, typeCard, coverageNote, stats.CoveringTests, stats.TypeCardEntries =
-			mergeSearchContractContext(results, context, options.MaxContextBytes)
+			mergeSearchContractContext(results, context, options.MaxContextBytes, options.TopK)
+		if stats.CoveringTests > 0 {
+			protected = context.protected
+		}
 	}
 	var signatureTypes []SearchSignatureType
 	if options.IncludeSignatureTypes {
@@ -1816,19 +2008,38 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			block := searchSignatureTypeSurface(
 				anchors[0], symbolsByID, symbolsByFile, snapshot.Relations, searchSignatureTypeLimit,
 			)
-			results, signatureTypes = fundSearchSignatureTypes(results, block, searchEnclosureHeadRanks)
+			results, signatureTypes = fundSearchSignatureTypes(results, block, searchEnclosureHeadRanks, protected)
 		}
 	}
 	stats.SignatureTypes = len(signatureTypes)
 	if len(signatureTypes) > 0 {
 		stats.SignatureTypeBytes = serializedSearchResultBytes(signatureTypes)
 	}
+	// The ceiling is held ONCE more, after the last pass that grows the ranking or the reference
+	// blocks and BEFORE any block below picks its anchor, so a pass that overshot its own share
+	// degrades the response instead of making Validate reject it (issue 208), and every block below
+	// still describes results that go out. A payload that already fits is untouched. See
+	// search_refit.go for the removal order and why it never edits a snippet.
+	refit := refitSearchPayloadToBudget(
+		results, typeCard, signatureTypes, options.MaxContextBytes, searchEnclosureHeadRanks, protected,
+	)
+	budgetRefitShed := refit.shed()
+	if budgetRefitShed > 0 {
+		results, typeCard, signatureTypes = settleSearchBudgetRefit(refit, &stats)
+		if stats.CoveringTests == 0 {
+			// The note describes the test it accompanies, so it cannot outlive it.
+			coverageNote = nil
+		}
+	}
 	// The three agent-asked blocks. Each one replaces a specific tool call an agent measurably
 	// makes anyway — a repo-wide grep, a fumbled test invocation, and the read that discovers a
 	// switch it forgot to extend — which is the property the reference blocks above lack. They are
 	// additive and separately capped; see search_blocks.go.
+	verifyAboveScope, closeVerifyAboveScope := newSearchVerifyAboveScope(ctx, repo, snapshot.Header.Commit, useHead)
+	defer closeVerifyAboveScope()
 	verifyEvidence := searchVerifyEvidence{
-		read: read, prefix: options.VerifyPrefix, preFixStatus: options.VerifyPreFixStatus,
+		read: read, files: selection.allFiles, prefix: options.VerifyPrefix, preFixStatus: options.VerifyPreFixStatus,
+		aboveScope: verifyAboveScope,
 	}
 	// The three agent-asked blocks read files the RANKING never asked for: a bounded set of files
 	// containing one literal, a handful of switch sites, and the build manifests above the top hit.
@@ -1867,7 +2078,12 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			}
 		}
 	}
-	verifyCommand := buildSearchVerifyCommand(results, verifyEvidence)
+	var verifyCommand *SearchVerifyCommand
+	if options.OmitVerifyCommand {
+		stats.VerifyOmitted = true
+	} else {
+		verifyCommand = buildSearchVerifyCommand(results, verifyEvidence)
+	}
 	if verifyCommand != nil && options.VerifyExplainCommand != "" {
 		// Compose here, in the emitted string, rather than asking the agent to compose. `explain`
 		// passes the build output through before appending declarations, so this stays a superset of
@@ -1915,15 +2131,33 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// Containment is resolved before promotion, not after, so the slots a duplicate was occupying
 	// are handed back to the expansion and spent on regions the payload does not already show.
 	results = dropContainedProseResults(results)
+	// The ranking the blocks above were built from, kept so an overshoot below can fall back to it.
+	settled := append([]SearchResult(nil), results...)
+	reserved := stats.SignatureTypeBytes
+	if len(typeCard) > 0 {
+		reserved += serializedSearchResultBytes(typeCard)
+	}
 	if !options.SingleResolution {
 		// The reference blocks are funded from the same ceiling the response is validated against,
 		// and they were priced before this pass runs, so promotion may only spend what they left.
-		reserved := stats.SignatureTypeBytes
-		if len(typeCard) > 0 {
-			reserved += serializedSearchResultBytes(typeCard)
-		}
 		results = expandProseResolution(results, options.TopK, options.MaxContextBytes, reserved)
 	}
+	// Certify already-whole bodies only after all source/identity/merge decisions.
+	// The original head's identities retain eligibility across later renumbering;
+	// a newly promoted locator must not gain source merely from this metadata.
+	var certified int
+	results, certified = certifyAlreadyCompleteSearchResults(
+		results, ranked[:minInt(bodyHeadRanks, len(ranked))], symbolsByID, read,
+		options.MaxContextBytes, reserved,
+	)
+	// Promotion and certification run after the blocks chose their anchors, so an overshoot here is
+	// not shed in yield order (that could remove a result a block describes). Both passes are
+	// enrichment of a ranking that already fits, so the payload falls back to that ranking instead.
+	if searchPayloadOverBudget(results, typeCard, signatureTypes, options.MaxContextBytes) {
+		results, certified = settled, 0
+		budgetRefitShed++
+	}
+	stats.CompleteSymbols += certified
 	stats.CandidatesSelected = len(results)
 	stats.ProsePassages, stats.ProsePassageBytes = searchPassageStats(results)
 	resultBytes = serializedSearchResultBytes(results)
@@ -1935,7 +2169,8 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// re-derived from three separate counters. See search_blocks.go.
 	stats.ContextBlockBytes = searchContextBlockBytes(stats)
 	stats.ContextBudgetBytes = callerContextBytes
-	stats.ResultsDropped = dropped
+	// Added to, not assigned: the budget re-fit above has already counted its own drops.
+	stats.ResultsDropped += dropped
 	stats.SnippetsTruncated = truncated
 	// Query and usage counters are disjoint physical reads. Identifier lookups
 	// already satisfied by the shared content cache add zero usage bytes.
@@ -1950,7 +2185,8 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if results == nil {
 		results = []SearchResult{}
 	}
-	partialFailures := snapshot.Header.PartialFailures
+	diagnostics := searchDiagnosticsHeader(snapshot, derivedFromComplete, preindexedSnapshot, preindexCacheHit)
+	partialFailures := diagnostics.PartialFailures
 	if partialFailures == nil {
 		partialFailures = []PartialFailure{}
 	}
@@ -1971,11 +2207,36 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		CoverageNote:          coverageNote,
 		RepoIgnored:           selection.repoIgnored,
 		Stats:                 stats,
-		Warnings:              withRepoIgnoreDisclosure(snapshot.Header.Warnings, selection.repoIgnored),
-		PartialFailures:       withRepoIgnorePartialFailures(partialFailures, selection.repoIgnored),
-		Completeness:          snapshot.Header.Completeness,
+		Warnings:              withWarningEffectScopes(withRepoIgnoreDisclosure(diagnostics.Warnings, selection.repoIgnored)),
+		PartialFailures:       withFailureEffectScopes(withRepoIgnorePartialFailures(partialFailures, selection.repoIgnored)),
+		Completeness:          diagnostics.Completeness,
 		replayProvenancePaths: replayProvenancePaths,
+		budgetRefitShed:       budgetRefitShed,
 	}, nil
+}
+
+// searchDiagnosticsHeader picks the header a search reports its coverage diagnostics (warnings,
+// partial failures, completeness) from.
+//
+// When a complete snapshot of this tree is in hand, that is its header, not the selective view's.
+// The selective view is a function of preselection, and preselection differs between a cold query
+// and a warm one: cold, a small repository indexes every file (or builds the complete snapshot and
+// derives from it), while warm, a preindexed graph lets Git's exact tree grep pick the matching
+// files. The same query then reported `Coverage: degraded (... 1 partial failure)` cold and printed
+// no Coverage line at all on the cache hit, because the file that failed to parse was not among the
+// files the warm grep matched. The repository's parse health does not depend on which files a query
+// ranked, so the complete header answers it whichever path served the query; the no-hit path above
+// already reports the preindexed graph's health the same way.
+func searchDiagnosticsHeader(
+	snapshot ProviderSnapshot, derivedFrom *SnapshotHeader, preindexed ProviderSnapshot, preindexHit bool,
+) SnapshotHeader {
+	if derivedFrom != nil && derivedFrom.Tree == snapshot.Header.Tree && derivedFrom.RepoKey == snapshot.Header.RepoKey {
+		return *derivedFrom
+	}
+	if preindexHit && preindexed.Header.Tree == snapshot.Header.Tree && preindexed.Header.RepoKey == snapshot.Header.RepoKey {
+		return preindexed.Header
+	}
+	return snapshot.Header
 }
 
 // newSearchNeedleGrep is the needle index's Git route: it lists every file in the tree
@@ -2301,7 +2562,8 @@ type searchFileSelection struct {
 	preselectionBackend       string
 	preselectionPasses        int
 	preselectionFilesExamined int
-	preselectionConfidence    float64
+	preselectionConfidence    *float64
+	preselectionBoundaryGap   *float64
 	preselectionCoverage      float64
 	preselectionDiversity     float64
 	preselectionWidened       bool
@@ -2315,6 +2577,14 @@ type searchFileSelection struct {
 	// Git instead — a truncated posting list would let a block state a repository-wide total it
 	// cannot know.
 	termPostings *searchTermPostings
+	// corpusFiles is the number of files in the searched tree when this selection can give an
+	// EXACT repository-wide document frequency for every query term, and zero otherwise. Where the
+	// counts come from is corpusFromSelected: false means the content pass saw every file and its
+	// posting totals are the counts; true means the selected files are a superset of every file
+	// whose content contains a query term (Git returned every match, or every file was selected), so
+	// counting over the selected files is counting over the corpus. See searchCorpusIDFStatistics.
+	corpusFiles        int
+	corpusFromSelected bool
 	// gitGrepUsable records that Git answered a grep for this repository, so the lookup may ask it
 	// again for a needle the posting lists do not cover. gitGrepTreeish is the tree that grep must
 	// run against — empty means the working tree, which is what a worktree search indexes.
@@ -2329,6 +2599,10 @@ type searchFileSelection struct {
 	// re-deriving a predicate is what keeps a caller's --include-file meaning the same thing on
 	// both routes.
 	ignores ignoreMatcher
+	// coldCompleteRoute says files came from the warm Git tree grep on a cold
+	// query, so they may only be served from a complete snapshot
+	// (coldCompletePolicy.required).
+	coldCompleteRoute bool
 }
 
 type searchScanTelemetry struct {
@@ -2382,7 +2656,9 @@ func preselectSearchFiles(
 		// A resolved commit is what says "this is a Git repository", so a needle the posting lists
 		// cannot price can be answered exactly by one `git grep`. An empty treeish means the working
 		// tree, which is what a worktree search indexes; a HEAD search must grep the commit itself.
-		gitGrepUsable: source.commit != "",
+		// A working-tree grep reads every tracked path, including any under a mount point the
+		// listing skipped, so it is not used when the listing skipped one.
+		gitGrepUsable: source.commit != "" && len(source.worktreeMounts) == 0,
 	}
 	if !options.Worktree {
 		selection.gitGrepTreeish = source.commit
@@ -2390,7 +2666,8 @@ func preselectSearchFiles(
 	// Interactive committed-tree search can ask Git's optimized object-store
 	// scanner for every eligible content match in one fixed-string batch. Keep
 	// every matched/path-evidenced file: MaxIndexedFiles is a cold selective-
-	// indexing guard, not a retrieval recall cap once the graph is preindexed.
+	// indexing guard, not a retrieval recall cap once the graph is preindexed
+	// (or about to be built complete; see coldCompleteFollows).
 	// Deeper sparse search retains the exhaustive path until corpus statistics
 	// can be persisted with the preindex.
 	//
@@ -2400,10 +2677,23 @@ func preselectSearchFiles(
 	exactFullPreindex := preindexCacheHit &&
 		preindexedSnapshot.Header.Tree == source.tree &&
 		preindexedSnapshot.Header.RepoKey == source.key
+	// A cold query that will build the complete snapshot of this tree anyway
+	// (loadOrBuildSearchSnapshotPersisting, on a corpus within the cold-complete
+	// bound) derives its view from the same complete graph a warm query does, so
+	// it selects the same way. The content scan it used to run cost 3-5s on
+	// repositories of 1-2k files only to choose a different, smaller file set,
+	// which made the first answer for a query differ from every later one.
+	// Selection still precedes the build, so a query nothing matches builds nothing.
+	coldCompleteFollows := options.coldCompleteEligible && source.commit != "" &&
+		coldCompleteSnapshotFits(len(source.paths))
 	grepPatterns, grepSafe := searchGitGrepPatterns(q.terms)
-	if exactFullPreindex && !options.Worktree && !options.Deep && grepSafe {
+	if (exactFullPreindex || coldCompleteFollows) && !options.Worktree && !options.Deep && grepSafe {
 		var matches []string
 		var grepErr error
+		// Only the plain fixed-string route below returns EVERY file containing a query term; the
+		// alias route selects by validated alias hits, a different term set, so it never claims
+		// exact corpus statistics.
+		matchesEveryTermFile := false
 		if len(q.inferredAbbreviations) > 0 {
 			validationRead := source.read
 			if limit := resolveMaxParseBytes(options.MaxParseBytes); limit > 0 && limit < defaultMaxParseBytes {
@@ -2421,31 +2711,54 @@ func preselectSearchFiles(
 			for _, path := range source.paths {
 				allowed[path] = true
 			}
-			seen := map[string]bool{}
 			patterns := searchGitAliasPatternsForTerms(q, q.terms)
 			if patterns == nil {
 				grepErr = fmt.Errorf("query requires Unicode content preselection")
 			} else {
-				grepErr = gitutil.GrepTreePatternLines(ctx, source.absRepo, source.commit, patterns, func(match gitutil.GrepMatch) error {
-					if allowed[match.Path] && !seen[match.Path] {
-						text := match.Text
-						if !textMatchesSearchQuery(q, text) {
-							// A conservative locale boundary may need validation.
-							if content, ok := validationRead(match.Path); ok {
-								text = content
-								selection.filesContentRead++
-							}
+				// The expression is a conservative superset (a locale boundary may
+				// over-match), so every hit is validated against the matcher on its
+				// content. Git lists files (-l) rather than first lines: it reads a
+				// file only to its first match, and the matcher is line-local and
+				// monotone, so validating the content admits exactly the files that
+				// validating the first matching line did.
+				grepErr = gitutil.GrepTreePatternFiles(ctx, source.absRepo, source.commit, patterns, searchGitGrepExcludedPaths(ctx, source.absRepo, source.commit, allowed), func(path string) error {
+					if !allowed[path] {
+						return ctx.Err()
+					}
+					if content, ok := validationRead(path); ok {
+						selection.filesContentRead++
+						if textMatchesSearchQuery(q, content) {
+							matches = append(matches, path)
 						}
-						if textMatchesSearchQuery(q, text) {
-							matches = append(matches, match.Path)
-						}
-						seen[match.Path] = true
+						return ctx.Err()
+					}
+					// The bounded reader declined the blob (in practice: it is over
+					// the cap). Stream it and admit it if any line validates. That
+					// admits a superset of the first-matching-line rule it replaces
+					// and differs only when that line fails validation and a later
+					// one passes. A blob that cannot be streamed either cannot be
+					// validated and stays out.
+					found, err := gitutil.ScanBlobLinesAtRev(ctx, source.absRepo, source.commit, path, func(line string) bool {
+						return textMatchesSearchQuery(q, line)
+					})
+					if err != nil {
+						return ctx.Err()
+					}
+					selection.filesContentRead++
+					if found {
+						matches = append(matches, path)
 					}
 					return ctx.Err()
 				})
 			}
 		} else {
-			matches, grepErr = gitutil.GrepTreePaths(ctx, source.absRepo, source.commit, grepPatterns)
+			// Without -I: `git grep -I` omits files Git classifies as binary by an early NUL OR by
+			// a -diff/binary attribute or diff.*.binary config, even when they are NUL-free text the
+			// content pass reads. Including them makes this set a genuine superset of every file
+			// containing a term; a NUL-containing file among them is still inspected and skipped
+			// by the scorer, exactly as on the cold path.
+			matches, grepErr = gitutil.GrepTreePathsIncludingBinaryInFiles(ctx, source.absRepo, source.commit, grepPatterns, source.paths)
+			matchesEveryTermFile = true
 		}
 		if grepErr == nil {
 			// This branch deliberately keeps every matched file rather than
@@ -2455,17 +2768,24 @@ func preselectSearchFiles(
 			selection.files = bridgeRegistrationHandlerFiles(ctx, source, files, searchRegistrationBridgeMaxHandlers)
 			selection.sparseFiles = append([]string(nil), selection.files...)
 			selection.preselectionBackend = "git-tree-grep"
+			selection.coldCompleteRoute = !exactFullPreindex
 			selection.preselectionPasses = 1
 			selection.preselectionFilesExamined = len(source.paths)
 			// Git scanned content but returned only paths, so the provider has no posting lists.
 			// Git answered once, so it can answer again for a single needle.
 			selection.gitGrepUsable = true
 			selection.gitGrepTreeish = source.commit
+			if matchesEveryTermFile {
+				// Git returned EVERY file containing a query term (case-insensitive fixed strings
+				// without -I, a superset of the matcher), and this branch keeps every one of them.
+				selection.corpusFiles, selection.corpusFromSelected = len(source.paths), true
+			}
 			return selection, nil
 		}
 	}
 	if options.IndexAllFiles || len(source.paths) <= options.MaxIndexedFiles {
 		selection.files = append([]string(nil), source.paths...)
+		selection.corpusFiles, selection.corpusFromSelected = len(source.paths), true
 		return selection, nil
 	}
 	// Which terms any file matches is not known until the scan is done, so the coverage
@@ -2476,7 +2796,9 @@ func preselectSearchFiles(
 	scanPaths := source.paths
 	usedGitIndexPreselection := false
 	gitIndexPasses := 1
-	if shouldUseGitGrepPreselection(options.Worktree, len(source.paths)) {
+	// Same reason as gitGrepUsable above: Git's working-tree grep would read tracked paths
+	// under a mount point the listing skipped.
+	if len(source.worktreeMounts) == 0 && shouldUseGitGrepPreselection(options.Worktree, len(source.paths)) {
 		allowed := make(map[string]bool, len(source.paths))
 		for _, filePath := range source.paths {
 			allowed[filePath] = true
@@ -2699,16 +3021,21 @@ func preselectSearchFiles(
 	var contentReadMu sync.Mutex
 	var matchedMu sync.Mutex
 	contentReads := 0
+	contentReadFailures := 0
 	scoreFile := func(filePath string) (searchFileCandidate, bool) {
 		if err := ctx.Err(); err != nil {
 			return searchFileCandidate{}, false
 		}
 		content, ok := source.read(filePath)
+		contentReadMu.Lock()
 		if ok {
-			contentReadMu.Lock()
 			contentReads++
-			contentReadMu.Unlock()
+		} else {
+			// Unread, oversized or failed: whether it contains a query term is UNKNOWN, so
+			// this pass can no longer give an exact repository-wide document frequency.
+			contentReadFailures++
 		}
+		contentReadMu.Unlock()
 		if !ok || strings.IndexByte(content, 0) >= 0 {
 			return searchFileCandidate{}, false
 		}
@@ -2804,7 +3131,10 @@ func preselectSearchFiles(
 		)
 		selection.files = assessment.Files
 		selection.preselectionPasses = assessment.Passes
-		selection.preselectionConfidence = assessment.Confidence
+		// A capped selection has already used every slot the registration
+		// bridge can spend, so its coverage describes the final selection.
+		selection.preselectionConfidence = &assessment.Confidence
+		selection.preselectionBoundaryGap = &assessment.BoundaryGap
 		selection.preselectionCoverage = assessment.Coverage
 		selection.preselectionDiversity = assessment.Diversity
 		selection.preselectionWidened = assessment.Widened
@@ -2818,6 +3148,16 @@ func preselectSearchFiles(
 		})
 		if len(legacyFiles) > options.MaxIndexedFiles {
 			legacyFiles = legacyFiles[:options.MaxIndexedFiles]
+			// A TopK-adaptive limit also cuts the candidate pool, but never
+			// runs rank fusion. Report coverage without inventing a gap.
+			if !options.explicitMaxIndexedFiles {
+				kept := make([]searchPreselectionEvidence, len(legacyFiles))
+				for i, file := range legacyFiles {
+					kept[i].MatchedTerms = file.matchedTerms
+				}
+				confidence := searchPreselectionCoverage(kept, matchedAnywhere, q)
+				selection.preselectionConfidence = &confidence
+			}
 		}
 		selection.files = make([]string, len(legacyFiles))
 		for index, file := range legacyFiles {
@@ -2831,6 +3171,10 @@ func preselectSearchFiles(
 	selection.filesContentRead += contentReads
 	selection.preselectionBackend = "go-content"
 	selection.preselectionFilesExamined = len(scanPaths)
+	// Exact only when the content pass INSPECTED every file: scheduled is not the same as read.
+	if !usedGitIndexPreselection && len(scanPaths) == len(source.paths) && contentReadFailures == 0 {
+		selection.corpusFiles = len(scanPaths)
+	}
 	if usedGitIndexPreselection {
 		selection.preselectionBackend = "git-index-grep+go-content"
 		if !progressive {
@@ -2845,6 +3189,15 @@ func preselectSearchFiles(
 		selection.gitGrepTreeish = ""
 	}
 	return selection, nil
+}
+
+// markSearchHits marks in result each term hits marks.
+func markSearchHits(result, hits []bool) {
+	for index, hit := range hits {
+		if hit && index < len(result) {
+			result[index] = true
+		}
+	}
 }
 
 const (
@@ -2896,7 +3249,7 @@ func bridgeRegistrationHandlerFiles(ctx context.Context, source sourceContext, s
 	if budget <= 0 || len(selected) == 0 || len(selected) >= len(source.paths) {
 		return selected
 	}
-	aliases := collectRegistrationAliases(selected, source.read)
+	aliases := collectRegistrationAliases(func() bool { return ctx.Err() != nil }, selected, source.read)
 	if len(aliases) == 0 {
 		return selected
 	}
@@ -3607,6 +3960,7 @@ func attachSparseCandidateSymbols(candidates []searchCandidate, symbolsByFile ma
 		candidate.aliases = append([]string(nil), symbol.Aliases...)
 		candidate.result.SymbolStartLine = symbol.StartLine
 		candidate.result.SymbolEndLine = symbol.EndLine
+		candidate.result.SymbolNameLine = symbol.nameLine
 	}
 }
 
@@ -3863,6 +4217,7 @@ func makeSearchCandidate(q searchQuery, filePath, language string, lines []strin
 			Signature:        symbol.Signature,
 			SymbolStartLine:  symbol.StartLine,
 			SymbolEndLine:    symbol.EndLine,
+			SymbolNameLine:   symbol.nameLine,
 			Signals:          appendUnique(nil, signals...),
 			Snippet:          snippet,
 		},
@@ -3871,6 +4226,62 @@ func makeSearchCandidate(q searchQuery, filePath, language string, lines []strin
 		baseScore:  base,
 		aliases:    append([]string(nil), symbol.Aliases...),
 	}, true
+}
+
+// searchIDFInputs is everything the idf choice depends on, gathered at one call site so the
+// choice is a value a test can read rather than an ordering of statements.
+type searchIDFInputs struct {
+	sampleDF             map[string]int // content-or-path matches over the inspected selected files
+	selectedInspected    int            // selected files actually read, NUL-containing ones included
+	selectedReadFailures int            // selected files that could not be read
+	postingTotals        map[string]int // content-pass posting totals (content matches, whole scan)
+	selectedContentDF    map[string]int // content matches over the inspected selected files
+	corpusFiles          int            // the selection's exact-corpus N, or zero
+	corpusFromSelected   bool           // the selected files contain every match
+}
+
+// searchChooseIDFStatistics returns the document frequencies, file count and whether they are
+// exact repository-wide statistics. The sample fallback's N is the number of selected files
+// actually INSPECTED — a selected file that could not be read is unknown, and counting it in N
+// while its matches are missing from DF is the defect exactness revocation exists to prevent.
+func searchChooseIDFStatistics(in searchIDFInputs) (map[string]int, int, bool) {
+	corpusDF, corpusFiles := in.postingTotals, in.corpusFiles
+	if in.corpusFromSelected {
+		corpusDF = in.selectedContentDF
+		if in.selectedReadFailures > 0 {
+			corpusFiles = 0
+		}
+	}
+	df, files := searchCorpusIDFStatistics(in.sampleDF, in.selectedInspected, corpusDF, corpusFiles)
+	return df, files, corpusFiles > 0
+}
+
+// searchCorpusIDFStatistics chooses the document frequencies BM25 idf is computed from.
+//
+// The selected files are the ones preselection kept BECAUSE they contain the most query words, so
+// within them nearly every query word is common and its idf collapses toward zero. A word that is
+// rare in the repository — the one that actually identifies the target — then weighs no more than
+// a word every file shares, and the target's matches cannot outscore a fixed path prior.
+//
+// When the selection can supply exact repository-wide counts (corpusFiles > 0), idf uses them:
+// document frequency is the number of text files whose CONTENT contains the term, over every file
+// in the tree. Every backend that can know this computes the same number — the content pass from
+// its posting totals, Git tree grep and whole-tree selections by counting over their selected files,
+// which contain every match — so a query scores the same whichever backend served it. A
+// Git-narrowed or bounded pass cannot know it, and keeps the sample statistics.
+func searchCorpusIDFStatistics(sampleDF map[string]int, sampleFiles int, corpusDF map[string]int, corpusFiles int) (map[string]int, int) {
+	if corpusFiles <= 0 {
+		return sampleDF, maxInt(1, sampleFiles)
+	}
+	// A copy of the corpus counts, keyed by query term (both producers count only q.terms). Sample
+	// terms absent here are terms no inspected file's content contains: DF 0, the map zero value.
+	// Copying only the SAMPLE's terms instead would drop a term the corpus has but the selection
+	// lacks — the rare term this function exists to count.
+	df := make(map[string]int, len(corpusDF))
+	for term, count := range corpusDF {
+		df[term] = count
+	}
+	return df, corpusFiles
 }
 
 func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF map[string]int, fileCount int) {
@@ -4674,6 +5085,7 @@ func expandGraphCandidates(seeds []searchCandidate, q searchQuery, relations []R
 					Signature:        symbol.Signature,
 					SymbolStartLine:  symbol.StartLine,
 					SymbolEndLine:    symbol.EndLine,
+					SymbolNameLine:   symbol.nameLine,
 					Snippet:          strings.Join(lines[snippetStart-1:snippetEnd], "\n"),
 				},
 				aliases: append([]string(nil), symbol.Aliases...),
@@ -4777,11 +5189,17 @@ func committedUsageFileSelector(
 	if !useHead || deep {
 		return nil
 	}
+	// These are the same eligible files used to filter the postings below. Give
+	// Git the inventory up front so ignored blobs are never searched.
+	paths := make([]string, 0, len(languages))
+	for path := range languages {
+		paths = append(paths, path)
+	}
 	return func(ctx context.Context, identifiers []string) ([]string, bool) {
 		if !searchTermsSafeForGitGrep(identifiers) {
 			return nil, false
 		}
-		matches, err := gitutil.GrepTreePaths(ctx, repo, treeish, identifiers)
+		matches, err := gitutil.GrepTreePathsInFiles(ctx, repo, treeish, identifiers, paths)
 		if err != nil {
 			return nil, false
 		}
@@ -7071,7 +7489,7 @@ func (response SearchResponse) Validate() error {
 		return fmt.Errorf("search prose passage accounting mismatch: %d/%d != %d/%d",
 			response.Stats.ProsePassages, response.Stats.ProsePassageBytes, passages, passageBytes)
 	}
-	if response.Stats.ContextBudgetBytes > 0 && response.Stats.ResultBytes > response.Stats.ContextBudgetBytes {
+	if response.Stats.ContextBudgetBytes > 0 && response.Stats.ResultBytes > searchFundedCeiling(response.Stats.ContextBudgetBytes) {
 		return fmt.Errorf("search result context exceeds byte budget: %d > %d", response.Stats.ResultBytes, response.Stats.ContextBudgetBytes)
 	}
 	// Every block outside `results` — signature types, type card, container map — is accounted

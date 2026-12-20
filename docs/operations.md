@@ -85,11 +85,17 @@ through the same writable namespace.
   `symbols`, `edges`). It is committed-tree only; `--worktree` streams always
   bypass it.
 
+Targeted `edges --to/--from/--relation` requests honor `--cache-dir` and reuse the
+same unfiltered `edges` entry. A hit filters its records without changing the
+matching output bytes. An unreadable entry or a record that cannot be decoded
+causes a rebuild before any cached prefix is printed; a successful bounded
+capture replaces the damaged entry. `--no-cache` bypasses both reads and writes.
+
 ### What a cache entry is keyed on
 
 A search-snapshot entry is a function of: the cache format version, the
-checkout path, the repository identity (derived from the Git remote), the
-provider version, the committed `HEAD` tree hash, the profile, the parse-size
+repository identity (derived from the Git remote; every remote-less
+`local/<name>` checkout shares one identity term), the provider version, the committed `HEAD` tree hash, the profile, the parse-size
 and file-count limits, any file-subset selection, the paths **and contents** of
 `--ignore-file`/`--include-file` inputs in caller order, and the contents of
 `.graphignore`. Change any of these and the next query builds a new entry;
@@ -99,10 +105,31 @@ term because working-tree snapshots cannot receive persistent keys.
 [ADR 0002](adr/0002-committed-tree-cache-key.md) records why the key is total
 over graph-shaping inputs.
 
+The checkout path is not a key term, so every worktree and clone at the same
+tree shares one entry. The checkout-relative scope is: a `--repo <subdir>` run
+indexes only that subtree, so it is keyed on Git's prefix for that directory
+and never shares an entry with the repository root, or with another
+subdirectory. On a hit the loader rewrites what is specific to the
+checkout serving it: `repo_root` (which `def`, `neighbors`, and `impact` read
+source through), the commit, and, for a remote-less checkout, the
+`local/<name>` namespace in every symbol and file ID.
+
 A provider-record entry binds the same graph-shaping inputs plus the exact
-commit and output mode. Exact commit identity is required because the cached
+commit and output mode, keyed on the full repository key; its header line's
+`repo_root` is restamped for the checkout replaying it. Exact commit identity is required because the cached
 opaque NDJSON header records it; unlike a structured search snapshot, that
 stream cannot be safely restamped on a same-tree cache hit.
+Full-profile record entries also bind the captured co-change evidence from the
+available local history. Full and shallow clones at one commit can expose
+different history; deepening a clone must not replay its earlier history. An
+unavailable history view remains private to that checkout. The transaction uses
+the same captured evidence for its key and build, so a history change during
+construction cannot poison another history view.
+
+A cache hit is a reuse signal, not a latency guarantee. Full-profile search
+hits refresh co-change relations from at most 256 local commits so a different
+available history cannot supply stale edges. A failed or canceled refresh is a
+miss, rather than a reported hit with silently removed history relations.
 
 ### Working-tree queries
 
@@ -159,19 +186,52 @@ back to the per-user cache directory.
 
 ## Reports and the status line
 
-`entire graph stats --repo .` prints one line — the estimated tokens the graph
-saved — from local session transcripts. `--verbose` restores the full report
-(graph vs exploration usage per verb and kind, billed tokens, the measured
-per-call costs, and the model's assumption); `--format json` is a machine
-contract and is unaffected by `--verbose`.
+`entire graph stats --repo .` leads with **observed follow-up** from local session
+transcripts: the next five calls after a locate result arrived classify it as a
+re-query, a read of a named file, no follow-up, censored, an error, or ineligible.
+Only result rows name located files; coverage, VERIFY and quoted source do not.
+A read shared by multiple results is a follow-up for all of them, with its span
+attributed to one result. All classes reconcile to the observed-result denominator.
+An absent follow-up is not proof of an avoided call.
+
+The signed modeled balance assumes each no-follow-up result replaced one average
+exploration result of its session, subtracts all locate-result bytes and converts
+bytes/4 to estimated tokens. It retains losses and states its credited population.
+Task quality, query equivalence and output truncation are not controlled, so this
+cannot establish causal or billed-token savings.
+
+The comparison is `unavailable` unless a session has both result types; an
+available zero can also be cancellation between positive and negative sessions.
+`--verbose` includes observed usage, transcript-reported tokens, comparison
+population and assumptions, plus the legacy unvalidated 1:1 context model.
+`--format json` remains additive and independent of `--verbose`. The default stats
+headline and the status line use the observed follow-up and `modeled_balance_*`
+fields. Legacy positive-only savings, percentage
+and graph-first fields are retained for compatibility, not endorsed as evidence.
 
 `--since` prunes transcripts by file mtime before parsing them, and unchanged
 transcripts are memoised under the cache directory keyed on file identity plus
 the binary's own identity, so repeat runs do not re-parse gigabytes of session
 log. `--no-cache` forces a full re-parse; `--cache-dir` relocates the memo.
 
-`scripts/entire-graph-statusline.sh` renders the single-session variant as a
-Claude Code status line.
+`entire graph statusline` renders the single-session variant as a Claude Code
+status line: gross covered tokens (`gross_covered_est_tokens`) once the session
+has made a graph lookup, and the signed modeled balance
+(`modeled_balance_est_tokens`) when stats has a comparison, in estimated tokens
+only. When HEAD is indexed it shows the graph's size as `N nodes | M edges`,
+the `counts.symbols` and `counts.relations` that `entire graph index` last
+reported for HEAD's entry (full before fast), read from the `<key>.counts.json`
+file beside it; nodes are symbol nodes only, not file or external-endpoint
+nodes. When HEAD has no index it says how many commits behind the nearest indexed
+first-parent ancestor is (at most 5), else `not indexed`, and shows no size. The line shows no
+index state when there is no commit yet, when git cannot be run on the checkout (metadata
+validation or the HEAD read fails), or when the index state cannot be read. It is opt-in:
+`entire graph setup` asks at a terminal, or installs it with `--statusline`, in
+`.claude/settings.local.json`; see [agent activation](agents.md).
+`scripts/entire-graph-statusline.sh` remains only as a shim that runs the
+subcommand, for settings that still name it. It prefers `entire graph statusline`,
+which reads the cache `entire graph index` writes; `ENTIRE_GRAPH_BIN` or an
+`entire-graph` on PATH runs only when `entire` is not on PATH.
 
 ## Release archives
 
@@ -183,6 +243,16 @@ The release script writes `dist/release-<version>/` with one archive per target
 and a `checksums.txt` manifest. Non-Windows targets use `.tar.gz`; Windows
 targets use `.zip`. `VERSION=<value>` overrides the version; otherwise the
 script uses `git describe --tags --always --dirty`.
+
+Each archive carries the binary plus `README.md`, `LICENSE`, `NOTICES`, and
+`entire-plugin.yml`. `NOTICES` is the third-party attribution for everything
+statically linked into the binary: the tree-sitter parser sources vendored
+under `internal/sem/` and the Go modules the six released platforms reach. It
+is generated by `scripts/gen-notices.sh` from those license files and the
+resolved module graph, committed to the repository, and checked for drift in
+CI; `scripts/gen-notices.sh --check` runs the same check locally. The release
+script refuses to build an archive when any of the four files is missing,
+because a published release asset cannot be corrected in place.
 
 By default the script builds the current host target. Set
 `ENTIRE_RELEASE_TARGETS` to a space-separated list of `GOOS/GOARCH` targets to
@@ -207,6 +277,9 @@ precedence and the script writes only the `.sig` file.
 The script does not publish artifacts. The GitHub `release` workflow builds and
 verifies six platform archives. A manual workflow run on a branch only validates
 them; pushing a `v*` tag also publishes the GitHub release and `checksums.txt`.
+Release notes come from the tag's `CHANGELOG.md` section when one exists, and
+fall back to auto-generated commit notes otherwise, which is the path nightly
+prereleases take.
 ## Graph health
 
 `entire graph health` always reports indexing health, including `ok`. The default
@@ -288,3 +361,15 @@ newer-minor warning; do not suppress that warning without consumer-side evidence
 Brain also has a separately computed completeness/freshness axis: its legacy
 10% parse-error rule is not changed by this Graph release. Consumers requiring
 the same policy on that axis need a separate coordinated update.
+
+### Selective views derived from a complete cache
+
+A derived view retains the selected files and symbols, and filters the complete
+graph's resolved relations to selected endpoints (or external targets). It does
+not repeat name resolution against only the selection. An uncached selection
+may guess a same-named target or externalize an edge whose real target is not
+selected; the filtered view can omit those edges. Consequently, whole-snapshot
+parity with an uncached selection is not the contract. The tests bound dropped
+edge classes and check exact ranking on fixture queries, without proving
+universal ranking equality. This semantic choice accompanies the cache-sharing
+change and is part of its manual review.

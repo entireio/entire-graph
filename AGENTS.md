@@ -2,11 +2,12 @@
 
 Hand this to any coding agent working in a repo where the `entire graph` plugin
 is installed. It moves initial code-location work from broad grep/read
-exploration to targeted graph queries; token impact depends on the task and
-model, and no end-to-end savings claim is current.
+exploration to targeted graph queries. Token impact depends on the task and the
+model, so treat any single figure as scenario-dependent; the measured range and
+the conditions behind it are in the [README](README.md).
 
 Two guidance surfaces coexist here on purpose. `.entire/agent-guide.md` is the
-generated activation artifact — regenerated in full by `init-agents`, so never
+generated activation artifact — regenerated in full by `setup`, so never
 edit it by hand — and is what agents load through the managed block at the end
 of this file. This document is the maintained long-form reference; its examples
 pass flags explicitly (such as `--format text`) for readability rather than
@@ -84,6 +85,31 @@ entire graph edges --repo . --format ndjson [--worktree] [--to ID|NAME] [--from 
 
 **When:** you want every relation (bulk export / ingestion) or a filtered relation stream. For a targeted one-symbol question, use `neighbors`.
 
+### store — read-only code store for local integrations
+
+`entire graph store --repo . --profile full` resolves the committed-tree SQLite
+store as a JSON descriptor without building it. Consumers open read-only and
+verify the entry digest; see [the store contract](docs/store-contract.md).
+`--ignore-file` and `--include-file` are repeatable and must match the indexed
+policy. `--cache-dir` selects its cache root. Missing stores report
+`store_unavailable=true`; build with `entire graph index --head`. The store is
+written by default. `ENTIRE_GRAPH_SEARCH_STORE=0` disables automatic reads and
+writes. Explicit `store` and `context` requests can still read an existing store.
+If `index`, a lookup or a query cannot write the store, the command still
+succeeds with a `W_SEARCH_STORE_UNAVAILABLE` warning. Lookups then load
+the full snapshot.
+
+### context — bounded task context from the code store
+
+`entire graph context --repo . --task "<task text>"` returns ranked symbols,
+relations and test suggestions as JSON without parsing or building. It also
+accepts repeatable `--ignore-file` and `--include-file` policy files, plus
+`--profile` and `--cache-dir`, matching the index that built the store.
+`--allow-ancestor N` (at most 5, opt-in) answers an exact miss from a recent
+first-parent ancestor's store, withholds everything in files changed since, and
+marks the response with a typed `stale` block; see
+[the store contract](docs/store-contract.md#ancestor-fallback-for-graph-context).
+
 ### 🗺️ snapshot — *the whole graph*
 One header record, then file, external-endpoint, symbol, and relation records, streamed so memory stays bounded. Superset of `symbols` + `edges` + files.
 
@@ -147,15 +173,44 @@ entire graph stats --repo . [--since 30d|7d|all] [--format text|json] [--session
 Local, read-only report over the coding-agent session transcripts already on disk
 (`~/.claude/projects/<path-slug>/*.jsonl`; `--sessions-dir` overrides the lookup). Reports graph
 calls per verb vs. exploration calls (`Read` whole-file / `Read` line-range / `Grep` / `Glob` /
-shell `grep|find|cat|head|tail|sed|awk`), the bytes each path pulled into context, billed session
-tokens read from transcript `usage`, a graph-first rate (share of sessions whose first locate-ish
-tool call was a graph call), and an **estimated** token saving. The savings model is an explicit
-assumption printed next to the number: each `query`/`neighbors`/`impact` call is credited with the
-one whole-file read it replaced — on-disk size of the top-hit file it pointed at (repo median
-tracked-file size when unresolvable) minus the bytes that call returned, floored at 0, at 4 bytes =
-1 token. It is not a measured counterfactual. No network, no writes. `--transcript <path>` narrows
+shell `grep|find|cat|head|tail|sed|awk`), observed result bytes, session tokens reported by transcript
+`usage`, and **observed follow-up** rates with a signed modeled balance, explicitly not measured savings.
+
+A shell call counts as exploration only when the LEADING stage of one of its pipelines runs a
+locate tool: `grep -rn foo . | head` does, `go test ./... 2>&1 | tail -40` does not, and a write
+(`cat > file`, a here-document, `tee`, `sed -i`) never does. `entire sem edges|symbols` counts as a
+graph call, like `entire graph <verb>`.
+
+The headline reports **observed follow-up**, an observational proxy: each observed
+`query`/`search`/`neighbors`/`impact` result is classified by the next 5 tool calls issued AFTER
+its delivery, in the same transcript — error, ineligible (empty or no file named), re-query
+(graph lookup, `Grep`, `Glob`, shell search), follow-up read of a named file (overlapping lines /
+different region / unknown span / shared), censored (transcript ended first), or no follow-up. Every class
+is counted in one reconcilable denominator (`graph_locate_*`, `*_rate`). The signed
+`modeled_balance_*` credits only no-follow-up results, and only under the stated assumption that
+each replaced one average exploration result; absence of a follow-up is not an observed avoided
+call. Path overlap is a suffix match on extension-bearing paths named by result rows;
+coverage diagnostics, VERIFY and source-body mentions name no located file. One read is
+span-attributed to one result and counted as shared for other results naming that file.
+
+The legacy 1:1 model (`--verbose`, `estimated_savings_*`) assumes each observed locate result replaces ONE
+exploration result, priced using that session's average exploration bytes/result, then subtracts
+graph result bytes. The 1:1 substitution is unvalidated; bytes/4 is only a rough token estimate.
+Queries, output truncation and task quality are not controlled, so this does not establish causal
+savings. `estimated_savings_est_tokens_unfloored` keeps negative sessions, and
+`sessions_with_savings_comparison` distinguishes an available zero from no comparison. The status
+line reads `modeled_balance_est_tokens` (net, signed) and `gross_covered_est_tokens` (gross).
+Legacy positive-only savings, percentage and graph-first JSON fields remain for compatibility;
+they are not human-facing evidence of savings or behavior. No network; local parse-cache writes
+can be disabled with `--no-cache`.
+`--transcript <path>` narrows
 the whole report to one session (that transcript plus its `<session>/subagents/*.jsonl`), which is
-what `scripts/entire-graph-statusline.sh` renders as a live Claude Code status line badge.
+the scope `entire graph statusline` renders as a live Claude Code status line, in tokens only,
+after the indexed graph's size (`N nodes | M edges`, shown only when HEAD itself is indexed).
+The status line is opt-in: `entire graph setup` asks at a terminal (default no) before installing
+it in `.claude/settings.local.json`, and never when another settings scope already defines one;
+`entire graph setup --statusline` installs it without asking, overriding a shared or user line,
+and `entire graph setup --no-statusline` skips it.
 
 **When:** a human asks what the graph is buying them. Agents should not run it as part of a coding task.
 
@@ -163,20 +218,24 @@ what `scripts/entire-graph-statusline.sh` renders as a live Claude Code status l
 
 ## Repository-specific workflow
 
-Follow `.entire/agent-guide.md`, generated from repository state. Graph-only
-instructions start needed discovery with
-`entire graph query --repo . --profile full --query "<task>"`.
-Combined instructions begin substantive orientation with
+Follow `.entire/agent-guide.md`, generated from repository state. Both Graph-only
+and combined instructions make the same obligation: the first action on any task that
+requires finding code is a Graph query,
+`entire graph query --repo . --profile full --head --format agent --max-context-bytes 4096 --query "<task>"`,
+and each later locate or relationship question also goes through Graph (`def`,
+`neighbors`, `impact`, all with `--head`), with grep reserved for literal text.
+That holds for small edits, follow-ups, tasks that already name the file, and tasks
+where a Brain brief has already reported locations — a brief reports where code is,
+not what depends on it. Combined instructions also begin substantive orientation with
 `entire brain brief "<task>" --json` unless equivalent task context is available.
-Reuse useful brief locations; do not require a redundant Graph query. Use Graph
-for additional discovery, structural analysis, and semantic revision comparisons,
-and Brain for retained knowledge, prior decisions, and checkpoint/session history.
+Use Graph for discovery, structural analysis, and semantic revision comparisons, and
+Brain for retained knowledge, prior decisions, and checkpoint/session history.
 
-Direct source inspection is appropriate when locations are sufficient. Skip
-ceremonial queries for small edits and follow-ups. Current source and executed
-tests establish present behavior; historical answers explain prior intent.
-Investigate disagreements. Ordinary query failures do not authorize automatic
-installation, configuration, or repair. See [the contract](docs/agent-coordination.md).
+Current source and executed tests establish present behavior; historical answers
+explain prior intent. Investigate disagreements. A failed query is reported and falls
+back to direct source inspection for that query only — it does not retire the tool for
+the session — and does not authorize automatic installation, configuration, or repair.
+See [the contract](docs/agent-coordination.md).
 
 ## Operating doctrine
 
@@ -211,7 +270,7 @@ mise run test    # go test ./...
 mise run check   # fmt + vet + race tests + build
 ```
 
-Contract rules that must not break: schema `1.x` is frozen and additive-only (`docs/adr/0001-ga-schema-contract.md`); the provider is **no-egress** (never add remote fetches, hosted API calls, telemetry, or runtime grammar downloads); `compound-v1` symbol IDs must stay stable across ordinary edits; unsupported/unparseable files must surface as machine-readable partial failures, never silent drops. All logic lives under `internal/` (`sem` = parsing/graph/search, `cli` = hand-rolled dispatch, `gitutil` = git subprocess); `cmd/entire-graph/main.go` is a thin entry point. The plugin manifest (`entire-plugin.yml`) registers the subcommand `graph`, so users type `entire graph ...`. This project was **previously named `entire-sem`** — do not reintroduce the old name. **Entire Brain** (`entire-brain`) is the separate downstream consumer of this provider's NDJSON — not an old name for this project.
+Contract rules that must not break: schema `1.x` is frozen and additive-only (`docs/adr/0001-ga-schema-contract.md`); the provider is **no-egress** (never add remote fetches, hosted API calls, telemetry, or runtime grammar downloads); `compound-v1` symbol IDs must stay stable across ordinary edits, and any parser change that RE-KEYS existing symbols must bump `IdentityRevision` (`internal/sem/provider.go`) in the same commit — the record and search caches are keyed on the git tree of the source, which a parser edit does not change, so without the bump upgraded users keep being served the old symbols from a stale cache and the fix is invisible; unsupported/unparseable files must surface as machine-readable partial failures, never silent drops. All logic lives under `internal/` (`sem` = parsing/graph/search, `cli` = hand-rolled dispatch, `gitutil` = git subprocess); `cmd/entire-graph/main.go` is a thin entry point. The plugin manifest (`entire-plugin.yml`) registers the subcommand `graph`, so users type `entire graph ...`. This project was **previously named `entire-sem`** — do not reintroduce the old name. **Entire Brain** (`entire-brain`) is the separate downstream consumer of this provider's NDJSON — not an old name for this project.
 
 ### Working in a scratch worktree: adopt the session first
 

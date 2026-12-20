@@ -1,11 +1,15 @@
 package sem
 
 import (
+	"bufio"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	hashpkg "hash"
+	"io"
 	"io/fs"
 	"math/rand/v2"
 	"os"
@@ -29,6 +33,20 @@ type cacheEntry struct {
 
 func newCacheEntry(cacheDir, family, version, key string) (cacheEntry, error) {
 	return newDerivedCacheEntry(cacheDir, family, version, "", key)
+}
+
+// newCacheStreamEntry addresses the raw byte sidecar of a cache entry: a gzip
+// stream stored beside the `.json.gz` envelope rather than inside it. Keeping
+// bulk bytes out of the JSON envelope is what lets a producer spool them to
+// disk as they arrive instead of holding the whole stream in memory to encode
+// one field.
+func newCacheStreamEntry(cacheDir, family, version, key string) (cacheEntry, error) {
+	entry, err := newDerivedCacheEntry(cacheDir, family, version, "", key)
+	if err != nil {
+		return cacheEntry{}, err
+	}
+	entry.relative = filepath.Join(family, version, key+".stream.gz")
+	return entry, nil
 }
 
 // newDerivedCacheEntry addresses an artifact that was DERIVED from another entry
@@ -253,24 +271,35 @@ func (entry cacheEntry) open() (*os.File, error) {
 // portable os.Root cannot also pin the object's lexical ancestry, and that process already has the
 // authority needed to move existing cache artifacts through the same namespace.
 func (entry cacheEntry) write(temporaryPrefix string, value any) error {
-	if err := os.MkdirAll(entry.root, 0o700); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(entry.root)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
+	_, err := entry.writeValue(temporaryPrefix, value, false)
+	return err
+}
 
-	directory, err := openCacheDirectory(root, filepath.Dir(entry.relative))
+// cacheDigest is the SHA-256 of an artifact's bytes as stored: the gzip stream, not the JSON.
+type cacheDigest [sha256.Size]byte
+
+// String is the one spelling of a digest everywhere it is embedded or
+// compared: lowercase hex, untruncated.
+func (d cacheDigest) String() string { return hex.EncodeToString(d[:]) }
+
+// writeDigest is write, also returning the digest of the bytes it installed. A caller that must
+// know its artifact landed intact compares that with entry.digest instead of decoding the file
+// back, which would hold a second copy of the value in memory beside the one it just wrote.
+func (entry cacheEntry) writeDigest(temporaryPrefix string, value any) (cacheDigest, error) {
+	return entry.writeValue(temporaryPrefix, value, true)
+}
+
+// writeValue hashes only explicit verified persists; interactive cache writes need no digest.
+func (entry cacheEntry) writeValue(temporaryPrefix string, value any, withDigest bool) (cacheDigest, error) {
+	directory, err := openCacheEntryDirectory(entry)
 	if err != nil {
-		return err
+		return cacheDigest{}, err
 	}
 	defer directory.Close()
 
 	temporary, temporaryName, err := createRootTemp(directory, temporaryPrefix)
 	if err != nil {
-		return err
+		return cacheDigest{}, err
 	}
 	removeTemporary := true
 	defer func() {
@@ -282,31 +311,81 @@ func (entry cacheEntry) write(temporaryPrefix string, value any) error {
 	// content, so set the mode explicitly rather than inheriting whatever the umask allowed.
 	if err := temporary.Chmod(0o600); err != nil {
 		_ = temporary.Close()
-		return err
+		return cacheDigest{}, err
 	}
-	writer := gzip.NewWriter(temporary)
-	encoder := json.NewEncoder(writer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
+	// The digest covers exactly the bytes handed to the file. The gzip stream is buffered on the
+	// way in so the encoder's many small flushes do not each become a write system call.
+	var digestHash hashpkg.Hash
+	var destination io.Writer = temporary
+	if withDigest {
+		digestHash = sha256.New()
+		destination = io.MultiWriter(temporary, digestHash)
+	}
+	buffered := bufio.NewWriterSize(destination, 1<<16)
+	writer := gzip.NewWriter(buffered)
+	if err := encodeCacheValue(writer, value); err != nil {
 		_ = writer.Close()
 		_ = temporary.Close()
-		return err
+		return cacheDigest{}, err
 	}
 	if err := writer.Close(); err != nil {
 		_ = temporary.Close()
-		return err
+		return cacheDigest{}, err
+	}
+	if err := buffered.Flush(); err != nil {
+		_ = temporary.Close()
+		return cacheDigest{}, err
 	}
 	if err := temporary.Close(); err != nil {
-		return err
+		return cacheDigest{}, err
 	}
 	// Rename, not a write through the destination: renameat replaces a symlink sitting at the
 	// artifact name instead of following it, so the one component an attacker can predict without
 	// planting a directory cannot redirect the bytes either.
 	if err := directory.Rename(temporaryName, filepath.Base(entry.relative)); err != nil {
-		return err
+		return cacheDigest{}, err
 	}
 	removeTemporary = false
-	return nil
+	var digest cacheDigest
+	if digestHash != nil {
+		copy(digest[:], digestHash.Sum(nil))
+	}
+	return digest, nil
+}
+
+// digest streams the artifact as a reader sees it, through the same confined open, and returns
+// the SHA-256 of its bytes. Memory is one copy buffer whatever the artifact's size.
+func (entry cacheEntry) digest() (cacheDigest, error) {
+	file, err := entry.open()
+	if err != nil {
+		return cacheDigest{}, err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return cacheDigest{}, err
+	}
+	var digest cacheDigest
+	copy(digest[:], hash.Sum(nil))
+	return digest, nil
+}
+
+// openCacheEntryDirectory opens the confined directory an entry's artifacts
+// live in: it creates the cache root, walks each component through the
+// redirect checks below, and hands back the held directory. Every writer of an
+// entry-adjacent artifact (the entry itself, the records spool, the search
+// store sidecar) goes through this one walk so the symlink threat model
+// documented on writeValue covers them all.
+func openCacheEntryDirectory(entry cacheEntry) (*os.Root, error) {
+	if err := os.MkdirAll(entry.root, 0o700); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(entry.root)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return openCacheDirectory(root, filepath.Dir(entry.relative))
 }
 
 // openCacheDirectory creates and opens each component of the entry's directory beneath root,

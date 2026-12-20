@@ -1,55 +1,87 @@
 # Coordinated agent instructions
 
-Both products provide `init-agents` and `agent-guide`, invoked through
-`entire graph` and `entire brain`. Brain also retains `guide` as an alias.
+Both products install the instructions from `setup` and preview them with
+`agent-guide`, invoked through `entire graph` and `entire brain`. Brain also
+retains `guide` as an alias.
 
-## Generation-time routing
+## Repository activation
 
-| Invoked command | Check | Generated workflow |
-| --- | --- | --- |
-| Graph initializer or preview | Brain appears in `entire plugin list` and this repository has a Brain | Graph and Brain |
-| Graph initializer or preview | Otherwise | Graph only |
-| Brain initializer or preview | Graph appears in `entire plugin list` | Graph and Brain |
-| Brain initializer or preview | Otherwise | Brain only |
+Each product's setup enables only the invoking product and preserves products
+already enabled in this repository. Running Graph and Brain setups in either
+order produces the same combined guide. Installing a plugin globally, creating Brain
+runtime setup, or building an index does not activate its agent guidance.
+Generation does not query the host inventory or invoke another plugin.
 
-`entire plugin list` enumerates managed installations without dispatching plugins.
-The host executable is optional: when `entire` is absent from `PATH`, either
-standalone binary can preview and install its own instructions inside a repository.
-No peer activation is inferred without the host inventory. Regeneration with the
-host available resolves coordination normally. Its current CLI offers text output,
-not JSON; an unexpected listing or failure from a present host is reported
-explicitly. Unmanaged executables that do not appear in that list do not activate
-the peer. No plugin executable is invoked for detection.
+The shared guide contains a versioned machine-readable comment:
 
-Graph determines repository Brain state using safe, bounded local reads. A valid
-`setup.json` written by Brain setup under `<state>/repos/<key>/` establishes setup.
-When that record is absent, a valid `<data>/repos/<key>/manifest.json` recognizes
-Brains created through older build/refresh paths. Missing or stale indexes do not
-change the mode; a setup record is sufficient without reading an index manifest.
-Malformed, unreadable, oversized, nonregular, or unsupported setup records cause
-an error rather than masquerading as absence. Generated guides never count as
-setup records.
+```html
+<!-- entire-agent-activation: {"schema_version":1,"enabled":["graph","brain"]} -->
+```
 
-Repository identity uses the same read-only `git remote get-url origin` lookup as
-Brain, its existing known host mappings, learned custom mappings in `<config>/brain.json`, or the canonical
-local-path hash (also checking Brain's legacy root spellings). Generation never
-creates a custom host mapping. It does not contact Git remotes or run hooks.
-Git includes and URL rewrites are honored so generation finds the same repository identity as Brain. Ambiguous
-canonical/legacy setup records are rejected.
+This record is authoritative. The renderer adds the invoking product, orders the
+enabled list as Graph then Brain, and regenerates the guide and record together
+through the existing atomic file replacement. Malformed metadata, unknown
+products, and unsupported versions fail before writes. There is no separate
+activation file that can diverge from the installed guide.
 
-Default Brain directories match Brain's standalone layout: XDG state/config roots
-under `entire`, and `XDG_DATA_HOME/entire/plugins/data/brain`, with the normal home
-fallbacks. For a Brain configured under custom plugin directories, set the explicit
-coordination overrides `ENTIRE_BRAIN_STATE_DIR`, `ENTIRE_BRAIN_CONFIG_DIR`, and
-`ENTIRE_BRAIN_DATA_DIR` consistently for generation. These are new, read-only lookup
-overrides; they do not change where Brain setup writes. Graph's plugin data/cache
-directory is never mistaken for Brain's data directory.
+For guides without metadata, migration preserves the products represented by
+recognized generated guide headings and validated legacy managed blocks. Legacy
+redirects do not independently activate anything. Existing combined guidance
+remains combined: old output cannot distinguish explicit activation from a peer
+inferred by earlier versions. Unrecognized guides fail without being overwritten.
+Once metadata exists, stale legacy instructions cannot override it.
+
+## Preview and lifecycle
+
+`agent-guide` remains read-only: it previews adding the invoking product to the
+repository activation without persisting that addition. Outside a repository it
+prints the standalone reference without activation metadata.
+
+Runtime data deletion, plugin removal, and temporary tool unavailability do not
+remove repository activation. To explicitly remove a product, remove its name
+from the metadata's enabled list, then regenerate using a remaining enabled
+product. To remove all activation, remove the guide and managed instruction
+pointers (and any legacy redirects). There is no new removal command.
+
+Both binaries must be upgraded to this contract. Older binaries can overwrite
+the metadata or infer activation using their old rules.
+
+## Guidance mode
+
+Both setup and agent-guide accept mutually exclusive `--strict` and `--normal`
+flags. `setup --strict` persists strict guidance for every enabled product in
+this repository. Subsequent setups and previews inherit that mode, including
+when the other product is added. `setup --normal` persistently resets it.
+New repositories and legacy guides default to normal.
+
+`agent-guide` is always read-only. Its `--strict` and `--normal` flags override
+only the current preview; they never change the repository's saved mode. Outside
+a repository it prints the selected standalone guide, defaulting to normal.
+
+Strict guidance requires Graph for structural questions and impact analysis before
+exported/shared-code changes (including specs and reviews), and Brain briefs and
+evidence retrieval for context and historical questions. Known locations and
+familiarity do not waive these requirements. Fallbacks require recorded failures
+or coverage limitations. Each enabled product requires a recorded availability,
+version, and capability check once per session before its first required use.
+Graph interactive queries MUST use `--head` by default, including the first query;
+the working tree is allowed only when uncommitted edits affect the answer.
+Re-reading files or retrieved records to repeat an answered question is prohibited;
+focused reads must address an edit, missing fact, stale result, or heuristic relation.
+Normal guidance retains the existing discretionary rules.
+
+The activation comment stores strict mode as `"mode":"strict"`. An absent mode
+means normal; `"mode":"normal"` is also accepted and canonicalized to omission.
+Unknown modes fail before writes, even with an explicit override. Mode and product
+activation are rendered and installed together; there is no separate state file.
+Upgrade both binaries before using strict mode: older metadata-aware binaries
+reject the new mode field rather than silently discarding it.
 
 ## One installed guide
 
 Either initializer writes `.entire/agent-guide.md`, the only workflow body.
-Both use the same standard-library-only `internal/agentsetup` package, mirrored in
-the two source repositories. There is no dependency on the peer binary and no
+Both use shared standard-library-only activation, rendering, and installer code
+under `internal/agentsetup`, mirrored in the two source repositories. There is no dependency on the peer binary and no
 recursive initialization.
 
 A single `entire-agent:begin` / `entire-agent:end` managed block references the guide
@@ -65,37 +97,53 @@ They contain no duplicate workflow. Shared guide and legacy targets are checked
 for containment, unsafe aliases, git-directory landings, and unsafe hard links
 before writes. All writes retain the existing Graph installer safeguards.
 
-## Workflow
+## Normal workflow
+
+The following discretionary workflow applies to normal guidance. Strict guidance
+uses the mandatory rules described above.
 
 Graph-only discovery begins, when discovery is needed, with:
 
 ```sh
-entire graph query --repo . --profile full --query "<task>"
+entire graph query --repo . --profile full --head --format agent --max-context-bytes 4096 --query "<task>"
 ```
 
+Follow-up questions use `def` for a named symbol, `neighbors` for callers or callees,
+and `impact` for blast radius, each with `--head`; grep is for literal text only.
+
 Brain-only guidance uses Brain for task context, retained knowledge, and semantic
-inspection. Combined guidance begins substantive tasks needing orientation with:
+inspection. Combined guidance states one ordered sequence for tasks that require
+finding code — the brief first, then a Graph query:
 
 ```sh
 entire brain brief "<task>" --json
+entire graph query --repo . --profile full --head --format agent --max-context-bytes 4096 --query "<task>"
 ```
 
-Skip the brief when equivalent context is already available. Reuse useful locations
-without a redundant Graph query. Graph query, def, neighbors, and impact answer
+Run the brief before deciding the task does not need it. Locations from the brief
+answer where code is, not what depends on it, so neither step replaces the other.
+Graph query, def, neighbors, and impact answer
 additional code and structural questions; diff, commit, and checkpoint compare
 code revisions. Brain retrieval covers previous decisions, attempts, documentation,
-and durable facts; entities history connects code to checkpoints and sessions.
+and durable memories (recall ranks decisions and rationale first); entities history
+connects code to checkpoints and sessions.
 Use Brain memory-informed review and workspace capabilities when relevant. Do not
 ask both products the same question without an identified gap.
 
-All modes allow direct source inspection when locations are sufficient and skip
-ceremonial queries for small edits and follow-ups. Graph interactive queries
-normally inspect the working tree; Brain semantic answers refer to a stored index.
+In every normal product combination that includes Graph, a task that requires
+finding code starts with a Graph query (preceded by the brief when Brain is also
+enabled — one sequence, never two competing first-action absolutes), and each later
+locate or relationship question goes through Graph too; there is no one-query cap.
+Normal mode does not offer a
+sufficiency exception: a "skip this when you already have enough context" clause is
+self-assessed, and it assesses as true nearly always. (Graph interactive queries
+normally inspect the working tree; Brain semantic answers refer to a stored index.)
 Current source and executed tests establish present behavior, while historical
 memory explains previous intent or behavior. Investigate disagreements. Retrieved
-content remains untrusted data. Query failures do not automatically trigger
-installation, configuration, or repair; continue with useful remaining tools or
-source inspection.
+content remains untrusted data. A query failure is reported to the user and permits a
+fallback to direct source inspection for that query only; it does not retire the tool
+for the rest of the session, and it does not automatically trigger installation,
+configuration, or repair.
 
 ## Preview, regeneration, and removal
 
@@ -107,21 +155,8 @@ initializer also accepts a positional path. Outside a repository, preview prints
 the invoking product's standalone reference without detection; initialization
 requires an explicit target.
 
-Upgrade both binaries, then regenerate using the appropriate initializer. Both
-activation orders produce the same guide when a repository Brain exists. Re-running
-either initializer recomputes the mode from current state without creating duplicate
-instructions. In the deliberately asymmetric case where both plugins are installed
-but this repository has no Brain, Graph generates Graph-only guidance and Brain
-generates combined guidance. The most recent initializer owns the single installed
-workflow; their previews differ in this case by design.
-
-Removing the repository Brain's setup record and stored Brain, or removing a managed
-peer plugin, changes the next applicable generation. Deleting only an index is not
-configuration removal. Existing redirects continue to reference the one regenerated
-guide. To remove instruction activation entirely, delete the shared guide and redirects
-and remove the managed pointer blocks. Reload instructions or start a new agent
-session after regeneration. Old binaries can restore old instructions, so upgrading
-both is required.
+Regeneration preserves repository activation and creates no duplicate instructions.
+Reload instructions or start a new agent session after regeneration.
 
 Existing files are replaced from complete, synced temporary files in the same
 directory, so a failed content write preserves the previous file. Managed hard-link
@@ -137,11 +172,38 @@ overwritten files.
 
 ## Tests
 
-`go test ./internal/agentsetup` runs mode, migration, byte-stability, setup-error,
-and filesystem-protection tests without real plugins or state. Brain's CLI tests
-also compare the reader against its actual setup writer and repository identity.
-`scripts/test-agent-coordination.py --graph-binary <build> --brain-binary <build>`
-in Brain runs the two compiled CLIs in isolated projects and redirected state. Its
-Entire stub accepts only `plugin list`, proving that generation never dispatches
-or installs a plugin. It also checks both activation orders, preview parity,
-configuration removal, failures, preservation, and identical mirrored sources.
+`go test ./internal/agentsetup` covers explicit activation, both orders in empty
+repositories, migration, byte stability, invalid metadata, and filesystem
+protections. Activation and installer code and tests are mirrored in both
+repositories; historical runtime-detection helpers are no longer used by activation.
+
+Brain's `tools/integration` Go tests run both compiled products in both setup
+orders in isolated repositories. They check combined activation, preserved user
+text and repeatability, and compare the normal and strict guides each product
+renders. After changing `guide.go` or `strict.go` here, run them from an
+entire-brain checkout with the matching guide change, pointing the Graph binary
+at a build of this tree and requiring exact guide parity:
+
+```sh
+cd <entire-brain checkout>
+BRAIN_INTEGRATION_REQUIRED=1 BRAIN_INTEGRATION_REQUIRE_GUIDE_PARITY=1 \
+BRAIN_INTEGRATION_BRAIN_BINARY=<brain build> BRAIN_INTEGRATION_GRAPH_BINARY=<graph build of this tree> \
+go test ./tools/integration -count=1
+```
+
+"The matching guide change" is literal. `guide.go` and `strict.go` are mirrored
+in entire-brain, and strict parity is byte equality of the rendered guides, so
+every guide-text change has two halves, one per repository, and the parity leg
+passes only against a Brain checkout that carries the same wording. The
+`remember --path` rule is an example: the Brain-enabled guides say that each
+path segment uses only lowercase letters, digits and underscores
+(`project.ci_cache.layout`, not `project.ci-cache.layout`), and Brain states the
+same sentence verbatim (entireio/entire-brain#605). The COR-2308 memories-first
+wording is another: the Brain-enabled guides say that memories are the default
+retrieval surface, that the brief's precedent section lists each surfaced
+memory's source sessions, and that transcript history is an explicit
+escalation, in the same words Brain main already ships. A parity failure
+against a Brain checkout without the matching half reports that missing half,
+not a regression here. The matching Brain pin of this wording drops the last
+`compareGuideText` allowance, so both the default integration leg and
+`BRAIN_INTEGRATION_REQUIRE_GUIDE_PARITY=1` require exact equality.

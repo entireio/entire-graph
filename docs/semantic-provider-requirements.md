@@ -7,7 +7,7 @@ Entire Graph owns everything repository-local: tree-sitter parsing and
 semantic extraction, repository indexing and its derivative caches, cache
 freshness for one requested repository view, the interactive query surface
 (`query`, `def`, `explain`, `neighbors`, `impact`), and distribution of the
-agent instruction files via `init-agents`. Entire Brain owns durable and
+agent instruction files via `setup`. Entire Brain owns durable and
 cross-repository state: persistence of ingested snapshots, memory that
 outlives one command, cross-project reconciliation, and the MCP/presentation
 surfaces built on top. The boundary rationale is in
@@ -305,6 +305,23 @@ Relation vocabulary:
   parser captured enough signature text to classify the reference.
 - `HANDLES_ROUTE` — a handler registers an HTTP route (path on a line carrying
   routing context: a verb/route method call or mapping decorator).
+  A Go route whose router is served under a prefix the source does not show
+  (a struct field holding a router, a `*fiber.App` or `*chi.Mux` parameter, a
+  `ServeMux` handed to a wrapper such as `otelhttp.NewHandler`) is emitted with
+  the path relative to that router, confidence lowered by 0.2 (0.66 named
+  handler, 0.5 enclosing symbol), `resolution: pattern` and a
+  `ROUTE_PREFIX_UNRESOLVED` warning code; it is not matched to `HTTP_CALLS`. A
+  router the source shows being rewritten (`http.StripPrefix`, rewrite
+  middleware, a stripping helper) or mounted where the prefix cannot be
+  composed is omitted.
+  Go receiver writes and address escapes follow lexical bindings: a shadowing
+  local or closure parameter does not invalidate an outer router with the same
+  name. If the route walk exhausts its work budget, registrations for that file
+  are omitted and `E_GO_ROUTE_BUDGET_EXCEEDED` reports the completeness loss.
+  Route masking shares that budget and masks the whole file on exhaustion.
+  Wrapped `Mount` arguments make nested router placement unknown. Losing a
+  captured middleware value's identity preserves evidence that it may rewrite
+  paths, so escaped or reassigned closures cannot invent bare routes.
 - `HANDLES_GRPC` / `HANDLES_GRAPHQL` / `HANDLES_TRPC` — service boundary edges
   from protobuf RPC declarations, GraphQL operation literals, JS/TS GraphQL
   resolver-map fields and modular resolver root objects (`Query`, `Mutation`,
@@ -340,7 +357,11 @@ Relation vocabulary:
   as Go `go` statements, JavaScript/TypeScript/Python `await`, and common
   spawn/promise patterns when the target resolves to a known symbol.
 - `FILE_CHANGES_WITH` — bounded local git co-change edge between files that
-  repeatedly changed together in recent history.
+  repeatedly changed together in recent history. When that history cannot be
+  read (for example a partial clone whose history needs a missing blob for
+  rename detection), the snapshot has none of these edges and says so with a
+  `W_COCHANGE_HISTORY_UNAVAILABLE` warning carrying Git's reason, so an empty
+  co-change answer reads as unknown rather than uncoupled.
 - `TESTS` — a test function maps to the unit it covers by naming convention
   (`TestFoo`/`testFoo` → `Foo`, `test_foo` → `foo`, `FooTest`/`FooSpec` → `Foo`)
   when the subject resolves to a non-test function/method/type.
@@ -373,6 +394,9 @@ allowed as human detail, but every warning needs:
 - severity
 - file path when applicable
 - effect on semantic completeness
+- effect scope (`file` or `snapshot`, schema 1.6): whether what the diagnostic
+  says may be missing is confined to the file it names; see
+  [snapshot format](snapshot-format.md#diagnostic-effect-scope-schema-16)
 - optional human detail
 
 One parser failure should not fail a whole-repo snapshot. The provider should
@@ -389,6 +413,19 @@ provider applies a per-file parser input cap to avoid pathological generated
 files dominating large-repo runs. Files above the cap still emit file records,
 but symbol parsing is skipped and an `E_FILE_TOO_LARGE` partial failure is
 reported.
+
+A grammar that lags its language is not a malformed file. When the bundled
+tree-sitter Go grammar recovers a file from errors but `go/parser` accepts the
+same bytes (Go 1.26's `new(expr)` is the known case), the file is valid Go, and
+the provider reports a `W_GO_GRAMMAR_GAP` warning naming it instead of an
+`E_PARSE_ERROR` partial failure. The warning does not count against
+completeness; its effect says that facts inside the construct the grammar could
+not parse may be missing. The same decision reaches the snapshot, search and
+`diff` paths, including the `diff` dependents scan. Go that `go/parser` rejects
+keeps `E_PARSE_ERROR`. So does valid Go whose recovery lost a declaration: when
+`go/parser` finds a top-level function, method or defined type the recovered
+tree has no symbol for, a fact is known to be missing, so the file stays a
+counted `E_PARSE_ERROR` partial failure whose `detail` names what was lost.
 
 ## Git Subprocess Configuration Boundary
 
@@ -408,13 +445,27 @@ Repository-local configuration remains available for structural settings
 required to read the selected repository, but the bounded metadata preflight
 rejects active `[include]` and `[includeIf]` sections before Git starts,
 including sections in `config.worktree` when `extensions.worktreeConfig`
-enables it. The same preflight parses and checks an active `core.worktree` path.
-It also rejects active partial-clone/promisor
+enables it. The one exception is a single plain `[include]` in the repository
+config whose `path` is a bare filename beside that config: the preflight opens
+that file with the same rooted, regular-file, no-symlink and size checks, and
+applies the same checks to its contents where Git reads them. Any other include
+(a directory component, `~`, `%(prefix)/`, a second include, an include inside
+the included file, `[includeIf]`, or a missing or unreadable file) is still
+rejected. Git also reads the repository config directly during setup. The
+preflight checks both `core.worktree` paths if the two reads disagree and
+checks `config.worktree` if either read enables it.
+It also detects active partial-clone/promisor
 configuration: `extensions.partialClone`, a true `remote.*.promisor`, or any
-`remote.*.partialCloneFilter`. Git before 2.45 can inspect a local or UNC
-promisor URL before applying the transport deny-list, so partial clones are
-refused across the supported Git range rather than weakening no-egress on older
-clients.
+`remote.*.partialCloneFilter`. Such a repository is admitted only when the Git
+that runs in it is proven to honour the `GIT_NO_LAZY_FETCH=1` every provider
+subprocess sets: Git 2.45.1 or newer, or the 2.39.4+, 2.40.2+, 2.41.1+,
+2.42.2+, 2.43.4+ and 2.44.1+ backport lines of git/git@7b70e9efb18c, which check it in
+`fetch_objects()` before any lazy fetch starts. A missing promised object then
+fails locally and no fetch process is started. Every other release, including
+2.45.0 (whose rename-detection prefetch ignores the variable), can start the
+fetch and inspect a local or UNC promisor URL before applying the transport
+deny-list, so partial clones are refused on it rather than weakening no-egress.
+An unknown or unparseable Git version is refused.
 
 Command-scope configuration must set selected-path `safe.directory` entries,
 `core.fsmonitor=false`,
@@ -440,7 +491,18 @@ traversal ceiling. A nested marker routes to the existing bounded filesystem
 fallback only after the full preflight proves that no other directory is a
 mount or traversable redirect. Unreadable local subtrees retain the fallback's
 warned omission while the preflight checks every other reachable directory.
-Redirects, mount boundaries, cancellation, and traversal ceilings fail closed.
+Redirects, mount boundaries, cancellation, and traversal ceilings fail closed,
+except that on Linux a directory that is itself a mount point is skipped without
+being opened: Git enumeration is declined, the filesystem fallback prunes the
+directory unread and reports `W_WALK_MOUNT_SKIPPED` (snapshot-scoped), source
+reads at or below it are refused and every read opens its file refusing any
+symlink or mount crossing on the way, neither repository-ignore accounting nor the
+`.git` pointer sweep over pruned trees enters it, working-tree `git grep` is not
+used, and Git-structured directories are excluded fail-closed because a `.git`
+pointer inside the mount cannot be read. Only a mount that a fresh read of the
+kernel's mount table names at the final component of a directory being opened,
+and at no component before it, qualifies; anything else that crosses a mount
+still fails closed.
 Fallbacks selected by earlier Git failures pass through the same safety gate.
 The provider exposes this filesystem-traversal gate to local consumers such as
 `stats`, so a non-provider fallback cannot silently reintroduce mount traversal.
@@ -473,6 +535,24 @@ following bounds are enforced:
   overrides; negative removes it). Truncation is deterministic in sorted path
   order and always reported as `W_FILE_LIMIT`, naming the real count, the limit
   and the override.
+- **Cancellation** — a cancelled context, or a deadline on the caller's own
+  context, stops `snapshot`, `symbols` and `edges` cooperatively: the parse and
+  relation phases poll it, and so do the content reader they share, so work
+  stops within one in-flight file read or parse per worker. A stopped run
+  returns the context's error and never emits a summary record, so a consumer
+  can tell a stopped stream from a complete one, and nothing it produced is
+  cached or served to a later query.
+  When SIGINT/SIGTERM caused the cancellation the CLI exits with status 130/143;
+  a signal that races with a command that nevertheless completes keeps that
+  success, and an independent command error keeps its own status. There is no
+  wall-clock ceiling on indexing: a deadline that should bound a run belongs on
+  the caller's context or a supervisor, and its expiry is an error, not a
+  truncation.
+- **Truncated snapshots are never cached** — every cache writer (the record
+  cache's `ProviderRecordsCacheTransaction.Store` and all three search snapshot
+  writers) refuses a snapshot carrying `E_ANALYSIS_BUDGET_EXCEEDED`, and the
+  CLI says so on stderr. The checks live in the writers so a new call site
+  cannot reintroduce the hole.
 - **Git worktree discovery cap** — each index, eligible-worktree, or explicitly
   requested ignored-worktree listing accepts at most 1,000,000 raw
   NUL-delimited records and 256 MiB including delimiters. These listings must
@@ -560,9 +640,10 @@ reproduce every Git-only policy and excluded files can therefore be present.
 - relation support per profile (`relation_support_by_profile`): the relation
   types each indexing profile emits (`full`, `fast`, `syntax-only`).
 - heuristic relation types (`heuristic_relation_types`): relations such as
-  `HANDLES_ROUTE` and `HANDLES_TOOL` that are detected by file-path and body
-  patterns rather than per-language grammar, so they are not attributed to a
-  single language.
+  `HANDLES_ROUTE` and `HANDLES_TOOL` that are detected by file-path, body or
+  name patterns rather than per-language grammar, so they are not attributed
+  to a single language. (`HANDLES_TOOL` reads only the handler's name and
+  signature, never its body text.)
 - unsupported-but-detected language hints when available
 - whether optional local-only features are available
 - whether any feature would require network access

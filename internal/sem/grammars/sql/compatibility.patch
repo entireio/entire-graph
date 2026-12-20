@@ -1,0 +1,211 @@
+diff --git a/grammar.js b/grammar.js
+index 7b5005a..ea9d344 100644
+--- a/grammar.js
++++ b/grammar.js
+@@ -23,6 +23,7 @@ export default grammar({
+   ],
+
+   conflicts: $ => [
++    [$.identifier, $.object_id],
+     [$.object_reference, $._qualified_field],
+     [$.field, $._qualified_field],
+     [$._column, $._qualified_field],
+diff --git a/grammar/expressions.js b/grammar/expressions.js
+index aabbb85..889bdba 100644
+--- a/grammar/expressions.js
++++ b/grammar/expressions.js
+@@ -440,6 +440,7 @@ export default {
+   bang: _ => '!',
+
+   identifier: $ => choice(
++    $._keyword_object_id,
+     $._identifier,
+     $._double_quote_string,
+     $._backtick_quoted_string,
+@@ -450,8 +451,8 @@ export default {
+   // support nordic chars and umlaue
+   _identifier: _ => /[A-Za-z_\u00C0-\u017F][0-9A-Za-z_$\u00C0-\u017F]*/,
+
+-  object_id: $ => seq(
+-    $.keyword_object_id,
++  object_id: $ => prec.dynamic(1, seq(
++    alias($._keyword_object_id, $.keyword_object_id),
+     wrapped_in_parenthesis(
+       seq(
+         alias($._literal_string, $.literal),
+@@ -463,6 +464,6 @@ export default {
+         ),
+       ),
+     ),
+-  ),
++  )),
+
+ };
+diff --git a/grammar/keywords.js b/grammar/keywords.js
+index 6eb3dce..a051a27 100644
+--- a/grammar/keywords.js
++++ b/grammar/keywords.js
+@@ -291,7 +291,7 @@ export default {
+   keyword_statement: _ => make_keyword("statement"),
+   keyword_execute: _ => make_keyword("execute"),
+   keyword_procedure: _ => make_keyword("procedure"),
+-  keyword_object_id: _ => make_keyword("object_id"),
++  _keyword_object_id: _ => make_keyword("object_id"),
+
+   // Hive Keywords
+   keyword_external: _ => make_keyword("external"),
+diff --git a/grammar/statements/alter.js b/grammar/statements/alter.js
+index 7646598..37050d8 100644
+--- a/grammar/statements/alter.js
++++ b/grammar/statements/alter.js
+@@ -419,7 +419,7 @@ export default {
+   alter_type: $ => seq(
+     $.keyword_alter,
+     $.keyword_type,
+-    $.identifier,
++    $.object_reference,
+     choice(
+       $.change_ownership,
+       $.set_schema,
+diff --git a/grammar/statements/select.js b/grammar/statements/select.js
+index ac63e85..2333bbc 100644
+--- a/grammar/statements/select.js
++++ b/grammar/statements/select.js
+@@ -299,7 +299,15 @@ export default {
+       ),
+       optional(
+         seq(
+-          $._alias,
++          choice(
++            $._alias,
++            field('alias', choice(
++              alias($.keyword_pivot, $.identifier),
++              alias($.keyword_unpivot, $.identifier),
++              alias($.keyword_refresh, $.identifier),
++              alias($.keyword_while, $.identifier),
++            )),
++          ),
+           optional(alias($._column_list, $.list)),
+         ),
+       ),
+diff --git a/test/corpus/custom_types.txt b/test/corpus/custom_types.txt
+index d2183ed..0c6120c 100644
+--- a/test/corpus/custom_types.txt
++++ b/test/corpus/custom_types.txt
+@@ -143,7 +143,8 @@ ALTER TYPE boxes RENAME TO cubes;
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (rename_object
+         (keyword_rename)
+         (keyword_to)
+@@ -164,7 +165,8 @@ RENAME ATTRIBUTE width TO height;
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (keyword_rename)
+       (keyword_attribute)
+       (identifier)
+@@ -185,7 +187,8 @@ OWNER TO user2
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (change_ownership
+         (keyword_owner)
+         (keyword_to)
+@@ -205,7 +208,8 @@ SET SCHEMA new_schema
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (set_schema
+         (keyword_set)
+         (keyword_schema)
+@@ -225,7 +229,8 @@ ADD VALUE  IF NOT EXISTS 'color' AFTER 'weight'
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (keyword_add)
+       (keyword_value)
+       (keyword_if)
+@@ -235,6 +240,26 @@ ADD VALUE  IF NOT EXISTS 'color' AFTER 'weight'
+       (keyword_after)
+       (literal))))
+
++================================================================================
++Alter type with a schema-qualified name
++================================================================================
++
++ALTER TYPE "public"."Status" ADD VALUE 'B';
++
++--------------------------------------------------------------------------------
++
++(program
++  (statement
++    (alter_type
++      (keyword_alter)
++      (keyword_type)
++      (object_reference
++        schema: (identifier)
++        name: (identifier))
++      (keyword_add)
++      (keyword_value)
++      (literal))))
++
+ ================================================================================
+ Alter type rename value
+ ================================================================================
+@@ -249,7 +274,8 @@ RENAME VALUE 'weight' TO 'mass'
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (keyword_rename)
+       (keyword_value)
+       (literal)
+@@ -270,7 +296,8 @@ ADD ATTRIBUTE label text
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (keyword_add)
+       (keyword_attribute)
+       (identifier)
+@@ -288,7 +315,8 @@ ALTER TYPE boxes DROP ATTRIBUTE IF EXISTS label
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (keyword_drop)
+       (keyword_attribute)
+       (keyword_if)
+@@ -309,7 +337,8 @@ ADD ATTRIBUTE label varchar(255)
+     (alter_type
+       (keyword_alter)
+       (keyword_type)
+-      (identifier)
++      (object_reference
++        (identifier))
+       (keyword_add)
+       (keyword_attribute)
+       (identifier)

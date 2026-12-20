@@ -7,7 +7,7 @@ Date: 2026-07-03
 
 `entire-graph` emits a semantic index consumed by downstream tools (notably
 `entire-brain`). The wire format carries `schema_version` in `major.minor` form.
-The provider currently advertises **`1.3`** (`internal/sem/provider.go`
+The provider currently advertises **`1.6`** (`internal/sem/provider.go`
 `SchemaVersion`), where the `1.1` minor adds *optional, additive* relation fields
 that tolerant readers ignore. A compatibility policy already exists in the
 [semantic provider requirements](../semantic-provider-requirements.md), but it
@@ -19,7 +19,7 @@ against it and so future changes have clear, non-breaking rules.
 
 ## Decision
 
-**GA ships on schema `1.x`, with `1.3` as the current minor. `1.x` is the frozen,
+**GA ships on schema `1.x`, with `1.6` as the current minor. `1.x` is the frozen,
 stable GA contract.** We do NOT roll back to `1.0`; `1.1` is strictly additive
 over `1.0` and every `1.0` reader already tolerates it.
 
@@ -116,14 +116,48 @@ as a need to refresh derived semantic data. History consumers must also migrate
 previously persisted entity deltas rather than merely append newly parsed ones.
 
 This is one global revision for parser identity rules across all languages.
-The value is a decimal revision encoded as a string, currently `"2"`. Consumers
+The value is a decimal revision encoded as a string, currently `"5"`. Consumers
 compare the complete opaque string for equality rather than relying on numeric
 ordering. The field name supplies its meaning; the value names no language or
 feature. A bump invalidates both snapshot and search
 cache namespaces even when the source tree and provider release are unchanged.
 It does not change the individual symbol-ID format.
 
-The current revision `"2"` includes trail 154's JS/TS callable-scope
+Revision `"5"` cuts Julia signatures to declaration headers. Same-name Julia
+overloads use a `#sig:<hash>` suffix derived from the signature, so their IDs
+change even when the indexed source is unchanged. Unique-name Julia symbols keep
+their IDs. Revision `"5"` also retains the body as rename evidence for Julia
+definitions, both in single-line fingerprints and in fallback similarity;
+unrelated replacements no longer match on parameter types alone.
+Consumers upgrading from revision `"4"` or earlier must refresh derived snapshots
+and recompute persisted entity deltas using the new parser, preserving source
+commits, checkpoint/session provenance, and authored memory. The local provider
+and search cache bumps alone do not migrate a downstream consumer's stored IDs
+or history. Verify consumer support for revision-mismatch migration before
+deploying this revision.
+
+Revision `"4"` extends the nested-callable correction to Swift, Kotlin, Rust and
+PHP. Those nested declarations receive corrected function IDs, and real members
+whose names collided with phantom nested members can lose their `#sig:` suffixes.
+
+Revision `"3"` adds the Python nested-callable correction
+(issue #199). A callable declared inside a Python method body was qualified by
+the enclosing CLASS, so `def helper(...)` inside `C.m` emitted the method
+`C.helper` — a member no instance of `C` has ever had, because the name binds in
+the method's local frame when the method runs and is gone when it returns. It is
+now qualified by the enclosing CALLABLE: `C.m.helper`, kind `function`, marked
+local. Two kinds of ID move as a result:
+
+- Every Python nested-callable symbol is re-keyed from
+  `…:method:<Class>.<name>` to `…:function:<Class>.<method>.<name>`.
+- Real class members whose names collided with a nested callable are re-keyed in
+  the opposite direction — *back* to their bare ID. Before this revision,
+  `C.helper` (phantom) and a real `C.helper` shared one base ID, so the
+  signature-disambiguation branch fired for both and pushed the real member onto
+  `…:method:C.helper#sig:<hash>`. With the phantom gone the collision is gone and
+  the real member returns to `…:method:C.helper`.
+
+Revision `"2"` included trail 154's JS/TS callable-scope
 corrections and trail 163's anonymous default-export corrections. Callable exports
 previously classified as classes receive corrected function IDs, phantom exports
 in comments and literals are removed, and corrected source ranges/signatures can
@@ -156,3 +190,50 @@ inclusive 5% degradation threshold, retaining stronger safeguards. Diagnostic
 arrays remain intact. Both cache families are versioned to discard obsolete
 calculations. The persisted Result shape and symbol identity revision are
 unchanged. See [operations](../operations.md#graph-health) for denominator policy.
+
+### Derived relation provenance (schema 1.4)
+
+Schema 1.4 adds the optional native relation `provenance` field, detected through
+`schema_features: relation_provenance`; no existing field is removed, retyped,
+or reinterpreted. The three labels and their conservative derivation are defined
+in [snapshot format](../snapshot-format.md#relation-provenance-schema-14).
+Older supported-major readers ignore the additive field and may warn on the
+newer minor. No consumer identity migration or parser revision change is needed.
+
+`RelationRecord` uses an explicit JSON hook to compute the field from final
+relation inputs. This hook is covered by a serialized field contract, refinement
+and tolerant-reader tests, compact projection/hash parity, SCIP projection tests,
+and cold/warm CLI cache output tests. It is outside the persisted `Result` type
+graph: its reflection-based no-hook guard and pinned wire-shape digest remain
+unchanged. The Result version is re-pinned to 1.4 with its existing shape digest.
+Both cache families already include the exact schema version in their addresses
+and reject a mismatched envelope, so this bump invalidates pre-provenance data
+without changing parser identity or the compact v1 row layout.
+
+### Dependents evidence (schema 1.5)
+
+Schema 1.5 adds the optional `dependents_evidence` field to `EntityChange` in
+the persisted `Result` (`diff`, `analyze`, `commit`, `checkpoint`). It states
+whether a `dependents_count` value is a heuristic estimate or one degraded
+further by a scan limit. No existing field is removed, retyped, or
+reinterpreted, and `dependents_count` keeps its meaning. The Result was
+re-pinned to 1.5 with a new shape digest.
+
+### Diagnostic effect scope (schema 1.6)
+
+Schema 1.6 adds the optional `effect_scope` field (`file` or `snapshot`) to
+`ProviderWarning` and `PartialFailure`, advertised as
+`schema_features: partial_failure_effect_scope` and in capabilities. No existing
+field is removed, retyped, or reinterpreted; `effect_on_semantic_completeness`
+keeps its prose. Older supported-major readers ignore the field and may warn on
+the newer minor.
+
+`ProviderWarning` is reachable from the persisted `Result`, so its frozen shape
+gains the field and the Result is re-pinned to 1.6 with a new shape digest. The
+field is a plain tagged string, not a JSON hook: it is stamped from
+`DiagnosticEffectScope(code, file_path)` where diagnostics leave the provider
+(snapshot summary, derived selective view, search response, diff result), and
+every code in the source must be classified. Both cache families address the
+exact schema version, so this bump also retires entries written without the
+field. Parser identity revision and stable symbol IDs are unchanged.
+

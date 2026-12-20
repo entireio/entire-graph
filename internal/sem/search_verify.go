@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os/exec"
 	"path"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -88,8 +87,7 @@ const (
 	// searchVerifyNoneCommand is the residual floor. A payload with ranked results and no derivable
 	// command used to emit NOTHING, and silent absence is the worst outcome available: paired with the
 	// stop-early doctrine it lets an agent ship unverified, and it is indistinguishable from a bug in
-	// the deriver. The message names the unresolved command state rather than guessing why derivation
-	// failed; a manifest may exist without proving a safe command.
+	// the deriver. A manifest may exist without establishing which project owns the file.
 	searchVerifyNoneCommand = "none derivable (no safe verification command found) - syntax-check the file you edited and stop."
 
 	// searchVerifyRunnerNote annotates a command whose runner is not installed HERE. It is an
@@ -114,7 +112,7 @@ const (
 type SearchVerifyCommand struct {
 	// Command is runnable as written, from the repository root.
 	Command string `json:"command"`
-	// Targets is the test file the command runs, or the package when no covering test was found.
+	// Targets describes the test file, package, suite, or parse/build scope the command verifies.
 	Targets string `json:"targets"`
 	// DerivedFrom names the repository evidence behind the command, so a reader can judge it
 	// instead of trusting it.
@@ -142,10 +140,14 @@ type SearchVerifyCommand struct {
 // searchVerifyEvidence is the bounded view of the repository the derivation is allowed to consult.
 // It caches misses as well as hits: a manifest that is not there is probed once per path.
 type searchVerifyEvidence struct {
-	read  contentReader
+	read contentReader
+	// files is the already-discovered repository inventory, not a directory walk.
+	files []string
 	cache map[string]string
 	miss  map[string]bool
 	reads int
+	// goNative caches bounded native-package applicability across ancestor probes.
+	goNative map[string]bool
 	// lookPath resolves an executable name the way exec.LookPath does. Injected so the runner check is
 	// a pure function of its inputs in tests instead of a fact about the machine running them.
 	lookPath func(string) (string, error)
@@ -154,6 +156,10 @@ type searchVerifyEvidence struct {
 	// prefix is the caller's --verify-prefix decorator, carried here because the derivations build the
 	// command string and the renderer must not have to re-parse it.
 	prefix string
+	// aboveScope resolves, on first use, the part of the checkout above the searched scope: nil, or
+	// false from it, when --repo is the git toplevel or no toplevel can be read. Lazy, because it
+	// costs a Git subprocess and is only consulted after every in-scope walk has declined.
+	aboveScope func() (searchVerifyAboveScope, bool)
 }
 
 // file returns a repository file's content, or false. It never reads more than
@@ -246,6 +252,17 @@ func buildSearchVerifyCommand(
 			command.Tier = searchVerifyTierSuite
 		}
 	}
+	runnerEvidence := &evidence
+	if command == nil {
+		// Still inside the search, the walks above stopped at --repo. When --repo is a subdirectory of
+		// the checkout the build manifest is routinely above it (a Go module's go.mod at the toplevel,
+		// a workspace's root package.json), and stopping there printed "none derivable" for a tree that
+		// has one. So the walk continues to the git toplevel, narrow before suite as it would have run
+		// from there. See deriveSearchVerifyAboveScope.
+		if above, aboveEvidence := deriveSearchVerifyAboveScope(subject, &evidence); above != nil {
+			command, runnerEvidence = above, aboveEvidence
+		}
+	}
 	if command == nil {
 		// Third rung: does what I just wrote PARSE? A different question from "does it behave", labelled
 		// as such, and the only rung that fires when no manifest in the tree licenses a test command.
@@ -256,7 +273,7 @@ func buildSearchVerifyCommand(
 	}
 	command.Prefix, command.PreFixStatus = evidence.prefix, evidence.preFixStatus
 	// The runner check ANNOTATES; it never suppresses. See searchVerifyRunnerNote.
-	command.RunnerMissing = searchVerifyRunnerMissing(command.Command, &evidence)
+	command.RunnerMissing = searchVerifyRunnerMissing(command.Command, runnerEvidence)
 	// DEGRADE, never delete. Returning nil on overflow reintroduced silent absence through a byte
 	// budget — the exact failure the residual floor exists to prevent. The command line is the
 	// irreducible part, so provenance yields first and the target second.
@@ -313,8 +330,7 @@ func searchVerifyControlBytes(command string) bool {
 	return termsafe.EscapesLine(command)
 }
 
-// searchVerifyResidualFloor is the last rung when repository evidence does not establish a safe
-// command. It prescribes a fallback, which is strictly better than the silence it replaces.
+// searchVerifyResidualFloor provides a fallback when no command can be derived.
 func searchVerifyResidualFloor(sourcePath, prefix, preFixStatus string) *SearchVerifyCommand {
 	targets := sourcePath
 	if targets == "" {
@@ -356,7 +372,7 @@ func searchVerifySubjectFor(results []SearchResult) (searchVerifySubject, bool) 
 				continue
 			}
 			if searchTestArtifactPath(searchLowerPath(result.FilePath)) {
-				if rankedTestPath == "" {
+				if rankedTestPath == "" && !searchVerifyFixtureArtifactPath(result.FilePath) {
 					rankedTestPath = filePathToSlash(result.FilePath)
 					rankedTestName = searchVerifyTestName(result)
 				}
@@ -372,7 +388,8 @@ func searchVerifySubjectFor(results []SearchResult) (searchVerifySubject, bool) 
 				}
 			}
 		case searchSectionCoveringTest:
-			if subject.testPath == "" && result.FilePath != "" {
+			if subject.testPath == "" && result.FilePath != "" &&
+				!searchVerifyFixtureArtifactPath(result.FilePath) {
 				subject.testPath = filePathToSlash(result.FilePath)
 				subject.testName = searchVerifyTestName(result)
 				subject.testEvidence = "covering test"
@@ -390,6 +407,18 @@ func searchVerifySubjectFor(results []SearchResult) (searchVerifySubject, bool) 
 		subject.sourcePath = rankedTestPath
 	}
 	return subject, subject.sourcePath != ""
+}
+
+// searchVerifyFixtureArtifactPath reports whether a path is a fixture or golden artifact, which is
+// never a test to RUN even when it sits in a tree `searchTestArtifactPath` recognises.
+//
+// This is the VERIFY half of the pair described on `searchFixtureIsRecording`. A program-text
+// fixture — `internal/sem/testdata/case.go` — is in the primary section, and `testdata` satisfies
+// `searchTestArtifactPath`, so without this the payload would tell the agent to run a parser FIXTURE
+// as its verification command. Keying on the fixture CLASS rather than on test trees in general is
+// what keeps `internal/sem/parser_test.go` and every ordinary `tests/` file adopted as before.
+func searchVerifyFixtureArtifactPath(filePath string) bool {
+	return classifySearchFile(filePath) == searchFileClassFixture
 }
 
 // searchVerifyTestName is the covering test's own function name, unqualified: it is what every test
@@ -510,30 +539,35 @@ func searchVerifyMirrorTest(sourcePath string, evidence *searchVerifyEvidence) s
 // deriveSearchVerifyCommand walks from the subject's own directory towards the repository root and
 // stops at the FIRST manifest that licenses a narrow command.
 //
-// A manifest that exists but licenses nothing generally does not stop the walk: a `Cargo.toml` that
-// is only a workspace stanza, or a monorepo leaf `package.json` with no test runner in it, is evidence
-// about the tree, not about how to run a test, so the walk continues outward to the manifest that is.
-// Gradle is different once a wrapper and settings establish a project: an ancestor project can
-// accept the same test pattern without owning that project's sources, so a Gradle project that
-// declines blocks ancestor Gradle derivation. Other ecosystems still participate farther up the
-// tree, and a manifest without a runnable Gradle build blocks nothing.
+// A manifest that exists but licenses nothing does not stop the walk: a `Cargo.toml` that is only a
+// workspace stanza, or a monorepo leaf `package.json` with no test runner in it, is evidence about
+// the tree, not about how to run a test, so the walk continues outward to the manifest that is.
 func deriveSearchVerifyCommand(subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
-	dir := path.Dir(subject.sourcePath)
+	return searchVerifyWalk(searchVerifyStartDir(subject.sourcePath), subject, evidence, searchVerifyDerivations)
+}
+
+// searchVerifyStartDir is the directory a manifest walk for filePath begins in, "" for the root.
+func searchVerifyStartDir(filePath string) string {
+	dir := path.Dir(filePath)
 	if dir == "." || dir == "/" {
-		dir = ""
+		return ""
 	}
-	gradleBlocked := false
+	return dir
+}
+
+// searchVerifyWalk consults every derivation at dir and then at each ancestor up to and including
+// the root (""), and returns the first command any of them licenses.
+func searchVerifyWalk(
+	dir string,
+	subject searchVerifySubject,
+	evidence *searchVerifyEvidence,
+	derivations []func(string, searchVerifySubject, *searchVerifyEvidence) *SearchVerifyCommand,
+) *SearchVerifyCommand {
 	for depth := 0; depth <= searchVerifyMaxDepth; depth++ {
-		for _, derivation := range searchVerifyDerivations {
-			if gradleBlocked && derivation.gradle {
-				continue
-			}
-			if command := derivation.run(dir, subject, evidence); command != nil {
+		for _, derive := range derivations {
+			if command := derive(dir, subject, evidence); command != nil {
 				return command
 			}
-		}
-		if !gradleBlocked && searchVerifyBlocksAncestorGradle(dir, evidence) {
-			gradleBlocked = true
 		}
 		if dir == "" {
 			break
@@ -551,77 +585,44 @@ func deriveSearchVerifyCommand(subject searchVerifySubject, evidence *searchVeri
 // searchVerifyDerivations is the ordered list of build systems consulted at each directory level.
 // Language manifests come before generic ones: a Rust crate with a convenience Makefile must yield
 // the crate's own test command, not `make test`.
-var searchVerifyDerivations = []struct {
-	run    func(string, searchVerifySubject, *searchVerifyEvidence) *SearchVerifyCommand
-	gradle bool
-}{
-	{run: deriveSearchVerifyCargo},
-	{run: deriveSearchVerifyGo},
-	{run: deriveSearchVerifyMaven},
-	{run: deriveSearchVerifyGradle, gradle: true},
-	{run: deriveSearchVerifyNode},
-	{run: deriveSearchVerifyComposer},
-	{run: deriveSearchVerifyPytest},
-	{run: deriveSearchVerifyRuby},
-	{run: deriveSearchVerifyCMake},
-	{run: deriveSearchVerifyMake},
+var searchVerifyDerivations = []func(string, searchVerifySubject, *searchVerifyEvidence) *SearchVerifyCommand{
+	deriveSearchVerifyCargo,
+	deriveSearchVerifyGo,
+	deriveSearchVerifyMaven,
+	deriveSearchVerifyGradle,
+	deriveSearchVerifyNode,
+	deriveSearchVerifyComposer,
+	deriveSearchVerifyPytest,
+	deriveSearchVerifyRuby,
+	deriveSearchVerifyCMake,
+	deriveSearchVerifyMake,
 }
 
 // deriveSearchVerifySuiteCommand is the whole-suite fallback consulted only when no narrow command
 // exists. It walks from the subject's directory towards the root exactly like the narrow derivation
-// and returns the first recognized ecosystem's canonical suite command. Unlike the narrow tier it
-// does NOT require a covering test: its whole point is the case where the payload found none.
+// and returns the first recognized ecosystem's canonical suite command. It does not require a
+// covering test; even when one exists, its manifest may not license a narrow command.
 func deriveSearchVerifySuiteCommand(subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
-	dir := path.Dir(subject.sourcePath)
-	if dir == "." || dir == "/" {
-		dir = ""
-	}
-	gradleBlocked := false
-	for depth := 0; depth <= searchVerifyMaxDepth; depth++ {
-		for _, derivation := range searchVerifySuiteDerivations {
-			if gradleBlocked && derivation.gradle {
-				continue
-			}
-			if command := derivation.run(dir, evidence); command != nil {
-				return command
-			}
-		}
-		if !gradleBlocked && searchVerifyBlocksAncestorGradle(dir, evidence) {
-			gradleBlocked = true
-		}
-		if dir == "" {
-			break
-		}
-		parent := path.Dir(dir)
-		if parent == "." || parent == "/" || parent == dir {
-			dir = ""
-			continue
-		}
-		dir = parent
-	}
-	return nil
+	return searchVerifyWalk(searchVerifyStartDir(subject.sourcePath), subject, evidence, searchVerifySuiteDerivations)
 }
 
 // searchVerifySuiteDerivations mirrors searchVerifyDerivations, language-specific before generic, so
 // a Rust crate with a convenience Makefile still yields `cargo test`, not `make test`.
-var searchVerifySuiteDerivations = []struct {
-	run    func(string, *searchVerifyEvidence) *SearchVerifyCommand
-	gradle bool
-}{
-	{run: deriveSearchVerifySuiteCargo},
-	{run: deriveSearchVerifySuiteGo},
-	{run: deriveSearchVerifySuiteMaven},
-	{run: deriveSearchVerifySuiteGradle, gradle: true},
-	{run: deriveSearchVerifySuiteNode},
-	{run: deriveSearchVerifySuiteComposer},
-	{run: deriveSearchVerifySuitePytest},
-	{run: deriveSearchVerifySuiteRuby},
-	{run: deriveSearchVerifySuiteCMake},
-	{run: deriveSearchVerifySuiteMake},
+var searchVerifySuiteDerivations = []func(string, searchVerifySubject, *searchVerifyEvidence) *SearchVerifyCommand{
+	deriveSearchVerifySuiteCargo,
+	deriveSearchVerifySuiteGo,
+	deriveSearchVerifySuiteMaven,
+	deriveSearchVerifySuiteGradle,
+	deriveSearchVerifySuiteNode,
+	deriveSearchVerifySuiteComposer,
+	deriveSearchVerifySuitePytest,
+	deriveSearchVerifySuiteRuby,
+	deriveSearchVerifySuiteCMake,
+	deriveSearchVerifySuiteMake,
 }
 
-// searchVerifySuiteCommand builds a whole-suite command, labeling both the target (no covering test
-// was found) and the derivation (whole suite) so the reader knows it is unfiltered and slow.
+// searchVerifySuiteCommand builds a whole-suite command, labeling both the target (no narrow test
+// command was derivable) and the derivation (whole suite) so the reader knows it is unfiltered and slow.
 func searchVerifySuiteCommand(dir, command, derived string) *SearchVerifyCommand {
 	return searchVerifySuiteCommandLiteral(searchVerifyRunIn(dir, command), derived)
 }
@@ -633,12 +634,42 @@ func searchVerifySuiteCommand(dir, command, derived string) *SearchVerifyCommand
 func searchVerifySuiteCommandLiteral(command, derived string) *SearchVerifyCommand {
 	return &SearchVerifyCommand{
 		Command:     command,
-		Targets:     "whole test suite (no covering test identified)",
+		Targets:     "whole test suite (no narrow test command derivable)",
 		DerivedFrom: derived + " (whole suite)",
 	}
 }
 
-func deriveSearchVerifySuiteCargo(dir string, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+// searchVerifySuiteApplies keeps a neighboring ecosystem manifest from selecting an unrelated suite.
+// A covering test can establish the ecosystem for native or generated sources.
+func searchVerifySuiteApplies(subject searchVerifySubject, ecosystem string) bool {
+	extensions := map[string]string{
+		"Cargo": ".rs .c .cc .cpp .cxx .h .hh .hpp .hxx .m .mm", "Maven": ".java .kt .scala .groovy", "Gradle": ".java .kt .kts .scala .groovy",
+		"Node": ".js .jsx .mjs .cjs .ts .tsx .mts .cts .vue .svelte", "Composer": ".php", "Pytest": ".py .pyw",
+		"Ruby": ".rb .rake .gemspec", "CMake": ".c .cc .cpp .cxx .h .hh .hpp .hxx .m .mm",
+	}
+	manifests := map[string]string{"Cargo": "Cargo.toml Cargo.lock build.rs", "Maven": "pom.xml", "Gradle": "build.gradle build.gradle.kts settings.gradle settings.gradle.kts", "Node": "package.json package-lock.json yarn.lock pnpm-lock.yaml bun.lock bun.lockb", "Composer": "composer.json composer.lock phpunit.xml phpunit.xml.dist", "Pytest": "pytest.ini tox.ini setup.cfg pyproject.toml", "Ruby": "Gemfile Gemfile.lock .rspec Rakefile", "CMake": "CMakeLists.txt"}
+	for _, file := range []string{subject.sourcePath, subject.testPath} {
+		if file == "" {
+			continue
+		}
+		for _, ext := range strings.Fields(extensions[ecosystem]) {
+			if strings.EqualFold(path.Ext(file), ext) {
+				return true
+			}
+		}
+		for _, manifest := range strings.Fields(manifests[ecosystem]) {
+			if path.Base(file) == manifest {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func deriveSearchVerifySuiteCargo(dir string, subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+	if !searchVerifySuiteApplies(subject, "Cargo") {
+		return nil
+	}
 	manifest := searchVerifyJoin(dir, "Cargo.toml")
 	content, ok := evidence.file(manifest)
 	if !ok || (!strings.Contains(content, "[package]") && !strings.Contains(content, "[workspace]")) {
@@ -647,7 +678,12 @@ func deriveSearchVerifySuiteCargo(dir string, evidence *searchVerifyEvidence) *S
 	return searchVerifySuiteCommand(dir, "cargo test", manifest)
 }
 
-func deriveSearchVerifySuiteGo(dir string, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+func deriveSearchVerifySuiteGo(dir string, subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+	// A mixed-language repository's Go suite verifies neither a non-Go source
+	// nor its non-Go covering test merely because they live below go.mod.
+	if !searchVerifyGoApplies(subject.sourcePath, evidence) && !searchVerifyGoApplies(subject.testPath, evidence) {
+		return nil
+	}
 	manifest := searchVerifyJoin(dir, "go.mod")
 	if !evidence.exists(manifest) {
 		return nil
@@ -655,7 +691,10 @@ func deriveSearchVerifySuiteGo(dir string, evidence *searchVerifyEvidence) *Sear
 	return searchVerifySuiteCommand(dir, "go test ./...", manifest+" module")
 }
 
-func deriveSearchVerifySuiteMaven(dir string, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+func deriveSearchVerifySuiteMaven(dir string, subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+	if !searchVerifySuiteApplies(subject, "Maven") {
+		return nil
+	}
 	manifest := searchVerifyJoin(dir, "pom.xml")
 	if !evidence.exists(manifest) {
 		return nil
@@ -663,92 +702,137 @@ func deriveSearchVerifySuiteMaven(dir string, evidence *searchVerifyEvidence) *S
 	return searchVerifySuiteCommandLiteral(searchVerifyMavenCommand(dir, "test", evidence), manifest)
 }
 
-func searchVerifyGradleManifest(dir string, evidence *searchVerifyEvidence) string {
-	for _, name := range []string{"build.gradle", "build.gradle.kts"} {
-		manifest := searchVerifyJoin(dir, name)
-		if evidence.exists(manifest) {
-			return manifest
-		}
+func deriveSearchVerifySuiteGradle(dir string, subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+	if !searchVerifySuiteApplies(subject, "Gradle") {
+		return nil
 	}
-	return ""
-}
-
-func searchVerifyBlocksAncestorGradle(dir string, evidence *searchVerifyEvidence) bool {
-	return searchVerifyGradleManifest(dir, evidence) != ""
+	target, ok := searchVerifyGradleTargetForDir(dir, subject.sourcePath, "", evidence)
+	if !ok {
+		return nil
+	}
+	return searchVerifySuiteCommand(target.wrapperDir, "./gradlew "+target.arguments, target.derivedFrom)
 }
 
 type searchVerifyGradleTarget struct {
-	wrapperDir    string
-	commandPrefix string
-	project       string
-	derivedFrom   string
-	selectsBuild  bool
+	wrapperDir, arguments, derivedFrom string
 }
 
-func (target searchVerifyGradleTarget) testCommand(qualifyRoot bool) string {
-	task := "test"
-	if target.project != "" {
-		task = target.project + ":test"
-	} else if qualifyRoot && !target.selectsBuild {
-		task = ":test"
+// Both tiers use the nearest wrapper, but the wrapper only selects a Gradle
+// distribution. The settings script determines which build owns the project.
+func searchVerifyGradleTargetForDir(dir, sourcePath, testPath string, evidence *searchVerifyEvidence) (searchVerifyGradleTarget, bool) {
+	manifest := ""
+	for _, name := range []string{"build.gradle", "build.gradle.kts"} {
+		if evidence.exists(searchVerifyJoin(dir, name)) {
+			manifest = searchVerifyJoin(dir, name)
+			break
+		}
 	}
-	return target.commandPrefix + " " + shellQuote(task)
-}
-
-func searchVerifyGradleTargetForDir(dir string, evidence *searchVerifyEvidence) (searchVerifyGradleTarget, bool) {
-	manifest := searchVerifyGradleManifest(dir, evidence)
 	if manifest == "" {
 		return searchVerifyGradleTarget{}, false
 	}
 	wrapperDir, wrapperPath, ok := searchVerifyAncestorFile(dir, "gradlew", evidence)
-	if !ok {
+	if !ok || searchVerifyGradleUnownedBelow(dir, wrapperDir, sourcePath, evidence) ||
+		searchVerifyGradleUnownedBelow(dir, wrapperDir, testPath, evidence) {
 		return searchVerifyGradleTarget{}, false
 	}
-	target := searchVerifyGradleTarget{
-		wrapperDir:    wrapperDir,
-		commandPrefix: "./gradlew",
-		derivedFrom:   manifest + " + " + wrapperPath,
-	}
-	settingsDir, settingsPath, settings, found := searchVerifyGradleAncestorSettings(dir, evidence)
-	if !found {
-		if wrapperDir == dir {
-			return target, true
-		}
+	arguments, settingsPath, owned := searchVerifyGradleProjectTest(dir, wrapperDir, evidence)
+	if !owned {
 		return searchVerifyGradleTarget{}, false
 	}
-	target.derivedFrom += " + " + settingsPath
-	if settingsDir != wrapperDir {
-		buildRoot, err := filepath.Rel(wrapperDir, settingsDir)
-		if err != nil {
-			return searchVerifyGradleTarget{}, false
-		}
-		target.commandPrefix += " -p " + shellQuotePath(filepath.ToSlash(buildRoot))
+	derived := manifest + " + " + wrapperPath
+	if settingsPath != "" {
+		derived += " + " + settingsPath
 	}
-	if settingsDir == dir {
-		target.selectsBuild = settingsDir != wrapperDir
-		return target, true
-	}
-	projectDir, inside := searchVerifyRelative(settingsDir, dir)
-	if !inside {
-		return searchVerifyGradleTarget{}, false
-	}
-	project := ":" + strings.ReplaceAll(projectDir, "/", ":")
-	if !searchVerifyGradleSettingsIncludes(settings, project) {
-		return searchVerifyGradleTarget{}, false
-	}
-	if searchVerifyGradleSettingsRemapsProject(settings, project) {
-		return searchVerifyGradleTarget{}, false
-	}
-	target.project = project
-	return target, true
+	return searchVerifyGradleTarget{wrapperDir, arguments, derived}, true
 }
 
-func deriveSearchVerifySuiteGradle(dir string, evidence *searchVerifyEvidence) *SearchVerifyCommand {
-	target, ok := searchVerifyGradleTargetForDir(dir, evidence)
-	if !ok {
-		return nil
+// searchVerifyGradleProjectTest returns the task arguments relative to the wrapper.
+// A project with its own settings is a build root. Otherwise prefer an explicit
+// declaration in the wrapper's build, then check the nearest enclosing settings
+// script. A nested wrapper can sit below that script, even in the project itself.
+func searchVerifyGradleProjectTest(dir, wrapperDir string, evidence *searchVerifyEvidence) (string, string, bool) {
+	if dir == "" {
+		return "test", "", true
 	}
-	return searchVerifySuiteCommand(target.wrapperDir, target.testCommand(false), target.derivedFrom)
+	if settingsPath, _, own := searchVerifyGradleSettings(dir, evidence); own {
+		if dir == wrapperDir {
+			return "test", settingsPath, true
+		}
+		relative, _ := searchVerifyRelative(wrapperDir, dir)
+		return "-p " + shellQuotePath(relative) + " test", settingsPath, true
+	}
+	if dir != wrapperDir {
+		relative, inside := searchVerifyRelative(wrapperDir, dir)
+		if !inside {
+			return "", "", false
+		}
+		project := ":" + strings.ReplaceAll(relative, "/", ":")
+		if settingsPath, settings, found := searchVerifyGradleSettings(wrapperDir, evidence); found &&
+			searchVerifyGradleSettingsIncludes(settings, project) {
+			if searchVerifyGradleSettingsRemapsProject(settings, project) {
+				return "", "", false
+			}
+			return shellQuote(project + ":test"), settingsPath, true
+		}
+	}
+	root := dir
+	for depth := 0; root != "" && depth < searchVerifyMaxDepth; depth++ {
+		root = searchVerifyStartDir(root)
+		settingsPath, settings, found := searchVerifyGradleSettings(root, evidence)
+		if !found {
+			continue
+		}
+		nested, _ := searchVerifyRelative(root, dir)
+		project := ":" + strings.ReplaceAll(nested, "/", ":")
+		if !searchVerifyGradleSettingsIncludes(settings, project) || searchVerifyGradleSettingsRemapsProject(settings, project) {
+			return "", "", false
+		}
+		buildRoot, inside := searchVerifyRelative(wrapperDir, root)
+		if !inside {
+			// Both directories are ancestors of dir. Walk up one level per
+			// wrapper component below the settings directory.
+			below, _ := searchVerifyRelative(root, wrapperDir)
+			buildRoot = strings.Repeat("../", strings.Count(below, "/")) + ".."
+		}
+		return "-p " + shellQuotePath(buildRoot) + " " + shellQuote(project+":test"), settingsPath, true
+	}
+	// A standalone wrapper with no enclosing settings runs its own build.
+	// Exhausting the search budget is not evidence that settings are absent.
+	if dir == wrapperDir && root == "" && evidence.reads < searchVerifyMaxReads {
+		return "test", "", true
+	}
+	return "", "", false
+}
+
+// searchVerifyGradleUnownedBelow reports whether a Gradle project directory that no settings script
+// can be shown to own lies between filePath and dir, an ancestor directory holding a build script.
+//
+// Both tiers decline AT such a directory, and the manifest walk then carries on to its parent. A
+// Gradle build standing there must not answer in its place: `./gradlew test` at the root of a build
+// whose settings script reads `include ':app'` does not compile `lib/`, so for an edit in `lib/` it
+// runs, and passes, about code the edit never touched. The directory has a build script, so it is
+// SOME Gradle project; when nothing says whose, no Gradle build above it is this file's build. Only
+// Gradle stops here — a `pom.xml` or `package.json` further out is still asked.
+//
+// A directory without a build script is not a project, and one the build does own is a subproject
+// the ancestor build really contains, so neither ends the walk.
+func searchVerifyGradleUnownedBelow(dir, wrapperDir, filePath string, evidence *searchVerifyEvidence) bool {
+	if _, inside := searchVerifyRelative(dir, filePath); filePath == "" || !inside {
+		return false
+	}
+	below := filePath
+	for depth := 0; depth <= searchVerifyMaxDepth; depth++ {
+		if below = searchVerifyStartDir(below); below == dir || below == "" {
+			return false
+		}
+		if !evidence.exists(searchVerifyJoin(below, "build.gradle")) && !evidence.exists(searchVerifyJoin(below, "build.gradle.kts")) {
+			continue
+		}
+		if _, _, owned := searchVerifyGradleProjectTest(below, wrapperDir, evidence); !owned {
+			return true
+		}
+	}
+	return false
 }
 
 // searchVerifyGradleSettings returns the settings script that makes a directory a Gradle build root,
@@ -761,27 +845,6 @@ func searchVerifyGradleSettings(dir string, evidence *searchVerifyEvidence) (str
 		}
 	}
 	return "", "", false
-}
-
-func searchVerifyGradleAncestorSettings(
-	dir string,
-	evidence *searchVerifyEvidence,
-) (string, string, string, bool) {
-	for depth := 0; depth <= searchVerifyMaxDepth; depth++ {
-		if settingsPath, settings, found := searchVerifyGradleSettings(dir, evidence); found {
-			return dir, settingsPath, settings, true
-		}
-		if dir == "" {
-			break
-		}
-		parent := path.Dir(dir)
-		if parent == "." || parent == "/" || parent == dir {
-			dir = ""
-			continue
-		}
-		dir = parent
-	}
-	return "", "", "", false
 }
 
 // searchVerifyGradleSettingsIncludes reports whether a settings script declares the project path.
@@ -805,7 +868,25 @@ func searchVerifyGradleSettingsIncludes(settings, project string) bool {
 	return false
 }
 
-// A directory-derived task path is invalidated by relocating the project or renaming it or an ancestor.
+// searchVerifyGradleSettingsRemapsProject reports whether the settings script MOVES the project's
+// directory, with `project(':lib').projectDir = file('other')` or the block spelling of the same
+// assignment, or RENAMES it, with `project(':lib').name = 'core'`.
+//
+// A rename breaks the derivation from the other side: the directory is still the project's, but its
+// path is now `:core`, and `./gradlew :lib:test` answers "Project 'lib' not found in root project".
+// Either assignment on a PARENT project counts too. A project path is the names of its ancestors,
+// so renaming `:modules` re-keys `:modules:lib`; and whether moving a parent moves its children
+// depends on whether they were included before or after the assignment, which this does not model
+// and so declines.
+//
+// A project path is derived here from a directory, and `include ':lib'` alone says that derivation
+// holds. A remap breaks it: `:lib` is then a different tree, and `./gradlew :lib:test` for an edit
+// in `lib/` runs, and passes, about code the edit never touched. That is worse than a command that
+// cannot run, because nothing announces it.
+//
+// The scan is bounded to the STATEMENT the matching `project(...)` call starts — extended to the
+// matching brace when one follows — so a `projectDir` assignment elsewhere in the script, about a
+// different project, is not read as this one's.
 func searchVerifyGradleSettingsRemapsProject(settings, project string) bool {
 	want := strings.TrimPrefix(project, ":")
 	if want == "" {
@@ -838,34 +919,44 @@ func searchVerifyGradleSettingsRemapsProject(settings, project string) bool {
 		if width == 0 {
 			continue
 		}
-		named, ancestor := false, false
+		named := false
 		for _, argument := range arguments {
-			candidate := strings.TrimPrefix(argument, ":")
-			named = named || candidate == want
-			ancestor = ancestor || (candidate != "" && strings.HasPrefix(want, candidate+":"))
+			argument = strings.TrimPrefix(argument, ":")
+			if argument != "" && (argument == want || strings.HasPrefix(want, argument+":")) {
+				named = true
+				break
+			}
 		}
 		index += width
-		if named || ancestor {
-			statement := searchVerifyGradleStatementTail(script[index:])
-			if searchVerifyGradleAssignsProperty(statement, "name", "setName") ||
-				searchVerifyGradleAssignsProperty(statement, "projectDir", "setProjectDir") {
-				return true
-			}
+		if !named {
+			continue
+		}
+		tail := searchVerifyGradleStatementTail(script[index:])
+		if searchVerifyGradleAssignsProjectDir(tail) || searchVerifyGradleRenamesProject(tail) {
+			return true
 		}
 	}
 	return false
 }
 
-// Reads and comparisons preserve the target; only assignments and setters invalidate it.
-func searchVerifyGradleAssignsProperty(statement, property, setter string) bool {
+// searchVerifyGradleRenamesProject reports whether a statement assigns a project's `name`, by the
+// property or by the setter it is sugar for.
+//
+// It reads identifiers rather than searching for the word: `buildFileName = …` is another property,
+// `.name)` and `.name == 'lib'` only read this one, and a `name = …` inside a string literal is
+// text. A rename it cannot tell from a named argument is read as a rename, which costs a command.
+func searchVerifyGradleRenamesProject(statement string) bool {
 	for index := 0; index < len(statement); {
-		if statement[index] == '\'' || statement[index] == '"' {
+		character := statement[index]
+		if character == '\'' || character == '"' {
 			if width := searchVerifyGradleLiteralWidth(statement[index:]); width > 0 {
 				index += width
 				continue
 			}
+			index++
+			continue
 		}
-		if !searchVerifyScriptIdentifierByte(statement[index]) {
+		if !searchVerifyScriptIdentifierByte(character) {
 			index++
 			continue
 		}
@@ -873,15 +964,40 @@ func searchVerifyGradleAssignsProperty(statement, property, setter string) bool 
 		for index < len(statement) && searchVerifyScriptIdentifierByte(statement[index]) {
 			index++
 		}
-		identifier := statement[start:index]
-		if identifier == setter {
+		switch statement[start:index] {
+		case "setName":
 			return true
-		}
-		if identifier == property {
+		case "name":
 			after := strings.TrimLeft(statement[index:], " \t\r\n")
 			if strings.HasPrefix(after, "=") && !strings.HasPrefix(after, "==") {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// searchVerifyGradleAssignsProjectDir reports whether a statement MOVES a project's directory rather
+// than merely naming it.
+//
+// `println(project(':lib').projectDir)` reads the property; the project is still where it was, and
+// declining on a read costs a command that would have run for no reason. Only an assignment to it,
+// or the setter the assignment is sugar for, relocates the project. `==` is a comparison, not an
+// assignment, and is read as a mention.
+func searchVerifyGradleAssignsProjectDir(statement string) bool {
+	if strings.Contains(statement, "setProjectDir") {
+		return true
+	}
+	const property = "projectDir"
+	for index := 0; index < len(statement); {
+		found := strings.Index(statement[index:], property)
+		if found < 0 {
+			return false
+		}
+		index += found + len(property)
+		after := strings.TrimLeft(statement[index:], " \t\r\n")
+		if strings.HasPrefix(after, "=") && !strings.HasPrefix(after, "==") {
+			return true
 		}
 	}
 	return false
@@ -1208,7 +1324,10 @@ func searchVerifyScriptIdentifierByte(character byte) bool {
 		(character >= '0' && character <= '9')
 }
 
-func deriveSearchVerifySuiteNode(dir string, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+func deriveSearchVerifySuiteNode(dir string, subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+	if !searchVerifySuiteApplies(subject, "Node") {
+		return nil
+	}
 	manifest := searchVerifyJoin(dir, "package.json")
 	content, ok := evidence.file(manifest)
 	if !ok {
@@ -1364,6 +1483,26 @@ var searchVerifyNodeLockfiles = []struct {
 // that reads and declares nothing reaching the leaf is not a failure to read — that is the reported
 // case, an unrelated project above a standalone package, and it declines.
 func searchVerifyNodeWorkspaceCovers(root, leaf string, evidence *searchVerifyEvidence) bool {
+	return searchVerifyNodeWorkspaceCoversWithin(root, leaf, evidence, map[string]bool{})
+}
+
+// searchVerifyNodeWorkspaceCoversWithin answers searchVerifyNodeWorkspaceCovers for one nested root,
+// once. The descent below tries every ancestor cut and each nested root cuts again, so a root is
+// reached once per way of splitting the path above it: a leaf 30 directories under manifests that
+// all declare `**/d*` was asked ~2^29 times. The answer for a root is a function of the root, the
+// fixed leaf and the manifests read under it, and a manifest's answer never changes once evidence has
+// first been asked for it (cached, recorded as missing, or refused for good once the read budget is
+// spent), so the first answer for a root is every later one.
+func searchVerifyNodeWorkspaceCoversWithin(root, leaf string, evidence *searchVerifyEvidence, decided map[string]bool) bool {
+	if covered, known := decided[root]; known {
+		return covered
+	}
+	covered := searchVerifyNodeWorkspaceCoversOnce(root, leaf, evidence, decided)
+	decided[root] = covered
+	return covered
+}
+
+func searchVerifyNodeWorkspaceCoversOnce(root, leaf string, evidence *searchVerifyEvidence, decided map[string]bool) bool {
 	relative, inside := searchVerifyRelative(root, leaf)
 	if !inside || relative == "" {
 		return false
@@ -1399,7 +1538,7 @@ func searchVerifyNodeWorkspaceCovers(root, leaf string, evidence *searchVerifyEv
 				continue
 			}
 			nested := searchVerifyJoin(root, strings.Join(segments[:cut], "/"))
-			if searchVerifyNodeWorkspaceCovers(nested, leaf, evidence) {
+			if searchVerifyNodeWorkspaceCoversWithin(nested, leaf, evidence, decided) {
 				return true
 			}
 			break
@@ -1450,46 +1589,86 @@ func searchVerifyNodeWorkspacePatterns(raw json.RawMessage) ([]string, bool) {
 // project cannot run. Not answering is the honest result for a pattern in a language this does not
 // read, and not answering means leaving the command as it was.
 func searchVerifyNodeWorkspaceMatches(pattern string, segments []string) bool {
+	if !strings.ContainsAny(pattern, "{}") {
+		return searchVerifyNodeWorkspaceMatchesExpanded(pattern, segments)
+	}
+	// Brace ALTERNATION is mechanically removable, and removing it is the only answer here that is
+	// not wrong for some repository: read permissively, `{packages,tools}/*` hands `yarn test` to a
+	// leaf Yarn will reject; read strictly, it hands `npm test` to a member a Plug'n'Play project
+	// cannot run that way. Expanded, both leaves get the right command.
+	//
+	// The expansion happens ONCE, here, and the results go to the brace-free matcher rather than
+	// back through this function: an expansion can still carry a brace the expander left alone — an
+	// ESCAPED one, which is a literal — and re-entering on it would not terminate.
+	expansions, expandable := searchVerifyExpandBraces(pattern)
+	if !expandable {
+		return true
+	}
+	for _, expansion := range expansions {
+		if searchVerifyNodeWorkspaceMatchesExpanded(expansion, segments) {
+			return true
+		}
+	}
+	return false
+}
+
+// searchVerifyNodeWorkspaceMatchesExpanded is the matcher proper, over a pattern whose brace groups
+// are already gone.
+func searchVerifyNodeWorkspaceMatchesExpanded(pattern string, segments []string) bool {
 	if searchVerifyNodeWorkspacePatternIsUnreadable(pattern) {
 		return true
 	}
-	patternSegments := strings.Split(pattern, "/")
-	for len(patternSegments) > 0 {
-		if patternSegments[0] == "**" {
-			if len(patternSegments) == 1 {
+	return searchVerifyNodeWorkspaceMatchesFrom(strings.Split(pattern, "/"), segments, 0, 0, map[[2]int]bool{})
+}
+
+// searchVerifyNodeWorkspaceMatchesFrom matches patternSegments[p:] against segments[s:]. A `**`
+// tries every split of the remaining segments, so re-deriving each (p, s) state is exponential in
+// the number of `**`: sixteen of them against a sixteen-deep path is ~6e8 attempts, and the pattern
+// comes from a manifest in the repository. The answer for a state depends on nothing but (p, s), so
+// a `**` state that failed once is recorded and never retried; every state is decided at most once.
+// A success returns straight up the stack, so only failures need remembering.
+func searchVerifyNodeWorkspaceMatchesFrom(patternSegments, segments []string, p, s int, failed map[[2]int]bool) bool {
+	for p < len(patternSegments) {
+		if patternSegments[p] == "**" {
+			if p == len(patternSegments)-1 {
 				return true
 			}
-			for skip := 0; skip <= len(segments); skip++ {
-				if searchVerifyNodeWorkspaceMatches(
-					strings.Join(patternSegments[1:], "/"), segments[skip:]) {
+			state := [2]int{p, s}
+			if failed[state] {
+				return false
+			}
+			for skip := s; skip <= len(segments); skip++ {
+				if searchVerifyNodeWorkspaceMatchesFrom(patternSegments, segments, p+1, skip, failed) {
 					return true
 				}
 			}
+			failed[state] = true
 			return false
 		}
-		if len(segments) == 0 {
+		if s == len(segments) {
 			return false
 		}
-		matched, err := path.Match(patternSegments[0], segments[0])
+		matched, err := path.Match(patternSegments[p], segments[s])
 		if err != nil {
 			return true
 		}
 		if !matched {
 			return false
 		}
-		patternSegments, segments = patternSegments[1:], segments[1:]
+		p, s = p+1, s+1
 	}
-	return len(segments) == 0
+	return s == len(segments)
 }
 
 // searchVerifyNodeWorkspacePatternIsUnreadable reports whether a workspaces glob uses micromatch
-// syntax `path.Match` would read as literal text: brace expansion, and the extglob groups
-// `?(`, `*(`, `+(`, `@(` and `!(`. Both would match nothing here and be mistaken for a package the
-// workspace does not declare.
+// syntax `path.Match` would read as literal text: the extglob groups `?(`, `*(`, `+(`, `@(` and
+// `!(`. They would match nothing here and be mistaken for a package the workspace does not declare.
+//
+// Brace alternation used to be on this list and is no longer: it is expanded before matching, so
+// only the groups remain unreadable. That residue is genuinely rare in a `workspaces` array, and
+// the permissive answer is a defensible default for a residue that small — stated as such rather
+// than as a shrug over the whole class.
 func searchVerifyNodeWorkspacePatternIsUnreadable(pattern string) bool {
-	if strings.ContainsAny(pattern, "{}") {
-		return true
-	}
 	for _, opener := range []string{"?(", "*(", "+(", "@(", "!("} {
 		if strings.Contains(pattern, opener) {
 			return true
@@ -1498,7 +1677,130 @@ func searchVerifyNodeWorkspacePatternIsUnreadable(pattern string) bool {
 	return false
 }
 
-func deriveSearchVerifySuiteComposer(dir string, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+// searchVerifyBraceExpansionLimit bounds the patterns one glob may expand into. Brace alternation
+// multiplies — `{a,b}` seven times over is 128 patterns — and a `workspaces` field is a hand-written
+// list, not a generator, so a glob that needs more than this is not one this is reading correctly.
+// Past the bound the pattern is left unexpanded and answered permissively, as before.
+const searchVerifyBraceExpansionLimit = 64
+
+// searchVerifyExpandBraces expands micromatch brace ALTERNATION into the plain globs `path.Match`
+// can read: `{packages,tools}/*` becomes `packages/*` and `tools/*`, nesting and several groups
+// included. It reports false for a pattern it will not answer for, and the caller then keeps the
+// permissive default rather than guessing.
+//
+// Deliberately NOT a shell brace expander. Only alternation — a group with at least one top-level
+// comma — is expanded, because that is what a `workspaces` field spells. A sequence range
+// (`{1..3}`), a single-alternative group and an unbalanced brace are all declined, which is what
+// keeps this bounded to the manifest formats rather than to bash. A backslash escapes the byte that
+// follows it, so `\{` is a literal brace and not a group.
+func searchVerifyExpandBraces(pattern string) ([]string, bool) {
+	expanded, expandable := searchVerifyExpandBracesInto(nil, pattern)
+	if !expandable || len(expanded) == 0 {
+		return nil, false
+	}
+	return expanded, true
+}
+
+// searchVerifyExpandBracesInto expands the leftmost outermost group and recurses into each
+// alternative, so the results come out in the order the pattern reads.
+func searchVerifyExpandBracesInto(expanded []string, pattern string) ([]string, bool) {
+	if len(expanded) >= searchVerifyBraceExpansionLimit {
+		return nil, false
+	}
+	open, closeAt, found := searchVerifyBraceGroup(pattern)
+	if !found {
+		if searchVerifyHasUnescapedBrace(pattern) {
+			// A brace this did not read as a group: an unbalanced one, or a stray closer.
+			return nil, false
+		}
+		return append(expanded, pattern), true
+	}
+	alternatives, alternation := searchVerifyBraceAlternatives(pattern[open+1 : closeAt])
+	if !alternation {
+		return nil, false
+	}
+	for _, alternative := range alternatives {
+		var expandable bool
+		expanded, expandable = searchVerifyExpandBracesInto(
+			expanded, pattern[:open]+alternative+pattern[closeAt+1:])
+		if !expandable {
+			return nil, false
+		}
+	}
+	return expanded, true
+}
+
+// searchVerifyBraceGroup locates the first brace group and its matching close, counting nesting so
+// the OUTERMOST group is the one expanded first. It reports false when there is no unescaped `{`,
+// and when a `{` never closes.
+func searchVerifyBraceGroup(pattern string) (int, int, bool) {
+	open, depth := -1, 0
+	for index := 0; index < len(pattern); index++ {
+		switch pattern[index] {
+		case '\\':
+			index++
+		case '{':
+			if depth == 0 {
+				open = index
+			}
+			depth++
+		case '}':
+			if depth == 0 {
+				continue
+			}
+			depth--
+			if depth == 0 {
+				return open, index, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// searchVerifyBraceAlternatives splits a group body on its TOP-LEVEL commas, leaving nested groups
+// intact for the next pass. A body with no top-level comma is not alternation — `{1..3}` is a range
+// and `{s}` is a literal brace in every shell that does not expand it — so it reports false and the
+// whole pattern is declined.
+func searchVerifyBraceAlternatives(body string) ([]string, bool) {
+	alternatives, start, depth := []string{}, 0, 0
+	for index := 0; index < len(body); index++ {
+		switch body[index] {
+		case '\\':
+			index++
+		case '{':
+			depth++
+		case '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				alternatives = append(alternatives, body[start:index])
+				start = index + 1
+			}
+		}
+	}
+	if len(alternatives) == 0 {
+		return nil, false
+	}
+	return append(alternatives, body[start:]), true
+}
+
+// searchVerifyHasUnescapedBrace reports whether a brace survives that was not read as a group.
+func searchVerifyHasUnescapedBrace(pattern string) bool {
+	for index := 0; index < len(pattern); index++ {
+		switch pattern[index] {
+		case '\\':
+			index++
+		case '{', '}':
+			return true
+		}
+	}
+	return false
+}
+
+func deriveSearchVerifySuiteComposer(dir string, subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+	if !searchVerifySuiteApplies(subject, "Composer") {
+		return nil
+	}
 	if !evidence.exists(searchVerifyJoin(dir, "composer.json")) {
 		return nil
 	}
@@ -1510,11 +1812,113 @@ func deriveSearchVerifySuiteComposer(dir string, evidence *searchVerifyEvidence)
 	return nil
 }
 
-func deriveSearchVerifySuitePytest(dir string, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+// searchVerifyPytestSections are the headings pytest itself reads configuration from, per file.
+// A bare mention of the word anywhere else in these files is not configuration.
+var searchVerifyPytestSections = map[string][]string{
+	"pytest.ini": {"[pytest]"},
+	"tox.ini":    {"[pytest]"},
+	"setup.cfg":  {"[tool:pytest]"},
+	// Both, per pytest's own documentation: [tool.pytest] is the native TOML form supported
+	// since pytest 9.0, [tool.pytest.ini_options] the INI-style form since 6.0. Narrowing to the
+	// second alone regressed every valid pytest 9 configuration.
+	"pyproject.toml": {"[tool.pytest]", "[tool.pytest.ini_options]"},
+}
+
+// searchVerifyHasSection reports whether `content` declares `heading` as a real, uncommented
+// section header on a line of its own. A COMMENTED heading -- "# [pytest]", "; [tool:pytest]" --
+// is something a config carries while using a different runner, and substring matching accepted
+// every one of them. An open-ended "[tool.pytest" prefix also matched headings pytest does not
+// read.
+func searchVerifyHasSection(content, heading string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+		if trimmed == heading {
+			return true
+		}
+	}
+	return false
+}
+
+func searchVerifyIsPytestConfig(name, content string) bool {
+	for _, section := range searchVerifyPytestSections[name] {
+		if searchVerifyHasSection(content, section) {
+			return true
+		}
+	}
+	return name == "tox.ini" && searchVerifyToxInvokesPytest(content)
+}
+
+var searchVerifyINIKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// A tox testenv command is invocation evidence even without a [pytest] section.
+// Dependency names, descriptions and commands in other sections are not.
+func searchVerifyToxInvokesPytest(content string) bool {
+	inTestenv, inCommands := false, false
+	commandsIndent := 0
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			inTestenv = line == "[testenv]" || (strings.HasPrefix(line, "[testenv:") && strings.HasSuffix(line, "]"))
+			inCommands = false
+			continue
+		}
+		if !inTestenv {
+			continue
+		}
+		indent := len(raw) - len(strings.TrimLeft(raw, " \t"))
+		if inCommands && indent > commandsIndent {
+			// More-indented lines continue the current INI value, including '='.
+		} else if key, value, found := strings.Cut(line, "="); found && searchVerifyINIKey.MatchString(strings.TrimSpace(key)) {
+			option := strings.TrimSpace(key)
+			inCommands = option == "commands" || option == "commands_pre" || option == "commands_post"
+			commandsIndent = indent
+			line = strings.TrimSpace(value)
+		} else {
+			inCommands = false
+		}
+		if !inCommands || line == "" {
+			continue
+		}
+		// tox executes argv, not an implicit shell: 'echo x && pytest' and
+		// 'ENV=value pytest' do not invoke pytest. Never apply Node shell rules.
+		words, valid := searchVerifyShellWords(line)
+		if !valid || len(words) == 0 {
+			continue
+		}
+		if words[0] == "pytest" || (len(words) >= 3 && (words[0] == "python" || words[0] == "python3") && words[1] == "-m" && words[2] == "pytest") {
+			return true
+		}
+	}
+	return false
+}
+
+func deriveSearchVerifySuitePytest(dir string, subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+	if !searchVerifySuiteApplies(subject, "Pytest") {
+		return nil
+	}
 	for _, name := range searchVerifyPytestConfigs {
 		candidate := searchVerifyJoin(dir, name)
 		content, ok := evidence.file(candidate)
-		if ok && strings.Contains(content, "pytest") {
+		if !ok {
+			continue
+		}
+		// A SECTION, not a mention. `strings.Contains(content, "pytest")` fired on a keyword in
+		// setup.cfg metadata, on a project description reading "a plugin for pytest users", and
+		// on the comment "migrated off pytest in 2024; we use unittest" -- which says the
+		// opposite of what it was read to mean. setup.cfg and pyproject.toml are general
+		// manifests; the word appears in them for many reasons that are not configuration.
+		//
+		// Milder than the jest case, because pytest runs unittest suites, so a wrong detection
+		// often still works. Not always: where pytest is merely named and not installed, the
+		// derived VERIFY fails with "No module named pytest", and the agent is told to treat a
+		// failure as its own code's fault.
+		if searchVerifyIsPytestConfig(name, content) {
 			return searchVerifySuiteCommand(dir, "python -m pytest", candidate+" pytest config")
 		}
 	}
@@ -1524,7 +1928,10 @@ func deriveSearchVerifySuitePytest(dir string, evidence *searchVerifyEvidence) *
 // deriveSearchVerifySuiteRuby prefers RSpec when the tree is configured for it (`.rspec`), otherwise
 // falls to `rake test` when the Rakefile names a test task — the same order the narrow Ruby
 // derivation uses, decided by the repository's own layout.
-func deriveSearchVerifySuiteRuby(dir string, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+func deriveSearchVerifySuiteRuby(dir string, subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+	if !searchVerifySuiteApplies(subject, "Ruby") {
+		return nil
+	}
 	hasGemfile := evidence.exists(searchVerifyJoin(dir, "Gemfile"))
 	hasRakefile := evidence.exists(searchVerifyJoin(dir, "Rakefile"))
 	if !hasGemfile && !hasRakefile {
@@ -1536,8 +1943,9 @@ func deriveSearchVerifySuiteRuby(dir string, evidence *searchVerifyEvidence) *Se
 	}
 	if hasRakefile {
 		content, _ := evidence.file(searchVerifyJoin(dir, "Rakefile"))
-		if searchVerifyRakefileDefinesTest(content) {
-			return searchVerifySuiteCommand(dir, bundle+"rake test", searchVerifyJoin(dir, "Rakefile")+" test task")
+		if task, ok := searchVerifyRakefileTestTask(content); ok {
+			return searchVerifySuiteCommand(
+				dir, bundle+"rake "+task, searchVerifyJoin(dir, "Rakefile")+" "+task+" task")
 		}
 	}
 	return nil
@@ -1570,9 +1978,264 @@ func searchVerifyBundlePrefix(hasGemfile bool) string {
 // defines `:test` by default. Rejecting a shape is not free either: a Rakefile that declares
 // `task(:test)` and gets declined loses a command that would have run.
 func searchVerifyRakefileDefinesTest(content string) bool {
-	return searchVerifyRakeTestTaskGeneratorPattern.MatchString(content) ||
-		searchVerifyRakeTestTaskPattern.MatchString(content) ||
-		searchVerifyRakeDefineTaskPattern.MatchString(content)
+	_, ok := searchVerifyRakefileTestTask(content)
+	return ok
+}
+
+// searchVerifyRakefileTestTask returns the name of the task the Rakefile declares — the name `rake`
+// has to be given, not the name the declaration spells.
+//
+// Rake SCOPES a task declared inside `namespace :foo do … end` as `foo:test`. None of the three
+// declaration patterns knows that, so every one of them licensed `rake test` for a Rakefile whose
+// only `test` task is `foo:test`, and rake answers "Don't know how to build task 'test'". That is
+// the same hard-gate failure the declaration check itself was added to stop.
+//
+// Declining the namespaced case was the other option and is the worse one: it buys the correctness
+// at the price of silence on a Rakefile that HAS a test task. Qualifying the name emits a command
+// that runs.
+//
+// A top-level declaration wins over a namespaced one when both are present — `rake test` is then a
+// real task and is the narrower answer — and among namespaced declarations the first in file order
+// is taken.
+func searchVerifyRakefileTestTask(content string) (string, bool) {
+	prefixes := searchVerifyRakeNamespacePrefixes(content)
+	task, line := "", 0
+	for _, pattern := range []*regexp.Regexp{
+		searchVerifyRakeTestTaskGeneratorPattern,
+		searchVerifyRakeTestTaskPattern,
+		searchVerifyRakeDefineTaskPattern,
+	} {
+		for _, match := range pattern.FindAllStringIndex(content, -1) {
+			// A multi-line generator call is scoped by where it BEGINS, which is the line the
+			// namespace stack was computed for.
+			at := strings.Count(content[:match[0]], "\n")
+			prefix := ""
+			if at < len(prefixes) {
+				prefix = prefixes[at]
+			}
+			if prefix == "" {
+				return "test", true
+			}
+			if task == "" || at < line {
+				task, line = prefix+"test", at
+			}
+		}
+	}
+	return task, task != ""
+}
+
+// searchVerifyRakeNamespacePrefixes returns, for each line of a Rakefile, the `foo:` / `a:b:` prefix
+// Rake would give a task declared on it.
+//
+// Ruby block structure is tracked, not guessed at: the cheap approximation — "the file mentions
+// `namespace` and the declaration is indented" — also demotes a top-level task written inside `if`
+// or `begin`, which is ordinary Rake and the exact false negative an earlier round had to correct.
+// So the scan walks lines keeping a stack of open blocks, naming each frame a `namespace` statement
+// opens and leaving every other opener anonymous.
+//
+// Every declaration pattern is anchored at a line's first non-blank byte, so the prefix a match
+// needs is the one in effect at the START of its line, which is what this records.
+//
+// It is a line scanner, not a Ruby parser, and it states its own limits rather than pretending
+// otherwise. What it does NOT read is a heredoc body, a brace-delimited block, and a `namespace`
+// written with braces.
+//
+// Two guards keep an unread construct from becoming a WRONG answer, which is the failure this whole
+// change exists to end. A Rakefile whose blocks do not balance to zero by the last line, or that
+// closes more than it opened, means the scan lost track; a `namespace` whose name is not a literal
+// — `namespace NAME do` — means the name is unknowable here. Either one makes every line report no
+// prefix, which is exactly the behaviour that predates namespace tracking: `rake test`, which fails
+// loudly on a namespaced Rakefile rather than running the wrong suite.
+func searchVerifyRakeNamespacePrefixes(content string) []string {
+	lines := strings.Split(content, "\n")
+	prefixes := make([]string, len(lines))
+	stack := []string{}
+	sound := true
+	for index, line := range lines {
+		prefix := ""
+		for _, name := range stack {
+			if name != "" {
+				prefix += name + ":"
+			}
+		}
+		prefixes[index] = prefix
+		opens, closes, readable := searchVerifyRubyLineBlocks(line)
+		if !readable {
+			sound = false
+			break
+		}
+		stack = append(stack, opens...)
+		for count := 0; count < closes; count++ {
+			if len(stack) == 0 {
+				sound = false
+				break
+			}
+			stack = stack[:len(stack)-1]
+		}
+		if !sound {
+			break
+		}
+	}
+	if !sound || len(stack) != 0 {
+		return make([]string, len(lines))
+	}
+	return prefixes
+}
+
+// searchVerifyRubyLineBlocks reports the blocks one line of Ruby opens — in order, each carrying the
+// `namespace` name it declares, or "" for every other opener — and how many it closes. It reports
+// false when it met a `namespace` whose name it could not read.
+//
+// Returning the openers as a LIST rather than a count is what makes `namespace :foo do namespace
+// :bar do` come out as two named frames. Ruby opens both blocks on that line, `rake -AT` lists
+// `foo:bar:test`, and naming only the first produced `rake foo:test` — a command rake answers with
+// "Don't know how to build task 'foo:test'". Pairing each name with the `do` that consumes it, in
+// token order, is also why a namespace opened after some other block on the same line is still
+// named.
+//
+// The scan is quote-aware rather than working on a stripped copy of the line, because the name and
+// the keywords have to be read from the same pass: `namespace "bar" do` keeps its name inside a
+// string literal, while `desc 'run to the end'` must not close a block. So a string literal yields
+// its CONTENT as a name candidate and nothing else, and a `#` outside one ends the line.
+//
+// The keyword rules are the ones a Ruby line needs and no more. `if`, `unless`, `while`, `until` and
+// `for` open a block only as the first token of the line: every one of them is also a trailing
+// MODIFIER, which opens nothing. `while`, `until` and `for` additionally admit a `do` on the same
+// line as part of the same statement, so that `do` is not counted twice. A word after `.`, `:`, `@`
+// or `$` is a method call or a symbol, not a keyword — `range.end` and `:do` close and open nothing.
+func searchVerifyRubyLineBlocks(line string) ([]string, int, bool) {
+	var opens []string
+	closes := 0
+	first, loopKeyword, naming := true, false, false
+	name := ""
+	for index := 0; index < len(line); {
+		character := line[index]
+		switch {
+		case character == '#':
+			// A comment outside a string literal: nothing after it is code.
+			index = len(line)
+		case character == '\'' || character == '"' || character == '`':
+			literal, width := searchVerifyRubyStringLiteral(line[index:])
+			index += width
+			if naming {
+				if !searchVerifyRakeNamespaceNameIsLiteral(literal) {
+					return nil, 0, false
+				}
+				name, naming = literal, false
+			}
+			first = false
+		case searchVerifyRubyWordByte(character) && !searchVerifyRubyDigit(character):
+			end := index
+			for end < len(line) && searchVerifyRubyWordByte(line[end]) {
+				end++
+			}
+			word := line[index:end]
+			quoted := byte(' ')
+			if index > 0 {
+				quoted = line[index-1]
+			}
+			symbol := quoted == ':'
+			if naming {
+				// The only thing that may follow `namespace` is its name, as a symbol or a string.
+				// Anything else — a constant, a variable, a method call — is a name this cannot
+				// know, and guessing "" would half-qualify the task.
+				if !symbol || !searchVerifyRakeNamespaceNameIsLiteral(word) {
+					return nil, 0, false
+				}
+				name, naming = word, false
+				first, index = false, end
+				continue
+			}
+			if symbol || quoted == '.' || quoted == '@' || quoted == '$' {
+				first, index = false, end
+				continue
+			}
+			switch word {
+			case "namespace":
+				naming = true
+			case "end":
+				closes++
+			case "do":
+				if loopKeyword {
+					loopKeyword = false
+					break
+				}
+				opens = append(opens, name)
+				name = ""
+			case "begin", "case", "def", "class", "module":
+				opens = append(opens, "")
+			case "if", "unless":
+				if first {
+					opens = append(opens, "")
+				}
+			case "while", "until", "for":
+				if first {
+					opens = append(opens, "")
+					loopKeyword = true
+				}
+			}
+			first = false
+			index = end
+			continue
+		default:
+			index++
+		}
+	}
+	if naming || name != "" {
+		// A `namespace` whose block does not open on this line: the name was read but nothing
+		// consumed it, so the frame it belongs to is not one this scan can place.
+		return nil, 0, false
+	}
+	return opens, closes, true
+}
+
+// searchVerifyRubyStringLiteral consumes a `'`, `"` or backtick literal and returns its content
+// along with the bytes consumed, quotes included. A backslash escapes the byte after it. An
+// unterminated literal consumes the rest of the line, which is what a line scanner can say about it.
+func searchVerifyRubyStringLiteral(line string) (string, int) {
+	quote := line[0]
+	content := make([]byte, 0, len(line))
+	for index := 1; index < len(line); index++ {
+		switch line[index] {
+		case '\\':
+			if index+1 < len(line) {
+				index++
+				content = append(content, line[index])
+			}
+		case quote:
+			return string(content), index + 1
+		default:
+			content = append(content, line[index])
+		}
+	}
+	return string(content), len(line)
+}
+
+// searchVerifyRakeNamespaceNameIsLiteral reports whether a namespace name is one this may put in a
+// command: an identifier. That is what Rake namespaces are called in practice, and it is also what
+// keeps the derived `foo:test` free of shell metacharacters. Anything else is treated as unreadable
+// rather than passed through.
+func searchVerifyRakeNamespaceNameIsLiteral(name string) bool {
+	if name == "" || searchVerifyRubyDigit(name[0]) {
+		return false
+	}
+	for index := 0; index < len(name); index++ {
+		if !searchVerifyRubyWordByte(name[index]) {
+			return false
+		}
+	}
+	return true
+}
+
+func searchVerifyRubyWordByte(character byte) bool {
+	return character == '_' ||
+		(character >= 'a' && character <= 'z') ||
+		(character >= 'A' && character <= 'Z') ||
+		searchVerifyRubyDigit(character)
+}
+
+func searchVerifyRubyDigit(character byte) bool {
+	return character >= '0' && character <= '9'
 }
 
 // searchVerifyRakeTestTaskGeneratorPattern matches a Rake::TestTask / Minitest::TestTask generator
@@ -1596,9 +2259,12 @@ func searchVerifyRakefileDefinesTest(content string) bool {
 // a bare `TestTask` after `include Rake::DSL` all match, while `RSpec::Core::RakeTask.new` and a
 // project's own `MyTestTask.new` — whose default name nothing here knows — do not.
 //
-// Leading whitespace is admitted, which leaves the `namespace :foo do` case of issue #205 behaving
-// exactly as it did: a generator nested in a namespace defines `foo:test` and still matches, because
-// separating it needs block tracking rather than a regex.
+// Leading whitespace is admitted, so a generator nested in a namespace still MATCHES here — which
+// is correct, because it is a declaration. What it declares is `foo:test`, and naming the task is
+// no longer this pattern's job: `searchVerifyRakefileTestTask` qualifies every match against the
+// namespace stack, so issue #205's case emits `rake foo:test` rather than a `rake test` that does
+// not exist. This comment used to say the case was left behaving exactly as it did; it no longer
+// is.
 //
 // The name may also be written on its own line — `Rake::TestTask.new(\n  :test\n)` is one ordinary
 // way to format the call — so INSIDE the parentheses the separator spans newlines. Only there: the
@@ -1635,7 +2301,7 @@ var searchVerifyRakeTestTaskPattern = regexp.MustCompile(
 var searchVerifyRakeDefineTaskPattern = regexp.MustCompile(
 	`(?m)^[ \t]*(?:[A-Za-z_]\w*::)*Task\.define_task[ \t(]+(?::test\b|["']test["']|test[ \t]*:)`)
 
-func deriveSearchVerifySuiteMake(dir string, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+func deriveSearchVerifySuiteMake(dir string, _ searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
 	content, ok := evidence.file(searchVerifyJoin(dir, "Makefile"))
 	if !ok {
 		return nil
@@ -1821,6 +2487,18 @@ func searchVerifyTomlPackageName(content string) (string, bool) {
 // the covering test when there is one. The `-run` pattern is anchored: an unanchored name also runs
 // every test whose name contains it.
 func deriveSearchVerifyGo(dir string, subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+	// A covering test determines the language only when this module can target it.
+	// An outside test is ignored by the package selector below, so it must not
+	// suppress a narrow command for the edited Go package.
+	targetPath := subject.sourcePath
+	if subject.testPath != "" {
+		if _, inside := searchVerifyRelative(dir, subject.testPath); inside {
+			targetPath = subject.testPath
+		}
+	}
+	if !searchVerifyGoApplies(targetPath, evidence) {
+		return nil
+	}
 	manifest := searchVerifyJoin(dir, "go.mod")
 	if !evidence.exists(manifest) {
 		return nil
@@ -2019,10 +2697,8 @@ func searchVerifyModuleLabel(dir string) string {
 	return dir
 }
 
-// deriveSearchVerifyGradle derives a Gradle command. It requires the wrapper — a bare `gradle` may
-// not be installed and would not be the repository's own version — and a covering test class,
-// because `:module:test` without `--tests` is the whole module and Gradle's project path is only
-// worth deriving when it buys a filter.
+// deriveSearchVerifyGradle restricts the owned project's test task to the
+// covering class. A bare Gradle installation cannot substitute for the wrapper.
 func deriveSearchVerifyGradle(dir string, subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
 	if subject.testPath == "" {
 		return nil
@@ -2030,7 +2706,7 @@ func deriveSearchVerifyGradle(dir string, subject searchVerifySubject, evidence 
 	if _, inside := searchVerifyRelative(dir, subject.testPath); !inside {
 		return nil
 	}
-	target, ok := searchVerifyGradleTargetForDir(dir, evidence)
+	target, ok := searchVerifyGradleTargetForDir(dir, subject.sourcePath, subject.testPath, evidence)
 	if !ok {
 		return nil
 	}
@@ -2041,8 +2717,11 @@ func deriveSearchVerifyGradle(dir string, subject searchVerifySubject, evidence 
 		// byte-for-byte form while routing unsafe patterns through the same token encoder.
 		classArg = "'" + class + "'"
 	}
+	if target.arguments == "test" {
+		target.arguments = ":test"
+	}
 	return &SearchVerifyCommand{
-		Command:     searchVerifyRunIn(target.wrapperDir, target.testCommand(true)+" --tests "+classArg),
+		Command:     searchVerifyRunIn(target.wrapperDir, "./gradlew "+target.arguments+" --tests "+classArg),
 		Targets:     subject.testPath,
 		DerivedFrom: target.derivedFrom + " + " + subject.testEvidence + " class",
 	}
@@ -2083,9 +2762,241 @@ func searchVerifyNodeRunnerFromManifest(parsed searchVerifyNodeManifest) (string
 	return "", ""
 }
 
+// searchVerifyShellStatements splits a package.json script into statements, treating quoted
+// spans as opaque and ending a statement at an unquoted comment.
+//
+// FieldsFunc on & | ; \n did neither, so separators inside quotes and comments began statements
+// the shell never runs:
+//
+//	echo ok # disabled; jest                        -> a statement "jest"
+//	echo 'disabled; jest; still disabled'           -> a statement "jest"
+//
+// Both then qualified as a jest invocation. Deliberately not a shell parser: an unterminated
+// quote returns false and the caller fails closed.
+func searchVerifyShellStatements(script string) ([]string, bool) {
+	var statements []string
+	var current strings.Builder
+	var quote rune
+	// Whether we are INSIDE a word. Tracked as state rather than read off the last raw byte,
+	// because an ESCAPED space is part of the word: in `release\ #1` the hash sits mid-word and
+	// is literal, while the byte before it is a space. Reading that byte called it a word start
+	// and swallowed the rest of the line as a comment.
+	inWord := false
+	flush := func() {
+		if trimmed := strings.TrimSpace(current.String()); trimmed != "" {
+			statements = append(statements, trimmed)
+		}
+		current.Reset()
+	}
+	runes := []rune(script)
+	for index := 0; index < len(runes); index++ {
+		char := runes[index]
+		switch {
+		case quote != 0:
+			// Inside double quotes and backticks a backslash escapes the next character, so
+			// `"foo \"bar\" baz"` is ONE quoted span: closing at the escaped quote desynced the
+			// tracking for the rest of the script and failed a valid script closed. Inside
+			// single quotes nothing is special, a backslash included.
+			if char == '\\' && quote != '\'' && index+1 < len(runes) {
+				current.WriteRune(char)
+				index++
+				current.WriteRune(runes[index])
+				continue
+			}
+			if char == quote {
+				quote = 0
+			}
+			current.WriteRune(char)
+		case char == '\'' || char == '"' || char == '`':
+			quote = char
+			current.WriteRune(char)
+			inWord = true
+		case char == '\\':
+			// The backslash and what it escapes are both word content, whitespace included.
+			current.WriteRune(char)
+			if index+1 < len(runes) {
+				index++
+				current.WriteRune(runes[index])
+			}
+			inWord = true
+		case char == '#' && !inWord:
+			// A shell comment opens only at the START OF A WORD. `echo release#1; jest` has a
+			// literal hash inside a word, and treating it as a comment swallowed a real command.
+			for index < len(runes) && runes[index] != '\n' {
+				index++
+			}
+			flush()
+		case char == '&' || char == '|' || char == ';' || char == '\n':
+			flush()
+			inWord = false
+		default:
+			current.WriteRune(char)
+			inWord = char != ' ' && char != '\t'
+		}
+	}
+	if quote != 0 {
+		return nil, false
+	}
+	flush()
+	return statements, true
+}
+
+// searchVerifyScriptInvokesRunner reports whether `script` actually INVOKES `runner`, rather
+// than merely mentioning it somewhere.
+//
+// The predicate was strings.Contains, and a substring is not an invocation. Three scripts that
+// run no jest at all were each reported as jest:
+//
+//	"playwright test --reporter=jest-junit"   a Playwright suite naming a jest REPORTER
+//	"node scripts/jest-shim.js"               a filename
+//	"echo skipping jest for now && exit 0"    a script saying it is not running jest
+//
+// This matters more than a mis-detection usually would. The derived command is printed to the
+// agent as VERIFY, with "run it ONCE after editing; if it fails, fix the code" -- so a wrong
+// runner produces either a spurious failure the agent then "fixes" working code to satisfy, or
+// a spurious pass. It also beat better evidence: scripts.test is consulted BEFORE the declared
+// dependencies, so a substring in a string overrode an explicit devDependency.
+//
+// A runner counts when it is the HEAD of a statement, after environment assignments and the
+// usual wrappers are stepped over. Anything else -- a flag value, a path, prose -- does not.
+// searchVerifyShellWords preserves shell word boundaries through quoting and escapes.
+// It does not evaluate expansions; a quoted environment value cannot become a command.
+func searchVerifyShellWords(statement string) ([]string, bool) {
+	var words []string
+	var word strings.Builder
+	var quote byte
+	active := false
+	flush := func() {
+		if active {
+			words = append(words, word.String())
+			word.Reset()
+			active = false
+		}
+	}
+	for i := 0; i < len(statement); i++ {
+		c := statement[i]
+		if quote != 0 {
+			if c == quote {
+				// Keep substitutions opaque: `jest` is not a literal command name.
+				if quote == '`' {
+					word.WriteByte(c)
+				}
+				quote = 0
+				continue
+			}
+			if c == '\\' && (quote == '"' || quote == '`') && i+1 < len(statement) {
+				next := statement[i+1]
+				if strings.ContainsRune("\\$`\"\n", rune(next)) {
+					i++
+					if next != '\n' {
+						word.WriteByte(next)
+					}
+					continue
+				}
+			}
+			word.WriteByte(c)
+			continue
+		}
+		switch c {
+		case ' ', '\t', '\r', '\n':
+			flush()
+		case '`':
+			quote = c
+			word.WriteByte(c)
+			active = true
+		case '\'', '"':
+			quote = c
+			active = true
+		case '\\':
+			if i+1 >= len(statement) {
+				return nil, false
+			}
+			i++
+			if statement[i] != '\n' {
+				word.WriteByte(statement[i])
+				active = true
+			}
+		default:
+			word.WriteByte(c)
+			active = true
+		}
+	}
+	if quote != 0 {
+		return nil, false
+	}
+	flush()
+	return words, true
+}
+
+func searchVerifyScriptInvokesRunner(script, runner string) bool {
+	statements, parsed := searchVerifyShellStatements(script)
+	if !parsed {
+		return false // a form we do not model: fail closed rather than guess
+	}
+	for _, statement := range statements {
+		fields, valid := searchVerifyShellWords(statement)
+		if !valid {
+			continue
+		}
+		index := 0
+		// Assignments and wrappers INTERLEAVE and must be consumed in one loop, not in two
+		// passes: `cross-env NODE_ENV=test jest` puts a wrapper before the assignment, and a
+		// fixed order missed it. A wrapper delegates to the real command; `npm`/`yarn` may be
+		// followed by a subcommand, which is stepped over too. A bare `npm test` then names no
+		// runner, which is right -- it names a script, and resolving that is not a guess to
+		// make here.
+		for index < len(fields) {
+			field := fields[index]
+			if strings.Contains(field, "=") && !strings.HasPrefix(field, "-") {
+				index++
+				continue
+			}
+			switch field {
+			case "npm", "yarn", "pnpm", "bun":
+				// A package MANAGER. Only these take `run`/`exec` and the quiet flags: after
+				// `env`, a bare `run` is just a command named run, and consuming it there
+				// accepted `env run jest` as an invocation of jest.
+				index++
+				if index < len(fields) && (fields[index] == "run" || fields[index] == "exec") {
+					index++
+				}
+				for index < len(fields) && (fields[index] == "-s" || fields[index] == "--silent") {
+					index++
+				}
+				continue
+			case "bunx":
+				index++
+				continue
+			case "npx":
+				// npx has options of its own -- moving it in with the environment wrappers
+				// newly rejected `npx --silent jest`, which had worked. Its flags are consumed
+				// here and nowhere else; `env --silent` is not the same thing and stays
+				// unmodelled.
+				index++
+				for index < len(fields) && (fields[index] == "--silent" || fields[index] == "-s" ||
+					fields[index] == "-y" || fields[index] == "--yes" ||
+					fields[index] == "-q" || fields[index] == "--quiet" ||
+					fields[index] == "--no-install") {
+					index++
+				}
+				continue
+			case "cross-env", "dotenv", "env":
+				// An environment wrapper: it prefixes a command and takes no options we model.
+				index++
+				continue
+			}
+			break
+		}
+		if index < len(fields) && fields[index] == runner {
+			return true
+		}
+	}
+	return false
+}
+
 func searchVerifyNodeRunnerFromScript(script string) (string, bool) {
 	for _, candidate := range searchVerifyNodeRunners {
-		if strings.Contains(script, candidate.name) {
+		if searchVerifyScriptInvokesRunner(script, candidate.name) {
 			return candidate.command, true
 		}
 	}
@@ -2162,7 +3073,7 @@ func deriveSearchVerifyPytest(dir string, subject searchVerifySubject, evidence 
 		if !ok {
 			continue
 		}
-		if !strings.Contains(content, "pytest") {
+		if !searchVerifyIsPytestConfig(name, content) {
 			continue
 		}
 		config = candidate
@@ -2352,8 +3263,8 @@ func RenderSearchVerifyCommand(command *SearchVerifyCommand) []byte {
 // verification as a passing one. That is the severe direction of the error: a verification tool
 // reporting success on a run that actually failed.
 //
-// `set -o pipefail` is NOT the fix here. The emitted line is run by whatever shell the caller has,
-// and the only shell this binary itself invokes is `sh -c` (see runVerifyShell). On Debian-family
+// `set -o pipefail` is NOT the fix here. The emitted line is run by whatever shell the caller has —
+// this binary itself invokes no shell at all. On Debian-family
 // systems /bin/sh is dash, where `set -o pipefail` is not merely absent but fatal:
 //
 //	$ dash -c 'set -o pipefail; echo REACHED'
@@ -2788,7 +3699,10 @@ func searchVerifyLaunchedTool(command, runner string) string {
 //
 // Gated on the project's own `enable_testing()` / `include(CTest)` exactly like the narrow twin — that
 // declaration is what makes `ctest` mean something here rather than a command invented for the reader.
-func deriveSearchVerifySuiteCMake(dir string, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+func deriveSearchVerifySuiteCMake(dir string, subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
+	if !searchVerifySuiteApplies(subject, "CMake") {
+		return nil
+	}
 	manifest := searchVerifyJoin(dir, "CMakeLists.txt")
 	content, ok := evidence.file(manifest)
 	if !ok {

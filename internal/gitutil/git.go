@@ -16,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/entireio/entire-graph/internal/filedigest"
 )
@@ -95,11 +96,34 @@ func RepoCommandRoot(ctx context.Context, cwd string) (string, error) {
 	return RepoRoot(ctx, cwd)
 }
 
+// repoPrefixCache memoizes successful RepoPrefix answers per directory for
+// tree-path composition. The per-blob fallbacks (ScanBlobLinesAtRev,
+// OversizeBlobAtRev, ShowFile and its limited variants) otherwise pay one
+// `rev-parse --show-prefix` per blob for an answer that is constant per
+// directory — doubling the subprocess count of exactly the loops those
+// fallbacks serve. Failures are not cached, so a cancelled or broken first
+// call stays retryable. Entries are keyed by the absolute, cleaned directory,
+// never the argument's spelling: a relative repo (".") names different
+// directories as the process cwd changes, and a spelling-keyed entry would
+// silently serve one directory's prefix for another.
+// ponytail: process-lifetime cache — a directory whose enclosing repository
+// layout changes mid-process would be served the old prefix; add explicit
+// invalidation if a long-lived consumer ever needs that.
+var repoPrefixCache sync.Map
+
 func repoTreePath(ctx context.Context, repo, path string) (string, error) {
+	key, err := filepath.Abs(repo)
+	if err != nil {
+		return "", err
+	}
+	if prefix, ok := repoPrefixCache.Load(key); ok {
+		return prefix.(string) + path, nil
+	}
 	prefix, err := RepoPrefix(ctx, repo)
 	if err != nil {
 		return "", err
 	}
+	repoPrefixCache.Store(key, prefix)
 	return prefix + path, nil
 }
 
@@ -119,16 +143,25 @@ func RevParse(ctx context.Context, repo, rev string) (string, error) {
 
 // HeadCommitAndTree resolves HEAD and its root tree from one selected commit.
 // Besides avoiding a second Git process on every committed cache probe, using
-// one show operation prevents a concurrent HEAD update from mixing provenance
+// one log operation prevents a concurrent HEAD update from mixing provenance
 // from two different commits.
+//
+// It is `git log --no-walk`, not `git show -s`: show still computes HEAD's
+// diff against its parent when -s suppresses printing it, and rename detection
+// in that diff reads the parent's blobs. A partial clone usually lacks them, so
+// with lazy fetching disabled `show -s` fails ("unable to read <oid>") on any
+// HEAD that renames and edits a file. log with no diff option reads only the
+// commit object. i18n.logOutputEncoding is pinned because a repository that
+// sets it to UTF-16 would otherwise re-encode the hex ids and make every
+// committed-tree command fail on "malformed" metadata.
 func HeadCommitAndTree(ctx context.Context, repo string) (string, string, error) {
-	out, err := run(ctx, repo, "git", "show", "-s", "--no-show-signature", "--no-notes", "--format=%H%x00%T", "--end-of-options", "HEAD^{commit}")
+	out, err := run(ctx, repo, "git", "-c", "i18n.logOutputEncoding=UTF-8", "log", "-1", "--no-walk", "--no-show-signature", "--no-notes", "--format=%H%x00%T", "--end-of-options", "HEAD^{commit}")
 	if err != nil {
 		return "", "", err
 	}
 	commit, tree, ok := strings.Cut(strings.TrimSuffix(out, "\n"), "\x00")
 	if !ok || commit == "" || tree == "" || strings.ContainsAny(commit, "\x00\r\n") || strings.ContainsAny(tree, "\x00\r\n") {
-		return "", "", errors.New("git show returned malformed HEAD commit/tree metadata")
+		return "", "", errors.New("git log returned malformed HEAD commit/tree metadata")
 	}
 	return commit, tree, nil
 }
@@ -148,7 +181,9 @@ func FindCommitWithCheckpoint(ctx context.Context, repo, checkpointID string) (s
 	// --all includes detached HEADs from every linked worktree because a
 	// checkpoint commit can be reachable only from one of them. --ignore-missing
 	// keeps an unrelated invalid worktree HEAD from breaking the whole lookup.
-	out, err := run(ctx, repo, "git", "log", "--ignore-missing", "--all", "--format=%H", "-n", "1", "--grep=Entire-Checkpoint: "+checkpointID)
+	// i18n.logOutputEncoding is pinned for the same reason as HeadCommitAndTree:
+	// a UTF-16 setting would re-encode the hex id.
+	out, err := run(ctx, repo, "git", "-c", "i18n.logOutputEncoding=UTF-8", "log", "--ignore-missing", "--all", "--format=%H", "-n", "1", "--grep=Entire-Checkpoint: "+checkpointID)
 	if err != nil {
 		return "", err
 	}
@@ -636,28 +671,40 @@ func GrepIndexPatternSample(ctx context.Context, repo string, patterns []string,
 	return grepPatternLines(ctx, repo, "", patterns, 32, visit)
 }
 
-// GrepTreePatternLines streams matches from the specified immutable tree and
-// strips Git's treeish prefix from each returned path.
-func GrepTreePatternLines(ctx context.Context, repo, treeish string, patterns []string, visit func(GrepMatch) error) error {
-	if treeish == "" || strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
-		return fmt.Errorf("invalid git grep treeish %q", treeish)
-	}
-	return grepPatternLines(ctx, repo, treeish, patterns, 1, visit)
+func grepPatternLines(ctx context.Context, repo, treeish string, patterns []string, maxPerFile int, visit func(GrepMatch) error) error {
+	return runGrepPatterns(ctx, repo, treeish, patterns, []string{"-m", strconv.Itoa(maxPerFile)}, nil, func(reader *bufio.Reader) error {
+		return readGrepPatternLines(reader, func(match GrepMatch) error {
+			if treeish != "" {
+				prefix := treeish + ":"
+				if !strings.HasPrefix(match.Path, prefix) {
+					return fmt.Errorf("git grep missing treeish prefix")
+				}
+				match.Path = strings.TrimPrefix(match.Path, prefix)
+			}
+			return visit(match)
+		})
+	})
 }
 
-func grepPatternLines(ctx context.Context, repo, treeish string, patterns []string, maxPerFile int, visit func(GrepMatch) error) error {
-
+// runGrepPatterns runs one `git grep -E` for caller-built POSIX expressions,
+// sent on stdin as grepPatternLinesInput renders them, and hands Git's stdout to
+// read. modeArgs pick the output shape (`-m N` or `-l`); pathspecs follow `--`.
+// A read error kills Git; exit status 1 with no stderr is "no match".
+func runGrepPatterns(ctx context.Context, repo, treeish string, patterns, modeArgs, pathspecs []string, read func(*bufio.Reader) error) error {
 	if len(patterns) == 0 {
 		return nil
 	}
-	args := []string{"grep", "--no-recurse-submodules", "--no-line-number", "--no-column", "--no-color", "--no-full-name", "-z", "-I", "-E", "-m", strconv.Itoa(maxPerFile), "-f", "-"}
+	args := []string{"grep", "--no-recurse-submodules", "--no-line-number", "--no-column", "--no-color", "--no-full-name", "-z", "-I", "-E"}
+	args = append(args, modeArgs...)
+	args = append(args, "-f", "-")
 	if treeish != "" {
 		args = append(args, treeish)
 	}
 	args = append(args, "--")
+	args = append(args, pathspecs...)
 	cmd := newGitCmdWithCallerLocale(ctx, repo, args...)
 	// Pattern data can exceed Windows command-line limits; send it on stdin.
-	cmd.Stdin = strings.NewReader(strings.Join(patterns, "\n") + "\n")
+	cmd.Stdin = strings.NewReader(grepPatternLinesInput(patterns))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -667,17 +714,7 @@ func grepPatternLines(ctx context.Context, repo, treeish string, patterns []stri
 	if err = cmd.Start(); err != nil {
 		return err
 	}
-	reader := bufio.NewReader(stdout)
-	readErr := readGrepPatternLines(reader, func(match GrepMatch) error {
-		if treeish != "" {
-			prefix := treeish + ":"
-			if !strings.HasPrefix(match.Path, prefix) {
-				return fmt.Errorf("git grep missing treeish prefix")
-			}
-			match.Path = strings.TrimPrefix(match.Path, prefix)
-		}
-		return visit(match)
-	})
+	readErr := read(bufio.NewReader(stdout))
 	if readErr != nil {
 		_ = cmd.Process.Kill()
 	}
@@ -696,6 +733,102 @@ func grepPatternLines(ctx context.Context, repo, treeish string, patterns []stri
 		return fmt.Errorf("git grep pattern lines: %s", strings.TrimSpace(stderr.String()))
 	}
 	return nil
+}
+
+// grepPatternLinesInput renders the `-f -` stdin for grepPatternLines.
+//
+// Git's multi-pattern line matcher is pathologically slow on large text
+// blobs: it evaluates every pattern per line instead of scanning the buffer
+// once, and in our measurements it does not stop early at `-m`. On a 17 MB
+// JSON blob, three case-folded literals took 19.4s as three patterns and 0.3s
+// as one alternation; twelve took >280s. A single ERE alternation selects
+// exactly the same lines (a line matches iff some branch matches), so the
+// patterns are sent as one line `(p1)|(p2)|...`. That is only sound when each
+// pattern is a self-contained expression: a back-reference would be
+// renumbered by the added groups, and unbalanced parentheses could pair up
+// across branches. Such inputs keep the legacy one-pattern-per-line form.
+//
+// The split, CR strip and empty-line skip mirror how Git reads `-f` itself.
+func grepPatternLinesInput(patterns []string) string {
+	legacy := strings.Join(patterns, "\n") + "\n"
+	var branches []string
+	seen := map[string]bool{}
+	for _, pattern := range patterns {
+		for _, line := range strings.Split(pattern, "\n") {
+			line = strings.TrimSuffix(line, "\r")
+			if line == "" || seen[line] {
+				continue
+			}
+			if !ereSelfContained(line) {
+				return legacy
+			}
+			seen[line] = true
+			branches = append(branches, "("+line+")")
+		}
+	}
+	if len(branches) == 0 {
+		return legacy
+	}
+	return strings.Join(branches, "|") + "\n"
+}
+
+// ereSelfContained reports whether an ERE can be wrapped in a group and
+// alternated with others without changing what it matches: parentheses
+// balance outside bracket expressions, every bracket expression and escape is
+// terminated, and there is no back-reference.
+func ereSelfContained(pattern string) bool {
+	depth := 0
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '\\':
+			i++
+			if i >= len(pattern) || (pattern[i] >= '1' && pattern[i] <= '9') {
+				return false
+			}
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		case '[':
+			end := ereBracketEnd(pattern, i)
+			if end < 0 {
+				return false
+			}
+			i = end
+		}
+	}
+	return depth == 0
+}
+
+// ereBracketEnd returns the index of the ']' closing the bracket expression
+// that opens at start, or -1 when it is unterminated.
+func ereBracketEnd(pattern string, start int) int {
+	i := start + 1
+	if i < len(pattern) && pattern[i] == '^' {
+		i++
+	}
+	if i < len(pattern) && pattern[i] == ']' {
+		i++ // A leading ']' is a literal member.
+	}
+	for i < len(pattern) {
+		switch {
+		case pattern[i] == ']':
+			return i
+		case pattern[i] == '[' && i+1 < len(pattern) && strings.IndexByte(":=.", pattern[i+1]) >= 0:
+			closer := string([]byte{pattern[i+1], ']'})
+			end := strings.Index(pattern[i+2:], closer)
+			if end < 0 {
+				return -1
+			}
+			i += 2 + end + 2
+		default:
+			i++
+		}
+	}
+	return -1
 }
 
 func readGrepPatternLines(reader *bufio.Reader, visit func(GrepMatch) error) error {
@@ -798,6 +931,11 @@ func GrepFixedStringPaths(ctx context.Context, repo, treeish, pattern string) ([
 }
 
 func grepTreePaths(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool) ([]string, error) {
+	return grepTreePathsWithFiles(ctx, repo, treeish, patterns, textOnly, caseSensitive, nil)
+}
+
+// files is nil for the whole tree; scoped callers must never pass an empty batch.
+func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files []string) ([]string, error) {
 	if strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
 		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
 	}
@@ -838,6 +976,9 @@ func grepTreePaths(ctx context.Context, repo, treeish string, patterns []string,
 		args = append(args, treeish)
 	}
 	args = append(args, "--")
+	for _, path := range files {
+		args = append(args, ":(literal)"+path)
+	}
 	cmd := newGitCmdWithCallerLocale(ctx, repo, args...)
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -889,6 +1030,90 @@ func grepFixedStringMatches(ctx context.Context, repo, treeish string, patterns 
 	if maxPerFile <= 0 {
 		maxPerFile = 32
 	}
+	var fixed []string
+	for _, pattern := range patterns {
+		if pattern != "" {
+			fixed = append(fixed, "-e", pattern)
+		}
+	}
+	if len(fixed) == 0 {
+		return []GrepMatch{}, nil
+	}
+	if alternation, ok := grepFixedStringAlternation(patterns); ok {
+		matches, err := runGrepFixedStringMatches(ctx, repo, treeish, maxPerFile, []string{"-P", "-e", alternation})
+		if !errors.Is(err, errGrepWithoutPCRE) {
+			return matches, err
+		}
+		// Git without PCRE2 compiles -F with the platform regcomp instead;
+		// only the legacy invocation reproduces that exactly.
+	}
+	return runGrepFixedStringMatches(ctx, repo, treeish, maxPerFile, append([]string{"-F"}, fixed...))
+}
+
+// errGrepWithoutPCRE reports a Git built without PCRE2, which rejects -P.
+var errGrepWithoutPCRE = errors.New("git grep: built without PCRE2")
+
+// grepFixedStringAlternation renders fixed strings as the single `-P -i`
+// pattern `\Qp1\E|\Qp2\E|...`, or reports false when that is not provably
+// equivalent to passing each string as `-F -i -e p`.
+//
+// Git's multi-pattern -o matcher is pathologically slow on large text blobs:
+// every -o step evaluates every pattern. Thirteen words took 30-38s on a repo
+// with a 17 MB JSON file; the one alternation below took 0.13s with
+// byte-identical output (git 2.54.0, macOS).
+//
+// Equivalence, from git grep.c (v2.54.0) compile_regexp: in a PCRE2 build a
+// -F pattern is compiled by compile_pcre2_pattern, verbatim when it has no
+// regex metacharacter and wrapped in \Q...\E otherwise. With -i the options
+// are PCRE2_CASELESS plus, under a UTF-8 locale, PCRE2_UTF|PCRE2_UCP; a -P
+// pattern goes through the same function with the same options (literal is
+// false for both once -i is set), so each \Q...\E branch folds exactly as the
+// -F pattern does, including non-ASCII text such as U+212A KELVIN SIGN for k
+// and U+017F LONG S for s. ASCII-only folding ([kK]...) would not, and -E -i
+// uses regcomp, which folds differently again. Custom character tables are
+// only built for a non-ASCII pattern, so non-ASCII input keeps the legacy form.
+//
+// Match selection: for -o, Git's match_next_pattern takes the leftmost match
+// over all patterns and, at equal start, the longest. PCRE2 alternation takes
+// the leftmost start and, there, the first branch that matches. Caseless
+// PCRE2 matches one text character per pattern character, so two literals
+// matching at one offset overlap as prefix and extension; ordering branches
+// by length, longest first, makes the first match at an offset the longest.
+// Line selection and -m counting follow, since a line matches iff a branch
+// does. A backslash (a \E would end the quoting early) or newline (Git splits
+// -e patterns on it) keeps the legacy form.
+func grepFixedStringAlternation(patterns []string) (string, bool) {
+	seen := map[string]bool{}
+	var literals []string
+	for _, pattern := range patterns {
+		if pattern == "" || seen[pattern] {
+			continue
+		}
+		for i := 0; i < len(pattern); i++ {
+			if c := pattern[i]; c >= utf8.RuneSelf || c == '\\' || c == '\n' || c == 0 {
+				return "", false
+			}
+		}
+		seen[pattern] = true
+		literals = append(literals, pattern)
+	}
+	if len(literals) == 0 {
+		return "", false
+	}
+	sort.SliceStable(literals, func(i, j int) bool { return len(literals[i]) > len(literals[j]) })
+	var out strings.Builder
+	for i, literal := range literals {
+		if i > 0 {
+			out.WriteByte('|')
+		}
+		out.WriteString(`\Q`)
+		out.WriteString(literal)
+		out.WriteString(`\E`)
+	}
+	return out.String(), true
+}
+
+func runGrepFixedStringMatches(ctx context.Context, repo, treeish string, maxPerFile int, patternArgs []string) ([]GrepMatch, error) {
 	args := []string{
 		"grep",
 		"--no-recurse-submodules",
@@ -896,18 +1121,9 @@ func grepFixedStringMatches(ctx context.Context, repo, treeish string, patterns 
 		"--no-column",
 		"--no-color",
 		"--no-full-name",
-		"-z", "-I", "-i", "-F", "-o", "-m", strconv.Itoa(maxPerFile),
+		"-z", "-I", "-i", "-o", "-m", strconv.Itoa(maxPerFile),
 	}
-	patternCount := 0
-	for _, pattern := range patterns {
-		if pattern != "" {
-			args = append(args, "-e", pattern)
-			patternCount++
-		}
-	}
-	if patternCount == 0 {
-		return []GrepMatch{}, nil
-	}
+	args = append(args, patternArgs...)
 	if treeish != "" {
 		args = append(args, treeish)
 	}
@@ -927,6 +1143,9 @@ func grepFixedStringMatches(ctx context.Context, repo, treeish string, patterns 
 			return []GrepMatch{}, nil
 		}
 		message := strings.TrimSpace(stderr.String())
+		if errors.As(err, &exitError) && exitError.ExitCode() == 128 && strings.Contains(message, "not compiled with USE_LIBPCRE") {
+			return nil, errGrepWithoutPCRE
+		}
 		if message == "" {
 			message = err.Error()
 		}
@@ -1062,8 +1281,10 @@ func FileCochanges(ctx context.Context, repo, revision string, maxCommits int) (
 	// blows up memory: one 10k-file commit alone produces ~50M pair keys (multi-GB).
 	// Real feature/fix commits touch a handful of related files and stay well under.
 	const maxFilesPerCommit = 50
+	// i18n.logOutputEncoding is pinned so a UTF-16 repository setting cannot
+	// re-encode the marker and silently drop every co-change pair.
 	out, err := run(
-		ctx, repo, "git", "log", "--no-relative", "--ignore-submodules=none",
+		ctx, repo, "git", "-c", "i18n.logOutputEncoding=UTF-8", "log", "--no-relative", "--ignore-submodules=none",
 		"-z", "--name-only", "--pretty=format:"+marker,
 		"-n", strconv.Itoa(maxCommits), revision, "--",
 	)
@@ -1661,6 +1882,12 @@ func NewBatchFileReader(ctx context.Context, repo, rev string) (*BatchFileReader
 	if _, _, _, found, probeErr := reader.objectInfoLocked(probeOID); probeErr != nil || found {
 		_ = stdin.Close()
 		waitErr := cmd.Wait()
+		// A context expiring mid-probe kills the child, and its EOF would read
+		// as version skew below. The cancellation is the cause; report it so a
+		// cancelled caller sees its own deadline, not a Git-version diagnosis.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("git cat-file --batch-command: %w", ctxErr)
+		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			if probeErr != nil {
@@ -1670,6 +1897,14 @@ func NewBatchFileReader(ctx context.Context, repo, rev string) (*BatchFileReader
 			} else {
 				msg = "unexpected response to protocol probe"
 			}
+		}
+		// The probe cannot distinguish an old Git from a dead one. When THIS
+		// context ended, exec kills the child mid-probe and the read fails, so
+		// blaming the Git version would report a wrong and unactionable cause --
+		// telling a user to upgrade a Git that was fine. Classify by the context
+		// first, and keep the probe's message for the reader.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("git cat-file --batch-command probe ended: %s: %w", msg, ctxErr)
 		}
 		return nil, fmt.Errorf("git cat-file --batch-command unavailable (Git 2.36 or newer required): %s", msg)
 	}
@@ -2204,7 +2439,15 @@ func treePathsOverlap(left, right string) bool {
 		strings.HasPrefix(right, left+"/")
 }
 
-func treeEntryMetadataBatch(ctx context.Context, repo, rev string, paths []string) (map[string]primedLimitedFile, error) {
+func treeEntryMetadataBatch(ctx context.Context, repo, rev string, paths []string) (result map[string]primedLimitedFile, err error) {
+	// Killing Git can surface as an exit status or a truncated pipe read,
+	// especially on Windows. Preserve the cancellation identity at this
+	// subprocess boundary, as runWithStderr does for ordinary Git commands.
+	defer func() {
+		if err != nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+	}()
 	if rev == "" || strings.HasPrefix(rev, "-") || strings.ContainsRune(rev, 0) {
 		return nil, fmt.Errorf("invalid treeish %q", rev)
 	}
@@ -2248,6 +2491,10 @@ func treeEntryMetadataBatch(ctx context.Context, repo, rev string, paths []strin
 		if message == "" {
 			message = err.Error()
 		}
+		// Same context-vs-signal ambiguity as the Wait path below.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("git ls-tree metadata: %s: %w", message, ctxErr)
+		}
 		return nil, fmt.Errorf("git ls-tree metadata: %s", message)
 	}
 	defer job.close()
@@ -2271,6 +2518,15 @@ func treeEntryMetadataBatch(ctx context.Context, repo, rev string, paths []strin
 				message := strings.TrimSpace(stderr.String())
 				if message == "" {
 					message = waitErr.Error()
+				}
+				// A subprocess killed because THIS context ended reports the signal,
+				// not the reason (see the note on run()): Wait returns "signal: killed"
+				// and a caller that set a deadline could not distinguish its own expiry
+				// from a Git failure. Carry the context's error alongside Git's message
+				// so errors.Is(err, context.DeadlineExceeded) holds while stderr stays
+				// readable.
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return nil, fmt.Errorf("git ls-tree metadata: %s: %w", message, ctxErr)
 				}
 				return nil, fmt.Errorf("git ls-tree metadata: %s", message)
 			}
@@ -2426,6 +2682,28 @@ func RemoteURLs(ctx context.Context, repo string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseRemoteURLs(out), nil
+}
+
+// RemoteURLsStrict is RemoteURLs that tells "no remote is configured" apart from a failure: git
+// config exits 1 with no output when nothing matches, and that is (nil, nil). Every other failure,
+// including a cancelled ctx, is an error. RemoteURLs reports both as an error.
+func RemoteURLsStrict(ctx context.Context, repo string) ([]string, error) {
+	args := []string{"config", "--get-regexp", `^remote\..*\.url$`}
+	stdout, stderr, err := runWithStderr(ctx, repo, "git", args...)
+	if err != nil {
+		var exitError *exec.ExitError
+		if ctx.Err() == nil && errors.As(err, &exitError) && exitError.ExitCode() == 1 && stdout == "" && stderr == "" {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return parseRemoteURLs(stdout), nil
+}
+
+// parseRemoteURLs reads `git config --get-regexp` output: origin's URL first, then the rest in
+// config order.
+func parseRemoteURLs(out string) []string {
 	origin := ""
 	var urls []string
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
@@ -2444,7 +2722,7 @@ func RemoteURLs(ctx context.Context, repo string) ([]string, error) {
 	if origin != "" {
 		urls = append([]string{origin}, urls...)
 	}
-	return urls, nil
+	return urls
 }
 
 func run(ctx context.Context, dir, name string, args ...string) (string, error) {
@@ -2454,6 +2732,17 @@ func run(ctx context.Context, dir, name string, args ...string) (string, error) 
 		if msg == "" {
 			msg = err.Error()
 		}
+		// A subprocess killed because THIS context ended reports the signal, not
+		// the reason: exec.CommandContext kills the child and Wait returns
+		// "signal: killed" (or the platform's equivalent), so a caller that set a
+		// deadline cannot tell its own expiry from a Git failure. The context's
+		// error is carried alongside Git's message rather than replacing it, so
+		// errors.Is(err, context.DeadlineExceeded) holds while the argv and
+		// stderr a reader needs stay in the text. Only added when the context
+		// actually ended, so an ordinary Git failure is unchanged.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", fmt.Errorf("%s %s: %s: %w", name, strings.Join(args, " "), msg, ctxErr)
+		}
 		return "", fmt.Errorf("%s %s: %s", name, strings.Join(args, " "), msg)
 	}
 	return stdout, nil
@@ -2461,16 +2750,21 @@ func run(ctx context.Context, dir, name string, args ...string) (string, error) 
 
 const (
 	rawGitObjectsEnv = "GIT_NO_REPLACE_OBJECTS=1"
-	noLazyFetchEnv   = "GIT_NO_LAZY_FETCH=1"
-	// noTransportProtocolEnv is a second, independent no-egress guard.
-	// GIT_NO_LAZY_FETCH only became effective in Git 2.45 (git/git@2c206fc);
-	// this package's floor is Git 2.36 (cat-file --batch-command). Production
-	// entrypoints therefore reject active partial-clone/promisor configuration
-	// in the repository metadata preflight: older Git can stat a local/UNC
-	// promisor URL before it applies the protocol allowlist. GIT_ALLOW_PROTOCOL
-	// remains a second guard for every transport and remote helper after that
-	// preflight. This tool never intentionally fetches, clones, or pushes, so
-	// blocking every protocol costs it nothing.
+	// noLazyFetchEnv is the guard that keeps a partial clone offline: in Git
+	// 2.45.1+ (and the 2.39.4-2.44.1 backports; git/git@7b70e9efb18c)
+	// promisor-remote.c fetch_objects() checks it before spawning `git fetch`,
+	// so a missing promised object is a local read failure and the promisor URL
+	// is never opened. This package's floor is Git 2.36 (cat-file
+	// --batch-command), and other releases -- 2.45.0 included, whose rename
+	// prefetch ignores the variable -- can still start the fetch, so the
+	// repository metadata preflight admits partial-clone/promisor configuration
+	// only when LazyFetchGuard proves the Git honours it.
+	noLazyFetchEnv = "GIT_NO_LAZY_FETCH=1"
+	// noTransportProtocolEnv is a second, independent no-egress guard for every
+	// transport and remote helper. It is not sufficient on its own for partial
+	// clones: a Git that starts the lazy fetch can stat a local/UNC promisor URL
+	// before it applies the protocol allowlist. This tool never intentionally
+	// fetches, clones, or pushes, so blocking every protocol costs it nothing.
 	noTransportProtocolEnv = "GIT_ALLOW_PROTOCOL="
 	// Listing and object inspection are read-only. Disable optional lock and
 	// index-refresh writes even when repository configuration would request one.
@@ -2502,9 +2796,9 @@ const (
 // case-folding must retain the caller's locale. Like every other production Git
 // subprocess in this package, it disables replace refs: exact tree/object IDs
 // are the immutable snapshot boundary, regardless of later refs/replace edits.
-// It also disables lazy fetching as defense in depth. Production entrypoints
-// reject active partial-clone/promisor configuration before reaching this
-// constructor because the Git 2.36 compatibility floor predates that guard.
+// It also disables lazy fetching. Production entrypoints admit a partial
+// clone only when LazyFetchGuard proves the runtime Git honours that guard;
+// the Git 2.36 compatibility floor predates it.
 func newGitCmdWithCallerLocale(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
@@ -2517,6 +2811,7 @@ func newGitCmdWithCallerLocale(ctx context.Context, dir string, args ...string) 
 	// name the repository Git opens, rather than an inherited GIT_DIR or object
 	// store silently replacing it.
 	cmd.Env = gitSubprocessEnvironment(cmd.Environ(), dir)
+	hideConsoleWindow(cmd)
 	return cmd
 }
 
@@ -2687,9 +2982,10 @@ func gitSafeDirectoryValues(dir string) []string {
 // promised object as a per-entry failure instead of fetching it — ls-tree -l
 // prints its "BAD" sentinel for a blob it cannot size, which callers already
 // classify as LimitedFileUnreadable rather than treating as an error.
-// Production metadata preflight rejects active promisor configuration because
-// old Git can inspect a local/UNC URL before applying GIT_ALLOW_PROTOCOL; both
-// environment guards remain defense in depth (see noTransportProtocolEnv).
+// Production metadata preflight admits active promisor configuration only when
+// LazyFetchGuard proves the runtime Git honours GIT_NO_LAZY_FETCH, because any
+// other Git can inspect a local/UNC URL before applying GIT_ALLOW_PROTOCOL; see
+// noLazyFetchEnv and noTransportProtocolEnv.
 func newCmd(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
@@ -2704,6 +3000,7 @@ func newCmd(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
 		env = gitSubprocessEnvironment(env, dir)
 	}
 	cmd.Env = append(env, "LC_ALL=C", "LANG=C")
+	hideConsoleWindow(cmd)
 	return cmd
 }
 
@@ -2717,6 +3014,9 @@ func runWithStderr(ctx context.Context, dir, name string, args ...string) (strin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	return stdout.String(), strings.TrimSpace(stderr.String()), err
 }
 

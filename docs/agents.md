@@ -1,23 +1,24 @@
 # Agent activation
 
-This page is the reference for `entire graph init-agents`: what it writes, how
+This page is the reference for `entire graph setup`: what it writes, how
 reruns behave, how Claude inheritance is handled, how to verify that a coding
 agent loaded the guide, and how to recover from invalid instruction files. The
 behavior described here matches the 0.4.0 release target. Run
-`entire graph init-agents --help` for the flags in your installed version.
+`entire graph setup --help` for the flags in your installed version.
 
 See [the coordination contract](agent-coordination.md) for generation-time mode
 selection, read-only previews, legacy-guide migration, and configuration removal.
 
-## What `init-agents` writes
+## What `setup` writes
 
 Activation is per repository. From the repository root:
 
 ```sh
-entire graph init-agents --repo .
+entire graph setup --repo .
 ```
 
-The command manages three repository paths:
+The command manages three repository paths, plus one per-user Claude Code
+settings file:
 
 - `.entire/agent-guide.md`: the complete operating guide for coding agents.
   It is regenerated on every successful run, so manual edits do not survive.
@@ -27,6 +28,64 @@ The command manages three repository paths:
   existing managed block while preserving other content.
 - `CLAUDE.md`: a Claude Code entry point whose managed block is selected from
   the repository's existing instruction-file topology.
+- `.claude/settings.local.json`: a Claude Code `SubagentStart` hook running
+  `entire graph hook claude-subagent-start`. Claude Code's built-in Explore and
+  Plan subagents do not load `CLAUDE.md`; the hook adds a short graph directive
+  (the guide's command lines, under 1 KiB) to every subagent's context, and
+  prints nothing outside a git work tree. The file is intended to stay per-user
+  and untracked:
+  existing keys and hooks are preserved, the hook is added once, and a rerun
+  leaves the file unchanged. `setup` refuses, before writing anything,
+  settings that are not a JSON object, and a `.claude` or settings file that is
+  a symlink, hard link or other non-regular file. `--no-claude-hook` skips the
+  hook. To remove the hook, delete its `SubagentStart` entry.
+
+  If you choose it, the same file also gets the Claude Code status line, a
+  `statusLine` whose command is `entire graph statusline`: this session's
+  estimated graph tokens, never prices, the indexed graph's size when HEAD is
+  indexed (`N nodes | M edges`, as `entire graph index` reported them), and
+  how far behind HEAD the index is.
+  It is opt-in. When stdin and stdout are both terminals, `setup` asks
+  `[y/N]` and installs only on `y` or `yes`; otherwise it installs only with
+  `--statusline`. It does not ask when ours is already installed (the row says
+  `unchanged`), or when another status line is set. A project-local status
+  line overrides the shared and user ones, so when
+  `.claude/settings.local.json`, `.claude/settings.json` or the user's
+  `settings.json` (in `$CLAUDE_CONFIG_DIR` when that is set, else `~/.claude`)
+  already defines another, `setup` keeps it, writes nothing, and says so.
+  `--statusline` installs ours anyway, overriding a shared or user status line
+  in this repository only; a status line already in `settings.local.json` is
+  never replaced, except a legacy line running
+  `scripts/entire-graph-statusline.sh`, which `setup` names with the command to
+  switch to and `--statusline` replaces. If one of those files cannot be
+  read (not JSON, or in the repository a symlink, hard link or other
+  non-regular file, which is never followed), `setup` skips only the status
+  line and says why; `--statusline` installs it anyway. A leading UTF-8 BOM in
+  `.claude/settings.json` and the user's `settings.json` is accepted. Unless the
+  status line is chosen, `setup` never refuses a malformed
+  `settings.local.json` on its account. `--no-statusline` skips this step
+  without reading any settings. A skip never removes a status line installed
+  earlier; to remove it, delete the `statusLine` key.
+
+The installer preserves your ignore policy; it does not automatically ignore
+`.claude/settings.local.json`. Add `/.claude/settings.local.json` to your root
+`.gitignore` (or repository-local `.git/info/exclude`) before committing files.
+Claude Code only adds its automatic ignore when Claude itself writes the file;
+that does not cover a file created by this installer. See the official
+[local-settings rules](https://code.claude.com/docs/en/settings).
+
+On macOS/Linux the hook uses a POSIX shell wrapper. On Windows it explicitly
+selects PowerShell, with syntax supported by PowerShell 5.1 and later, so it does
+not require Git Bash. Both wrappers suppress an unavailable/older Graph binary's
+error and return success. See Claude's [hook shell selection](https://code.claude.com/docs/en/hooks#command-hook-fields).
+
+The status line command setup writes, when chosen, is the bare
+`entire graph statusline` on every OS, with no `shell` key and no wrapper: on
+Windows Claude Code runs it through Git Bash when installed, else PowerShell,
+and neither wrapper syntax works under both. The Claude Code plugin does not
+turn it on. The subcommand fails open itself, printing nothing on any error or
+outside a checkout, and an older binary's "unknown command" goes to stderr,
+which Claude Code does not render.
 
 The direct managed block contains a pointer to the generated guide. Its
 identifying lines are:
@@ -60,7 +119,7 @@ depends on how that file already reaches `AGENTS.md`:
   directly a second time.
 - If that import is absent or cannot be identified safely, `CLAUDE.md` receives
   the direct guide pointer. Removing or adding a live `AGENTS.md` import and
-  rerunning `init-agents` switches the managed block accordingly.
+  rerunning `setup` switches the managed block accordingly.
 - If `AGENTS.md` and `CLAUDE.md` resolve to the same regular file through a
   symlink or hard link, the shared file receives the direct block once. The
   link topology is preserved.
@@ -68,12 +127,12 @@ depends on how that file already reaches `AGENTS.md`:
 Import detection recognizes standalone relative or absolute paths that resolve
 to the root `AGENTS.md`. Mentions inside inline code, fenced or indented code,
 HTML comments, or the managed block do not count. Ambiguous Markdown keeps the
-direct pointer rather than assuming inheritance. `init-agents` does not create
+direct pointer rather than assuming inheritance. `setup` does not create
 or remove the user-owned `AGENTS.md` import itself.
 
 ## Preflight and rerun behavior
 
-Before its first write, `init-agents` inspects both instruction paths, reads
+Before its first write, `setup` inspects both instruction paths, reads
 each distinct file, validates the marker layout, and renders all managed
 content from that validated snapshot.
 
@@ -130,6 +189,14 @@ ambiguous.
 
 If either path or marker layout fails preflight, the command stops before
 creating or changing `.entire/agent-guide.md`, `AGENTS.md`, or `CLAUDE.md`.
+Preflight validates the current inputs, not future write access. Installation is
+not one transaction across the guide and settings files. A later permission,
+disk-full, or concurrent-change error can leave the guides installed without the
+hook or a chosen status line. The command returns an error; fix its cause and
+rerun to finish, or rerun with `--no-claude-hook --no-statusline` to keep only
+guide activation without being asked about the status line. Existing settings are not
+rolled back over a concurrent writer's changes.
+
 After preflight succeeds, a rerun:
 
 - regenerates `.entire/agent-guide.md`;
@@ -149,7 +216,7 @@ The error names the file and the condition that blocked the run. To recover:
    one complete begin/end pair in that order. Reword marker strings shown in
    examples or comments.
 4. Preserve user-owned text outside the intended managed block.
-5. Rerun `entire graph init-agents --repo .` and confirm that each independent
+5. Rerun `entire graph setup --repo .` and confirm that each independent
    instruction file contains one managed block.
 
 ## Removal
@@ -176,7 +243,7 @@ When `CLAUDE.md` already imports `AGENTS.md`, the inheritance layout avoids a
 second direct guide pointer.
 
 A session opened before activation does not see the new files. Start a fresh
-session or task in the repository after running `init-agents`.
+session or task in the repository after running `setup`.
 
 ### Other clients
 

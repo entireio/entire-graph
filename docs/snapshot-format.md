@@ -30,6 +30,98 @@ endpoint records. Consumers should ignore unknown record types within the
 supported major schema version, and should not assume every relation target
 is a symbol.
 
+## Relation provenance (schema 1.4)
+
+Schema 1.4 adds the optional `provenance` annotation to native relation JSON and
+advertises `relation_provenance` in the snapshot header's `schema_features`.
+Existing relation fields, endpoint IDs, and their meanings are unchanged.
+Tolerant `1.x` readers ignore the new field; older artifacts may omit it.
+The labels describe the extraction method, not a calibrated probability or a
+promise that a target or behavior exists at runtime:
+
+| Label | Derivation |
+|---|---|
+| `EXTRACTED` | A non-pattern relation resolved as `exact`, `full`, `resolved`, `import_resolved`, or `package`. Here `package` means a uniquely identified same-package target, not a package-wide guess. |
+| `INFERRED` | A pattern-derived relation, or a non-pattern relation with `type_inferred` resolution. |
+| `AMBIGUOUS` | Other resolutions, including name-only/external references, empty values, and unrecognized future values. |
+
+Pattern-derived relation types are `HANDLES_ROUTE`, `HANDLES_GRPC`,
+`HANDLES_GRAPHQL`, `HANDLES_TRPC`, `HTTP_CALLS`, `EMITS`, `LISTENS_ON`,
+`HANDLES_TOOL`, `SIMILAR_TO`, and `TESTS`. They remain `INFERRED` even when the
+target resolution is `exact`: resolving the target does not change how the
+association was found. This classification is broader than
+`capabilities.heuristic_relation_types`, which lists global, language-independent
+passes. Protocol-specific RPC handlers remain in the per-language capability
+matrix; provenance does not exempt them from those extraction guards.
+
+`RelationRecord.MarshalJSON` derives the annotation from the final `type` and
+`resolution` on each serialization. It does not store a mutable label on the Go
+struct or trust a label supplied by an input artifact. Go callers use
+`EdgeProvenance(relation.Type, relation.Resolution)` to obtain the same result.
+Native `snapshot`, `edges`, cache replay, and decoded compact output therefore
+share the same annotation. The compact v1 positional relation row is unchanged:
+it stores the authoritative inputs and derives the annotation when re-exported
+as native JSON. Older compact readers may omit this newly understood annotation.
+SCIP remains a lossy navigation projection and does not encode relation
+provenance, confidence, or resolution; use native or compact output when those
+facts matter.
+
+The schema minor bump selects new raw-record and search cache keys even when
+provider version, source commit, and tree are unchanged. Older cache entries are
+rebuilt rather than replayed without the new feature. Parser identity revision,
+stable symbol IDs, and the persisted diff/checkpoint `Result` shape are unchanged.
+
+## Diagnostic effect scope (schema 1.6)
+
+Schema 1.6 adds the optional `effect_scope` field to every warning and partial
+failure: in snapshot headers and summaries, in search, index and relation-verb
+responses, and in the `warnings` of `diff`, `commit` and `checkpoint` results.
+The snapshot header advertises it as `partial_failure_effect_scope` in
+`schema_features`, and `capabilities --json` as
+`optional_local_only_features.partial_failure_effect_scope: true`.
+
+| Value | Meaning |
+|---|---|
+| `file` | The loss is confined to what the graph reads from `file_path`: symbols defined there, and relations that start or end at them, may be missing or partial. Every other file was read in full. |
+| `snapshot` | No file bound: the diagnostic describes the run or the corpus (a narrowed corpus, a spent budget, a working-tree read, ...). Treat any fact as possibly affected. |
+
+The value is a function of `code` and `file_path` alone
+(`sem.DiagnosticEffectScope`): a code is `file` only when it is classified as
+file-confined and the record names a file. Some snapshot-scoped codes name a
+path anyway, as an example rather than a bound: the repo-ignore shortfalls,
+`W_REPO_IGNORED_SOURCE`, `W_INDEX_POLICY_CHANGED` and `W_MOVE_AMBIGUOUS`. A
+test fails when any code in the source has no classification. An absent field
+means a producer older than 1.6: read it as unknown, not as `file`.
+
+`effect_on_semantic_completeness` is unchanged and stays the human explanation.
+The schema minor bump selects new raw-record and search cache keys, so entries
+written without the field are rebuilt rather than replayed. Parser identity
+revision and stable symbol IDs are unchanged; the persisted `Result` gains the
+field on its `warnings` only.
+
+### Coverage level in `query --format agent`
+
+The `Coverage:` line (compact `!N` / `!D`) has two levels, decided by
+`sem.PartialFailureAffectsCode`. It reads `degraded` when at least one partial
+failure can have removed a code fact:
+
+- its `effect_scope` is `snapshot` (a repo-ignore shortfall, a spent analysis
+  budget), or
+- it is confined to a source file, or to a file whose language cannot be
+  resolved.
+
+It reads `notice` when every failure is confined to a data, configuration or
+documentation file (JSON, YAML, TOML, XML, Markdown and the like). "Source" is
+the policy health accounting uses for `completeness.health`. There is no
+percentage threshold: one syntax error in one source file gives `degraded`.
+Every failure is still counted on the line and listed at either level.
+
+Known gap, tracked as a follow-up: configuration formats are exempt as a
+whole, including those in the semantic tier of `capabilities --json`. A parse
+failure in a Terraform `.tf` file, a Compose or Kubernetes YAML manifest, or a
+CUE file therefore gives `notice`, although the graph extracts resources and
+relations from such files.
+
 ## Streaming NDJSON
 
 The `snapshot`/`symbols`/`edges` commands stream records to stdout as they are
@@ -86,6 +178,32 @@ segment; cut at the FIRST separator only inside the `external:<kind>:<value>`
 namespace, whose kind cannot contain a `:`; and take a file path from the
 record's own `file_path` field rather than from the ID.
 
+**Symbol IDs are stable across content edits, and NOT across releases.** This
+is two separate guarantees and consumers routinely conflate them.
+
+*Within a release*, an ID is stable across ordinary content edits: it encodes no
+line numbers, so editing a body, moving a symbol down a file, or editing an
+unrelated symbol does not move it. This is the property derived data can be keyed
+on, and it is pinned by tests.
+
+*Between releases*, IDs are NOT guaranteed stable. A parser-identity correction —
+fixing a symbol that was mis-qualified, mis-classified, or should never have been
+emitted — re-keys the affected symbols by construction, and entire-graph ships
+such corrections in ordinary minor releases. Through `0.x`, expect at least one
+identity revision per minor release, affecting any language.
+
+The signal is the `identity_revision` header field, described in
+[ADR 0001](adr/0001-ga-schema-contract.md). **A consumer that persists symbol IDs
+must store `identity_revision` alongside them and re-index when it changes**;
+comparing the complete opaque string for equality is the whole protocol. A
+consumer that ignores it will silently serve IDs that no longer resolve, and
+entire-graph's own on-disk caches are namespaced by it for exactly this reason.
+
+Note that a correction moves IDs in both directions. Removing a phantom symbol
+can move a *real* symbol back to a shorter ID, because the phantom was forcing a
+`#sig:` disambiguation suffix onto it. An ID gaining or losing a `#sig:` suffix
+is therefore expected across an identity revision, not a sign of corruption.
+
 **The final `summary` record is authoritative for aggregate metadata.** It
 carries the real `languages`, `language_tiers` (each present language
 classified `semantic` or `inventory-only`), `warnings`, `partial_failures`,
@@ -132,6 +250,15 @@ structure governed by the compact format version, not the record schema.
 Consumers must also reject unknown format or schema-major versions, malformed
 known field values, missing required fields, non-first or duplicate headers,
 and missing summaries.
+
+Save the artifact with `snapshot --format compact-ndjson --output <path>`.
+A shell redirect works wherever the shell writes the bytes through unchanged,
+but it is the shell that decides the encoding: in Windows PowerShell 5.1 `>`
+is `Out-File`, whose default is UTF-16LE, and the result is not a compact
+snapshot at all. The loader forgives one leading UTF-8 byte-order mark, which
+is what that shell's `-Encoding utf8` adds, and refuses a UTF-16 or UTF-32
+artifact by naming its encoding -- there is nothing to decode partway through,
+since every byte of such a file is in that encoding.
 
 All `h`, `d`, data, and `m` bytes count as raw compact artifact bytes;
 dictionary overhead must never be subtracted. Compact output is loaded only
