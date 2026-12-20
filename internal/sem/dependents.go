@@ -354,7 +354,11 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 	// a set of sets. So candidates run on workers and a reducer folds each
 	// one's hits and warnings in candidate order, which is the order the
 	// sequential scan produced them in.
-	parser := TreeSitterParser{}
+	parser, err := newChangeParser(ctx, options.deadline)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer parser.abort()
 	scanCandidate := func(workerCtx context.Context, i int, path string) candidateScan {
 		var scan candidateScan
 		// Avoid starting more scan work after the pipeline canceled this worker
@@ -451,7 +455,14 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 		if out, stop := abandon(); stop {
 			return out
 		}
-		entities, _, status := parser.ParseWithStatus(path, content)
+		entities, _, status, err := parser.parse(workerCtx, path, content)
+		if err != nil {
+			if out, stop := abandon(); stop {
+				return out
+			}
+			scan.err = err
+			return scan
+		}
 		if status.ParseError && isCandidate(content) {
 			scan.warnings = append(scan.warnings, dependentsParseFailureWarning(path, status))
 		}
@@ -499,6 +510,9 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 		})
 	if scanErr != nil && !errors.Is(scanErr, errDependentsScanStopped) {
 		return nil, nil, scanErr
+	}
+	if err := parser.finish(); err != nil {
+		return nil, nil, err
 	}
 	if options.progress != nil {
 		options.progress(len(files), len(files), "")

@@ -25,11 +25,11 @@ impl Packages {
         let mut composer = Vec::new();
         let mut settings = HashMap::new();
         let mut gradle = Vec::new();
-        for f in &inv.files {
-            let base = f.path.rsplit('/').next().unwrap();
+        for (path, content) in manifest_sources(inv) {
+            let base = path.rsplit('/').next().unwrap();
             match base {
                 "composer.json" => {
-                    let Ok(json) = serde_json::from_slice::<Value>(&f.content) else {
+                    let Ok(json) = serde_json::from_slice::<Value>(content) else {
                         continue;
                     };
                     for field in ["autoload", "autoload-dev"] {
@@ -54,7 +54,7 @@ impl Packages {
                     }
                 }
                 "pom.xml" => {
-                    let src = String::from_utf8_lossy(&f.content);
+                    let src = String::from_utf8_lossy(content);
                     if let (Some(g), Some(a)) = (
                         re!(r"(?s)<groupId>([^<]+)</groupId>").captures(&src),
                         re!(r"(?s)<artifactId>([^<]+)</artifactId>").captures(&src),
@@ -63,17 +63,17 @@ impl Packages {
                     }
                 }
                 "settings.gradle" | "settings.gradle.kts" | "build.gradle" | "build.gradle.kts" => {
-                    let src = String::from_utf8_lossy(&f.content);
+                    let src = String::from_utf8_lossy(content);
                     let mut fields = HashMap::new();
                     for c in re!(r#"(?m)^\s*(group|archivesBaseName|archivesName|rootProject\.name)\s*(?:=|\()\s*["']([^"']+)["']"#).captures_iter(&src){
                         fields.insert(c[1].to_owned(),c[2].to_owned());
                     }
                     if let Some(name) = fields.remove("rootProject.name") {
-                        settings.insert(directory(&f.path), name);
+                        settings.insert(directory(path), name);
                     }
                     if let Some(g) = fields.remove("group") {
                         gradle.push((
-                            directory(&f.path),
+                            directory(path),
                             g,
                             fields
                                 .remove("archivesBaseName")

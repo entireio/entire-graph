@@ -75,6 +75,20 @@ fn go_module(content: &[u8]) -> Option<&str> {
     })
 }
 
+// A selective inventory may omit a manifest while retaining sources whose
+// imports depend on it. The host supplies these as validated side inputs.
+// Iterate them only for configuration lookups, never as graph endpoints.
+pub(super) fn manifest_sources(inv: &Inventory) -> impl Iterator<Item = (&str, &[u8])> {
+    inv.files
+        .iter()
+        .map(|f| (f.path.as_str(), f.content.as_slice()))
+        .chain(
+            inv.manifests
+                .iter()
+                .map(|(p, b)| (p.as_str(), b.as_slice())),
+        )
+}
+
 impl<'a> Modules<'a> {
     pub(super) fn full(&self) -> bool {
         self.inv.full
@@ -118,8 +132,10 @@ impl<'a> Modules<'a> {
                     this.javascript.entry(root).or_insert(i);
                 }
             }
-            if f.path == "package.json" || f.path.ends_with("/package.json") {
-                if let Ok(mut v) = serde_json::from_slice::<Value>(&f.content) {
+        }
+        for (path, content) in manifest_sources(inv) {
+            if path == "package.json" || path.ends_with("/package.json") {
+                if let Ok(mut v) = serde_json::from_slice::<Value>(content) {
                     if let Some(name) = v
                         .get("name")
                         .and_then(Value::as_str)
@@ -127,7 +143,7 @@ impl<'a> Modules<'a> {
                         .filter(|s| !s.is_empty())
                     {
                         this.packages.push(Package {
-                            root: dir.to_owned(),
+                            root: directory(path).to_owned(),
                             name: name.to_owned(),
                             exports: v["exports"].take(),
                         });

@@ -414,16 +414,12 @@ func parseStoppedStatus(ctx context.Context, where string) ParseStatus {
 	}
 }
 
-// ParseWithStatusCtx is ParseWithStatus under a caller deadline. Both halves of
-// the per-file cost observe ctx: the tree-sitter parse (whose 5s internal cap is
-// now derived from ctx rather than from context.Background, so an expiring budget
-// sets the C parser's cancellation flag) and the entity walk, which is the far
-// larger term — it is superlinear in nesting depth and, before ctx reached it,
-// could run for minutes on one pathological file with nothing able to stop it.
-func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content string) ([]Entity, string, ParseStatus) {
+// rawParserLanguage resolves the content-sensitive language of a raw parse.
+// Both change-analysis engines use it, including on an absent side of a diff.
+func rawParserLanguage(path, content string) (languageSpec, bool) {
 	spec, ok := languageForContent(path, content)
 	if !ok {
-		return nil, "", ParseStatus{}
+		return languageSpec{}, false
 	}
 	if spec.language == "Kustomize" && looksLikeFluxKustomizationManifest(content) {
 		spec = treeSitterLanguages[".yaml"]
@@ -437,6 +433,20 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		spec = treeSitterLanguages[".m"]
 	} else if strings.EqualFold(filepath.Ext(path), ".h") && looksLikeCPlusPlusHeader(content) {
 		spec = treeSitterLanguages[".hpp"]
+	}
+	return spec, true
+}
+
+// ParseWithStatusCtx is ParseWithStatus under a caller deadline. Both halves of
+// the per-file cost observe ctx: the tree-sitter parse (whose 5s internal cap is
+// now derived from ctx rather than from context.Background, so an expiring budget
+// sets the C parser's cancellation flag) and the entity walk, which is the far
+// larger term — it is superlinear in nesting depth and, before ctx reached it,
+// could run for minutes on one pathological file with nothing able to stop it.
+func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content string) ([]Entity, string, ParseStatus) {
+	spec, ok := rawParserLanguage(path, content)
+	if !ok {
+		return nil, "", ParseStatus{}
 	}
 	flowJS := false
 	if spec.language == "JavaScript" && looksLikeFlowJavaScript(content) {

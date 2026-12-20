@@ -24,22 +24,11 @@ impl Registry {
         paths.sort_unstable();
         let mut roots = HashSet::from(["src".to_owned()]);
         let mut mappings = Vec::new();
-        let project = inv
-            .files
-            .iter()
-            .find(|f| f.path == "pyproject.toml")
-            .map(|f| f.content.as_slice());
-        let setup = inv
-            .manifests
-            .get("setup.cfg")
-            .map(Vec::as_slice)
-            .or_else(|| {
-                inv.files
-                    .iter()
-                    .find(|f| f.path == "setup.cfg")
-                    .map(|f| f.content.as_slice())
-            });
-        for content in [project, setup].into_iter().flatten() {
+        for name in ["pyproject.toml", "setup.cfg"] {
+            let Some((_, content)) = modules::manifest_sources(inv).find(|(path, _)| *path == name)
+            else {
+                continue;
+            };
             let text = String::from_utf8_lossy(content);
             let mut section = "";
             let mut dirs = false;

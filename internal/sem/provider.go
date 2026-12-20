@@ -1441,6 +1441,10 @@ func StreamSnapshot(ctx context.Context, repo, providerVersion string, options P
 // public provider always uses defaultProviderWorkerCount.
 func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions, workers int, emit func(record any) error) error {
 	started := time.Now()
+	engine, err := rustEnginePath()
+	if err != nil {
+		return err
+	}
 	sc, err := prepareSource(ctx, repo, options)
 	if err != nil {
 		return err
@@ -1516,52 +1520,60 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// anything observed a cancellation. The reader bounds it to one in-flight
 	// read, and the census below returns the context's error.
 	cancellableRead := cancellableReader(ctx, sc.read)
-	aliasesByHandler := collectRegistrationAliases(ctxStop(ctx), sc.paths, cancellableRead)
-	censusSource := sc
-	censusSource.read = cancellableRead
-	// A command verb names ONE callable. The verb was attached to every symbol
-	// that happened to share the handler's unqualified name, so a repository
-	// with a same-named function in another package — or a method, or a
-	// declaration in a different language entirely — answered the command query
-	// with symbols that are not the handler, ranked as an exact alias hit.
-	// Uniqueness is only knowable once the corpus is parsed, so it is decided
-	// by its own census pass BEFORE the file loop; the candidate symbols
-	// themselves are then emitted in their own file's place, as every other
-	// symbol is.
-	aliasCandidateCount, err := registrationCandidateCounts(ctx, censusSource, spec, maxParseBytes, workers, aliasesByHandler)
-	if err != nil {
-		return err
-	}
+	var core *rustProvider
+	var aliasesByHandler map[string][]string
+	var aliasCandidateCount map[string]int
+	if engine != "" {
+		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers)
+		if err != nil {
+			return err
+		}
+		defer core.close()
+	} else {
+		aliasesByHandler = collectRegistrationAliases(ctxStop(ctx), sc.paths, cancellableRead)
+		censusSource := sc
+		censusSource.read = cancellableRead
+		// A command verb names ONE callable. The verb was attached to every symbol
+		// that happened to share the handler's unqualified name, so a repository
+		// with a same-named function in another package — or a method, or a
+		// declaration in a different language entirely — answered the command query
+		// with symbols that are not the handler, ranked as an exact alias hit.
+		// Uniqueness is only knowable once the corpus is parsed, so it is decided
+		// by its own census pass BEFORE the file loop; the candidate symbols
+		// themselves are then emitted in their own file's place, as every other
+		// symbol is.
+		aliasCandidateCount, err = registrationCandidateCounts(ctx, censusSource, spec, maxParseBytes, workers, aliasesByHandler)
+		if err != nil {
+			return err
+		}
 
+	}
 	// Phase 1: workers independently read, classify, and parse files. Only this
 	// reducer mutates graph indexes or calls emit, and it consumes the original
 	// path order, so worker timing cannot change snapshot bytes. ctx.Err is
 	// polled before every reduction: reducing one more result means emitting a
 	// whole file's symbol list into the caller's sink after it was cancelled.
-	err = runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
-		func(workerCtx context.Context, index int, path string) providerFileResult {
-			return processProviderFile(workerCtx, sc, spec, maxParseBytes, index, path)
-		},
-		func(result providerFileResult) error {
-			failures = append(failures, result.failures...)
-			fileWarnings = append(fileWarnings, result.warnings...)
-			if result.hasPrecomputedImports {
-				precomputedImports[result.path] = result.precomputedImports
-			}
-			if result.file == nil {
-				return nil
-			}
+	reduceFile := func(result providerFileResult) error {
+		failures = append(failures, result.failures...)
+		fileWarnings = append(fileWarnings, result.warnings...)
+		if result.hasPrecomputedImports {
+			precomputedImports[result.path] = result.precomputedImports
+		}
+		if result.file == nil {
+			return nil
+		}
 
-			languageSet[result.language] = struct{}{}
-			if err := emit(*result.file); err != nil {
-				return err
-			}
-			files = append(files, *result.file)
-			lc := completenessLangs[result.language]
-			lc.Files++
+		languageSet[result.language] = struct{}{}
+		if err := emit(*result.file); err != nil {
+			return err
+		}
+		files = append(files, *result.file)
+		lc := completenessLangs[result.language]
+		lc.Files++
 
-			if result.parsed {
-				parsedFileCount++
+		if result.parsed {
+			parsedFileCount++
+			if core == nil {
 				applyCppSpecializationAliases(result.symbols)
 				for index := range result.symbols {
 					symbol := &result.symbols[index]
@@ -1579,26 +1591,39 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 						symbol.Aliases = appendUnique(symbol.Aliases, aliasesByHandler[symbol.Name]...)
 					}
 				}
-				for _, symbol := range result.symbols {
-					if err := emit(symbol); err != nil {
-						return err
-					}
-				}
-				if spec.name == ProfileSyntaxOnly {
-					structuralByFile[result.path] = compactStructuralSymbols(result.symbols)
-				} else {
-					recordsByFile[result.path] = retainedSymbolsForProfile(result.symbols, spec)
-				}
-				symbolCount += len(result.symbols)
-				lc.Symbols += len(result.symbols)
-				if result.index+1 < len(sc.paths) && (result.index+1)%fileProgressEvery == 0 {
-					emitProgress(BuildPhaseParse, result.index+1, symbolCount, relationCount)
+			}
+			for _, symbol := range result.symbols {
+				if err := emit(symbol); err != nil {
+					return err
 				}
 			}
-			completenessLangs[result.language] = lc
-			return nil
-		},
-	)
+			if core != nil {
+				if spec.includeEvidence {
+					recordsByFile[result.path] = result.symbols
+				}
+			} else if spec.name == ProfileSyntaxOnly {
+				structuralByFile[result.path] = compactStructuralSymbols(result.symbols)
+			} else {
+				recordsByFile[result.path] = retainedSymbolsForProfile(result.symbols, spec)
+			}
+			symbolCount += len(result.symbols)
+			lc.Symbols += len(result.symbols)
+			if result.index+1 < len(sc.paths) && (result.index+1)%fileProgressEvery == 0 {
+				emitProgress(BuildPhaseParse, result.index+1, symbolCount, relationCount)
+			}
+		}
+		completenessLangs[result.language] = lc
+		return nil
+	}
+	if core != nil {
+		err = core.files(ctx, reduceFile)
+	} else {
+		err = runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
+			func(workerCtx context.Context, index int, path string) providerFileResult {
+				return processProviderFile(workerCtx, sc, spec, maxParseBytes, index, path)
+			},
+			reduceFile)
+	}
 	if err != nil {
 		return err
 	}
@@ -1696,7 +1721,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		// maximum-sized manifests first.
 		options.ProjectVersion(ScipProjectVersion(ManifestReader(cancellableRead)))
 	}
-	if spec.name == ProfileSyntaxOnly {
+	if core == nil && spec.name == ProfileSyntaxOnly {
 		emitStructuralRelationsCompact(sc.key, files, structuralByFile, relationsShouldStop, func(r RelationRecord) {
 			emitRelation(r, nil, nil)
 		})
@@ -1707,11 +1732,24 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			symbolsByID, filesByID = recordIndexes(files, recordsByFile, relationsShouldStop)
 		}
 		var relationFailures []PartialFailure
-		forEachRelation(ctx, sc.key, files, recordsByFile, cancellableRead, precomputedImports, spec, workers, relationsShouldStop, func(r RelationRecord) {
-			emitRelation(r, symbolsByID, filesByID)
-		}, func(failure PartialFailure) {
-			relationFailures = append(relationFailures, failure)
-		})
+		if core != nil {
+			var diagnostics rustDiagnostics
+			diagnostics, err = core.relations(ctx, func(r RelationRecord) error {
+				emitRelation(r, symbolsByID, filesByID)
+				return emitErr
+			})
+			if err != nil {
+				return err
+			}
+			fileWarnings = append(fileWarnings, diagnostics.Warnings...)
+			relationFailures = diagnostics.Failures
+		} else {
+			forEachRelation(ctx, sc.key, files, recordsByFile, cancellableRead, precomputedImports, spec, workers, relationsShouldStop, func(r RelationRecord) {
+				emitRelation(r, symbolsByID, filesByID)
+			}, func(failure PartialFailure) {
+				relationFailures = append(relationFailures, failure)
+			})
+		}
 		// A file can fail in both phases with the same code (a parse budget
 		// blown in the entity pass usually blows the relation-phase scope parse
 		// too): report one record per code+file, exactly as the cache-derived
@@ -1719,6 +1757,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		// failure set. The single record carries BOTH phases' effect and detail
 		// text (mergePartialFailures folds duplicates) so neither loss is hidden.
 		failures = mergePartialFailures(failures, relationFailures)
+		if core != nil {
+			sort.SliceStable(failures, func(i, j int) bool { return failures[i].FilePath < failures[j].FilePath })
+		}
 		// Checked BEFORE calling fileChangesWithRelations, not only inside the
 		// loop: the call runs a `git log` subprocess over the last 256 commits and
 		// returns a fully materialised slice, so entering it after a cancellation

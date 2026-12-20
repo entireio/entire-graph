@@ -158,6 +158,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             body_hash: e.body_hash.clone(),
             language: lang.clone(),
             container_id,
+            name_line: e.name_line,
             local: e.local,
             bodyless: e.bodyless,
             source_start_byte: e.source_start_byte,
@@ -234,6 +235,55 @@ pub fn registration_aliases(inv: &mut Inventory) {
     }
 }
 
+fn emit_structure(
+    f: &File,
+    s: &Symbol,
+    container: &str,
+    scope: &str,
+    syntax_only: bool,
+    emit: &mut dyn FnMut(Relation),
+) {
+    emit(Relation {
+        from_id: f.id.clone(),
+        to_id: s.id.clone(),
+        kind: "DEFINES".into(),
+        confidence: 1.0,
+        reason: "symbol parsed from file".into(),
+        relation_scope: "file".into(),
+        resolution: "exact".into(),
+        target_kind: "symbol".into(),
+        ..Default::default()
+    });
+    if !container.is_empty() {
+        let reason = if syntax_only || parent(&s.qualified_name).is_some() {
+            "symbol qualified name is nested in container"
+        } else {
+            "symbol is lexically nested in container"
+        };
+        emit(Relation {
+            from_id: container.into(),
+            to_id: s.id.clone(),
+            kind: "CONTAINS".into(),
+            confidence: 1.0,
+            reason: reason.into(),
+            relation_scope: scope.into(),
+            resolution: "exact".into(),
+            target_kind: "symbol".into(),
+            ..Default::default()
+        });
+    }
+}
+
+// Syntax-only uses exactly the container present in the emitted symbol.
+// Receiver and partial-type resolution belong to the richer profiles.
+pub(crate) fn syntax_only(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    for f in &inv.files {
+        for s in &f.symbols {
+            emit_structure(f, s, &s.container_id, "file", true, emit);
+        }
+    }
+}
+
 pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
     // Resolve only after public symbol records are emitted. Keep per-file
     // references by index until we're ready to write back the container IDs.
@@ -301,48 +351,20 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                 }
             }
-            emit(Relation {
-                from_id: f.id.clone(),
-                to_id: s.id.clone(),
-                kind: "DEFINES".into(),
-                confidence: 1.0,
-                reason: "symbol parsed from file".into(),
-                relation_scope: "file".into(),
-                resolution: "exact".into(),
-                target_kind: "symbol".into(),
-                ..Default::default()
-            });
-            if !container.is_empty() {
-                let reason = if parent(&s.qualified_name).is_some() {
-                    "symbol qualified name is nested in container"
-                } else {
-                    "symbol is lexically nested in container"
-                };
+            emit_structure(f, s, container, scope, false, emit);
+            if !container.is_empty() && s.kind == "tool" {
                 emit(Relation {
                     from_id: container.clone(),
                     to_id: s.id.clone(),
-                    kind: "CONTAINS".into(),
-                    confidence: 1.0,
-                    reason: reason.into(),
-                    relation_scope: scope.into(),
-                    resolution: "exact".into(),
+                    kind: "HANDLES_TOOL".into(),
+                    evidence: vec![Evidence::symbol("symbol_body", s, &s.qualified_name)],
+                    confidence: 0.85,
+                    reason: "tool boundary inferred from handler symbol body".into(),
+                    relation_scope: "file".into(),
+                    resolution: "pattern".into(),
                     target_kind: "symbol".into(),
                     ..Default::default()
                 });
-                if s.kind == "tool" {
-                    emit(Relation {
-                        from_id: container.clone(),
-                        to_id: s.id.clone(),
-                        kind: "HANDLES_TOOL".into(),
-                        evidence: vec![Evidence::symbol("symbol_body", s, &s.qualified_name)],
-                        confidence: 0.85,
-                        reason: "tool boundary inferred from handler symbol body".into(),
-                        relation_scope: "file".into(),
-                        resolution: "pattern".into(),
-                        target_kind: "symbol".into(),
-                        ..Default::default()
-                    });
-                }
             }
         }
     }

@@ -340,6 +340,7 @@ the [trust and security](docs/trust-and-security.md) documentation.
 - [Agent activation and verification](docs/agents.md)
 - [Search results and ranking](docs/search.md)
 - [Operations: installs, cache, troubleshooting](docs/operations.md)
+- [Optional Rust core preview, native packages and rollback](docs/rust-preview.md)
 - [Trust and security](docs/trust-and-security.md)
 - [Language support](docs/language-support.md)
 - [Benchmark methodology and evidence](docs/benchmarks.md)

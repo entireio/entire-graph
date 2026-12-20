@@ -218,6 +218,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "standalone-graph-bench"
+version = "0.1.0"
+dependencies = [
+ "standalone-graph",
+]
+
+[[package]]
 name = "syn"
 version = "3.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"

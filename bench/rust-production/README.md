@@ -60,10 +60,10 @@ The experiment has no dependency on the older standalone prototype.
 
 | Stage | Runs in Rust | Remains in Go or C |
 | --- | --- | --- |
-| [Fast C/C++ scanner](src/c.rs) | Lexical masking, type and function extraction, signatures, line ranges and ordering | Go owns cancellation and converts the returned entities to provider records |
-| [Go, JS/JSX, TS/TSX declarations](src/syntax.rs) | Native AST traversal, scope, declaration classification, field and receiver extraction, depth checks | Production preprocessing and parser invocation, pinned Tree-sitter C grammars, metadata, signature helpers and supplemental recovery |
-| [Containment and imports](src/structure.rs) | Lexical parents, cross-file type index and container selection, direct relative JS/TS and Python imports, C includes, Go module import lookup | Manifest parsing, JS package and path aliases, partial types, import scanning and bindings, specialized language helpers |
-| [Calls and constructors](src/relations.rs) | Generic call scanner, JS/TS callback scanning, same-file, imported, raw binding, package and global target selection, ambiguity and overload rules | Candidate discovery and language filters, module predicates, specialized namespace and language dispatch, evidence and public record construction |
+| [Fast C/C++ scanner](../../rust/graph-core/src/shared/c.rs) | Lexical masking, type and function extraction, signatures, line ranges and ordering | Go owns cancellation and converts the returned entities to provider records |
+| [Go, JS/JSX, TS/TSX declarations](../../rust/graph-core/src/shared/syntax.rs) | Native AST traversal, scope, declaration classification, field and receiver extraction, depth checks | Production preprocessing and parser invocation, pinned Tree-sitter C grammars, metadata, signature helpers and supplemental recovery |
+| [Containment and imports](../../rust/graph-core/src/shared/structure.rs) | Lexical parents, cross-file type index and container selection, direct relative JS/TS and Python imports, C includes, Go module import lookup | Manifest parsing, JS package and path aliases, partial types, import scanning and bindings, specialized language helpers |
+| [Calls and constructors](../../rust/graph-core/src/shared/relations.rs) | Generic call scanner, JS/TS callback scanning, same-file, imported, raw binding, package and global target selection, ambiguity and overload rules | Candidate discovery and language filters, module predicates, specialized namespace and language dispatch, evidence and public record construction |
 
 Unchanged Go stages include Git access, file eligibility checks, other
 languages, compound IDs, configuration, routes and resource relations,

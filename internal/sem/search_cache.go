@@ -1435,6 +1435,9 @@ func searchSnapshotKeyForScope(cacheVersion, schemaVersion, absRepo, repositoryK
 	}
 	hash := sha256.New()
 	writeCacheKeyString(hash, "cache-version", cacheVersion)
+	if err := writeCacheEngine(hash); err != nil {
+		return "", err
+	}
 	writeCacheKeyString(hash, "schema-version", schemaVersion)
 	// No checkout path: the entry is content-addressed by the tree, so every
 	// worktree and clone of one repository at one tree shares it, and the loader

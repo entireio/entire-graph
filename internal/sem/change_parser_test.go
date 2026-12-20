@@ -1,0 +1,88 @@
+package sem
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+type changeParseInput struct{ bytes.Buffer }
+
+func (*changeParseInput) Close() error { return nil }
+
+func TestChangeParseProtocol(t *testing.T) {
+	var input changeParseInput
+	reply := `{"sequence":1,"language":"Go","entities":[],"warnings":[],"failures":[{"code":"E_PARSE_DEPTH_EXCEEDED","detail":"depth limit"}]}`
+	w := &parsePipe{stdin: &input, out: json.NewDecoder(strings.NewReader(reply + "\n" + reply))}
+	path, src := "odd\n\xff.go", "package p\n// \xff\x00\n"
+	_, status, err := w.request(path, "Go", src)
+	if err != nil || !status.ParseError || !status.Partial || !status.DepthExceeded || status.Detail != "depth limit" {
+		t.Fatalf("status = %+v, err = %v", status, err)
+	}
+	for _, want := range []string{path, "Go", src} {
+		var n uint32
+		if err := binary.Read(&input, binary.LittleEndian, &n); err != nil || int(n) != len(want) || string(input.Next(len(want))) != want {
+			t.Fatalf("bad framing for %q", want)
+		}
+	}
+	if _, _, err := w.request(path, "Go", src); err == nil {
+		t.Fatal("accepted replayed response")
+	}
+	if _, _, err := w.request(path, "Go", src); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected broken pipe to fail the scan, got %v", err)
+	}
+}
+
+func TestRustChangeParserParity(t *testing.T) {
+	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" && os.Getenv("ENTIRE_GRAPH_ENGINE") != "rust" {
+		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to the built companion")
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	ctx := context.Background()
+	p, err := newChangeParser(ctx, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.abort()
+	for _, tc := range []struct{ path, src string }{
+		{"lib.h", "namespace lib { int read(int x) { return x; } }\n"},
+		{"lib.h", "@interface Widget : NSObject\n@end\n"},
+		{"lib.c", "int read(int x) { return x; }\n"},
+		{"empty.go", ""},
+		{"bad.go", "package p\nfunc Broken(\n"},
+		{"math.jl", "function sum_values(x,y)\n x + y\nend\n"},
+		{"sample.ts", "function f(x: number): number;\nfunction f(x: number) { return x; }\n"},
+		{"path\n\xff.py", "# \xff\n" + strings.Repeat("# padding\n", 8000) + "def greet():\n    pass\n"},
+	} {
+		want, wantLang, wantStatus := (TreeSitterParser{}).ParseWithStatus(tc.path, tc.src)
+		got, lang, status, err := p.parse(ctx, tc.path, tc.src)
+		if err != nil || lang != wantLang || status != wantStatus {
+			t.Errorf("%q: got %q %+v err=%v, want %q %+v", tc.path, lang, status, err, wantLang, wantStatus)
+			continue
+		}
+		actual, _ := json.Marshal(got)
+		expected, _ := json.Marshal(want)
+		if !bytes.Equal(actual, expected) {
+			t.Errorf("%q: got %s, want %s", tc.path, actual, expected)
+			continue
+		}
+		for i, e := range got {
+			if e.similaritySource != want[i].similaritySource || e.Local != want[i].Local || e.bodyless != want[i].bodyless {
+				t.Errorf("%q: different private metadata on %q", tc.path, e.Name)
+			}
+		}
+	}
+	if len(p.idle) != 1 {
+		t.Errorf("started %d workers for sequential calls", len(p.idle))
+	}
+	if err := p.finish(); err != nil {
+		t.Fatal(err)
+	}
+}

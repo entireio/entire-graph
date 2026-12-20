@@ -11,6 +11,7 @@ import (
 // and the single snapshot reducer. More parse products are added by the
 // provider without changing the scheduling contract.
 type providerFileResult struct {
+	source                string // only held until transferred to the Rust worker
 	index                 int
 	path                  string
 	file                  *FileRecord
@@ -51,6 +52,10 @@ func processProviderFile(
 	index int,
 	path string,
 ) providerFileResult {
+	return readProviderFile(ctx, sc, spec, maxParseBytes, index, path, false)
+}
+
+func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, maxParseBytes, index int, path string, forRust bool) providerFileResult {
 	result := providerFileResult{index: index, path: path}
 	// The worker context carries both the caller's cancellation and the
 	// pipeline's own (a reduce error, or shutdown). Every stop below drops the
@@ -218,7 +223,7 @@ func processProviderFile(
 		Bytes:      len(contentBytes),
 		Lines:      sourceLineCount(content),
 	}
-	if skipFastProfilePerSymbolScan(spec, language) {
+	if !forRust && skipFastProfilePerSymbolScan(spec, language) {
 		if stop() {
 			return providerFileResult{index: index, path: path}
 		}
@@ -240,6 +245,9 @@ func processProviderFile(
 	if stop() {
 		return providerFileResult{index: index, path: path}
 	}
+	if forRust {
+		result.source = content
+	}
 	if looksMinified(content) {
 		result.language = language
 		result.file = &file
@@ -253,6 +261,10 @@ func processProviderFile(
 		return result
 	}
 
+	if forRust {
+		result.file, result.language, result.parsed = &file, language, true
+		return result
+	}
 	entities, parsedLanguage, parseStatus := parseWithProfile(ctx, TreeSitterParser{}, spec, langSpec, path, content)
 	// The parse and the entity walk both observe ctx, so a cancellation that
 	// lands mid-file returns a PARTIAL entity set. Drop the file entirely rather

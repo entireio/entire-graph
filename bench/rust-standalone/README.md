@@ -8,6 +8,10 @@ Both drivers default to `fast` for compatibility with the earlier experiments.
 Both drivers include Git reads, parsing, resolution, diagnostics, encoding and
 a 256 KiB output buffer. Each starts in a fresh process with no graph cache.
 
+The benchmark manifest builds the [production library](../../rust/graph-core/src/lib.rs)
+and its CLI in the original benchmark target directory. Run the Rust unit tests
+using the production manifest below.
+
 ## Full analysis
 
 Pass `--profile full` to both drivers or to the comparison script.
@@ -202,7 +206,7 @@ Git fixture with a syntax error and an uncommitted source edit.
 The benchmark executable covers committed-tree snapshots. The production
 CLI also provides worktree mode, search,
 SQLite storage or incremental caches. The parser now builds the additional pinned
-grammars in [build.rs](build.rs). The executable also resolves framework
+grammars in [build.rs](../../rust/graph-core/build.rs). The executable also resolves framework
 registrations, mounted routers, file-based routes and configuration references.
 The optional `parity` feature exposes a test-only raw parser interface.
 Use the default feature set for the standalone executable.
@@ -229,7 +233,7 @@ spike=bench/rust-standalone
 driver=bench/rust-production
 profile=full
 cargo build --manifest-path "$spike/Cargo.toml" --locked --release --offline
-cargo test --manifest-path "$spike/Cargo.toml" --locked --release --offline
+cargo test --manifest-path rust/graph-core/Cargo.toml --locked --release --offline
 python3 -B "$driver/test_compare.py"
 go build -buildvcs=false -o "$work/production" "$driver/snapshot.go"
 python3 -B "$spike/test_snapshot.py" --profile "$profile" --go "$work/production" --rust "$spike/target/release/standalone-graph"

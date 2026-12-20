@@ -1,0 +1,57 @@
+package sem
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+)
+
+// rustEnginePath is the single engine selector for snapshots, caches and diffs.
+// Do not look up a companion on PATH or in the repository being analyzed.
+func rustEnginePath() (string, error) {
+	switch engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine {
+	case "", "go":
+		return "", nil
+	case "rust":
+	default:
+		return "", fmt.Errorf("unknown ENTIRE_GRAPH_ENGINE %q (want go or rust)", engine)
+	}
+	path := os.Getenv("ENTIRE_GRAPH_RUST_BINARY")
+	if path == "" {
+		self, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(filepath.Dir(self), "standalone-graph")
+		if runtime.GOOS == "windows" {
+			path += ".exe"
+		}
+	}
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("ENTIRE_GRAPH_RUST_BINARY must be an absolute path")
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("Rust graph engine: %w", err)
+	}
+	if !st.Mode().IsRegular() || (runtime.GOOS != "windows" && st.Mode().Perm()&0111 == 0) {
+		return "", fmt.Errorf("Rust graph engine %q is not executable", path)
+	}
+	return path, nil
+}
+
+// rustCommand is the only launcher for the absolute executable selected by
+// rustEnginePath. Both modes are stdin-only. Do not pass repository paths,
+// user-supplied arguments, Git configuration, or credentials to a worker.
+func rustCommand(ctx context.Context, binary string, changes bool) *exec.Cmd {
+	mode := "--provider-v1"
+	if changes {
+		mode = "--parse-v1"
+	}
+	cmd := exec.CommandContext(ctx, binary, mode)
+	cmd.Env = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
+	return cmd
+}

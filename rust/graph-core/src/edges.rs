@@ -2,9 +2,9 @@
 //! each source block, and the final module-level block are part of the stream.
 use crate::model::*;
 use std::collections::{HashMap, HashSet};
-#[path = "../../rust-production/src/relations.rs"]
+#[path = "shared/relations.rs"]
 pub(crate) mod resolver;
-#[path = "../../rust-production/src/structure.rs"]
+#[path = "shared/structure.rs"]
 mod structure;
 
 macro_rules! re {
@@ -144,11 +144,15 @@ pub fn resolve_masked(
     let extra = inv.full.then(|| full_calls::Index::new(inv));
     let go = inv.full.then(|| full_go::Index::new(inv));
     let c = inv.full.then(|| full_c::Index::new(inv));
+    let mut failures = Vec::new();
     let js_scans = inv
         .files
         .iter()
         .filter(|f| !f.skip)
-        .filter_map(|f| crate::syntax::js_scopes::Scan::new(f).map(|scan| (f.path.as_str(), scan)))
+        .filter_map(|f| {
+            crate::syntax::js_scopes::Scan::new(f, inv.scope_timeout.as_ref(), &mut failures)
+                .map(|scan| (f.path.as_str(), scan))
+        })
         .collect();
     let modules = modules::Modules::new(inv);
     let fsharp = fsharp::Project::new(inv);
@@ -344,7 +348,10 @@ pub fn resolve_masked(
     if let Some(extra) = extra {
         extra.finish(emit);
     }
-    go.map(|index| index.failures()).unwrap_or_default()
+    if let Some(index) = go {
+        failures.extend(index.failures());
+    }
+    failures
 }
 
 struct Calls<'a> {

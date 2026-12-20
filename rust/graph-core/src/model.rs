@@ -10,14 +10,14 @@ pub fn normalize(s: &str) -> String {
 
 // Full-profile ABI and member resolution. Keep this sparse: ordinary C
 // symbols and the other language frontends need none of these allocations.
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, Serialize)]
 pub struct CppMetadata {
     pub c_linkage: bool,
     pub owners: Vec<String>,
     pub definition_name: String,
 }
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, Serialize)]
 pub struct Entity {
     pub cpp: Option<Box<CppMetadata>>,
     pub kind: String,
@@ -73,6 +73,7 @@ pub struct File {
 }
 #[derive(Default, Debug)]
 pub struct Inventory {
+    pub scope_timeout: Option<(u64, String)>,
     pub full: bool,
     pub manifests: std::collections::BTreeMap<String, Vec<u8>>,
     pub root: String,
@@ -85,6 +86,8 @@ pub struct Inventory {
 }
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Symbol {
+    #[serde(skip)]
+    pub name_line: usize,
     #[serde(skip)]
     pub signature_types: Option<Box<(String, String)>>,
     #[serde(skip)]

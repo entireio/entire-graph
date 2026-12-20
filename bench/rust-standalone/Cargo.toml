@@ -1,19 +1,17 @@
+# Keep the historical benchmark command and target directory. The binary and
+# all native build inputs come from the production package.
 [package]
-name = "standalone-graph"
+name = "standalone-graph-bench"
 version = "0.1.0"
 edition = "2021"
 publish = false
 
-[dependencies]
-serde = {version = "1", features = ["derive"]}
-serde_json = "1"
-sha2 = "0.10"
-regex = "1"
+[[bin]]
+name = "standalone-graph"
+path = "../../rust/graph-core/src/main.rs"
 
-[build-dependencies]
-cc = "1"
+[dependencies]
+graph_core = { package = "standalone-graph", path = "../../rust/graph-core" }
 
 [features]
-default=["standalone"]
-standalone=[]
-parity=["standalone"]
+parity = ["graph_core/parity"]

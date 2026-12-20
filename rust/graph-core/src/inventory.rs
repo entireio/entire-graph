@@ -241,6 +241,27 @@ fn failure(path: &str, code: &str, detail: String) -> Diagnostic {
     }
 }
 
+// A Flux resource can share a filename with a Kustomize overlay. Only the
+// combination of its top-level API group and kind switches the grammar.
+pub(crate) fn classify_content<'a>(language: &'a str, data: &[u8]) -> &'a str {
+    if language == "Kustomize"
+        && data.split(|b| *b == b'\n').any(|line| {
+            line.starts_with(b"apiVersion:")
+                && line[b"apiVersion:".len()..]
+                    .trim_ascii_start()
+                    .starts_with(b"kustomize.toolkit.fluxcd.io/")
+        })
+        && data.split(|b| *b == b'\n').any(|line| {
+            line.strip_prefix(b"kind:")
+                .is_some_and(|v| v.trim_ascii() == b"Kustomization")
+        })
+    {
+        "YAML"
+    } else {
+        language
+    }
+}
+
 fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     let Contents {
         mut data,
@@ -267,21 +288,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         }
         return;
     };
-    let language = if language == "Kustomize"
-        && data.split(|b| *b == b'\n').any(|line| {
-            line.starts_with(b"apiVersion:")
-                && line[b"apiVersion:".len()..]
-                    .trim_ascii_start()
-                    .starts_with(b"kustomize.toolkit.fluxcd.io/")
-        })
-        && data.split(|b| *b == b'\n').any(|line| {
-            line.strip_prefix(b"kind:")
-                .is_some_and(|v| v.trim_ascii() == b"Kustomization")
-        }) {
-        "YAML"
-    } else {
-        language
-    };
+    let language = classify_content(language, &data);
     if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
         return;
     }

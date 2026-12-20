@@ -132,6 +132,9 @@ func providerRecordsKeyForVersions(cacheVersion, schemaVersion, absRepo, reposit
 	}
 	hash := sha256.New()
 	writeCacheKeyString(hash, "cache-version", cacheVersion)
+	if err := writeCacheEngine(hash); err != nil {
+		return "", err
+	}
 	// The record bytes are replayed VERBATIM, so the schema that shaped them is
 	// part of the entry's ADDRESS, not just of its contents.
 	writeCacheKeyString(hash, "schema-version", schemaVersion)

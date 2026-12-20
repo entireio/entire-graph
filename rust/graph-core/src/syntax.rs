@@ -1,6 +1,6 @@
 //! Own the parser and tree locally. Only native Tree-sitter and its pinned
 //! grammars are external. The AST walk is shared with the overlay experiment.
-include!("../../rust-production/src/syntax.rs");
+include!("shared/syntax.rs");
 use crate::model::*;
 pub(crate) mod c_family;
 mod extra;

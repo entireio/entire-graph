@@ -14,10 +14,10 @@ pub(super) struct Maps {
 }
 
 fn read(inv: &Inventory, path: &str) -> Option<Value> {
-    let f = inv.files.iter().find(|f| f.path == path)?;
+    let (_, content) = super::modules::manifest_sources(inv).find(|(p, _)| *p == path)?;
     // Ignore line comments outside JSON strings, preserving URI literals.
-    serde_json::from_slice(&f.content).ok().or_else(|| {
-        let input = std::str::from_utf8(&f.content).ok()?;
+    serde_json::from_slice(content).ok().or_else(|| {
+        let input = std::str::from_utf8(content).ok()?;
         let source =
             re!(r#""(?:[^"\\]|\\.)*"|//[^\n]*"#).replace_all(input, |cap: &regex::Captures| {
                 if cap[0].starts_with("//") {

@@ -46,6 +46,7 @@ struct Costs {
     child_ns: u64,
 }
 thread_local! {
+    static PHASE: RefCell<Phase> = RefCell::new(Phase::start());
     static DETAIL: RefCell<BTreeMap<&'static str, Costs>> = RefCell::new(BTreeMap::new());
 }
 
@@ -62,6 +63,8 @@ impl Phase {
         *self=n;
     }
 }
+pub fn start() { PHASE.with(|_| ()); }
+pub fn end(label: &'static str) { PHASE.with(|p| p.borrow_mut().end(label)); }
 pub fn timed<T>(label:&'static str,f:impl FnOnce()->T)->T{
     let start=Instant::now();
     let cpu=unsafe {thread_ns()};
@@ -96,31 +99,30 @@ def timed(file, expr, label):
 
 def build(directory):
     root = Path.cwd()
-    crate = directory / "bench/rust-standalone"
-    shutil.copytree(root / "bench/rust-standalone", crate,
+    crate = directory / "rust/graph-core"
+    shutil.copytree(root / "rust/graph-core", crate,
                     ignore=shutil.ignore_patterns("target"))
     (directory / "internal").symlink_to(root / "internal")
-    (directory / "bench/rust-production").symlink_to(root / "bench/rust-production")
     (crate / "clocks.c").write_text(CLOCKS)
     patch(crate / "build.rs", "fn main() {",
           'fn main() { cc::Build::new().file("clocks.c").compile("clocks");')
     src = crate / "src"
     (src / "profile.rs").write_text(PROFILE)
-    main = src / "main.rs"
+    main = src / "lib.rs"
     patch(main, "mod stream;", "mod profile;\nmod stream;")
-    patch(main, "    let args: Vec<_> = std::env::", "    let mut phase=profile::Phase::start();\n    let args: Vec<_> = std::env::")
+    patch(main, "    let args: Vec<_> = std::env::", "    profile::start();\n    let args: Vec<_> = std::env::")
     for marker, phase in [
             ("out.header(&inv, full)?;", "inventory_and_header"),
             ("populate(&mut inv);", "parse_and_ids"),
             ("    let mut seen = HashSet::new();", "file_symbol_output"),
-            ("symbols::structural(&mut inv, &mut observe);", "structure"),
-            ("syntax::registrations::resolve(&inv, &mut observe);", "route_registration"),
-            ("edges::resolve_masked(&inv, &mut observe, &routes.masks, &routes.handled);", "imports_calls_routes"),
-            ("yaml::resolve(&inv, &mut emit);", "resources"),
+            ("symbols::structural(inv, &mut observe);", "structure"),
+            ("syntax::registrations::resolve(inv, &mut observe);", "route_registration"),
+            ("edges::resolve_masked(inv, &mut observe, &routes.masks, &routes.handled);", "imports_calls_routes"),
+            ("yaml::resolve(inv, &mut emit);", "resources"),
             ("    status?;", "configs")]:
-        patch(main, marker, marker + f'\n    phase.end("{phase}");')
+        patch(main, marker, marker + f'\n    profile::end("{phase}");')
     patch(main, "    out.flush()", '''    out.flush()?;
-    phase.end("externals_summary_flush");
+    profile::end("externals_summary_flush");
     profile::flush();
     Ok(())''')
     patch(main, "                warnings\n", "                profile::flush();\n                warnings\n")

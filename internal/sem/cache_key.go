@@ -21,3 +21,18 @@ func writeCacheKeyField(writer io.Writer, tag string, value []byte) {
 func writeCacheKeyString(writer io.Writer, tag, value string) {
 	writeCacheKeyField(writer, tag, []byte(value))
 }
+
+// Keep the existing Go key byte-for-byte. During the Rust rollout, a hit
+// must exercise the selected producer's data, including derived snapshots,
+// SQLite sidecars and the status line's memoized paths to those entries.
+// Bump the Rust revision when only the companion's semantics change.
+func writeCacheEngine(writer io.Writer) error {
+	path, err := rustEnginePath()
+	if err != nil {
+		return err
+	}
+	if path != "" {
+		writeCacheKeyString(writer, "engine", "rust-provider-v1")
+	}
+	return nil
+}

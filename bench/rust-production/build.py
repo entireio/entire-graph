@@ -21,7 +21,7 @@ def build(dest, parts):
     replacements = {}
     modules = []
     for part in parts:
-        source = HERE / "src" / (part + ".rs")
+        source = ROOT / "rust/graph-core/src/shared" / (part + ".rs")
         modules.append(f'#[path = {json.dumps(str(source), ensure_ascii=False)}] mod {part};')
         spec = importlib.util.spec_from_file_location(part, HERE / "overlay" / (part + ".py"))
         plugin = importlib.util.module_from_spec(spec)

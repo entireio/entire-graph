@@ -158,8 +158,8 @@ const (
 // HeadKeyWithoutGit digests, without running git, the on-disk inputs that decide HEAD's tree and
 // the HeadIndexEntries of repo: .git/HEAD, the loose ref it names (or, when that is absent, the
 // packed-refs header, the ref's line and its peeled line), .git/config (remote URLs and the
-// checkout scope), the repo's .graphignore, .git/shallow (which bounds the ancestor walk), and the
-// resolved max-files cap. The caller adds what
+// checkout scope), the repo's .graphignore, .git/shallow (which bounds the ancestor walk), the
+// engine selection and the resolved max-files cap. The caller adds what
 // else keys its answer (the repo and cache paths, the binary). Contents are hashed rather than
 // statted, so a same-size rewrite within one mtime tick still changes the key. Git's user and
 // system config are not inputs: gitutil runs git with both set to /dev/null.
@@ -197,6 +197,9 @@ func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
 	}
 
 	hash := sha256.New()
+	if err := writeCacheEngine(hash); err != nil {
+		return "", false, false
+	}
 	writeCacheKeyString(hash, "max-files", strconv.Itoa(resolveMaxSourceFiles(0)))
 	head, present, ok := readHeadKeyInput(root, filepath.Join(".git", "HEAD"))
 	if !ok || !present {

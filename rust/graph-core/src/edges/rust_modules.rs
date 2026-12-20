@@ -115,15 +115,15 @@ fn relative(current: &str, mut spec: &str) -> String {
 impl Registry {
     pub fn new(inv: &Inventory) -> Self {
         let mut this = Self::default();
-        for f in &inv.files {
-            if f.path != "Cargo.toml" && !f.path.ends_with("/Cargo.toml") {
+        for (path, content) in manifest_sources(inv) {
+            if path != "Cargo.toml" && !path.ends_with("/Cargo.toml") {
                 continue;
             }
-            let (package, lib) = manifest(&String::from_utf8_lossy(&f.content));
+            let (package, lib) = manifest(&String::from_utf8_lossy(content));
             if package.is_empty() {
                 continue;
             }
-            let dir = directory(&f.path);
+            let dir = directory(path);
             let root = if lib.is_empty() {
                 clean(dir, "src")
             } else {

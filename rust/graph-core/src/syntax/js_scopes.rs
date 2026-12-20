@@ -161,7 +161,11 @@ fn member(src: &[u8], mut n: Node) -> Option<Vec<&str>> {
 }
 
 impl Scan {
-    pub(crate) fn new(file: &File) -> Option<Self> {
+    pub(crate) fn new(
+        file: &File,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+    ) -> Option<Self> {
         let src = &file.content;
         // A word boundary avoids re-parsing ordinary module identifiers
         // and import specifiers on the hot path through large TS projects.
@@ -179,7 +183,24 @@ impl Scan {
                 tree_sitter_typescript()
             }
         });
-        let tree = parser.parse(src)?;
+        // The entity and relation walks have independent time budgets.
+        // Tree-sitter interprets zero as unlimited, even for an expired budget.
+        if let Some((micros, _)) = budget {
+            unsafe {
+                super::ts_parser_set_timeout_micros(parser.0, (*micros).max(1));
+            }
+        }
+        let Some(tree) = parser.parse(src) else {
+            let duration = budget.map_or("5s", |(_, label)| label.as_str());
+            let mut d = super::diagnostic(
+                &file.path,
+                "E_PARSE_TIMEOUT",
+                format!("context deadline exceeded: tree-sitter scope parse exceeded {duration}"),
+            );
+            d.effect_on_semantic_completeness="relation-phase scope parse failed; namespace-qualified call classification skipped for this file".into();
+            failures.push(d);
+            return None;
+        };
         let root = unsafe { ts_tree_root_node(tree.0) };
         let scope = Span(-1, src.len());
         let mut stack = vec![(
@@ -420,7 +441,7 @@ mod tests {
             .to_vec(),
             ..Default::default()
         };
-        let scan = Scan::new(&file).unwrap();
+        let scan = Scan::new(&file, None, &mut Vec::new()).unwrap();
         assert_eq!(
             scan.calls["file"],
             BTreeSet::from(["App.Tools.run".to_owned()])

@@ -1,6 +1,6 @@
 //! Uncapped fast and full committed-tree snapshot.
 mod boundaries;
-#[path = "../../rust-production/src/c.rs"]
+#[path = "shared/c.rs"]
 mod c;
 mod edges;
 mod fallback;
@@ -9,6 +9,8 @@ mod inventory;
 mod model;
 #[cfg(feature = "parity")]
 mod parity;
+mod provider;
+mod raw;
 mod similarity;
 mod stream;
 mod symbols;
@@ -16,7 +18,9 @@ mod syntax;
 mod yaml;
 use model::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{self, BufWriter};
+use std::io::{self, BufWriter, Write};
+use std::path::Path;
+
 fn parse(file: &File) -> Parsed {
     let (p, l, s) = (
         file.path.as_str(),
@@ -37,12 +41,16 @@ fn parse(file: &File) -> Parsed {
     }
 }
 fn populate(inv: &mut Inventory) {
-    let key = &inv.key;
-    let full = inv.full;
     let workers = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(8);
-    let chunk = inv.files.len().div_ceil(workers).max(1);
+    populate_with_options(inv, workers, false)
+}
+
+pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_only: bool) {
+    let key = &inv.key;
+    let full = inv.full;
+    let chunk = inv.files.len().div_ceil(workers.max(1)).max(1);
     std::thread::scope(|scope| {
         let mut tasks = Vec::new();
         for files in inv.files.chunks_mut(chunk) {
@@ -56,7 +64,9 @@ fn populate(inv: &mut Inventory) {
                         parse(f)
                     };
                     f.failures.extend(parsed.failures);
-                    syntax::js_scopes::check_truncation(f);
+                    if !syntax_only {
+                        syntax::js_scopes::check_truncation(f);
+                    }
                     warnings.extend(parsed.warnings);
                     f.symbols = symbols::records(key, f, parsed.entities);
                 }
@@ -86,26 +96,49 @@ fn edge_key(r: &Relation) -> u64 {
     }
     h
 }
-fn main() -> io::Result<()> {
+
+/// Supported analysis levels for an uncapped committed-tree snapshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Profile {
+    Fast,
+    Full,
+}
+
+/// Run the graph-core command with the current process arguments and streams.
+pub fn run() -> io::Result<()> {
     #[cfg(feature = "parity")]
     if parity::dispatch() {
         return Ok(());
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let (path, full) = match args.as_slice() {
-        [path] => (path, false),
-        [flag, mode, path] if flag == "--profile" && (mode == "fast" || mode == "full") => {
-            (path, mode == "full")
-        }
+    let (path, profile) = match args.as_slice() {
+        [flag] if flag == "--provider-v1" => return provider::run(),
+        [flag] if flag == "--parse-v1" => return raw::run(),
+        [path] => (path, Profile::Fast),
+        [flag, mode, path] if flag == "--profile" && (mode == "fast" || mode == "full") => (
+            path,
+            if mode == "full" {
+                Profile::Full
+            } else {
+                Profile::Fast
+            },
+        ),
         _ => {
             return Err(io::Error::other(
                 "usage: standalone-graph [--profile fast|full] REPO",
             ))
         }
     };
-    let mut inv = inventory::load(std::path::Path::new(path))?;
+    snapshot(Path::new(path), profile, io::stdout().lock())
+}
+
+/// Stream the repository's HEAD graph as NDJSON, including its health summary.
+/// The caller supplies the output sink. Analysis uses the local Git repository.
+pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result<()> {
+    let full = profile == Profile::Full;
+    let mut inv = inventory::load(repo)?;
     inv.full = full;
-    let mut out = stream::Stream::new(BufWriter::with_capacity(256 * 1024, io::stdout().lock()));
+    let mut out = stream::Stream::new(BufWriter::with_capacity(256 * 1024, output));
     out.header(&inv, full)?;
     populate(&mut inv);
     symbols::registration_aliases(&mut inv);
@@ -196,6 +229,36 @@ fn main() -> io::Result<()> {
         status = out.row(&r);
         *counts.entry(r.kind).or_default() += 1usize;
     };
+    resolve_relations(&mut inv, &mut emit);
+    let history_error = if full {
+        inventory::history::resolve(&inv, &mut emit).err()
+    } else {
+        None
+    };
+    status?;
+    if duplicate_flows > 0 {
+        inv.warnings.push(Diagnostic{
+            code:"W_DATA_FLOW_EVIDENCE_UNMERGED".into(),severity:"info".into(),
+            effect_scope:"snapshot".into(),
+            effect_on_semantic_completeness:"each DATA_FLOWS relation carries every flow found by the symbol that produced it; on these edges a second symbol justified the same edge and its flows were dropped, so the evidence array explains the edge from one side only. The affected edges are counted, not identified: each record had already been written when its second producer appeared, so none of them can be marked individually and a consumer cannot tell from a relation alone whether it is one of them".into(),
+            detail:format!("{} DATA_FLOWS edge(s) were justified by more than one symbol, typically mutual recursion where one side forwards a parameter and the other returns a call; the relation, its confidence and its reason are unaffected. Independent of EVIDENCE_TRUNCATED: one edge can be both, neither supersedes the other, and this count includes edges that were also truncated",duplicate_flows),
+            ..Default::default()
+        });
+    }
+    if let Some(err) = history_error {
+        inv.warnings.push(Diagnostic{code:"W_COCHANGE_HISTORY_UNAVAILABLE".into(), severity:"warning".into(),
+            effect_on_semantic_completeness:"git history could not be read, so this snapshot has no FILE_CHANGES_WITH (co-change) relations; an empty co-change answer means unknown, not uncoupled".into(),
+            effect_scope:"snapshot".into(),detail:err.to_string(),..Default::default()});
+    }
+    out.externals(&inv, external)?;
+    out.summary(&inv, counts)?;
+    out.flush()
+}
+
+/// Resolve semantic edges in stream order. The caller handles history, edge
+/// deduplication, profile-specific wire projection and output errors.
+pub(crate) fn resolve_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
+    let full = inv.full;
     let mut bridges = edges::services::Bridges::default();
     let mut observe = |r: Relation| {
         if full {
@@ -203,8 +266,8 @@ fn main() -> io::Result<()> {
         }
         emit(r)
     };
-    symbols::structural(&mut inv, &mut observe);
-    let mut routes = syntax::registrations::resolve(&inv, &mut observe);
+    symbols::structural(inv, &mut observe);
+    let mut routes = syntax::registrations::resolve(inv, &mut observe);
     if !routes.failures.is_empty() {
         for failure in routes.failures.drain(..) {
             if let Some(old) = inv
@@ -239,20 +302,20 @@ fn main() -> io::Result<()> {
             .filter(|s| s.kind == "route")
             .map(|s| s.name.clone()),
     );
-    let failures = edges::resolve_masked(&inv, &mut observe, &routes.masks, &routes.handled);
+    let failures = edges::resolve_masked(inv, &mut observe, &routes.masks, &routes.handled);
     if !failures.is_empty() {
         inv.failures.extend(failures);
         inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
     }
-    syntax::registrations::mounted(&inv, &mut observe);
+    syntax::registrations::mounted(inv, &mut observe);
     if full {
-        bridges.finish(&inv, &mut emit);
+        bridges.finish(inv, &mut emit);
     }
     if full {
-        edges::signature::resolve(&inv, &mut emit);
+        edges::signature::resolve(inv, &mut emit);
     }
-    hcl::resolve(&inv, &mut emit);
-    yaml::resolve(&inv, &mut emit);
+    hcl::resolve(inv, &mut emit);
+    yaml::resolve(inv, &mut emit);
     let mut config_files: Vec<_> = inv
         .files
         .iter()
@@ -282,29 +345,6 @@ fn main() -> io::Result<()> {
         }
     }
     if full {
-        similarity::resolve(&inv, &mut emit);
+        similarity::resolve(inv, &mut emit);
     }
-    let history_error = if full {
-        inventory::history::resolve(&inv, &mut emit).err()
-    } else {
-        None
-    };
-    status?;
-    if duplicate_flows > 0 {
-        inv.warnings.push(Diagnostic{
-            code:"W_DATA_FLOW_EVIDENCE_UNMERGED".into(),severity:"info".into(),
-            effect_scope:"snapshot".into(),
-            effect_on_semantic_completeness:"each DATA_FLOWS relation carries every flow found by the symbol that produced it; on these edges a second symbol justified the same edge and its flows were dropped, so the evidence array explains the edge from one side only. The affected edges are counted, not identified: each record had already been written when its second producer appeared, so none of them can be marked individually and a consumer cannot tell from a relation alone whether it is one of them".into(),
-            detail:format!("{} DATA_FLOWS edge(s) were justified by more than one symbol, typically mutual recursion where one side forwards a parameter and the other returns a call; the relation, its confidence and its reason are unaffected. Independent of EVIDENCE_TRUNCATED: one edge can be both, neither supersedes the other, and this count includes edges that were also truncated",duplicate_flows),
-            ..Default::default()
-        });
-    }
-    if let Some(err) = history_error {
-        inv.warnings.push(Diagnostic{code:"W_COCHANGE_HISTORY_UNAVAILABLE".into(), severity:"warning".into(),
-            effect_on_semantic_completeness:"git history could not be read, so this snapshot has no FILE_CHANGES_WITH (co-change) relations; an empty co-change answer means unknown, not uncoupled".into(),
-            effect_scope:"snapshot".into(),detail:err.to_string(),..Default::default()});
-    }
-    out.externals(&inv, external)?;
-    out.summary(&inv, counts)?;
-    out.flush()
 }
