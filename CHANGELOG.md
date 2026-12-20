@@ -79,6 +79,37 @@ auto-generated notes on
 
 ### Changed
 
+- Rust now uses tree-sitter-rust 0.24.2 at ABI 14. Raw borrows
+  (`&raw const`, `&raw mut`), `gen` blocks, async closures, precise captures
+  and shebang lines now parse correctly. Identity revision 10 invalidates
+  snapshots built with the previous grammar.
+- The sqlite search store is now written and read by default. `index --head`
+  and a cold `--head` lookup (`def`, `neighbors`, `impact`, `explain`) write it
+  beside the gz cache entry, so `graph store` and `graph context` find it without
+  `ENTIRE_GRAPH_SEARCH_STORE=1`. Set `ENTIRE_GRAPH_SEARCH_STORE=0` to disable
+  automatic reads and writes. Both commands can still read an existing store.
+  A store that cannot be written never fails the command and is never silent:
+  `index` (a cold build, or a cache hit rebuilding a missing store) and a cold
+  `def`, `neighbors`, `impact`, `explain` or `query` succeed with a
+  `W_SEARCH_STORE_UNAVAILABLE` warning in their `warnings`, and lookups take the
+  full snapshot load. `explain` gains a `warnings` array for this, present only
+  when there is one, and its text form prints a `- warning` line after the
+  declarations.
+- `--head` `def`, `neighbors`, `impact` and `explain` answer from a focused
+  subgraph read from the sqlite store instead of loading the full snapshot. On
+  the Linux kernel a lookup drops from about 55 s and 16-46 GB of memory to
+  about 1 s and under 200 MB. A name with no exact match still loads the full
+  snapshot for the fuzzy lookup. Output is unchanged.
+- When the search store cannot be written, text and agent `def`, `neighbors`,
+  `impact` and `query` print a `- warning W_SEARCH_STORE_UNAVAILABLE` line after
+  the answer, outside `--max-context-bytes`. The warning is no longer part of the
+  completeness banner, `completeness_scope.in_scope_warnings`, or `query`'s agent
+  `Coverage:` line and compact `!N W` count.
+- `def --format json` keeps `W_SEARCH_STORE_UNAVAILABLE` in `warnings` when it trims
+  its answer to `--max-context-bytes`; it counts against the budget. An answer
+  that still does not fit returns the budget error with no output when one name
+  was asked, and with several names is left out while the rest are written and
+  the command exits non-zero.
 - `stats` without `--sessions-dir` or `--transcript` reads transcripts from
   `$CLAUDE_CONFIG_DIR/projects/` when `CLAUDE_CONFIG_DIR` is set, as Claude Code
   writes them, instead of `~/.claude/projects/`.
@@ -146,6 +177,70 @@ auto-generated notes on
   include inside the included file, `[includeIf]`, or a missing, unreadable or
   special file. The refusal message now says which include form is read
   ([#425](https://github.com/entireio/entire-graph/issues/425)).
+
+- A read-only mount inside the repository on Linux, such as the one the Claude
+  Code sandbox places at `.claude/.cc-writes`, no longer fails every
+  working-tree command with `worktree preflight declined`. A directory that is
+  itself a mount point is now skipped without being opened: the run lists files
+  through the bounded filesystem fallback (`W_GIT_WORKTREE_FALLBACK`), reports
+  the skipped directories in a `W_WALK_MOUNT_SKIPPED` warning, and never reads
+  source at or below them, even for files Git tracks there. Redirects, mounts
+  met below an admitted directory, and mount boundaries on macOS, the BSDs and
+  Windows still fail closed. `--head` queries were not affected.
+
+- `query` now reports the share of matched query-term weight retained by
+  automatic file selection in `preselection_confidence`. A score of 1 means
+  the selected files cover every term found in the files read during
+  preselection. Explicit `--max-indexed-files` limits still omit the score.
+  The previous metric, the relative score gap at the cutoff, still controls
+  widening and appears as `preselection_boundary_gap` when rank fusion ran.
+  A tie reports zero. File selection and ranking are unchanged.
+  If the selection misses every file matching a term, agent and text output
+  warn even when there are no results and suggest the exact identifier or
+  `--index-all-files` (#273).
+
+- `query --format json`, `ndjson` and `text` no longer fail with
+  `search result context exceeds byte budget` when a step that runs after the
+  byte fitter adds bytes the ceiling no longer has room for. The payload is
+  held to `--max-context-bytes` once more before the blocks that describe its
+  hits (VERIFY, the container map, outlines) are built, and a payload over it
+  gets smaller instead: redundant tail fragments go first, then the type
+  card, then the signature-type block, then ranked hits from the bottom, with
+  the covering test after the other hits and the head last. A covering test
+  keeps the code hit it describes, even when adding signature types. The
+  fitter removes whole hits and counts them in `results_dropped_by_budget`. Prose
+  passages promoted, or bodies marked complete, after that point are left out
+  if they would overshoot. A payload that already fits is unchanged. A budget
+  below two bytes no longer fails with `2 > 1`: the empty ranking `[]` is the
+  smallest answer there is, and it is what every budget that fits no hit
+  returns.
+
+- PostgreSQL migrations generated by Prisma now parse schema-qualified
+  `ALTER TYPE` and `DROP INDEX` statements and expressions such as
+  `EXTRACT(EPOCH FROM now())`. These previously triggered `E_PARSE_ERROR`
+  and could make `health` report `unsafe`. The vendored tree-sitter-sql
+  v0.3.13 grammar preserves ordinary identifiers such as `object_id`.
+  Implicit table aliases named `qualify` work alongside `QUALIFY` window
+  filters (#439). Files with syntax errors can recover different declarations.
+  Parser identity revision 13 rebuilds cached snapshots.
+
+- A bare `&` in JSX text (`<p>Terms & Privacy</p>`, or `&` between two
+  elements) or in a JSX attribute string (`href="/s?q=1&page=2"`) no longer
+  makes a valid `.tsx`, `.jsx` or `.js` file an `E_PARSE_ERROR` partial
+  failure. TypeScript and Babel read it as text, but the bundled grammars
+  accept only a character reference such as `&amp;` there, and only decimal
+  references of up to five digits, so `&#128276;` failed too. When a parse has
+  errors, each such `&` is replaced by a space at the same offset and the file
+  is parsed again; `&` in code (`a & b`, `A & B` types, `{a & b}` inside JSX)
+  is left alone, and a file that parses cleanly costs nothing extra. Parser
+  identity revision `11` keeps cached records from replaying the old failure.
+
+- A Rust, Scala or Elixir function whose body ends in a bare identifier no
+  longer lists that identifier as its caller. In
+  `fn target(n: u32) -> u32 { n }`, the body was emitted as a `block` symbol
+  named `n`, a kind only HCL should produce, and `neighbors` then reported `n`
+  as a caller of `target`. Only HCL blocks are symbols now. `IdentityRevision`
+  moves to 9 so cached snapshots rebuild.
 
 - An ignore file whose first bytes are a UTF-8 byte-order mark no longer loses
   its first rule. Git drops exactly one mark at byte zero of an exclude file;

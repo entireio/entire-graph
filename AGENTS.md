@@ -92,7 +92,12 @@ store as a JSON descriptor without building it. Consumers open read-only and
 verify the entry digest; see [the store contract](docs/store-contract.md).
 `--ignore-file` and `--include-file` are repeatable and must match the indexed
 policy. `--cache-dir` selects its cache root. Missing stores report
-`store_unavailable=true`; build with `ENTIRE_GRAPH_SEARCH_STORE=1 entire graph index --head`.
+`store_unavailable=true`; build with `entire graph index --head`. The store is
+written by default. `ENTIRE_GRAPH_SEARCH_STORE=0` disables automatic reads and
+writes. Explicit `store` and `context` requests can still read an existing store.
+If `index`, a lookup or a query cannot write the store, the command still
+succeeds with a `W_SEARCH_STORE_UNAVAILABLE` warning. Lookups then load
+the full snapshot.
 
 ### context — bounded task context from the code store
 
