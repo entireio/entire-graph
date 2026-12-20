@@ -155,3 +155,32 @@ func TestMarkdownFenceCorrectionIsRevisioned(t *testing.T) {
 		t.Fatal("Markdown fence correction must invalidate the previous parser revision")
 	}
 }
+
+// A fence closes only on a run at least as long as the one that opened it, so a
+// four-backtick fence can show a three-backtick example, comment lines and all.
+// Windows line endings close a fence the same way.
+func TestMarkdownLongerFenceHoldsAShorterOne(t *testing.T) {
+	content := strings.Join([]string{
+		"````markdown",
+		"```bash",
+		"# nested example",
+		"```",
+		"````",
+		"```sh\r",
+		"# crlf comment\r",
+		"```\r",
+		"## After\r",
+	}, "\n")
+	var got []string
+	for _, entity := range markdownEntities(content, nil) {
+		got = append(got, fmt.Sprintf("%s:%s@%d", entity.Kind, entity.Name, entity.StartLine))
+	}
+	want := []string{
+		"code_fence:code_fence_1_markdown@1",
+		"code_fence:code_fence_2_sh@6",
+		"section:After@9",
+	}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("markdown entities =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
