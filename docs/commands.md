@@ -55,12 +55,14 @@ other query commands use; details are in the
 | `commit <ref>` | Entity-level change list for a commit vs its first parent, with heuristic dependent counts. |
 | `diff --base A --head B` | The same between two refs. `analyze` is an alias of `diff`. |
 | `checkpoint <id>` | Analyzes the commit behind an Entire-Checkpoint trailer. |
-| `verify` | Runs a caller-provided test command and returns an adjudicated verdict. This executes the command you pass it; see [trust and security](trust-and-security.md). |
 
 ## Export
 
 Bulk NDJSON streams. These default to the **committed tree**; pass
-`--worktree` to stream the working tree instead.
+`--worktree` to stream the working tree instead. To save a stream, pass
+`--output <path>` rather than redirecting: a shell redirect writes whatever
+that shell encodes in, and Windows PowerShell 5.1's `>` is `Out-File`, whose
+default is UTF-16LE. `snapshot-query` refuses such a file by name.
 
 | Command | What it does |
 | --- | --- |

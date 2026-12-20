@@ -14,6 +14,47 @@ auto-generated notes on
 
 ### Added
 
+- `snapshot`, `symbols` and `edges` take `--output <path>`, which writes the
+  record stream to a file instead of stdout. The bytes are the ones stdout
+  would have received. Saving a compact snapshot used to require a shell
+  redirect, and the shell chooses the encoding: Windows PowerShell 5.1's `>`
+  is `Out-File`, whose default is UTF-16LE, so the documented
+  save-then-`snapshot-query` flow produced a file the loader could not read.
+  A refused invocation never opens, and so never truncates, the destination,
+  and the path is judged by the same rule `index --report` uses: inside a
+  scanned checkout it was chosen by the repository, so a committed symlink
+  there is refused instead of followed; outside one it is yours and is written
+  as before.
+
+- `setup` can install the Claude Code status line, opt-in: a `statusLine`
+  running `entire graph statusline` in the per-user
+  `.claude/settings.local.json`, merged into existing settings and added once.
+  At a terminal setup asks (default no); otherwise it installs only with
+  `--statusline`. It does not ask when ours is installed or another status
+  line is set. The line shows this session's estimated graph tokens, never
+  prices; when HEAD is indexed, the graph's size as `N nodes | M edges`, the
+  counts `entire graph index` reported, in full; and, when HEAD has no index,
+  how many commits behind (at most 5) the nearest indexed first-parent
+  ancestor is, else `not indexed`. The line shows no index state when there
+  is no commit yet, when git cannot be run on the checkout (metadata
+  validation or the HEAD read fails), or when the index state cannot be read.
+  Each complete committed-tree cache entry gains a small `<key>.counts.json`
+  beside it, which the status line reads; entries built earlier gain theirs
+  the next time `index` runs. Outside a checkout it prints nothing. A
+  project-local status line overrides the shared
+  and user ones, so when `.claude/settings.local.json`,
+  `.claude/settings.json` or the user settings (`$CLAUDE_CONFIG_DIR/settings.json`
+  when that is set, else `~/.claude/settings.json`) already defines another,
+  setup keeps it, writes nothing and says so. `--statusline` installs ours
+  anyway, overriding a shared or user line in that repository; one already in
+  `settings.local.json` is never replaced, except a legacy line running
+  `scripts/entire-graph-statusline.sh`: setup names it and the command to switch
+  to, and `--statusline` replaces it. `--no-statusline` skips the step
+  without reading any settings, and `--no-claude-hook` does not skip it. A
+  malformed `settings.local.json` stops setup only at a step that rewrites it,
+  and the error names that step's opt-out. A settings file that cannot be read
+  (malformed, or a symlink or other non-regular file in the repository) skips
+  only the status line, and says so; `--statusline` installs it anyway.
 - `graph context --allow-ancestor N` (opt-in, N at most 5) answers an exact store
   miss after a new commit from the newest of the N nearest first-parent ancestors
   that has a store under the same provider version and ignore policy, when the
@@ -24,6 +65,17 @@ auto-generated notes on
   exact and now refuses a store whose recorded tree differs from its key's.
   `capabilities --json` advertises it as
   `optional_local_only_features.context_allow_ancestor: true`.
+- Every warning and partial failure now carries a machine-readable
+  `effect_scope` (schema 1.6): `file` when what it says may be missing is
+  confined to the file it names (its symbols, and relations that start or end at
+  them), `snapshot` when it is not bounded by one file. This includes the
+  `warnings` of `diff`, `commit` and `checkpoint` results, so a consumer can
+  tell an oversized JSON file from a narrowed corpus without parsing
+  `effect_on_semantic_completeness`. Every code the provider emits is
+  classified. `capabilities --json` advertises it as
+  `optional_local_only_features.partial_failure_effect_scope: true`, and the
+  snapshot header lists `partial_failure_effect_scope` in `schema_features`.
+  The schema minor bump rebuilds cache entries written without the field.
 
 ### Changed
 
@@ -41,6 +93,46 @@ auto-generated notes on
   entries after a newer build prunes them. A version directory with a held
   build or retention lock is skipped, symlinked or junction cache components
   are refused rather than followed, and pruning stays best-effort.
+- Rust now uses tree-sitter-rust 0.24.2 at ABI 14. Raw borrows
+  (`&raw const`, `&raw mut`), `gen` blocks, async closures, precise captures
+  and shebang lines now parse correctly. Identity revision 10 invalidates
+  snapshots built with the previous grammar.
+- The sqlite search store is now written and read by default. `index --head`
+  and a cold `--head` lookup (`def`, `neighbors`, `impact`, `explain`) write it
+  beside the gz cache entry, so `graph store` and `graph context` find it without
+  `ENTIRE_GRAPH_SEARCH_STORE=1`. Set `ENTIRE_GRAPH_SEARCH_STORE=0` to disable
+  automatic reads and writes. Both commands can still read an existing store.
+  A store that cannot be written never fails the command and is never silent:
+  `index` (a cold build, or a cache hit rebuilding a missing store) and a cold
+  `def`, `neighbors`, `impact`, `explain` or `query` succeed with a
+  `W_SEARCH_STORE_UNAVAILABLE` warning in their `warnings`, and lookups take the
+  full snapshot load. `explain` gains a `warnings` array for this, present only
+  when there is one, and its text form prints a `- warning` line after the
+  declarations.
+- `--head` `def`, `neighbors`, `impact` and `explain` answer from a focused
+  subgraph read from the sqlite store instead of loading the full snapshot. On
+  the Linux kernel a lookup drops from about 55 s and 16-46 GB of memory to
+  about 1 s and under 200 MB. A name with no exact match still loads the full
+  snapshot for the fuzzy lookup. Output is unchanged.
+- When the search store cannot be written, text and agent `def`, `neighbors`,
+  `impact` and `query` print a `- warning W_SEARCH_STORE_UNAVAILABLE` line after
+  the answer, outside `--max-context-bytes`. The warning is no longer part of the
+  completeness banner, `completeness_scope.in_scope_warnings`, or `query`'s agent
+  `Coverage:` line and compact `!N W` count.
+- `def --format json` keeps `W_SEARCH_STORE_UNAVAILABLE` in `warnings` when it trims
+  its answer to `--max-context-bytes`; it counts against the budget. An answer
+  that still does not fit returns the budget error with no output when one name
+  was asked, and with several names is left out while the rest are written and
+  the command exits non-zero.
+- `stats` without `--sessions-dir` or `--transcript` reads transcripts from
+  `$CLAUDE_CONFIG_DIR/projects/` when `CLAUDE_CONFIG_DIR` is set, as Claude Code
+  writes them, instead of `~/.claude/projects/`.
+- The Claude Code plugin no longer declares a status line; installing it does
+  not turn one on. `scripts/entire-graph-statusline.sh` remains as a shim that
+  runs `entire graph statusline` with its arguments, so settings that name it
+  keep working. It runs `entire graph statusline` when `entire` is on PATH, else
+  `$ENTIRE_GRAPH_BIN statusline`, else an `entire-graph` on PATH; the
+  `ENTIRE_GRAPH_STATUSLINE_*` variables no longer apply.
 - `neighbors` (with `--direction in` or `both`) and `impact` on a Go function or
   method now disclose that references to it as a value are not modelled: being
   assigned to a variable, passed as an argument, or stored in a struct field or
@@ -49,8 +141,162 @@ auto-generated notes on
   agent and text output print one line beside the callers with a `grep` the
   reader can run to find those references. A degenerate `impact` ("no callers")
   keeps its marker line and prints the disclosure after it.
+- `stats` JSON gains `gross_covered_bytes` and `gross_covered_est_tokens`: the
+  size of the distinct existing files each graph locate result names, less the
+  result's own bytes, summed over results (tokens are bytes / 4). It assumes
+  nothing about what the agent would have read. The status line shows the
+  token figure.
+- `query --format agent` labels coverage `degraded` (compact `!D`) only when a
+  partial failure can remove a code fact: one not confined to a single file
+  (repo-ignore shortfalls, a spent analysis budget), or one in a source file.
+  Failures confined to data, configuration or documentation files (JSON, YAML,
+  TOML, XML, Markdown and the like) now give `Coverage: notice` (`!N`); they are
+  still counted and listed. A repository whose only failures were minified JSON
+  fixtures no longer opens every answer with `Coverage: degraded`. The marker a
+  very small `--max-context-bytes` budget falls back to follows the same rule;
+  it used to print `!D` for any partial failure. Known gap, tracked as a
+  follow-up: configuration formats are exempt as a whole, so a parse failure in
+  a file the graph does extract facts from (Terraform `.tf`, Compose or
+  Kubernetes YAML, CUE) also gives `notice`.
+- A `query` that matches nothing when no graph is built or cached now reports
+  an explicit `completeness.health.status: ok` instead of omitting `health`.
+- The agent guide that `setup` writes when Brain is enabled now says what a
+  `remember --path` segment may contain: lowercase letters, digits and
+  underscores, no hyphens. It is the rule Brain's own guide states
+  (entireio/entire-brain#605).
+- The Brain-enabled agent guide no longer says the write is available over MCP
+  as the `brain_remember` tool. Brain removed its MCP surface in 0.4.0, and its
+  own guide dropped the sentence then. With this and the `--path` rule above,
+  Graph renders the same guide text as a Brain that includes
+  entireio/entire-brain#605, so a repository's `.entire/agent-guide.md` no
+  longer depends on which product ran `setup` last.
+- The Brain-enabled agent guide now states the COR-2308 memories-first rule
+  already on Brain main: memories are the default retrieval surface, the brief's
+  precedent section lists each surfaced memory's source-session anchors, and
+  transcript history is searched only as an explicit escalation
+  (`entire brain query --source history`). With this, Graph renders the same
+  guide text as current Brain (including the remember `--path` rule), so a
+  repository's `.entire/agent-guide.md` no longer depends on which product ran
+  `setup` last.
 
 ### Fixed
+
+- `index`, and every other command that runs Git on a checkout, no longer
+  refuses a repository whose `.git/config` has a single plain `[include]`
+  naming a file beside it, such as the `[include] path = ovnfs-remotes` line
+  the ovnfs checkout manager writes. That file is opened with the same rooted,
+  regular-file, no-symlink and size checks as the config, and its contents get
+  the same checks where Git reads them. Any other include is still refused:
+  a path with a directory part, `~` or `%(prefix)/`, a second include, an
+  include inside the included file, `[includeIf]`, or a missing, unreadable or
+  special file. The refusal message now says which include form is read
+  ([#425](https://github.com/entireio/entire-graph/issues/425)).
+
+- A read-only mount inside the repository on Linux, such as the one the Claude
+  Code sandbox places at `.claude/.cc-writes`, no longer fails every
+  working-tree command with `worktree preflight declined`. A directory that is
+  itself a mount point is now skipped without being opened: the run lists files
+  through the bounded filesystem fallback (`W_GIT_WORKTREE_FALLBACK`), reports
+  the skipped directories in a `W_WALK_MOUNT_SKIPPED` warning, and never reads
+  source at or below them, even for files Git tracks there. Redirects, mounts
+  met below an admitted directory, and mount boundaries on macOS, the BSDs and
+  Windows still fail closed. `--head` queries were not affected.
+
+- `query` now reports the share of matched query-term weight retained by
+  automatic file selection in `preselection_confidence`. A score of 1 means
+  the selected files cover every term found in the files read during
+  preselection. Explicit `--max-indexed-files` limits still omit the score.
+  The previous metric, the relative score gap at the cutoff, still controls
+  widening and appears as `preselection_boundary_gap` when rank fusion ran.
+  A tie reports zero. File selection and ranking are unchanged.
+  If the selection misses every file matching a term, agent and text output
+  warn even when there are no results and suggest the exact identifier or
+  `--index-all-files` (#273).
+
+- `query --format json`, `ndjson` and `text` no longer fail with
+  `search result context exceeds byte budget` when a step that runs after the
+  byte fitter adds bytes the ceiling no longer has room for. The payload is
+  held to `--max-context-bytes` once more before the blocks that describe its
+  hits (VERIFY, the container map, outlines) are built, and a payload over it
+  gets smaller instead: redundant tail fragments go first, then the type
+  card, then the signature-type block, then ranked hits from the bottom, with
+  the covering test after the other hits and the head last. A covering test
+  keeps the code hit it describes, even when adding signature types. The
+  fitter removes whole hits and counts them in `results_dropped_by_budget`. Prose
+  passages promoted, or bodies marked complete, after that point are left out
+  if they would overshoot. A payload that already fits is unchanged. A budget
+  below two bytes no longer fails with `2 > 1`: the empty ranking `[]` is the
+  smallest answer there is, and it is what every budget that fits no hit
+  returns.
+
+- PostgreSQL migrations generated by Prisma now parse schema-qualified
+  `ALTER TYPE` and `DROP INDEX` statements and expressions such as
+  `EXTRACT(EPOCH FROM now())`. These previously triggered `E_PARSE_ERROR`
+  and could make `health` report `unsafe`. The vendored tree-sitter-sql
+  v0.3.13 grammar preserves ordinary identifiers such as `object_id`.
+  Implicit table aliases named `qualify` work alongside `QUALIFY` window
+  filters (#439). Files with syntax errors can recover different declarations.
+  Parser identity revision 13 rebuilds cached snapshots.
+
+- A bare `&` in JSX text (`<p>Terms & Privacy</p>`, or `&` between two
+  elements) or in a JSX attribute string (`href="/s?q=1&page=2"`) no longer
+  makes a valid `.tsx`, `.jsx` or `.js` file an `E_PARSE_ERROR` partial
+  failure. TypeScript and Babel read it as text, but the bundled grammars
+  accept only a character reference such as `&amp;` there, and only decimal
+  references of up to five digits, so `&#128276;` failed too. When a parse has
+  errors, each such `&` is replaced by a space at the same offset and the file
+  is parsed again; `&` in code (`a & b`, `A & B` types, `{a & b}` inside JSX)
+  is left alone, and a file that parses cleanly costs nothing extra. Parser
+  identity revision `11` keeps cached records from replaying the old failure.
+
+- A Rust, Scala or Elixir function whose body ends in a bare identifier no
+  longer lists that identifier as its caller. In
+  `fn target(n: u32) -> u32 { n }`, the body was emitted as a `block` symbol
+  named `n`, a kind only HCL should produce, and `neighbors` then reported `n`
+  as a caller of `target`. Only HCL blocks are symbols now. `IdentityRevision`
+  moves to 9 so cached snapshots rebuild.
+
+- An ignore file whose first bytes are a UTF-8 byte-order mark no longer loses
+  its first rule. Git drops exactly one mark at byte zero of an exclude file;
+  this did not, so the first pattern of such a `.graphignore`, `.gitignore`,
+  `--ignore-file` or `--include-file` was the mark plus the pattern, matched
+  nothing, and the path it was written to exclude was indexed with nothing
+  reporting it. Windows PowerShell 5.1 writes that mark for `Out-File` and
+  `Set-Content -Encoding utf8`. A second mark, or one on a later line, is
+  still pattern text.
+
+- `snapshot-query` now names the encoding when its input is a UTF-16 or UTF-32
+  file, and says how to produce a readable one, instead of reporting
+  `invalid character '\xff' looking for beginning of value`. It also accepts
+  one leading UTF-8 byte-order mark, which Windows PowerShell 5.1 writes for
+  `Out-File`/`Set-Content -Encoding utf8`; a mark anywhere else is still
+  malformed input.
+
+- `query`'s `VERIFY:` block no longer names an ancestor Gradle build for a file in
+  a Gradle project directory that build does not own. With `include ':app'` in the
+  root settings script and an undeclared `lib/build.gradle`, an edit in `lib/` used
+  to be answered with `./gradlew :test --tests …` or `./gradlew test` at the root,
+  which runs without compiling `lib/`; it now reports that no command is derivable,
+  while a Maven or Node build above the directory is still consulted. A settings
+  script that renames the project (`project(':lib').name = 'core'`, `setName`), or
+  renames or relocates one of its parent projects, declines the same way instead of
+  emitting a project path Gradle does not have. A settings script between the
+  wrapper and the project is now recognised as its build root and addressed as
+  `./gradlew -p modules :core:test`. Repositories whose settings script computes its
+  includes get no Gradle command for files in subproject directories, where the
+  root suite was offered before.
+
+- Valid Go that the bundled tree-sitter grammar cannot fully parse (Go 1.26's
+  `new(expr)`, for example `new(0)`) is no longer reported as an `E_PARSE_ERROR`
+  partial failure. When `go/parser` accepts the file, snapshots, search and
+  `diff` report a `W_GO_GRAMMAR_GAP` warning naming it instead: it does not
+  count against completeness, and its effect says facts inside the construct the
+  grammar could not parse may be missing. The downgrade applies only while the
+  recovered tree still yields every top-level function, method and type
+  `go/parser` finds: a valid file whose recovery lost a declaration keeps its
+  counted `E_PARSE_ERROR` partial failure, with the lost names in `detail`. Go
+  that `go/parser` rejects keeps `E_PARSE_ERROR`. Records and search caches are versioned so a cached
+  `E_PARSE_ERROR` for such a file is not replayed.
 
 - PostgreSQL anonymous `DO` blocks accept a `LANGUAGE` clause before or after
   the dollar-quoted body while retaining static DDL declarations and source
@@ -111,6 +357,17 @@ auto-generated notes on
   replayed. The search cache version moves to v28 for the same reason: `graph
   store` and `graph context` serve the persisted entry and its sqlite store without
   building, so an earlier build's warning-less entry is retired rather than served.
+- On Windows, Git no longer opens a console window that flashes and steals
+  focus when entire-graph runs without a console, as a Claude Code status line
+  render does.
+
+- A clone made with `core.autocrlf=true`, the Git for Windows default, can now
+  pass the checks `CONTRIBUTING.md` asks for. `.gitattributes` pins Go source
+  and every script with a `#!` line to LF at checkout. Without it each Go file
+  arrived with CRLF and `gofmt -s -l .` listed all 872 of them, and the POSIX
+  shell suite (`sh scripts/entire-graph-statusline_test.sh`) died at its second
+  line with exit 2. The pin changes checkout only, never committed content, and
+  no CI runner could see the problem because all of them check out LF.
 
 ## [0.5.0] - 2026-10-23
 

@@ -5,6 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	goast "go/ast"
+	goparser "go/parser"
+	gotoken "go/token"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -21,9 +24,10 @@ import (
 	objc "github.com/entireio/entire-graph/internal/sem/grammars/objc"
 	perl "github.com/entireio/entire-graph/internal/sem/grammars/perl"
 	rlang "github.com/entireio/entire-graph/internal/sem/grammars/r"
+	rust "github.com/entireio/entire-graph/internal/sem/grammars/rust"
+	sqlgrammar "github.com/entireio/entire-graph/internal/sem/grammars/sql"
 	swift "github.com/entireio/entire-graph/internal/sem/grammars/swift"
 	zig "github.com/entireio/entire-graph/internal/sem/grammars/zig"
-	"github.com/entireio/entire-graph/internal/sem/pgsql"
 	"github.com/entireio/entire-graph/internal/sem/zsh"
 	sitter "github.com/smacker/go-tree-sitter"
 	"github.com/smacker/go-tree-sitter/bash"
@@ -42,7 +46,6 @@ import (
 	"github.com/smacker/go-tree-sitter/protobuf"
 	"github.com/smacker/go-tree-sitter/python"
 	"github.com/smacker/go-tree-sitter/ruby"
-	"github.com/smacker/go-tree-sitter/rust"
 	"github.com/smacker/go-tree-sitter/scala"
 	treesittertsx "github.com/smacker/go-tree-sitter/typescript/tsx"
 	treesitterts "github.com/smacker/go-tree-sitter/typescript/typescript"
@@ -230,8 +233,136 @@ type ParseStatus struct {
 	// the depth limit" — as opposed to "is what came back trustworthy" —
 	// read this field, not Partial.
 	DepthExceeded bool
-	Code          string
-	Detail        string
+	// GrammarGap reports that the bundled tree-sitter grammar found syntax
+	// errors in bytes the language's reference parser accepts: the file is
+	// valid, and the grammar is behind the language (Go 1.26's new(expr) is the
+	// case that prompted it). ParseError stays true, because the tree really
+	// was recovered from errors and facts inside the construct may be missing,
+	// so every consumer still reports the file; GrammarGap tells them to report
+	// a grammar limitation rather than a file that failed to parse. Only Go sets
+	// it, with go/parser as the reference, and only while the recovered tree
+	// still yields every top-level function, method and type go/parser found
+	// (goDeclarationsLost): a file that lost a declaration keeps E_PARSE_ERROR.
+	GrammarGap bool
+	Code       string
+	Detail     string
+}
+
+// GoGrammarGapCode is the warning code for a Go file that go/parser accepts but
+// the bundled tree-sitter Go grammar reports syntax errors in.
+const GoGrammarGapCode = "W_GO_GRAMMAR_GAP"
+
+// goReferenceParse parses src with the Go toolchain's parser and reports
+// whether it accepts src as a Go source file. It checks syntax only, which is
+// the question a grammar gap asks. The caller runs it only for Go files
+// tree-sitter already rejected, and the input is bounded by the parser's byte
+// cap.
+func goReferenceParse(src []byte) (*goast.File, bool) {
+	file, err := goparser.ParseFile(gotoken.NewFileSet(), "", src, goparser.SkipObjectResolution)
+	if err != nil {
+		return nil, false
+	}
+	return file, true
+}
+
+// goDeclarationsLost names the top-level functions, methods and defined types
+// go/parser found in a file that have no entity in the tree-sitter recovery. A
+// grammar gap is only a warning while the recovered tree still yields every
+// declaration; once one is missing, a symbol the graph should hold is gone and
+// the file must stay a counted partial failure.
+//
+// Declarations are matched as a multiset on the names the Go entity walk
+// assigns (a function by name, a method as Receiver.Name, a type by name), so
+// two init functions need two entities. Type aliases and top-level var and
+// const declarations are skipped: the entity walk does not emit them from a
+// clean parse either, so there is no symbol to lose. A naming mismatch can only
+// err towards reporting a loss, which keeps the pre-existing E_PARSE_ERROR.
+func goDeclarationsLost(file *goast.File, entities []Entity) []string {
+	recovered := map[string]int{}
+	for _, entity := range entities {
+		switch entity.Kind {
+		case "function", "type":
+			recovered[entity.Kind+" "+entity.Name]++
+		case "method":
+			// The entity walk keeps a generic receiver's type arguments
+			// (G[K].Method); go/parser's receiver is compared by base name.
+			name := entity.Name
+			if dot := strings.LastIndex(name, "."); dot >= 0 {
+				receiver := name[:dot]
+				if bracket := strings.Index(receiver, "["); bracket >= 0 {
+					receiver = receiver[:bracket]
+				}
+				name = strings.TrimPrefix(receiver, "*") + name[dot:]
+			}
+			recovered["method "+name]++
+		}
+	}
+	var lost []string
+	claim := func(kind, name string) {
+		key := kind + " " + name
+		if recovered[key] > 0 {
+			recovered[key]--
+			return
+		}
+		lost = append(lost, name)
+	}
+	for _, decl := range file.Decls {
+		switch decl := decl.(type) {
+		case *goast.FuncDecl:
+			if decl.Recv == nil || len(decl.Recv.List) == 0 {
+				claim("function", decl.Name.Name)
+				continue
+			}
+			if receiver := goReceiverTypeName(decl.Recv.List[0].Type); receiver != "" {
+				claim("method", receiver+"."+decl.Name.Name)
+			}
+		case *goast.GenDecl:
+			if decl.Tok != gotoken.TYPE {
+				continue
+			}
+			for _, spec := range decl.Specs {
+				if typeSpec, ok := spec.(*goast.TypeSpec); ok && !typeSpec.Assign.IsValid() {
+					claim("type", typeSpec.Name.Name)
+				}
+			}
+		}
+	}
+	return lost
+}
+
+// goReceiverTypeName returns the base type name of a method receiver: T for T,
+// *T, T[K] and *T[K, V].
+func goReceiverTypeName(expr goast.Expr) string {
+	for {
+		switch typed := expr.(type) {
+		case *goast.Ident:
+			return typed.Name
+		case *goast.StarExpr:
+			expr = typed.X
+		case *goast.ParenExpr:
+			expr = typed.X
+		case *goast.IndexExpr:
+			expr = typed.X
+		case *goast.IndexListExpr:
+			expr = typed.X
+		default:
+			return ""
+		}
+	}
+}
+
+// goDeclarationsLostDetail is the suffix a lost-declaration file adds to its
+// E_PARSE_ERROR detail, bounded so one large file cannot flood a header.
+func goDeclarationsLostDetail(lost []string) string {
+	const shown = 5
+	names := lost
+	suffix := ""
+	if len(names) > shown {
+		names = names[:shown]
+		suffix = fmt.Sprintf(" and %d more", len(lost)-shown)
+	}
+	return "; go/parser accepts the file, but the bundled tree-sitter Go grammar recovered no symbol for " +
+		strings.Join(names, ", ") + suffix
 }
 
 func (TreeSitterParser) Parse(path, content string) ([]Entity, string) {
@@ -318,7 +449,7 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		flowJS = true
 	}
 	if spec.language == "SQL" {
-		spec.grammar = pgsql.GetLanguage()
+		spec.grammar = sqlgrammar.GetLanguage()
 	}
 	// The stop predicate is built HERE, above the three return paths that never
 	// reach tree-sitter, not below them: the dedicated Groovy parser, every
@@ -453,6 +584,14 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 	defer parser.Close()
 	parser.SetLanguage(spec.grammar)
 	tree, err := parser.ParseCtx(parseCtx, nil, parseSrc)
+	if err == nil && tree != nil && (spec.language == "JavaScript" || spec.language == "TypeScript") {
+		// Share the first parse's deadline. Defer Close only after recovery,
+		// which closes any tree it replaces.
+		tree, _, err = reparseJSXBareAmpersands(parseCtx, parser, tree, parseSrc)
+	}
+	if err == nil && tree != nil && spec.language == "SQL" {
+		tree, err = reparseSQLQualifyAliases(parseCtx, parser, tree, parseSrc)
+	}
 	if tree != nil {
 		defer tree.Close()
 	}
@@ -635,6 +774,30 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		}
 	case root.HasError():
 		status = ParseStatus{ParseError: true, Code: "E_PARSE_ERROR", Detail: parseErrorDetailWithLineOffset(root, entitySrc, entityLineOffset)}
+		// Every consumer turns this status into its diagnostic, so deciding the
+		// grammar gap here is what lets all of them inherit it. A Go file that
+		// go/parser accepts is valid Go: the error nodes are the grammar's, not
+		// the file's.
+		if spec.language == "Go" {
+			if stopped(stop) {
+				return nil, spec.language, parseStoppedStatus(ctx, "go syntax check")
+			}
+			if file, valid := goReferenceParse(src); valid {
+				if lost := goDeclarationsLost(file, entities); len(lost) > 0 {
+					// Valid Go, but the recovery dropped declarations: symbols
+					// are known to be missing, so this stays a counted
+					// E_PARSE_ERROR rather than a grammar-gap warning.
+					status.Detail += goDeclarationsLostDetail(lost)
+				} else {
+					status = ParseStatus{
+						ParseError: true,
+						GrammarGap: true,
+						Code:       GoGrammarGapCode,
+						Detail:     status.Detail + "; go/parser accepts the file",
+					}
+				}
+			}
+		}
 	}
 	return entities, spec.language, status
 }
@@ -872,6 +1035,7 @@ var rustItemWrapperMacroName = regexp.MustCompile(`^cfg_[A-Za-z0-9_]*$`)
 // whitespace so the contents parse at identical byte offsets. Wrappers nest
 // (`cfg_net! { cfg_io! { ... } }`), so unwrapping iterates to a fixed point.
 func maskRustUnsupportedSyntax(ctx context.Context, content string) string {
+	content = maskRustSplitInnerAttribute(content)
 	if !rustItemWrapperMacroHint.MatchString(content) {
 		return content
 	}
@@ -883,6 +1047,54 @@ func maskRustUnsupportedSyntax(ctx context.Context, content string) string {
 		}
 	}
 	return string(src)
+}
+
+// tree-sitter-rust 0.24.2 can read a leading #! as a shebang even
+// after comments. Move it next to the attribute bracket so that the byte
+// offsets from the bracket onward and all declaration lines stay intact.
+func maskRustSplitInnerAttribute(content string) string {
+	if !strings.Contains(content, "#!") {
+		return content
+	}
+	first := rustAfterLeadingComments(content)
+	rest, ok := strings.CutPrefix(first, "#!")
+	if !ok {
+		return content
+	}
+	attr := strings.TrimLeft(rest, " \t\r\n\v\f")
+	gap := rest[:len(rest)-len(attr)]
+	if !strings.HasPrefix(attr, "[") || !strings.Contains(gap, "\n") {
+		return content
+	}
+	return content[:len(content)-len(first)] + gap + "#!" + attr
+}
+
+// Stop at the first token so a later #! in a literal or macro stays untouched.
+func rustAfterLeadingComments(src string) string {
+	src = strings.TrimPrefix(src, "\ufeff")
+	for {
+		src = strings.TrimLeft(src, " \t\r\n\v\f")
+		switch {
+		case strings.HasPrefix(src, "//"):
+			_, src, _ = strings.Cut(src, "\n")
+		case strings.HasPrefix(src, "/*"):
+			src = src[2:]
+			for depth := 1; depth > 0 && len(src) > 0; {
+				switch {
+				case strings.HasPrefix(src, "/*"):
+					depth++
+					src = src[2:]
+				case strings.HasPrefix(src, "*/"):
+					depth--
+					src = src[2:]
+				default:
+					src = src[1:]
+				}
+			}
+		default:
+			return src
+		}
+	}
 }
 
 // unwrapRustItemWrapperMacros blanks one layer of item-position cfg_*! macro
@@ -6592,6 +6804,13 @@ func entityFromNode(ctx context.Context, node *sitter.Node, src []byte, language
 			name = qualify(scope, name)
 		}
 	case "block":
+		// Rust, Scala and Elixir have `block` nodes too. One that holds a bare
+		// identifier (`{ n }`, `(x)`) gave hclBlockName a label to collect, so
+		// the local became a symbol. Its range began on the enclosing
+		// signature, and the call scan read that signature's name as a call.
+		if language != "HCL" {
+			return Entity{}, false
+		}
 		kind = "block"
 		name = hclBlockName(node, src)
 	case "attribute":
@@ -7283,10 +7502,14 @@ func maskPostgresDoBlocks(ctx context.Context, masked []byte) {
 func postgresProjectionParses(ctx context.Context, projected string) bool {
 	parser := sitter.NewParser()
 	defer parser.Close()
-	parser.SetLanguage(pgsql.GetLanguage())
+	parser.SetLanguage(sqlgrammar.GetLanguage())
 	ctx, cancel := context.WithTimeout(ctx, treeSitterParseTimeout)
 	defer cancel()
-	tree, err := parser.ParseCtx(ctx, nil, []byte(maskPostgresUnsupportedSyntax(ctx, projected)))
+	src := []byte(maskPostgresUnsupportedSyntax(ctx, projected))
+	tree, err := parser.ParseCtx(ctx, nil, src)
+	if err == nil && tree != nil {
+		tree, err = reparseSQLQualifyAliases(ctx, parser, tree, src)
+	}
 	if tree == nil {
 		return false
 	}

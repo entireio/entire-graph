@@ -126,6 +126,24 @@ jobs:
       # Keep the named package budget consistent with the shard policy.
       - run: go test -timeout 30m ./...
 
+  # The sidecar/full-load equivalence guard runs every lookup verb concurrently
+  # in one process, and no other job runs it under -race (-short skips it, and
+  # the test job has no -race). It runs alone here so its time is visible.
+  equivalence-guard-race:
+    name: equivalence guard (-race)
+    runs-on: depot-ubuntu-24.04-8
+    timeout-minutes: 30
+    env:
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_SYSTEM: /dev/null
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.0.0
+        with: { go-version: "1.27.x" }
+      - run: go test -race -count=1 -timeout 25m -run '^TestLookupsAnswerIdenticallyFromSidecarAndFullLoad$' ./internal/cli
+
   # Job timeouts on the sharded targets (Windows here, macOS below) bound how
   # long a hang can hold a required check without ever killing a slow but
   # passing run:
@@ -726,8 +744,8 @@ jobs:
           python-version: "3.12"
       - run: python -B -m unittest bench.memory.ci.test_summarize_run
 
-  # The status line is a POSIX shell script with its own shell suite; `go test` never runs it.
-  # No windows-latest: the script targets /bin/sh.
+  # The status line's compatibility shim is a POSIX shell script with its own shell suite, run
+  # against fake binaries; `go test` never runs it. No windows-latest: the script targets /bin/sh.
   statusline:
     strategy:
       # Let both platforms finish so a failure preserves independent diagnostics.
@@ -747,9 +765,6 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
-        with: { go-version: "1.27.x" }
-      - run: go build -o entire-graph ./cmd/entire-graph
       - run: sh scripts/entire-graph-statusline_test.sh
 
   # Exercise both hermetic failure paths and the hook's contract with the real Go renderer.

@@ -394,6 +394,9 @@ allowed as human detail, but every warning needs:
 - severity
 - file path when applicable
 - effect on semantic completeness
+- effect scope (`file` or `snapshot`, schema 1.6): whether what the diagnostic
+  says may be missing is confined to the file it names; see
+  [snapshot format](snapshot-format.md#diagnostic-effect-scope-schema-16)
 - optional human detail
 
 One parser failure should not fail a whole-repo snapshot. The provider should
@@ -410,6 +413,19 @@ provider applies a per-file parser input cap to avoid pathological generated
 files dominating large-repo runs. Files above the cap still emit file records,
 but symbol parsing is skipped and an `E_FILE_TOO_LARGE` partial failure is
 reported.
+
+A grammar that lags its language is not a malformed file. When the bundled
+tree-sitter Go grammar recovers a file from errors but `go/parser` accepts the
+same bytes (Go 1.26's `new(expr)` is the known case), the file is valid Go, and
+the provider reports a `W_GO_GRAMMAR_GAP` warning naming it instead of an
+`E_PARSE_ERROR` partial failure. The warning does not count against
+completeness; its effect says that facts inside the construct the grammar could
+not parse may be missing. The same decision reaches the snapshot, search and
+`diff` paths, including the `diff` dependents scan. Go that `go/parser` rejects
+keeps `E_PARSE_ERROR`. So does valid Go whose recovery lost a declaration: when
+`go/parser` finds a top-level function, method or defined type the recovered
+tree has no symbol for, a fact is known to be missing, so the file stays a
+counted `E_PARSE_ERROR` partial failure whose `detail` names what was lost.
 
 ## Git Subprocess Configuration Boundary
 
@@ -429,7 +445,15 @@ Repository-local configuration remains available for structural settings
 required to read the selected repository, but the bounded metadata preflight
 rejects active `[include]` and `[includeIf]` sections before Git starts,
 including sections in `config.worktree` when `extensions.worktreeConfig`
-enables it. The same preflight parses and checks an active `core.worktree` path.
+enables it. The one exception is a single plain `[include]` in the repository
+config whose `path` is a bare filename beside that config: the preflight opens
+that file with the same rooted, regular-file, no-symlink and size checks, and
+applies the same checks to its contents where Git reads them. Any other include
+(a directory component, `~`, `%(prefix)/`, a second include, an include inside
+the included file, `[includeIf]`, or a missing or unreadable file) is still
+rejected. Git also reads the repository config directly during setup. The
+preflight checks both `core.worktree` paths if the two reads disagree and
+checks `config.worktree` if either read enables it.
 It also detects active partial-clone/promisor
 configuration: `extensions.partialClone`, a true `remote.*.promisor`, or any
 `remote.*.partialCloneFilter`. Such a repository is admitted only when the Git
@@ -467,7 +491,18 @@ traversal ceiling. A nested marker routes to the existing bounded filesystem
 fallback only after the full preflight proves that no other directory is a
 mount or traversable redirect. Unreadable local subtrees retain the fallback's
 warned omission while the preflight checks every other reachable directory.
-Redirects, mount boundaries, cancellation, and traversal ceilings fail closed.
+Redirects, mount boundaries, cancellation, and traversal ceilings fail closed,
+except that on Linux a directory that is itself a mount point is skipped without
+being opened: Git enumeration is declined, the filesystem fallback prunes the
+directory unread and reports `W_WALK_MOUNT_SKIPPED` (snapshot-scoped), source
+reads at or below it are refused and every read opens its file refusing any
+symlink or mount crossing on the way, neither repository-ignore accounting nor the
+`.git` pointer sweep over pruned trees enters it, working-tree `git grep` is not
+used, and Git-structured directories are excluded fail-closed because a `.git`
+pointer inside the mount cannot be read. Only a mount that a fresh read of the
+kernel's mount table names at the final component of a directory being opened,
+and at no component before it, qualifies; anything else that crosses a mount
+still fails closed.
 Fallbacks selected by earlier Git failures pass through the same safety gate.
 The provider exposes this filesystem-traversal gate to local consumers such as
 `stats`, so a non-provider fallback cannot silently reintroduce mount traversal.

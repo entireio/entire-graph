@@ -27,4 +27,17 @@ func TestGitMetadataConfigGuardChecksCoreWorktreeMountBeforeLookup(t *testing.T)
 	if gitMetadataDirectoryPathsSafeWithResolver(resolver, gitDir) {
 		t.Fatal("core.worktree known mount passed metadata preflight")
 	}
+
+	// Repository setup reads core.worktree directly from config, even when
+	// the ordinary config API reports a later value from an include.
+	const config = "[core]\nworktree = ../trap\n[include]\npath = extra\n"
+	writeGitFile(t, gitDir, "extra", "[core]\nworktree = ..\n")
+	writeGitFile(t, gitDir, "config", config)
+	if gitMetadataDirectoryPathsSafeWithResolver(resolver, gitDir) {
+		t.Fatal("included worktree hid the repository setup path")
+	}
+	writeGitFile(t, gitDir, "config", config+"[core]\nworktree = ..\n")
+	if !gitMetadataDirectoryPathsSafeWithResolver(resolver, gitDir) {
+		t.Fatal("later direct worktree did not replace both values")
+	}
 }

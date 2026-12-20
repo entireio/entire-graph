@@ -34,7 +34,10 @@ other is installation.
   remain usable without trusting unrelated repositories. The bounded
   repository-metadata preflight rejects active repository-local
   `[include]` and `[includeIf]` sections, including in an enabled
-  `config.worktree`. Repository-local configuration remains available for
+  `config.worktree`, except a single plain `[include]` in the repository
+  config that names a regular file beside it by bare filename; that file is
+  opened with the same rooted checks and its contents are checked in Git's
+  order. Repository-local configuration remains available for
   structural settings Git needs; active `core.worktree` paths are checked by
   the same rooted preflight. Active partial-clone/promisor configuration is
   admitted only when the Git that runs in the repository is proven to honour
@@ -71,8 +74,22 @@ other is installation.
   filesystem fallback only after the preflight finishes checking every other
   directory. Unreadable local subtrees retain the fallback's warned omission,
   while the preflight continues across every other reachable directory. A
-  traversable redirect, mount boundary, cancellation, or traversal ceiling
-  fails closed. Every earlier Git failure also passes through this safety gate
+  traversable redirect, mount boundary, cancellation, or traversal ceiling fails
+  closed, with one exception on Linux: a directory that is itself a mount point,
+  such as a sandbox's read-only bind mount inside the checkout, is never opened.
+  The preflight then declines Git enumeration, the bounded filesystem fallback
+  prunes that directory unread and discloses it as `W_WALK_MOUNT_SKIPPED`, reads
+  of any path at or below it are refused, every read opens its file refusing
+  any symlink or mount crossing on the way (so a directory replaced by a link
+  after the listing cannot lead into the mount), neither the
+  repository-ignore accounting walk nor the `.git` pointer sweep over pruned
+  trees enters it, working-tree `git grep` is not used for that run, and
+  Git-structured directories elsewhere in the tree are excluded as if a `.git`
+  pointer inside the mount had named them. The skip is granted only on a fresh
+  read of the mount table. A mount met below a directory already admitted, an
+  unreadable mount table, a renamed repository root, and mount boundaries on
+  other platforms still
+  fail closed. Every earlier Git failure also passes through this safety gate
   before the filesystem fallback begins. Under Go's legacy Windows reparse-mode
   compatibility, mount points surface as symlinks instead; both filesystem
   fallbacks apply their no-follow rule before considering a directory entry.
@@ -117,9 +134,12 @@ other is installation.
   implicit discovery fails closed. All selected-repository subprocesses
   discard it.
 - For `stats` only: local coding-agent session transcripts
-  (`~/.claude/projects/<path-slug>/*.jsonl`, or `--sessions-dir`/
+  (`~/.claude/projects/<path-slug>/*.jsonl`, under
+  `$CLAUDE_CONFIG_DIR/projects/` when that is set, or `--sessions-dir`/
   `--transcript` overrides). This is Claude Code's transcript layout; the
-  report is read-only and local. No other command reads transcripts.
+  report is read-only and local. Only `entire graph statusline` also reads
+  transcripts, the current session's and its subagents', to total the same
+  estimated token figures.
 
 ### Credential-store path exclusions
 
@@ -137,8 +157,7 @@ source parser, caches or responses. The `diff`, `analyze`, `commit` and
 `checkpoint` families analyze requested Git ranges rather than the graph/search
 corpus, so they can read credential-store paths and report content-derived
 metadata about them. Those built-in operations remain local under the provider's
-no-egress contract. `verify` runs caller-supplied commands with the caller's
-privileges and is outside this exclusion boundary.
+no-egress contract.
 
 The list covers `.env` and its `.env.<environment>` variants, `.envrc`,
 `.npmrc`, `.netrc`/`_netrc`, `.pgpass`, `.htpasswd`, `.pypirc`, `.dockercfg`,
@@ -191,7 +210,11 @@ these rules existed misses instead of re-emitting the paths it named.
 - Derivative caches, under `--cache-dir`, else `ENTIRE_PLUGIN_DATA_DIR`, else
   (for most query commands) the per-user cache directory. Cache entries are
   compressed snapshots rebuilt from repository state; deleting them costs a
-  rebuild, nothing else. Queries never modify repository source files. The
+  rebuild, nothing else. Each complete committed-tree snapshot entry also gets
+  a small uncompressed `<key>.counts.json` beside it, holding only its symbol
+  and relation counts; it is written through the same confined directory walk
+  as the entry, and `entire graph statusline` reads it through `os.Root`,
+  bounded at 4 KiB, to show the graph's size. Queries never modify repository source files. The
   cache directory you name is the trust boundary: it is resolved as given and
   may itself be a symlink. Everything below it is named by Entire Graph — a
   family, a version, and a SHA-256 digest. Writes open each family and version
@@ -209,12 +232,30 @@ these rules existed misses instead of re-emitting the paths it named.
   directory. `os.Root` intentionally keeps using that directory object after a
   move; portable Go cannot pin its lexical ancestry, and a process with that
   namespace authority can already move existing cache artifacts.
+- `entire graph statusline` keeps transcript-derived state in its cache, under
+  `<cache>/statusline/`: the session's figures, the per-session stats memo, and
+  the resume checkpoints (`resume-*.json`), which hold tool-use and message IDs
+  and the file paths that results named and reads touched. Files unused for a
+  week are swept. The statusline directory and nested memo directories use
+  the same redirect and identity checks as snapshot cache writes; reads,
+  atomic writes and cleanup operate through held directory handles. A refused
+  cache leaves the status line rendering without persistence.
 - `setup` writes through three primary repository paths, disclosed in
   [agent activation](agents.md): `.entire/agent-guide.md` and managed blocks
-  in `AGENTS.md` and `CLAUDE.md`. It also merges one Claude Code hook entry into
-  the per-user `.claude/settings.local.json` (skipped with `--no-claude-hook`);
-  that path is never followed through a symlink or hard link. Existing legacy Graph/Brain guide paths are
-  also checked and rewritten as redirects under the same protections. See
+  in `AGENTS.md` and `CLAUDE.md`. It also merges one Claude Code hook entry
+  (skipped with `--no-claude-hook`) and, only when the user chooses it at the
+  prompt or with `--statusline`, a `statusLine` into the per-user
+  `.claude/settings.local.json`; that path is never followed through a symlink
+  or hard link. To decide whether a status line is already set, it only reads
+  `.claude/settings.local.json` and `.claude/settings.json` (under the same
+  symlink, hard-link and regular-file refusals) and the user's
+  `settings.json` (`$CLAUDE_CONFIG_DIR/settings.json` when that is set, else
+  `~/.claude/settings.json`), in that order, stopping at the first one that
+  defines a `statusLine`. It does this whether or not a terminal is attached,
+  and also with `--statusline` (which additionally validates
+  `settings.local.json` before writing); only `--no-statusline` reads none of
+  them. Existing legacy Graph/Brain guide paths are also checked and rewritten
+  as redirects under the same protections. See
   [coordination](agent-coordination.md) for detection and migration.
   A repository-committed symlink at one of
   those paths may redirect the write to another file, which is what makes the
@@ -233,9 +274,15 @@ these rules existed misses instead of re-emitting the paths it named.
   This also refuses a hard link to a harmless file, including one outside the
   project. A symlink remains the preferred instruction-file alias.
 - `index --report <path>` writes a Markdown graph report to the path you give
-  it.
-- `verify --record-baseline <path>` creates parent directories as needed and
-  writes a JSON baseline to the path you give it.
+  it, and `snapshot`/`symbols`/`edges` `--output <path>` write their record
+  stream to one. Both take a path anywhere on the machine, and both apply the
+  same rule to it: a destination that lands inside a checkout the invocation
+  implicates was chosen by the repository, not by you, so a committed symlink
+  on that path -- at any depth -- is refused rather than followed, and the
+  write goes through `os.Root`, which cannot be made to leave the repository
+  root. A destination outside every such checkout is yours; it is written as
+  before, symlinked parent directories included, which is what `/tmp` is on
+  macOS.
 
 No other command family writes into the repository unless a caller-provided
 command does so.
@@ -249,10 +296,8 @@ command does so.
   (test names, build files). It does not run it. Anything that later runs
   that command is executing text influenced by repository contents. Read the
   command first in repositories you do not trust.
-- `entire graph verify` executes the test command the caller provides and
-  adjudicates the result. With `--setup <command>`, it executes that setup
-  command first. Both run with your privileges; pass only commands you would
-  run yourself.
+- No command executes repository code or a caller-supplied command. The only
+  subprocess this binary starts is `git`.
 
 ## Payload integrity (`text` and `agent` formats)
 
