@@ -58,6 +58,11 @@ type Entity struct {
 	// comment, a raw string or a type spelled like the name is never the name node. Private parse
 	// metadata, like the byte range, so the frozen schema is unchanged.
 	nameLine int
+	// declarationLine is the 1-based first line of the declaration node itself when StartLine was
+	// moved up to a wrapper around it (a Python decorator, a C++ template head; see
+	// extendEntityToDeclarationWrapper), 0 otherwise. The relation scans start reading here, so
+	// a wrapper changes the symbol's span but none of its relations. Private parse metadata.
+	declarationLine int
 	// parameterNames holds JS/TS parameter identifiers read from the
 	// declaration's formal_parameters AST node (internal parse metadata, like
 	// the byte range). Signature-string parsing cannot recover these reliably:

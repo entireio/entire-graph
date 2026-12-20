@@ -41,15 +41,16 @@ class Point:
 func TestDecoratedPythonDefinitionsStartAtTheirFirstDecorator(t *testing.T) {
 	t.Parallel()
 	entities := memberIndex(t, "app.py", decoratedPythonSource)
+	lines := strings.Split(decoratedPythonSource, "\n")
 	for _, tc := range []struct {
-		key                 string
-		start, name, end    int
-		sourcePrefix, sigOf string
+		key                           string
+		start, declaration, name, end int
+		spanPrefix, sigOf             string
 	}{
-		{"function:fibonacci_number", 4, 8, 9, "@logged\n@functools.lru_cache(", "def fibonacci_number(n)"},
-		{"method:Service.service_status", 13, 14, 15, "@property\n    def service_status", "def service_status(self)"},
-		{"method:Service.plain_method", 17, 17, 18, "def plain_method", "def plain_method(self)"},
-		{"class:Point", 21, 22, 23, "@dataclass\nclass Point", "class Point"},
+		{"function:fibonacci_number", 4, 8, 8, 9, "@logged\n@functools.lru_cache(", "def fibonacci_number(n)"},
+		{"method:Service.service_status", 13, 14, 14, 15, "@property\n    def service_status", "def service_status(self)"},
+		{"method:Service.plain_method", 17, 0, 17, 18, "def plain_method", "def plain_method(self)"},
+		{"class:Point", 21, 22, 22, 23, "@dataclass\nclass Point", "class Point"},
 	} {
 		entity, ok := entities[tc.key]
 		if !ok {
@@ -58,11 +59,18 @@ func TestDecoratedPythonDefinitionsStartAtTheirFirstDecorator(t *testing.T) {
 		if entity.StartLine != tc.start || entity.EndLine != tc.end {
 			t.Errorf("%s spans %d-%d, want %d-%d", tc.key, entity.StartLine, entity.EndLine, tc.start, tc.end)
 		}
-		if got := decoratedPythonSource[entity.sourceStartByte:entity.sourceEndByte]; !strings.HasPrefix(got, tc.sourcePrefix) {
-			t.Errorf("%s source starts %q, want prefix %q", tc.key, got, tc.sourcePrefix)
+		if got := strings.TrimLeft(strings.Join(lines[entity.StartLine-1:entity.EndLine], "\n"), " "); !strings.HasPrefix(got, tc.spanPrefix) {
+			t.Errorf("%s span starts %q, want prefix %q", tc.key, got, tc.spanPrefix)
 		}
-		// The name line stays on `def`/`class`, which is what renderers and the
-		// decorator route scans anchor on.
+		// The declaration keeps its own start, below the decorators, for the
+		// relation scans: its line and its byte range.
+		if entity.declarationLine != tc.declaration {
+			t.Errorf("%s declaration line = %d, want %d", tc.key, entity.declarationLine, tc.declaration)
+		}
+		if got := decoratedPythonSource[entity.sourceStartByte:entity.sourceEndByte]; !strings.HasPrefix(got, tc.sigOf) {
+			t.Errorf("%s declaration source starts %q, want prefix %q", tc.key, got, tc.sigOf)
+		}
+		// The name line stays on `def`/`class`, which is what renderers anchor on.
 		if entity.nameLine != tc.name {
 			t.Errorf("%s name line = %d, want %d", tc.key, entity.nameLine, tc.name)
 		}
@@ -125,6 +133,7 @@ int untemplated(int v) {
 func TestCPlusPlusTemplateDefinitionsStartAtTheirOutermostHead(t *testing.T) {
 	t.Parallel()
 	entities, _ := TreeSitterParser{}.Parse("calc.cpp", templatedCPlusPlusSource)
+	lines := strings.Split(templatedCPlusPlusSource, "\n")
 	found := map[string]bool{}
 	for _, entity := range entities {
 		start, end, ok := wantedTemplatedSpan(entity)
@@ -136,9 +145,14 @@ func TestCPlusPlusTemplateDefinitionsStartAtTheirOutermostHead(t *testing.T) {
 		if entity.StartLine != start || entity.EndLine != end {
 			t.Errorf("%s spans %d-%d, want %d-%d", key, entity.StartLine, entity.EndLine, start, end)
 		}
-		source := templatedCPlusPlusSource[entity.sourceStartByte:entity.sourceEndByte]
-		if entity.Name != "untemplated" && !strings.HasPrefix(source, "template") {
-			t.Errorf("%s source starts %q, want its template head", key, source)
+		span := strings.TrimLeft(strings.Join(lines[entity.StartLine-1:entity.EndLine], "\n"), " ")
+		if entity.Name != "untemplated" && !strings.HasPrefix(span, "template") {
+			t.Errorf("%s span starts %q, want its template head", key, span)
+		}
+		// The relation scans start at the declaration itself, below every head
+		// that the declaration node does not already hold.
+		if declaration := strings.TrimSpace(lines[entityRelationStartLine(entity)-1]); strings.HasPrefix(declaration, "template") && entity.declarationLine != 0 {
+			t.Errorf("%s relation scans start on head line %q", key, declaration)
 		}
 		if entity.nameLine < entity.StartLine || entity.nameLine > entity.EndLine {
 			t.Errorf("%s name line %d outside %d-%d", key, entity.nameLine, entity.StartLine, entity.EndLine)
@@ -282,14 +296,17 @@ func TestRenamedWrappedDefinitionKeepsItsFingerprint(t *testing.T) {
 	}
 }
 
-// A type has no call scan of its own: its members' scans cover its body. The
-// calls in a decorator above a Python class, or in a C++ class template's
-// head, therefore stay with the file-level scan, as they did before the type
-// started at its wrapper. A decorated function's own scan reads them instead.
-func TestCallsInFrontOfAWrappedTypeStayWithTheFile(t *testing.T) {
+// The relation scans read a symbol from its declaration's own first line, so
+// the decorators and template heads its span now starts at change none of its
+// relations. A decorator's calls stay with the module, resolved through the
+// module's imports (an aliased decorator keeps its edge), and a decorator
+// argument spelled like a parameter is not the function forwarding it.
+func TestCallsInAWrapperStayWithTheFile(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	writeFile(t, repo, "plugins.py", "def register_plugin(name):\n    return lambda cls: cls\n\n\n@register_plugin(\"x\")\nclass Plugin:\n    pass\n\n\n@register_plugin(\"y\")\ndef helper():\n    return 1\n")
+	writeFile(t, repo, "decorators.py", "def register(name):\n    return lambda fn: fn\n\n\ndef configure(value):\n    return lambda fn: fn\n")
+	writeFile(t, repo, "app.py", "from decorators import register as reg\nfrom decorators import configure\n\nvalue = 1\n\n\n@reg(\"x\")\ndef handler():\n    return 1\n\n\n@configure(value)\ndef handle(value):\n    return value\n")
 	writeFile(t, repo, "box.cpp", "constexpr bool is_small() { return true; }\n\ntemplate <typename T, bool B = is_small()>\nclass Box {\npublic:\n    T value;\n};\n")
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
@@ -303,11 +320,21 @@ func TestCallsInFrontOfAWrappedTypeStayWithTheFile(t *testing.T) {
 	}
 	for _, want := range [][2]string{
 		{":file:plugins.py", ":function:register_plugin"},
-		{":function:helper", ":function:register_plugin"},
+		{":file:app.py", "decorators.py:function:register"},
+		{":file:app.py", "decorators.py:function:configure"},
 		{":file:box.cpp", ":function:is_small"},
 	} {
 		if _, ok := relationWithEndpoints(calls, want[0], want[1]); !ok {
 			t.Errorf("no CALLS %s -> %s in %#v", want[0], want[1], calls)
+		}
+	}
+	for _, unwanted := range [][2]string{
+		{":function:helper", ":function:register_plugin"},
+		{":function:handler", ":function:register"},
+		{":function:handle", ":function:configure"},
+	} {
+		if relation, ok := relationWithEndpoints(snapshot.Relations, unwanted[0], unwanted[1]); ok {
+			t.Errorf("decorator relation %s %s -> %s", relation.Type, relation.FromID, relation.ToID)
 		}
 	}
 }

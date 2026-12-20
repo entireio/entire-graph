@@ -495,6 +495,10 @@ type SymbolRecord struct {
 	// none, and consumers use the text fallback for them. Synthetic symbols: a tool keeps its
 	// handler's; routes and workflows, named by path, have none.
 	nameLine int
+	// declarationLine is Entity.declarationLine: the declaration's own first line when StartLine
+	// sits on a decorator or template head above it, 0 otherwise. Only the relation scans read it
+	// (relationStartLine), and they read freshly parsed records, so no cache carries it.
+	declarationLine int
 	// bodyless: this symbol declares a callable without defining it (a
 	// TypeScript overload signature or ambient declaration; see Entity.bodyless).
 	// Call resolution uses it to tell an overload set apart from genuinely
@@ -1857,7 +1861,7 @@ func topLevelBlockFromLines(lines []string, symbols []SymbolRecord) string {
 	}
 	masked := append([]string(nil), lines...)
 	for _, symbol := range symbols {
-		start := maxInt(1, topLevelMaskStart(symbol))
+		start := maxInt(1, relationStartLine(symbol))
 		end := maxInt(start, symbol.EndLine)
 		if start > len(masked) {
 			continue
@@ -1870,21 +1874,6 @@ func topLevelBlockFromLines(lines []string, symbols []SymbolRecord) string {
 		}
 	}
 	return strings.Join(masked, "\n")
-}
-
-// topLevelMaskStart is the first line of symbol that the file-level call scan
-// masks. A Python or C++ type starts at its first decorator or template head,
-// but a type has no call scan of its own (its members' scans cover its body),
-// so masking those lines would drop the calls in them, such as
-// `@register_plugin("x")` above a class or a constexpr call in a template's
-// default argument. They stay visible to the file-level scan, which found them
-// before the type started at its wrapper. A function's wrapper lines are read
-// by the function's own scan, so they are masked from its first line.
-func topLevelMaskStart(symbol SymbolRecord) int {
-	if typeLikeKind(symbol.Kind) && (symbol.Language == "Python" || symbol.Language == "C++") {
-		return searchRelatedDeclarationLine(symbol)
-	}
-	return symbol.StartLine
 }
 
 var jsDeclarationOnlyCallSignaturePattern = regexp.MustCompile(`^\s*(?:export\s+)?(?:(?:public|private|protected|readonly|static|abstract|override|declare|async)\s+)*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>{}\n]*>)?\([^{};]*\)\s*:\s*[^{};]+;?\s*$`)
@@ -2351,6 +2340,7 @@ func entitySymbols(repoKey, path, language string, entities []Entity) []SymbolRe
 			sourceStartByte:         entity.sourceStartByte,
 			sourceEndByte:           entity.sourceEndByte,
 			nameLine:                entityNameLineWithin(entity),
+			declarationLine:         entityDeclarationLineWithin(entity),
 			bodyless:                entity.bodyless,
 			cPlusPlusOwners:         append([]string(nil), entity.cPlusPlusOwners...),
 			cPlusPlusDefinitionName: entity.cPlusPlusDefinitionName,
@@ -2495,7 +2485,7 @@ func localReachable(from, to SymbolRecord) bool {
 	if !to.Local {
 		return true
 	}
-	return to.FilePath == from.FilePath && from.StartLine <= to.StartLine && to.StartLine <= from.EndLine
+	return to.FilePath == from.FilePath && relationStartLine(from) <= relationStartLine(to) && relationStartLine(to) <= from.EndLine
 }
 
 // implicitReceiverLanguage reports whether a bare `name()` call can mean
@@ -4236,7 +4226,7 @@ func resolveCallTargetsWithRawImportDeclarations(name string, from SymbolRecord,
 		// for overloads), so this guess must not inherit exact-call metadata.
 		best := local[0]
 		for _, c := range local[1:] {
-			if absInt(c.StartLine-from.StartLine) < absInt(best.StartLine-from.StartLine) {
+			if absInt(relationStartLine(c.SymbolRecord)-relationStartLine(from)) < absInt(relationStartLine(best.SymbolRecord)-relationStartLine(from)) {
 				best = c
 			}
 		}
@@ -5819,7 +5809,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			if shouldStop() {
 				return result
 			}
-			block := symbolBlockFromLines(lines, from)
+			block := relationBlockFromLines(lines, from)
 			if file.Language == "JavaScript" || file.Language == "TypeScript" || file.Language == "Julia" {
 				if exact, ok := exactSymbolSource(content, from); ok {
 					block = exact
@@ -6426,7 +6416,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			if fileNeedsRouteScan {
 				routeBlock := block
 				if maskedLines != nil {
-					routeBlock = symbolBlockFromLines(maskedLines, from)
+					routeBlock = relationBlockFromLines(maskedLines, from)
 				}
 				for _, route := range routeLiteralsForSymbol(file.Path, content, routeBlock, from, routeSymbolsByID, fileStringConstants) {
 					if _, ok := handledRoutes[route]; ok {
@@ -28862,7 +28852,8 @@ func pythonRouteDecoratorsNearSymbol(content string, symbol SymbolRecord) []pyth
 	if symbol.StartLine <= 0 {
 		return nil
 	}
-	lines, index := splitLineWindow(content, pythonDefinitionLine(symbol)-1, annotationScanLines)
+	// The scan walks up from the declaration's own line, below every decorator.
+	lines, index := splitLineWindow(content, relationStartLine(symbol)-1, annotationScanLines)
 	seen := map[string]bool{}
 	var routes []pythonRouteDecorator
 	for i := index; i >= 0 && index-i <= annotationScanLines; i-- {
@@ -28899,15 +28890,6 @@ func pythonRouteDecoratorsNearSymbol(content string, symbol SymbolRecord) []pyth
 
 func pythonDecoratorRouteLiterals(content string, symbol SymbolRecord) []string {
 	return annotationRouteLiteralsNearSymbol(content, symbol, false)
-}
-
-// pythonDefinitionLine is the line of a Python symbol's `def`, where the
-// decorator scans start and walk UP. A decorated symbol starts at its first
-// decorator, so starting there would see only that one; the name line sits
-// below every decorator. A symbol without a recorded name line falls back to
-// its first line.
-func pythonDefinitionLine(symbol SymbolRecord) int {
-	return searchRelatedDeclarationLine(symbol)
 }
 
 func phpAttributeRouteLiterals(content string, symbol SymbolRecord, symbolsByID map[string]SymbolRecord) []string {
@@ -29440,7 +29422,8 @@ func annotationRouteLiteralsNearSymbol(content string, symbol SymbolRecord, spri
 	if springOnly {
 		return springAnnotationRouteLiteralsAroundSymbol(content, symbol)
 	}
-	lines, index := splitLineWindow(content, pythonDefinitionLine(symbol)-1, annotationScanLines)
+	// The scan walks up from the declaration's own line, below every decorator.
+	lines, index := splitLineWindow(content, relationStartLine(symbol)-1, annotationScanLines)
 	seen := map[string]struct{}{}
 	for i := index; i >= 0 && index-i <= annotationScanLines; i-- {
 		line := strings.TrimSpace(lines[i])
@@ -29988,11 +29971,22 @@ func exactSymbolSource(content string, symbol SymbolRecord) (string, bool) {
 }
 
 func symbolBlockFromLines(lines []string, symbol SymbolRecord) string {
-	start := symbol.StartLine - 1
+	return lineBlock(lines, symbol.StartLine, symbol.EndLine)
+}
+
+// relationBlockFromLines is the part of symbol's block that relation scans read: from
+// relationStartLine, so the decorators or template heads at the top of its span are left out.
+func relationBlockFromLines(lines []string, symbol SymbolRecord) string {
+	return lineBlock(lines, relationStartLine(symbol), symbol.EndLine)
+}
+
+// lineBlock joins the 1-based lines first..last, clamped to lines.
+func lineBlock(lines []string, first, last int) string {
+	start := first - 1
 	if start < 0 {
 		start = 0
 	}
-	end := symbol.EndLine
+	end := last
 	if end > len(lines) {
 		end = len(lines)
 	}

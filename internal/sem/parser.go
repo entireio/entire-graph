@@ -716,6 +716,9 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 			if entities[index].nameLine > 0 {
 				entities[index].nameLine -= entityLineOffset
 			}
+			if entities[index].declarationLine > 0 {
+				entities[index].declarationLine -= entityLineOffset
+			}
 			// prepareProtocolBuffersParseSource prepends one synthetic syntax
 			// declaration to both parser and entity views. Byte metadata must point
 			// back into the authored content just like the adjusted line metadata.
@@ -730,11 +733,15 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 	if stopped(stop) {
 		return nil, spec.language, parseStoppedStatus(ctx, "entity sort")
 	}
+	// Ordered by each declaration's own first line, below any decorator or template head its span
+	// starts at, so a wrapper changes no order-dependent result: signature-suffix ordinals,
+	// lexical parents, the symbol stream.
 	sort.Slice(entities, func(i, j int) bool {
-		if entities[i].StartLine == entities[j].StartLine {
+		left, right := entityRelationStartLine(entities[i]), entityRelationStartLine(entities[j])
+		if left == right {
 			return entities[i].Name < entities[j].Name
 		}
-		return entities[i].StartLine < entities[j].StartLine
+		return left < right
 	})
 	status := ParseStatus{}
 	switch {
@@ -5863,12 +5870,18 @@ func cPlusPlusHeadGap(src []byte, start, end int) bool {
 
 // extendEntityToDeclarationWrapper starts an entity at its declarationWrapper,
 // so the decorators or template heads in front of it are part of its source:
-// the lines search prints and marks [complete], the lines relation scans read,
-// and the body hash change detection compares. Search tells an agent a
-// [complete] body needs no re-read, and without this a decorated function's
-// body arrived without the decorators that change what it does. The signature,
-// the name line and the end stay as the declaration node gave them, so a
-// symbol keeps its compound key and its signature suffix.
+// the lines search prints and marks [complete], and the body hash change
+// detection compares. Search tells an agent a [complete] body needs no
+// re-read, and without this a decorated function's body arrived without the
+// decorators that change what it does. The signature, the name line and the
+// end stay as the declaration node gave them, so a symbol keeps its compound
+// key and its signature suffix.
+//
+// The relations stay as the declaration node gave them too. declarationLine
+// and sourceStartByte keep the declaration's own start, and the relation scans
+// read from there (relationStartLine), so a decorator's calls still belong to
+// the module, resolved through the module's imports, and a decorator argument
+// spelled like a parameter is not read as the function forwarding it.
 //
 // The fingerprint combines the wrapper text with the fingerprint the
 // declaration already had, rather than being recomputed over the whole block.
@@ -5887,8 +5900,8 @@ func extendEntityToDeclarationWrapper(entity *Entity, node *sitter.Node, languag
 		return
 	}
 	prefix := string(src[start:entity.sourceStartByte])
+	entity.declarationLine = entity.StartLine
 	entity.StartLine = int(wrapper.StartPoint().Row) + 1
-	entity.sourceStartByte = start
 	entity.BodyHash = hash(normalize(string(src[start:end])))
 	entity.Fingerprint = hash(normalize(prefix) + "\x00" + entity.Fingerprint)
 }
@@ -9564,7 +9577,8 @@ func collapseFunctionValueBindings(entities []Entity) []Entity {
 // instead of surviving as a phantom symbol.
 func bindingOverlapsFunctionValue(binding Entity, functions []Entity) bool {
 	for _, function := range functions {
-		if binding.StartLine >= function.StartLine-1 && binding.StartLine <= maxInt(function.StartLine, function.EndLine) {
+		start := entityRelationStartLine(function)
+		if binding.StartLine >= start-1 && binding.StartLine <= maxInt(start, function.EndLine) {
 			return true
 		}
 	}

@@ -91,12 +91,16 @@ func lexicalEntityParents(entities []Entity) []int {
 // entityEncloses reports whether outer's line range covers inner's, equal ranges included. It
 // decides how far the open-declaration stack unwinds, so an equal-range record stays on the
 // stack and can still shelter the records nested inside it.
+//
+// The ranges start at each declaration's own first line (entityRelationStartLine), not at a
+// decorator or template head above it: a head is not a scope, and a record that an unexpanded
+// macro leaves on a head line is not nested in the declaration below it.
 func entityEncloses(outer, inner Entity) bool {
-	return outer.StartLine <= inner.StartLine && inner.EndLine <= outer.EndLine
+	return entityRelationStartLine(outer) <= entityRelationStartLine(inner) && inner.EndLine <= outer.EndLine
 }
 
 // entityStrictlyEncloses reports whether outer covers inner AND is bigger than it.
 func entityStrictlyEncloses(outer, inner Entity) bool {
 	return entityEncloses(outer, inner) &&
-		(outer.StartLine < inner.StartLine || inner.EndLine < outer.EndLine)
+		(entityRelationStartLine(outer) < entityRelationStartLine(inner) || inner.EndLine < outer.EndLine)
 }

@@ -680,8 +680,10 @@ func containsAnyName(content string, names map[string]struct{}) bool {
 	return false
 }
 
+// entityBlock is the entity's source from its declaration's own first line, below any decorator
+// or template head its span starts at, so dependents are counted as they were before spans grew.
 func entityBlock(lines []string, entity Entity) string {
-	start := entity.StartLine - 1
+	start := entityRelationStartLine(entity) - 1
 	if start < 0 {
 		start = 0
 	}
