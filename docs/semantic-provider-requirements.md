@@ -188,7 +188,16 @@ is **not** positionally parseable. See "Symbol ID fields are not escaped" in
 This is stable across ordinary content edits. Duplicate same-name symbols are
 disambiguated by signature hash plus a definition ordinal
 (`...#sig:<hash>[#<n>]`) rather than source line ranges, so overloads keep
-stable IDs across edits that shift line numbers. File moves and some renames are
+stable IDs across edits that shift line numbers.
+
+C++ bodyless member declarations always carry a signature suffix, even
+when there is only one declaration. Inserting or reordering siblings with
+distinct signatures preserves the existing IDs. Changing a declaration's
+signature gives it a new ID. A source-order key would instead risk assigning
+an existing ID to a different overload after insertion. Identical signatures
+are distinguished only by occurrence order.
+
+File moves and some renames are
 reconciled in the semantic diff (see below) rather than in the snapshot ID.
 `entire-graph` should document that breakage and emit enough diff data for later
 rename reconciliation using body hash, signature similarity, and semantic diff
@@ -684,7 +693,9 @@ Current implemented foundation:
 
 - Whole-repo NDJSON snapshot output with schema headers.
 - Machine-readable provider capability and diagnostic commands.
-- Stable `compound-v1` symbol IDs for ordinary body/signature edits.
+- Stable `compound-v1` symbol IDs across ordinary body edits and, for bare
+  IDs, signature edits. Signature-keyed declarations follow the overload
+  rules above.
 - File, symbol, external endpoint, and relation records.
 - Stable warning and partial-failure records for unsupported files, syntax errors,
   missing `HEAD`, and explicit working-tree snapshots.

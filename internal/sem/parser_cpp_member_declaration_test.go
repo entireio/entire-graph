@@ -609,10 +609,17 @@ func TestCPlusPlusDeclarationOverloadIDsSurviveSiblingEdits(t *testing.T) {
 	if len(before) != 2 || len(after) != 2 {
 		t.Fatalf("overload IDs before=%v after=%v, want two each", before, after)
 	}
+	if before[0] == after[0] {
+		t.Fatalf("changed declaration retained its old signature ID: %v", before[0])
+	}
 	if before[1] != after[1] {
 		t.Fatalf("signature edit retired untouched sibling ID: before=%v after=%v", before, after)
 	}
 	lone := ids(`class Ledger { public: int Add(int); };`)
+	changed := ids(`class Ledger { public: int Add(long); };`)
+	if len(changed) != 1 || changed[0] != after[0] {
+		t.Fatalf("lone declaration should use the same signature key: changed=%v after=%v", changed, after)
+	}
 	inserted := ids(`class Ledger { public: int Add(char); int Add(int); int Add(double); };`)
 	reordered := ids(`class Ledger { public: int Add(double); int Add(int); };`)
 	if len(lone) != 1 || len(inserted) != 3 || len(reordered) != 2 {
