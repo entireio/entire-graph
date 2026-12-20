@@ -127,24 +127,8 @@ func TestCPlusPlusTemplateDefinitionsStartAtTheirOutermostHead(t *testing.T) {
 	entities, _ := TreeSitterParser{}.Parse("calc.cpp", templatedCPlusPlusSource)
 	found := map[string]bool{}
 	for _, entity := range entities {
-		var start, end int
-		switch {
-		case entity.Name == "accumulate_values" && entity.StartLine < 20:
-			start, end = 3, 7
-		case entity.Name == "accumulate_values":
-			start, end = 26, 29
-		case entity.Kind == "class" && entity.Name == "Box":
-			start, end = 9, 18
-		case entity.Name == "Box.scale_entry":
-			start, end = 12, 15
-		case entity.Name == "Box.convert" && entity.bodyless:
-			start, end = 16, 17
-		case strings.HasSuffix(entity.Name, "convert"):
-			// Two heads: the class template's and the member template's.
-			start, end = 20, 24
-		case entity.Name == "untemplated":
-			start, end = 31, 33
-		default:
+		start, end, ok := wantedTemplatedSpan(entity)
+		if !ok {
 			continue
 		}
 		key := entity.Kind + ":" + entity.Name + ":" + entity.Signature
@@ -163,6 +147,29 @@ func TestCPlusPlusTemplateDefinitionsStartAtTheirOutermostHead(t *testing.T) {
 	if len(found) != 7 {
 		t.Fatalf("matched %d of 7 symbols: %v", len(found), found)
 	}
+}
+
+// wantedTemplatedSpan gives the lines a symbol of templatedCPlusPlusSource
+// should span, and false for a symbol the test does not check.
+func wantedTemplatedSpan(entity Entity) (start, end int, ok bool) {
+	switch {
+	case entity.Name == "accumulate_values" && entity.StartLine < 20:
+		return 3, 7, true
+	case entity.Name == "accumulate_values":
+		return 26, 29, true
+	case entity.Kind == "class" && entity.Name == "Box":
+		return 9, 18, true
+	case entity.Name == "Box.scale_entry":
+		return 12, 15, true
+	case entity.Name == "Box.convert" && entity.bodyless:
+		return 16, 17, true
+	case strings.HasSuffix(entity.Name, "convert"):
+		// Two heads: the class template's and the member template's.
+		return 20, 24, true
+	case entity.Name == "untemplated":
+		return 31, 33, true
+	}
+	return 0, 0, false
 }
 
 // Definitions keep the signature the declaration node gives them: the head
