@@ -46,8 +46,8 @@ upstream's, untouched, and therefore identical for every arm.
 | file | upstream md5 | harness md5 | patch |
 |---|---|---|---|
 | `benchmarks/common/llm_client.py` | `6a5da3c1d05dbf6a78cd364b59fc7a09` | `592bbcc560b15b88aabb2c9d0280380f` | `patches/0001-llm_client-azure-ai-provider-timeouts-reasoning.patch` |
-| `benchmarks/common/mem0_client.py` | `44e367847d94be3a90cdfa1d21aebe96` | `bb763cabd9e586cf9aa2699c67f96358` | `patches/0002-mem0_client-optional-date-injection.patch` |
-| `benchmarks/locomo/run.py` | `f791a93df6257fe869ec6687865f8457` | `c3331bce8631d07cf69ae94cb82f821c` | `patches/0003-locomo-run-backends-search-retry-drop-accounting-runmeta.patch` |
+| `benchmarks/common/mem0_client.py` | `44e367847d94be3a90cdfa1d21aebe96` | `7c02455466dcb62ff7a7b4e593db5154` | `patches/0002-mem0_client-optional-date-injection.patch` |
+| `benchmarks/locomo/run.py` | `f791a93df6257fe869ec6687865f8457` | `fda0defba2de987f78884d96a9aafc42` | `patches/0003-locomo-run-backends-search-retry-drop-accounting-runmeta.patch` |
 | `docker/mem0/main.py` | `e4e1e6076c9016bc37de6715ea29e67a` | `3fe9a40ba1cc8b494daadee2b977f411` | `patches/0004-docker-mem0-server-topk-fix-and-ingest-usage-metering.patch` |
 | `requirements.txt` | `13815b8f1ba4ecc628a44fc963a67679` | `51c617883adf40e4ca22b79533f4662a` | `patches/0006-requirements-bm25-deps.patch` |
 

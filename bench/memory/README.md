@@ -186,6 +186,13 @@ silent-`[]` behaviour while the competitors already raised — and to `mem0_clie
 raising `SEARCH_EXHAUSTED`). Every adapter therefore signals a failed search by raising, and
 an empty list means a genuine zero-match retrieval everywhere.
 
+LoCoMo stops on the first HTTP 400, 401, 403 or 404 search failure, or an SDK
+authentication, permission, bad-request or not-found exception without a status.
+Even a missing resource for one user requires checking the run configuration.
+Mem0 propagates these before its internal retries. The runner retries transient
+failures within its budget and counts exhausted retries, explicit `SEARCH_EXHAUSTED`
+and `BUFFER_MISSING` signals, and other unclassified failures as question drops.
+
 **cognee gained +13.77pp: 79.09 → 92.86** (1430/1540). It had hit 301 questions; graphiti 356.
 
 ### 3.3 cmm — shipped v0.9.0 returns structurally zero on a prose corpus
