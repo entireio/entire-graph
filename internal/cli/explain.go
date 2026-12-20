@@ -36,19 +36,16 @@ import (
 //
 // So this is not another instruction. It is a command that composes with the build in ONE shell call,
 // and the VERIFY block emits it pre-composed, so the agent runs the command it was given and the
-// declarations arrive with the failure:
+// declarations arrive with the failure. The shell runs the build and the
+// provider stays read-only.
 //
-// explainExample uses the same POSIX sh wrapper as VERIFY. Only the numeric
-// test status is captured. The reader drains the pipe if explain exits early,
-// so even a large producer can finish without a broken pipe. A failing test
-// takes precedence over a filter failure.
-var explainExample, _ = sem.ComposeSearchVerifyExplain(
-	`go test ./internal/configs -run '^TestX$'`, "entire graph explain --repo .",
-)
+// Use the same POSIX sh wrapper in both examples and in VERIFY. Only the
+// numeric test status is captured. The reader drains the pipe if explain
+// exits early, so the test can finish and report its own failure status.
+const explainExampleCommand = `go test ./internal/configs -run '^TestX$'`
 
-// One turn replaces build -> grep symbol -> read range. It quotes no source it was not asked for and
-// it stays read-only: the build is run by the shell, not by this process, so the provider remains a
-// pure analyzer.
+var explainExample, _ = sem.ComposeSearchVerifyExplain(explainExampleCommand, "entire graph explain --repo .")
+
 const (
 	// explainMaxSymbols bounds how many distinct names are resolved. A cascading build failure can
 	// name hundreds; the first few are the cause and the rest are consequences.
