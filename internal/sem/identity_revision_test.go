@@ -211,6 +211,26 @@ func TestMarkdownFenceStateNeverHidesLaterHeadings(t *testing.T) {
 			"code_fence:code_fence_3_text@8", "section:End@11",
 		},
 	}, {
+		name:    "fence on a list item's continuation line closes at the item's column",
+		content: "- item\n  ```sh\n  echo hi\n    ```\n\n## After\n```go\ncode\n```\n## End\n",
+		want:    []string{"code_fence:code_fence_1_sh@2", "section:After@6", "code_fence:code_fence_2_go@7", "section:End@10"},
+	}, {
+		name:    "unclosed fence on a continuation line ends with its list item",
+		content: "1. step\n   ```sh\n   echo hi\n## Next\n```\nfoo\n```\n",
+		want:    []string{"code_fence:code_fence_1_sh@2", "section:Next@4", "code_fence:code_fence_2_text@5"},
+	}, {
+		name:    "numbered steps with fences indented under them",
+		content: "1. Install:\n\n   ```sh\n   npm i\n   ```\n\n2. Run:\n\n   ```sh\n   # comment\n   ```\n\n## Next\n",
+		want:    []string{"code_fence:code_fence_1_sh@3", "code_fence:code_fence_2_sh@9", "section:Next@13"},
+	}, {
+		name:    "five spaces after a list marker start indented code, not a fence",
+		content: "-     ```sh\n      # x\n      ```\n## After\n",
+		want:    []string{"section:After@4"},
+	}, {
+		name:    "fence after a list has ended is top-level again",
+		content: "- item\n\n```sh\n# comment\n```\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@3", "section:After@6"},
+	}, {
 		name:    "fence on a nested ordered item closes at the item's column",
 		content: "- item\n  1. ```js\n     # x\n     ```\n## After\n```\ncode\n```\n",
 		want:    []string{"code_fence:code_fence_1_js@2", "section:After@5", "code_fence:code_fence_2_text@6"},

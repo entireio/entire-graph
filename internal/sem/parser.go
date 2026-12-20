@@ -4120,12 +4120,13 @@ var (
 // inside a fence are code, not Markdown: a `# comment` in a shell fence is not a
 // heading, and the closing fence is not a second fence.
 //
-// A fence opened on a list item's first line ("- ```sh") ends at its closer or
-// with the item, whichever comes first, as CommonMark specifies. Any other fence
-// counts only once a later line closes it: CommonMark runs an unclosed fence to
-// the end of its container, but this scan sees lines, not every list item or
-// block quote, so a delimiter it misjudged would otherwise hide every heading
-// after it. Such an opener is an ordinary line instead.
+// A fence inside a list item, whether on the item's first line ("- ```sh") or
+// on a line indented under it, ends at its closer or with the item, whichever
+// comes first, as CommonMark specifies. Any other fence counts only once a later
+// line closes it: CommonMark runs an unclosed fence to the end of its container,
+// but this scan tracks list items only, not block quotes or HTML blocks, so a
+// delimiter it misjudged would otherwise hide every heading after it. Such an
+// opener is an ordinary line instead.
 func markdownEntities(content string, stop func() bool) []Entity {
 	lines := strings.Split(content, "\n")
 	closers, ok := newMarkdownFenceClosers(lines, stop)
@@ -4135,6 +4136,7 @@ func markdownEntities(content string, stop func() bool) []Entity {
 	var entities []Entity
 	fenceIndex := 0
 	var fence markdownFence
+	var items markdownListItems
 	for i, line := range lines {
 		if i%stopPollStride == 0 && stopped(stop) {
 			return entities
@@ -4142,12 +4144,13 @@ func markdownEntities(content string, stop func() bool) []Entity {
 		if fence.holds(line) {
 			continue
 		}
+		item, body := items.enter(line)
 		if match := markdownEntitiesHeadingRe.FindStringSubmatch(line); match != nil {
 			name := strings.TrimSpace(strings.Trim(match[2], "#"))
 			entities = append(entities, simpleFallbackEntity("section", slugName(name), "markdown heading "+name, i+1, i+1, strings.TrimSpace(line)))
 			continue
 		}
-		if marker, lang, item, ok := markdownFenceOpens(line); ok && (item > 0 || closers.closeAfter(i, marker)) {
+		if marker, lang, ok := markdownFenceOpens(body); ok && (item > 0 || closers.closeAfter(i, marker)) {
 			fence = markdownFence{marker: marker, item: item}
 			fenceIndex++
 			entities = append(entities, markdownFenceEntity(fenceIndex, lang, i+1, line))
@@ -4159,7 +4162,7 @@ func markdownEntities(content string, stop func() bool) []Entity {
 // markdownFence is the fence a Markdown scan is inside, if any.
 type markdownFence struct {
 	marker string // the opening run; empty outside a fence
-	item   int    // content column of the list item it opened on, 0 outside one
+	item   int    // content column of the list item it is in, 0 outside one
 }
 
 // holds reports whether line belongs to the open fence, closing the fence when
@@ -4187,25 +4190,61 @@ func markdownFenceEntity(index int, lang string, lineNumber int, line string) En
 	return simpleFallbackEntity("code_fence", name, "markdown code fence "+lang, lineNumber, lineNumber, strings.TrimSpace(line))
 }
 
-// markdownFenceOpens reports whether line opens a code fence, returning its
-// marker run, its info-string language and, for a fence on a list item's first
-// line, the item's content column (0 otherwise). A backtick fence's info string
-// cannot itself hold a backtick, so "```x```" is inline code at the start of a
-// line.
-func markdownFenceOpens(line string) (marker, lang string, item int, ok bool) {
-	body, ok := markdownFenceIndent(line, 0)
+// markdownListItems holds the content columns of the list items the scan is
+// inside, innermost last.
+type markdownListItems []int
+
+// enter moves the scan to line: it leaves each item that a nonblank line is
+// indented less than, and starts the item a list marker opens. It returns the
+// content column of the innermost item holding line (0 outside a list) and the
+// text where a fence could start: line without that indentation and marker, or
+// "" when line is blank or indented code. CommonMark lets a paragraph's lazy
+// continuation line stay in an item unindented; here it ends the item, so a
+// fence after it reads as one outside the list.
+func (items *markdownListItems) enter(line string) (item int, body string) {
+	if strings.TrimSpace(line) == "" {
+		return items.innermost(), ""
+	}
+	indent := markdownIndentColumns(line)
+	for len(*items) > 0 && indent < items.innermost() {
+		*items = (*items)[:len(*items)-1]
+	}
+	item = items.innermost()
+	body, ok := markdownFenceIndent(line, item)
 	if !ok {
-		return "", "", 0, false
+		return item, ""
 	}
 	if bullet := markdownListMarkerRe.FindString(body); bullet != "" {
+		rest := body[len(bullet):]
+		if strings.HasPrefix(rest, " ") {
+			// Five or more spaces after the marker: the item's content starts
+			// one space after it, and the rest of the line is indented code.
+			bullet, rest = strings.TrimRight(bullet, " ")+" ", ""
+		}
 		item = len(line) - len(body) + len(bullet)
-		body = body[len(bullet):]
+		*items = append(*items, item)
+		body = rest
 	}
+	return item, body
+}
+
+func (items markdownListItems) innermost() int {
+	if len(items) == 0 {
+		return 0
+	}
+	return items[len(items)-1]
+}
+
+// markdownFenceOpens reports whether body, a line without its list indentation,
+// opens a code fence, returning its marker run and its info-string language. A
+// backtick fence's info string cannot itself hold a backtick, so "```x```" is
+// inline code at the start of a line.
+func markdownFenceOpens(body string) (marker, lang string, ok bool) {
 	match := markdownEntitiesFenceRe.FindStringSubmatch(body)
 	if match == nil || match[1][0] == '`' && strings.Contains(body[len(match[1]):], "`") {
-		return "", "", 0, false
+		return "", "", false
 	}
-	return match[1], match[2], item, true
+	return match[1], match[2], true
 }
 
 // markdownFenceCloses reports whether line closes a fence opened by marker in a
