@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "18ed54a0713c",
+  "strategy": "manual-commit",
+  "branch": "codex/review-438",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "tools/ci-bench/windows-production/plan_shards.py",
+    "tools/ci-bench/windows-production/tests/test_plan_shards.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/18/ed54a0713c/0/metadata.json",
+      "transcript": "/18/ed54a0713c/0/full.jsonl",
+      "compact_transcript": "/18/ed54a0713c/0/transcript.jsonl",
+      "content_hash": "/18/ed54a0713c/0/content_hash.txt",
+      "prompt": "/18/ed54a0713c/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 68611,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5757963,
+    "output_tokens": 10417,
+    "api_call_count": 65,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1005,
+    "layers": {
+      "betterleaks": 1,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 1005,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
