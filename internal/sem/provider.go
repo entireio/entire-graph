@@ -16456,6 +16456,12 @@ func (r *sameVolumePathResolver) Close() error {
 // the final Open returns a held handle so callers need not reopen a checked
 // pathname.
 func (r *sameVolumePathResolver) open(path string) (*os.File, string, error) {
+	return r.openWithLeafPolicy(path, false)
+}
+
+// When requireRegularLeaf is set, reject a link or special file at the final
+// component before following the link or opening the file.
+func (r *sameVolumePathResolver) openWithLeafPolicy(path string, requireRegularLeaf bool) (*os.File, string, error) {
 	if !filepath.IsAbs(path) {
 		path = trimTrailingPathSeparators(r.baseAbs) + string(filepath.Separator) + path
 	}
@@ -16491,6 +16497,9 @@ func (r *sameVolumePathResolver) open(path string) (*os.File, string, error) {
 		}
 		if !r.anchor.allows(info) {
 			return nil, "", errSymlinkChainOffVolume
+		}
+		if requireRegularLeaf && len(components) == 0 && !info.Mode().IsRegular() {
+			return nil, "", os.ErrInvalid
 		}
 		if !pathMayRedirect(info) {
 			resolved = append(resolved, component)
@@ -18285,12 +18294,12 @@ func gitMetadataDirectoryPathsSafe(repoRoot, gitDir string) bool {
 // honours GIT_NO_LAZY_FETCH.
 type gitLocalConfigPreflight struct {
 	hasInclude               bool
-	includeRead              bool
 	hasPartialCloneExtension bool
 	hasPromisorRemote        bool
 	worktreeConfig           bool
 	coreWorktree             string
 	hasCoreWorktree          bool
+	directCoreWorktree       *string
 }
 
 // declaresPartialClone reports whether this config makes Git treat the
@@ -18352,7 +18361,7 @@ func gitLocalIncludeReaderBeside(resolver *sameVolumePathResolver, configPath, r
 		if resolvedConfig == "" || !gitLocalIncludeNameSafe(name) {
 			return nil, false
 		}
-		opened, resolved, err := resolver.open(filepath.Join(filepath.Dir(configPath), name))
+		opened, resolved, err := resolver.openWithLeafPolicy(filepath.Join(filepath.Dir(configPath), name), true)
 		if err != nil {
 			return nil, false
 		}
@@ -18707,15 +18716,17 @@ func (result *gitLocalConfigPreflight) apply(content []byte, readInclude gitLoca
 	}
 	section := ""
 	topLevel := false
+	includeSeen, includeRead := false, false
 	for _, line := range lines {
 		parsedSection, subsection, header, sectionOK := parseGitConfigSection(line)
 		if !sectionOK {
 			return false
 		}
 		if header {
-			if parsedSection == "include" && !subsection && readInclude != nil {
+			if parsedSection == "include" && !subsection && readInclude != nil && !includeSeen {
 				// A plain [include] is the one include form this preflight can
 				// follow; its path is checked and read below, in Git's order.
+				includeSeen = true
 				section = parsedSection
 				topLevel = true
 				continue
@@ -18742,7 +18753,7 @@ func (result *gitLocalConfigPreflight) apply(content []byte, readInclude gitLoca
 		if section == "include" {
 			// Only reachable with a reader, i.e. for the repository's own config.
 			// Anything other than one bare filename keeps today's refusal.
-			if name != "path" || !hasValue || result.includeRead {
+			if name != "path" || !hasValue || includeRead {
 				result.hasInclude = true
 				return true
 			}
@@ -18751,18 +18762,20 @@ func (result *gitLocalConfigPreflight) apply(content []byte, readInclude gitLoca
 				result.hasInclude = true
 				return true
 			}
-			result.includeRead = true
+			includeRead = true
 			included, readOK := readInclude(value)
 			if !readOK {
 				result.hasInclude = true
 				return true
 			}
-			// Git applies the included file where the path appears, so later
-			// keys in this file still win. The included file gets no reader: an
-			// include inside it is refused like any other.
+			// Ordinary config reads expand includes here. Repository setup
+			// also reads the main file without includes. Check config.worktree
+			// if either view enables it, until a later direct key sets both.
+			directWorktreeConfig := result.worktreeConfig
 			if !result.apply(included, nil) {
 				return false
 			}
+			result.worktreeConfig = directWorktreeConfig || result.worktreeConfig
 			if result.hasInclude {
 				return true
 			}
@@ -18830,9 +18843,25 @@ func (result *gitLocalConfigPreflight) apply(content []byte, readInclude gitLoca
 			}
 			result.coreWorktree = value
 			result.hasCoreWorktree = true
+			if readInclude != nil {
+				result.directCoreWorktree = &value
+			}
 		}
 	}
+	if includeSeen && !includeRead {
+		result.hasInclude = true
+	}
 	return true
+}
+
+// Check both the path used by repository setup and the one reported by
+// include-aware config reads. A later direct key replaces both values.
+func (config gitLocalConfigPreflight) worktreePathsSafe(resolver *sameVolumePathResolver, gitDir string) bool {
+	if direct := config.directCoreWorktree; direct != nil && *direct != config.coreWorktree &&
+		!gitCoreWorktreePathSafeWithResolver(resolver, gitDir, *direct) {
+		return false
+	}
+	return !config.hasCoreWorktree || gitCoreWorktreePathSafeWithResolver(resolver, gitDir, config.coreWorktree)
 }
 
 func gitCoreWorktreePathSafeWithResolver(resolver *sameVolumePathResolver, gitDir, value string) bool {
@@ -18919,8 +18948,7 @@ func gitMetadataDirectoryPathsSafeWithResolver(resolver *sameVolumePathResolver,
 		return false
 	}
 	partialClone := commonConfig.declaresPartialClone()
-	if commonConfig.hasCoreWorktree &&
-		!gitCoreWorktreePathSafeWithResolver(resolver, gitDir, commonConfig.coreWorktree) {
+	if !commonConfig.worktreePathsSafe(resolver, gitDir) {
 		return false
 	}
 	if commonConfig.worktreeConfig {
@@ -18928,8 +18956,7 @@ func gitMetadataDirectoryPathsSafeWithResolver(resolver *sameVolumePathResolver,
 			return false
 		}
 		partialClone = partialClone || worktreeConfig.declaresPartialClone()
-		if worktreeConfig.hasCoreWorktree &&
-			!gitCoreWorktreePathSafeWithResolver(resolver, gitDir, worktreeConfig.coreWorktree) {
+		if !worktreeConfig.worktreePathsSafe(resolver, gitDir) {
 			return false
 		}
 	}
@@ -19795,7 +19822,7 @@ func describeGitMetadataRefusal(repo string) string {
 		return partialCloneRefusalReason("enables the partial-clone extension", guard)
 	case config.hasInclude:
 		return "its Git config uses include or includeIf in a form this check cannot follow (only one [include] path naming a regular file beside the config is read), so the effective configuration is not knowable"
-	case config.hasCoreWorktree && !gitCoreWorktreePathSafeWithResolver(resolver, gitDir, config.coreWorktree):
+	case !config.worktreePathsSafe(resolver, gitDir):
 		// The key merely being present is not the refusal; the predicate refuses
 		// only when the path it names leaves the repository's filesystem, so ask
 		// the same question rather than reporting a valid core.worktree as bad.

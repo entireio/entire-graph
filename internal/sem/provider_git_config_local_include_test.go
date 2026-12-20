@@ -73,6 +73,15 @@ func TestGitMetadataGuardStillRefusesOtherLocalIncludes(t *testing.T) {
 			config: "[include]\n\tpath = /etc/gitconfig\n",
 		},
 		{
+			name:   "empty include section",
+			config: "[include]\n# no path\n[core]\n\tbare = false\n",
+		},
+		{
+			name:   "second empty include section",
+			config: "[include]\n\tpath = extra\n[include]\n",
+			files:  map[string]string{"extra": localIncludeRemote},
+		},
+		{
 			name:   "two includes",
 			config: "[include]\n\tpath = extra\n[include]\n\tpath = more\n",
 			files:  map[string]string{"extra": localIncludeRemote, "more": localIncludeRemote},
@@ -213,6 +222,15 @@ func TestGitMetadataGuardRefusesSymlinkedLocalInclude(t *testing.T) {
 	if err := os.Symlink("real-extra", filepath.Join(gitDir, "extra")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
+	resolver, err := newSameVolumePathResolver(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resolver.Close()
+	if f, _, err := resolver.openWithLeafPolicy(filepath.Join(gitDir, "extra"), true); err == nil {
+		_ = f.Close()
+		t.Fatal("include lookup followed the symlink before checking its destination")
+	}
 	writeGitFile(t, gitDir, "config", "[include]\n\tpath = extra\n")
 	if gitMetadataSafeForSubprocess(repo) {
 		t.Fatal("include reached through a symlink passed metadata preflight")
@@ -241,6 +259,22 @@ func TestGitMetadataGuardChecksWorktreeConfigEnabledByLocalInclude(t *testing.T)
 	writeGitFile(t, gitDir, "config.worktree", "[include]\n\tpath = extra\n")
 	if gitMetadataSafeForSubprocess(repo) {
 		t.Fatal("include in a config.worktree enabled through an included file passed metadata preflight")
+	}
+}
+
+func TestGitMetadataGuardLocalIncludeCannotDisableDirectWorktreeConfig(t *testing.T) {
+	repo, gitDir := gitConfigPreflightFixture(t)
+	writeGitFile(t, gitDir, "config", "[extensions]\nworktreeConfig = true\n[include]\npath = extra\n")
+	writeGitFile(t, gitDir, "extra", "[extensions]\nworktreeConfig = false\n")
+	writeGitFile(t, gitDir, "config.worktree", "[include]\npath = extra\n")
+	if gitMetadataSafeForSubprocess(repo) {
+		t.Fatal("included setting hid an active config.worktree")
+	}
+
+	// A later setting in the repository file wins in both views.
+	writeGitFile(t, gitDir, "config", "[extensions]\nworktreeConfig = true\n[include]\npath = extra\n[extensions]\nworktreeConfig = false\n")
+	if !gitMetadataSafeForSubprocess(repo) {
+		t.Fatal("inactive config.worktree was still checked")
 	}
 }
 

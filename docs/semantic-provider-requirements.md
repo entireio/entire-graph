@@ -451,7 +451,9 @@ that file with the same rooted, regular-file, no-symlink and size checks, and
 applies the same checks to its contents where Git reads them. Any other include
 (a directory component, `~`, `%(prefix)/`, a second include, an include inside
 the included file, `[includeIf]`, or a missing or unreadable file) is still
-rejected. The same preflight parses and checks an active `core.worktree` path.
+rejected. Git also reads the repository config directly during setup. The
+preflight checks both `core.worktree` paths if the two reads disagree and
+checks `config.worktree` if either read enables it.
 It also detects active partial-clone/promisor
 configuration: `extensions.partialClone`, a true `remote.*.promisor`, or any
 `remote.*.partialCloneFilter`. Such a repository is admitted only when the Git
