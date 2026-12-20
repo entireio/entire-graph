@@ -47,11 +47,12 @@ var cacheVersionFamilies = []struct {
 var cacheVersionMaintenance sync.Map // string -> time.Time
 
 func cacheVersionMaintenanceDue(key string, now time.Time) bool {
-	if last, ok := cacheVersionMaintenance.Load(key); ok && now.Sub(last.(time.Time)) < cacheVersionUseMarkInterval {
-		return false
+	last, loaded := cacheVersionMaintenance.LoadOrStore(key, now)
+	if !loaded {
+		return true
 	}
-	cacheVersionMaintenance.Store(key, now)
-	return true
+	return now.Sub(last.(time.Time)) >= cacheVersionUseMarkInterval &&
+		cacheVersionMaintenance.CompareAndSwap(key, last, now)
 }
 
 // noteCacheVersionRead records that this build read from its version directory
@@ -173,7 +174,8 @@ func parseCacheVersion(name, prefix string) (cacheVersionOrder, bool) {
 }
 
 func parseCacheVersionCounter(text string) (int, bool) {
-	if text == "" || len(text) > 9 {
+	// Only canonical decimal counters are produced by Graph.
+	if text == "" || len(text) > 9 || (len(text) > 1 && text[0] == '0') {
 		return 0, false
 	}
 	value := 0
@@ -245,7 +247,12 @@ func PruneStaleCacheVersions(cacheDir string) {
 		if err != nil {
 			continue
 		}
-		for _, name := range cacheDirectoryNames(directory) {
+		names, err := cacheDirectoryNames(directory)
+		if err != nil {
+			_ = directory.Close()
+			continue
+		}
+		for _, name := range names {
 			version, ok := parseCacheVersion(name, family.prefix)
 			if !ok || !version.olderThan(current) || !cacheVersionIdle(directory, name, now) {
 				continue
@@ -259,14 +266,13 @@ func PruneStaleCacheVersions(cacheDir string) {
 	}
 }
 
-func cacheDirectoryNames(directory *os.Root) []string {
+func cacheDirectoryNames(directory *os.Root) ([]string, error) {
 	handle, err := directory.Open(".")
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	names, _ := handle.Readdirnames(-1)
-	_ = handle.Close()
-	return names
+	defer handle.Close()
+	return handle.Readdirnames(-1)
 }
 
 // cacheVersionIdle reports whether the version directory name beneath family
@@ -278,41 +284,51 @@ func cacheVersionIdle(family *os.Root, name string, now time.Time) bool {
 		return false
 	}
 	defer directory.Close()
+	if !cacheVersionUnused(directory, now) || cacheVersionHoldsLiveLock(directory) {
+		return false
+	}
+	// A lock scan can take time. Recheck both the directory identity and
+	// activity before returning the name to the caller for removal.
+	return refuseRedirectingCacheComponent(family, name, directory) == nil &&
+		cacheVersionUnused(directory, now)
+}
+
+func cacheVersionUnused(directory *os.Root, now time.Time) bool {
 	info, err := directory.Stat(".")
 	if err != nil || now.Sub(info.ModTime()) < cacheVersionGracePeriod {
 		return false
 	}
 	marker, err := directory.Lstat(cacheVersionUseMarkerName)
-	if err == nil && now.Sub(marker.ModTime()) < cacheVersionGracePeriod {
-		return false
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
 	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
-	return !cacheVersionHoldsLiveLock(directory)
+	return marker.Mode().IsRegular() && now.Sub(marker.ModTime()) >= cacheVersionGracePeriod
 }
 
 // cacheVersionHoldsLiveLock probes every lock file in a version directory: the
 // per-key build locks and the search store retention lock all live at its top
-// level. A lock is live exactly when taking it reports errBuildLockBusy, which
-// is the lock's own definition of held; the kernel frees a dead holder's lock,
-// so a leftover file from a finished or crashed build is not live. Each probe
-// is released at once. A lock that cannot be opened counts as live; one whose
-// platform has no locking cannot be held by anyone.
+// level. Only a successful probe establishes that a leftover file is idle.
+// If enumeration or any probe fails, leave the entire version alone.
 func cacheVersionHoldsLiveLock(directory *os.Root) bool {
-	for _, name := range cacheDirectoryNames(directory) {
+	names, err := cacheDirectoryNames(directory)
+	if err != nil {
+		return true
+	}
+	for _, name := range names {
 		if !strings.HasSuffix(name, ".lock") {
 			continue
 		}
 		info, err := directory.Lstat(name)
 		if err != nil || !info.Mode().IsRegular() {
-			continue
+			return true
 		}
 		file, err := directory.OpenFile(name, os.O_RDWR, 0)
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
+			return true
+		}
+		opened, err := file.Stat()
+		if err != nil || !os.SameFile(info, opened) {
+			_ = file.Close()
 			return true
 		}
 		lockErr := tryLockBuildLockFile(file)
@@ -320,7 +336,7 @@ func cacheVersionHoldsLiveLock(directory *os.Root) bool {
 			_ = unlockBuildLockFile(file)
 		}
 		_ = file.Close()
-		if errors.Is(lockErr, errBuildLockBusy) {
+		if lockErr != nil {
 			return true
 		}
 	}

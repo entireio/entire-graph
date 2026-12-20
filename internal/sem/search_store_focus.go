@@ -117,6 +117,8 @@ func LoadFocusedProviderSnapshot(ctx context.Context, repo, providerVersion stri
 	options ProviderSnapshotOptions, cacheDir string, disableCache bool,
 	focus SnapshotFocus) (ProviderSnapshot, bool, bool, error) {
 	if snapshot, ok := loadFocusedSearchSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, focus); ok {
+		// A focused hit bypasses the full load's cache maintenance.
+		noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
 		return snapshot, true, true, nil
 	}
 	snapshot, cacheHit, err := LoadOrBuildProviderSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache)

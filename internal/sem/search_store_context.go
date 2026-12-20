@@ -682,7 +682,7 @@ func openExactSearchStoreForEntry(ctx context.Context, entry cacheEntry, tree st
 	}
 	// A store read builds nothing, so the version directory's mtime never shows
 	// it. Record the use so a newer build sharing this cache root keeps it.
-	noteCacheVersionRead(cacheDir, "search", searchSnapshotCacheVersion)
+	noteCacheVersionRead(entry.root, "search", searchSnapshotCacheVersion)
 	return exactSearchStore{path: path, entryDigest: storedDigest, meta: meta}, db, nil
 }
 

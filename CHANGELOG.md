@@ -79,20 +79,13 @@ auto-generated notes on
 
 ### Changed
 
-- Committed-tree commands that use the cache now reclaim cache version
-  directories that are older than the running build's and have gone unused for
-  24 hours. A cache version is hashed into every entry key, so an upgraded
-  build never reads an older version's entries; they were previously kept
-  forever (an observed cache root was 95% dead versions). A directory written
-  by a newer build, or whose name cannot be ordered against this build's, is
-  never removed, so builds sharing a cache root do not delete a newer build's
-  cache. Use is recorded by touching `last-used.marker` in the version
-  directory at most once an hour, including on cache hits and `graph store` /
-  `graph context` reads; a build that predates the marker is seen only when it
-  writes, so one that is served nothing but hits for 24 hours rebuilds its
-  entries after a newer build prunes them. A version directory with a held
-  build or retention lock is skipped, symlinked or junction cache components
-  are refused rather than followed, and pruning stays best-effort.
+- Committed-tree queries, lookups, indexing and record exports can now reclaim
+  older search and records cache versions after 24 hours without recorded use.
+  Cleanup skips newer or unrecognized versions, symlinked or junction directories,
+  and versions whose locks are held or cannot be checked. Cache hits, including
+  `graph store` and `graph context` reads, refresh `last-used.marker` at most
+  once an hour. Builds that predate the marker can still lose a cache used
+  only for hits and will rebuild it on the next request.
 - Rust now uses tree-sitter-rust 0.24.2 at ABI 14. Raw borrows
   (`&raw const`, `&raw mut`), `gen` blocks, async closures, precise captures
   and shebang lines now parse correctly. Identity revision 10 invalidates

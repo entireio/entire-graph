@@ -89,6 +89,8 @@ func TestPruneStaleCacheVersionsRemovesOnlyOlderIdleVersions(t *testing.T) {
 		cachePruneDir(t, cacheDir, "search", "search-snapshot-v1-old", old),
 		cachePruneDir(t, cacheDir, "search", "search-snapshot-", old),
 		cachePruneDir(t, cacheDir, "search", "search-snapshot-v-1", old),
+		cachePruneDir(t, cacheDir, "search", "search-snapshot-v01-1", old),
+		cachePruneDir(t, cacheDir, "records", "provider-records-v1-01", old),
 		// The other family's name is not a version of this family.
 		cachePruneDir(t, cacheDir, "search", olderRecordsVersion, old),
 		cachePruneDir(t, cacheDir, "search", "operator-data", old),
@@ -105,6 +107,37 @@ func TestPruneStaleCacheVersionsRemovesOnlyOlderIdleVersions(t *testing.T) {
 	for _, path := range kept {
 		cachePruneExpectKept(t, filepath.Join(path, "entry.json.gz"), filepath.Join(path, "derived", "view.json.gz"))
 	}
+}
+
+func TestPruneStaleCacheVersionsKeepsUnverifiableActivity(t *testing.T) {
+	for _, name := range []string{"key.build.lock", searchStoreRetentionLockName, cacheVersionUseMarkerName} {
+		t.Run(name, func(t *testing.T) {
+			cacheDir := t.TempDir()
+			version := cachePruneDir(t, cacheDir, "search", olderSearchVersion, time.Time{})
+			path := filepath.Join(version, name)
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cachePruneBackdate(t, path, cachePruneIdleTime())
+			cachePruneBackdate(t, version, cachePruneIdleTime())
+			PruneStaleCacheVersions(cacheDir)
+			cachePruneExpectKept(t, path, filepath.Join(version, "entry.json.gz"))
+		})
+	}
+}
+
+func TestCacheVersionStoreReadMarksButOnlyLookupPrunes(t *testing.T) {
+	fixture := indexFocusFixture(t)
+	stale := cachePruneDir(t, fixture.cacheDir, "search", olderSearchVersion, cachePruneIdleTime())
+	marker := filepath.Join(fixture.cacheDir, "search", searchSnapshotCacheVersion, cacheVersionUseMarkerName)
+	// Simulate a new command after the index build.
+	cacheVersionMaintenance.Clear()
+	if _, err := DescribeSearchStore(t.Context(), fixture.repo, fixture.version, fixture.cacheDir, fixture.options); err != nil {
+		t.Fatal(err)
+	}
+	cachePruneExpectKept(t, marker, stale)
+	loadLeafFocus(t, fixture)
+	cachePruneExpectGone(t, stale)
 }
 
 // TestPruneStaleCacheVersionsKeepsRecentlyTouchedVersions pins the grace
