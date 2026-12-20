@@ -5799,12 +5799,10 @@ func cPlusPlusDeclarationSpan(node *sitter.Node) *sitter.Node {
 // children precede it. tree-sitter-cpp nests a template under one
 // template_declaration per `template<...>` head, so a member template defined
 // outside its class template (`template<class T> template<class U> ...`) has
-// two, and the outermost is where the construct starts. Only such a qualified
-// definition takes a second head. Any other outer template_declaration is a
-// head left behind by a declaration the C++ masking blanked, such as a
-// `= delete` overload, and belongs to that declaration. Java, C# and Kotlin
-// keep annotations and attributes inside the declaration node, so their range
-// already starts at them.
+// two, and the outermost is where the construct starts. A head counts only
+// when cPlusPlusOwnTemplateHead finds nothing but that head between it and
+// what it holds. Java, C# and Kotlin keep annotations and attributes inside
+// the declaration node, so their range already starts at them.
 func declarationWrapper(node *sitter.Node, language string, src []byte) *sitter.Node {
 	switch language {
 	case "Python":
@@ -5812,9 +5810,8 @@ func declarationWrapper(node *sitter.Node, language string, src []byte) *sitter.
 			return parent
 		}
 	case "C++":
-		declaration := node
 		for parent := node.Parent(); validNode(parent) && parent.Type() == "template_declaration"; parent = parent.Parent() {
-			if node != declaration && !cPlusPlusQualifiedDeclaration(declaration, src) {
+			if !cPlusPlusOwnTemplateHead(parent, node, src) {
 				break
 			}
 			node = parent
@@ -5823,32 +5820,45 @@ func declarationWrapper(node *sitter.Node, language string, src []byte) *sitter.
 	return node
 }
 
-// cPlusPlusQualifiedDeclaration reports whether a C++ declaration names what it
-// declares through a qualified name, such as `Box<T>::convert` or
-// `Outer<T>::Inner`. The name must spell `::`: a function after an unexpanded
-// macro, such as `_GLIBCXX20_CONSTEXPR inline reference_wrapper<T> ref(...)`,
-// can parse with the return type and the name as one qualified_identifier.
-func cPlusPlusQualifiedDeclaration(node *sitter.Node, src []byte) bool {
-	qualified := func(name *sitter.Node) bool {
-		return name.Type() == "qualified_identifier" && strings.Contains(name.Content(src), "::")
-	}
-	if name := node.ChildByFieldName("name"); validNode(name) {
-		return qualified(name)
-	}
-	declarator := node.ChildByFieldName("declarator")
-	for validNode(declarator) {
-		if qualified(declarator) {
-			return true
+// cPlusPlusOwnTemplateHead reports whether outer, a template_declaration
+// holding inner (the declaration, or the template_declaration of its next
+// head), is a head written for inner. tree-sitter parses the MASKED source, and
+// the C++ masking blanks a line such as `const _Tp* addressof(const _Tp&&) =
+// delete;` but leaves the `template<typename _Tp>` above it, which then parses
+// as a head of whatever follows. The blanked declaration is still in the
+// unmasked source between that head and what follows, and a declaration ends
+// in `;` or holds a body, so a head counts unless that text has `;`, `{` or
+// `}` outside the head's own parameter list, requires clause and comments.
+// Other masked text there, such as `__attribute__((__always_inline__))`,
+// `#if` lines or `_GLIBCXX_NODISCARD`, belongs to the declaration and keeps the
+// head.
+func cPlusPlusOwnTemplateHead(outer, inner *sitter.Node, src []byte) bool {
+	pos := int(outer.StartByte())
+	for i := 0; i < int(outer.NamedChildCount()); i++ {
+		child := outer.NamedChild(i)
+		if int(child.StartByte()) >= int(inner.StartByte()) {
+			break
 		}
-		next := declarator.ChildByFieldName("declarator")
-		if !validNode(next) {
-			// `Holder<T>& Holder<T>::assign(U)`: a reference_declarator holds
-			// what it wraps as a plain child.
-			next = firstDeclaratorChild(declarator)
+		switch child.Type() {
+		case "template_parameter_list", "requires_clause", "comment":
+			if !cPlusPlusHeadGap(src, pos, int(child.StartByte())) {
+				return false
+			}
+			pos = int(child.EndByte())
 		}
-		declarator = next
+		// Any other child, such as an ERROR around an unexpanded macro, stays
+		// in the text the next gap check reads.
 	}
-	return false
+	return cPlusPlusHeadGap(src, pos, int(inner.StartByte()))
+}
+
+// cPlusPlusHeadGap reports whether src[start:end] holds no end or body of a
+// declaration.
+func cPlusPlusHeadGap(src []byte, start, end int) bool {
+	if start < 0 || end > len(src) || start > end {
+		return false
+	}
+	return !strings.ContainsAny(string(src[start:end]), ";{}")
 }
 
 // extendEntityToDeclarationWrapper starts an entity at its declarationWrapper,

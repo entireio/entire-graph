@@ -313,11 +313,12 @@ func TestCallsInFrontOfAWrappedTypeStayWithTheFile(t *testing.T) {
 }
 
 // The C++ masking blanks a `= delete` overload but leaves its template head,
-// which tree-sitter then nests the next template under as an outer head. Only a
-// qualified definition takes a second head, so that one stays with the blanked
-// declaration and the next template starts at its own. A qualified definition
-// returning a reference still takes both of its heads.
-func TestCPlusPlusTemplateTakesASecondHeadOnlyForAQualifiedDefinition(t *testing.T) {
+// which tree-sitter then parses as a head of whatever follows. A head counts
+// only when the unmasked source holds no declaration between it and what it
+// heads, so the next declaration starts at its own head, or at itself, whether
+// or not its name is qualified. A genuine second head, one with a requires
+// clause, and one followed by masked attributes or `#if` lines still count.
+func TestCPlusPlusTemplateDoesNotTakeAHeadLeftByADeletedOverload(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name, source string
@@ -334,6 +335,36 @@ func TestCPlusPlusTemplateTakesASecondHeadOnlyForAQualifiedDefinition(t *testing
 			name:   "ref",
 			source: "namespace std {\n  template<typename _Tp>\n    void ref(const _Tp&&) = delete;\n\n  template<typename _Tp>\n    void cref(const _Tp&&) = delete;\n\n  /// std::ref overload\n  template<typename _Tp>\n    _GLIBCXX20_CONSTEXPR\n    inline reference_wrapper<_Tp>\n    ref(reference_wrapper<_Tp> __t) noexcept\n    { return __t; }\n}\n",
 			start:  9, end: 13,
+		},
+		{
+			name:   "cref",
+			source: "template<typename _Tp>\n    void cref(const _Tp&&) = delete;\n\ntemplate<typename _Tp>\n    _GLIBCXX20_CONSTEXPR\n    inline std::reference_wrapper<const _Tp>\n    cref(std::reference_wrapper<_Tp> __t) noexcept\n    { return __t; }\n",
+			start:  4, end: 8,
+		},
+		{
+			name:   "convert",
+			source: "template <typename T>\nvoid helper(const T&&) = delete;\n\ntemplate <typename T>\ntemplate <typename U>\nU Box<T>::convert(U value) {\n    return value;\n}\n",
+			start:  4, end: 8,
+		},
+		{
+			name:   "plain",
+			source: "template <typename T>\nvoid helper(const T&&) = delete;\n\nint plain(int v) {\n    return v;\n}\n",
+			start:  4, end: 6,
+		},
+		{
+			name:   "widen",
+			source: "template <typename T>\n  requires (sizeof(T) > 1)\ntemplate <typename U>\nU Wide<T>::widen(U value) {\n    return value;\n}\n",
+			start:  1, end: 6,
+		},
+		{
+			name:   "Pool.rebind",
+			source: "template <typename T>\nstruct Pool {\n    template<typename U>\n\t__attribute__((__always_inline__))\n\tconstexpr\n\tvoid rebind(const U&) noexcept { }\n};\n",
+			start:  3, end: 6,
+		},
+		{
+			name:   "emplace_front",
+			source: "template<typename T, typename A>\n    template<typename... Args>\n#if __cplusplus > 201402L\n      typename deque<T, A>::reference\n#else\n      void\n#endif\n      deque<T, A>::\n      emplace_front(Args&&... args)\n      {\n      }\n",
+			start:  1, end: 11,
 		},
 		{
 			name:   "assign",
