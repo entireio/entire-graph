@@ -1982,15 +1982,17 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	//     result that is.
 	var typeCard []TypeCardEntry
 	var coverageNote *SearchCoverageNote
-	var coveredAnchor SymbolRecord
+	var protected map[searchRefitKey]bool
 	if anchors := searchTypeCardAnchor(results, symbolsByID, symbolsByFile, searchEnclosureHeadRanks); len(anchors) > 0 {
 		context := buildSearchContractContext(
 			results, anchors, q, snapshot.Relations, symbolsByID, symbolsByFile, read,
 			options.IncludeTypeCard,
 		)
-		coveredAnchor = context.anchor
 		results, typeCard, coverageNote, stats.CoveringTests, stats.TypeCardEntries =
 			mergeSearchContractContext(results, context, options.MaxContextBytes, options.TopK)
+		if stats.CoveringTests > 0 {
+			protected = context.protected
+		}
 	}
 	var signatureTypes []SearchSignatureType
 	if options.IncludeSignatureTypes {
@@ -1998,7 +2000,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			block := searchSignatureTypeSurface(
 				anchors[0], symbolsByID, symbolsByFile, snapshot.Relations, searchSignatureTypeLimit,
 			)
-			results, signatureTypes = fundSearchSignatureTypes(results, block, searchEnclosureHeadRanks)
+			results, signatureTypes = fundSearchSignatureTypes(results, block, searchEnclosureHeadRanks, protected)
 		}
 	}
 	stats.SignatureTypes = len(signatureTypes)
@@ -2011,8 +2013,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// still describes results that go out. A payload that already fits is untouched. See
 	// search_refit.go for the removal order and why it never edits a snippet.
 	refit := refitSearchPayloadToBudget(
-		results, typeCard, signatureTypes, options.MaxContextBytes, searchEnclosureHeadRanks,
-		searchCoveredAnchorKeys(results, coveredAnchor, symbolsByID, symbolsByFile),
+		results, typeCard, signatureTypes, options.MaxContextBytes, searchEnclosureHeadRanks, protected,
 	)
 	budgetRefitShed := refit.shed()
 	if budgetRefitShed > 0 {

@@ -174,8 +174,9 @@ auto-generated notes on
   hits (VERIFY, the container map, outlines) are built, and a payload over it
   gets smaller instead: redundant tail fragments go first, then the type
   card, then the signature-type block, then ranked hits from the bottom, with
-  the covering test after the other hits and the head last. Whole hits are
-  removed, never clipped, and `results_dropped_by_budget` counts them. Prose
+  the covering test after the other hits and the head last. A covering test
+  keeps the code hit it describes, even when adding signature types. The
+  fitter removes whole hits and counts them in `results_dropped_by_budget`. Prose
   passages promoted, or bodies marked complete, after that point are left out
   if they would overshoot. A payload that already fits is unchanged. A budget
   below two bytes no longer fails with `2 > 1`: the empty ranking `[]` is the

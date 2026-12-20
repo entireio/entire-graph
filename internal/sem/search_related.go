@@ -961,7 +961,7 @@ func searchRelatedDisplacementOrder(results []SearchResult, floor int) []int {
 // searchRelatedDisplacementOrderSparing is searchRelatedDisplacementOrder with hits that must stay:
 // a spared hit is never offered, and it still counts as a mention of its file, so a second
 // fragment of that file is still redundant while the spared one remains.
-func searchRelatedDisplacementOrderSparing(results []SearchResult, floor int, spared func(SearchResult) bool) []int {
+func searchRelatedDisplacementOrderSparing(results []SearchResult, floor int, spared map[searchRefitKey]bool) []int {
 	counts := make(map[string]int, len(results))
 	for _, result := range results {
 		counts[result.FilePath]++
@@ -971,7 +971,7 @@ func searchRelatedDisplacementOrderSparing(results []SearchResult, floor int, sp
 		if results[index].Section == searchSectionCoveringTest {
 			continue
 		}
-		if spared != nil && spared(results[index]) {
+		if spared != nil && spared[searchRefitKeyOf(results[index])] {
 			continue
 		}
 		// A result carrying SOURCE the reader will see is not a redundant locator, and this function

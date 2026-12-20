@@ -231,25 +231,55 @@ func TestRefitSearchPayloadCountsACoveredFragmentAsAMention(t *testing.T) {
 	assertRefitRanks(t, refit.results)
 }
 
-// The anchor keys come from the contract anchor resolved the way the card resolved it, and only
-// while a covering test is there to be kept for.
-func TestSearchCoveredAnchorKeysNeedsTheCoveringTest(t *testing.T) {
+// Only one locator duplicates a file, and it is the sole hit for the tested
+// symbol. Keep it even if the test or a signature block would otherwise fit.
+func TestSearchFundingPreservesCoveredAnchorBeforeRefit(t *testing.T) {
+	t.Parallel()
+	results := refitFixtureRanking()[:6]
+	results[5].SymbolID = "settle"
+	results[5].StartLine, results[5].EndLine = 12, 12
+	anchor := SymbolRecord{ID: "settle", FilePath: "a.go", StartLine: 12, EndLine: 12}
+	test := refitFixtureResult(7, "a_test.go", 50)
+	test.Section = searchSectionCoveringTest
+	protected := searchCoveredAnchorKeys(results, anchor, map[string]SymbolRecord{anchor.ID: anchor}, nil)
+	ctx := searchContractContext{test: &test, protected: protected}
+
+	kept, _, _, tests, _ := mergeSearchContractContext(results, ctx, 0, len(results))
+	if tests != 0 || len(kept) != len(results) || kept[5].SymbolID != anchor.ID {
+		t.Errorf("covering test displaced its own anchor: %s", refitPaths(kept))
+	}
+
+	ceiling := serializedSearchResultBytes(results)
+	kept, _, _, tests, _ = mergeSearchContractContext(results, ctx, ceiling, len(results)+1)
+	if tests != 0 || len(kept) != len(results) || kept[5].SymbolID != anchor.ID {
+		t.Errorf("covering test spent its anchor's bytes: %s", refitPaths(kept))
+	}
+
+	kept, _, _, tests, _ = mergeSearchContractContext(results, ctx, 0, len(results)+1)
+	if tests != 1 {
+		t.Fatal("covering test should fit without displacing a hit")
+	}
+	block := []SearchSignatureType{{Name: "Ledger", FilePath: "a.go", StartLine: 1}}
+	kept, seated := fundSearchSignatureTypes(kept, block, searchEnclosureHeadRanks, protected)
+	if len(seated) != 0 || len(kept) != len(results)+1 || kept[5].SymbolID != anchor.ID {
+		t.Errorf("signature types displaced the covered anchor: %s", refitPaths(kept))
+	}
+}
+
+func TestSearchCoveredAnchorKeysProtectsOnlyPrimaryHits(t *testing.T) {
 	t.Parallel()
 	anchor := SymbolRecord{ID: "settle", Name: "Settle", FilePath: "pkg/ledger.go", StartLine: 1, EndLine: 1}
 	symbolsByID := map[string]SymbolRecord{anchor.ID: anchor}
 	hit := refitFixtureResult(1, anchor.FilePath, 10)
 	hit.SymbolID = anchor.ID
-	covering := refitFixtureResult(2, "pkg/ledger_test.go", 10)
-	covering.Section = searchSectionCoveringTest
-
-	keys := searchCoveredAnchorKeys([]SearchResult{hit, covering}, anchor, symbolsByID, nil)
+	related := hit
+	related.Section = searchSectionRelated
+	related.StartLine, related.EndLine = 2, 2
+	keys := searchCoveredAnchorKeys([]SearchResult{hit, related}, anchor, symbolsByID, nil)
 	if len(keys) != 1 || !keys[searchRefitKeyOf(hit)] {
-		t.Fatalf("with the covering test: keys %v, want the anchor's hit", keys)
+		t.Fatalf("keys %v, want only the primary hit", keys)
 	}
-	if keys := searchCoveredAnchorKeys([]SearchResult{hit}, anchor, symbolsByID, nil); keys != nil {
-		t.Fatalf("without a covering test: keys %v, want none", keys)
-	}
-	if keys := searchCoveredAnchorKeys([]SearchResult{hit, covering}, SymbolRecord{}, symbolsByID, nil); keys != nil {
+	if keys := searchCoveredAnchorKeys([]SearchResult{hit}, SymbolRecord{}, symbolsByID, nil); keys != nil {
 		t.Fatalf("without an anchor: keys %v, want none", keys)
 	}
 }

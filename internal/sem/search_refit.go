@@ -1,7 +1,5 @@
 package sem
 
-import "slices"
-
 // The budget re-fit
 // =================
 //
@@ -88,20 +86,16 @@ func searchRefitKeyOf(result SearchResult) searchRefitKey {
 	}
 }
 
-// searchCoveredAnchorKeys names the ranked results the covering test in `results` was chosen for:
-// the primary hits whose symbol is the contract anchor, resolved the way searchTypeCardAnchor
-// resolved it. That anchor is one of the first primary hits, which is not the same as the first
-// positions: docs hits can hold the head, putting the anchor below it. With no covering test in the
-// payload there is nothing to keep it for, and the result is nil.
+// searchCoveredAnchorKeys finds the primary hits that name the symbol a test
+// covers. Resolve them before funding the test itself. Docs can hold the head,
+// putting even the first primary hit in the pool of displaceable locators.
 func searchCoveredAnchorKeys(
 	results []SearchResult,
 	anchor SymbolRecord,
 	symbolsByID map[string]SymbolRecord,
 	symbolsByFile map[string][]SymbolRecord,
 ) map[searchRefitKey]bool {
-	if anchor.ID == "" || !slices.ContainsFunc(results, func(result SearchResult) bool {
-		return result.Section == searchSectionCoveringTest
-	}) {
+	if anchor.ID == "" {
 		return nil
 	}
 	keys := map[searchRefitKey]bool{}
@@ -186,8 +180,7 @@ func (refit *searchBudgetRefit) shedOne(headRanks int) bool {
 	floor := minInt(len(refit.results), headRanks)
 	// A redundant fragment can still be the hit the covering test was chosen for. It stays, and it
 	// still counts as a mention of its file, so another fragment of that file can go first.
-	covered := func(result SearchResult) bool { return refit.protected[searchRefitKeyOf(result)] }
-	if order := searchRelatedDisplacementOrderSparing(refit.results, floor, covered); len(order) > 0 {
+	if order := searchRelatedDisplacementOrderSparing(refit.results, floor, refit.protected); len(order) > 0 {
 		refit.dropResult(order[0])
 		return true
 	}
