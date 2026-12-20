@@ -110,7 +110,7 @@ func TestNewPublicCommandsRenderSpecificHelp(t *testing.T) {
 			name: "explain",
 			want: []string{
 				"Usage:\n  entire graph explain",
-				"--repo", "--profile", "--format", "--max-symbols", "--max-context-bytes",
+				"--repo", "--profile", "--format", "--max-symbols", "--max-context-bytes", "POSIX sh", explainExample,
 			},
 		},
 		{
@@ -200,5 +200,12 @@ func TestRunUnknownCommandHints(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unknown command") || !strings.Contains(err.Error(), "entire graph help") {
 		t.Errorf("unknown-command error lacks a help hint: %v", err)
+	}
+}
+
+func TestExplainStdinErrorUsesHelpExample(t *testing.T) {
+	err := runExplain(t.Context(), Options{}, nil)
+	if err == nil || !strings.Contains(err.Error(), explainExample) || !strings.Contains(err.Error(), "POSIX sh") {
+		t.Fatalf("missing shell or example: %v", err)
 	}
 }

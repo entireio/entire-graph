@@ -2088,7 +2088,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		// Compose here, in the emitted string, rather than asking the agent to compose. `explain`
 		// passes the build output through before appending declarations, so this stays a superset of
 		// what the bare command printed — the agent loses nothing by running the longer line.
-		composed, overhead := composeSearchVerifyExplain(
+		composed, overhead := ComposeSearchVerifyExplain(
 			verifyCommand.Command, options.VerifyExplainCommand)
 		verifyCommand.Command = composed
 		// The wrapper is caller-configured FIXED overhead, not content the ranking produced, so it is

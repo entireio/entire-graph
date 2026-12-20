@@ -3300,7 +3300,7 @@ func RenderSearchVerifyCommand(command *SearchVerifyCommand) []byte {
 	return []byte(rendered + searchVerifyContractNote)
 }
 
-// composeSearchVerifyExplain pipes a derived VERIFY command through the caller's `explain` filter
+// ComposeSearchVerifyExplain pipes a derived VERIFY command through the caller's `explain` filter
 // WITHOUT letting the filter decide the line's exit status.
 //
 // `<test> 2>&1 | <explain>` is a pipeline, and a pipeline's exit status in every POSIX shell is the
@@ -3330,7 +3330,7 @@ func RenderSearchVerifyCommand(command *SearchVerifyCommand) []byte {
 // A failing test's status takes precedence. Otherwise a filter or drain failure
 // is returned with a diagnostic. The outer subshell disables inherited errexit
 // for bookkeeping, and contains all descriptor, option, and variable changes.
-func composeSearchVerifyExplain(command, explain string) (composed string, overhead int) {
+func ComposeSearchVerifyExplain(command, explain string) (composed string, overhead int) {
 	const (
 		prefix = "( set +e; exec 4>&1; r=$( { { ( "
 		middle = " ) 3>&- 4>&- 2>&1; printf '%s\\n' \"$?\" >&3; } | { ( "

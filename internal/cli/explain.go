@@ -38,14 +38,14 @@ import (
 // and the VERIFY block emits it pre-composed, so the agent runs the command it was given and the
 // declarations arrive with the failure:
 //
-//	( o=$(go test ./internal/configs -run '^TestX$' 2>&1); r=$?; printf '%s\n' "$o" | entire graph explain --repo .; exit $r )
-//
-// The status capture is not decoration. `<test> 2>&1 | entire graph explain` replaces the test's exit
-// status with the PIPE's, which is this command's — so a failing test reports success and the agent
-// stops. `set -o pipefail` cannot fix it either: the line runs in whatever shell the caller has, and
-// on Debian-family systems /bin/sh is dash, where `set -o pipefail` is fatal rather than merely
-// absent. The POSIX capture above keeps the test's own `$?` and exits with it.
-//
+// explainExample uses the same POSIX sh wrapper as VERIFY. Only the numeric
+// test status is captured. The reader drains the pipe if explain exits early,
+// so even a large producer can finish without a broken pipe. A failing test
+// takes precedence over a filter failure.
+var explainExample, _ = sem.ComposeSearchVerifyExplain(
+	`go test ./internal/configs -run '^TestX$'`, "entire graph explain --repo .",
+)
+
 // One turn replaces build -> grep symbol -> read range. It quotes no source it was not asked for and
 // it stays read-only: the build is run by the shell, not by this process, so the provider remains a
 // pure analyzer.
@@ -242,8 +242,7 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 		// Spelled with the status capture, not a bare pipe: a bare pipe hands the caller this
 		// command's exit status in place of the test's, so a failing test reads as a pass. Anyone who
 		// copies the example gets the form that keeps the status.
-		return errors.New("explain reads a failing build's output on stdin: pipe it, e.g. " +
-			`( o=$(<verify command> 2>&1); r=$?; printf '%s\n' "$o" | entire graph explain --repo .; exit $r )`)
+		return errors.New("explain reads a failing build's output on stdin. Example for POSIX sh: " + explainExample)
 	}
 	// PASS THE BUILD OUTPUT THROUGH, AS IT ARRIVES. This is what makes the command safe to bake into
 	// the VERIFY line as `<test command> 2>&1 | entire graph explain`: a filter adds to what the agent
