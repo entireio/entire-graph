@@ -188,8 +188,22 @@ is **not** positionally parseable. See "Symbol ID fields are not escaped" in
 This is stable across ordinary content edits. Duplicate same-name symbols are
 disambiguated by signature hash plus a definition ordinal
 (`...#sig:<hash>[#<n>]`) rather than source line ranges, so overloads keep
-stable IDs across edits that shift line numbers. File moves and some renames are
-reconciled in the semantic diff (see below) rather than in the snapshot ID.
+stable IDs across edits that shift line numbers.
+
+For C++ member functions declared without a body, even a lone declaration
+gets a `#sig:<hash>` suffix. The hash covers the emitted `signature` text.
+For example, renaming `amount` to `value` in `int Add(int amount);` changes
+the ID. Extra spaces between `int` and `Add` collapse during extraction and
+leave the ID intact.
+
+Inserting or reordering overloads with distinct signatures preserves existing
+IDs. A source-order key could assign an existing ID to a different overload
+after insertion. Only declarations with the same compound key and identical
+signature text need an ordinal. The first keeps the signature suffix alone,
+and later occurrences append `#2`, `#3`, and so on in source order.
+
+File moves and some renames are reconciled in the semantic diff (see below)
+rather than in the snapshot ID.
 `entire-graph` should document that breakage and emit enough diff data for later
 rename reconciliation using body hash, signature similarity, and semantic diff
 records.
@@ -696,7 +710,9 @@ Current implemented foundation:
 
 - Whole-repo NDJSON snapshot output with schema headers.
 - Machine-readable provider capability and diagnostic commands.
-- Stable `compound-v1` symbol IDs for ordinary body/signature edits.
+- Stable `compound-v1` symbol IDs across ordinary body edits. A signature
+  edit alone preserves a bare ID because it contains only the compound
+  key. IDs with a signature suffix follow the overload rules above.
 - File, symbol, external endpoint, and relation records.
 - Stable warning and partial-failure records for unsupported files, syntax errors,
   missing `HEAD`, and explicit working-tree snapshots.
