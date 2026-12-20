@@ -14,6 +14,10 @@ auto-generated notes on
 
 ### Added
 
+- Go functions and methods now emit `HANDLES_GRAPHQL` edges for operations
+  and root fields in direct `graphql.NewRequest` string arguments and in
+  literals marked `#graphql` on the first line.
+
 - `snapshot`, `symbols` and `edges` take `--output <path>`, which writes the
   record stream to a file instead of stdout. The bytes are the ones stdout
   would have received. Saving a compact snapshot used to require a shell

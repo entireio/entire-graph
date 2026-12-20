@@ -51,6 +51,9 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 14: Go GraphQL request literals add service relations to
+	// snapshots of unchanged source. Invalidate cached graphs missing them.
+	//
 	// Revision 13: PostgreSQL implicit table aliases named qualify now parse
 	// without an error (#439). Invalidate cached failures for unchanged SQL.
 	//
@@ -111,7 +114,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "13"
+	IdentityRevision     = "14"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -190,7 +193,7 @@ var ooRelationSupport = map[string][]string{
 	// (`impl Shape for Circle { fn area(..) }`), which the supertype pass
 	// already emits — see the rust-oo fixture.
 	"Rust": {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
-	"Go":   {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
+	"Go":   {"HANDLES_GRAPHQL", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
 	// Ruby states member acquisition with `include`/`prepend`/`extend` in the
 	// class body, which the provider now reads; header inheritance
 	// (`class A < B`) is not parsed yet, so only INHERITS is advertised.
@@ -6366,7 +6369,15 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				}
 			}
 			if fileNeedsServiceScan {
-				for _, boundary := range serviceBoundaries(from, block) {
+				// A Go declaration can share a line with another function.
+				// Keep its request literals local to the owning symbol.
+				serviceBlock := block
+				if file.Language == "Go" {
+					if exact, ok := exactSymbolSource(content, from); ok {
+						serviceBlock = exact
+					}
+				}
+				for _, boundary := range serviceBoundaries(from, serviceBlock) {
 					if !spec.emits(boundary.Relation) {
 						continue
 					}

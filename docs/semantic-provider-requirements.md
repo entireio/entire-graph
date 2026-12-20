@@ -326,7 +326,11 @@ Relation vocabulary:
   from protobuf RPC declarations, GraphQL operation literals, JS/TS GraphQL
   resolver-map fields and modular resolver root objects (`Query`, `Mutation`,
   `Subscription`), GraphQL schema root fields, and tRPC procedure declarations
-  to stable external endpoint nodes.
+  to stable external endpoint nodes. In Go, the scanner looks inside indexed
+  symbol bodies for a literal first argument to `graphql.NewRequest` or a
+  string with `#graphql` on its first line. It matches the spelling of the
+  selector without resolving imports. Aliased constructors, computed strings
+  and standalone package-level constants are outside this heuristic.
 - `HTTP_CALLS` — an outbound HTTP client call (fetch/axios/requests/httpx/http
   client) to a path. Client calls and route registrations to the same path
   share an `external:route:<path>` node, enabling client-to-route matching. When
