@@ -5,7 +5,7 @@ external contributions are a meaningful share of what lands here.
 
 ## Prerequisites
 
-- **Go 1.27.4 or later.** This is the minimum toolchain version required
+- **Go 1.27.5 or later.** This is the minimum toolchain version required
   by `go.mod`.
 - **cgo, with a working C toolchain.** Entire Graph compiles 13 tree-sitter
   grammars from C sources vendored under `internal/sem/`, so a build with

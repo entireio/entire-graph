@@ -36,7 +36,7 @@ without version linker flags reports `dev`.
 - The Entire CLI (0.10.0 or later) must be on `PATH`.
 - Git 2.36 or later must be on `PATH`; committed-tree readers use its
   single-session `cat-file --batch-command` protocol.
-- Building from source requires Go 1.27.4 or later. Tree-sitter bindings
+- Building from source requires Go 1.27.5 or later. Tree-sitter bindings
   require CGO and a working C compiler for the target platform.
 - Local release builds require `tar` for non-Windows archives, `zip` or `7z`
   for Windows archives, and either `sha256sum` or `shasum`. Signing additionally
