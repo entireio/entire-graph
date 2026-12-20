@@ -4155,8 +4155,12 @@ func markdownEntities(content string, stop func() bool) []Entity {
 // itself hold a backtick, so "```x```" is inline code at the start of a line,
 // not a fence that swallows the rest of the document.
 func markdownFenceOpens(line string) (marker, lang string, ok bool) {
-	match := markdownEntitiesFenceRe.FindStringSubmatch(line)
-	if match == nil || match[1][0] == '`' && strings.Contains(line[len(match[1]):], "`") {
+	body, ok := markdownFenceIndent(line)
+	if !ok {
+		return "", "", false
+	}
+	match := markdownEntitiesFenceRe.FindStringSubmatch(body)
+	if match == nil || match[1][0] == '`' && strings.Contains(body[len(match[1]):], "`") {
 		return "", "", false
 	}
 	return match[1], match[2], true
@@ -4165,8 +4169,26 @@ func markdownFenceOpens(line string) (marker, lang string, ok bool) {
 // markdownFenceCloses reports whether line closes a fence opened by marker: a run
 // of the same character at least as long, with nothing else on the line.
 func markdownFenceCloses(line, marker string) bool {
-	trimmed := strings.TrimSpace(line)
+	body, ok := markdownFenceIndent(line)
+	if !ok {
+		return false
+	}
+	trimmed := strings.TrimRight(body, " \t\r")
 	return len(trimmed) >= len(marker) && strings.Trim(trimmed, marker[:1]) == ""
+}
+
+// markdownFenceIndent strips the up to three spaces CommonMark allows before an
+// opening or closing fence. A line indented by four spaces, or by a tab, is
+// indented code rather than a fence, so ok is false. Accepting the indent on
+// both ends keeps the state from inverting: an indented opener that went
+// unrecognised would leave its unindented closer to open a fence that swallows
+// the headings after it.
+func markdownFenceIndent(line string) (body string, ok bool) {
+	body = strings.TrimLeft(line, " ")
+	if len(line)-len(body) > 3 || strings.HasPrefix(body, "\t") {
+		return "", false
+	}
+	return body, true
 }
 
 var htmlEntitiesIdRe = regexp.MustCompile(`\bid\s*=\s*["']([^"']+)["']`)

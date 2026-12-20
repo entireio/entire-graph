@@ -134,8 +134,9 @@ func TestTF142R11FallbackEntitiesStopWhenTheBudgetIsGone(t *testing.T) {
 }
 
 // TestTF142R11FallbackEntitiesUnbudgetedAreUnchanged is the widening
-// direction: a nil predicate must reproduce the exact prior output for every
-// format that gained one.
+// direction: a nil predicate must reproduce the full unbudgeted output for every
+// format that gained one. Markdown's count is the fence-tracked one: a closing
+// fence is part of its fence, not an entity of its own.
 func TestTF142R11FallbackEntitiesUnbudgetedAreUnchanged(t *testing.T) {
 	t.Parallel()
 	if got := markdownEntities("# Heading\n\n```go\ncode\n```\n", nil); len(got) != 2 {

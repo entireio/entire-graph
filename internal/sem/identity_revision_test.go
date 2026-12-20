@@ -123,7 +123,7 @@ func TestRemainingNestedCallableCorrectionsAreRevisioned(t *testing.T) {
 // Fence tracking removes phantom sections (headings inside fences) and phantom
 // closing fences, which renumbers later code_fence_N names: a re-key.
 func TestMarkdownFenceCorrectionIsRevisioned(t *testing.T) {
-	content := strings.Join([]string{
+	assertMarkdownEntities(t, strings.Join([]string{
 		"# Title",
 		"```bash",
 		"# not a heading",
@@ -136,21 +136,13 @@ func TestMarkdownFenceCorrectionIsRevisioned(t *testing.T) {
 		"```text``` is inline code, not a fence",
 		"```",
 		"# swallowed by the unclosed fence",
-	}, "\n")
-	var got []string
-	for _, entity := range markdownEntities(content, nil) {
-		got = append(got, fmt.Sprintf("%s:%s@%d", entity.Kind, entity.Name, entity.StartLine))
-	}
-	want := []string{
+	}, "\n"),
 		"section:Title@1",
 		"code_fence:code_fence_1_bash@2",
 		"section:Real@5",
 		"code_fence:code_fence_2_python@6",
 		"code_fence:code_fence_3_text@11",
-	}
-	if strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Fatalf("markdown entities =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
-	}
+	)
 	if IdentityRevision == "14" {
 		t.Fatal("Markdown fence correction must invalidate the previous parser revision")
 	}
@@ -160,7 +152,7 @@ func TestMarkdownFenceCorrectionIsRevisioned(t *testing.T) {
 // four-backtick fence can show a three-backtick example, comment lines and all.
 // Windows line endings close a fence the same way.
 func TestMarkdownLongerFenceHoldsAShorterOne(t *testing.T) {
-	content := strings.Join([]string{
+	assertMarkdownEntities(t, strings.Join([]string{
 		"````markdown",
 		"```bash",
 		"# nested example",
@@ -170,15 +162,50 @@ func TestMarkdownLongerFenceHoldsAShorterOne(t *testing.T) {
 		"# crlf comment\r",
 		"```\r",
 		"## After\r",
-	}, "\n")
-	var got []string
-	for _, entity := range markdownEntities(content, nil) {
-		got = append(got, fmt.Sprintf("%s:%s@%d", entity.Kind, entity.Name, entity.StartLine))
-	}
-	want := []string{
+	}, "\n"),
 		"code_fence:code_fence_1_markdown@1",
 		"code_fence:code_fence_2_sh@6",
 		"section:After@9",
+	)
+}
+
+// CommonMark lets an opening or closing fence be indented by up to three spaces;
+// four spaces or a tab make the line indented code instead. Both ends follow the
+// same rule, so neither an indented opener nor an indented delimiter inside a
+// fence can flip the state and swallow the headings that follow.
+func TestMarkdownFenceIndentFollowsCommonMark(t *testing.T) {
+	for _, testCase := range []struct {
+		name    string
+		content string
+		want    []string
+	}{{
+		name:    "indented opener, unindented closer",
+		content: "  ```sh\necho hi\n```\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@4"},
+	}, {
+		name:    "four-space delimiter inside a fence is code",
+		content: "```sh\n    ```\n# still code\n```\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@5"},
+	}, {
+		name:    "four-space opener is indented code",
+		content: "    ```sh\n# Heading\n",
+		want:    []string{"section:Heading@2"},
+	}, {
+		name:    "tab opener is indented code",
+		content: "\t```sh\n# Heading\n",
+		want:    []string{"section:Heading@2"},
+	}} {
+		t.Run(testCase.name, func(t *testing.T) {
+			assertMarkdownEntities(t, testCase.content, testCase.want...)
+		})
+	}
+}
+
+func assertMarkdownEntities(t *testing.T, content string, want ...string) {
+	t.Helper()
+	var got []string
+	for _, entity := range markdownEntities(content, nil) {
+		got = append(got, fmt.Sprintf("%s:%s@%d", entity.Kind, entity.Name, entity.StartLine))
 	}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("markdown entities =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
