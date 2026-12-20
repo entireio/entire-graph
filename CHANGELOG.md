@@ -186,10 +186,12 @@ auto-generated notes on
   search result shows the whole definition instead of starting at `def`,
   `class` or the declaration after the head. `start_line`, `body_hash`,
   `def`, `impact` and the SCIP definition line follow the new start, and an
-  edit to a decorator or template head is now a body change in `diff`. Calls
-  written in a decorator, such as `@retry(3)`, are now attributed to the
-  decorated function instead of the module. Signatures and symbol IDs are
-  unchanged. The identity revision moves to 15, so cached graphs are rebuilt
+  edit to a decorator or template head is now a body change in `diff`, while
+  a rename with an unchanged body is still a rename. Calls written in a
+  function's decorator, such as `@retry(3)`, are now attributed to the
+  decorated function instead of the module; calls in front of a class stay
+  with the module. Signatures and symbol IDs are unchanged. The identity
+  revision moves to 15, so cached graphs are rebuilt
   ([#325](https://github.com/entireio/entire-graph/issues/325)).
 
 - `index`, and every other command that runs Git on a checkout, no longer

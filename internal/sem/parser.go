@@ -5799,21 +5799,56 @@ func cPlusPlusDeclarationSpan(node *sitter.Node) *sitter.Node {
 // children precede it. tree-sitter-cpp nests a template under one
 // template_declaration per `template<...>` head, so a member template defined
 // outside its class template (`template<class T> template<class U> ...`) has
-// two, and the outermost is where the construct starts. Java, C# and Kotlin
+// two, and the outermost is where the construct starts. Only such a qualified
+// definition takes a second head. Any other outer template_declaration is a
+// head left behind by a declaration the C++ masking blanked, such as a
+// `= delete` overload, and belongs to that declaration. Java, C# and Kotlin
 // keep annotations and attributes inside the declaration node, so their range
 // already starts at them.
-func declarationWrapper(node *sitter.Node, language string) *sitter.Node {
+func declarationWrapper(node *sitter.Node, language string, src []byte) *sitter.Node {
 	switch language {
 	case "Python":
 		if parent := node.Parent(); validNode(parent) && parent.Type() == "decorated_definition" {
 			return parent
 		}
 	case "C++":
+		declaration := node
 		for parent := node.Parent(); validNode(parent) && parent.Type() == "template_declaration"; parent = parent.Parent() {
+			if node != declaration && !cPlusPlusQualifiedDeclaration(declaration, src) {
+				break
+			}
 			node = parent
 		}
 	}
 	return node
+}
+
+// cPlusPlusQualifiedDeclaration reports whether a C++ declaration names what it
+// declares through a qualified name, such as `Box<T>::convert` or
+// `Outer<T>::Inner`. The name must spell `::`: a function after an unexpanded
+// macro, such as `_GLIBCXX20_CONSTEXPR inline reference_wrapper<T> ref(...)`,
+// can parse with the return type and the name as one qualified_identifier.
+func cPlusPlusQualifiedDeclaration(node *sitter.Node, src []byte) bool {
+	qualified := func(name *sitter.Node) bool {
+		return name.Type() == "qualified_identifier" && strings.Contains(name.Content(src), "::")
+	}
+	if name := node.ChildByFieldName("name"); validNode(name) {
+		return qualified(name)
+	}
+	declarator := node.ChildByFieldName("declarator")
+	for validNode(declarator) {
+		if qualified(declarator) {
+			return true
+		}
+		next := declarator.ChildByFieldName("declarator")
+		if !validNode(next) {
+			// `Holder<T>& Holder<T>::assign(U)`: a reference_declarator holds
+			// what it wraps as a plain child.
+			next = firstDeclaratorChild(declarator)
+		}
+		declarator = next
+	}
+	return false
 }
 
 // extendEntityToDeclarationWrapper starts an entity at its declarationWrapper,
@@ -5824,8 +5859,16 @@ func declarationWrapper(node *sitter.Node, language string) *sitter.Node {
 // body arrived without the decorators that change what it does. The signature,
 // the name line and the end stay as the declaration node gave them, so a
 // symbol keeps its compound key and its signature suffix.
+//
+// The fingerprint combines the wrapper text with the fingerprint the
+// declaration already had, rather than being recomputed over the whole block.
+// Rename detection relies on a fingerprint without the symbol's name, and
+// entityFingerprintSource leaves the name out by dropping the block's first
+// line: over the whole block that line is a decorator or a template head, so
+// the name would stay in and a renamed decorated function would read as one
+// removed and one added.
 func extendEntityToDeclarationWrapper(entity *Entity, node *sitter.Node, language string, src []byte) {
-	wrapper := declarationWrapper(node, language)
+	wrapper := declarationWrapper(node, language, src)
 	if wrapper == node {
 		return
 	}
@@ -5833,11 +5876,11 @@ func extendEntityToDeclarationWrapper(entity *Entity, node *sitter.Node, languag
 	if start < 0 || start >= entity.sourceStartByte || end <= start || end > len(src) {
 		return
 	}
-	block := string(src[start:end])
+	prefix := string(src[start:entity.sourceStartByte])
 	entity.StartLine = int(wrapper.StartPoint().Row) + 1
 	entity.sourceStartByte = start
-	entity.BodyHash = hash(normalize(block))
-	entity.Fingerprint = hash(normalize(entityFingerprintSource(Entity{Name: entity.Name, Signature: entity.Signature}, block)))
+	entity.BodyHash = hash(normalize(string(src[start:end])))
+	entity.Fingerprint = hash(normalize(prefix) + "\x00" + entity.Fingerprint)
 }
 
 // cFamilyNameEndsAtTokenBoundary reports whether a name node's range still ends

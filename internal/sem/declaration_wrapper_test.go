@@ -240,3 +240,122 @@ func TestSearchCertifiesADecoratedFunctionWithItsDecorators(t *testing.T) {
 		t.Fatalf("signals = %v, want %s", top.Signals, searchCompleteSymbolSignal)
 	}
 }
+
+// A renamed decorated function or function template with an unchanged body is
+// still a rename. The fingerprint leaves the name out by dropping the
+// declaration's first line, so computing it over the wrapper-inclusive block
+// would drop a decorator or template head instead and keep the name in.
+func TestRenamedWrappedDefinitionKeepsItsFingerprint(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		path, before, after, edited string
+	}{
+		{
+			path:   "a.py",
+			before: "@cached\ndef old_name(x):\n    return x\n",
+			after:  "@cached\ndef new_name(x):\n    return x\n",
+			edited: "@memoized\ndef old_name(x):\n    return x\n",
+		},
+		{
+			path:   "a.cpp",
+			before: "template <typename T>\nT old_name(T v) {\n    return v;\n}\n",
+			after:  "template <typename T>\nT new_name(T v) {\n    return v;\n}\n",
+			edited: "template <class T>\nT old_name(T v) {\n    return v;\n}\n",
+		},
+	} {
+		t.Run(test.path, func(t *testing.T) {
+			t.Parallel()
+			before := memberIndex(t, test.path, test.before)["function:old_name"]
+			after := memberIndex(t, test.path, test.after)["function:new_name"]
+			edited := memberIndex(t, test.path, test.edited)["function:old_name"]
+			if before.Fingerprint == "" || before.Fingerprint != after.Fingerprint {
+				t.Fatalf("rename changed fingerprint %q to %q", before.Fingerprint, after.Fingerprint)
+			}
+			if before.Fingerprint == edited.Fingerprint {
+				t.Fatalf("wrapper edit kept fingerprint %q", before.Fingerprint)
+			}
+			changes, removed, added := compareEntities([]Entity{before}, []Entity{after}, false)
+			if len(removed) != 0 || len(added) != 0 || len(changes) != 1 || changes[0].Type != "renamed" {
+				t.Fatalf("changes=%#v removed=%#v added=%#v, want one rename", changes, removed, added)
+			}
+		})
+	}
+}
+
+// A type has no call scan of its own: its members' scans cover its body. The
+// calls in a decorator above a Python class, or in a C++ class template's
+// head, therefore stay with the file-level scan, as they did before the type
+// started at its wrapper. A decorated function's own scan reads them instead.
+func TestCallsInFrontOfAWrappedTypeStayWithTheFile(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	writeFile(t, repo, "plugins.py", "def register_plugin(name):\n    return lambda cls: cls\n\n\n@register_plugin(\"x\")\nclass Plugin:\n    pass\n\n\n@register_plugin(\"y\")\ndef helper():\n    return 1\n")
+	writeFile(t, repo, "box.cpp", "constexpr bool is_small() { return true; }\n\ntemplate <typename T, bool B = is_small()>\nclass Box {\npublic:\n    T value;\n};\n")
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []RelationRecord
+	for _, relation := range snapshot.Relations {
+		if relation.Type == "CALLS" {
+			calls = append(calls, relation)
+		}
+	}
+	for _, want := range [][2]string{
+		{":file:plugins.py", ":function:register_plugin"},
+		{":function:helper", ":function:register_plugin"},
+		{":file:box.cpp", ":function:is_small"},
+	} {
+		if _, ok := relationWithEndpoints(calls, want[0], want[1]); !ok {
+			t.Errorf("no CALLS %s -> %s in %#v", want[0], want[1], calls)
+		}
+	}
+}
+
+// The C++ masking blanks a `= delete` overload but leaves its template head,
+// which tree-sitter then nests the next template under as an outer head. Only a
+// qualified definition takes a second head, so that one stays with the blanked
+// declaration and the next template starts at its own. A qualified definition
+// returning a reference still takes both of its heads.
+func TestCPlusPlusTemplateTakesASecondHeadOnlyForAQualifiedDefinition(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, source string
+		start, end   int
+	}{
+		{
+			name:   "exchange_value",
+			source: "template <typename T>\nconst T* addressof(const T&&) = delete;\n\ntemplate <typename T>\nT exchange_value(T& obj) {\n    return obj;\n}\n",
+			start:  4, end: 7,
+		},
+		{
+			// An unexpanded macro in front of the return type makes the return
+			// type and the name parse as one qualified_identifier without `::`.
+			name:   "ref",
+			source: "namespace std {\n  template<typename _Tp>\n    void ref(const _Tp&&) = delete;\n\n  template<typename _Tp>\n    void cref(const _Tp&&) = delete;\n\n  /// std::ref overload\n  template<typename _Tp>\n    _GLIBCXX20_CONSTEXPR\n    inline reference_wrapper<_Tp>\n    ref(reference_wrapper<_Tp> __t) noexcept\n    { return __t; }\n}\n",
+			start:  9, end: 13,
+		},
+		{
+			name:   "assign",
+			source: "template <typename T>\nstruct Holder {\n    template <typename U>\n    Holder& assign(U value);\n};\n\ntemplate <typename T>\ntemplate <typename U>\nHolder<T>& Holder<T>::assign(U value) {\n    return *this;\n}\n",
+			start:  7, end: 11,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			entities, _ := TreeSitterParser{}.Parse("move.h", test.source)
+			var names []string
+			for _, entity := range entities {
+				names = append(names, entity.Name)
+				if entity.Name != test.name || entity.bodyless {
+					continue
+				}
+				if entity.StartLine != test.start || entity.EndLine != test.end {
+					t.Fatalf("%s spans %d-%d, want %d-%d", test.name, entity.StartLine, entity.EndLine, test.start, test.end)
+				}
+				return
+			}
+			t.Fatalf("no definition of %s in %v", test.name, names)
+		})
+	}
+}

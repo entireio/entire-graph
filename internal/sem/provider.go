@@ -1857,7 +1857,7 @@ func topLevelBlockFromLines(lines []string, symbols []SymbolRecord) string {
 	}
 	masked := append([]string(nil), lines...)
 	for _, symbol := range symbols {
-		start := maxInt(1, symbol.StartLine)
+		start := maxInt(1, topLevelMaskStart(symbol))
 		end := maxInt(start, symbol.EndLine)
 		if start > len(masked) {
 			continue
@@ -1870,6 +1870,21 @@ func topLevelBlockFromLines(lines []string, symbols []SymbolRecord) string {
 		}
 	}
 	return strings.Join(masked, "\n")
+}
+
+// topLevelMaskStart is the first line of symbol that the file-level call scan
+// masks. A Python or C++ type starts at its first decorator or template head,
+// but a type has no call scan of its own (its members' scans cover its body),
+// so masking those lines would drop the calls in them, such as
+// `@register_plugin("x")` above a class or a constexpr call in a template's
+// default argument. They stay visible to the file-level scan, which found them
+// before the type started at its wrapper. A function's wrapper lines are read
+// by the function's own scan, so they are masked from its first line.
+func topLevelMaskStart(symbol SymbolRecord) int {
+	if typeLikeKind(symbol.Kind) && (symbol.Language == "Python" || symbol.Language == "C++") {
+		return searchRelatedDeclarationLine(symbol)
+	}
+	return symbol.StartLine
 }
 
 var jsDeclarationOnlyCallSignaturePattern = regexp.MustCompile(`^\s*(?:export\s+)?(?:(?:public|private|protected|readonly|static|abstract|override|declare|async)\s+)*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>{}\n]*>)?\([^{};]*\)\s*:\s*[^{};]+;?\s*$`)
