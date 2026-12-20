@@ -278,7 +278,10 @@ auto-generated notes on
   renames or relocates one of its parent projects, declines the same way instead of
   emitting a project path Gradle does not have. A settings script between the
   wrapper and the project is now recognised as its build root and addressed as
-  `./gradlew -p modules :core:test`. Repositories whose settings script computes its
+  `./gradlew -p modules :core:test`. When the nearest wrapper sits inside a
+  subproject, both filtered and suite commands use that wrapper and select
+  the owning build, for example `cd lib && ./gradlew -p .. :lib:test`.
+  Repositories whose settings script computes its
   includes get no Gradle command for files in subproject directories, where the
   root suite was offered before.
 
