@@ -51,6 +51,12 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 15: a decorated Python function or class starts at its first
+	// decorator, and a C++ template at its outermost `template<...>` head,
+	// instead of at the `def`/`class` line or the declaration after the head.
+	// Start lines, body hashes and the lines relation scans read change for
+	// unchanged source, so revision-14 records must not be served.
+	//
 	// Revision 14: Go GraphQL request literals add service relations to
 	// snapshots of unchanged source. Invalidate cached graphs missing them.
 	//
@@ -114,7 +120,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "14"
+	IdentityRevision     = "15"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -28841,7 +28847,7 @@ func pythonRouteDecoratorsNearSymbol(content string, symbol SymbolRecord) []pyth
 	if symbol.StartLine <= 0 {
 		return nil
 	}
-	lines, index := splitLineWindow(content, symbol.StartLine-1, annotationScanLines)
+	lines, index := splitLineWindow(content, pythonDefinitionLine(symbol)-1, annotationScanLines)
 	seen := map[string]bool{}
 	var routes []pythonRouteDecorator
 	for i := index; i >= 0 && index-i <= annotationScanLines; i-- {
@@ -28878,6 +28884,15 @@ func pythonRouteDecoratorsNearSymbol(content string, symbol SymbolRecord) []pyth
 
 func pythonDecoratorRouteLiterals(content string, symbol SymbolRecord) []string {
 	return annotationRouteLiteralsNearSymbol(content, symbol, false)
+}
+
+// pythonDefinitionLine is the line of a Python symbol's `def`, where the
+// decorator scans start and walk UP. A decorated symbol starts at its first
+// decorator, so starting there would see only that one; the name line sits
+// below every decorator. A symbol without a recorded name line falls back to
+// its first line.
+func pythonDefinitionLine(symbol SymbolRecord) int {
+	return searchRelatedDeclarationLine(symbol)
 }
 
 func phpAttributeRouteLiterals(content string, symbol SymbolRecord, symbolsByID map[string]SymbolRecord) []string {
@@ -29410,7 +29425,7 @@ func annotationRouteLiteralsNearSymbol(content string, symbol SymbolRecord, spri
 	if springOnly {
 		return springAnnotationRouteLiteralsAroundSymbol(content, symbol)
 	}
-	lines, index := splitLineWindow(content, symbol.StartLine-1, annotationScanLines)
+	lines, index := splitLineWindow(content, pythonDefinitionLine(symbol)-1, annotationScanLines)
 	seen := map[string]struct{}{}
 	for i := index; i >= 0 && index-i <= annotationScanLines; i-- {
 		line := strings.TrimSpace(lines[i])

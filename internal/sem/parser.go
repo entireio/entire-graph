@@ -4702,6 +4702,7 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 			entity.Kind = "function"
 		}
 		setEntitySourceRange(&entity, node, language, src)
+		extendEntityToDeclarationWrapper(&entity, node, language, src)
 		entity.cLinkage = declaredWithCLinkage(ctx, language, node, src)
 		if language == "C++" && node.Type() == "function_definition" {
 			entity.cPlusPlusDefinitionName = cPlusPlusDefinitionName(node, src)
@@ -5789,6 +5790,54 @@ func cPlusPlusDeclarationSpan(node *sitter.Node) *sitter.Node {
 		return parent
 	}
 	return node
+}
+
+// declarationWrapper returns the node that holds a declaration together with
+// the syntax written in front of it, or the declaration itself. Two grammars
+// put that syntax OUTSIDE the declaration node. tree-sitter-python nests a
+// decorated function or class under a decorated_definition whose decorator
+// children precede it. tree-sitter-cpp nests a template under one
+// template_declaration per `template<...>` head, so a member template defined
+// outside its class template (`template<class T> template<class U> ...`) has
+// two, and the outermost is where the construct starts. Java, C# and Kotlin
+// keep annotations and attributes inside the declaration node, so their range
+// already starts at them.
+func declarationWrapper(node *sitter.Node, language string) *sitter.Node {
+	switch language {
+	case "Python":
+		if parent := node.Parent(); validNode(parent) && parent.Type() == "decorated_definition" {
+			return parent
+		}
+	case "C++":
+		for parent := node.Parent(); validNode(parent) && parent.Type() == "template_declaration"; parent = parent.Parent() {
+			node = parent
+		}
+	}
+	return node
+}
+
+// extendEntityToDeclarationWrapper starts an entity at its declarationWrapper,
+// so the decorators or template heads in front of it are part of its source:
+// the lines search prints and marks [complete], the lines relation scans read,
+// and the body hash change detection compares. Search tells an agent a
+// [complete] body needs no re-read, and without this a decorated function's
+// body arrived without the decorators that change what it does. The signature,
+// the name line and the end stay as the declaration node gave them, so a
+// symbol keeps its compound key and its signature suffix.
+func extendEntityToDeclarationWrapper(entity *Entity, node *sitter.Node, language string, src []byte) {
+	wrapper := declarationWrapper(node, language)
+	if wrapper == node {
+		return
+	}
+	start, end := int(wrapper.StartByte()), entity.sourceEndByte
+	if start < 0 || start >= entity.sourceStartByte || end <= start || end > len(src) {
+		return
+	}
+	block := string(src[start:end])
+	entity.StartLine = int(wrapper.StartPoint().Row) + 1
+	entity.sourceStartByte = start
+	entity.BodyHash = hash(normalize(block))
+	entity.Fingerprint = hash(normalize(entityFingerprintSource(Entity{Name: entity.Name, Signature: entity.Signature}, block)))
 }
 
 // cFamilyNameEndsAtTokenBoundary reports whether a name node's range still ends

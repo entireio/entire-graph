@@ -181,6 +181,17 @@ auto-generated notes on
 
 ### Fixed
 
+- A decorated Python function or class now starts at its first decorator, and
+  a C++ template at its outermost `template<...>` head, so a `[complete]`
+  search result shows the whole definition instead of starting at `def`,
+  `class` or the declaration after the head. `start_line`, `body_hash`,
+  `def`, `impact` and the SCIP definition line follow the new start, and an
+  edit to a decorator or template head is now a body change in `diff`. Calls
+  written in a decorator, such as `@retry(3)`, are now attributed to the
+  decorated function instead of the module. Signatures and symbol IDs are
+  unchanged. The identity revision moves to 15, so cached graphs are rebuilt
+  ([#325](https://github.com/entireio/entire-graph/issues/325)).
+
 - `index`, and every other command that runs Git on a checkout, no longer
   refuses a repository whose `.git/config` has a single plain `[include]`
   naming a file beside it, such as the `[include] path = ovnfs-remotes` line
