@@ -4111,6 +4111,9 @@ func makeEntities(content string, stop func() bool) []Entity {
 var (
 	markdownEntitiesHeadingRe = regexp.MustCompile(`^(#{1,6})\s+(.+)$`)
 	markdownEntitiesFenceRe   = regexp.MustCompile("^(```+|~~~+)\\s*([A-Za-z0-9_+-]*)")
+	// markdownListMarkerRe matches a bullet or ordered list marker and the one
+	// to four spaces after it, which together set the item's content column.
+	markdownListMarkerRe = regexp.MustCompile(`^(?:[-*+]|[0-9]{1,9}[.)]) {1,4}`)
 )
 
 // markdownEntities emits a section per heading and a code_fence per fence. Lines
@@ -4122,12 +4125,13 @@ func markdownEntities(content string, stop func() bool) []Entity {
 	var entities []Entity
 	fenceIndex := 0
 	openFence := ""
+	fenceContainer := 0
 	for i, line := range lines {
 		if i%stopPollStride == 0 && stopped(stop) {
 			return entities
 		}
 		if openFence != "" {
-			if markdownFenceCloses(line, openFence) {
+			if markdownFenceCloses(line, openFence, fenceContainer) {
 				openFence = ""
 			}
 			continue
@@ -4137,8 +4141,8 @@ func markdownEntities(content string, stop func() bool) []Entity {
 			entities = append(entities, simpleFallbackEntity("section", slugName(name), "markdown heading "+name, i+1, i+1, strings.TrimSpace(line)))
 			continue
 		}
-		if marker, lang, ok := markdownFenceOpens(line); ok {
-			openFence = marker
+		if marker, lang, container, ok := markdownFenceOpens(line); ok {
+			openFence, fenceContainer = marker, container
 			fenceIndex++
 			if lang == "" {
 				lang = "text"
@@ -4151,25 +4155,33 @@ func markdownEntities(content string, stop func() bool) []Entity {
 }
 
 // markdownFenceOpens reports whether line opens a code fence, returning its
-// marker run and info-string language. A backtick fence's info string cannot
-// itself hold a backtick, so "```x```" is inline code at the start of a line,
-// not a fence that swallows the rest of the document.
-func markdownFenceOpens(line string) (marker, lang string, ok bool) {
-	body, ok := markdownFenceIndent(line)
+// marker run, its info-string language and the content column of the list item
+// it opens in (0 outside one). A backtick fence's info string cannot itself
+// hold a backtick, so "```x```" is inline code at the start of a line, not a
+// fence that swallows the rest of the document.
+func markdownFenceOpens(line string) (marker, lang string, container int, ok bool) {
+	body, ok := markdownFenceIndent(line, 0)
 	if !ok {
-		return "", "", false
+		return "", "", 0, false
+	}
+	// A fence on a list item's first line ("- ```sh") closes at the item's
+	// content column, so its indented closer must not be read as an opener.
+	if item := markdownListMarkerRe.FindString(body); item != "" {
+		container = len(line) - len(body) + len(item)
+		body = body[len(item):]
 	}
 	match := markdownEntitiesFenceRe.FindStringSubmatch(body)
 	if match == nil || match[1][0] == '`' && strings.Contains(body[len(match[1]):], "`") {
-		return "", "", false
+		return "", "", 0, false
 	}
-	return match[1], match[2], true
+	return match[1], match[2], container, true
 }
 
-// markdownFenceCloses reports whether line closes a fence opened by marker: a run
-// of the same character at least as long, with nothing else on the line.
-func markdownFenceCloses(line, marker string) bool {
-	body, ok := markdownFenceIndent(line)
+// markdownFenceCloses reports whether line closes a fence opened by marker in a
+// container starting at column container: a run of the same character at least
+// as long, with nothing else on the line.
+func markdownFenceCloses(line, marker string, container int) bool {
+	body, ok := markdownFenceIndent(line, container)
 	if !ok {
 		return false
 	}
@@ -4177,15 +4189,15 @@ func markdownFenceCloses(line, marker string) bool {
 	return len(trimmed) >= len(marker) && strings.Trim(trimmed, marker[:1]) == ""
 }
 
-// markdownFenceIndent strips the up to three spaces CommonMark allows before an
-// opening or closing fence. A line indented by four spaces, or by a tab, is
-// indented code rather than a fence, so ok is false. Accepting the indent on
-// both ends keeps the state from inverting: an indented opener that went
-// unrecognised would leave its unindented closer to open a fence that swallows
-// the headings after it.
-func markdownFenceIndent(line string) (body string, ok bool) {
+// markdownFenceIndent strips the up to three spaces CommonMark allows before a
+// fence, counted from the container's content column. Further indentation, or
+// a tab, makes the line indented code rather than a fence, so ok is false. One
+// rule for both ends keeps the state from inverting: an opener that went
+// unrecognised would leave its closer to open a fence that swallows the
+// headings after it.
+func markdownFenceIndent(line string, container int) (body string, ok bool) {
 	body = strings.TrimLeft(line, " ")
-	if len(line)-len(body) > 3 || strings.HasPrefix(body, "\t") {
+	if len(line)-len(body) > container+3 || strings.HasPrefix(body, "\t") {
 		return "", false
 	}
 	return body, true

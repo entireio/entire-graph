@@ -194,6 +194,14 @@ func TestMarkdownFenceIndentFollowsCommonMark(t *testing.T) {
 		name:    "tab opener is indented code",
 		content: "\t```sh\n# Heading\n",
 		want:    []string{"section:Heading@2"},
+	}, {
+		name:    "fence on a bullet's first line closes at the item's column",
+		content: "- ```sh\n  echo hi\n  ```\n\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@5"},
+	}, {
+		name:    "fence on a nested ordered item",
+		content: "- item\n  1. ```js\n     # x\n     ```\n## After\n",
+		want:    []string{"code_fence:code_fence_1_js@2", "section:After@5"},
 	}} {
 		t.Run(testCase.name, func(t *testing.T) {
 			assertMarkdownEntities(t, testCase.content, testCase.want...)
