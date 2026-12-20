@@ -16456,6 +16456,12 @@ func (r *sameVolumePathResolver) Close() error {
 // the final Open returns a held handle so callers need not reopen a checked
 // pathname.
 func (r *sameVolumePathResolver) open(path string) (*os.File, string, error) {
+	return r.openWithLeafPolicy(path, false)
+}
+
+// When requireRegularLeaf is set, reject a link or special file at the final
+// component before following the link or opening the file.
+func (r *sameVolumePathResolver) openWithLeafPolicy(path string, requireRegularLeaf bool) (*os.File, string, error) {
 	if !filepath.IsAbs(path) {
 		path = trimTrailingPathSeparators(r.baseAbs) + string(filepath.Separator) + path
 	}
@@ -16491,6 +16497,9 @@ func (r *sameVolumePathResolver) open(path string) (*os.File, string, error) {
 		}
 		if !r.anchor.allows(info) {
 			return nil, "", errSymlinkChainOffVolume
+		}
+		if requireRegularLeaf && len(components) == 0 && !info.Mode().IsRegular() {
+			return nil, "", os.ErrInvalid
 		}
 		if !pathMayRedirect(info) {
 			resolved = append(resolved, component)
@@ -18279,8 +18288,10 @@ func gitMetadataDirectoryPathsSafe(repoRoot, gitDir string) bool {
 // remote.*.partialCloneFilter monotonically, while extensions.partialClone is
 // read directly from the repository-format file. A later -c value cannot undo
 // either one. The metadata guard therefore has to decide on those namespaces
-// before Git starts: includes are always refused, and a partial clone is
-// admitted only when the runtime Git honours GIT_NO_LAZY_FETCH.
+// before Git starts: includes are refused unless they are a single plain
+// [include] naming a regular file beside the config (read and checked here in
+// Git's order), and a partial clone is admitted only when the runtime Git
+// honours GIT_NO_LAZY_FETCH.
 type gitLocalConfigPreflight struct {
 	hasInclude               bool
 	hasPartialCloneExtension bool
@@ -18288,6 +18299,7 @@ type gitLocalConfigPreflight struct {
 	worktreeConfig           bool
 	coreWorktree             string
 	hasCoreWorktree          bool
+	directCoreWorktree       *string
 }
 
 // declaresPartialClone reports whether this config makes Git treat the
@@ -18304,20 +18316,65 @@ func (config gitLocalConfigPreflight) declaresPartialClone() bool {
 // cannot turn this content check into an unbounded allocation; exceeding the
 // ceiling fails closed before any bytes are read.
 func gitLocalConfigPreflightFromOpened(opened *os.File, info os.FileInfo) (gitLocalConfigPreflight, bool) {
-	if info.Size() < 0 || info.Size() > maxGitFileBytes {
+	return gitLocalConfigPreflightFromOpenedWithInclude(opened, info, nil)
+}
+
+// gitLocalConfigPreflightFromOpenedWithInclude is gitLocalConfigPreflightFromOpened
+// for the repository's own config, which may follow one bare-filename include
+// through readInclude.
+func gitLocalConfigPreflightFromOpenedWithInclude(opened *os.File, info os.FileInfo, readInclude gitLocalIncludeReader) (gitLocalConfigPreflight, bool) {
+	content, ok := readGitLocalConfigFromOpened(opened, info)
+	if !ok {
 		return gitLocalConfigPreflight{}, false
+	}
+	return parseGitLocalConfigPreflightWithInclude(content, readInclude)
+}
+
+// readGitLocalConfigFromOpened returns the whole content of an opened config
+// file under the one-MiB metadata ceiling, or false for anything that is not a
+// regular file read in full.
+func readGitLocalConfigFromOpened(opened *os.File, info os.FileInfo) ([]byte, bool) {
+	if info.Size() < 0 || info.Size() > maxGitFileBytes {
+		return nil, false
 	}
 	regular, err := openedFileIsRegular(opened, info)
 	if err != nil || !regular {
-		return gitLocalConfigPreflight{}, false
+		return nil, false
 	}
 	content, whole, ok := readGitPointerWindowFromOpened(opened, maxGitFileBytes, info.Size())
 	if !ok || !whole {
 		// A file that grew after the handle's Stat is not the file whose size was
 		// admitted above. Refuse instead of parsing a raced prefix.
-		return gitLocalConfigPreflight{}, false
+		return nil, false
 	}
-	return parseGitLocalConfigPreflight(content)
+	return content, true
+}
+
+// gitLocalIncludeReaderBeside reads a bare-filename include from the directory
+// of the config at configPath (whose opened handle resolved to resolvedConfig),
+// with the same rooted, same-volume, regular-file and size checks as the config
+// itself. The resolver follows same-volume symlinks, so the include is also
+// refused unless it resolved to exactly that name beside the resolved config:
+// the file Git reads must be the file checked here, not whatever a link names.
+func gitLocalIncludeReaderBeside(resolver *sameVolumePathResolver, configPath, resolvedConfig string) gitLocalIncludeReader {
+	return func(name string) ([]byte, bool) {
+		if resolvedConfig == "" || !gitLocalIncludeNameSafe(name) {
+			return nil, false
+		}
+		opened, resolved, err := resolver.openWithLeafPolicy(filepath.Join(filepath.Dir(configPath), name), true)
+		if err != nil {
+			return nil, false
+		}
+		defer func() { _ = opened.Close() }()
+		if filepath.Dir(resolved) != filepath.Dir(resolvedConfig) || filepath.Base(resolved) != name {
+			return nil, false
+		}
+		info, err := opened.Stat()
+		if err != nil {
+			return nil, false
+		}
+		return readGitLocalConfigFromOpened(opened, info)
+	}
 }
 
 // gitConfigLogicalLines applies the part of Git's config lexer needed before
@@ -18615,7 +18672,38 @@ func parseGitConfigBool(value string, implicit bool) (bool, bool) {
 	return number != 0, true
 }
 
+// gitLocalIncludeReader returns the bytes of a bare-filename include that sits
+// beside the config being parsed, or false when it cannot be read safely.
+type gitLocalIncludeReader func(name string) ([]byte, bool)
+
 func parseGitLocalConfigPreflight(content []byte) (gitLocalConfigPreflight, bool) {
+	return parseGitLocalConfigPreflightWithInclude(content, nil)
+}
+
+// parseGitLocalConfigPreflightWithInclude parses repository config and, when
+// readInclude is set, follows a single plain [include] whose path is a bare
+// filename (issue #425). Every other include form still sets hasInclude.
+func parseGitLocalConfigPreflightWithInclude(content []byte, readInclude gitLocalIncludeReader) (gitLocalConfigPreflight, bool) {
+	var result gitLocalConfigPreflight
+	if !result.apply(content, readInclude) {
+		return gitLocalConfigPreflight{}, false
+	}
+	return result, true
+}
+
+// gitLocalIncludeNameSafe admits only a bare filename: no directory part, no
+// home (~) or %(prefix) expansion, nothing Git would resolve elsewhere.
+func gitLocalIncludeNameSafe(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if strings.ContainsAny(name, "/\\:~%\x00") {
+		return false
+	}
+	return filepath.Base(name) == name && !filepath.IsAbs(name)
+}
+
+func (result *gitLocalConfigPreflight) apply(content []byte, readInclude gitLocalIncludeReader) bool {
 	// Git accepts exactly one UTF-8 byte-order mark at byte zero. Normalize that
 	// one prefix before lexing, but leave displaced or repeated marks intact so
 	// syntax Git rejects still fails closed here.
@@ -18624,20 +18712,28 @@ func parseGitLocalConfigPreflight(content []byte) (gitLocalConfigPreflight, bool
 	}
 	lines, ok := gitConfigLogicalLines(content)
 	if !ok {
-		return gitLocalConfigPreflight{}, false
+		return false
 	}
-	var result gitLocalConfigPreflight
 	section := ""
 	topLevel := false
+	includeSeen, includeRead := false, false
 	for _, line := range lines {
 		parsedSection, subsection, header, sectionOK := parseGitConfigSection(line)
 		if !sectionOK {
-			return gitLocalConfigPreflight{}, false
+			return false
 		}
 		if header {
+			if parsedSection == "include" && !subsection && readInclude != nil && !includeSeen {
+				// A plain [include] is the one include form this preflight can
+				// follow; its path is checked and read below, in Git's order.
+				includeSeen = true
+				section = parsedSection
+				topLevel = true
+				continue
+			}
 			if parsedSection == "include" || parsedSection == "includeif" {
 				result.hasInclude = true
-				return result, true
+				return true
 			}
 			section = parsedSection
 			topLevel = !subsection
@@ -18648,22 +18744,53 @@ func parseGitLocalConfigPreflight(content []byte) (gitLocalConfigPreflight, bool
 			continue
 		}
 		if section == "" {
-			return gitLocalConfigPreflight{}, false
+			return false
 		}
 		name, rawValue, hasValue, variableOK := parseGitConfigVariable(line)
 		if !variableOK {
-			return gitLocalConfigPreflight{}, false
+			return false
+		}
+		if section == "include" {
+			// Only reachable with a reader, i.e. for the repository's own config.
+			// Anything other than one bare filename keeps today's refusal.
+			if name != "path" || !hasValue || includeRead {
+				result.hasInclude = true
+				return true
+			}
+			value, valueOK := parseGitConfigValue(rawValue)
+			if !valueOK || !gitLocalIncludeNameSafe(value) {
+				result.hasInclude = true
+				return true
+			}
+			includeRead = true
+			included, readOK := readInclude(value)
+			if !readOK {
+				result.hasInclude = true
+				return true
+			}
+			// Ordinary config reads expand includes here. Repository setup
+			// also reads the main file without includes. Check config.worktree
+			// if either view enables it, until a later direct key sets both.
+			directWorktreeConfig := result.worktreeConfig
+			if !result.apply(included, nil) {
+				return false
+			}
+			result.worktreeConfig = directWorktreeConfig || result.worktreeConfig
+			if result.hasInclude {
+				return true
+			}
+			continue
 		}
 		if section == "remote" && !topLevel {
 			switch name {
 			case "promisor":
 				value, valueOK := parseGitConfigValue(rawValue)
 				if !valueOK {
-					return gitLocalConfigPreflight{}, false
+					return false
 				}
 				enabled, boolOK := parseGitConfigBool(value, !hasValue)
 				if !boolOK {
-					return gitLocalConfigPreflight{}, false
+					return false
 				}
 				// Git's promisor callback adds on true but does not remove on a
 				// later false, so preserve any true occurrence rather than applying
@@ -18673,10 +18800,10 @@ func parseGitLocalConfigPreflight(content []byte) (gitLocalConfigPreflight, bool
 				}
 			case "partialclonefilter":
 				if !hasValue {
-					return gitLocalConfigPreflight{}, false
+					return false
 				}
 				if _, valueOK := parseGitConfigValue(rawValue); !valueOK {
-					return gitLocalConfigPreflight{}, false
+					return false
 				}
 				// Merely configuring a filter registers the named remote as a
 				// promisor, even without remote.<name>.promisor=true.
@@ -18690,35 +18817,51 @@ func parseGitLocalConfigPreflight(content []byte) (gitLocalConfigPreflight, bool
 		switch {
 		case section == "extensions" && name == "partialclone":
 			if !hasValue {
-				return gitLocalConfigPreflight{}, false
+				return false
 			}
 			if _, valueOK := parseGitConfigValue(rawValue); !valueOK {
-				return gitLocalConfigPreflight{}, false
+				return false
 			}
 			result.hasPartialCloneExtension = true
 		case section == "extensions" && name == "worktreeconfig":
 			value, valueOK := parseGitConfigValue(rawValue)
 			if !valueOK {
-				return gitLocalConfigPreflight{}, false
+				return false
 			}
 			enabled, boolOK := parseGitConfigBool(value, !hasValue)
 			if !boolOK {
-				return gitLocalConfigPreflight{}, false
+				return false
 			}
 			result.worktreeConfig = enabled
 		case section == "core" && name == "worktree":
 			if !hasValue {
-				return gitLocalConfigPreflight{}, false
+				return false
 			}
 			value, valueOK := parseGitConfigValue(rawValue)
 			if !valueOK || strings.IndexByte(value, 0) >= 0 {
-				return gitLocalConfigPreflight{}, false
+				return false
 			}
 			result.coreWorktree = value
 			result.hasCoreWorktree = true
+			if readInclude != nil {
+				result.directCoreWorktree = &value
+			}
 		}
 	}
-	return result, true
+	if includeSeen && !includeRead {
+		result.hasInclude = true
+	}
+	return true
+}
+
+// Check both the path used by repository setup and the one reported by
+// include-aware config reads. A later direct key replaces both values.
+func (config gitLocalConfigPreflight) worktreePathsSafe(resolver *sameVolumePathResolver, gitDir string) bool {
+	if direct := config.directCoreWorktree; direct != nil && *direct != config.coreWorktree &&
+		!gitCoreWorktreePathSafeWithResolver(resolver, gitDir, *direct) {
+		return false
+	}
+	return !config.hasCoreWorktree || gitCoreWorktreePathSafeWithResolver(resolver, gitDir, config.coreWorktree)
 }
 
 func gitCoreWorktreePathSafeWithResolver(resolver *sameVolumePathResolver, gitDir, value string) bool {
@@ -18788,7 +18931,8 @@ func gitMetadataDirectoryPathsSafeWithResolver(resolver *sameVolumePathResolver,
 			if regular {
 				switch entry {
 				case commonConfigPath:
-					commonConfig, commonConfigValid = gitLocalConfigPreflightFromOpened(opened, info)
+					commonConfig, commonConfigValid = gitLocalConfigPreflightFromOpenedWithInclude(opened, info,
+						gitLocalIncludeReaderBeside(resolver, commonConfigPath, resolved))
 				case worktreeConfigPath:
 					worktreeConfig, worktreeConfigValid = gitLocalConfigPreflightFromOpened(opened, info)
 				}
@@ -18804,8 +18948,7 @@ func gitMetadataDirectoryPathsSafeWithResolver(resolver *sameVolumePathResolver,
 		return false
 	}
 	partialClone := commonConfig.declaresPartialClone()
-	if commonConfig.hasCoreWorktree &&
-		!gitCoreWorktreePathSafeWithResolver(resolver, gitDir, commonConfig.coreWorktree) {
+	if !commonConfig.worktreePathsSafe(resolver, gitDir) {
 		return false
 	}
 	if commonConfig.worktreeConfig {
@@ -18813,8 +18956,7 @@ func gitMetadataDirectoryPathsSafeWithResolver(resolver *sameVolumePathResolver,
 			return false
 		}
 		partialClone = partialClone || worktreeConfig.declaresPartialClone()
-		if worktreeConfig.hasCoreWorktree &&
-			!gitCoreWorktreePathSafeWithResolver(resolver, gitDir, worktreeConfig.coreWorktree) {
+		if !worktreeConfig.worktreePathsSafe(resolver, gitDir) {
 			return false
 		}
 	}
@@ -19645,7 +19787,8 @@ func describeGitMetadataRefusal(repo string) string {
 	if state != gitCommonDirResolved {
 		return "its Git common directory could not be resolved inside this repository's filesystem"
 	}
-	opened, _, openErr := resolver.open(filepath.Join(common, "config"))
+	configPath := filepath.Join(common, "config")
+	opened, resolvedConfig, openErr := resolver.open(configPath)
 	if openErr != nil {
 		return ""
 	}
@@ -19654,7 +19797,10 @@ func describeGitMetadataRefusal(repo string) string {
 	if statErr != nil {
 		return ""
 	}
-	config, configOK := gitLocalConfigPreflightFromOpened(opened, info)
+	// Read the include exactly as the predicate does, so an admitted include
+	// never shows up as the cause and a refused one is still named.
+	config, configOK := gitLocalConfigPreflightFromOpenedWithInclude(opened, info,
+		gitLocalIncludeReaderBeside(resolver, configPath, resolvedConfig))
 	if !configOK {
 		return "its Git config could not be parsed under Git's own config grammar, so it is refused rather than guessed at"
 	}
@@ -19675,8 +19821,8 @@ func describeGitMetadataRefusal(repo string) string {
 	case partialCloneRefused && config.hasPartialCloneExtension:
 		return partialCloneRefusalReason("enables the partial-clone extension", guard)
 	case config.hasInclude:
-		return "its Git config uses include or includeIf, so the effective configuration is not knowable from this file alone"
-	case config.hasCoreWorktree && !gitCoreWorktreePathSafeWithResolver(resolver, gitDir, config.coreWorktree):
+		return "its Git config uses include or includeIf in a form this check cannot follow (only one [include] path naming a regular file beside the config is read), so the effective configuration is not knowable"
+	case !config.worktreePathsSafe(resolver, gitDir):
 		// The key merely being present is not the refusal; the predicate refuses
 		// only when the path it names leaves the repository's filesystem, so ask
 		// the same question rather than reporting a valid core.worktree as bad.

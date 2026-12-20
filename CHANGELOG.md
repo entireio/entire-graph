@@ -167,6 +167,17 @@ auto-generated notes on
 
 ### Fixed
 
+- `index`, and every other command that runs Git on a checkout, no longer
+  refuses a repository whose `.git/config` has a single plain `[include]`
+  naming a file beside it, such as the `[include] path = ovnfs-remotes` line
+  the ovnfs checkout manager writes. That file is opened with the same rooted,
+  regular-file, no-symlink and size checks as the config, and its contents get
+  the same checks where Git reads them. Any other include is still refused:
+  a path with a directory part, `~` or `%(prefix)/`, a second include, an
+  include inside the included file, `[includeIf]`, or a missing, unreadable or
+  special file. The refusal message now says which include form is read
+  ([#425](https://github.com/entireio/entire-graph/issues/425)).
+
 - A read-only mount inside the repository on Linux, such as the one the Claude
   Code sandbox places at `.claude/.cc-writes`, no longer fails every
   working-tree command with `worktree preflight declined`. A directory that is
