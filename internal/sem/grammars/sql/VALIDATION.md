@@ -57,12 +57,18 @@ invalid fixtures and its MySQL, SQLite and SQL Server fixtures.
 ## Identifier compatibility
 
 A separate check of 687 synthetic files compared the previous grammar,
-the initial patch and the current patch. It covered identifiers and aliases
+the initial patch and the patch merged in #434. It covered identifiers and aliases
 that overlap with new keywords, the three Prisma examples and controls.
 The initial patch introduced 94 parse failures on files the previous grammar
-accepted. The current patch fixes 81 of those, including every tested
-`object_id` expression. The remaining 13 use the implicit alias `qualify`
-(see [README.md](README.md)). All three Prisma examples parse cleanly.
+accepted. The patch in #434 fixed 81 of those, including every tested
+`object_id` expression. All three Prisma examples parse cleanly.
+
+Compared with #434 (`6f9f28d0`), the [alias recovery](README.md) for #439
+restores all 13 remaining implicit `qualify` aliases. Of the 687 files,
+48 had parse errors before recovery and 35 afterwards. No new errors or
+symbol ID changes appeared. Repeating the comparison on all 2,473 SQL files
+in sqlfluff/sqlfluff at `224f1485` produced identical file, symbol and
+relation records, with the same 1,755 files flagged.
 
 ## Grammar and size
 
@@ -78,3 +84,6 @@ accepted. The current patch fixes 81 of those, including every tested
   On macOS amd64 with Go 1.27.1, `go build -trimpath -ldflags '-s -w'`
   produces a 99.7 MB CLI, up from 88.3 MB on `371b9311`. These are decimal
   sizes. No timing was measured.
+- With the same build flags and toolchain, alias recovery for #439 leaves
+  the generated parser unchanged at 47,505,037 bytes. The stripped CLI grows
+  by 12,304 bytes, from 99,693,840 to 99,706,144 bytes.

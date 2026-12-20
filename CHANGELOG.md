@@ -172,9 +172,9 @@ auto-generated notes on
   `EXTRACT(EPOCH FROM now())`. These previously triggered `E_PARSE_ERROR`
   and could make `health` report `unsafe`. The vendored tree-sitter-sql
   v0.3.13 grammar preserves ordinary identifiers such as `object_id`.
-  The new `QUALIFY` clause means a table alias named `qualify` now needs
-  an explicit `AS`. Files with syntax errors can recover different declarations.
-  Parser identity revision 12 rebuilds cached snapshots.
+  Implicit table aliases named `qualify` work alongside `QUALIFY` window
+  filters (#439). Files with syntax errors can recover different declarations.
+  Parser identity revision 13 rebuilds cached snapshots.
 
 - A bare `&` in JSX text (`<p>Terms & Privacy</p>`, or `&` between two
   elements) or in a JSX attribute string (`href="/s?q=1&page=2"`) no longer

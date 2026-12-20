@@ -589,6 +589,9 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		// which closes any tree it replaces.
 		tree, _, err = reparseJSXBareAmpersands(parseCtx, parser, tree, parseSrc)
 	}
+	if err == nil && tree != nil && spec.language == "SQL" {
+		tree, err = reparseSQLQualifyAliases(parseCtx, parser, tree, parseSrc)
+	}
 	if tree != nil {
 		defer tree.Close()
 	}
@@ -7502,7 +7505,11 @@ func postgresProjectionParses(ctx context.Context, projected string) bool {
 	parser.SetLanguage(sqlgrammar.GetLanguage())
 	ctx, cancel := context.WithTimeout(ctx, treeSitterParseTimeout)
 	defer cancel()
-	tree, err := parser.ParseCtx(ctx, nil, []byte(maskPostgresUnsupportedSyntax(ctx, projected)))
+	src := []byte(maskPostgresUnsupportedSyntax(ctx, projected))
+	tree, err := parser.ParseCtx(ctx, nil, src)
+	if err == nil && tree != nil {
+		tree, err = reparseSQLQualifyAliases(ctx, parser, tree, src)
+	}
 	if tree == nil {
 		return false
 	}

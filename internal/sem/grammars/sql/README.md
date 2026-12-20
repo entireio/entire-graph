@@ -24,10 +24,12 @@ name. The grammar considers both an ordinary identifier and the SQL Server
 `pivot`, `unpivot`, `refresh` and `while` as implicit table aliases
 in the same position where the previous grammar accepted them.
 
-One compatibility limit remains. The new grammar treats `QUALIFY` after a
-table name as the start of a window filter. A PostgreSQL query such as
-`SELECT 1 FROM t qualify` now reports a parse error. Explicit aliases such
-as `FROM t AS qualify` still parse.
+The grammar treats `QUALIFY` after a table name as a window filter. For
+implicit PostgreSQL aliases such as `SELECT 1 FROM t qualify`, Graph retries
+a failed parse once with the ambiguous keywords replaced by same-width
+identifiers. It accepts the result only if the whole file parses cleanly
+and every replacement is a relation alias (see [sql_qualify.go](../../sql_qualify.go)).
+Genuine window filters and explicit `AS qualify` aliases already parse directly.
 
 The manifest's `local_build` entry records the patch and generator version, so
 regenerating needs Node.js (`npx`) and one command from the repository root:
