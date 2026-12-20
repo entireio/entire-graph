@@ -62,14 +62,7 @@ func TestDecoratedPythonDefinitionsStartAtTheirFirstDecorator(t *testing.T) {
 		if got := strings.TrimLeft(strings.Join(lines[entity.StartLine-1:entity.EndLine], "\n"), " "); !strings.HasPrefix(got, tc.spanPrefix) {
 			t.Errorf("%s span starts %q, want prefix %q", tc.key, got, tc.spanPrefix)
 		}
-		// The declaration keeps its own start, below the decorators, for the
-		// relation scans: its line and its byte range.
-		if entity.declarationLine != tc.declaration {
-			t.Errorf("%s declaration line = %d, want %d", tc.key, entity.declarationLine, tc.declaration)
-		}
-		if got := decoratedPythonSource[entity.sourceStartByte:entity.sourceEndByte]; !strings.HasPrefix(got, tc.sigOf) {
-			t.Errorf("%s declaration source starts %q, want prefix %q", tc.key, got, tc.sigOf)
-		}
+		checkDeclarationKeptItsStart(t, tc.key, entity, decoratedPythonSource, tc.declaration, tc.sigOf)
 		// The name line stays on `def`/`class`, which is what renderers anchor on.
 		if entity.nameLine != tc.name {
 			t.Errorf("%s name line = %d, want %d", tc.key, entity.nameLine, tc.name)
@@ -78,6 +71,18 @@ func TestDecoratedPythonDefinitionsStartAtTheirFirstDecorator(t *testing.T) {
 		if entity.Signature != tc.sigOf {
 			t.Errorf("%s signature = %q, want %q", tc.key, entity.Signature, tc.sigOf)
 		}
+	}
+}
+
+// checkDeclarationKeptItsStart checks that the declaration keeps its own start,
+// below the decorators, for the relation scans: its line and its byte range.
+func checkDeclarationKeptItsStart(t *testing.T, key string, entity Entity, source string, line int, prefix string) {
+	t.Helper()
+	if entity.declarationLine != line {
+		t.Errorf("%s declaration line = %d, want %d", key, entity.declarationLine, line)
+	}
+	if got := source[entity.sourceStartByte:entity.sourceEndByte]; !strings.HasPrefix(got, prefix) {
+		t.Errorf("%s declaration source starts %q, want prefix %q", key, got, prefix)
 	}
 }
 
@@ -145,21 +150,27 @@ func TestCPlusPlusTemplateDefinitionsStartAtTheirOutermostHead(t *testing.T) {
 		if entity.StartLine != start || entity.EndLine != end {
 			t.Errorf("%s spans %d-%d, want %d-%d", key, entity.StartLine, entity.EndLine, start, end)
 		}
-		span := strings.TrimLeft(strings.Join(lines[entity.StartLine-1:entity.EndLine], "\n"), " ")
-		if entity.Name != "untemplated" && !strings.HasPrefix(span, "template") {
-			t.Errorf("%s span starts %q, want its template head", key, span)
-		}
-		// The relation scans start at the declaration itself, below every head
-		// that the declaration node does not already hold.
-		if declaration := strings.TrimSpace(lines[entityRelationStartLine(entity)-1]); strings.HasPrefix(declaration, "template") && entity.declarationLine != 0 {
-			t.Errorf("%s relation scans start on head line %q", key, declaration)
-		}
+		checkTemplatedHeadLines(t, key, entity, lines)
 		if entity.nameLine < entity.StartLine || entity.nameLine > entity.EndLine {
 			t.Errorf("%s name line %d outside %d-%d", key, entity.nameLine, entity.StartLine, entity.EndLine)
 		}
 	}
 	if len(found) != 7 {
 		t.Fatalf("matched %d of 7 symbols: %v", len(found), found)
+	}
+}
+
+// checkTemplatedHeadLines checks that a templated symbol's span starts at its
+// head while the relation scans start at the declaration itself, below every
+// head that the declaration node does not already hold.
+func checkTemplatedHeadLines(t *testing.T, key string, entity Entity, lines []string) {
+	t.Helper()
+	span := strings.TrimLeft(strings.Join(lines[entity.StartLine-1:entity.EndLine], "\n"), " ")
+	if entity.Name != "untemplated" && !strings.HasPrefix(span, "template") {
+		t.Errorf("%s span starts %q, want its template head", key, span)
+	}
+	if declaration := strings.TrimSpace(lines[entityRelationStartLine(entity)-1]); strings.HasPrefix(declaration, "template") && entity.declarationLine != 0 {
+		t.Errorf("%s relation scans start on head line %q", key, declaration)
 	}
 }
 
