@@ -482,7 +482,7 @@ var commandDocs = []commandDoc{
 			"--transcript narrows the whole report to ONE session (that transcript plus its subagent transcripts) instead of a whole project directory. Summaries of unchanged transcripts are memoised under the cache directory, keyed on file identity; --no-cache turns that off.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository whose sessions to report on (default: current repo)"},
-			{name: "--since", arg: "30d|7d|all", def: "30d", desc: "Lookback window (<n>h|<n>d|<n>w, or all)"},
+			{name: "--since", arg: "30d|7d|all", def: "30d", desc: "Lookback window per call and usage record (<n>h|<n>d|<n>w, or all). Untimestamped records in retained transcripts are included."},
 			{name: "--verbose", desc: "Print the full report instead of the single model line"},
 			{name: "--format", arg: "text|json", def: "text", desc: "Output format (json is unaffected by --verbose)"},
 			{name: "--sessions-dir", arg: "path", desc: "Override the transcript lookup directory"},

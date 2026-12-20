@@ -1807,3 +1807,30 @@ func TestStatsFindsTranscriptsUnderClaudeConfigDir(t *testing.T) {
 		t.Fatalf("transcripts = %d, want the 1 under %s", got, configDir)
 	}
 }
+
+func TestStatsSinceFiltersCallsWithinSession(t *testing.T) {
+	repo, sessions := t.TempDir(), t.TempDir()
+	old, recent := statsTime(-60*24*time.Hour), statsTime(-time.Hour)
+	writeTranscript(t, sessions, "s.jsonl",
+		toolUseLine(t, old, "Grep", "old", map[string]any{"pattern": "x"}),
+		usageLine(t, old, 100, 0, 0, 0),
+		toolResultLine(t, recent, "old", "late"),
+		toolUseLine(t, recent, "Grep", "old", map[string]any{"pattern": "x"}),
+		toolUseLine(t, recent, "Bash", "new", map[string]any{"command": "entire graph query --query x"}),
+		toolResultLine(t, recent, "new", "hits"),
+		usageLine(t, recent, 7, 0, 0, 0),
+	)
+	writeTranscript(t, filepath.Join(sessions, "s", "subagents"), "old.jsonl",
+		toolUseLine(t, old, "Read", "sub", map[string]any{"file_path": "foo.go"}),
+	)
+	for _, window := range []string{"all", "7d", "all", "7d"} {
+		report := runStatsJSON(t, "--repo", repo, "--sessions-dir", sessions, "--format", "json", "--since", window)
+		wantExplore, wantInput, wantFirst := 0, int64(7), 1
+		if window == "all" {
+			wantExplore, wantInput, wantFirst = 2, 107, 0
+		}
+		if report.GraphCalls != 1 || report.ExplorationCalls != wantExplore || report.SessionTokens.Input != wantInput || report.GraphFirstSessions != wantFirst {
+			t.Fatalf("%s: graph=%d exploration=%d input=%d graph-first=%d", window, report.GraphCalls, report.ExplorationCalls, report.SessionTokens.Input, report.GraphFirstSessions)
+		}
+	}
+}

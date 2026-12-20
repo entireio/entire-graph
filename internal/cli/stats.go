@@ -578,6 +578,8 @@ type fileSummary struct {
 // lines (transcriptCheckpoint) and resumes it later: a field added here is checkpointed with the
 // rest. No map or slice is omitempty, since nil and empty differ for a timeline entry's Delivered.
 type fileScanner struct {
+	// Only set during a windowed rescan. Checkpoints always cover the full file.
+	since    time.Time
 	Summary  fileSummary     `json:"summary"`
 	Pending  map[string]int  `json:"pending"` // tool_use id -> index into Summary.Calls
 	SeenUse  map[string]bool `json:"seen_use"`
@@ -604,6 +606,15 @@ func newFileScanner() *fileScanner {
 
 func (s *fileScanner) consume(record transcriptRecord) {
 	if ts, err := time.Parse(time.RFC3339, record.Timestamp); err == nil {
+		if !s.since.IsZero() && ts.Before(s.since) {
+			// A replay after the cutoff must not resurrect an older call.
+			for _, block := range decodeContentBlocks(record.Message.Content) {
+				if block.Type == "tool_use" && block.ID != "" {
+					s.SeenUse[block.ID] = true
+				}
+			}
+			return
+		}
 		nanos := ts.UnixNano()
 		if s.Summary.FirstUnixNano == 0 || nanos < s.Summary.FirstUnixNano {
 			s.Summary.FirstUnixNano = nanos
@@ -733,12 +744,17 @@ func (s *fileScanner) consumeToolResult(block contentBlock) {
 const transcriptMaxLineBytes = 16 * 1024 * 1024
 
 func summariseTranscript(path string) (fileSummary, bool) {
+	return summariseTranscriptSince(path, time.Time{})
+}
+
+func summariseTranscriptSince(path string, cutoff time.Time) (fileSummary, bool) {
 	handle, err := os.Open(path) //nolint:gosec // the path comes from walking the caller's own transcript directory
 	if err != nil {
 		return fileSummary{}, false // skip unreadable transcripts rather than abort the report
 	}
 	defer func() { _ = handle.Close() }()
 	scanner := newFileScanner()
+	scanner.since = cutoff
 	_, tail, _ := consumeTranscriptLines(scanner, bufio.NewReaderSize(handle, 64*1024), nil)
 	scanner.consumeLine(tail)
 	scanner.finishFollowUp()
@@ -1062,7 +1078,7 @@ func (c *statsCollector) session(key string) *sessionAcc {
 // The prune is sound in ONE direction only. A file whose mtime precedes the window start cannot
 // contain a record inside the window, because records are written by appending — dropping it is
 // safe. The converse does not hold (a file touched today can carry months of older records), so
-// a file that survives is still parsed in full and still filtered per session afterwards.
+// the full-file summary below establishes whether a record-level pass is needed.
 // Pruning is decided per SESSION, not per file, so a subagent transcript can never be separated
 // from the transcript that owns it.
 func (c *statsCollector) run(files []transcriptFile, cutoff time.Time) {
@@ -1084,6 +1100,22 @@ func (c *statsCollector) run(files []transcriptFile, cutoff time.Time) {
 		}
 		c.transcripts++
 		c.malformed += summary.Malformed
+		if !cutoff.IsZero() && summary.FirstUnixNano != 0 && summary.FirstUnixNano < cutoff.UnixNano() {
+			if summary.LastUnixNano < cutoff.UnixNano() {
+				continue
+			}
+			// Only a transcript spanning the boundary needs another pass.
+			// Rebuild result pairing, usage and follow-up windows together.
+			// Never store this view under the full transcript cache key.
+			path := file.identity
+			if path == "" {
+				path = file.path
+			}
+			summary, ok = summariseTranscriptSince(path, cutoff)
+			if !ok {
+				continue
+			}
+		}
 		c.session(file.session).merge(summary)
 	}
 	c.cache.save()
