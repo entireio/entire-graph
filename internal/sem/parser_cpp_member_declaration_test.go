@@ -628,6 +628,29 @@ func TestCPlusPlusDeclarationOverloadIDsSurviveSiblingEdits(t *testing.T) {
 	if lone[0] != before[0] || inserted[1] != before[0] || inserted[2] != before[1] || reordered[1] != before[0] || reordered[0] != before[1] {
 		t.Fatalf("insertion/reorder changed IDs: lone=%v before=%v inserted=%v reordered=%v", lone, before, inserted, reordered)
 	}
+
+	// The emitted signature includes parameter names and collapses whitespace.
+	named := ids(`class Ledger { public: int   Add(int amount); };`)
+	renamed := ids(`class Ledger { public: int   Add(int value); };`)
+	if len(named) != 1 || !strings.HasSuffix(named[0], "#sig:"+hash("int Add(int amount)")) {
+		t.Fatalf("expected a hash of the normalized signature, got %v", named)
+	}
+	if len(renamed) != 1 || renamed[0] == named[0] {
+		t.Fatalf("parameter rename should change the ID: before=%v after=%v", named, renamed)
+	}
+
+	// Both conditional blocks contribute declarations to the static graph.
+	repeated := ids(`class Ledger { public:
+#if FLAG
+	int Add(int);
+#endif
+#if !FLAG
+	int Add(int);
+#endif
+};`)
+	if len(repeated) != 2 || repeated[0] != lone[0] || repeated[1] != lone[0]+"#2" {
+		t.Fatalf("expected occurrence order within the same signature: lone=%v repeated=%v", lone, repeated)
+	}
 }
 
 func mapKeys(in map[string]Entity) []string {
