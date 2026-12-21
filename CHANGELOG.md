@@ -181,6 +181,10 @@ auto-generated notes on
 
 ### Fixed
 
+- C++ parsing now recognizes libc++ namespace and declaration macros.
+  Python parsing handles 3.14 template strings in declarations and import
+  scopes. Graph rebuilds older caches at identity revision 17.
+
 - A decorated Python function or class now starts at its first decorator, and
   a C++ template at its outermost `template<...>` head, so a `[complete]`
   search result shows the whole definition instead of starting at `def`,

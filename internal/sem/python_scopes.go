@@ -30,16 +30,22 @@ func newPythonBareImportScopes(ctx context.Context, content string, symbols []Sy
 	parser.SetLanguage(python.GetLanguage())
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	tree, err := parser.ParseCtx(ctx, nil, []byte(content))
+	src := []byte(content)
+	tree, err := parser.ParseCtx(ctx, nil, src)
+	if err == nil && tree != nil {
+		tree, err = reparsePythonTemplateStrings(ctx, parser, tree, src)
+	}
+	if tree != nil {
+		defer tree.Close()
+	}
 	if err != nil || tree == nil {
 		return state
 	}
-	defer tree.Close()
 	root := tree.RootNode()
 	if !validNode(root) || root.HasError() {
 		return state
 	}
-	walker := pythonScopeWalker{src: []byte(content), symbols: symbols, state: state, complete: true}
+	walker := pythonScopeWalker{src: src, symbols: symbols, state: state, complete: true}
 	module := newPythonBindingScope("", nil)
 	walker.walk(root, module, 0)
 	if !walker.complete {
