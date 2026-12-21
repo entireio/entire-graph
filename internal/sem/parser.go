@@ -716,6 +716,9 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 			if entities[index].nameLine > 0 {
 				entities[index].nameLine -= entityLineOffset
 			}
+			if entities[index].declarationLine > 0 {
+				entities[index].declarationLine -= entityLineOffset
+			}
 			// prepareProtocolBuffersParseSource prepends one synthetic syntax
 			// declaration to both parser and entity views. Byte metadata must point
 			// back into the authored content just like the adjusted line metadata.
@@ -730,11 +733,15 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 	if stopped(stop) {
 		return nil, spec.language, parseStoppedStatus(ctx, "entity sort")
 	}
+	// Ordered by each declaration's own first line, below any decorator or template head its span
+	// starts at, so a wrapper changes no order-dependent result: signature-suffix ordinals,
+	// lexical parents, the symbol stream.
 	sort.Slice(entities, func(i, j int) bool {
-		if entities[i].StartLine == entities[j].StartLine {
+		left, right := entityRelationStartLine(entities[i]), entityRelationStartLine(entities[j])
+		if left == right {
 			return entities[i].Name < entities[j].Name
 		}
-		return entities[i].StartLine < entities[j].StartLine
+		return left < right
 	})
 	status := ParseStatus{}
 	switch {
@@ -4907,6 +4914,7 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 			entity.Kind = "function"
 		}
 		setEntitySourceRange(&entity, node, language, src)
+		extendEntityToDeclarationWrapper(&entity, node, language, src)
 		entity.cLinkage = declaredWithCLinkage(ctx, language, node, src)
 		if language == "C++" && node.Type() == "function_definition" {
 			entity.cPlusPlusDefinitionName = cPlusPlusDefinitionName(node, src)
@@ -5994,6 +6002,113 @@ func cPlusPlusDeclarationSpan(node *sitter.Node) *sitter.Node {
 		return parent
 	}
 	return node
+}
+
+// declarationWrapper returns the node that holds a declaration together with
+// the syntax written in front of it, or the declaration itself. Two grammars
+// put that syntax OUTSIDE the declaration node. tree-sitter-python nests a
+// decorated function or class under a decorated_definition whose decorator
+// children precede it. tree-sitter-cpp nests a template under one
+// template_declaration per `template<...>` head, so a member template defined
+// outside its class template (`template<class T> template<class U> ...`) has
+// two, and the outermost is where the construct starts. A head counts only
+// when cPlusPlusOwnTemplateHead finds nothing but that head between it and
+// what it holds. Java, C# and Kotlin keep annotations and attributes inside
+// the declaration node, so their range already starts at them.
+func declarationWrapper(node *sitter.Node, language string, src []byte) *sitter.Node {
+	switch language {
+	case "Python":
+		if parent := node.Parent(); validNode(parent) && parent.Type() == "decorated_definition" {
+			return parent
+		}
+	case "C++":
+		for parent := node.Parent(); validNode(parent) && parent.Type() == "template_declaration"; parent = parent.Parent() {
+			if !cPlusPlusOwnTemplateHead(parent, node, src) {
+				break
+			}
+			node = parent
+		}
+	}
+	return node
+}
+
+// cPlusPlusOwnTemplateHead reports whether outer, a template_declaration
+// holding inner (the declaration, or the template_declaration of its next
+// head), is a head written for inner. tree-sitter parses the MASKED source, and
+// the C++ masking blanks a line such as `const _Tp* addressof(const _Tp&&) =
+// delete;` but leaves the `template<typename _Tp>` above it, which then parses
+// as a head of whatever follows. The blanked declaration is still in the
+// unmasked source between that head and what follows, and a declaration ends
+// in `;` or holds a body, so a head counts unless that text has `;`, `{` or
+// `}` outside the head's own parameter list, requires clause and comments.
+// Other masked text there, such as `__attribute__((__always_inline__))`,
+// `#if` lines or `_GLIBCXX_NODISCARD`, belongs to the declaration and keeps the
+// head.
+func cPlusPlusOwnTemplateHead(outer, inner *sitter.Node, src []byte) bool {
+	pos := int(outer.StartByte())
+	for i := 0; i < int(outer.NamedChildCount()); i++ {
+		child := outer.NamedChild(i)
+		if int(child.StartByte()) >= int(inner.StartByte()) {
+			break
+		}
+		switch child.Type() {
+		case "template_parameter_list", "requires_clause", "comment":
+			if !cPlusPlusHeadGap(src, pos, int(child.StartByte())) {
+				return false
+			}
+			pos = int(child.EndByte())
+		}
+		// Any other child, such as an ERROR around an unexpanded macro, stays
+		// in the text the next gap check reads.
+	}
+	return cPlusPlusHeadGap(src, pos, int(inner.StartByte()))
+}
+
+// cPlusPlusHeadGap reports whether src[start:end] holds no end or body of a
+// declaration.
+func cPlusPlusHeadGap(src []byte, start, end int) bool {
+	if start < 0 || end > len(src) || start > end {
+		return false
+	}
+	return !strings.ContainsAny(string(src[start:end]), ";{}")
+}
+
+// extendEntityToDeclarationWrapper starts an entity at its declarationWrapper,
+// so the decorators or template heads in front of it are part of its source:
+// the lines search prints and marks [complete], and the body hash change
+// detection compares. Search tells an agent a [complete] body needs no
+// re-read, and without this a decorated function's body arrived without the
+// decorators that change what it does. The signature, the name line and the
+// end stay as the declaration node gave them, so a symbol keeps its compound
+// key and its signature suffix.
+//
+// The relations stay as the declaration node gave them too. declarationLine
+// and sourceStartByte keep the declaration's own start, and the relation scans
+// read from there (relationStartLine), so a decorator's calls still belong to
+// the module, resolved through the module's imports, and a decorator argument
+// spelled like a parameter is not read as the function forwarding it.
+//
+// The fingerprint combines the wrapper text with the fingerprint the
+// declaration already had, rather than being recomputed over the whole block.
+// Rename detection relies on a fingerprint without the symbol's name, and
+// entityFingerprintSource leaves the name out by dropping the block's first
+// line: over the whole block that line is a decorator or a template head, so
+// the name would stay in and a renamed decorated function would read as one
+// removed and one added.
+func extendEntityToDeclarationWrapper(entity *Entity, node *sitter.Node, language string, src []byte) {
+	wrapper := declarationWrapper(node, language, src)
+	if wrapper == node {
+		return
+	}
+	start, end := int(wrapper.StartByte()), entity.sourceEndByte
+	if start < 0 || start >= entity.sourceStartByte || end <= start || end > len(src) {
+		return
+	}
+	prefix := string(src[start:entity.sourceStartByte])
+	entity.declarationLine = entity.StartLine
+	entity.StartLine = int(wrapper.StartPoint().Row) + 1
+	entity.BodyHash = hash(normalize(string(src[start:end])))
+	entity.Fingerprint = hash(normalize(prefix) + "\x00" + entity.Fingerprint)
 }
 
 // cFamilyNameEndsAtTokenBoundary reports whether a name node's range still ends
@@ -9667,7 +9782,8 @@ func collapseFunctionValueBindings(entities []Entity) []Entity {
 // instead of surviving as a phantom symbol.
 func bindingOverlapsFunctionValue(binding Entity, functions []Entity) bool {
 	for _, function := range functions {
-		if binding.StartLine >= function.StartLine-1 && binding.StartLine <= maxInt(function.StartLine, function.EndLine) {
+		start := entityRelationStartLine(function)
+		if binding.StartLine >= start-1 && binding.StartLine <= maxInt(start, function.EndLine) {
 			return true
 		}
 	}

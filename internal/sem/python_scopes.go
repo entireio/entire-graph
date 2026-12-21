@@ -536,7 +536,7 @@ func (w *pythonScopeWalker) functionSymbol(node *sitter.Node) (SymbolRecord, boo
 		name := w.fieldName(node, "name")
 		line := int(node.StartPoint().Row) + 1
 		for _, symbol := range w.symbols {
-			if (symbol.Kind != "function" && symbol.Kind != "method") || symbol.Name != name || symbol.StartLine != line {
+			if (symbol.Kind != "function" && symbol.Kind != "method") || symbol.Name != name || relationStartLine(symbol) != line {
 				continue
 			}
 			matched, found = symbol, true

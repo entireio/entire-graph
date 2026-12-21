@@ -42,7 +42,9 @@ import (
 // v5 adds the indexed symbol columns name_fold, qname_fold and container_id
 // and the relation_type_counts meta key, with their first reader, the focused
 // lookup load (search_store_focus.go); v4 stores lack them and are rebuilt.
-const searchStoreVersion = "search-store-sqlite-v5"
+// v6 adds the symbol column declaration_line (SymbolDeclarationLines), read by
+// the type card; v5 stores lack it and are rebuilt.
+const searchStoreVersion = "search-store-sqlite-v6"
 
 // searchStoreEnv gates automatic sidecar writes and reads. It is ON
 // unless the operator opts out: the focused lookup reads depend on the store
@@ -81,6 +83,7 @@ CREATE TABLE symbols (
 	local INTEGER NOT NULL,
 	bodyless INTEGER NOT NULL,
 	name_line INTEGER NOT NULL,
+	declaration_line INTEGER NOT NULL,
 	byte_start INTEGER,
 	byte_end INTEGER,
 	param_names TEXT,
@@ -280,10 +283,10 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	putSymbol, err := tx.PrepareContext(ctx, `INSERT INTO symbols(
 		id, name, qualified_name, file_path, kind, local, bodyless, name_line,
-		byte_start, byte_end, param_names, param_names_known,
+		declaration_line, byte_start, byte_end, param_names, param_names_known,
 		sig_param_types, sig_return_types, has_signature_types, record,
 		name_fold, qname_fold, container_id
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -315,7 +318,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		if _, err := putSymbol.ExecContext(ctx,
 			symbol.ID, symbol.Name, symbol.QualifiedName, symbol.FilePath, symbol.Kind,
 			boolToInt(local[symbol.ID]), boolToInt(bodyless[symbol.ID]), cache.SymbolNameLines[symbol.ID],
-			byteStart, byteEnd, paramNames, boolToInt(paramKnown[symbol.ID]),
+			cache.SymbolDeclarationLines[symbol.ID], byteStart, byteEnd, paramNames, boolToInt(paramKnown[symbol.ID]),
 			sigParams, sigReturns, boolToInt(hasSignatureTypes), string(record),
 			foldSymbolName(symbol.Name), foldSymbolName(symbol.QualifiedName), symbol.ContainerID,
 		); err != nil {
@@ -599,7 +602,7 @@ func scanSearchStoreExternal(scan rowScanner) (ExternalRecord, error) {
 	return external, err
 }
 
-const searchStoreSymbolColumns = `record, local, bodyless, name_line, byte_start, byte_end,
+const searchStoreSymbolColumns = `record, local, bodyless, name_line, declaration_line, byte_start, byte_end,
 	param_names, param_names_known, sig_param_types, sig_return_types, has_signature_types`
 
 // searchStoreSymbolRow is one symbol row before its record is decoded: the
@@ -608,6 +611,7 @@ type searchStoreSymbolRow struct {
 	record            string
 	local, bodyless   bool
 	nameLine          int
+	declarationLine   int
 	byteStart         sql.NullInt64
 	byteEnd           sql.NullInt64
 	paramNames        sql.NullString
@@ -619,7 +623,7 @@ type searchStoreSymbolRow struct {
 
 func scanSearchStoreSymbolRow(scan rowScanner) (searchStoreSymbolRow, error) {
 	var row searchStoreSymbolRow
-	err := scan(&row.record, &row.local, &row.bodyless, &row.nameLine, &row.byteStart, &row.byteEnd,
+	err := scan(&row.record, &row.local, &row.bodyless, &row.nameLine, &row.declarationLine, &row.byteStart, &row.byteEnd,
 		&row.paramNames, &row.paramKnown, &row.sigParams, &row.sigReturns, &row.hasSignatureTypes)
 	return row, err
 }
@@ -651,6 +655,12 @@ func decodeSearchStoreSymbols(cache *cachedSearchSnapshot, symbolRows []searchSt
 				cache.SymbolNameLines = make(map[string]int)
 			}
 			cache.SymbolNameLines[id] = row.nameLine
+		}
+		if row.declarationLine != 0 {
+			if cache.SymbolDeclarationLines == nil {
+				cache.SymbolDeclarationLines = make(map[string]int)
+			}
+			cache.SymbolDeclarationLines[id] = row.declarationLine
 		}
 		if row.byteStart.Valid && row.byteEnd.Valid {
 			if cache.SymbolByteRanges == nil {

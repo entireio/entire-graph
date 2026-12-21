@@ -58,9 +58,12 @@ The file view exposes content_hash as git-blob:<blob> from the indexed file reco
 or an empty string when no blob is available. It never hashes the live working
 tree, which may differ from the committed source.
 
-The search-store cache format is v5 so older stores are rebuilt. v4 added the views; v5
-adds the indexed symbol columns name_fold, qname_fold and container_id and the
-relation_type_counts meta key, for focused `--head` lookups.
+The search-store cache format is v6. Graph rebuilds older stores. Version 6
+adds the internal `declaration_line` column so type cards can start at the
+declaration even when a symbol's source span includes Python decorators or
+C++ template heads. Version 4 added the views. Version 5 added the indexed
+symbol columns `name_fold`, `qname_fold` and `container_id` and the
+`relation_type_counts` meta key for focused `--head` lookups.
 This does not change provider schema 1.x or symbol identity. Release this contract
 before the Brain consumer that retires its duplicate code graph.
 

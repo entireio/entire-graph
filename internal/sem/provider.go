@@ -51,6 +51,12 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 16: a decorated Python function or class starts at its first
+	// decorator, and a C++ template at its outermost `template<...>` head,
+	// instead of at the `def`/`class` line or the declaration after the head.
+	// Start lines, body hashes and fingerprints change for unchanged source, so
+	// revision-15 records must not be served.
+	//
 	// Revision 15: Markdown extraction tracks fences, so a `# comment` inside a
 	// code fence is no longer a phantom `section`, and a closing fence is no
 	// longer a second `code_fence_N_text`. Removing those renumbers every later
@@ -119,7 +125,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "15"
+	IdentityRevision     = "16"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -494,6 +500,10 @@ type SymbolRecord struct {
 	// none, and consumers use the text fallback for them. Synthetic symbols: a tool keeps its
 	// handler's; routes and workflows, named by path, have none.
 	nameLine int
+	// declarationLine is Entity.declarationLine: the declaration's own first line when StartLine
+	// sits on a decorator or template head above it, 0 otherwise. Relation scans use it
+	// during parsing. Search caches preserve it for rendering type cards.
+	declarationLine int
 	// bodyless: this symbol declares a callable without defining it (a
 	// TypeScript overload signature or ambient declaration; see Entity.bodyless).
 	// Call resolution uses it to tell an overload set apart from genuinely
@@ -1856,7 +1866,7 @@ func topLevelBlockFromLines(lines []string, symbols []SymbolRecord) string {
 	}
 	masked := append([]string(nil), lines...)
 	for _, symbol := range symbols {
-		start := maxInt(1, symbol.StartLine)
+		start := maxInt(1, relationStartLine(symbol))
 		end := maxInt(start, symbol.EndLine)
 		if start > len(masked) {
 			continue
@@ -2335,6 +2345,7 @@ func entitySymbols(repoKey, path, language string, entities []Entity) []SymbolRe
 			sourceStartByte:         entity.sourceStartByte,
 			sourceEndByte:           entity.sourceEndByte,
 			nameLine:                entityNameLineWithin(entity),
+			declarationLine:         entityDeclarationLineWithin(entity),
 			bodyless:                entity.bodyless,
 			cPlusPlusOwners:         append([]string(nil), entity.cPlusPlusOwners...),
 			cPlusPlusDefinitionName: entity.cPlusPlusDefinitionName,
@@ -2384,6 +2395,7 @@ func syntheticBoundarySymbols(repoKey, path, language, content string, fileSymbo
 			ContainerID:     source.ContainerID,
 			sourceStartByte: source.sourceStartByte,
 			sourceEndByte:   source.sourceEndByte,
+			declarationLine: source.declarationLine,
 		})
 	}
 	for i, source := range fileSymbols {
@@ -2411,8 +2423,11 @@ func syntheticBoundarySymbols(repoKey, path, language, content string, fileSymbo
 			sourceEndByte:   source.sourceEndByte,
 			// A tool keeps its handler's name and coordinates, so the handler's name token is its
 			// name token too. Routes and workflows (above and below) are named by the path, a
-			// spelling no source token carries, and keep no name line.
-			nameLine: source.nameLine,
+			// spelling no source token carries, and keep no name line. All three keep their source's
+			// declaration line, so the relation scans and the file-level masking read a synthetic
+			// record from the same line as the symbol it stands on.
+			nameLine:        source.nameLine,
+			declarationLine: source.declarationLine,
 		})
 	}
 	if workflow := applicationWorkflowBoundary(path); workflow != "" {
@@ -2433,6 +2448,7 @@ func syntheticBoundarySymbols(repoKey, path, language, content string, fileSymbo
 			ContainerID:     source.ContainerID,
 			sourceStartByte: source.sourceStartByte,
 			sourceEndByte:   source.sourceEndByte,
+			declarationLine: source.declarationLine,
 		})
 	}
 	return symbols, false
@@ -2444,6 +2460,7 @@ type routeSource struct {
 	ContainerID     string
 	sourceStartByte int
 	sourceEndByte   int
+	declarationLine int
 }
 
 type resolvedCallTarget struct {
@@ -2463,7 +2480,7 @@ func routeBoundarySource(path, language string, fileSymbols []SymbolRecord) rout
 	sourceID := routeBoundarySourceID("", file, fileSymbols)
 	for _, symbol := range fileSymbols {
 		if symbol.ID == sourceID {
-			return routeSource{StartLine: symbol.StartLine, EndLine: symbol.EndLine, ContainerID: symbol.ID, sourceStartByte: symbol.sourceStartByte, sourceEndByte: symbol.sourceEndByte}
+			return routeSource{StartLine: symbol.StartLine, EndLine: symbol.EndLine, ContainerID: symbol.ID, sourceStartByte: symbol.sourceStartByte, sourceEndByte: symbol.sourceEndByte, declarationLine: symbol.declarationLine}
 		}
 	}
 	return routeSource{StartLine: 1, EndLine: 1}
@@ -2479,7 +2496,7 @@ func localReachable(from, to SymbolRecord) bool {
 	if !to.Local {
 		return true
 	}
-	return to.FilePath == from.FilePath && from.StartLine <= to.StartLine && to.StartLine <= from.EndLine
+	return to.FilePath == from.FilePath && relationStartLine(from) <= relationStartLine(to) && relationStartLine(to) <= from.EndLine
 }
 
 // implicitReceiverLanguage reports whether a bare `name()` call can mean
@@ -4220,7 +4237,7 @@ func resolveCallTargetsWithRawImportDeclarations(name string, from SymbolRecord,
 		// for overloads), so this guess must not inherit exact-call metadata.
 		best := local[0]
 		for _, c := range local[1:] {
-			if absInt(c.StartLine-from.StartLine) < absInt(best.StartLine-from.StartLine) {
+			if absInt(relationStartLine(c.SymbolRecord)-relationStartLine(from)) < absInt(relationStartLine(best.SymbolRecord)-relationStartLine(from)) {
 				best = c
 			}
 		}
@@ -5803,7 +5820,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			if shouldStop() {
 				return result
 			}
-			block := symbolBlockFromLines(lines, from)
+			block := relationBlockFromLines(lines, from)
 			if file.Language == "JavaScript" || file.Language == "TypeScript" || file.Language == "Julia" {
 				if exact, ok := exactSymbolSource(content, from); ok {
 					block = exact
@@ -6410,7 +6427,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			if fileNeedsRouteScan {
 				routeBlock := block
 				if maskedLines != nil {
-					routeBlock = symbolBlockFromLines(maskedLines, from)
+					routeBlock = relationBlockFromLines(maskedLines, from)
 				}
 				for _, route := range routeLiteralsForSymbol(file.Path, content, routeBlock, from, routeSymbolsByID, fileStringConstants) {
 					if _, ok := handledRoutes[route]; ok {
@@ -28846,7 +28863,8 @@ func pythonRouteDecoratorsNearSymbol(content string, symbol SymbolRecord) []pyth
 	if symbol.StartLine <= 0 {
 		return nil
 	}
-	lines, index := splitLineWindow(content, symbol.StartLine-1, annotationScanLines)
+	// The scan walks up from the declaration's own line, below every decorator.
+	lines, index := splitLineWindow(content, relationStartLine(symbol)-1, annotationScanLines)
 	seen := map[string]bool{}
 	var routes []pythonRouteDecorator
 	for i := index; i >= 0 && index-i <= annotationScanLines; i-- {
@@ -29415,7 +29433,8 @@ func annotationRouteLiteralsNearSymbol(content string, symbol SymbolRecord, spri
 	if springOnly {
 		return springAnnotationRouteLiteralsAroundSymbol(content, symbol)
 	}
-	lines, index := splitLineWindow(content, symbol.StartLine-1, annotationScanLines)
+	// The scan walks up from the declaration's own line, below every decorator.
+	lines, index := splitLineWindow(content, relationStartLine(symbol)-1, annotationScanLines)
 	seen := map[string]struct{}{}
 	for i := index; i >= 0 && index-i <= annotationScanLines; i-- {
 		line := strings.TrimSpace(lines[i])
@@ -29963,11 +29982,22 @@ func exactSymbolSource(content string, symbol SymbolRecord) (string, bool) {
 }
 
 func symbolBlockFromLines(lines []string, symbol SymbolRecord) string {
-	start := symbol.StartLine - 1
+	return lineBlock(lines, symbol.StartLine, symbol.EndLine)
+}
+
+// relationBlockFromLines is the part of symbol's block that relation scans read: from
+// relationStartLine, so the decorators or template heads at the top of its span are left out.
+func relationBlockFromLines(lines []string, symbol SymbolRecord) string {
+	return lineBlock(lines, relationStartLine(symbol), symbol.EndLine)
+}
+
+// lineBlock joins the 1-based lines first..last, clamped to lines.
+func lineBlock(lines []string, first, last int) string {
+	start := first - 1
 	if start < 0 {
 		start = 0
 	}
-	end := symbol.EndLine
+	end := last
 	if end > len(lines) {
 		end = len(lines)
 	}
