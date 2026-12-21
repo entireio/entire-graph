@@ -15,6 +15,7 @@ helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
 
 BASE, TARGET, HEAD, TIP = (c * 40 for c in "abcd")
+# Keep baseRefOid stale to catch any use of it in place of the live target tip.
 PR = json.dumps(dict(state="OPEN", isCrossRepository=False, headRefOid=HEAD,
                      baseRefName="release/next", baseRefOid="e" * 40))
 
