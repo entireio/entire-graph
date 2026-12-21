@@ -110,6 +110,11 @@ type cachedSearchSnapshot struct {
 	// token, which search copies to SearchResult.SymbolNameLine. Without it a warm cache would
 	// answer with the text heuristic where a cold run anchors on the parse tree.
 	SymbolNameLines map[string]int `json:"symbol_name_lines,omitempty"`
+	// SymbolDeclarationLines carries SymbolRecord.declarationLine, the declaration's own first
+	// line for a symbol whose StartLine covers a Python decorator or a C++ template head. The type
+	// card renders a declaration from that line; without it a warm cache would render the
+	// decorator instead and drop an entry a cold run shows.
+	SymbolDeclarationLines map[string]int `json:"symbol_declaration_lines,omitempty"`
 	// DerivedFrom is the generation of the complete entry this selective view was
 	// derived from, empty on a complete entry. Removing the derived directory
 	// cannot stop a derivation that read the OUTGOING complete snapshot before
@@ -938,6 +943,12 @@ func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom stri
 			}
 			cache.SymbolNameLines[symbol.ID] = symbol.nameLine
 		}
+		if symbol.declarationLine > 0 {
+			if cache.SymbolDeclarationLines == nil {
+				cache.SymbolDeclarationLines = make(map[string]int)
+			}
+			cache.SymbolDeclarationLines[symbol.ID] = symbol.declarationLine
+		}
 		if symbol.sourceEndByte > symbol.sourceStartByte {
 			if cache.SymbolByteRanges == nil {
 				cache.SymbolByteRanges = make(map[string]cachedSymbolByteRange)
@@ -996,6 +1007,7 @@ func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 		symbol.Local = localIDs[symbol.ID]
 		symbol.bodyless = bodylessIDs[symbol.ID]
 		symbol.nameLine = cache.SymbolNameLines[symbol.ID]
+		symbol.declarationLine = cache.SymbolDeclarationLines[symbol.ID]
 		if sourceRange, ok := cache.SymbolByteRanges[symbol.ID]; ok && sourceRange.End > sourceRange.Start {
 			symbol.sourceStartByte = sourceRange.Start
 			symbol.sourceEndByte = sourceRange.End

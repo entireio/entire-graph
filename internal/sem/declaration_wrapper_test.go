@@ -2,6 +2,7 @@ package sem
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -319,6 +320,9 @@ func TestCallsInAWrapperStayWithTheFile(t *testing.T) {
 	writeFile(t, repo, "decorators.py", "def register(name):\n    return lambda fn: fn\n\n\ndef configure(value):\n    return lambda fn: fn\n")
 	writeFile(t, repo, "app.py", "from decorators import register as reg\nfrom decorators import configure\n\nvalue = 1\n\n\n@reg(\"x\")\ndef handler():\n    return 1\n\n\n@configure(value)\ndef handle(value):\n    return value\n")
 	writeFile(t, repo, "box.cpp", "constexpr bool is_small() { return true; }\n\ntemplate <typename T, bool B = is_small()>\nclass Box {\npublic:\n    T value;\n};\n")
+	// A tool handler also gets a synthetic tool record over the same lines, and the file-level
+	// scan masks that record's lines as well as the handler's.
+	writeFile(t, repo, "tools.py", "from decorators import register\n\n\n@register(\"t\")\ndef execute_tool_handler(request):\n    return request\n")
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
 		t.Fatal(err)
@@ -334,6 +338,7 @@ func TestCallsInAWrapperStayWithTheFile(t *testing.T) {
 		{":file:app.py", "decorators.py:function:register"},
 		{":file:app.py", "decorators.py:function:configure"},
 		{":file:box.cpp", ":function:is_small"},
+		{":file:tools.py", "decorators.py:function:register"},
 	} {
 		if _, ok := relationWithEndpoints(calls, want[0], want[1]); !ok {
 			t.Errorf("no CALLS %s -> %s in %#v", want[0], want[1], calls)
@@ -343,11 +348,93 @@ func TestCallsInAWrapperStayWithTheFile(t *testing.T) {
 		{":function:helper", ":function:register_plugin"},
 		{":function:handler", ":function:register"},
 		{":function:handle", ":function:configure"},
+		{":function:execute_tool_handler", ":function:register"},
+		{":tool:execute_tool_handler", ":function:register"},
 	} {
 		if relation, ok := relationWithEndpoints(snapshot.Relations, unwanted[0], unwanted[1]); ok {
 			t.Errorf("decorator relation %s %s -> %s", relation.Type, relation.FromID, relation.ToID)
 		}
 	}
+}
+
+// The type card renders a container from its declaration's own lines and drops one whose text
+// opens a parenthesis before the name. Rendered from StartLine, a decorated class would start at
+// `@dataclass(frozen=True)` and be dropped, so the card renders from the line below its decorators,
+// as it did before StartLine covered them.
+func TestTypeCardRendersADecoratedClassFromItsDeclaration(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	writeFile(t, repo, "shapes.py", "from dataclasses import dataclass\n\n\n@dataclass(frozen=True)\nclass Point:\n    x: int\n    y: int\n")
+	writeFile(t, repo, "move.py", "from shapes import Point\n\n\ndef nudge(p: Point) -> Point:\n    return Point(p.x + 1, p.y)\n")
+	response, err := SearchRepository(t.Context(), repo, "test-version", "nudge",
+		SearchOptions{Profile: ProfileFull, IncludeTypeCard: true, TopK: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range response.TypeCard {
+		if entry.Name == "Point" {
+			if entry.Line != 5 || !strings.HasPrefix(entry.Decl, "class Point:") {
+				t.Errorf("Point entry at line %d is %q; want line 5 starting with class Point:", entry.Line, entry.Decl)
+			}
+			return
+		}
+	}
+	t.Errorf("no Point entry in type card %#v", response.TypeCard)
+}
+
+// The type card reads the declaration line from whichever copy of the symbols a search loads, so
+// a warm complete cache, a selective view derived from it and the SQLite store carry it exactly
+// like a cold parse does.
+func TestDeclarationLineSurvivesColdWarmAndSelectiveCache(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	write(t, repo, "shapes.py", "from dataclasses import dataclass\n\n\n@dataclass(frozen=True)\nclass Point:\n    x: int\n")
+	write(t, repo, "other.py", "def other():\n    return 1\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "initial")
+	declarationLineOf := func(label string, symbols []SymbolRecord) {
+		t.Helper()
+		for _, symbol := range symbols {
+			if symbol.Name == "Point" {
+				if symbol.StartLine != 4 || symbol.declarationLine != 5 {
+					t.Errorf("%s: start %d declaration line %d; want 4 and 5", label, symbol.StartLine, symbol.declarationLine)
+				}
+				return
+			}
+		}
+		t.Errorf("%s: no Point symbol", label)
+	}
+	cacheDir := t.TempDir()
+	cold, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test-version", ProviderSnapshotOptions{Profile: ProfileFull}, cacheDir)
+	if err != nil || hit {
+		t.Fatalf("cold preindex: hit=%v err=%v", hit, err)
+	}
+	declarationLineOf("cold preindex", cold.Symbols)
+	warm, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test-version", ProviderSnapshotOptions{Profile: ProfileFull}, cacheDir)
+	if err != nil || !hit {
+		t.Fatalf("warm preindex: hit=%v err=%v", hit, err)
+	}
+	declarationLineOf("complete-cache hit", warm.Symbols)
+	selective, hit, err := loadOrBuildSearchGraphSnapshot(t.Context(), repo, "test-version", ProviderSnapshotOptions{
+		Profile: ProfileFull, OnlyFiles: []string{"shapes.py"},
+	}, cacheDir, false)
+	if err != nil || !hit {
+		t.Fatalf("selective derivation: hit=%v err=%v", hit, err)
+	}
+	declarationLineOf("selective from complete", selective.Symbols)
+	cache := newCachedSearchSnapshot("store-test", "commit-a", "tree-a", ProviderSnapshotOptions{}, cold, t.Context())
+	storePath := filepath.Join(t.TempDir(), "store.sqlite")
+	if err := buildSearchStore(t.Context(), storePath, "digest-a", nil, &cache); err != nil {
+		t.Fatal(err)
+	}
+	fromStore, err := loadSearchStore(t.Context(), storePath, "digest-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	declarationLineOf("store", fromStore.Snapshot.Symbols)
 }
 
 // The C++ masking blanks a `= delete` overload but leaves its template head,

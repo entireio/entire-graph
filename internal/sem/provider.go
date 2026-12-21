@@ -2395,6 +2395,7 @@ func syntheticBoundarySymbols(repoKey, path, language, content string, fileSymbo
 			ContainerID:     source.ContainerID,
 			sourceStartByte: source.sourceStartByte,
 			sourceEndByte:   source.sourceEndByte,
+			declarationLine: source.declarationLine,
 		})
 	}
 	for i, source := range fileSymbols {
@@ -2422,8 +2423,11 @@ func syntheticBoundarySymbols(repoKey, path, language, content string, fileSymbo
 			sourceEndByte:   source.sourceEndByte,
 			// A tool keeps its handler's name and coordinates, so the handler's name token is its
 			// name token too. Routes and workflows (above and below) are named by the path, a
-			// spelling no source token carries, and keep no name line.
-			nameLine: source.nameLine,
+			// spelling no source token carries, and keep no name line. All three keep their source's
+			// declaration line, so the relation scans and the file-level masking read a synthetic
+			// record from the same line as the symbol it stands on.
+			nameLine:        source.nameLine,
+			declarationLine: source.declarationLine,
 		})
 	}
 	if workflow := applicationWorkflowBoundary(path); workflow != "" {
@@ -2444,6 +2448,7 @@ func syntheticBoundarySymbols(repoKey, path, language, content string, fileSymbo
 			ContainerID:     source.ContainerID,
 			sourceStartByte: source.sourceStartByte,
 			sourceEndByte:   source.sourceEndByte,
+			declarationLine: source.declarationLine,
 		})
 	}
 	return symbols, false
@@ -2455,6 +2460,7 @@ type routeSource struct {
 	ContainerID     string
 	sourceStartByte int
 	sourceEndByte   int
+	declarationLine int
 }
 
 type resolvedCallTarget struct {
@@ -2474,7 +2480,7 @@ func routeBoundarySource(path, language string, fileSymbols []SymbolRecord) rout
 	sourceID := routeBoundarySourceID("", file, fileSymbols)
 	for _, symbol := range fileSymbols {
 		if symbol.ID == sourceID {
-			return routeSource{StartLine: symbol.StartLine, EndLine: symbol.EndLine, ContainerID: symbol.ID, sourceStartByte: symbol.sourceStartByte, sourceEndByte: symbol.sourceEndByte}
+			return routeSource{StartLine: symbol.StartLine, EndLine: symbol.EndLine, ContainerID: symbol.ID, sourceStartByte: symbol.sourceStartByte, sourceEndByte: symbol.sourceEndByte, declarationLine: symbol.declarationLine}
 		}
 	}
 	return routeSource{StartLine: 1, EndLine: 1}
