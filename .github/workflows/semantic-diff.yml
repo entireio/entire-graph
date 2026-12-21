@@ -1,0 +1,115 @@
+name: semantic diff
+
+# Keep one advisory changeset report per same-repository pull request.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: semantic-diff-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: depot-ubuntu-24.04-4
+    outputs:
+      report: ${{ steps.risk.outputs.report }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        id: checkout
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          # Compare the test merge with its base, including on a private repo.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7.1.0
+        id: go
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        with: { go-version-file: go.mod }
+
+      - name: Build and analyze the changeset
+        id: risk
+        if: steps.go.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          # The event's base SHA can lag the base used to create the test
+          # merge. Its first parent isolates this PR from intervening changes.
+          base=$(git rev-parse --verify HEAD^1)
+          report="$RUNNER_TEMP/risk.txt"
+          if ! go build -o "$RUNNER_TEMP/entire-graph" ./cmd/entire-graph; then
+            echo "The graph build failed. No semantic diff is available." > "$report"
+          elif ! "$RUNNER_TEMP/entire-graph" risk --repo . --base "$base" \
+              --head HEAD --format text --max-entities 10 > "$report"; then
+            echo "The changeset analysis failed. No semantic diff is available." > "$report"
+          elif ! grep -q '[^[:space:]]' "$report"; then
+            echo "The changeset analysis succeeded but produced no output." > "$report"
+          fi
+
+          # Transfer bounded data as one output line. Keep one extra byte to
+          # detect truncation and leave diagnostic logs in the workflow run.
+          encoded=$(head -c 60001 "$report" | base64 | tr -d '\n')
+          echo "report=$encoded" >> "$GITHUB_OUTPUT"
+
+  # Only this job can post comments. It never checks out or runs PR code.
+  comment:
+    needs: analyze
+    if: "!cancelled() && github.event.pull_request.head.repo.full_name == github.repository"
+    runs-on: depot-ubuntu-24.04-4
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Post or update the comment
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPORT: ${{ needs.analyze.outputs.report }}
+          MARKER: '<!-- entire-graph:semantic-diff -->'
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          comments="$repo/issues/$PR_NUMBER/comments"
+          comment="$RUNNER_TEMP/comment.md"
+
+          # Indent untrusted paths and identifiers as code. Even a line of
+          # backticks cannot close an indented block. Bound the rendered bytes.
+          python3 - > "$comment" <<'PY'
+          import base64
+          import os
+
+          env = os.environ
+          print(env["MARKER"], "\n\n## Semantic diff\n", sep="")
+          print(f'Commit `{env["HEAD_SHA"]}` · [Workflow log]({env["GITHUB_SERVER_URL"]}/'
+                f'{env["GITHUB_REPOSITORY"]}/actions/runs/{env["GITHUB_RUN_ID"]})\n')
+          report = base64.b64decode(env["REPORT"]).decode("utf-8", errors="replace")
+          if not report:
+              print("The workflow could not produce a semantic diff. See the workflow log.")
+          else:
+              body = "\n".join("    " + line for line in report.splitlines()).encode()
+              print(body[:60000].decode("utf-8", errors="ignore"))
+              if len(body) > 60000:
+                  print("\nReport truncated. Run `entire graph risk` locally for the rest.")
+          PY
+
+          # gh applies --jq per page. Pick the first matching bot comment
+          # across all pages without closing the pipe early.
+          ids=$(gh api "$comments?per_page=100" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and ((.body // \"\") | startswith(\"$MARKER\"))) | .id")
+          id=${ids%%$'\n'*}
+
+          # An old run can be retried after a newer commit has landed.
+          current=$(gh api "$repo/pulls/$PR_NUMBER" --jq .head.sha)
+          if [[ "$current" != "$HEAD_SHA" ]]; then
+            echo "Skipping report for a superseded commit."
+          elif [[ -n "$id" ]]; then
+            gh api --silent --method PATCH "$repo/issues/comments/$id" -F "body=@$comment"
+          else
+            gh api --silent --method POST "$comments" -F "body=@$comment"
+          fi

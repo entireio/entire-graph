@@ -12,6 +12,12 @@ import (
 // per-command detail view from it. Adding a command here (and to the Run switch)
 // is what makes it show up in help and answer `--help`.
 
+const (
+	stalledOutputNote  = "A stalled stdout reader can block output indefinitely. Resume reading or press Ctrl+C to interrupt the command."
+	streamOutputNote   = "\n\n" + stalledOutputNote + " An NDJSON stream without its final summary is incomplete."
+	analysisBudgetNote = " If --max-seconds cuts analysis short, the partial result includes W_ANALYSIS_BUDGET_EXCEEDED warnings about skipped work."
+)
+
 // cmdGroup buckets commands in the root listing by what the user is trying to do.
 type cmdGroup int
 
@@ -176,7 +182,7 @@ var commandDocs = []commandDoc{
 		group:   groupInspect,
 		summary: "Resolve the read-only committed-tree code store for local consumers",
 		usage:   []string{`entire graph store [--repo path] [--profile full] [--cache-dir path] [--ignore-file path] [--include-file path]`},
-		long:    "Returns a JSON descriptor containing the current committed-tree SQLite path, entry digest, provider metadata and counts. It never builds an index. A missing or incompatible store returns store_unavailable=true. Build the matching cache variant with ENTIRE_GRAPH_SEARCH_STORE=1 entire graph index --head. Consumers must open read-only and verify the entry digest; see docs/store-contract.md.",
+		long:    "Returns a JSON descriptor containing the current committed-tree SQLite path, entry digest, provider metadata and counts. It never builds an index. A missing or incompatible store returns store_unavailable=true. Build the matching cache variant with entire graph index --head; the store is written by default and ENTIRE_GRAPH_SEARCH_STORE=0 disables automatic reads and writes. This command can still read an existing store. Consumers must open read-only and verify the entry digest; see docs/store-contract.md.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Indexing profile of the store to read (match the index that built it)"},
@@ -192,7 +198,7 @@ var commandDocs = []commandDoc{
 		summary: "Task-relevant symbols, relations, and test suggestions from the committed-tree store (JSON)",
 		usage:   []string{`entire graph context --repo . --task "<task text>" [--limit N] [--tests-limit N] [--relations-limit N] [--allow-ancestor N] [--profile full] [--cache-dir path] [--ignore-file path] [--include-file path]`},
 		long: "The delegation surface for downstream consumers such as Entire Brain's brief: task text in, the store's ranked task-relevant symbols plus their relation fan-out and test suggestions out, as one JSON document. It reads ONLY the committed tree's sqlite store sidecar — it never parses and never builds — so latency is bounded by indexed reads (measured ~0.5s on a 52k-symbol repository).\n\n" +
-			"The store sidecar exists when the cache variant was built with ENTIRE_GRAPH_SEARCH_STORE=1 (`entire graph index --head`). Without one (or with a stale one), the response carries store_unavailable=true with empty lists, so a consumer degrades exactly as it would with the plugin absent instead of paying a parse.\n\n" +
+			"The store sidecar is written by default when the cache variant is built (`entire graph index --head`, or a cold `--head` lookup); ENTIRE_GRAPH_SEARCH_STORE=0 disables automatic reads and writes. This command can still read an existing store. Without one (or with a stale one), the response carries store_unavailable=true with empty lists, so a consumer degrades exactly as it would with the plugin absent instead of paying a parse.\n\n" +
 			"--allow-ancestor N (opt-in, at most 5) answers an exact miss from the newest of the N nearest first-parent ancestors that has a store under the same provider version and ignore policy, provided the paths changed since then are known completely and number at most 5% of its indexed files. Every symbol, test and relation in a changed file is withheld, and the response carries a typed stale block (ancestor_commit, ancestor_tree, commits_behind, changed_files, excluded_records). Without the block the answer is exact. A refused ancestor returns the exact miss unchanged. `graph store` never serves an ancestor.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
@@ -328,7 +334,7 @@ var commandDocs = []commandDoc{
 		usage: []string{
 			"entire graph explain --repo . [--profile full] [--format text|json|agent] [--max-symbols 8] [--max-context-bytes 2048]",
 		},
-		long: "Reads failing build or test output from stdin, passes that output through by default, and appends declarations for the symbols named by the failure. It queries the working tree by default so the declarations match the code that just failed. The command is local and deterministic; it does not call a model or network service.",
+		long: "Reads failing build or test output from stdin, passes that output through by default, and appends declarations for the symbols named by the failure. It queries the working tree by default so the declarations match the code that just failed. The command is local and deterministic; it does not call a model or network service. The example and VERIFY wrapper use POSIX sh, including on Windows. Replace only `" + explainExampleCommand + "` with your command. The wrapper streams output and preserves your command's failure status.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
@@ -344,7 +350,7 @@ var commandDocs = []commandDoc{
 			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{
-			`( o=$(go test ./internal/configs -run '^TestX$' 2>&1); r=$?; printf '%s\n' "$o" | entire graph explain --repo .; exit $r )`,
+			explainExample,
 		},
 	},
 	{
@@ -352,7 +358,7 @@ var commandDocs = []commandDoc{
 		group:    groupInspect,
 		summary:  "Stream every symbol definition (bulk NDJSON)",
 		usage:    []string{"entire graph symbols --repo . --format ndjson [--worktree]"},
-		long:     "A bulk NDJSON stream of every symbol record (stable compound-v1 ID, kind, qualified name, source range, signature, language, container). There is no name argument — grep the stream client-side, or prefer query/neighbors for a single lookup. The trailing summary record carries aggregate stats and completeness.",
+		long:     "A bulk NDJSON stream of every symbol record (stable compound-v1 ID, kind, qualified name, source range, signature, language, container). There is no name argument — grep the stream client-side, or prefer query/neighbors for a single lookup. The trailing summary record carries aggregate stats and completeness." + streamOutputNote,
 		flags:    providerFlagDocs,
 		examples: []string{"entire graph symbols --repo . --format ndjson"},
 	},
@@ -361,7 +367,7 @@ var commandDocs = []commandDoc{
 		group:   groupInspect,
 		summary: "Stream every relation (bulk NDJSON)",
 		usage:   []string{"entire graph edges --repo . --format ndjson [--worktree] [--to ID|NAME] [--from ID|NAME] [--relation TYPE[,TYPE...]]"},
-		long:    "A bulk NDJSON stream of every relation record across all relation types (CALLS, IMPORTS, EXTENDS, HANDLES_ROUTE, ...), each tagged with resolution and confidence. For one symbol's callers/callees use neighbors instead. The trailing summary record carries aggregate stats and completeness.",
+		long:    "A bulk NDJSON stream of every relation record across all relation types (CALLS, IMPORTS, EXTENDS, HANDLES_ROUTE, ...), each tagged with resolution and confidence. For one symbol's callers/callees use neighbors instead. The trailing summary record carries aggregate stats and completeness." + streamOutputNote,
 		flags: append([]flagDoc{
 			{name: "--to", arg: "ID|NAME", desc: "Keep relations whose destination matches a stable ID or trailing symbol name"},
 			{name: "--from", arg: "ID|NAME", desc: "Keep relations whose source matches a stable ID or trailing symbol name"},
@@ -377,7 +383,7 @@ var commandDocs = []commandDoc{
 		group:   groupInspect,
 		summary: "Export the whole graph: files, symbols, and relations",
 		usage:   []string{"entire graph snapshot --repo . --format ndjson|compact-ndjson|scip [--worktree] [--output path]"},
-		long:    "One header record, then file, external-endpoint, symbol, and relation records. Native and compact NDJSON stream so memory stays bounded; the experimental scip format assembles one complete protobuf Index in memory. The snapshot is a superset of symbols + edges + files for ingestion into agent memory or a store such as Entire Brain. compact-ndjson can be read by snapshot-query. scip reserves stderr for one machine-readable omission note and cannot be combined with --progress. Use --output to save the stream: a shell redirect writes whatever the shell encodes in, and Windows PowerShell 5.1 saves UTF-16LE, which snapshot-query refuses.",
+		long:    "One header record, then file, external-endpoint, symbol, and relation records. Native and compact NDJSON stream so memory stays bounded; the experimental scip format assembles one complete protobuf Index in memory. The snapshot is a superset of symbols + edges + files for ingestion into agent memory or a store such as Entire Brain. compact-ndjson can be read by snapshot-query. scip reserves stderr for one machine-readable omission note and cannot be combined with --progress. Use --output to save the stream: a shell redirect writes whatever the shell encodes in, and Windows PowerShell 5.1 saves UTF-16LE, which snapshot-query refuses." + streamOutputNote,
 		flags:   snapshotFlagDocs,
 		examples: []string{
 			"entire graph snapshot --repo . --format ndjson",
@@ -413,7 +419,7 @@ var commandDocs = []commandDoc{
 		group:   groupAnalyze,
 		summary: "Entity-level change list for a commit vs its first parent",
 		usage:   []string{"entire graph commit [rev] [--json] [--progress] [--max-seconds n] [--repo path]"},
-		long:    "Entity-level change list (added / removed / renamed / signature-changed / body-changed) with a heuristic dependent count, so a signature change with many dependents stands out. Stops cleanly after --max-seconds and emits the partial result with W_ANALYSIS_BUDGET_EXCEEDED warnings listing what was skipped. --repo must name the checkout root; subdirectories are rejected.",
+		long:    "Entity-level change list (added / removed / renamed / signature-changed / body-changed) with a heuristic dependent count, so a signature change with many dependents stands out." + analysisBudgetNote + " --repo must name the checkout root. Subdirectories are rejected.",
 		args: []argDoc{
 			{name: "rev", desc: "Commit to analyze (default: HEAD)"},
 		},
@@ -425,7 +431,7 @@ var commandDocs = []commandDoc{
 		group:   groupAnalyze,
 		summary: "Entity-level change list between two refs",
 		usage:   []string{"entire graph diff --base <rev> --head <rev> [--json] [--progress] [--max-seconds n] [--repo path] [-- path...]"},
-		long:    "Entity-level change list between two refs, with heuristic dependent counts. High dependent counts on a signature change mean run tests first. `analyze` is an alias for this command. Stops cleanly after --max-seconds and emits the partial result with W_ANALYSIS_BUDGET_EXCEEDED warnings. --repo must name the checkout root; subdirectories are rejected.",
+		long:    "Entity-level change list between two refs, with heuristic dependent counts. High dependent counts on a signature change mean run tests first. `analyze` is an alias for this command." + analysisBudgetNote + " --repo must name the checkout root. Subdirectories are rejected.",
 		flags: append([]flagDoc{
 			{name: "--base", arg: "rev", def: "HEAD~1", desc: "Base revision"},
 			{name: "--head", arg: "rev", def: "HEAD", desc: "Head revision"},
@@ -482,7 +488,7 @@ var commandDocs = []commandDoc{
 			"--transcript narrows the whole report to ONE session (that transcript plus its subagent transcripts) instead of a whole project directory. Summaries of unchanged transcripts are memoised under the cache directory, keyed on file identity; --no-cache turns that off.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository whose sessions to report on (default: current repo)"},
-			{name: "--since", arg: "30d|7d|all", def: "30d", desc: "Lookback window (<n>h|<n>d|<n>w, or all)"},
+			{name: "--since", arg: "30d|7d|all", def: "30d", desc: "Lookback window per call and usage record (<n>h|<n>d|<n>w, or all). Replays keep their original date. Retained transcripts include undated records."},
 			{name: "--verbose", desc: "Print the full report instead of the single model line"},
 			{name: "--format", arg: "text|json", def: "text", desc: "Output format (json is unaffected by --verbose)"},
 			{name: "--sessions-dir", arg: "path", desc: "Override the transcript lookup directory"},
@@ -559,7 +565,7 @@ var snapshotFlagDocs = []flagDoc{
 var commonFlagDocs = []flagDoc{
 	{name: "--json", desc: "Emit the result as JSON"},
 	{name: "--progress", desc: "Emit progress events to stderr"},
-	{name: "--max-seconds", arg: "n", def: "120", desc: "Analysis budget; 0 = unlimited"},
+	{name: "--max-seconds", arg: "n", def: "120", desc: "Seconds for analysis only (0 = unlimited). Output writes can outlast the budget. " + stalledOutputNote},
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 }
 

@@ -153,6 +153,11 @@ func buildJSScanState(ctx context.Context, grammar *sitter.Language, parseSrc []
 	defer parser.Close()
 	parser.SetLanguage(grammar)
 	tree, err := parser.ParseCtx(parseCtx, nil, parseSrc)
+	if err == nil && tree != nil {
+		// Match the symbol parse so JSX text like "Tom & N.g() & Co"
+		// cannot become a namespace call during error recovery.
+		tree, _, err = reparseJSXBareAmpersands(parseCtx, parser, tree, parseSrc)
+	}
 	if tree != nil {
 		defer tree.Close()
 	}

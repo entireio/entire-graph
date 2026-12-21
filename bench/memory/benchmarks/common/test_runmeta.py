@@ -653,6 +653,87 @@ class ImplementationProvenanceTest(unittest.TestCase):
             recorded["digest"], "sha256:" + hashlib.sha256(b"default bridge\n").hexdigest()
         )
 
+    def test_copied_source_tracks_paths_and_bytes_without_git(self) -> None:
+        with tempfile.TemporaryDirectory() as root, \
+                patch.dict(os.environ, {"GRAPHIFY_SOURCE": root}), \
+                patch.object(subprocess, "run", side_effect=FileNotFoundError):
+            def record():
+                return runmeta.implementation_provenance()["GRAPHIFY_SOURCE"]
+
+            source = Path(root) / "impl.py"
+            source.write_bytes(b"one")
+            first = record()
+            self.assertEqual(first["commit"], "")
+            self.assertTrue(first["source_digest"].startswith("sha256:"))
+            cache = Path(root) / ".venv"
+            cache.mkdir()
+            (cache / "ignored.py").write_bytes(b"ignored")
+            (Path(root) / "output.bin").write_bytes(b"ignored")
+            self.assertEqual(record(), first)
+            source.write_bytes(b"two")
+            second = record()
+            self.assertNotEqual(first, second)
+            source.rename(Path(root) / "other.py")
+            self.assertNotEqual(second, record())
+
+    def test_copied_source_does_not_inherit_an_enclosing_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            def git(*args):
+                subprocess.run(("git",) + args, cwd=root, capture_output=True, check=True)
+            git("init", "-q")
+            (root / ".gitignore").write_text("copy/\n", encoding="utf-8")
+            git("add", ".gitignore")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+            copy = root / "copy"
+            copy.mkdir()
+            with patch.dict(os.environ, {"GRAPHIFY_SOURCE": str(root)}):
+                checkout = runmeta.implementation_provenance()["GRAPHIFY_SOURCE"]
+                self.assertTrue(checkout["commit"])
+                self.assertNotIn("source_digest", checkout)
+            with patch.dict(os.environ, {"GRAPHIFY_SOURCE": str(copy)}):
+                (copy / "impl.py").write_bytes(b"one")
+                first = runmeta.implementation_provenance()["GRAPHIFY_SOURCE"]
+                (copy / "impl.py").write_bytes(b"two")
+                second = runmeta.implementation_provenance()["GRAPHIFY_SOURCE"]
+            self.assertEqual(first["commit"], "")
+            self.assertNotEqual(first["source_digest"], second["source_digest"])
+
+    @unittest.skipIf(os.name == "nt", "symlinks may require elevated privileges")
+    def test_copied_source_rejects_a_linked_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            link = Path(tempdir) / "link"
+            target = Path(tempdir) / "target"
+            target.mkdir()
+            link.symlink_to(target, target_is_directory=True)
+            with patch.dict(os.environ, {"GRAPHIFY_SOURCE": str(link)}), self.assertRaises(ValueError):
+                runmeta.implementation_provenance()
+
+    def test_source_budget_never_produces_a_partial_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)
+            (path / "a.py").write_bytes(b"ab")
+            (path / "b.py").write_bytes(b"cd")
+            with patch.object(runmeta, "_UNTRACKED_MAX_FILES", 1), self.assertRaises(ValueError):
+                runmeta._source_digest(path)
+            with patch.object(runmeta, "_UNTRACKED_MAX_BYTES", 3), self.assertRaises(ValueError):
+                runmeta._source_digest(path)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires a POSIX FIFO")
+    def test_source_digest_rejects_special_files(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            os.mkfifo(Path(root) / "pipe.py")
+            with self.assertRaises(ValueError):
+                runmeta._source_digest(Path(root))
+
+    @unittest.skipIf(os.name == "nt", "symlinks may require elevated privileges")
+    def test_source_digest_does_not_follow_links(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)
+            (path / "loop").symlink_to(path, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                runmeta._source_digest(path)
+
     def test_the_default_source_checkout_is_bound(self) -> None:
         """An arm that sets no override still imports a specific checkout."""
         module = types.SimpleNamespace(_DEFAULT_SOURCE="/repos/graphify")
@@ -664,6 +745,13 @@ class ImplementationProvenanceTest(unittest.TestCase):
         self.assertEqual(recorded["path"], runmeta._fingerprint("/repos/graphify"))
         self.assertEqual(recorded["source"], "default")
         self.assertIn("commit", recorded)
+
+    def test_missing_source_is_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            missing = Path(tempdir) / "missing"
+            with patch.dict(os.environ, {"GRAPHIFY_SOURCE": str(missing)}):
+                recorded = runmeta.implementation_provenance()["GRAPHIFY_SOURCE"]
+            self.assertEqual(recorded["source_digest"], "unavailable")
 
     def test_a_rebuilt_binary_is_not_reported_as_the_original(self) -> None:
         """capture() runs at four metadata sites, hours apart; a binary can be

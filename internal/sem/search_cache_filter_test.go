@@ -198,12 +198,7 @@ func TestSelectiveDerivationRanksLikeColdSearch(t *testing.T) {
 	}
 }
 
-// TestSelectiveDerivationRecountsUnmergedDataFlowEdges pins that the filtered
-// view keeps the W_DATA_FLOW_EVIDENCE_UNMERGED disclosure for exactly the edges
-// it retains, as a direct build of the selection reports it. The complete
-// graph's own warning counts the whole tree; copying it would overstate, and
-// dropping it hides one-sided evidence on edges the view still serves.
-func TestSelectiveDerivationRecountsUnmergedDataFlowEdges(t *testing.T) {
+func TestSelectiveDerivationPreservesMergedDataFlowEvidence(t *testing.T) {
 	repo := t.TempDir()
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")
@@ -236,14 +231,13 @@ func delta(d int) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := unmergedWarningDetail(full.Header.Warnings); !strings.HasPrefix(got, "4 DATA_FLOWS edge(s)") {
-		t.Fatalf("premise lost: complete graph unmerged warning = %q, want 4 edges", got)
-	}
+	checkMergedDataFlows(t, full, 4)
 	options := ProviderSnapshotOptions{Profile: ProfileFull, OnlyFiles: []string{"flow/selected.go"}}
 	direct, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", options)
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := checkMergedDataFlows(t, direct, 2)
 	// Derive from the in-memory snapshot and from a cache round trip: both
 	// routes serve warm queries.
 	cacheDir := t.TempDir()
@@ -262,17 +256,8 @@ func delta(d int) int {
 		if !reflect.DeepEqual(derived.Header.Warnings, direct.Header.Warnings) {
 			t.Fatalf("%s: derived warnings %v, want the direct build's %v", name, derived.Header.Warnings, direct.Header.Warnings)
 		}
-		if got := unmergedWarningDetail(derived.Header.Warnings); !strings.HasPrefix(got, "2 DATA_FLOWS edge(s)") {
-			t.Fatalf("%s: derived unmerged warning = %q, want the 2 retained edges", name, got)
+		if got := checkMergedDataFlows(t, derived, 2); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: derived flows %+v, want %+v", name, got, want)
 		}
 	}
-}
-
-func unmergedWarningDetail(warnings []ProviderWarning) string {
-	for _, warning := range warnings {
-		if warning.Code == "W_DATA_FLOW_EVIDENCE_UNMERGED" {
-			return warning.Detail
-		}
-	}
-	return ""
 }

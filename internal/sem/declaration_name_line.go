@@ -227,6 +227,34 @@ func entityNameLineWithin(entity Entity) int {
 	return 0
 }
 
+// entityDeclarationLineWithin is entity.declarationLine when a wrapper moved StartLine above it and
+// it still lies inside the entity's span, else 0, so relationStartLine falls back to StartLine.
+func entityDeclarationLineWithin(entity Entity) int {
+	if entity.StartLine > 0 && entity.declarationLine > entity.StartLine && entity.declarationLine <= entity.EndLine {
+		return entity.declarationLine
+	}
+	return 0
+}
+
+// entityRelationStartLine is relationStartLine for an entity that is not a symbol record yet.
+func entityRelationStartLine(entity Entity) int {
+	if line := entityDeclarationLineWithin(entity); line > 0 {
+		return line
+	}
+	return entity.StartLine
+}
+
+// relationStartLine is the first line the relation scans read for symbol: the declaration's own
+// first line, below any decorator or template head that StartLine includes. Those wrapper lines
+// stay with the code around the symbol, as they were before symbols started at their wrapper, so
+// the span search shows grows without moving a single relation.
+func relationStartLine(symbol SymbolRecord) int {
+	if symbol.StartLine > 0 && symbol.declarationLine > symbol.StartLine && symbol.declarationLine <= symbol.EndLine {
+		return symbol.declarationLine
+	}
+	return symbol.StartLine
+}
+
 // NameLine is the parser's line for the token that names the symbol, 0 when unknown.
 func (symbol SymbolRecord) NameLine() int {
 	return symbol.nameLine

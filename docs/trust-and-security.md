@@ -34,7 +34,10 @@ other is installation.
   remain usable without trusting unrelated repositories. The bounded
   repository-metadata preflight rejects active repository-local
   `[include]` and `[includeIf]` sections, including in an enabled
-  `config.worktree`. Repository-local configuration remains available for
+  `config.worktree`, except a single plain `[include]` in the repository
+  config that names a regular file beside it by bare filename; that file is
+  opened with the same rooted checks and its contents are checked in Git's
+  order. Repository-local configuration remains available for
   structural settings Git needs; active `core.worktree` paths are checked by
   the same rooted preflight. Active partial-clone/promisor configuration is
   admitted only when the Git that runs in the repository is proven to honour
@@ -71,8 +74,22 @@ other is installation.
   filesystem fallback only after the preflight finishes checking every other
   directory. Unreadable local subtrees retain the fallback's warned omission,
   while the preflight continues across every other reachable directory. A
-  traversable redirect, mount boundary, cancellation, or traversal ceiling
-  fails closed. Every earlier Git failure also passes through this safety gate
+  traversable redirect, mount boundary, cancellation, or traversal ceiling fails
+  closed, with one exception on Linux: a directory that is itself a mount point,
+  such as a sandbox's read-only bind mount inside the checkout, is never opened.
+  The preflight then declines Git enumeration, the bounded filesystem fallback
+  prunes that directory unread and discloses it as `W_WALK_MOUNT_SKIPPED`, reads
+  of any path at or below it are refused, every read opens its file refusing
+  any symlink or mount crossing on the way (so a directory replaced by a link
+  after the listing cannot lead into the mount), neither the
+  repository-ignore accounting walk nor the `.git` pointer sweep over pruned
+  trees enters it, working-tree `git grep` is not used for that run, and
+  Git-structured directories elsewhere in the tree are excluded as if a `.git`
+  pointer inside the mount had named them. The skip is granted only on a fresh
+  read of the mount table. A mount met below a directory already admitted, an
+  unreadable mount table, a renamed repository root, and mount boundaries on
+  other platforms still
+  fail closed. Every earlier Git failure also passes through this safety gate
   before the filesystem fallback begins. Under Go's legacy Windows reparse-mode
   compatibility, mount points surface as symlinks instead; both filesystem
   fallbacks apply their no-follow rule before considering a directory entry.
@@ -190,6 +207,12 @@ these rules existed misses instead of re-emitting the paths it named.
 
 ## What it writes
 
+- When pending `DATA_FLOWS` evidence exceeds a 4 MiB accounting budget,
+  the relation scan uses a private `entire-graph-flows-*` directory under
+  the system temporary directory. Its SQLite database holds pending relation
+  records, including identifiers, source paths and evidence details. Graph
+  closes and removes it on success, failure or cancellation. A forced process
+  termination can leave the directory behind. A spill failure aborts the scan.
 - Derivative caches, under `--cache-dir`, else `ENTIRE_PLUGIN_DATA_DIR`, else
   (for most query commands) the per-user cache directory. Cache entries are
   compressed snapshots rebuilt from repository state; deleting them costs a
