@@ -280,6 +280,30 @@ them; pushing a `v*` tag also publishes the GitHub release and `checksums.txt`.
 Release notes come from the tag's `CHANGELOG.md` section when one exists, and
 fall back to auto-generated commit notes otherwise, which is the path nightly
 prereleases take.
+
+### Updating the semantic diff runner
+
+The hosted trail runner uses a pinned stable Linux release so it can run
+without the Entire CLI or a build of the pull request. After publishing a
+stable release, download its `checksums.txt` and both Linux archives into
+a clean directory. Verify them before updating the pin.
+
+```sh
+tag=v0.6.0  # replace with the new stable tag
+gh release download "$tag" --repo entireio/entire-graph -p checksums.txt -p '*_linux_*.tar.gz'
+grep '_linux_.*tar.gz$' checksums.txt | sha256sum -c -
+```
+
+Update the version in the download URL and both SHA-256 values in
+[`trail-semantic-diff.json`](../.entire/runners/trail-semantic-diff.json).
+Use the published amd64 digest for x86_64 and arm64 for aarch64. Update
+the URL and expected digests in
+[`TestSemanticDiffStandaloneGraph`](../internal/cli/trail_graph_bootstrap_test.go)
+from the same manifest. Run `go test ./internal/cli -run '^TestSemanticDiffStandaloneGraph$'`
+on Linux. After the change reaches the default branch, trigger the runner
+on an open trail and check the producer version and revision pair in the
+summary. A textual fallback means the Graph run was unsuccessful.
+
 ## Graph health
 
 `entire graph health` always reports indexing health, including `ok`. The default
