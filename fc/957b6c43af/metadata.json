@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "fc957b6c43af",
+  "strategy": "manual-commit",
+  "branch": "codex/graph-trail-bootstrap",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/operations.md",
+    "internal/cli/trail_graph_bootstrap_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/fc/957b6c43af/0/metadata.json",
+      "transcript": "/fc/957b6c43af/0/full.jsonl",
+      "compact_transcript": "/fc/957b6c43af/0/transcript.jsonl",
+      "content_hash": "/fc/957b6c43af/0/content_hash.txt",
+      "prompt": "/fc/957b6c43af/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 18239,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5276785,
+    "output_tokens": 6772,
+    "api_call_count": 31
+  },
+  "redaction": {
+    "replacements": 5784,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 18,
+      "credentialed_uri": 10,
+      "entropy": 5807,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

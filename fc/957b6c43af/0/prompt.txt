@@ -1,0 +1,3 @@
+<send_user_message_question_reply>
+[{"questionItemId":"[\"request_user_input_async\",\"call_5c975f1460944b3db08e93915a8c38e4\",0]","question":"Do you approve marking #452 ready and merging it once CI and the eight-agent review are clean? Entire only loads runner changes from main, so this is needed to verify the live run on #388. Your final-approval requirement still applies separately to #388.","answer":"Mark #452 ready, wait for approval to merge"}]
+</send_user_message_question_reply>
