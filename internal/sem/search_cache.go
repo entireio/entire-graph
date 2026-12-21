@@ -312,6 +312,12 @@ func loadOrBuildSearchSnapshotPersisting(
 	preloadedFull *preloadedCompleteSnapshot,
 	persistBuilt bool,
 ) (ProviderSnapshot, bool, error) {
+	// A query may spool only a complete build published under the lock.
+	// Keep every uncached path and cache read on its ordinary full loader.
+	var querySpool *indexSpool
+	if persistBuilt {
+		querySpool, options.indexSpool = options.indexSpool, nil
+	}
 	if options.Profile == "" {
 		options.Profile = ProfileFull
 	}
@@ -551,8 +557,18 @@ func loadOrBuildSearchSnapshotPersisting(
 		if beforeColdCompleteBuild != nil {
 			beforeColdCompleteBuild()
 		}
+		if querySpool != nil {
+			querySpool.entry = entry
+			options.indexSpool = querySpool
+		}
 	}
 	snapshot, err := BuildProviderSnapshotWithOptions(ctx, repo, providerVersion, options)
+	if err != nil && querySpool.active() && querySpool.scratchFailed && ctx.Err() == nil {
+		// A scratch write failure must not make an optional cache mandatory.
+		querySpool.close()
+		options.indexSpool = nil
+		snapshot, err = BuildProviderSnapshotWithOptions(ctx, repo, providerVersion, options)
+	}
 	if err != nil {
 		if options.coldComplete.required && ctx.Err() == nil {
 			return ProviderSnapshot{}, false, errColdCompleteUnavailable
@@ -585,6 +601,15 @@ func loadOrBuildSearchSnapshotPersisting(
 			// instead of reading the store. A sidecar failure is surfaced on
 			// the snapshot this call returns; the gz entry stays best effort.
 			storeErr, _ := writeSearchSnapshotAndStore(ctx, entry, cache)
+			if querySpool.active() {
+				snapshot, err = cache.querySnapshot(ctx)
+				if err != nil {
+					if ctx.Err() != nil {
+						return ProviderSnapshot{}, false, ctx.Err()
+					}
+					return ProviderSnapshot{}, false, errLazySearchGraph
+				}
+			}
 			snapshot = withSearchStoreUnavailable(snapshot, storeErr)
 		} else {
 			_ = writeSearchSnapshot(entry, cache)
@@ -1615,6 +1640,13 @@ func loadCachedSearchSnapshot(
 
 	contexts ...context.Context,
 ) (cachedSearchSnapshot, bool) {
+	if options.indexSpool != nil {
+		ctx := options.indexSpool.ctx
+		if len(contexts) > 0 && contexts[0] != nil {
+			ctx = contexts[0]
+		}
+		return readIndexSummary(ctx, entry, absRepo, commit, repositoryKey, providerVersion, tree, options)
+	}
 	cached, err := readSearchSnapshotPreferringStore(entry, contexts...)
 	if err != nil {
 		return cachedSearchSnapshot{}, false
@@ -1866,6 +1898,10 @@ func localIDRewriter(from, repositoryKey string) func(string) string {
 }
 
 func readSearchSnapshot(entry cacheEntry) (cachedSearchSnapshot, error) {
+	return readSearchSnapshotProjection(entry, nil)
+}
+
+func readSearchSnapshotProjection(entry cacheEntry, summary *indexProjection) (cachedSearchSnapshot, error) {
 	file, err := entry.open()
 	if err != nil {
 		return cachedSearchSnapshot{}, err
@@ -1877,6 +1913,12 @@ func readSearchSnapshot(entry cacheEntry) (cachedSearchSnapshot, error) {
 	}
 	defer reader.Close()
 	var cache cachedSearchSnapshot
+	if summary != nil {
+		if err := decodeIndexProjection(reader, &cache, summary); err != nil {
+			return cachedSearchSnapshot{}, err
+		}
+		return cache, nil
+	}
 	if err := decodeCacheValue(reader, &cache); err != nil {
 		return cachedSearchSnapshot{}, err
 	}
@@ -2056,5 +2098,9 @@ func writeSearchSnapshotAndStore(ctx context.Context, entry cacheEntry, cache ca
 	}
 	// Best effort, and only once the entry has landed (see writeSearchSnapshotCounts).
 	_ = writeSearchSnapshotCounts(entry, cache)
-	return writeSearchStoreSidecar(ctx, entry, digest.String(), &cache), nil
+	storeErr = writeSearchStoreSidecar(ctx, entry, digest.String(), &cache)
+	if storeErr == nil && cache.indexSpool.active() {
+		cache.indexSpool.published = digest.String()
+	}
+	return storeErr, nil
 }

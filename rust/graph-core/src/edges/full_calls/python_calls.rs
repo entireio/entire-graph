@@ -32,7 +32,7 @@ impl Calls<'_> {
                         } else {
                             top = Symbol {
                                 id: self.source.id.clone(),
-                                file_path: self.source.path.clone(),
+                                file_path: self.source.path.as_str().into(),
                                 ..Default::default()
                             };
                             &top

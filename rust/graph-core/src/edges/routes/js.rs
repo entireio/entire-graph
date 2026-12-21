@@ -606,7 +606,7 @@ app.use('/local',router);
         };
         let method = Symbol {
             kind: "method".into(),
-            container_id: owner.id.clone(),
+            container_id: owner.id.as_str().into(),
             start_line: 4,
             ..Default::default()
         };

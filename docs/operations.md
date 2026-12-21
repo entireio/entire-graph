@@ -146,6 +146,11 @@ checkout identity rewrites and failed batch reads can require the full
 snapshot. Existing v5 stores work without rebuilding. Newly written stores
 add an index on `symbols.file_path`.
 
+A cold `query --head --index-all-files` can also use this batched path
+when the complete build spills to disk and publishes a usable SQLite
+store. It still reports a cache miss. If the store cannot be used, Graph
+can load the records into memory to answer the query.
+
 ### Working-tree queries
 
 Interactive queries default to the working tree and always build a fresh
@@ -192,12 +197,19 @@ large input or the retained graph can exceed available RAM. When the OS
 cannot supply a memory estimate, Graph keeps its usual scheduling and GC
 settings.
 
-For a cold `index` or `health` build without a report, Graph can write
-symbol and relation records to a private temporary file while it sorts
-relation keys and builds the cache. Allow space for the uncompressed records
-on the cache volume. If the file cannot be created, Graph
-uses the in-memory path. Reports still need the complete snapshot in memory.
-These decisions preserve file coverage, ranking and cache identity.
+For a cold `index` or `health` build, Graph can write symbol and relation
+records to a private temporary file while it sorts relation keys and builds
+the cache. This also applies to `index --report`, which collects counts by
+symbol kind and file as it goes. Allow space for the uncompressed records
+on the cache volume. If the file cannot be created, Graph uses the in-memory
+path. These decisions preserve file coverage, ranking and cache identity.
+
+On a cache hit, `index` and `health` still validate the SQLite records and
+refresh full-profile history. They can discard each symbol and relation
+after reading it. A missing or damaged store can be rebuilt from the gzip
+entry using temporary storage. Builds with the legacy Go JSON decoder,
+checkout identity changes and unavailable temporary storage can still
+require a full snapshot in memory during repair.
 
 ### Observing cache state
 

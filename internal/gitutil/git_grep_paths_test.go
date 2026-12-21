@@ -149,3 +149,80 @@ func TestGrepTreePathsInFilesDoesNotReadExcludedBlob(t *testing.T) {
 		t.Fatalf("partial postings escaped failed batch: %q, %v", got, err)
 	}
 }
+
+func TestGrepTreeCompactsOnlyCompleteDirectories(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	// The root contains a decoy with the same name as a selected subtree.
+	files := []string{"src/a b.go", "src/b.go", "src-extra/c.go", "src-extra/nested/a.go", "src-extra/nested/b.go"}
+	wantSpecs := []string{"src", "src-extra/c.go", "src-extra/nested"}
+	if runtime.GOOS != "windows" {
+		files = append(files, ":(exclude)[*]/a.go", ":(exclude)[*]/b.go", "src-extra/a\nb.go")
+		wantSpecs = append(wantSpecs, ":(exclude)[*]", "src-extra/a\nb.go")
+	}
+	tree := append([]string{"src-extra/ignored.go", "src2/other.go"}, files...)
+	selected := make(map[string]bool)
+	for _, name := range files {
+		selected[name] = true
+	}
+	sort.Strings(files)
+	got := compactGrepPaths(append([]string(nil), files...), selected, tree)
+	// Output follows the sorted files. A hyphen sorts before a slash.
+	sort.Strings(got)
+	sort.Strings(wantSpecs)
+	if !reflect.DeepEqual(got, wantSpecs) {
+		t.Fatalf("pathspecs = %q, want %q", got, wantSpecs)
+	}
+	for _, name := range append([]string{"../src/decoy.go"}, tree...) {
+		path := filepath.Join(repo, "project", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("// scopedNeedle "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "initial")
+	commit := gitOutput(t, repo, "rev-parse", "HEAD")
+	blob := gitOutput(t, repo, "rev-parse", "HEAD:project/src-extra/ignored.go")
+	blobPath := filepath.Join(repo, ".git", "objects", blob[:2], blob[2:])
+	if err := os.Chmod(blobPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(blobPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, textOnly := range []bool{false, true} {
+		got, err := grepTreePathsInFiles(t.Context(), filepath.Join(repo, "project"), commit, []string{"scopedNeedle", "needle", "needle"}, files, textOnly, 1)
+		if err != nil || !reflect.DeepEqual(got, files) {
+			t.Fatalf("textOnly=%v: got %q, %v, want %q", textOnly, got, err, files)
+		}
+	}
+}
+
+func TestGrepPreservesUnicodePathspecs(t *testing.T) {
+	paths := []string{"e\u0301/a", "e\u0301/b", "other/a", "other/b"}
+	selected := map[string]bool{"e\u0301/a": true, "e\u0301/b": true, "other/a": true, "other/b": true}
+	tree := append([]string{"é/excluded"}, paths...)
+	got := compactGrepPaths(paths, selected, tree)
+	want := []string{"e\u0301/a", "e\u0301/b", "other"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("pathspecs = %q, want %q", got, want)
+	}
+}
+
+func TestMinimalGrepPatterns(t *testing.T) {
+	patterns := []string{"readFile", "i", "İ", "Read", "read", "read", "fileİ", ""}
+	if got, want := minimalGrepPatterns(patterns), []string{"i", "İ", "Read", "read", ""}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("patterns = %q, want %q", got, want)
+	}
+	for _, invalid := range []string{"abc\nxyz", "abc\x00", "abc\xff"} {
+		patterns := []string{"abc", invalid}
+		if got := minimalGrepPatterns(patterns); !reflect.DeepEqual(got, patterns) {
+			t.Fatalf("invalid pattern was removed: %q", got)
+		}
+	}
+}

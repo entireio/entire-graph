@@ -17,10 +17,24 @@ import (
 // PreindexProviderSnapshot. Callers that need only counts and diagnostics let
 // us spool the two largest record families to disk during a cold build.
 func PreindexProviderSummary(ctx context.Context, repo, version string, options ProviderSnapshotOptions, cacheDir string) (SnapshotHeader, bool, error) {
-	spool := &indexSpool{ctx: ctx, growth: membudget.Growth}
+	return PreindexProviderReport(ctx, repo, version, options, cacheDir, nil)
+}
+
+// PreindexProviderReport additionally collects symbol counts for the index
+// report. Each attempt replaces any counts left by an earlier call.
+func PreindexProviderReport(ctx context.Context, repo, version string, options ProviderSnapshotOptions, cacheDir string, counts *IndexSymbolCounts) (SnapshotHeader, bool, error) {
+	if counts != nil {
+		*counts = IndexSymbolCounts{}
+	}
+	spool := &indexSpool{ctx: ctx, growth: membudget.Growth, counts: counts}
 	defer spool.close()
 	options.indexSpool = spool
 	snapshot, hit, err := PreindexProviderSnapshot(ctx, repo, version, options, cacheDir)
+	if counts != nil && err == nil && !spool.active() {
+		for _, symbol := range snapshot.Symbols {
+			counts.Add(symbol.Kind, symbol.FilePath)
+		}
+	}
 	return snapshot.Header, hit, err
 }
 
@@ -28,6 +42,10 @@ func PreindexProviderSummary(ctx context.Context, repo, version string, options 
 // must be sorted before publication. Keep the public records on disk. Retain
 // private cache metadata and only the keys and offsets needed for ordering.
 type indexSpool struct {
+	scratchFailed     bool
+	queryStore        *searchSelectionStore
+	published         string
+	counts            *IndexSymbolCounts
 	entry             cacheEntry
 	directory         *os.Root
 	name              string
@@ -84,6 +102,9 @@ func (s *indexSpool) active() bool { return s != nil && s.file != nil }
 
 func (s *indexSpool) start(files int) {
 	s.close()
+	if s.counts != nil {
+		*s.counts = IndexSymbolCounts{}
+	}
 	// Source count is available before either engine starts parsing. Use
 	// a conservative estimate for retained rows, strings and slice growth,
 	// leaving room for the resolver, sidecar and other processes. Never cap
@@ -93,6 +114,10 @@ func (s *indexSpool) start(files int) {
 	if growth <= 0 || int64(files) <= growth/bytesPerFile {
 		return
 	}
+	s.open()
+}
+
+func (s *indexSpool) open() {
 	// Keep derived data inside the same confined directory as the finished
 	// entry. The system temp directory can itself be memory-backed. If the
 	// scratch file is unavailable, the ordinary path can still try to build
@@ -125,7 +150,7 @@ func (s *indexSpool) close() {
 			_ = s.directory.Remove(s.name)
 			_ = s.directory.Close()
 		}
-		*s = indexSpool{ctx: s.ctx, growth: s.growth, entry: s.entry}
+		*s = indexSpool{ctx: s.ctx, growth: s.growth, entry: s.entry, counts: s.counts}
 	}
 }
 
@@ -146,6 +171,9 @@ func (s *indexSpool) writeRow(record any) error {
 	}
 	n, err := s.out.Write(s.row.Bytes())
 	s.offset += int64(n)
+	if err != nil {
+		s.scratchFailed = true
+	}
 	return err
 }
 
@@ -157,6 +185,7 @@ func (s *indexSpool) addSymbol(symbol SymbolRecord) error {
 	}
 	s.symbolEnd = s.offset
 	s.symbols++
+	s.counts.Add(symbol.Kind, symbol.FilePath)
 	s.meta.addSymbolMetadata(symbol)
 	return nil
 }
@@ -191,11 +220,13 @@ func (s *indexSpool) boundarySymbols(r RelationRecord, externalID string) (map[s
 	offset := s.ids.at(i).symbolOffset
 	if s.symbolEnd > s.offset-int64(s.out.Buffered()) {
 		if err := s.out.Flush(); err != nil {
+			s.scratchFailed = true
 			return nil, err
 		}
 	}
 	var symbol SymbolRecord
 	if err := json.NewDecoder(io.NewSectionReader(s.file, offset, s.symbolEnd-offset)).Decode(&symbol); err != nil {
+		s.scratchFailed = true
 		return nil, err
 	}
 	return map[string]*SymbolRecord{source: &symbol}, nil
@@ -221,6 +252,7 @@ func (s *indexSpool) finish(stats ProviderStats) error {
 		return err
 	}
 	if err := s.out.Flush(); err != nil {
+		s.scratchFailed = true
 		return err
 	}
 	if s.symbols != stats.Symbols || s.refs.n != stats.Relations {
@@ -303,4 +335,42 @@ func (cache *cachedSearchSnapshot) forEachIndexRelation(ctx context.Context, vis
 		i++
 		return visit(&r)
 	})
+}
+
+func newQuerySpool(ctx context.Context) *indexSpool {
+	return &indexSpool{ctx: ctx, growth: membudget.Growth}
+}
+
+// querySnapshot hands the freshly built graph to scoring. Use exactly the
+// sidecar we published, not a concurrent replacement. Both artifacts are
+// best effort: replay scratch if either failed or the store isn't usable.
+func (cache *cachedSearchSnapshot) querySnapshot(ctx context.Context) (ProviderSnapshot, error) {
+	s := cache.indexSpool
+	if s.published != "" {
+		exact, db, err := openExactSearchStoreForEntry(ctx, s.entry, cache.Tree, cacheEntry.digest, false)
+		if err == nil {
+			store := &searchSelectionStore{db: db, symbolsTotal: s.symbols}
+			if exact.entryDigest == s.published && store.supportsBatchedSearch(ctx) {
+				s.queryStore = store
+				return cache.Snapshot, nil
+			}
+			_ = db.Close()
+		}
+	}
+	cache.Snapshot.Symbols = make([]SymbolRecord, 0, s.symbols)
+	if err := cache.forEachIndexSymbol(ctx, func(symbol *SymbolRecord) error {
+		cache.Snapshot.Symbols = append(cache.Snapshot.Symbols, *symbol)
+		return nil
+	}); err != nil {
+		return ProviderSnapshot{}, err
+	}
+	cache.Snapshot.Relations = make([]RelationRecord, 0, s.refs.n)
+	if err := cache.forEachIndexRelation(ctx, func(relation *RelationRecord) error {
+		cache.Snapshot.Relations = append(cache.Snapshot.Relations, *relation)
+		return nil
+	}); err != nil {
+		return ProviderSnapshot{}, err
+	}
+	restoreCachedSearchInternals(cache)
+	return cache.Snapshot, nil
 }

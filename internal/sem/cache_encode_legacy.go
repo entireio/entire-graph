@@ -33,3 +33,15 @@ func decodeCacheValue(r io.Reader, value any) error {
 	}
 	return nil
 }
+
+func decodeIndexProjection(r io.Reader, cache *cachedSearchSnapshot, projection *indexProjection) error {
+	if err := decodeCacheValue(r, cache); err != nil {
+		return err
+	}
+	for _, symbol := range cache.Snapshot.Symbols {
+		projection.counts.Add(symbol.Kind, symbol.FilePath)
+	}
+	projection.relations = storedRelationCountsOf(cache.Snapshot.Relations)
+	cache.Snapshot.Symbols, cache.Snapshot.Relations = nil, nil
+	return nil
+}

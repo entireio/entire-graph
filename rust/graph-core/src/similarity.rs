@@ -48,33 +48,63 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut ids = Vec::new();
     let mut signatures = Vec::new();
     for f in files {
-        let lines: Vec<_> = f
-            .content
-            .split(|&b| b == b'\n')
-            .map(|l| l.len() + 1)
-            .scan(0usize, |pos, n| {
-                let i = *pos;
-                *pos += n;
-                Some(i)
-            })
-            .collect();
-        for s in &f.symbols {
-            if !matches!(s.kind.as_str(), "function" | "method") {
-                continue;
-            }
-            let Some(&start) = lines.get(s.start_line.wrapping_sub(1)) else {
-                continue;
-            };
-            let end = lines.get(s.end_line).map_or(f.content.len(), |i| i - 1);
-            let Some(block) = f.content.get(start..end) else {
-                continue;
-            };
-            if let Some(sig) = signature(&String::from_utf8_lossy(block)) {
-                ids.push(&s.id);
-                signatures.push(sig);
-            }
+        sketch(&f.content, &f.symbols, |s, sig| {
+            ids.push(s.id.as_str());
+            signatures.push(sig);
+        });
+    }
+    emit_pairs(&ids, &signatures, emit);
+}
+
+// A provider request can give up ownership after the other resolvers finish.
+// Move just the eligible IDs into the sketch table and drop each file as we go.
+pub(crate) fn resolve_owned(mut files: Vec<File>, emit: &mut dyn FnMut(Relation)) {
+    files.retain(|f| !f.symbols.is_empty());
+    files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    let mut ids = Vec::new();
+    let mut signatures = Vec::new();
+    for f in files {
+        sketch(&f.content, f.symbols, |s, sig| {
+            ids.push(s.id);
+            signatures.push(sig);
+        });
+    }
+    emit_pairs(&ids, &signatures, emit);
+}
+
+fn sketch<S: std::borrow::Borrow<Symbol>>(
+    content: &[u8],
+    symbols: impl IntoIterator<Item = S>,
+    mut add: impl FnMut(S, [u64; 64]),
+) {
+    let lines: Vec<_> = content
+        .split(|&b| b == b'\n')
+        .map(|l| l.len() + 1)
+        .scan(0usize, |pos, n| {
+            let i = *pos;
+            *pos += n;
+            Some(i)
+        })
+        .collect();
+    for symbol in symbols {
+        let s = symbol.borrow();
+        if !matches!(s.kind.as_str(), "function" | "method") {
+            continue;
+        }
+        let Some(&start) = lines.get(s.start_line.wrapping_sub(1)) else {
+            continue;
+        };
+        let end = lines.get(s.end_line).map_or(content.len(), |i| i - 1);
+        let Some(block) = content.get(start..end) else {
+            continue;
+        };
+        if let Some(sig) = signature(&String::from_utf8_lossy(block)) {
+            add(symbol, sig);
         }
     }
+}
+
+fn emit_pairs(ids: &[impl AsRef<str>], signatures: &[[u64; 64]], emit: &mut dyn FnMut(Relation)) {
     let mut pairs = HashSet::new();
     let mut buckets = Vec::with_capacity(ids.len());
     'bands: for start in (0..64).step_by(4) {
@@ -114,8 +144,8 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             continue;
         }
         emit(Relation {
-            from_id: ids[a].min(ids[b]).clone(),
-            to_id: ids[a].max(ids[b]).clone(),
+            from_id: ids[a].as_ref().min(ids[b].as_ref()).to_owned(),
+            to_id: ids[a].as_ref().max(ids[b].as_ref()).to_owned(),
             kind: "SIMILAR_TO".into(),
             confidence: (score * 100.).round() / 100.,
             reason: "near-duplicate symbol body (MinHash estimate)".into(),
@@ -164,5 +194,34 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert!(rows[0].from_id < rows[0].to_id);
         assert_eq!(rows[0].confidence, 1.);
+
+        // Owned input must emit the same pairs in the same order, including
+        // with unsorted, empty and ineligible files in the stream.
+        inv.files.push(File {
+            path: "middle".into(),
+            content: body.to_vec(),
+            symbols: vec![
+                Symbol {
+                    id: "another".into(),
+                    kind: "method".into(),
+                    start_line: 1,
+                    end_line: 1,
+                    ..Default::default()
+                },
+                Symbol::default(),
+            ],
+            ..Default::default()
+        });
+        inv.files.push(File::default());
+        inv.files.reverse();
+        rows.clear();
+        resolve(&inv, &mut |r| rows.push(r));
+        let mut owned = Vec::new();
+        resolve_owned(inv.files, &mut |r| owned.push(r));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            serde_json::to_vec(&rows).unwrap(),
+            serde_json::to_vec(&owned).unwrap()
+        );
     }
 }

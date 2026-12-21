@@ -1446,7 +1446,21 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		indexLatency += time.Since(indexStarted)
 	} else if !cacheHit {
 		indexStarted = time.Now()
+		// Exhaustive committed searches can score the store just published by
+		// a cold build, without retaining its entire graph through scoring.
+		if options.IndexAllFiles && !options.eagerGraph && !options.Worktree && !searchCacheDisabled &&
+			options.CacheDir != "" && len(snapshotOptions.OnlyFiles) == 0 && searchStoreEnabled() {
+			snapshotOptions.indexSpool = newQuerySpool(ctx)
+		}
 		snapshot, cacheHit, err = loadOrBuildSearchGraphSnapshot(ctx, repo, providerVersion, snapshotOptions, options.CacheDir, searchCacheDisabled)
+		if spool := snapshotOptions.indexSpool; spool != nil {
+			if store := spool.queryStore; store != nil {
+				defer store.db.Close()
+				graph = &lazySearchGraph{ctx: ctx, store: store, pool: newSnapshotStrings(snapshot.Files)}
+			}
+			spool.close()
+			snapshotOptions.indexSpool = nil
+		}
 		if errors.Is(err, errColdCompleteUnavailable) && !options.coldCompleteUnavailable {
 			// No complete snapshot can serve the warm selection: the cache
 			// generation is unreadable, the cache policy changed, HEAD moved, or

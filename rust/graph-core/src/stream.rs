@@ -222,7 +222,7 @@ impl<W: Write> Stream<W> {
         if !sources.is_empty() {
             for f in &inv.files {
                 if let Some(slot) = sources.get_mut(f.id.as_str()) {
-                    *slot = Some((&f.path, 1, 1, &f.path, &f.language, ""))
+                    *slot = Some((f.path.as_str(), 1, 1, &f.path, f.language.as_str(), ""))
                 }
                 for s in &f.symbols {
                     if let Some(slot) = sources.get_mut(s.id.as_str()) {

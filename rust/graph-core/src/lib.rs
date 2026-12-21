@@ -142,10 +142,11 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
     out.header(&inv, full)?;
     populate(&mut inv);
     symbols::registration_aliases(&mut inv);
-    for f in &inv.files {
+    for f in &mut inv.files {
         out.row(f)?;
-        for s in &f.symbols {
+        for s in &mut f.symbols {
             out.row(s)?;
+            s.release_wire_fields();
         }
     }
     let mut seen = HashSet::new();
@@ -229,7 +230,11 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
         status = out.row(&r);
         *counts.entry(r.kind).or_default() += 1usize;
     };
-    resolve_relations(&mut inv, &mut emit);
+    resolve_base_relations(&mut inv, &mut emit);
+    if full {
+        // History, external endpoints and the summary still borrow the inventory.
+        similarity::resolve(&inv, &mut emit);
+    }
     let history_error = if full {
         inventory::history::resolve(&inv, &mut emit).err()
     } else {
@@ -255,9 +260,9 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
     out.flush()
 }
 
-/// Resolve semantic edges in stream order. The caller handles history, edge
+/// Resolve semantic edges preceding similarity in stream order. The caller handles history, edge
 /// deduplication, profile-specific wire projection and output errors.
-pub(crate) fn resolve_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
+fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
     let full = inv.full;
     let mut bridges = edges::services::Bridges::default();
     let mut observe = |r: Relation| {
@@ -303,6 +308,7 @@ pub(crate) fn resolve_relations(inv: &mut Inventory, mut emit: impl FnMut(Relati
             .map(|s| s.name.clone()),
     );
     let failures = edges::resolve_masked(inv, &mut observe, &routes.masks, &routes.handled);
+    drop(routes);
     if !failures.is_empty() {
         inv.failures.extend(failures);
         inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
@@ -343,8 +349,5 @@ pub(crate) fn resolve_relations(inv: &mut Inventory, mut emit: impl FnMut(Relati
         } else {
             fallback::configs(f, &mut emit)
         }
-    }
-    if full {
-        similarity::resolve(inv, &mut emit);
     }
 }

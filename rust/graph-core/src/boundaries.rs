@@ -201,20 +201,18 @@ pub fn append(key: &str, file: &File, symbols: &mut Vec<Symbol>) {
             });
         Symbol {
             id: format!("{key}:{}:{}:{kind}:{name}", file.language, file.path),
-            record_type: "symbol",
-            stable_id_version: "compound-v1",
             kind: kind.into(),
             name: name.into(),
             qualified_name: name.into(),
-            file_path: file.path.clone(),
-            language: file.language.clone(),
+            file_path: file.path.as_str().into(),
+            language: file.language.as_str().into(),
             start_line: source.map_or(1, |s| s.start_line),
             end_line: source.map_or(1, |s| s.end_line),
-            container_id: source.map_or_else(String::new, |s| s.id.clone()),
+            container_id: source.map(|s| s.id.as_str().into()).unwrap_or_default(),
             source_start_byte: source.map_or(0, |s| s.source_start_byte),
             source_end_byte: source.map_or(0, |s| s.source_end_byte),
             signature: format!("{kind} {name}"),
-            body_hash: hash(&normalize(&String::from_utf8_lossy(&file.content))),
+            body_hash: hash(&normalize(&String::from_utf8_lossy(&file.content))).into(),
             ..Default::default()
         }
     };
@@ -229,7 +227,7 @@ pub fn append(key: &str, file: &File, symbols: &mut Vec<Symbol>) {
             ),
             kind: "tool".into(),
             signature: format!("tool {}", source.qualified_name),
-            container_id: source.id.clone(),
+            container_id: source.id.as_str().into(),
             // The synthetic tool has its own signature, with no parameters.
             parameter_names: None,
             signature_types: None,

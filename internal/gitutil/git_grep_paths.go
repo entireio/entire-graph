@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // GrepTreePathsInFiles is GrepTreePaths restricted to the supplied repository-
@@ -42,10 +43,12 @@ func grepTreePathsInFiles(ctx context.Context, repo, treeish string, patterns, f
 	if len(files) == 0 || len(patterns) == 0 {
 		return []string{}, nil
 	}
+	patterns = minimalGrepPatterns(patterns)
 	// Sorting and deduplicating keeps batches and their result order stable even
 	// when the inventory came from a map. Do not mutate the caller's inventory.
 	seen := make(map[string]bool, len(files))
 	paths := make([]string, 0, len(files))
+	pathBytes := 0
 	for _, path := range files {
 		if path == "" || strings.ContainsRune(path, '\x00') {
 			return nil, errors.New("git grep file name is empty or contains NUL")
@@ -53,9 +56,19 @@ func grepTreePathsInFiles(ctx context.Context, repo, treeish string, patterns, f
 		if !seen[path] {
 			seen[path] = true
 			paths = append(paths, path)
+			pathBytes += len(":(literal)") + len(path) + 1
 		}
 	}
 	sort.Strings(paths)
+	// Each batch makes Git walk the tree and compare its entries against
+	// hundreds of pathspecs again. For an immutable revision an inexpensive
+	// name-only listing proves which subtrees can be searched in their entirety.
+	// Never infer coverage from a moving ref, nor read blob sizes to prove it.
+	if pathBytes > batchBytes && isObjectName(treeish) {
+		if tree, err := ListFiles(ctx, repo, treeish); err == nil {
+			paths = compactGrepPaths(paths, seen, tree)
+		}
+	}
 	matches := make([]string, 0)
 	for start := 0; start < len(paths); {
 		if err := ctx.Err(); err != nil {
@@ -80,4 +93,78 @@ func grepTreePathsInFiles(ctx context.Context, repo, treeish string, patterns, f
 	}
 	sort.Strings(matches)
 	return matches, nil
+}
+
+// minimalGrepPatterns applies only to fixed-string OR queries that list files.
+// For example, "read" already selects every file that "readFile" selects.
+// Retain Git's locale and case folding by requiring literal containment. Keep
+// the original argv for malformed or multi-line expressions.
+func minimalGrepPatterns(patterns []string) []string {
+	if len(patterns) < 2 {
+		return patterns
+	}
+	out := make([]string, 0, len(patterns))
+	for i, pattern := range patterns {
+		if !utf8.ValidString(pattern) || strings.ContainsAny(pattern, "\x00\n") {
+			return patterns
+		}
+		redundant := false
+		for j, other := range patterns {
+			if other != "" && (len(other) < len(pattern) || j < i) && strings.Contains(pattern, other) {
+				redundant = true
+				break
+			}
+		}
+		if !redundant {
+			out = append(out, pattern)
+		}
+	}
+	return out
+}
+
+// compactGrepPaths replaces contiguous runs of sorted paths with the highest
+// directory containing no unselected entries. Mixed directories retain literal
+// pathspecs for individual files and complete child directories. In particular
+// an ignored blob never has to be opened, even when the exclusion list would
+// exceed the command-line budget.
+func compactGrepPaths(paths []string, selected map[string]bool, tree []string) []string {
+	partial := make(map[string]bool)
+	count := 0
+	for _, path := range tree {
+		if selected[path] {
+			count++
+			// Git can precompose Unicode pathspec arguments on macOS.
+			// Replacing a decomposed name with a directory could select
+			// its normalized twin's entire subtree. Preserve these argv.
+			if printableASCII(path) {
+				continue
+			}
+		}
+		for i := strings.LastIndexByte(path, '/'); i >= 0; i = strings.LastIndexByte(path, '/') {
+			path = path[:i]
+			if partial[path] {
+				break
+			}
+			partial[path] = true
+		}
+	}
+	if count != len(paths) {
+		return paths // Some arguments don't name files in this tree.
+	}
+	out := paths[:0]
+	covered := ""
+	for _, path := range paths {
+		if covered != "" && strings.HasPrefix(path, covered) {
+			continue
+		}
+		for i := 0; i < len(path); i++ {
+			if path[i] == '/' && !partial[path[:i]] {
+				covered = path[:i+1]
+				path = path[:i]
+				break
+			}
+		}
+		out = append(out, path)
+	}
+	return out
 }

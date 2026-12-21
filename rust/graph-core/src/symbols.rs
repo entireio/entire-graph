@@ -94,10 +94,22 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     let mut out = Vec::<Symbol>::with_capacity(entities.len());
     let mut names = HashMap::<&str, usize>::new();
     let mut ordinals = HashMap::<String, usize>::new();
+    let file_path = SharedText::from(file.path.as_str());
+    let language = SharedText::from(file.language.as_str());
+    let mut kinds = HashMap::<&str, SharedText>::new();
+    let mut containers = HashMap::<usize, SharedText>::new();
     for (i, e) in entities.iter().enumerate() {
         let path = &file.path;
         let lang = &file.language;
-        let mut id = format!("{key}:{lang}:{path}:{}:{}", e.kind, e.name);
+        // Avoid retaining geometric growth slack on long compound IDs.
+        let mut id = String::with_capacity(
+            key.len() + lang.len() + path.len() + e.kind.len() + e.name.len() + 4,
+        );
+        for part in [key, lang, path, &e.kind] {
+            id.push_str(part);
+            id.push(':');
+        }
+        id.push_str(&e.name);
         let [defs, decls] = counts[&(e.kind.as_str(), e.name.as_str())];
         if defs > 1 || e.bodyless && (defs + decls > 1 || lang == "C++") {
             id.push_str("#sig:");
@@ -107,6 +119,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             if *ord > 1 {
                 id.push_str(&format!("#{}", *ord));
             }
+            id.shrink_to_fit();
         }
         let mut lexical = None;
         if e.start_line > 0 && e.end_line >= e.start_line {
@@ -127,7 +140,14 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             Some(p) => names.get(p).copied(),
             None => lexical,
         };
-        let container_id = owner.map(|j| out[j].id.clone()).unwrap_or_default();
+        let container_id = owner
+            .map(|j| {
+                containers
+                    .entry(j)
+                    .or_insert_with(|| out[j].id.as_str().into())
+                    .clone()
+            })
+            .unwrap_or_default();
         let name = e.name.rsplit('.').next().unwrap();
         let aliases = if !matches!(lang.as_str(), "C" | "C++") {
             Vec::new()
@@ -144,28 +164,28 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         names.insert(&e.name, i);
         out.push(Symbol {
             cpp: e.cpp.clone(),
-            record_type: "symbol",
             id,
-            stable_id_version: "compound-v1",
-            kind: e.kind.clone(),
+            kind: kinds
+                .entry(e.kind.as_str())
+                .or_insert_with(|| e.kind.as_str().into())
+                .clone(),
             name: name.into(),
             aliases,
             qualified_name: e.name.clone(),
-            file_path: path.clone(),
+            file_path: file_path.clone(),
             start_line: e.start_line,
             end_line: e.end_line,
             signature: e.signature.clone(),
-            body_hash: e.body_hash.clone(),
-            language: lang.clone(),
+            body_hash: e.body_hash.as_str().into(),
+            language: language.clone(),
             container_id,
             name_line: e.name_line,
             local: e.local,
             bodyless: e.bodyless,
             source_start_byte: e.source_start_byte,
             source_end_byte: e.source_end_byte,
-            parameter_names: e.parameter_names.clone(),
+            parameter_names: e.parameter_names.clone().map(Vec::into_boxed_slice),
             signature_types: e.signature_types.clone(),
-            ..Default::default()
         });
     }
     crate::boundaries::append(key, file, &mut out);
@@ -300,7 +320,7 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
                     .any(|token| token == "partial")
             {
                 let key = (&s.language, &s.kind, &s.qualified_name);
-                partials.insert(&s.id, key);
+                partials.insert(s.id.as_str(), key);
                 let anchor = anchors.entry(key).or_insert(s);
                 if (&s.file_path, s.start_line) < (&anchor.file_path, anchor.start_line) {
                     *anchor = s;
@@ -309,18 +329,25 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
         }
     }
     let mut updates = Vec::new();
+    let mut resolved = HashMap::<&str, SharedText>::new();
+    let mut shared_id = |id| {
+        resolved
+            .entry(id)
+            .or_insert_with(|| SharedText::from(id))
+            .clone()
+    };
     for (fi, f) in inv.files.iter().enumerate() {
         for (si, s) in f.symbols.iter().enumerate() {
-            let mut container = &s.container_id;
+            let mut container = s.container_id.as_str();
             let mut scope = "file";
             if let Some(key) = partials.get(container) {
                 let anchor = anchors[key];
-                if anchor.id != *container {
+                if anchor.id != container {
                     container = &anchor.id;
                     if anchor.file_path != s.file_path {
                         scope = "module";
                     }
-                    updates.push((fi, si, anchor.id.clone()));
+                    updates.push((fi, si, shared_id(anchor.id.as_str())));
                 }
             }
             if container.is_empty() && matches!(s.kind.as_str(), "method" | "field") {
@@ -347,14 +374,14 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
                         if c.file_path != s.file_path {
                             scope = "module"
                         }
-                        updates.push((fi, si, c.id.clone()));
+                        updates.push((fi, si, shared_id(c.id.as_str())));
                     }
                 }
             }
             emit_structure(f, s, container, scope, false, emit);
             if !container.is_empty() && s.kind == "tool" {
                 emit(Relation {
-                    from_id: container.clone(),
+                    from_id: container.to_owned(),
                     to_id: s.id.clone(),
                     kind: "HANDLES_TOOL".into(),
                     evidence: vec![Evidence::symbol("symbol_body", s, &s.qualified_name)],
@@ -369,6 +396,7 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
         }
     }
     drop(types);
+    drop(resolved);
     for (fi, si, id) in updates {
         inv.files[fi].symbols[si].container_id = id;
     }
@@ -412,6 +440,52 @@ mod tests {
         ] {
             assert!(specialization_head("formatter", signature).is_none());
         }
+    }
+
+    #[test]
+    fn shares_file_and_parent_strings_without_changing_symbol_bytes() {
+        let file = File {
+            language: "Go".into(),
+            path: "pkg/a.go".into(),
+            ..Default::default()
+        };
+        let entity = |kind: &str, name: &str| Entity {
+            kind: kind.into(),
+            name: name.into(),
+            body_hash: "hash".into(),
+            ..Default::default()
+        };
+        let mut rows = records(
+            "repo",
+            &file,
+            vec![
+                entity("struct", "A"),
+                entity("field", "A.x"),
+                entity("field", "A.y"),
+            ],
+        );
+        let (x, y) = (&rows[1], &rows[2]);
+        for (a, b) in [
+            (&x.file_path, &y.file_path),
+            (&x.kind, &y.kind),
+            (&x.language, &y.language),
+            (&x.container_id, &y.container_id),
+        ] {
+            assert!(!a.is_empty());
+            assert!(std::ptr::eq(a.as_str(), b.as_str()));
+        }
+        assert_eq!(
+            serde_json::to_string(&rows[0]).unwrap(),
+            r#"{"record_type":"symbol","id":"repo:Go:pkg/a.go:struct:A","stable_id_version":"compound-v1","kind":"struct","name":"A","qualified_name":"A","file_path":"pkg/a.go","start_line":0,"end_line":0,"signature":"","body_hash":"hash","language":"Go"}"#
+        );
+        rows[1].aliases.push("alias".to_owned());
+        assert_eq!(
+            serde_json::to_string(&rows[1]).unwrap(),
+            r#"{"record_type":"symbol","id":"repo:Go:pkg/a.go:field:A.x","stable_id_version":"compound-v1","kind":"field","name":"x","qualified_name":"A.x","file_path":"pkg/a.go","start_line":0,"end_line":0,"signature":"","body_hash":"hash","language":"Go","container_id":"repo:Go:pkg/a.go:struct:A","aliases":["alias"]}"#
+        );
+        rows[1].release_wire_fields();
+        assert!(rows[1].body_hash.is_empty() && rows[1].aliases.is_empty());
+        assert_eq!(rows[1].container_id, rows[0].id);
     }
 
     #[test]

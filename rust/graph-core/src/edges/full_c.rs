@@ -245,8 +245,8 @@ impl<'a> Index<'a> {
             None => {
                 file_symbol = Symbol {
                     id: file.id.clone(),
-                    file_path: file.path.clone(),
-                    language: file.language.clone(),
+                    file_path: file.path.as_str().into(),
+                    language: file.language.as_str().into(),
                     ..Default::default()
                 };
                 &file_symbol

@@ -170,7 +170,7 @@ impl<'a> Index<'a> {
         method: &str,
     ) -> Option<Hit<'a>> {
         let file = &from.file_path;
-        let (owner, confidence, reason) = if matches!(receiver, "self" | "this") {
+        let (owner, confidence, reason): (&str, _, _) = if matches!(receiver, "self" | "this") {
             (
                 &from.container_id,
                 0.9,
@@ -419,7 +419,7 @@ impl<'a> Index<'a> {
             if after.starts_with('(') {
                 continue;
             }
-            let (owner, confidence) = if !from.container_id.is_empty()
+            let (owner, confidence): (&str, _) = if !from.container_id.is_empty()
                 && (receiver == Some(recv) || matches!(recv, "this" | "self"))
             {
                 (&from.container_id, 0.9)
@@ -431,7 +431,7 @@ impl<'a> Index<'a> {
             } else {
                 continue;
             };
-            let Some(field) = self.fields.get(owner.as_str()).and_then(|m| m.get(name)) else {
+            let Some(field) = self.fields.get(owner).and_then(|m| m.get(name)) else {
                 continue;
             };
             let kind = if amp == "&" {

@@ -176,9 +176,9 @@ fn import_bindings_distinguish_direct_calls_and_method_flow_targets() {
         "sync",
         "func (c *Controller) sync()",
     );
-    method.file_path = "pkg/sync.go".to_owned();
+    method.file_path = "pkg/sync.go".into();
     inv.files.push(File {
-        path: method.file_path.clone(),
+        path: method.file_path.to_string(),
         language: "Go".into(),
         symbols: vec![method],
         ..Default::default()

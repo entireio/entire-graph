@@ -89,12 +89,15 @@ pub(crate) fn run() -> io::Result<()> {
     crate::symbols::registration_aliases(&mut inv);
     let mut out = io::BufWriter::with_capacity(256 * 1024, io::stdout().lock());
     row(&mut out, (1, inv.files.len()))?;
-    for f in &inv.files {
+    for f in &mut inv.files {
+        if syntax_only {
+            f.content = Vec::new();
+        }
         row(
             &mut out,
             serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len()}),
         )?;
-        for s in &f.symbols {
+        for s in &mut f.symbols {
             let cpp = s.cpp.as_deref();
             row(
                 &mut out,
@@ -112,6 +115,7 @@ pub(crate) fn run() -> io::Result<()> {
                     definition: cpp.map_or("", |c| c.definition_name.as_str()),
                 },
             )?;
+            s.release_wire_fields();
         }
     }
     out.flush()?;
@@ -125,7 +129,11 @@ pub(crate) fn run() -> io::Result<()> {
     if syntax_only {
         crate::symbols::syntax_only(&inv, &mut emit);
     } else {
-        crate::resolve_relations(&mut inv, emit);
+        crate::resolve_base_relations(&mut inv, &mut emit);
+        if inv.full {
+            // The provider only needs diagnostics after similarity.
+            crate::similarity::resolve_owned(std::mem::take(&mut inv.files), &mut emit);
+        }
     }
     status?;
     row(

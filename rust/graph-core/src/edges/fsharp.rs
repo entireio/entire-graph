@@ -221,8 +221,8 @@ impl<'a> Project<'a> {
         let lines: Vec<_> = text.split('\n').collect();
         let file_symbol = Symbol {
             id: file.id.clone(),
-            file_path: file.path.clone(),
-            language: file.language.clone(),
+            file_path: file.path.as_str().into(),
+            language: file.language.as_str().into(),
             start_line: 1,
             end_line: lines.len(),
             ..Default::default()

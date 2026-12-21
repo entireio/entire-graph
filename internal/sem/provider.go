@@ -628,8 +628,8 @@ type ProviderSnapshotOptions struct {
 	// rustSnapshotSymbols lets the accumulating sink share its final symbol
 	// array with the Rust evidence index. External streaming sinks stay nil.
 	rustSnapshotSymbols *[]SymbolRecord
-	// indexSpool is supplied only by summary-only preindex callers. It keeps
-	// the public snapshot and report APIs fully materialized.
+	// indexSpool is supplied by summary-only index calls and exhaustive
+	// committed queries. Public snapshot APIs always return full records.
 	indexSpool *indexSpool
 	// onUnmergedDataFlowEdge, when set, is told each DATA_FLOWS edge counted
 	// into W_DATA_FLOW_EVIDENCE_UNMERGED. BuildProviderSnapshotWithOptions uses

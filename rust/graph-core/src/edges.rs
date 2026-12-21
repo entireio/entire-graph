@@ -654,8 +654,8 @@ mod tests {
             name: name.into(),
             qualified_name: name.into(),
             kind: "function".into(),
-            language: f.language.clone(),
-            file_path: f.path.clone(),
+            language: f.language.as_str().into(),
+            file_path: f.path.as_str().into(),
             start_line: line,
             end_line: line,
             ..Default::default()
@@ -821,7 +821,7 @@ import(unbound);
         f.symbols[0].end_line = 5;
         function(&mut f, "child", 3);
         f.symbols[1].end_line = 4;
-        f.symbols[1].container_id = f.symbols[0].id.clone();
+        f.symbols[1].container_id = f.symbols[0].id.as_str().into();
         let mut helper = file("lib/native.c", "C", "void run(void){}");
         function(&mut helper, "run", 1);
         let mut out = Vec::new();

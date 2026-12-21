@@ -417,6 +417,12 @@ func searchStoreFileIsRegular(path string) bool {
 // nature, and the parallel row decode is where the load-time win comes from
 // until consumers stop materializing the whole snapshot.
 func loadSearchStore(ctx context.Context, path, wantEntryDigest string) (cachedSearchSnapshot, error) {
+	return readSearchStore(ctx, path, wantEntryDigest, nil)
+}
+
+// A summary still validates every row, including private symbol metadata.
+// A damaged store must take the same gzip fallback and repair as a full load.
+func readSearchStore(ctx context.Context, path, wantEntryDigest string, summary *indexProjection) (cachedSearchSnapshot, error) {
 	if !searchStoreFileIsRegular(path) {
 		return cachedSearchSnapshot{}, ErrSearchStoreMissing
 	}
@@ -464,7 +470,9 @@ func loadSearchStore(ctx context.Context, path, wantEntryDigest string) (cachedS
 		if err != nil {
 			return err
 		}
-		cache.Snapshot.Externals = append(cache.Snapshot.Externals, external)
+		if summary == nil {
+			cache.Snapshot.Externals = append(cache.Snapshot.Externals, external)
+		}
 		return nil
 	}); err != nil {
 		return cachedSearchSnapshot{}, err
@@ -475,6 +483,20 @@ func loadSearchStore(ctx context.Context, path, wantEntryDigest string) (cachedS
 		row, err := scanSearchStoreSymbolRow(scan)
 		if err != nil {
 			return err
+		}
+		if summary != nil {
+			var symbol SymbolRecord
+			if err := json.Unmarshal([]byte(row.record), &symbol); err != nil {
+				return err
+			}
+			if row.paramNames.Valid {
+				var names []string
+				if err := json.Unmarshal([]byte(row.paramNames.String), &names); err != nil {
+					return err
+				}
+			}
+			summary.counts.Add(symbol.Kind, symbol.FilePath)
+			return nil
 		}
 		symbolRows = append(symbolRows, row)
 		return nil
@@ -490,7 +512,11 @@ func loadSearchStore(ctx context.Context, path, wantEntryDigest string) (cachedS
 		if err != nil {
 			return err
 		}
-		cache.Snapshot.Relations = append(cache.Snapshot.Relations, relation)
+		if summary != nil {
+			summary.recordRelation(relation.Type)
+		} else {
+			cache.Snapshot.Relations = append(cache.Snapshot.Relations, relation)
+		}
 		return nil
 	}); err != nil {
 		return cachedSearchSnapshot{}, err
@@ -501,7 +527,9 @@ func loadSearchStore(ctx context.Context, path, wantEntryDigest string) (cachedS
 		if err := scan(&fromID, &toID); err != nil {
 			return err
 		}
-		cache.UnmergedDataFlowEdges = append(cache.UnmergedDataFlowEdges, [2]string{fromID, toID})
+		if summary == nil {
+			cache.UnmergedDataFlowEdges = append(cache.UnmergedDataFlowEdges, [2]string{fromID, toID})
+		}
 		return nil
 	}); err != nil {
 		return cachedSearchSnapshot{}, err
@@ -900,7 +928,7 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 				// The full load checked only the shared store. Verify this checkout's
 				// projection independently before skipping repair of its rows.
 				store := localSearchStoreEntry(entry, repositoryKey)
-				cached, err := loadSearchStore(ctx, filepath.Join(store.root, store.relative), shared.entryDigest)
+				cached, err := readSearchStore(ctx, filepath.Join(store.root, store.relative), shared.entryDigest, &indexProjection{})
 				if err == nil && cached.Tree == tree && cached.Snapshot.Header.RepoKey == repositoryKey {
 					return nil
 				}
@@ -911,7 +939,9 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 	if err != nil {
 		return err
 	}
-	raw, err := readSearchSnapshot(entry)
+	spool := &indexSpool{ctx: ctx, entry: entry}
+	defer spool.close()
+	raw, err := readIndexRepairSnapshot(ctx, entry, repositoryKey, spool)
 	if err != nil {
 		return err
 	}
@@ -1123,6 +1153,10 @@ func searchEntryStampMatches(ctx context.Context, db *sql.DB, entry cacheEntry) 
 // bool reports whether the store answered; every failure is a quiet miss so
 // the gz entry stays authoritative.
 func loadSearchStoreForEntry(ctx context.Context, entry cacheEntry) (cachedSearchSnapshot, bool) {
+	return readSearchStoreForEntry(ctx, entry, nil)
+}
+
+func readSearchStoreForEntry(ctx context.Context, entry cacheEntry, summary *indexProjection) (cachedSearchSnapshot, bool) {
 	if !searchStoreEnabled() {
 		return cachedSearchSnapshot{}, false
 	}
@@ -1135,7 +1169,7 @@ func loadSearchStoreForEntry(ctx context.Context, entry cacheEntry) (cachedSearc
 	if err != nil {
 		return cachedSearchSnapshot{}, false
 	}
-	cache, err := loadSearchStore(ctx, path, digest.String())
+	cache, err := readSearchStore(ctx, path, digest.String(), summary)
 	if err != nil {
 		return cachedSearchSnapshot{}, false
 	}

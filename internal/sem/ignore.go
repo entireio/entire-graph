@@ -2964,49 +2964,49 @@ func (r ignoreRule) matchFileOnly(rel string, isDir bool) ignoreMatchKind {
 			candidate = rel[slash+1:]
 		}
 	}
-	if candidate != "" && r.expression.MatchString(candidate) {
+	if candidate != "" && r.matchesCandidate(candidate) {
 		return ignoreSelfMatch
 	}
 	return ignoreNoMatch
+}
+
+// matchesCandidate rejects impossible literal endings before entering the
+// regexp engine. Most built-in rules end in a fixed filename or extension and
+// run against every component of every path. Keep Unicode folding (including
+// width-changing folds such as K and K) and wildcards with the regexp.
+func (r *ignoreRule) matchesCandidate(candidate string) bool {
+	if len(r.pattern) != 0 && len(candidate) != 0 {
+		want, got := r.pattern[len(r.pattern)-1], candidate[len(candidate)-1]
+		if want < utf8.RuneSelf && got < utf8.RuneSelf && want != '*' && want != '?' &&
+			want|0x20 != got|0x20 { // ASCII case pairs differ only in this bit.
+			return false
+		}
+	}
+	return r.expression.MatchString(candidate)
 }
 
 func (r ignoreRule) matchBasename(rel string, isDir bool) ignoreMatchKind {
-	segments := strings.Split(rel, "/")
-	last := len(segments) - 1
-	if r.directory {
-		for i, segment := range segments {
-			if i == last && !isDir {
-				continue
-			}
-			if r.expression.MatchString(segment) {
-				if i == last {
-					return ignoreSelfMatch
-				}
-				return ignoreAncestorMatch
-			}
-		}
-		return ignoreNoMatch
-	}
-	for i, segment := range segments {
-		if r.expression.MatchString(segment) {
-			if i == last {
+	for {
+		segment, rest, more := strings.Cut(rel, "/")
+		if !more {
+			if (!r.directory || isDir) && r.matchesCandidate(segment) {
 				return ignoreSelfMatch
 			}
+			return ignoreNoMatch
+		}
+		if r.matchesCandidate(segment) {
 			return ignoreAncestorMatch
 		}
+		rel = rest
 	}
-	return ignoreNoMatch
 }
 
 func (r ignoreRule) matchPath(rel string, isDir bool) ignoreMatchKind {
-	if !r.directory && r.expression.MatchString(rel) {
+	if (!r.directory || isDir) && r.matchesCandidate(rel) {
 		return ignoreSelfMatch
 	}
-	if r.directory && isDir && r.expression.MatchString(rel) {
-		return ignoreSelfMatch
-	}
-	for _, ancestor := range ancestorPaths(rel) {
-		if r.expression.MatchString(ancestor) {
+	for i := 0; i < len(rel); i++ {
+		if rel[i] == '/' && r.matchesCandidate(rel[:i]) {
 			return ignoreAncestorMatch
 		}
 	}
@@ -3022,18 +3022,6 @@ func (r ignoreRule) mayMatchDescendant(rel string) bool {
 		return true
 	}
 	return prefix == rel || strings.HasPrefix(prefix, rel+"/") || strings.HasPrefix(rel, prefix+"/")
-}
-
-func ancestorPaths(rel string) []string {
-	parts := strings.Split(rel, "/")
-	if len(parts) <= 1 {
-		return nil
-	}
-	out := make([]string, 0, len(parts)-1)
-	for i := 1; i < len(parts); i++ {
-		out = append(out, strings.Join(parts[:i], "/"))
-	}
-	return out
 }
 
 func cleanIgnorePath(value string) string {

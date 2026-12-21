@@ -84,40 +84,119 @@ pub struct Inventory {
     pub warnings: Vec<Diagnostic>,
     pub failures: Vec<Diagnostic>,
 }
-#[derive(Default, Debug, Clone, Serialize)]
+// Paths, languages, kinds and parent IDs repeat across many symbols in a file.
+// A single pointer per field keeps symbols small. Empty values (in particular
+// root container IDs) need neither an allocation nor a reference count.
+#[derive(Default, Debug, Clone, Eq, PartialEq, PartialOrd, Ord, Hash)]
+pub struct SharedText(Option<std::sync::Arc<String>>);
+
+impl SharedText {
+    pub fn as_str(&self) -> &str {
+        self.0.as_deref().map_or("", String::as_str)
+    }
+}
+impl From<String> for SharedText {
+    fn from(value: String) -> Self {
+        Self((!value.is_empty()).then(|| std::sync::Arc::new(value)))
+    }
+}
+impl From<&str> for SharedText {
+    fn from(value: &str) -> Self {
+        value.to_owned().into()
+    }
+}
+impl std::ops::Deref for SharedText {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+impl PartialEq<&str> for SharedText {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+impl PartialEq<String> for SharedText {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other
+    }
+}
+impl PartialEq<SharedText> for String {
+    fn eq(&self, other: &SharedText) -> bool {
+        self == other.as_str()
+    }
+}
+impl PartialEq<SharedText> for &str {
+    fn eq(&self, other: &SharedText) -> bool {
+        *self == other.as_str()
+    }
+}
+impl std::fmt::Display for SharedText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[derive(Default, Debug, Clone)]
 pub struct Symbol {
-    #[serde(skip)]
     pub name_line: usize,
-    #[serde(skip)]
     pub signature_types: Option<Box<(String, String)>>,
-    #[serde(skip)]
-    pub parameter_names: Option<Vec<String>>,
-    #[serde(skip)]
+    pub parameter_names: Option<Box<[String]>>,
     pub cpp: Option<Box<CppMetadata>>,
-    pub record_type: &'static str,
     pub id: String,
-    pub stable_id_version: &'static str,
-    pub kind: String,
+    pub kind: SharedText,
     pub name: String,
     pub qualified_name: String,
-    pub file_path: String,
+    pub file_path: SharedText,
     pub start_line: usize,
     pub end_line: usize,
     pub signature: String,
-    pub body_hash: String,
-    pub language: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub container_id: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub body_hash: Box<str>,
+    pub language: SharedText,
+    pub container_id: SharedText,
     pub aliases: Vec<String>,
-    #[serde(skip)]
     pub local: bool,
-    #[serde(skip)]
     pub bodyless: bool,
-    #[serde(skip)]
     pub source_start_byte: usize,
-    #[serde(skip)]
     pub source_end_byte: usize,
+}
+
+impl Symbol {
+    // These are only used while constructing and serializing public records.
+    pub fn release_wire_fields(&mut self) {
+        self.body_hash = Box::default();
+        self.aliases = Vec::new();
+    }
+}
+
+// Keep the wire order and omission rules stable without storing constant
+// record and version strings on every symbol.
+impl Serialize for Symbol {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let count =
+            12 + usize::from(!self.container_id.is_empty()) + usize::from(!self.aliases.is_empty());
+        let mut row = serializer.serialize_struct("Symbol", count)?;
+        row.serialize_field("record_type", "symbol")?;
+        row.serialize_field("id", &self.id)?;
+        row.serialize_field("stable_id_version", "compound-v1")?;
+        row.serialize_field("kind", self.kind.as_str())?;
+        row.serialize_field("name", &self.name)?;
+        row.serialize_field("qualified_name", &self.qualified_name)?;
+        row.serialize_field("file_path", self.file_path.as_str())?;
+        row.serialize_field("start_line", &self.start_line)?;
+        row.serialize_field("end_line", &self.end_line)?;
+        row.serialize_field("signature", &self.signature)?;
+        row.serialize_field("body_hash", &self.body_hash)?;
+        row.serialize_field("language", self.language.as_str())?;
+        if !self.container_id.is_empty() {
+            row.serialize_field("container_id", self.container_id.as_str())?;
+        }
+        if !self.aliases.is_empty() {
+            row.serialize_field("aliases", &self.aliases)?;
+        }
+        row.end()
+    }
 }
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Relation {
