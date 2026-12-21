@@ -167,160 +167,158 @@ func caller(a int, b int, c int, d int, e int, f int, g int, h int, i int, j int
 	}
 }
 
-// TestDataFlowEvidenceUnmergedIsDisclosed covers the loss that emission-site
-// grouping cannot reach. Evidence is grouped per `from` symbol, so an edge two
-// symbols each justify -- alpha forwards a parameter into bravo, bravo assigns
-// alpha's return -- is produced twice, and the streaming dedupe keeps the first
-// without merging. The record is already written by then, so the count is
-// disclosed on the summary instead of being silently dropped.
-//
-// The negative case matters as much as the positive one: a corpus with ordinary
-// one-directional flow must not carry the warning, or it degrades into noise
-// that consumers learn to ignore.
-func TestDataFlowEvidenceUnmergedIsDisclosed(t *testing.T) {
-	for _, testCase := range []struct {
-		name     string
-		source   string
-		wantCode bool
-		wantEdge string
-	}{
-		{
-			name: "mutual recursion loses one side per edge",
-			source: `package flow
-
-func alpha(a int) int {
+// Each endpoint justifies both directions. The stream must retain the first
+// producer's metadata and both source locations, even across file workers.
+func TestDataFlowEvidenceMergesProducers(t *testing.T) {
+	const alpha = `func alpha(a int) int {
 	return bravo(a)
 }
-
-func bravo(b int) int {
+`
+	const bravo = `func bravo(b int) int {
 	value := alpha(b)
 	return value
 }
-`,
-			wantCode: true,
-			// Both orientations of the pair have two producers.
-			wantEdge: "2 DATA_FLOWS edge(s)",
-		},
-		{
-			name: "one-directional flow loses nothing",
-			source: `package flow
+`
+	for _, split := range []bool{false, true} {
+		repo := t.TempDir()
+		bravoPath, bravoLine := "alpha.go", 7
+		if split {
+			bravoPath, bravoLine = "bravo.go", 3
+			writeFile(t, repo, "alpha.go", "package flow\n\n"+alpha)
+			writeFile(t, repo, bravoPath, "package flow\n\n"+bravo)
+		} else {
+			writeFile(t, repo, "alpha.go", "package flow\n\n"+alpha+"\n"+bravo)
+		}
 
-func sink(a int) int { return a }
-
-func caller(a int) int {
-	return sink(a)
-}
-`,
-			wantCode: false,
-		},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			repo := t.TempDir()
-			writeFile(t, repo, "flow.go", testCase.source)
-
-			var summary SnapshotSummary
-			err := StreamSnapshot(t.Context(), repo, "unmerged-test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}, func(record any) error {
-				if typed, ok := record.(SnapshotSummary); ok {
-					summary = typed
+		serial, _, _ := snapshotBytesWithWorkers(t, repo, 1)
+		parallel, _, _ := snapshotBytesWithWorkers(t, repo, 4)
+		if !bytes.Equal(serial, parallel) {
+			t.Fatalf("split=%v: flow order depends on worker count", split)
+		}
+		snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
+		if err != nil {
+			t.Fatal(err)
+		}
+		flows := checkMergedDataFlows(t, snapshot, 2)
+		for _, r := range flows {
+			first, second := r.Evidence[0], r.Evidence[1]
+			if first.FilePath != "alpha.go" || first.StartLine != 3 || second.FilePath != bravoPath || second.StartLine != bravoLine {
+				t.Fatalf("split=%v: wrong producers: %+v", split, r.Evidence)
+			}
+			switch lastSegment(r.FromID) {
+			case "alpha":
+				if first.Kind != "argument_forward_flow" || second.Kind != "assigned_return_flow" || second.Detail != "alpha -> value" || r.Confidence != 0.7 {
+					t.Fatalf("wrong forward edge: %+v", r)
 				}
-				return nil
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			var found *ProviderWarning
-			for i, warning := range summary.Warnings {
-				if warning.Code == "W_DATA_FLOW_EVIDENCE_UNMERGED" {
-					found = &summary.Warnings[i]
+			case "bravo":
+				if first.Kind != "return_flow" || second.Kind != "argument_forward_flow" || r.Confidence != 0.75 {
+					t.Fatalf("wrong reverse edge: %+v", r)
 				}
+			default:
+				t.Fatalf("unexpected edge: %+v", r)
 			}
-			if !testCase.wantCode {
-				if found != nil {
-					t.Fatalf("unexpected %s on a corpus with no multi-producer edge: %s", found.Code, found.Detail)
-				}
-				return
-			}
-			if found == nil {
-				t.Fatalf("no W_DATA_FLOW_EVIDENCE_UNMERGED warning; got %d warning(s)", len(summary.Warnings))
-			}
-			if found.Severity != "info" {
-				t.Fatalf("severity = %q, want %q: the graph is one-sided here, not wrong", found.Severity, "info")
-			}
-			if found.EffectOnCompleteness == "" {
-				t.Fatal("effect_on_semantic_completeness is empty; a disclosure that does not say what it costs is not a disclosure")
-			}
-			if !strings.Contains(found.Detail, testCase.wantEdge) {
-				t.Fatalf("detail = %q, want it to report %q", found.Detail, testCase.wantEdge)
-			}
-		})
+		}
 	}
 }
 
-// TestDataFlowEvidenceBoundsAreIndependent pins the interaction between the two
-// ways a DATA_FLOWS evidence array can be incomplete. They are orthogonal: the
-// cap bounds what one producer contributes, and cross-symbol grouping bounds how
-// many producers contribute at all. One edge can hit both, and when it does
-// neither disclosure may swallow the other -- a reader who saw only
-// EVIDENCE_TRUNCATED would conclude the missing flows are the ones past the cap,
-// when a whole second producer is also absent.
-//
-// alpha forwards ten parameters into bravo, which truncates that direction at
-// the cap, and bravo assigns alpha's return, which makes the same edge
-// two-producer.
-func TestDataFlowEvidenceBoundsAreIndependent(t *testing.T) {
+// A pending edge must be flushed even if the other endpoint contributes
+// nothing. A call in a third file witnesses that we flush before scan end.
+func TestDataFlowFlushesAfterSilentCallee(t *testing.T) {
 	repo := t.TempDir()
-	writeFile(t, repo, "flow.go", `package flow
-
-func alpha(a, b, c, d, e, f, g, h, i, j int) int {
-	return bravo(a, b, c, d, e, f, g, h, i, j)
-}
-
-func bravo(a, b, c, d, e, f, g, h, i, j int) int {
-	value := alpha(a, b, c, d, e, f, g, h, i, j)
-	return value
-}
-`)
-
-	var truncated *RelationRecord
-	var summary SnapshotSummary
-	err := StreamSnapshot(t.Context(), repo, "bounds-test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}, func(record any) error {
-		switch typed := record.(type) {
-		case RelationRecord:
-			if typed.Type == "DATA_FLOWS" && lastSegment(typed.FromID) == "alpha" && lastSegment(typed.ToID) == "bravo" {
-				kept := typed
-				truncated = &kept
+	writeFile(t, repo, "a.go", "package flow\nfunc caller(a int) int { return sink(a) }\n")
+	writeFile(t, repo, "b.go", "package flow\nfunc sink(a int) int { return a }\n")
+	writeFile(t, repo, "c.go", "package flow\nfunc later() { sink(1) }\n")
+	flows, sawLater := 0, false
+	err := StreamSnapshot(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}, func(record any) error {
+		r, ok := record.(RelationRecord)
+		if !ok {
+			return nil
+		}
+		if r.Type == "CALLS" && lastSegment(r.FromID) == "later" {
+			sawLater = true
+			if flows != 2 {
+				t.Errorf("got %d flows before the next file, want both directions", flows)
 			}
-		case SnapshotSummary:
-			summary = typed
+		}
+		if r.Type == "DATA_FLOWS" && len(r.Evidence) > 0 && r.Evidence[0].FilePath == "a.go" {
+			flows++
+			if len(r.Evidence) != 1 || r.EvidenceDropped != 0 {
+				t.Errorf("unexpected single-producer evidence: %+v", r)
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !sawLater || flows != 2 {
+		t.Fatalf("sawLater=%t, flows=%d", sawLater, flows)
+	}
+}
 
-	if truncated == nil {
-		t.Fatal("no alpha -> bravo DATA_FLOWS relation")
-	}
-	if len(truncated.Evidence) != dataFlowEvidenceLimit {
-		t.Fatalf("evidence entries = %d, want the cap %d", len(truncated.Evidence), dataFlowEvidenceLimit)
-	}
-	if !slices.Contains(truncated.WarningCodes, evidenceTruncatedWarning) {
-		t.Fatalf("warning codes = %q, want %q", truncated.WarningCodes, evidenceTruncatedWarning)
-	}
-
-	var unmerged *ProviderWarning
-	for i, warning := range summary.Warnings {
+func checkMergedDataFlows(t *testing.T, snapshot ProviderSnapshot, want int) []RelationRecord {
+	t.Helper()
+	for _, warning := range snapshot.Header.Warnings {
 		if warning.Code == "W_DATA_FLOW_EVIDENCE_UNMERGED" {
-			unmerged = &summary.Warnings[i]
+			t.Fatal(warning)
 		}
 	}
-	if unmerged == nil {
-		t.Fatal("a truncated edge that also has a second producer must still be counted; the cap does not supersede the cross-symbol bound")
+	var flows []RelationRecord
+	for _, r := range snapshot.Relations {
+		if r.Type != "DATA_FLOWS" {
+			continue
+		}
+		if len(r.Evidence) != 2 || r.EvidenceDropped != 0 || len(r.WarningCodes) != 0 {
+			t.Fatalf("expected two complete flows: %+v", r)
+		}
+		flows = append(flows, r)
 	}
-	if !strings.Contains(unmerged.Detail, "2 DATA_FLOWS edge(s)") {
-		t.Fatalf("detail = %q, want both orientations of the pair counted", unmerged.Detail)
+	if len(flows) != want {
+		t.Fatalf("got %d flow edges, want %d: %+v", len(flows), want, flows)
+	}
+	return flows
+}
+
+// Each direction has ten forwarded arguments and one returned value. One
+// producer overflows before the second contributes, the other overflows after.
+func TestDataFlowEvidenceCapSpansProducers(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "flow.go", `package flow
+
+func alpha(a int, b int, c int, d int, e int, f int, g int, h int, i int, j int) int {
+	return bravo(a, b, c, d, e, f, g, h, i, j)
+}
+
+func bravo(a int, b int, c int, d int, e int, f int, g int, h int, i int, j int) int {
+	value := alpha(a, b, c, d, e, f, g, h, i, j)
+	return value
+}
+`)
+
+	count := 0
+	err := StreamSnapshot(t.Context(), repo, "bounds-test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}, func(record any) error {
+		switch r := record.(type) {
+		case RelationRecord:
+			if r.Type == "DATA_FLOWS" {
+				count++
+				if len(r.Evidence) != dataFlowEvidenceLimit || r.EvidenceDropped != 11-dataFlowEvidenceLimit || !slices.Equal(r.WarningCodes, []string{evidenceTruncatedWarning}) {
+					t.Fatalf("incorrect combined cap: %+v", r)
+				}
+			}
+		case SnapshotSummary:
+			for _, warning := range r.Warnings {
+				if warning.Code == "W_DATA_FLOW_EVIDENCE_UNMERGED" {
+					t.Fatal(warning)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("got %d flow edges, want both directions", count)
 	}
 }
 

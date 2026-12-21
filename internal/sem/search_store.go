@@ -44,7 +44,8 @@ import (
 // lookup load (search_store_focus.go); v4 stores lack them and are rebuilt.
 // v6 adds the symbol column declaration_line (SymbolDeclarationLines), read by
 // the type card; v5 stores lack it and are rebuilt.
-const searchStoreVersion = "search-store-sqlite-v6"
+// v7 removes the redundant table of edges with one-sided flow evidence.
+const searchStoreVersion = "search-store-sqlite-v7"
 
 // searchStoreEnv gates automatic sidecar writes and reads. It is ON
 // unless the operator opts out: the focused lookup reads depend on the store
@@ -110,7 +111,6 @@ CREATE TABLE relations (
 );
 CREATE INDEX relations_from ON relations(from_id);
 CREATE INDEX relations_to ON relations(to_id);
-CREATE TABLE unmerged_data_flow_edges (from_id TEXT NOT NULL, to_id TEXT NOT NULL);
 -- Versioned read-only projection for consumers. These views contain no copy
 -- of the graph; indexes on the underlying endpoint/id columns still apply.
 CREATE VIEW brain_symbols_v1 AS SELECT id, kind, name, qualified_name, file_path,
@@ -369,17 +369,6 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		return err
 	}
 
-	putUnmerged, err := tx.PrepareContext(ctx, `INSERT INTO unmerged_data_flow_edges(from_id, to_id) VALUES (?, ?)`)
-	if err != nil {
-		return err
-	}
-	defer putUnmerged.Close()
-	for key := range cache.Snapshot.unmergedDataFlowEdges {
-		fromID, toID, _ := strings.Cut(key, "\x00")
-		if _, err := putUnmerged.ExecContext(ctx, fromID, toID); err != nil {
-			return err
-		}
-	}
 	if _, err := tx.ExecContext(ctx, searchStoreFocusIndexes); err != nil {
 		return err
 	}
@@ -493,17 +482,6 @@ func loadSearchStore(ctx context.Context, path, wantEntryDigest string) (cachedS
 			return err
 		}
 		cache.Snapshot.Relations = append(cache.Snapshot.Relations, relation)
-		return nil
-	}); err != nil {
-		return cachedSearchSnapshot{}, err
-	}
-
-	if err := scanSearchStoreRows(ctx, db, `SELECT from_id, to_id FROM unmerged_data_flow_edges ORDER BY rowid`, func(scan rowScanner) error {
-		var fromID, toID string
-		if err := scan(&fromID, &toID); err != nil {
-			return err
-		}
-		cache.UnmergedDataFlowEdges = append(cache.UnmergedDataFlowEdges, [2]string{fromID, toID})
 		return nil
 	}); err != nil {
 		return cachedSearchSnapshot{}, err

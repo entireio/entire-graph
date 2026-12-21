@@ -587,17 +587,6 @@ type ProviderSnapshot struct {
 	Externals []ExternalRecord
 	Symbols   []SymbolRecord
 	Relations []RelationRecord
-	// unmergedDataFlowEdges names the DATA_FLOWS edges (unmergedDataFlowEdgeKey)
-	// behind the header's W_DATA_FLOW_EVIDENCE_UNMERGED count; nil when there are
-	// none. The stream can only count them, but a snapshot holds every record, so
-	// it can keep which: selectiveSearchSnapshotFromFull recounts the ones its
-	// view retains instead of losing the disclosure. Private, so the wire schema
-	// is unchanged; the search cache carries it beside the other internals.
-	unmergedDataFlowEdges map[string]struct{}
-}
-
-func unmergedDataFlowEdgeKey(fromID, toID string) string {
-	return fromID + "\x00" + toID
 }
 
 type ProviderSnapshotOptions struct {
@@ -654,12 +643,6 @@ type ProviderSnapshotOptions struct {
 	// Deliberately unexported: it is an internal wiring detail, not a documented
 	// option, and is not part of the cache key (it changes no snapshot content).
 	trackRepoIgnored bool
-	// onUnmergedDataFlowEdge, when set, is told each DATA_FLOWS edge counted
-	// into W_DATA_FLOW_EVIDENCE_UNMERGED. BuildProviderSnapshotWithOptions uses
-	// it to remember WHICH edges those are, so a selective view filtered from
-	// the snapshot can disclose the ones it keeps. Internal wiring; it changes
-	// no snapshot content and is not part of any cache key.
-	onUnmergedDataFlowEdge func(fromID, toID string)
 	// cachePolicy is an immutable, bounded capture of external ignore inputs.
 	// Cache pipelines set it once and carry it through keying and construction.
 	cachePolicy *capturedIgnorePolicy
@@ -1182,12 +1165,6 @@ func evidenceLimit(spec profileSpec) string {
 func BuildProviderSnapshotWithOptions(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions) (ProviderSnapshot, error) {
 	var snapshot ProviderSnapshot
 	var summary SnapshotSummary
-	options.onUnmergedDataFlowEdge = func(fromID, toID string) {
-		if snapshot.unmergedDataFlowEdges == nil {
-			snapshot.unmergedDataFlowEdges = map[string]struct{}{}
-		}
-		snapshot.unmergedDataFlowEdges[unmergedDataFlowEdgeKey(fromID, toID)] = struct{}{}
-	}
 	err := StreamSnapshot(ctx, repo, providerVersion, options, func(record any) error {
 		switch r := record.(type) {
 		case SnapshotHeader:
@@ -1645,12 +1622,6 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// collisions across realistic relation counts are negligible.
 	startPhase()
 	seenRelation := map[uint64]struct{}{}
-	// One digest per DATA_FLOWS edge, so a dropped duplicate can be compared
-	// against the record that was kept without retaining either record. Sits on
-	// the DATA_FLOWS subset of the map above, which is already held for every
-	// relation, so this adds no new memory class.
-	dataFlowEvidence := map[uint64]uint64{}
-	unmergedEvidenceEdges := 0
 	// A failed co-change history read is disclosed on the summary, never dropped.
 	var historyWarning ProviderWarning
 	hasHistoryWarning := false
@@ -1682,23 +1653,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		}
 		dedupKey := relationDedupKey(r)
 		if _, seen := seenRelation[dedupKey]; seen {
-			if r.Type == "DATA_FLOWS" {
-				// A duplicate carrying the same flows loses nothing. One carrying
-				// different flows is evidence this edge had a second producer that
-				// emission-site grouping could not see, and the record already
-				// written cannot be amended -- so count the edge and disclose it.
-				if kept, ok := dataFlowEvidence[dedupKey]; ok && kept != evidenceDigest(r.Evidence) {
-					unmergedEvidenceEdges++
-					delete(dataFlowEvidence, dedupKey) // count each edge once
-					if options.onUnmergedDataFlowEdge != nil {
-						options.onUnmergedDataFlowEdge(r.FromID, r.ToID)
-					}
-				}
-			}
 			return
-		}
-		if r.Type == "DATA_FLOWS" {
-			dataFlowEvidence[dedupKey] = evidenceDigest(r.Evidence)
 		}
 		seenRelation[dedupKey] = struct{}{}
 		for _, id := range []string{r.FromID, r.ToID} {
@@ -1803,9 +1758,6 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	}
 	if warnings == nil {
 		warnings = []ProviderWarning{}
-	}
-	if unmergedEvidenceEdges > 0 {
-		warnings = append(warnings, unmergedDataFlowEvidenceWarning(unmergedEvidenceEdges))
 	}
 	if hasHistoryWarning {
 		warnings = append(warnings, historyWarning)
@@ -2023,40 +1975,6 @@ func useFastCFamilyParser(spec profileSpec, langSpec languageSpec) bool {
 		return false
 	}
 	return langSpec.language == "C" || langSpec.language == "C++"
-}
-
-// evidenceDigest fingerprints an evidence array so two records for one edge can
-// be compared without keeping either. Order matters: the array is canonically
-// ordered, so a reordering is a real difference.
-func evidenceDigest(evidence []Evidence) uint64 {
-	h := fnv.New64a()
-	for _, e := range evidence {
-		_, _ = h.Write([]byte(e.Kind))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write([]byte(e.Detail))
-		_, _ = h.Write([]byte{0})
-	}
-	return h.Sum64()
-}
-
-// unmergedDataFlowEvidenceWarning reports DATA_FLOWS edges that more than one
-// symbol justified. Evidence is grouped where flows are emitted, which sees one
-// `from` symbol at a time, so an edge produced from two symbols keeps the first
-// producer's flows. Merging them needs a boundary that sees every producer,
-// which on a write-through stream means buffering every DATA_FLOWS record to the
-// end of the pass and emitting them out of canonical order. The count is
-// disclosed instead, so a consumer can tell a thin evidence array from a
-// complete one.
-func unmergedDataFlowEvidenceWarning(edges int) ProviderWarning {
-	return ProviderWarning{
-		Code:                 "W_DATA_FLOW_EVIDENCE_UNMERGED",
-		Severity:             "info",
-		EffectOnCompleteness: "each DATA_FLOWS relation carries every flow found by the symbol that produced it; on these edges a second symbol justified the same edge and its flows were dropped, so the evidence array explains the edge from one side only. The affected edges are counted, not identified: each record had already been written when its second producer appeared, so none of them can be marked individually and a consumer cannot tell from a relation alone whether it is one of them",
-		Detail: fmt.Sprintf(
-			"%d DATA_FLOWS edge(s) were justified by more than one symbol, typically mutual recursion where one side forwards a parameter and the other returns a call; the relation, its confidence and its reason are unaffected. Independent of EVIDENCE_TRUNCATED: one edge can be both, neither supersedes the other, and this count includes edges that were also truncated",
-			edges,
-		),
-	}
 }
 
 // relationDedupKey hashes a relation's identity (from, to, type) to a compact
@@ -5038,6 +4956,45 @@ func buildGraphQLOperationRootAliases(files []FileRecord, recordsByFile map[stri
 	return graphqlOperationRootAliases
 }
 
+// scannedRelation carries the resolved callee's file for DATA_FLOWS. The
+// callee can be either endpoint, depending on the direction of the flow.
+type scannedRelation struct {
+	relation       RelationRecord
+	flowTargetFile string
+}
+
+// A dataFlowGroup holds only edges waiting for the same file to finish.
+// The first flow determines the relation metadata and position. Each further
+// flow contributes one item to the same capped evidence array.
+type dataFlowGroup struct {
+	positions map[[2]string]int
+	edges     []RelationRecord
+}
+
+func (g *dataFlowGroup) add(flow RelationRecord, laterFile bool) {
+	key := [2]string{flow.FromID, flow.ToID}
+	pos, found := g.positions[key]
+	if found && len(g.edges[pos].Evidence) == dataFlowEvidenceLimit {
+		edge := &g.edges[pos]
+		if edge.EvidenceDropped == 0 {
+			edge.WarningCodes = append(edge.WarningCodes, evidenceTruncatedWarning)
+		}
+		edge.EvidenceDropped++
+		return
+	}
+	if laterFile {
+		// A callee name can be a substring of a source buffer. Do not pin
+		// that buffer for the lifetime of a cross-file edge.
+		flow.Evidence[0].Detail = strings.Clone(flow.Evidence[0].Detail)
+	}
+	if found {
+		g.edges[pos].Evidence = append(g.edges[pos].Evidence, flow.Evidence[0])
+		return
+	}
+	g.positions[key] = len(g.edges)
+	g.edges = append(g.edges, flow)
+}
+
 // fileRelationScan is one file's share of the relation phase: what its scan
 // accumulates for later cross-file passes, replayed by the reducer in file order.
 //
@@ -5384,11 +5341,18 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	// both resolve routes spelled as constants out of the same files.
 	constantsByFile := newFileStringConstants()
 	knownFiles := map[string]bool{}
-	for _, file := range files {
+	var flowFileIndex map[string]int
+	if needsDataFlow {
+		flowFileIndex = make(map[string]int, len(files))
+	}
+	for index, file := range files {
 		if shouldStop != nil && shouldStop() {
 			return
 		}
 		knownFiles[file.Path] = true
+		if needsDataFlow {
+			flowFileIndex[file.Path] = index
+		}
 		if route := webRouteBoundary(file.Path); route != "" {
 			handledRoutes[route] = struct{}{}
 		}
@@ -5567,7 +5531,8 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	// while a reducer replays each file's relations, failures and accumulator
 	// entries in the original file order. The reducer decides emission order, so
 	// worker timing cannot reach the snapshot bytes.
-	resolveFileRelations := func(workerCtx context.Context, file FileRecord, emit func(RelationRecord)) fileRelationScan {
+	resolveFileRelations := func(workerCtx context.Context, file FileRecord, stream func(scannedRelation)) fileRelationScan {
+		emit := func(r RelationRecord) { stream(scannedRelation{relation: r}) }
 		var result fileRelationScan
 		// Relations stream through a bounded channel to the ordered reducer.
 		// Failures remain per-file metadata, replayed after that file's relations.
@@ -6288,28 +6253,6 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			// (which spans its members) belongs to a member function, and that
 			// member already emits it.
 			if needsDataFlow && callableSymbol && from.Kind != "module" {
-				// Several flows can describe one edge: `f(a, b, c)` forwards three
-				// caller parameters into the same callee, and relation identity is
-				// from+to+type, so all three land on one record. Collect every flow
-				// for an edge into its evidence array here rather than emitting
-				// competing records and letting the dedupe keep an arbitrary first
-				// one — that reported one real flow as if it were the only one.
-				// Grouping at emit keeps the streaming path's bounded memory (the
-				// map lives for one symbol) and needs no dedupe-side merge.
-				//
-				// The residual this cannot reach: an edge two symbols each
-				// justify (A forwards a parameter into B, B returns A()) is
-				// produced twice from different `from` symbols, and the dedupe
-				// keeps the first, unmarked. Merging those needs a boundary that
-				// sees every producer, which on the streaming path means buffering
-				// all DATA_FLOWS records to the end of the pass -- memory that
-				// grows with the edge count, and output reordered out of the
-				// canonical order this change exists to guarantee. It costs a few
-				// edges here (currently 4 of 5,240, all of them mutual recursion
-				// inside one file), so it is documented in the schema rather than
-				// paid for. Revisit if a corpus shows it is not rare.
-				edgeOrder := []string{}
-				flowsByEdge := map[string]*RelationRecord{}
 				// Every lookup here has the same caller,
 				// imports and resolution mode. Multiple evidence items for one
 				// callee can therefore share its resolved targets (including misses).
@@ -6352,26 +6295,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 							EndLine:   from.EndLine,
 							Detail:    flow.Detail,
 						}
-						edgeKey := fromID + "\x00" + toID
-						if existing, ok := flowsByEdge[edgeKey]; ok {
-							// Past the cap the array stops growing, so the record has to
-							// say so rather than read as an exhaustive list again.
-							//
-							// Assigned, not appended: this branch runs once per dropped
-							// flow, not once per edge, so appending would repeat the code
-							// as many times as the cap dropped. Anything that later needs
-							// to preserve other warning codes here has to append under a
-							// contains-check, not switch to a bare append.
-							if len(existing.Evidence) >= dataFlowEvidenceLimit {
-								existing.WarningCodes = []string{evidenceTruncatedWarning}
-								existing.EvidenceDropped++
-								continue
-							}
-							existing.Evidence = append(existing.Evidence, item)
-							continue
-						}
-						edgeOrder = append(edgeOrder, edgeKey)
-						flowsByEdge[edgeKey] = &RelationRecord{
+						stream(scannedRelation{flowTargetFile: to.FilePath, relation: RelationRecord{
 							RecordType:    "relation",
 							FromID:        fromID,
 							ToID:          toID,
@@ -6383,14 +6307,8 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 							TargetKind:    "symbol",
 							Evidence:      []Evidence{item},
 							WarningCodes:  []string{},
-						}
+						}})
 					}
-				}
-				// returnFlowCalls is totally ordered and resolveCallTargets is
-				// deterministic, so both the edge order and each evidence array are
-				// reproducible without re-sorting.
-				for _, edgeKey := range edgeOrder {
-					emit(*flowsByEdge[edgeKey])
 				}
 			}
 			if fileNeedsServiceScan {
@@ -6784,20 +6702,43 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	// Syntax-only resolves no content-derived relations, so it runs no scan at
 	// all rather than starting workers that would each return nothing.
 	if profileNeedsPerFileScan(spec) {
+		// Only the endpoints can produce a flow. Finalize it after the later
+		// file, even if that file yields no flows or fails to load. The ordered
+		// reducer sees producers in file, symbol and returnFlowCalls order.
+		pending := make(map[int]*dataFlowGroup)
 		scanErr := runIndexedStreamingPipeline(ctx, len(files), workers,
-			func(workerCtx context.Context, index int, stream func(RelationRecord)) fileRelationScan {
+			func(workerCtx context.Context, index int, stream func(scannedRelation)) fileRelationScan {
 				return resolveFileRelations(workerCtx, files[index], stream)
 			},
-			func(_ int, relation RelationRecord) error {
+			func(index int, item scannedRelation) error {
 				if shouldStop != nil && shouldStop() {
 					return errRelationScanStopped
 				}
-				emit(relation)
+				if item.relation.Type != "DATA_FLOWS" {
+					emit(item.relation)
+					return nil
+				}
+				last := max(index, flowFileIndex[item.flowTargetFile])
+				group := pending[last]
+				if group == nil {
+					group = &dataFlowGroup{positions: make(map[[2]string]int)}
+					pending[last] = group
+				}
+				group.add(item.relation, last > index)
 				return nil
 			},
 			func(index int, scanned fileRelationScan) error {
 				if shouldStop != nil && shouldStop() {
 					return errRelationScanStopped
+				}
+				if group := pending[index]; group != nil {
+					delete(pending, index)
+					for _, edge := range group.edges {
+						if shouldStop != nil && shouldStop() {
+							return errRelationScanStopped
+						}
+						emit(edge)
+					}
 				}
 				if recordFailure != nil {
 					for _, failure := range scanned.failures {
