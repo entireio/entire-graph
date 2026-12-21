@@ -4111,9 +4111,9 @@ func makeEntities(content string, stop func() bool) []Entity {
 var (
 	markdownEntitiesHeadingRe = regexp.MustCompile(`^(#{1,6})\s+(.+)$`)
 	markdownEntitiesFenceRe   = regexp.MustCompile("^(```+|~~~+)\\s*([A-Za-z0-9_+-]*)")
-	// markdownListMarkerRe matches a bullet or ordered list marker and the one
-	// to four spaces after it.
-	markdownListMarkerRe = regexp.MustCompile(`^(?:[-*+]|[0-9]{1,9}[.)]) {1,4}`)
+	// Count the padding separately: it depends on the marker's column.
+	markdownListMarkerRe    = regexp.MustCompile(`^(?:[-*+]|[0-9]{1,9}[.)])`)
+	markdownThematicBreakRe = regexp.MustCompile(`^(?:-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,})[ \t]*$`)
 )
 
 // markdownEntities emits a section per heading and a code_fence per fence. Lines
@@ -4172,9 +4172,12 @@ func (fence *markdownFence) holds(line string) bool {
 	if fence.marker == "" {
 		return false
 	}
-	if fence.item > 0 && strings.TrimSpace(line) != "" && markdownIndentColumns(line) < fence.item {
-		fence.marker = "" // the list item ended, and its fence with it
-		return false
+	if fence.item > 0 {
+		indent, body := markdownIndent(line, 0)
+		if indent < fence.item && body != "" && body != "\r" {
+			fence.marker = "" // the list item ended, and its fence with it
+			return false
+		}
 	}
 	if markdownFenceCloses(line, fence.marker, fence.item) {
 		fence.marker = ""
@@ -4202,30 +4205,39 @@ type markdownListItems []int
 // continuation line stay in an item unindented; here it ends the item, so a
 // fence after it reads as one outside the list.
 func (items *markdownListItems) enter(line string) (item int, body string) {
-	if strings.TrimSpace(line) == "" {
+	column, body := markdownIndent(strings.TrimSuffix(line, "\r"), 0)
+	if body == "" {
 		return items.innermost(), ""
 	}
-	indent := markdownIndentColumns(line)
-	for len(*items) > 0 && indent < items.innermost() {
+	for len(*items) > 0 && column < items.innermost() {
 		*items = (*items)[:len(*items)-1]
 	}
 	item = items.innermost()
-	body, ok := markdownFenceIndent(line, item)
-	if !ok {
+	if column > item+3 || markdownThematicBreakRe.MatchString(body) {
 		return item, ""
 	}
-	if bullet := markdownListMarkerRe.FindString(body); bullet != "" {
-		rest := body[len(bullet):]
-		if strings.HasPrefix(rest, " ") {
-			// Five or more spaces after the marker: the item's content starts
-			// one space after it, and the rest of the line is indented code.
-			bullet, rest = strings.TrimRight(bullet, " ")+" ", ""
+
+	// A nested item can start on its parent's first line.
+	for {
+		marker := markdownListMarkerRe.FindString(body)
+		if marker == "" {
+			return item, body
 		}
-		item = len(line) - len(body) + len(bullet)
-		*items = append(*items, item)
-		body = rest
+		end := column + len(marker)
+		next, rest := markdownIndent(body[len(marker):], end)
+		if next == end && rest != "" {
+			return item, body // no separator, e.g. "-flag"
+		}
+		// An empty first line has one implicit column of padding, even
+		// with trailing whitespace. Five or more columns start indented
+		// code, also with just one column of list padding.
+		if rest == "" || next-end > 4 {
+			*items = append(*items, end+1)
+			return end + 1, ""
+		}
+		*items = append(*items, next)
+		item, column, body = next, next, rest
 	}
-	return item, body
 }
 
 func (items markdownListItems) innermost() int {
@@ -4259,8 +4271,8 @@ func markdownFenceCloses(line, marker string, item int) bool {
 // backticks or tildes, as a closing fence does, and returns its character and
 // length.
 func markdownFenceDelimiter(line string, item int) (char byte, run int, ok bool) {
-	body, ok := markdownFenceIndent(line, item)
-	if !ok {
+	column, body := markdownIndent(line, 0)
+	if column < item || column > item+3 {
 		return 0, 0, false
 	}
 	body = strings.TrimRight(body, " \t\r")
@@ -4270,81 +4282,61 @@ func markdownFenceDelimiter(line string, item int) (char byte, run int, ok bool)
 	return body[0], len(body), true
 }
 
-// markdownFenceIndent strips the up to three spaces CommonMark allows before a
-// fence, counted from the list item's content column. Further indentation, or
-// a tab, makes the line indented code rather than a fence, so ok is false.
-func markdownFenceIndent(line string, item int) (body string, ok bool) {
-	body = strings.TrimLeft(line, " ")
-	if len(line)-len(body) > item+3 || strings.HasPrefix(body, "\t") {
-		return "", false
-	}
-	return body, true
-}
-
-// markdownIndentColumns is the width of line's leading whitespace, with a tab
-// advancing to the next multiple of four.
-func markdownIndentColumns(line string) int {
-	columns := 0
-	for _, char := range line {
+// markdownIndent consumes horizontal whitespace starting at an absolute
+// column. A tab advances to the next multiple of four, including after a
+// list marker. Only the columns beyond the item's padding indent a fence.
+func markdownIndent(line string, column int) (int, string) {
+	for i, char := range line {
 		switch char {
 		case ' ':
-			columns++
+			column++
 		case '\t':
-			columns += 4 - columns%4
+			column += 4 - column%4
 		default:
-			return columns
+			return column, line[i:]
 		}
 	}
-	return columns
+	return column, ""
 }
 
-// markdownFenceClosers answers whether a fence outside a list item ever closes,
-// without rescanning the rest of the document for each opener. Such a fence
-// closes at the first later delimiter line of its character that is at least as
-// long, so it closes exactly when such a line exists anywhere after it.
-type markdownFenceClosers struct {
-	lines   []int    // delimiter lines, ascending
-	longest [][2]int // longest backtick [0] and tilde [1] run on lines[k:]
-	next    int      // first entry after the line last asked about
+// markdownFenceClosers indexes possible top-level closers. Scanning backwards,
+// keep a delimiter only if it is longer than every later one of the same kind.
+// A later run of equal or greater width would close the same openers. A file
+// full of identical delimiters thus needs only one entry.
+type markdownFenceClosers map[byte][]markdownFenceEnd
+
+type markdownFenceEnd struct {
+	line, width int
 }
 
-// newMarkdownFenceClosers indexes lines in one pass that polls stop like the
-// scan that uses it; ok is false when the budget ran out first.
-func newMarkdownFenceClosers(lines []string, stop func() bool) (*markdownFenceClosers, bool) {
-	closers := &markdownFenceClosers{}
-	var runs [][2]int
-	for i, line := range lines {
-		if i%stopPollStride == 0 && stopped(stop) {
+func newMarkdownFenceClosers(lines []string, stop func() bool) (markdownFenceClosers, bool) {
+	closers := make(markdownFenceClosers)
+	for offset := range lines {
+		if offset%stopPollStride == 0 && stopped(stop) {
 			return nil, false
 		}
-		if char, run, ok := markdownFenceDelimiter(line, 0); ok {
-			var entry [2]int
-			entry[markdownFenceSlot(char)] = run
-			closers.lines = append(closers.lines, i)
-			runs = append(runs, entry)
+		i := len(lines) - 1 - offset
+		char, width, ok := markdownFenceDelimiter(lines[i], 0)
+		if !ok {
+			continue
 		}
-	}
-	closers.longest = make([][2]int, len(runs)+1)
-	for k := len(runs) - 1; k >= 0; k-- {
-		closers.longest[k] = [2]int{max(closers.longest[k+1][0], runs[k][0]), max(closers.longest[k+1][1], runs[k][1])}
+		ends := closers[char]
+		if len(ends) == 0 || width > ends[len(ends)-1].width {
+			closers[char] = append(ends, markdownFenceEnd{line: i, width: width})
+		}
 	}
 	return closers, true
 }
 
-// closeAfter reports whether a fence opened by marker on line i closes. Lines
-// are asked about in ascending order.
-func (closers *markdownFenceClosers) closeAfter(i int, marker string) bool {
-	for closers.next < len(closers.lines) && closers.lines[closers.next] <= i {
-		closers.next++
+// Openers are visited in order. Discard runs we have passed, leaving the
+// longest possible closer for this marker at the end of its slice.
+func (closers markdownFenceClosers) closeAfter(i int, marker string) bool {
+	ends := closers[marker[0]]
+	for len(ends) > 0 && ends[len(ends)-1].line <= i {
+		ends = ends[:len(ends)-1]
 	}
-	return closers.longest[closers.next][markdownFenceSlot(marker[0])] >= len(marker)
-}
-
-func markdownFenceSlot(char byte) int {
-	if char == '~' {
-		return 1
-	}
-	return 0
+	closers[marker[0]] = ends
+	return len(ends) > 0 && ends[len(ends)-1].width >= len(marker)
 }
 
 var htmlEntitiesIdRe = regexp.MustCompile(`\bid\s*=\s*["']([^"']+)["']`)

@@ -183,10 +183,10 @@ auto-generated notes on
 
 - Markdown extraction now tracks code fences, so a `# comment` inside a fence
   is no longer reported as a section and a closing fence is no longer a second
-  code fence. `~~~` fences, fences indented up to three spaces and fences on a
-  list item's first line are recognized too. A fence that never closes is read
-  as an ordinary line rather than hiding the rest of the file. This re-keys
-  later `code_fence_N` symbols (identity revision 15)
+  code fence. The scanner recognizes `~~~` fences and up to three columns of
+  indentation relative to the document or list item. A fence in a list ends
+  at its closer or when the item ends. An unmatched top-level opener is an
+  ordinary line. This re-keys later `code_fence_N` symbols (identity revision 15)
   ([#324](https://github.com/entireio/entire-graph/issues/324)).
 
 - `index`, and every other command that runs Git on a checkout, no longer
