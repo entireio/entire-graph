@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "df1ab018ae7a",
+  "strategy": "manual-commit",
+  "branch": "codex/graph-trail-agents-388",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "internal/cli/trail_runners_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/df/1ab018ae7a/0/metadata.json",
+      "transcript": "/df/1ab018ae7a/0/full.jsonl",
+      "compact_transcript": "/df/1ab018ae7a/0/transcript.jsonl",
+      "content_hash": "/df/1ab018ae7a/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 21400,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2404832,
+    "output_tokens": 4530,
+    "api_call_count": 24
+  },
+  "redaction": {
+    "replacements": 5693,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 18,
+      "credentialed_uri": 10,
+      "entropy": 5716,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
