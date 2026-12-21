@@ -1,0 +1,18 @@
+{
+  "tool_use_id": "01a29a9b-e11e-71b2-827a-428836298e98",
+  "agent_id": "01a29a9b-e11e-71b2-827a-428836298e98",
+  "subagent_type": "worker",
+  "files": [
+    "internal/gitutil/git_grep_paths.go",
+    "internal/gitutil/git_grep_paths_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 99065,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 6663078,
+    "output_tokens": 12811,
+    "api_call_count": 70
+  },
+  "started_at": "2026-12-21T22:57:17.505181+01:00",
+  "completed_at": "2026-12-22T00:23:06.827774+01:00"
+}
