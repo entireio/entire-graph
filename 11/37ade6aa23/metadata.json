@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "1137ade6aa23",
+  "strategy": "manual-commit",
+  "branch": "codex/graph-trail-agents-388",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "scripts/graph-evidence.py",
+    "scripts/graph-evidence_test.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/11/37ade6aa23/0/metadata.json",
+      "transcript": "/11/37ade6aa23/0/full.jsonl",
+      "compact_transcript": "/11/37ade6aa23/0/transcript.jsonl",
+      "content_hash": "/11/37ade6aa23/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2702,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 651427,
+    "output_tokens": 1020,
+    "api_call_count": 5
+  },
+  "redaction": {
+    "replacements": 6085,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 24,
+      "credentialed_uri": 10,
+      "entropy": 6105,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
