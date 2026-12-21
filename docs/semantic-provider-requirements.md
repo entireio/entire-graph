@@ -215,8 +215,11 @@ dropping edges.
 Semantic diffs reconcile identity continuity and tag it with explicit
 `reconciliation` metadata on each entity change:
 
-- `RENAMED`: a same-file rename (delete+add reconciled by body/signature
-  similarity at or above 0.92).
+- `RENAMED` requires a similarity of at least 0.92 and a unique best match
+  in both directions among the original same-file removals and additions.
+  A tie for best match leaves separate removals and additions that cannot
+  become moves. Claiming a stronger match never promotes a second choice
+  to a rename. Untied leftovers remain eligible for cross-file moves.
 - `MOVED`: a symbol moved across files (a removed entity in one file matched to
   an added entity in another with similarity at or above 0.92). The change
   carries `old_path`/`new_path` and is reported on the destination file; if the

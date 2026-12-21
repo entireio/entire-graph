@@ -50,6 +50,36 @@ func TestCompareRenamePrefersUniqueBest(t *testing.T) {
 	}
 }
 
+func TestCompareRenameDoesNotPromoteRunnerUp(t *testing.T) {
+	// A prefers C (same body), but B and C are an exact match. D is
+	// similar enough to A to be tempting if the comparison runs again.
+	a := Entity{Kind: "function", Name: "A", Fingerprint: "original", BodyHash: "body", Signature: "a b c d e f g h i j k l m n o p q r s"}
+	b := Entity{Kind: "function", Name: "B", Fingerprint: "exact", Signature: "B"}
+	c := Entity{Kind: "function", Name: "C", Fingerprint: "exact", BodyHash: "body", Signature: "C"}
+	d := Entity{Kind: "function", Name: "D", Signature: a.Signature + " t"}
+	if score := similarity(a, d); score < renameThreshold || score >= similarity(a, c) {
+		t.Fatalf("invalid runner-up score %v", score)
+	}
+	for _, tc := range []struct{ old, winner, target, other Entity }{
+		{a, b, c, d}, {d, c, b, a},
+	} {
+		changes, removed, added := compareEntities([]Entity{tc.old, tc.winner}, []Entity{tc.target, tc.other}, false)
+		if len(changes) != 1 || changes[0].Type != "renamed" || changes[0].OldName != tc.winner.Name || changes[0].NewName != tc.target.Name ||
+			len(removed) != 1 || removed[0].Name != tc.old.Name || len(added) != 1 || added[0].Name != tc.other.Name {
+			t.Fatalf("unexpected rename or leftovers: %+v, %+v, %+v", changes, removed, added)
+		}
+	}
+
+	// A local retry would consume A before this exact move could be seen.
+	changes, removed, added := compareEntities([]Entity{a, b}, []Entity{c, d}, false)
+	src := &fileDelta{path: "src.go", changes: changes, removed: removed, added: added}
+	dst := &fileDelta{path: "dst.go", added: []Entity{a}}
+	if warnings := reconcileMoves([]*fileDelta{src, dst}); len(warnings) != 0 || len(dst.changes) != 1 ||
+		dst.changes[0].Type != "moved" || dst.changes[0].Name != "A" || dst.changes[0].Similarity != 1 {
+		t.Fatalf("lost exact move: changes=%+v warnings=%+v", dst.changes, warnings)
+	}
+}
+
 func TestAnalyzeGitRangeAmbiguousRenameCannotBecomeMove(t *testing.T) {
 	repo := t.TempDir()
 	git(t, repo, "init")

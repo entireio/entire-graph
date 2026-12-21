@@ -1280,7 +1280,9 @@ func compareEntities(before, after []Entity, suppressOneSided bool) (changes []E
 	}
 
 	// Score each pair once, before consuming any candidate. A rename must
-	// be the unique best match in both directions.
+	// be the unique best match in both directions in the original sets.
+	// Never promote a runner-up after its competitor is taken. Doing so
+	// could hide an exact move to another file behind a weaker local match.
 	successors := make([]renameChoice, len(oldEntities))
 	predecessors := make([]renameChoice, len(newEntities))
 	for i, from := range oldEntities {
@@ -1773,8 +1775,7 @@ func sortChanges(changes []EntityChange) {
 
 // keyedEntityMaps assigns each entity an ephemeral key such that entities that
 // should be diffed against each other receive the same key on both sides. The
-// keys are opaque: they are used only inside compareEntities/bestRename and are
-// never persisted or emitted.
+// keys are private to compareEntities and are never persisted or emitted.
 //
 // Matching is evidence-first within each Kind:Name group:
 //
