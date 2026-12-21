@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "5ccab2b70da9",
+  "strategy": "manual-commit",
+  "branch": "codex/merge-data-flow-evidence",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/perf/focus-read-sets.md",
+    "docs/semantic-provider-requirements.md",
+    "internal/cli/lookup_snapshot.go",
+    "internal/sem/golden_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/search_cache_filter_test.go",
+    "internal/sem/search_cache_shared_test.go",
+    "internal/sem/search_store.go",
+    "internal/sem/search_store_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/5c/cab2b70da9/0/metadata.json",
+      "transcript": "/5c/cab2b70da9/0/full.jsonl",
+      "compact_transcript": "/5c/cab2b70da9/0/transcript.jsonl",
+      "content_hash": "/5c/cab2b70da9/0/content_hash.txt",
+      "prompt": "/5c/cab2b70da9/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 110251,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 10403056,
+    "output_tokens": 18758,
+    "api_call_count": 82,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 5398,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 18,
+      "credentialed_uri": 10,
+      "entropy": 5421,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
