@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "831f10374c3f",
+  "strategy": "manual-commit",
+  "branch": "codex/stdlib-parser-coverage",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/data_flow_buffer_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/83/1f10374c3f/0/metadata.json",
+      "transcript": "/83/1f10374c3f/0/full.jsonl",
+      "compact_transcript": "/83/1f10374c3f/0/transcript.jsonl",
+      "content_hash": "/83/1f10374c3f/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 12036,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2951073,
+    "output_tokens": 4708,
+    "api_call_count": 18
+  },
+  "redaction": {
+    "replacements": 5502,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 18,
+      "credentialed_uri": 10,
+      "entropy": 5525,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
