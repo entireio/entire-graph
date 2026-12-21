@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -149,5 +151,63 @@ func TestDataFlowBufferReclaimsBudgetAndStopsMidFlush(t *testing.T) {
 				}
 			}
 		}()
+	}
+}
+
+// The target was indexed but its source disappeared before the relation pass.
+// Use a long target ID to exceed the real spill budget with a small fixture.
+func TestDataFlowRelationScanSpillsAndFlushesMissingSource(t *testing.T) {
+	tmp := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TEMP", "TMP"} {
+		t.Setenv(key, tmp)
+	}
+	const callers = 256
+	target := SymbolRecord{
+		ID: strings.Repeat("z", dataFlowBufferBudget/callers), Kind: "function",
+		Name: "Sink", QualifiedName: "Sink", FilePath: "z.go", Language: "Go", StartLine: 2, EndLine: 2,
+	}
+	files := []FileRecord{{Path: "a.go", Language: "Go"}, {Path: "z.go", Language: "Go"}}
+	records := map[string][]SymbolRecord{"z.go": {target}}
+	var source strings.Builder
+	source.WriteString("package p\n")
+	for i := range callers {
+		name := fmt.Sprintf("Caller%d", i)
+		fmt.Fprintf(&source, "func %s() int { return Sink() }\n", name)
+		records["a.go"] = append(records["a.go"], SymbolRecord{
+			ID: name, Kind: "function", Name: name, QualifiedName: name, FilePath: "a.go",
+			Language: "Go", StartLine: i + 2, EndLine: i + 2,
+		})
+	}
+	read := mapReader(map[string]string{"a.go": source.String()})
+	count := 0
+	err := forEachRelation(t.Context(), "test", files, records, read, nil, resolveProfile(ProfileFull), 2, nil, func(edge RelationRecord) {
+		if edge.Type != "DATA_FLOWS" {
+			return
+		}
+		if count == 0 {
+			dirs, err := os.ReadDir(tmp)
+			if err != nil || len(dirs) != 1 || !strings.HasPrefix(dirs[0].Name(), "entire-graph-flows-") {
+				t.Errorf("expected a live spill directory: %v, %v", dirs, err)
+			}
+		}
+		if edge.FromID != target.ID || edge.ToID != fmt.Sprintf("Caller%d", count) || len(edge.Evidence) != 1 {
+			t.Errorf("unexpected edge at %d to %s", count, edge.ToID)
+		}
+		count++
+	}, nil)
+	if err != nil || count != callers {
+		t.Fatalf("missing source: emitted %d flows, want %d, err=%v", count, callers, err)
+	}
+	if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {
+		t.Fatalf("spill cleanup: %v, %v", entries, err)
+	}
+
+	// A failed spill must reach the caller, never masquerade as a complete scan.
+	for _, key := range []string{"TMPDIR", "TEMP", "TMP"} {
+		t.Setenv(key, filepath.Join(tmp, "missing"))
+	}
+	err = forEachRelation(t.Context(), "test", files, records, read, nil, resolveProfile(ProfileFull), 2, nil, func(RelationRecord) {}, nil)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected spill directory creation failure, got %v", err)
 	}
 }
