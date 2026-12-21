@@ -60,7 +60,8 @@ class EvidenceTests(unittest.TestCase):
             call.return_value = subprocess.CompletedProcess(
                 [], 0, json.dumps({"detail": "Trail changed"}), "HTTP/2.0 412 Precondition Failed")
             with self.assertRaisesRegex(ValueError, "Trail changed"):
-                helper.api("trail", intent="new", etag='W/"1"')
+                helper.api("trail", intent="first\nsecond", etag='W/"1"')
+            self.assertEqual(json.loads(call.call_args.kwargs["input"])["intent"], "first\n\nsecond")
             self.assertIn('If-Match: W/"1"', call.call_args.args[0])
 
     def test_check_requires_matching_reading(self):

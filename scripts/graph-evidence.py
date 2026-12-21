@@ -35,7 +35,9 @@ def api(path, *, intent=None, etag=None):
     if intent is not None:
         require(etag, "Missing trail ETag. Refusing an unconditional write.")
         args += ["-X", "PATCH", "-H", "If-Match: " + etag, "--input", "-"]
-        payload = json.dumps({"intent": intent})
+        # GET projects each paragraph as a single newline. PATCH accepts
+        # Markdown, where single newlines collapse into spaces.
+        payload = json.dumps({"intent": intent.replace("\n", "\n\n")})
     result = subprocess.run(args, input=payload, text=True, capture_output=True, check=True)
     response = json.loads(result.stdout)
     if not re.search(r"(?m)^HTTP/\S+ 2\d\d\b", result.stderr):
