@@ -5,8 +5,8 @@ external contributions are a meaningful share of what lands here.
 
 ## Prerequisites
 
-- **Go 1.27 or later.** `go.mod` declares `go 1.27`; older toolchains refuse
-  the module.
+- **Go 1.27.5 or later.** This is the minimum toolchain version required
+  by `go.mod`.
 - **cgo, with a working C toolchain.** Entire Graph compiles 13 tree-sitter
   grammars from C sources vendored under `internal/sem/`, so a build with
   `CGO_ENABLED=0` fails rather than degrading. Install `gcc` or `clang` on

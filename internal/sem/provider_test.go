@@ -13202,7 +13202,10 @@ func TestBuildRelationsUsesSymbolBlockIdentifierLookup(t *testing.T) {
 	recordsByFile[caller.FilePath] = []SymbolRecord{caller}
 	contentByFile[caller.FilePath] = "package pkg\nfunc Caller() {\n\tTargetSymbol()\n}\n"
 
-	relations := buildRelations(context.Background(), "repo", files, recordsByFile, mapReader(contentByFile))
+	relations, err := buildRelations(context.Background(), "repo", files, recordsByFile, mapReader(contentByFile))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	var sawTargetCall bool
 	for _, relation := range relations {
@@ -13273,7 +13276,11 @@ func TestBuildRelationsDropsAmbiguousCrossFileCallNameCollisions(t *testing.T) {
 		"runtime.ts":    "function sleep(ms: number) {}\n",
 	}
 
-	for _, relation := range buildRelations(context.Background(), "repo", files, recordsByFile, mapReader(contentByFile)) {
+	relations, err := buildRelations(context.Background(), "repo", files, recordsByFile, mapReader(contentByFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, relation := range relations {
 		if relation.Type == "CALLS" && relation.FromID == "caller" {
 			t.Fatalf("ambiguous sleep call should not resolve globally: %#v", relation)
 		}
@@ -13325,7 +13332,11 @@ func TestBuildRelationsResolvesCPlusPlusSameFileOverloadSet(t *testing.T) {
 	}
 
 	var targets []string
-	for _, relation := range buildRelations(context.Background(), "repo", files, recordsByFile, mapReader(contentByFile)) {
+	relations, err := buildRelations(context.Background(), "repo", files, recordsByFile, mapReader(contentByFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, relation := range relations {
 		if relation.Type == "CALLS" && relation.FromID == "caller" {
 			targets = append(targets, relation.ToID)
 			if relation.Resolution != "name_only" || relation.RelationScope != "workspace" {

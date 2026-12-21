@@ -105,9 +105,8 @@ def setup_python():
     return {"uses": SETUP_PYTHON, "with": {"python-version": "3.12"}}
 
 
-def setup_go_shared_cache(prefix=None):
-    version = f"${{{{ needs.{prefix}-test-prepare.outputs.go-version }}}}" if prefix else "1.27.x"
-    return {"uses": SETUP_GO, "with": {"go-version": version, "cache-dependency-path": "go.sum"}}
+def setup_go_shared_cache():
+    return {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache-dependency-path": "go.sum"}}
 
 
 def download(name, directory, **keys):
@@ -194,13 +193,10 @@ def prepare_job(prefix, target):
         "name": f"{target['check']} / compile and plan",
         "runs-on": target["runners"]["prepare"],
         "timeout-minutes": TIMEOUTS["prepare"],
-        "outputs": {
-            "shard-matrix": "${{ steps.shard-matrix.outputs.value }}",
-            "go-version": "${{ steps.setup-go.outputs.go-version }}",
-        },
+        "outputs": {"shard-matrix": "${{ steps.shard-matrix.outputs.value }}"},
         "steps": [
             checkout(),
-            {"uses": SETUP_GO, "id": "setup-go", "with": {"go-version": "1.27.x", "cache": False}},
+            {"uses": SETUP_GO, "id": "setup-go", "with": {"go-version-file": "go.mod", "cache": False}},
             {"name": "Locate the Go caches", "id": "go-caches", "shell": shell, "run": locate},
             {
                 "name": "Restore the newest compile-and-plan build cache",
@@ -286,7 +282,7 @@ def shards_job(prefix, target):
         },
         "steps": [
             checkout(),
-            setup_go_shared_cache(prefix),
+            setup_go_shared_cache(),
             setup_python(),
             download(f"{prefix}-test-bundle", f"{prefix}-test-bundle"),
             {
@@ -305,7 +301,7 @@ def other_job(prefix, target):
         unit_tests = {"name": "Validate the sharding harness", "shell": "bash", "run": UNIT_TESTS}
     steps = [
         checkout(),
-        setup_go_shared_cache(prefix),
+        setup_go_shared_cache(),
         setup_python(),
         download(f"{prefix}-test-bundle", f"{prefix}-test-bundle"),
         unit_tests,
@@ -437,7 +433,7 @@ EXPECTED_LINUX_TEST_JOB = {
     "runs-on": "${{ matrix.runner }}",
     "steps": [
         checkout(),
-        {"uses": SETUP_GO, "with": {"go-version": "1.27.x"}},
+        {"uses": SETUP_GO, "with": {"go-version-file": "go.mod"}},
         {"run": "go test -timeout 30m ./..."},
     ],
 }
@@ -669,13 +665,6 @@ def per_target_mutations(prefix):
     yield "matrix output is hardcoded", replace_in_job(
         prepare, "${{ steps.shard-matrix.outputs.value }}", "'[0]'"
     )
-    yield "prepare omits the resolved Go version", replace_in_job(
-        prepare, "      go-version: ${{ steps.setup-go.outputs.go-version }}\n", ""
-    )
-    for job in (shards, other):
-        yield f"{job} resolves its own Go patch version", replace_in_job(
-            job, f"${{{{ needs.{prepare}.outputs.go-version }}}}", '"1.27.x"'
-        )
     yield "shards do not need the plan", replace_in_job(shards, f"    needs: {prefix}-test-prepare\n", "")
     yield "shard job timeout raised", replace_in_job(shards, "    timeout-minutes: 35\n", "    timeout-minutes: 105\n")
     yield "verifier escapes with || true", replace_in_job(

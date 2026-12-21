@@ -272,6 +272,35 @@ mise run check   # fmt + vet + race tests + build
 
 Contract rules that must not break: schema `1.x` is frozen and additive-only (`docs/adr/0001-ga-schema-contract.md`); the provider is **no-egress** (never add remote fetches, hosted API calls, telemetry, or runtime grammar downloads); `compound-v1` symbol IDs must stay stable across ordinary edits, and any parser change that RE-KEYS existing symbols must bump `IdentityRevision` (`internal/sem/provider.go`) in the same commit — the record and search caches are keyed on the git tree of the source, which a parser edit does not change, so without the bump upgraded users keep being served the old symbols from a stale cache and the fix is invisible; unsupported/unparseable files must surface as machine-readable partial failures, never silent drops. All logic lives under `internal/` (`sem` = parsing/graph/search, `cli` = hand-rolled dispatch, `gitutil` = git subprocess); `cmd/entire-graph/main.go` is a thin entry point. The plugin manifest (`entire-plugin.yml`) registers the subcommand `graph`, so users type `entire graph ...`. This project was **previously named `entire-sem`** — do not reintroduce the old name. **Entire Brain** (`entire-brain`) is the separate downstream consumer of this provider's NDJSON — not an old name for this project.
 
+For C++ member functions declared without a body, the ID includes a hash of
+the emitted `signature` even for a lone declaration. Inserting or reordering
+distinct overloads preserves existing IDs. Changing the emitted `signature`
+changes that declaration’s ID.
+
+### Keep PR review evidence local
+
+**Never put Graph evidence in a trail description, even temporarily.** Keep
+the author's description intact. Do not post evidence as a comment or finding
+to feed an agent. Findings are for actionable review issues.
+
+For open, same-repository PRs, use a trusted copy of the helper from the
+Graph checkout with Python 3, authenticated `gh` and the Graph plugin. Fetch
+the current base and PR commits first. Set `PR` to the GitHub PR number.
+
+- Review the published head with `python3 scripts/graph-evidence.py "$PR"`.
+- Before pushing, commit first and run
+  `python3 scripts/graph-evidence.py "$PR" --before-push`. Confirm the
+  reported head is the commit you intend to push. Repeat if either ref moves.
+
+The helper prints the Graph diff locally. Inspect warnings and check the Git
+diff for unsupported files. Report any failure or coverage gap. Never infer
+that zero parsed entities means no files changed.
+
+Hosted Semantic Diff runs independently as one of eight ready-only project
+agents. Check its rationale for the current commit. If the sandbox cannot run
+Graph, distinguish its Git-only assessment from your local Graph analysis.
+Do not enable file runners.
+
 ### Working in a scratch worktree: adopt the session first
 
 Entire binds an agent session to the worktree it started in, and links a commit to
