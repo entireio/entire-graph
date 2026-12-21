@@ -45,9 +45,9 @@ upstream's, untouched, and therefore identical for every arm.
 
 | file | upstream md5 | harness md5 | patch |
 |---|---|---|---|
-| `benchmarks/common/llm_client.py` | `6a5da3c1d05dbf6a78cd364b59fc7a09` | `592bbcc560b15b88aabb2c9d0280380f` | `patches/0001-llm_client-azure-ai-provider-timeouts-reasoning.patch` |
-| `benchmarks/common/mem0_client.py` | `44e367847d94be3a90cdfa1d21aebe96` | `bb763cabd9e586cf9aa2699c67f96358` | `patches/0002-mem0_client-optional-date-injection.patch` |
-| `benchmarks/locomo/run.py` | `f791a93df6257fe869ec6687865f8457` | `c3331bce8631d07cf69ae94cb82f821c` | `patches/0003-locomo-run-backends-search-retry-drop-accounting-runmeta.patch` |
+| `benchmarks/common/llm_client.py` | `6a5da3c1d05dbf6a78cd364b59fc7a09` | `4c25e2f22760b34ffd7317b0cf7070f7` | `patches/0001-llm_client-azure-ai-provider-timeouts-reasoning.patch` |
+| `benchmarks/common/mem0_client.py` | `44e367847d94be3a90cdfa1d21aebe96` | `6030d538ed279b680d20528193c468af` | `patches/0002-mem0_client-optional-date-injection.patch` |
+| `benchmarks/locomo/run.py` | `f791a93df6257fe869ec6687865f8457` | `fda0defba2de987f78884d96a9aafc42` | `patches/0003-locomo-run-backends-search-retry-drop-accounting-runmeta.patch` |
 | `docker/mem0/main.py` | `e4e1e6076c9016bc37de6715ea29e67a` | `3fe9a40ba1cc8b494daadee2b977f411` | `patches/0004-docker-mem0-server-topk-fix-and-ingest-usage-metering.patch` |
 | `requirements.txt` | `13815b8f1ba4ecc628a44fc963a67679` | `51c617883adf40e4ca22b79533f4662a` | `patches/0006-requirements-bm25-deps.patch` |
 
@@ -75,9 +75,11 @@ What each patch does:
   `SEARCH_EXHAUSTED` instead of returning `[]` once their own retries are spent: upstream
   swallowed the failure, so the caller could not tell an infrastructure failure from an empty
   index and scored it as a capability miss. Every other adapter already raises (README §3.2);
-  this is the same guard applied to the one client that was missed.
+  this is the same guard applied to the one client that was missed. Both search paths
+  propagate configuration errors before retrying (HTTP 400, 401, 403, 404 or equivalent
+  SDK exceptions).
 - **0003 `benchmarks/locomo/run.py`** — registers the new backends; adds bounded retry around
-  `search()` for transient failures only (deterministic 4xx still surface as bugs); **records the
+  `search()` for transient failures and aborts on the configuration errors above; **records the
   `search_dropped` flag in the per-question record** — upstream discarded it in the LoCoMo runner
   while already recording it in the LongMemEval runner, so retry-exhausted retrievals were being
   scored as capability misses. The drop is counted from an explicit
