@@ -1,0 +1,19 @@
+{
+  "tool_use_id": "01a2964b-cddb-7d71-af63-d160d63e8075",
+  "agent_id": "01a2964b-cddb-7d71-af63-d160d63e8075",
+  "subagent_type": "worker",
+  "files": [
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/c_family.rs",
+    "internal/sem/cache_engine_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 93656,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4741766,
+    "output_tokens": 9518,
+    "api_call_count": 59
+  },
+  "started_at": "2026-12-21T02:51:21.097378+01:00",
+  "completed_at": "2026-12-21T04:15:37.622099+01:00"
+}

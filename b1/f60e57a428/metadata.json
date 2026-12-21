@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "b1f60e57a428",
+  "strategy": "manual-commit",
+  "branch": "codex/graph-rust-core-spike",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "internal/sem/cache_engine_test.go",
+    "internal/sem/cache_key.go",
+    "internal/sem/provider.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/search_store_selection.go",
+    "internal/sem/snapshot_materialization_test.go",
+    "internal/sem/snapshot_strings.go",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/c_family.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b1/f60e57a428/0/metadata.json",
+      "transcript": "/b1/f60e57a428/0/full.jsonl",
+      "compact_transcript": "/b1/f60e57a428/0/transcript.jsonl",
+      "content_hash": "/b1/f60e57a428/0/content_hash.txt",
+      "prompt": "/b1/f60e57a428/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 302209,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 33137717,
+    "output_tokens": 49718,
+    "api_call_count": 231,
+    "subagent_tokens": {
+      "input_tokens": 273954,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 15758931,
+      "output_tokens": 37085,
+      "api_call_count": 214
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 2584,
+    "layers": {
+      "betterleaks": 17,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2659,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

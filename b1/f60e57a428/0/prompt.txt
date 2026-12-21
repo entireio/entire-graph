@@ -1,0 +1,73 @@
+Extend the Rust spike to include parsing and relation resolution, then benchmark it end to end against Go on the same three repositories.
+
+---
+
+I am surprised Rust isn't more efficient. Explain that.
+
+---
+
+What's the difference between Compact Go and Production Go?
+
+---
+
+Uhm, so you built a cheater implementation. What for?
+
+---
+
+Do the proper experiment. Port the production parsing and relation resolution to Rust, verify semantic parity, then benchmark against Production Go on the same three repositories. Throw away the cheater Go thing you built without me asking.
+
+---
+
+Finish the standalone Rust port. Eliminate the Go/Rust boundary, verify byte-for-byte semantic parity, then benchmark against Production Go on the same three repositories.
+
+---
+
+22x faster for Angular is very impressive. Did you verify that it doesn't result in any regression?
+
+---
+
+Investigate why Rust is 22x faster on Angular. Profile both implementations and determine how much of the speedup comes from Rust itself versus algorithmic differences.
+
+---
+
+Explain the correctness issue?
+
+---
+
+Fix the missing route resolution in Rust, then run the entire Production Go semantic test suite against the Rust port. Identify and fix all remaining regressions before benchmarking again.
+
+---
+
+Commit the changes, then benchmark the corrected Rust port against Production Go on the same three repositories. Compare wall time, CPU and peak memory, and verify byte-for-byte parity again.
+
+---
+
+Port the full analysis profile to Rust, verify byte-for-byte parity against Production Go, then benchmark both on the same three repositories.
+
+---
+
+Commit the changes, then outline what it would take to replace the production Go core with Rust without any functional regressions.
+
+---
+
+Why only P0 and P1?
+
+---
+
+Start separate subagents to implement P0 through P5 in parallel. Coordinate the dependencies and ensure there are no functional regressions.
+
+---
+
+Commit without asking me. Do not push. What's next?
+
+---
+
+Proceed with P6. Benchmark the integrated Rust engine against Production Go on all three repositories without file limits. Compare wall time, CPU and peak memory across both processes, and verify byte-for-byte parity.
+
+---
+
+Proceed with P7. Start separate subagents to fix the remaining parity issues, profile integration overhead, reduce indexing memory consumption and investigate warm-query performance. Ensure there are no functional regressions.
+
+---
+
+Commit P7 without pushing, then proceed with P8. Start separate subagents to implement lazy graph loading and eliminate repeated source scans. Verify semantic parity and benchmark warm queries on all three repositories without file limits.
