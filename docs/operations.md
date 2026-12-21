@@ -114,6 +114,11 @@ checkout serving it: `repo_root` (which `def`, `neighbors`, and `impact` read
 source through), the commit, and, for a remote-less checkout, the
 `local/<name>` namespace in every symbol and file ID.
 
+For direct SQLite access, run `graph index --head` once per local namespace.
+A shared snapshot hit can still write a [store](store-contract.md#store-key)
+with the checkout's IDs. `graph context` can also translate the shared
+store's IDs when that checkout has no separate store yet.
+
 A provider-record entry binds the same graph-shaping inputs plus the exact
 commit and output mode, keyed on the full repository key; its header line's
 `repo_root` is restamped for the checkout replaying it. Exact commit identity is required because the cached

@@ -757,7 +757,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// start failing on, say, a full disk. The complete entry is durable and
 		// every lookup falls back to it. The failure is surfaced as a header
 		// warning instead, never dropped.
-		if err := repairSearchStoreSidecarForEntry(hitCtx, entry, tree); err != nil {
+		if err := repairSearchStoreSidecarForEntry(hitCtx, entry, tree, absRepo, repositoryKey); err != nil {
 			if ctx.Err() != nil {
 				return ProviderSnapshot{}, false, ctx.Err()
 			}
@@ -1519,7 +1519,7 @@ func loadCachedSearchSnapshot(
 
 	contexts ...context.Context,
 ) (cachedSearchSnapshot, bool) {
-	cached, err := readSearchSnapshotPreferringStore(entry, contexts...)
+	cached, err := readSearchSnapshotPreferringStore(entry, repositoryKey, contexts...)
 	if err != nil {
 		return cachedSearchSnapshot{}, false
 	}
@@ -1738,13 +1738,7 @@ func rebindCachedSearchSnapshot(cache cachedSearchSnapshot, repoRoot, repository
 	if from == repositoryKey || !strings.HasPrefix(from, "local/") || !strings.HasPrefix(repositoryKey, "local/") {
 		return cache
 	}
-	prefix := from + ":"
-	rename := func(id string) string {
-		if strings.HasPrefix(id, prefix) {
-			return repositoryKey + ":" + id[len(prefix):]
-		}
-		return id
-	}
+	rename := localIDRewriter(from, repositoryKey)
 	snapshot := &cache.Snapshot
 	snapshot.Header.RepoKey = repositoryKey
 	for index := range snapshot.Files {
@@ -1766,6 +1760,17 @@ func rebindCachedSearchSnapshot(cache cachedSearchSnapshot, repoRoot, repository
 		snapshot.Externals[index].ID = rename(snapshot.Externals[index].ID)
 	}
 	return cache
+}
+
+// localIDRewriter rewrites only the repository prefix, leaving external IDs alone.
+func localIDRewriter(from, repositoryKey string) func(string) string {
+	prefix := from + ":"
+	return func(id string) string {
+		if strings.HasPrefix(id, prefix) {
+			return repositoryKey + ":" + id[len(prefix):]
+		}
+		return id
+	}
 }
 
 func readSearchSnapshot(entry cacheEntry) (cachedSearchSnapshot, error) {
@@ -1801,12 +1806,20 @@ var ErrTruncatedSnapshotNotCacheable = errors.New("refusing to cache a truncated
 // entry, and otherwise from the gz JSON entry. The sidecar exists because the
 // monolithic JSON decode is the single largest cost of a warm query; the gz
 // entry remains authoritative and every sidecar problem is a silent fallback.
-func readSearchSnapshotPreferringStore(entry cacheEntry, contexts ...context.Context) (cachedSearchSnapshot, error) {
+func readSearchSnapshotPreferringStore(entry cacheEntry, repositoryKey string, contexts ...context.Context) (cachedSearchSnapshot, error) {
 	ctx := context.Background()
 	if len(contexts) > 0 && contexts[0] != nil {
 		ctx = contexts[0]
 	}
-	if cache, ok := loadSearchStoreForEntry(ctx, entry); ok {
+	// Prefer the projection so a warm index validates its rows during the
+	// normal full load. A broken projection still leaves the shared store.
+	if strings.HasPrefix(repositoryKey, "local/") {
+		store := localSearchStoreEntry(entry, repositoryKey)
+		if cache, ok := loadSearchStoreForEntry(ctx, entry, store); ok && cache.Snapshot.Header.RepoKey == repositoryKey {
+			return cache, nil
+		}
+	}
+	if cache, ok := loadSearchStoreForEntry(ctx, entry, searchStoreEntryFor(entry)); ok {
 		return cache, nil
 	}
 	return readSearchSnapshot(entry)

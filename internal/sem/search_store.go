@@ -739,7 +739,7 @@ func decodeSearchStoreParallel(count int, decode func(int) error) error {
 	return errors.Join(errs...)
 }
 
-// searchStoreEntryFor is the ONE place the sidecar's name is derived from its
+// searchStoreEntryFor derives the shared sidecar name from its
 // entry: the entry's relative path with .sqlite replacing .json.gz. Writer and
 // reader both address the artifact through this, so the two spellings cannot
 // drift into a silent permanent miss.
@@ -747,6 +747,15 @@ func searchStoreEntryFor(entry cacheEntry) cacheEntry {
 	store := entry
 	store.relative = strings.TrimSuffix(entry.relative, ".json.gz") + ".sqlite"
 	return store
+}
+
+// A local checkout with another basename can share the snapshot but cannot
+// hand out the shared SQLite file. Direct SQL readers need its own ID prefix.
+// Keep these projections alongside the shared store under digest names so
+// the same atomic publish, path confinement and retention rules apply.
+func localSearchStoreEntry(entry cacheEntry, repositoryKey string) cacheEntry {
+	key := sha256.Sum256([]byte(entry.relative + "\x00" + repositoryKey))
+	return cacheEntry{root: entry.root, relative: filepath.Join(filepath.Dir(entry.relative), fmt.Sprintf("%x.sqlite", key))}
 }
 
 // writeSearchStoreSidecar builds the sqlite sidecar for an entry that was just
@@ -766,12 +775,15 @@ func writeSearchStoreSidecar(ctx context.Context, entry cacheEntry, entryDigest 
 		// next cold build) instead.
 		return nil
 	}
+	return publishSearchStore(ctx, entry, searchStoreEntryFor(entry), entryDigest, cache)
+}
+
+func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDigest string, cache *cachedSearchSnapshot) error {
 	directory, err := openCacheEntryDirectory(entry)
 	if err != nil {
 		return err
 	}
 	defer directory.Close()
-	store := searchStoreEntryFor(entry)
 	succeeded := false
 	defer func() {
 		if !succeeded {
@@ -832,9 +844,11 @@ func writeSearchStoreSidecar(ctx context.Context, entry cacheEntry, entryDigest 
 // needs this: a gz entry persisted by a run with the store disabled (or by a
 // build before the sidecar was on by default) would otherwise make
 // `entire graph index` a cache-hit no-op that never creates the store its own
-// degradation message tells the operator to build. The sidecar is built from
-// the raw persisted bytes, not from the request-bound snapshot in memory, so
-// it mirrors the entry exactly as the fidelity contract demands.
+// degradation message tells the operator to build. The shared sidecar mirrors
+// the raw persisted bytes. When its local namespace differs, also publish a
+// separate projection with this checkout's IDs for direct SQLite readers.
+// Both retain the persisted commit, tree and digest even when the request
+// served the same tree at a later commit.
 //
 // Only a hit that decoded the store can take the metadata-only fast path.
 // A hit from gz after a failed decode must repair even a matching envelope.
@@ -843,14 +857,36 @@ func writeSearchStoreSidecar(ctx context.Context, entry cacheEntry, entryDigest 
 // store against 51s without. The entry digest is the one that hit already
 // hashed, reused through the run's digest memo; a rebuild hashes the entry
 // afresh because it stamps the digest into the new sidecar.
-func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tree string) error {
+func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tree, repoRoot, repositoryKey string) error {
 	if !searchStoreEnabled() {
 		return nil
 	}
-	if decodedSearchStore(ctx, entry) {
+	shared := searchStoreEntryFor(entry)
+	projection := localSearchStoreEntry(entry, repositoryKey)
+	// Check only metadata here. The hit already decoded the preferred
+	// database, and a failed projection decode must force its repair even
+	// when the shared store supplied a valid snapshot.
+	verifiedKey := func(store cacheEntry) string {
 		memoized := func(entry cacheEntry) (cacheDigest, error) { return memoizedEntryDigest(ctx, entry) }
-		if _, db, err := openExactSearchStoreForEntry(ctx, entry, tree, memoized, false); err == nil {
-			_ = db.Close()
+		_, db, err := openExactSearchStoreAt(ctx, entry, store, tree, memoized, false)
+		if err != nil {
+			return ""
+		}
+		defer db.Close()
+		var header struct {
+			RepoKey string `json:"repo_key"`
+		}
+		if readSearchStoreMetaKey(ctx, db, "header", &header) != nil {
+			return ""
+		}
+		return header.RepoKey
+	}
+	var sharedOK bool
+	decodedProjection := decodedSearchStore(ctx, projection)
+	if decodedProjection || decodedSearchStore(ctx, shared) {
+		sharedKey := verifiedKey(shared)
+		sharedOK = sharedKey != ""
+		if sharedKey == repositoryKey || (sharedOK && decodedProjection && verifiedKey(projection) == repositoryKey) {
 			return nil
 		}
 	}
@@ -862,7 +898,23 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 	if err != nil {
 		return err
 	}
-	return writeSearchStoreSidecar(ctx, entry, digest.String(), &raw)
+	if !sharedOK {
+		if err := writeSearchStoreSidecar(ctx, entry, digest.String(), &raw); err != nil {
+			return err
+		}
+	}
+	if raw.Snapshot.Header.RepoKey == repositoryKey {
+		return nil
+	}
+	raw = rebindCachedSearchSnapshot(raw, repoRoot, repositoryKey)
+	if raw.Snapshot.Header.RepoKey != repositoryKey {
+		return fmt.Errorf("incompatible search store repository %q", raw.Snapshot.Header.RepoKey)
+	}
+	// Rebuild the ID-keyed auxiliary tables (file lines, byte ranges,
+	// parameter names, etc.) from the restored records under their new IDs.
+	options := ProviderSnapshotOptions{Profile: raw.Profile, MaxParseBytes: raw.MaxParseBytes}
+	projected := newCachedSearchSnapshot(raw.ProviderVersion, raw.Commit, raw.Tree, options, raw.Snapshot, ctx)
+	return publishSearchStore(ctx, entry, projection, digest.String(), &projected)
 }
 
 // SearchStoreUnavailableCode names the header warning a command carries when
@@ -935,14 +987,14 @@ func withEntryDigestMemo(ctx context.Context) context.Context {
 	return context.WithValue(ctx, entryDigestMemoKey{}, &entryDigestMemo{digests: map[string]cacheDigest{}})
 }
 
-func decodedSearchStore(ctx context.Context, entry cacheEntry) bool {
+func decodedSearchStore(ctx context.Context, store cacheEntry) bool {
 	memo, _ := ctx.Value(entryDigestMemoKey{}).(*entryDigestMemo)
 	if memo == nil {
 		return false
 	}
 	memo.mu.Lock()
 	defer memo.mu.Unlock()
-	return memo.decodedStore == entry
+	return memo.decodedStore == store
 }
 
 // memoizedEntryDigest is entry.digest(), served from the context's memo when
@@ -1053,11 +1105,10 @@ func searchEntryStampMatches(ctx context.Context, db *sql.DB, entry cacheEntry) 
 // when the store is enabled and the sidecar matches the entry on disk. The
 // bool reports whether the store answered; every failure is a quiet miss so
 // the gz entry stays authoritative.
-func loadSearchStoreForEntry(ctx context.Context, entry cacheEntry) (cachedSearchSnapshot, bool) {
+func loadSearchStoreForEntry(ctx context.Context, entry, store cacheEntry) (cachedSearchSnapshot, bool) {
 	if !searchStoreEnabled() {
 		return cachedSearchSnapshot{}, false
 	}
-	store := searchStoreEntryFor(entry)
 	path := filepath.Join(store.root, store.relative)
 	if _, err := os.Stat(path); err != nil {
 		return cachedSearchSnapshot{}, false
@@ -1072,7 +1123,7 @@ func loadSearchStoreForEntry(ctx context.Context, entry cacheEntry) (cachedSearc
 	}
 	if memo, ok := ctx.Value(entryDigestMemoKey{}).(*entryDigestMemo); ok {
 		memo.mu.Lock()
-		memo.decodedStore = entry
+		memo.decodedStore = store
 		memo.mu.Unlock()
 	}
 	return cache, true
