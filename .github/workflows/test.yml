@@ -28,9 +28,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
-        with: { go-version: "1.27.x" }
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-go@v7.1.0
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-python@v7.1.0
         with: { python-version: "3.12" }
       - run: sudo apt-get update && sudo apt-get install -y ripgrep
       - run: go build -o entire-graph ./cmd/entire-graph
@@ -47,8 +47,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
-        with: { go-version: "1.27.x" }
+      - uses: actions/setup-go@v7.1.0
+        with: { go-version-file: go.mod }
       - run: go vet ./...
       - run: |
           unformatted=$(gofmt -l -s .)
@@ -75,8 +75,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
-        with: { go-version: "1.27.x" }
+      - uses: actions/setup-go@v7.1.0
+        with: { go-version-file: go.mod }
       - run: sh scripts/gen-notices.sh --check
 
   build:
@@ -100,8 +100,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
-        with: { go-version: "1.27.x" }
+      - uses: actions/setup-go@v7.1.0
+        with: { go-version-file: go.mod }
       - run: go build ./...
 
   # Linux is the only target still tested as one job. Windows and macOS are
@@ -121,8 +121,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
-        with: { go-version: "1.27.x" }
+      - uses: actions/setup-go@v7.1.0
+        with: { go-version-file: go.mod }
       # Keep the named package budget consistent with the shard policy.
       - run: go test -timeout 30m ./...
 
@@ -140,8 +140,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
-        with: { go-version: "1.27.x" }
+      - uses: actions/setup-go@v7.1.0
+        with: { go-version-file: go.mod }
       - run: go test -race -count=1 -timeout 25m -run '^TestLookupsAnswerIdenticallyFromSidecarAndFullLoad$' ./internal/cli
 
   # Job timeouts on the sharded targets (Windows here, macOS below) bound how
@@ -187,10 +187,10 @@ jobs:
       # only restore, so they do not pile up entries. Go's build cache is
       # content-addressed: a stale or missing entry costs time, never
       # correctness.
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         id: setup-go
         with:
-          go-version: "1.27.x"
+          go-version-file: go.mod
           cache: false
       - name: Locate the Go caches
         id: go-caches
@@ -210,7 +210,7 @@ jobs:
             test-prepare-Windows-x64-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
             test-prepare-Windows-x64-go-${{ steps.setup-go.outputs.go-version }}-
             setup-go-Windows-x64-go-${{ steps.setup-go.outputs.go-version }}-
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - name: Compile once and inventory default-runnable roots
@@ -273,11 +273,11 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
-          go-version: "1.27.x"
+          go-version-file: go.mod
           cache-dependency-path: go.sum
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -316,11 +316,11 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
-          go-version: "1.27.x"
+          go-version-file: go.mod
           cache-dependency-path: go.sum
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -361,9 +361,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
-          go-version: "1.27.x"
+          go-version-file: go.mod
           cache-dependency-path: go.sum
       - run: go vet ./...
 
@@ -384,7 +384,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: tools/ci-bench/windows-production
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -467,10 +467,10 @@ jobs:
       # only restore, so they do not pile up entries. Go's build cache is
       # content-addressed: a stale or missing entry costs time, never
       # correctness.
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         id: setup-go
         with:
-          go-version: "1.27.x"
+          go-version-file: go.mod
           cache: false
       - name: Locate the Go caches
         id: go-caches
@@ -489,7 +489,7 @@ jobs:
             test-prepare-macOS-arm64-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
             test-prepare-macOS-arm64-go-${{ steps.setup-go.outputs.go-version }}-
             setup-go-macOS-arm64-go-${{ steps.setup-go.outputs.go-version }}-
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - name: Compile once and inventory default-runnable roots
@@ -552,11 +552,11 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
-          go-version: "1.27.x"
+          go-version-file: go.mod
           cache-dependency-path: go.sum
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -591,11 +591,11 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
-          go-version: "1.27.x"
+          go-version-file: go.mod
           cache-dependency-path: go.sum
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -652,7 +652,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: tools/ci-bench/windows-production
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -714,7 +714,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - run: python -B tools/ci-bench/windows-production/mutation_check.py
@@ -725,7 +725,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - run: python -B -m pip install --disable-pip-version-check rank-bm25==0.2.2
@@ -739,7 +739,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - run: python -B -m unittest bench.memory.ci.test_summarize_run
@@ -785,8 +785,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
-        with: { go-version: "1.27.x" }
+      - uses: actions/setup-go@v7.1.0
+        with: { go-version-file: go.mod }
       - run: go build -o entire-graph ./cmd/entire-graph
       - run: python3 scripts/entire-graph-prompt-context_test.py
       - run: ENTIRE_GRAPH_TEST_BIN=./entire-graph python3 scripts/entire-graph-prompt-context_integration_test.py
