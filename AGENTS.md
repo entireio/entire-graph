@@ -300,8 +300,10 @@ Omit `--apply` to preview. The helper never pushes or changes PR readiness.
    Push that same HEAD immediately. If the push fails or you abandon it,
    restore the published tip's evidence with `--apply` without `--before-push`.
 3. **Verify** — Once the reviews finish, run
-   `python3 scripts/graph-evidence.py "$PR" "$TRAIL" --check`. Confirm the
-   Graph version, revisions, file and entity counts, and any coverage warnings.
+   `python3 scripts/graph-evidence.py "$PR" "$TRAIL" --show-review`. Compare
+   the expected Graph evidence with the printed rationale. The command checks
+   the run identity only. Confirm the version, both revisions, file and entity
+   counts, and warnings yourself before reporting Graph coverage.
    For stale or Git-only results, refresh the published tip with `--apply`
    and rerun only **Semantic Diff (Graph)** on the ready change in Entire.
    Recheck the result. Updating the description alone does not rerun an agent.

@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -64,18 +65,85 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(json.loads(call.call_args.kwargs["input"])["intent"], "first\n\nsecond")
             self.assertIn('If-Match: W/"1"', call.call_args.args[0])
 
-    def test_check_requires_matching_reading(self):
+    def test_markdown_safety(self):
+        for body in ("Keep *literal* markers.", "`code`", "# Heading", "- item",
+                     "1. item", "_word_", "[x](url)", "first\n\nlast", "last\n", " indented"):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                helper.preview(body, REPORT)
+        symbol = dict(name="__*literal*__", kind="function", type="added")
+        report = dict(REPORT, files=[dict(path="`code`", changes=[symbol])])
+        text = helper.preview("Keep this.", report)
+        self.assertNotIn("*literal*", text)
+        self.assertEqual(helper.split_evidence(text)[1]["examples"][0]["name"], symbol["name"])
+
+    def test_show_review_preserves_rationale_and_checks_run_identity(self):
         text = helper.preview("", REPORT)
-        reading = dict(run_id="r", head_sha=HEAD, rationale="Graph dev aaaaaaa bbbbbbb")
+        reading = dict(run_id="r", head_sha=HEAD, rationale="Graph unavailable. Git-only review.")
         agent = dict(agent=dict(name="Semantic Diff (Graph)"), reading=reading,
                      latest_run=dict(id="r", head_sha=HEAD, status="succeeded"))
-        with patch("builtins.print"):
-            helper.check_review(dict(agents=[agent]), text, BASE, HEAD)
-            for change in (dict(run_id="other"), dict(rationale="Git only"), dict(head_sha=BASE),
-                           dict(rationale="Graph dev aaaaaaa ccccccc")):
+        with patch("builtins.print") as output:
+            helper.show_review(dict(agents=[agent]), text, BASE, HEAD)
+            output.assert_called_with("Semantic Diff rationale", reading["rationale"])
+            for change in (dict(run_id="other"), dict(head_sha=BASE)):
                 with self.subTest(change=change), self.assertRaises(ValueError):
-                    helper.check_review(dict(agents=[dict(agent, reading={**reading, **change})]),
-                                        text, BASE, HEAD)
+                    helper.show_review(dict(agents=[dict(agent, reading={**reading, **change})]),
+                                       text, BASE, HEAD)
+
+
+class PublishTests(unittest.TestCase):
+    def setUp(self):
+        def mock(obj, name, **kwargs):
+            manager = patch.object(obj, name, **kwargs)
+            self.addCleanup(manager.stop)
+            return manager.start()
+
+        self.pr = dict(headRefOid=HEAD, baseRefOid=BASE, isDraft=False)
+        self.pull = mock(helper, "pull_request", return_value=self.pr)
+        self.git = mock(helper, "run", side_effect=[BASE, json.dumps(REPORT)])
+        mock(helper, "get_change", return_value={})
+        mock(sys, "argv", new=["script", "388", "2668", "--apply"])
+        mock(helper, "print", create=True)
+        self.trail = dict(id="trail", intent="")
+        self.api = mock(helper, "api", side_effect=self.request)
+
+    def request(self, path, intent=None, etag=None):
+        if intent is not None:
+            self.assertEqual(etag, "version1")
+            self.trail.update(intent=intent, bodyDocument=dict(content_json=dict(content=[
+                dict(type="paragraph", content=[dict(type="text", text=line)])
+                for line in intent.splitlines()])))
+        return self.trail, "version1"
+
+    def test_apply_and_read_back(self):
+        helper.main()
+        self.assertEqual(self.api.call_count, 3)
+        self.assertEqual(helper.split_evidence(self.trail["intent"])[1]["head"], HEAD)
+
+    def test_pre_push_uses_committed_tip(self):
+        sys.argv.append("--before-push")
+        tip = "c" * 40
+        self.git.side_effect = [tip, HEAD, BASE, json.dumps(dict(REPORT, head=tip))]
+        helper.main()
+        self.assertEqual(helper.split_evidence(self.trail["intent"])[1]["head"], tip)
+
+    def test_refuse_non_fast_forward(self):
+        sys.argv.append("--before-push")
+        self.git.side_effect = ["c" * 40, BASE]
+        with self.assertRaisesRegex(ValueError, "fast-forward"):
+            helper.main()
+        self.assertEqual(self.api.call_count, 1)
+
+    def test_refuse_moved_pr(self):
+        self.pull.side_effect = [self.pr, dict(self.pr, headRefOid="c" * 40)]
+        with self.assertRaisesRegex(ValueError, "PR moved"):
+            helper.main()
+        self.assertEqual(self.api.call_count, 1)
+
+    def test_refuse_wrong_read_back(self):
+        self.api.side_effect = None
+        self.api.return_value = self.trail, "version1"
+        with self.assertRaisesRegex(ValueError, "Cannot verify"):
+            helper.main()
 
 
 if __name__ == "__main__":

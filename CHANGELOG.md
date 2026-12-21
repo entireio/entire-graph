@@ -83,10 +83,6 @@ auto-generated notes on
 
 ### Changed
 
-- Eight project agents review pull requests when they become ready for
-  review and on subsequent pushes. Drafts do not trigger these reviews.
-  Semantic Diff reports a size rating and explains the affected changes.
-
 - Committed-tree queries, lookups, indexing and record exports can now reclaim
   older search and records cache versions after 24 hours without recorded use.
   Each family keeps its current version and the newest previous cache for
@@ -406,12 +402,6 @@ auto-generated notes on
   shell suite (`sh scripts/entire-graph-statusline_test.sh`) died at its second
   line with exit 2. The pin changes checkout only, never committed content, and
   no CI runner could see the problem because all of them check out LF.
-
-### Removed
-
-- Removed the file-based trail runners, including the standalone Trail
-  Summary and the multipage semantic diff. The GitHub Actions semantic
-  diff report remains available on pull requests.
 
 ## [0.5.0] - 2026-10-23
 

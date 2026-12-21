@@ -27,6 +27,18 @@ def run(*cmd):
     return subprocess.check_output(cmd, text=True).strip()
 
 
+def markdown(intent):
+    # GET separates plain paragraphs with a newline. PATCH consumes Markdown,
+    # including literal markup in otherwise unformatted editor text. Its
+    # parser does not support general backslash escaping. Refuse lossy edits.
+    lines = intent.split("\n")
+    for line in lines:
+        require(line and line == line.strip() and "\r" not in line
+                and not re.search(r"[*`~]|\]\(|(?<!\w)_|^(?:[#>+-]|\d+[.)]\s)", line),
+                "Refusing to reinterpret Markdown or blank paragraphs in trail text.")
+    return "\n\n".join(lines)
+
+
 def api(path, *, intent=None, etag=None):
     # entire api --include puts HTTP headers on stderr. HTTP errors can
     # contain valid JSON and do not necessarily cause a nonzero exit.
@@ -35,9 +47,7 @@ def api(path, *, intent=None, etag=None):
     if intent is not None:
         require(etag, "Missing trail ETag. Refusing an unconditional write.")
         args += ["-X", "PATCH", "-H", "If-Match: " + etag, "--input", "-"]
-        # GET projects each paragraph as a single newline. PATCH accepts
-        # Markdown, where single newlines collapse into spaces.
-        payload = json.dumps({"intent": intent.replace("\n", "\n\n")})
+        payload = json.dumps({"intent": markdown(intent)})
     result = subprocess.run(args, input=payload, text=True, capture_output=True, check=True)
     response = json.loads(result.stdout)
     if not re.search(r"(?m)^HTTP/\S+ 2\d\d\b", result.stderr):
@@ -98,10 +108,14 @@ def split_evidence(body):
 
 
 def compact(value):
-    return json.dumps(value, separators=(",", ":"))
+    # Keep Markdown delimiters in paths and symbols literal after JSON decoding.
+    text = json.dumps(value, separators=(",", ":"))
+    return re.sub(r"[*`~(]|(?<!\w)_", lambda m: f"\\u{ord(m[0]):04x}", text)
 
 
 def preview(body, report):
+    if body:
+        markdown(body)
     prefix, previous = split_evidence(body)
     prefix = (prefix + "\n" if prefix and not prefix.endswith("\n") else prefix) + LABEL + "\n"
     files = report["files"] or []
@@ -123,10 +137,12 @@ def preview(body, report):
         if len(compact({**evidence, key: value})) <= budget:
             evidence[key] = value
     require(len(compact(evidence)) <= budget, "Evidence exceeds the review context limit.")
-    return body if previous == evidence else prefix + compact(evidence)
+    text = body if previous == evidence else prefix + compact(evidence)
+    markdown(text)
+    return text
 
 
-def check_review(change, body, base, head):
+def show_review(change, body, base, head):
     _, record = split_evidence(body)
     require(record and (record["base"], record["head"]) == (base, head),
             "Missing or stale evidence. Refresh it with --apply.")
@@ -138,11 +154,10 @@ def check_review(change, body, base, head):
         require(latest.get("status") == "succeeded" and latest.get("head_sha") == head
                 and reading.get("run_id") == latest["id"] and reading.get("head_sha") == head,
                 "No completed Semantic Diff reading for this head. Check the current run.")
-        reason = reading["rationale"]
-        print(reason)
-        require(reason.startswith("Graph ") and "git only" not in reason.lower()
-                and all(sha[:7] in reason for sha in (base, head)),
-                "Reading does not confirm Graph for these commits. Inspect the trail.")
+        # The reading is free text. Show it next to the expected facts and
+        # leave interpretation (including Git-only fallback) to the reviewer.
+        print("Expected Graph evidence", compact(record))
+        print("Semantic Diff rationale", reading["rationale"])
         return
     raise ValueError("Semantic Diff (Graph) is not listed for this change.")
 
@@ -153,12 +168,12 @@ def main():
     parser.add_argument("trail", type=int, help="project trail number, not the change number")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--apply", action="store_true", help="save evidence to the linked trail")
-    action.add_argument("--check", action="store_true", help="show and check the latest review")
+    action.add_argument("--show-review", action="store_true", help="compare evidence and latest reading")
     parser.add_argument("--before-push", action="store_true",
                         help="use committed local HEAD ahead of the PR tip")
     args = parser.parse_args()
-    if args.check and args.before_push:
-        parser.error("--check reads the published PR head")
+    if args.show_review and args.before_push:
+        parser.error("--show-review reads the published PR head")
     pr = pull_request(args.pr)
     path = f"gh/entireio/trails/{args.trail}"
     trail, etag = api(path)
@@ -171,8 +186,8 @@ def main():
         require(run("git", "merge-base", pr["headRefOid"], head) == pr["headRefOid"],
                 "Local HEAD would not fast-forward this PR.")
     base = run("git", "merge-base", pr["baseRefOid"], head)
-    if args.check:
-        return check_review(change, body, base, head)
+    if args.show_review:
+        return show_review(change, body, base, head)
     report = json.loads(run("entire", "graph", "diff", "--repo", ".", "--base", base,
                             "--head", head, "--json"))
     require((report["base"], report["head"]) == (base, head), "Graph revision mismatch.")
