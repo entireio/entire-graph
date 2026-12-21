@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "9f6a9d2b4850",
+  "strategy": "manual-commit",
+  "branch": "codex/review-449",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/parser.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/9f/6a9d2b4850/0/metadata.json",
+      "transcript": "/9f/6a9d2b4850/0/full.jsonl",
+      "compact_transcript": "/9f/6a9d2b4850/0/transcript.jsonl",
+      "content_hash": "/9f/6a9d2b4850/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 9832,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2602477,
+    "output_tokens": 4879,
+    "api_call_count": 13
+  },
+  "redaction": {
+    "replacements": 1785,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 5,
+      "credentialed_uri": 0,
+      "entropy": 1784,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
