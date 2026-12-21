@@ -83,10 +83,9 @@ auto-generated notes on
 
 ### Changed
 
-- Graph now uses project agents for trail review, confidence, drift, risk
-  and security. The semantic diff still runs from `.entire/runners/` so
-  it can publish a narrative alongside its Blast radius score. Keep
-  repository runners and automatic runs on push enabled for this runner.
+- Eight project agents review pull requests when they become ready for
+  review and on subsequent pushes. Drafts do not trigger these reviews.
+  Semantic Diff reports a size rating and explains the affected changes.
 
 - Committed-tree queries, lookups, indexing and record exports can now reclaim
   older search and records cache versions after 24 hours without recorded use.
@@ -185,11 +184,6 @@ auto-generated notes on
   `setup` last.
 
 ### Fixed
-
-- The Graph Semantic Diff runner now selects pushes and publishes a
-  `Blast radius` monitor alongside its narrative. Git and Graph compare
-  the same commits from the merge base to the branch tip. The summary
-  flags textual fallback and incomplete coverage.
 
 - `DATA_FLOWS` edges now combine evidence from both endpoints. The stream
   emits each edge after scanning the later endpoint file. The eight-item
@@ -415,7 +409,9 @@ auto-generated notes on
 
 ### Removed
 
-- Removed the standalone API-only Trail Summary runner.
+- Removed the file-based trail runners, including the standalone Trail
+  Summary and the multipage semantic diff. The GitHub Actions semantic
+  diff report remains available on pull requests.
 
 ## [0.5.0] - 2026-10-23
 
