@@ -501,8 +501,8 @@ type SymbolRecord struct {
 	// handler's; routes and workflows, named by path, have none.
 	nameLine int
 	// declarationLine is Entity.declarationLine: the declaration's own first line when StartLine
-	// sits on a decorator or template head above it, 0 otherwise. Only the relation scans read it
-	// (relationStartLine), and they read freshly parsed records, so no cache carries it.
+	// sits on a decorator or template head above it, 0 otherwise. Relation scans use it
+	// during parsing. Search caches preserve it for rendering type cards.
 	declarationLine int
 	// bodyless: this symbol declares a callable without defining it (a
 	// TypeScript overload signature or ambient declaration; see Entity.bodyless).

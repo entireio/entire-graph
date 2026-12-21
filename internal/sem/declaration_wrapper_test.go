@@ -382,6 +382,30 @@ func TestTypeCardRendersADecoratedClassFromItsDeclaration(t *testing.T) {
 	t.Errorf("no Point entry in type card %#v", response.TypeCard)
 }
 
+func TestTypeCardRendersATemplateFromItsDeclaration(t *testing.T) {
+	t.Parallel()
+	// sizeof(T) in the head looks like a parameter list to the card validator.
+	// The class keyword and its name occupy different lines, so the name line
+	// alone cannot recover the start of the declaration.
+	const source = "template<typename T, int N = sizeof(T)>\nclass\nPoint {\n    T x[N];\n};\n"
+	entities, language := TreeSitterParser{}.Parse("point.cpp", source)
+	cache := newSearchRelatedFileCache(func(string) (string, bool) { return source, true }, 1)
+	for _, symbol := range entitySymbols("local/test", "point.cpp", language, entities) {
+		if symbol.Name != "Point" || symbol.Kind != "class" {
+			continue
+		}
+		entry, ok := searchTypeCardDeclaration(symbol, cache)
+		if !ok || !searchTypeCardEntryDeclares(entry, symbol) || entry.Line != 2 || !strings.HasPrefix(entry.Decl, "class Point") {
+			t.Fatalf("invalid type card for Point: %+v", entry)
+		}
+		if symbol.StartLine != 1 || symbol.NameLine() != 3 {
+			t.Fatalf("Point starts at %d, name at %d", symbol.StartLine, symbol.NameLine())
+		}
+		return
+	}
+	t.Fatal("missing class Point")
+}
+
 // The type card reads the declaration line from whichever copy of the symbols a search loads, so
 // a warm complete cache, a selective view derived from it and the SQLite store carry it exactly
 // like a cold parse does.
