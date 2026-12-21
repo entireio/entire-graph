@@ -198,12 +198,14 @@ func TestGoRelationFactsRelationsMatchReference(t *testing.T) {
 					}
 					var out bytes.Buffer
 					encoder := json.NewEncoder(&out)
-					forEachRelation(t.Context(), "test", snapshot.Files, records, read, nil, spec, workers, nil,
+					if err := forEachRelation(t.Context(), "test", snapshot.Files, records, read, nil, spec, workers, nil,
 						func(record RelationRecord) {
 							if err := encoder.Encode(record); err != nil {
 								t.Error(err)
 							}
-						}, func(failure PartialFailure) { t.Errorf("unexpected failure: %+v", failure) })
+						}, func(failure PartialFailure) { t.Errorf("unexpected failure: %+v", failure) }); err != nil {
+						t.Fatal(err)
+					}
 					if reference == nil {
 						reference = append([]byte(nil), out.Bytes()...)
 						if len(reference) == 0 {

@@ -94,7 +94,6 @@ func diffSearchStoreCaches(t *testing.T, g, w cachedSearchSnapshot) string {
 	check("signature types", g.SymbolSignatureTypes, w.SymbolSignatureTypes)
 	check("local ids", g.LocalSymbolIDs, w.LocalSymbolIDs)
 	check("bodyless ids", g.BodylessSymbolIDs, w.BodylessSymbolIDs)
-	check("unmerged edges", g.UnmergedDataFlowEdges, w.UnmergedDataFlowEdges)
 	return report
 }
 

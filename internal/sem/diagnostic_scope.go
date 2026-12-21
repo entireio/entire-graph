@@ -51,7 +51,6 @@ var snapshotScopedDiagnosticCodes = map[string]bool{
 	repoIgnoreIncompleteCode:              true,
 	repoIgnoreTruncatedCode:               true,
 	CochangeHistoryUnavailableCode:        true,
-	"W_DATA_FLOW_EVIDENCE_UNMERGED":       true,
 	"W_DEPENDENTS_PREFILTER_FAILED":       true,
 	"W_FILE_LIMIT":                        true,
 	"W_GIT_WORKTREE_FALLBACK":             true,

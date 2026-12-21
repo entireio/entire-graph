@@ -207,6 +207,12 @@ these rules existed misses instead of re-emitting the paths it named.
 
 ## What it writes
 
+- When pending `DATA_FLOWS` evidence exceeds a 4 MiB accounting budget,
+  the relation scan uses a private `entire-graph-flows-*` directory under
+  the system temporary directory. Its SQLite database holds pending relation
+  records, including identifiers, source paths and evidence details. Graph
+  closes and removes it on success, failure or cancellation. A forced process
+  termination can leave the directory behind. A spill failure aborts the scan.
 - Derivative caches, under `--cache-dir`, else `ENTIRE_PLUGIN_DATA_DIR`, else
   (for most query commands) the per-user cache directory. Cache entries are
   compressed snapshots rebuilt from repository state; deleting them costs a

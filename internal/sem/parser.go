@@ -589,6 +589,9 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		// which closes any tree it replaces.
 		tree, _, err = reparseJSXBareAmpersands(parseCtx, parser, tree, parseSrc)
 	}
+	if err == nil && tree != nil && spec.language == "Python" {
+		tree, err = reparsePythonTemplateStrings(parseCtx, parser, tree, parseSrc)
+	}
 	if err == nil && tree != nil && spec.language == "SQL" {
 		tree, err = reparseSQLQualifyAliases(parseCtx, parser, tree, parseSrc)
 	}
@@ -2769,6 +2772,10 @@ func maskKotlinGradleBlocks(content, marker, replacement string) string {
 }
 
 func maskCPlusPlusUnsupportedSyntax(content string) string {
+	libcxx := strings.Contains(content, "_LIBCPP_")
+	if libcxx && strings.Contains(content, "_LIBCPP_REQUIRE_CPP17_OUTPUT_ITERATOR(") {
+		content = maskLibcxxOutputChecks(content)
+	}
 	content = maskCPlusPlusTemplateDecltypeExpressions(content)
 	content = jlAnnotationMacroPattern.ReplaceAllStringFunc(content, func(m string) string { return strings.Repeat(" ", len(m)) })
 	lines := strings.SplitAfter(content, "\n")
@@ -2791,6 +2798,10 @@ func maskCPlusPlusUnsupportedSyntax(content string) string {
 		if cPreprocessorSkipping(preprocessorSkipStack) {
 			lines[i] = maskLineText(text) + newline
 			continue
+		}
+		if libcxx {
+			text = maskLibcxxLine(text)
+			trimmed = strings.TrimSpace(text)
 		}
 		switch trimmed {
 		case "FMT_BEGIN_NAMESPACE":
@@ -3142,7 +3153,9 @@ func maskCPlusPlusUnsupportedSyntax(content string) string {
 				if strings.Contains(text, "->*") {
 					text = paddedReplacement(leadingWhitespace(text), "auto call_result = call();", len(text))
 				}
-				if strings.HasPrefix(strings.TrimSpace(text), "if (auto ") {
+				// Leave multiline init-statements intact. Masking just the
+				// first line strands the condition and its closing parenthesis.
+				if strings.HasPrefix(strings.TrimSpace(text), "if (auto ") && balancedCallEnd(text, strings.IndexByte(text, '(')) >= 0 {
 					replacement := "if (true)"
 					if strings.Contains(text, "{") {
 						replacement = "if (true) {"
@@ -3232,7 +3245,8 @@ func cPlusPlusLikelyFunctionBodyCloseSemi(lines []string, i int) bool {
 		balance += strings.Count(text, "}") - strings.Count(text, "{")
 		if balance == 0 {
 			openBrace := strings.Index(trimmed, "{")
-			if openBrace < 0 || strings.Contains(trimmed[:openBrace], "=") {
+			// A returned lambda is an expression and needs its semicolon.
+			if openBrace < 0 || strings.Contains(trimmed[:openBrace], "=") || strings.HasPrefix(trimmed, "return [") {
 				return false
 			}
 			return strings.Contains(trimmed[:openBrace], ")")
