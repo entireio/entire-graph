@@ -277,40 +277,29 @@ the emitted `signature` even for a lone declaration. Inserting or reordering
 distinct overloads preserves existing IDs. Changing the emitted `signature`
 changes that declaration’s ID.
 
-### Supply Graph evidence before a PR review
+### Keep PR review evidence local
 
-For PRs in `entireio/entire-graph`, **publish local Graph evidence before
-triggering review**. Entire captures the trail description when each review
-starts. The hosted Semantic Diff agent cannot read the GitHub Actions comment.
-Use the existing eight project agents. Do not enable file runners.
+**Never put Graph evidence in a trail description, even temporarily.** Keep
+the author's description intact. Do not post evidence as a comment or finding
+to feed an agent. Findings are for actionable review issues.
 
-Run from the Graph checkout with Python 3, authenticated `gh` and `entire`,
-the Graph plugin, and the PR base and head commits available locally. Use a
-trusted copy of the script from main when reviewing untrusted changes. Set
-`PR` to the GitHub PR number and `TRAIL` to the project trail number in its
-Entire link (`/trails/2668/changes/entire-graph/301` means `TRAIL=2668`).
-Omit `--apply` to preview. The helper never pushes or changes PR readiness.
+For open, same-repository PRs, use a trusted copy of the helper from the
+Graph checkout with Python 3, authenticated `gh` and the Graph plugin. Fetch
+the current base and PR commits first. Set `PR` to the GitHub PR number.
 
-1. **Draft PR** — Push the final commits, then run
-   `python3 scripts/graph-evidence.py "$PR" "$TRAIL" --apply` immediately
-   before marking it ready. Draft pushes do not trigger review.
-2. **Already ready** — Commit first. Confirm HEAD is the exact commit you
-   intend to push to this PR, then run
-   `python3 scripts/graph-evidence.py "$PR" "$TRAIL" --before-push --apply`.
-   Push that same HEAD immediately. If the push fails or you abandon it,
-   restore the published tip's evidence with `--apply` without `--before-push`.
-3. **Verify** — Once the reviews finish, run
-   `python3 scripts/graph-evidence.py "$PR" "$TRAIL" --show-review`. Compare
-   the expected Graph evidence with the printed rationale. The command checks
-   the run identity only. Confirm the version, both revisions, file and entity
-   counts, and warnings yourself before reporting Graph coverage.
-   For stale or Git-only results, refresh the published tip with `--apply`
-   and rerun only **Semantic Diff (Graph)** on the ready change in Entire.
-   Recheck the result. Updating the description alone does not rerun an agent.
+- Review the published head with `python3 scripts/graph-evidence.py "$PR"`.
+- Before pushing, commit first and run
+  `python3 scripts/graph-evidence.py "$PR" --before-push`. Confirm the
+  reported head is the commit you intend to push. Repeat if either ref moves.
 
-If the helper refuses a shared, formatted, oversized or mismatched trail,
-preserve the author's content and report the limitation. Never claim Graph
-verified a Git-only review.
+The helper prints the Graph diff locally. Inspect warnings and check the Git
+diff for unsupported files. Report any failure or coverage gap. Never infer
+that zero parsed entities means no files changed.
+
+Hosted Semantic Diff runs independently as one of eight ready-only project
+agents. Check its rationale for the current commit. If the sandbox cannot run
+Graph, distinguish its Git-only assessment from your local Graph analysis.
+Do not enable file runners.
 
 ### Working in a scratch worktree: adopt the session first
 
