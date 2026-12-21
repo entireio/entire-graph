@@ -188,8 +188,22 @@ is **not** positionally parseable. See "Symbol ID fields are not escaped" in
 This is stable across ordinary content edits. Duplicate same-name symbols are
 disambiguated by signature hash plus a definition ordinal
 (`...#sig:<hash>[#<n>]`) rather than source line ranges, so overloads keep
-stable IDs across edits that shift line numbers. File moves and some renames are
-reconciled in the semantic diff (see below) rather than in the snapshot ID.
+stable IDs across edits that shift line numbers.
+
+For C++ member functions declared without a body, even a lone declaration
+gets a `#sig:<hash>` suffix. The hash covers the emitted `signature` text.
+For example, renaming `amount` to `value` in `int Add(int amount);` changes
+the ID. Extra spaces between `int` and `Add` collapse during extraction and
+leave the ID intact.
+
+Inserting or reordering overloads with distinct signatures preserves existing
+IDs. A source-order key could assign an existing ID to a different overload
+after insertion. Only declarations with the same compound key and identical
+signature text need an ordinal. The first keeps the signature suffix alone,
+and later occurrences append `#2`, `#3`, and so on in source order.
+
+File moves and some renames are reconciled in the semantic diff (see below)
+rather than in the snapshot ID.
 `entire-graph` should document that breakage and emit enough diff data for later
 rename reconciliation using body hash, signature similarity, and semantic diff
 records.
@@ -244,33 +258,18 @@ unknown fields):
   source pointers. Several facts can justify one edge — forwarding three caller
   parameters into the same callee is three `DATA_FLOWS` flows on one relation —
   and the array holds all of them, in a canonical order, not one representative.
-  Two bounds qualify that. It is capped per relation, and a relation whose array
-  was cut off carries an `EVIDENCE_TRUNCATED` warning code, so a partial list is
-  never reported as an exhaustive one, and `evidence_dropped` carries how many
-  flows did not fit, so a relation that lost one is distinguishable from one that
-  lost ninety (absent and `0` mean the same thing). Separately, the array is exhaustive per
-  *producing* symbol: an edge two symbols can each justify — mutual recursion,
-  where `A` forwards a parameter into `B` and `B` returns `A()` — keeps the
-  first producer's evidence and drops the other's, because the producers are
-  emitted in different passes and a streamed record cannot be revisited once
-  written. The relation, its `confidence` and its `reason` are unaffected; only
-  the evidence array is one-sided. Rather than leave that silent, the snapshot
-  counts the affected edges and reports them as a
-  `W_DATA_FLOW_EVIDENCE_UNMERGED` warning, so a consumer can distinguish a thin
-  evidence array from a complete one without re-deriving the graph. It rides on
-  the summary record: a streamed header is written before the count is known, so
-  only the summary carries it, while a buffered snapshot backfills the header
-  from the summary and carries it in both. The count identifies no individual
-  relation — each record was already written when its second producer appeared,
-  so a consumer cannot tell from a relation alone whether it is one of the
-  affected edges. The two incompleteness bounds are independent: one edge can be
-  both truncated and one-sided, neither supersedes the other, and the count
-  includes edges that were also truncated. A few edges on this repository
-  (currently 4 of 5,240).
-  `reason` is a single field, so it names one of those facts rather than all of
-  them. Absent `EVIDENCE_TRUNCATED`, `evidence[].kind` is the complete set of
-  kinds for that producer and `reason` is one member of it; past the cap, a kind
-  occurring only after the cutoff is not represented at all.
+  For `DATA_FLOWS`, both endpoints can contribute. For example, if `A`
+  forwards a parameter to `B` and `B` returns the result of calling `A`,
+  the `A → B` edge carries both source locations. The stream emits that
+  edge after scanning the later endpoint file. Evidence follows file and
+  symbol traversal order, then the canonical flow order within each symbol.
+  The first flow determines `reason`, `confidence` and resolution metadata.
+  The provider [spills pending flows to local temporary storage](trust-and-security.md#what-it-writes)
+  above a shared memory budget. Spilling preserves the same order and evidence.
+  The first eight flows fit on each edge. If more flows justify the edge,
+  `EVIDENCE_TRUNCATED` marks the partial array and `evidence_dropped` counts
+  the omitted flows across both endpoints. Absent and zero both mean that
+  the array is complete.
 
 The snapshot header also carries optional `schema_features` (features present in
 the stream), `language_versions` (parser/grammar versions), and `completeness`
@@ -326,7 +325,11 @@ Relation vocabulary:
   from protobuf RPC declarations, GraphQL operation literals, JS/TS GraphQL
   resolver-map fields and modular resolver root objects (`Query`, `Mutation`,
   `Subscription`), GraphQL schema root fields, and tRPC procedure declarations
-  to stable external endpoint nodes.
+  to stable external endpoint nodes. In Go, the scanner looks inside indexed
+  symbol bodies for a literal first argument to `graphql.NewRequest` or a
+  string with `#graphql` on its first line. It matches the spelling of the
+  selector without resolving imports. Aliased constructors, computed strings
+  and standalone package-level constants are outside this heuristic.
 - `HTTP_CALLS` — an outbound HTTP client call (fetch/axios/requests/httpx/http
   client) to a path. Client calls and route registrations to the same path
   share an `external:route:<path>` node, enabling client-to-route matching. When
@@ -445,7 +448,15 @@ Repository-local configuration remains available for structural settings
 required to read the selected repository, but the bounded metadata preflight
 rejects active `[include]` and `[includeIf]` sections before Git starts,
 including sections in `config.worktree` when `extensions.worktreeConfig`
-enables it. The same preflight parses and checks an active `core.worktree` path.
+enables it. The one exception is a single plain `[include]` in the repository
+config whose `path` is a bare filename beside that config: the preflight opens
+that file with the same rooted, regular-file, no-symlink and size checks, and
+applies the same checks to its contents where Git reads them. Any other include
+(a directory component, `~`, `%(prefix)/`, a second include, an include inside
+the included file, `[includeIf]`, or a missing or unreadable file) is still
+rejected. Git also reads the repository config directly during setup. The
+preflight checks both `core.worktree` paths if the two reads disagree and
+checks `config.worktree` if either read enables it.
 It also detects active partial-clone/promisor
 configuration: `extensions.partialClone`, a true `remote.*.promisor`, or any
 `remote.*.partialCloneFilter`. Such a repository is admitted only when the Git
@@ -483,7 +494,18 @@ traversal ceiling. A nested marker routes to the existing bounded filesystem
 fallback only after the full preflight proves that no other directory is a
 mount or traversable redirect. Unreadable local subtrees retain the fallback's
 warned omission while the preflight checks every other reachable directory.
-Redirects, mount boundaries, cancellation, and traversal ceilings fail closed.
+Redirects, mount boundaries, cancellation, and traversal ceilings fail closed,
+except that on Linux a directory that is itself a mount point is skipped without
+being opened: Git enumeration is declined, the filesystem fallback prunes the
+directory unread and reports `W_WALK_MOUNT_SKIPPED` (snapshot-scoped), source
+reads at or below it are refused and every read opens its file refusing any
+symlink or mount crossing on the way, neither repository-ignore accounting nor the
+`.git` pointer sweep over pruned trees enters it, working-tree `git grep` is not
+used, and Git-structured directories are excluded fail-closed because a `.git`
+pointer inside the mount cannot be read. Only a mount that a fresh read of the
+kernel's mount table names at the final component of a directory being opened,
+and at no component before it, qualifies; anything else that crosses a mount
+still fails closed.
 Fallbacks selected by earlier Git failures pass through the same safety gate.
 The provider exposes this filesystem-traversal gate to local consumers such as
 `stats`, so a non-provider fallback cannot silently reintroduce mount traversal.
@@ -673,7 +695,9 @@ Current implemented foundation:
 
 - Whole-repo NDJSON snapshot output with schema headers.
 - Machine-readable provider capability and diagnostic commands.
-- Stable `compound-v1` symbol IDs for ordinary body/signature edits.
+- Stable `compound-v1` symbol IDs across ordinary body edits. A signature
+  edit alone preserves a bare ID because it contains only the compound
+  key. IDs with a signature suffix follow the overload rules above.
 - File, symbol, external endpoint, and relation records.
 - Stable warning and partial-failure records for unsupported files, syntax errors,
   missing `HEAD`, and explicit working-tree snapshots.

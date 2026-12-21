@@ -55,14 +55,14 @@ func TestImpactTextDiagnosticPlacementAndEmptySections(t *testing.T) {
 	response := buildImpactResponseOnDisk(impactFixtureSnapshot(), impactFlags{Format: "text", Symbol: "Orders", Depth: 2, Limit: 15})
 	response.CoChanges, response.Siblings = impactSection{}, impactSection{}
 	response.CompletenessScope = completenessScope{Language: "Go", LanguageFiles: 4,
-		InScopeWarnings: []sem.ProviderWarning{{Code: "W_DATA_FLOW_EVIDENCE_UNMERGED"}}}
+		InScopeWarnings: []sem.ProviderWarning{{Code: "W_WORKTREE_SNAPSHOT"}}}
 	var out bytes.Buffer
 	writeImpactText(&out, response)
 	text := out.String()
 	if strings.Contains(text, "Co-change coupling (") || strings.Contains(text, "Same-container siblings (") ||
 		!strings.Contains(text, "- No co-change coupling found\n- No sibling coupling found") ||
 		strings.Index(text, "Diagnostics:") < strings.Index(text, "Summary:") ||
-		!strings.Contains(text, "W_DATA_FLOW_EVIDENCE_UNMERGED") {
+		!strings.Contains(text, "W_WORKTREE_SNAPSHOT") {
 		t.Fatalf("unexpected empty sections or diagnostic position:\n%s", text)
 	}
 	response.CompletenessScope.LanguageFailed = 1

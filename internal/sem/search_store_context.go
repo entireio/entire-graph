@@ -738,6 +738,9 @@ func openExactSearchStoreAt(ctx context.Context, entry, store cacheEntry, tree s
 	if meta.Tree != tree {
 		return fail(searchStoreTreeMismatch(tree, meta.Tree))
 	}
+	// A store read builds nothing, so the version directory's mtime never shows
+	// it. Record the use so a newer build sharing this cache root keeps it.
+	noteCacheVersionRead(entry.root, "search", searchSnapshotCacheVersion)
 	return exactSearchStore{path: path, entryDigest: storedDigest, meta: meta}, db, nil
 }
 

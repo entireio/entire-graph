@@ -33,11 +33,18 @@ retryable resolution race. Never persist the path as a portable artifact.
 Graph keeps the newest three stores per repository and checkout scope, plus
 any store built for the publishing checkout's current HEAD tree, and removes
 older ones when it publishes a new one. `ENTIRE_GRAPH_SEARCH_STORE_KEEP` changes
-the count; 0 or a negative value keeps every store. The gz snapshot entries are
-never removed, and `graph index --head` rebuilds an evicted store from its entry
+the count. Zero or a negative value retains every store within the current
+cache version. Store eviction leaves the gz snapshot entries intact, so
+`graph index --head` rebuilds an evicted store from its entry
 without reparsing. A store removed after it was resolved reads as
 `store_unavailable` on the next resolution. On POSIX a connection that already
 has the store open keeps reading it; on Windows an open store is not removed.
+
+Separately, committed-tree cache users keep the current version and the newest
+previous cache in each family for rollback. They can reclaim versions older
+than that after 24 hours without recorded use. Successful `graph store` and `graph context`
+reads may refresh `last-used.marker` in the version directory. They do not
+prune versions or modify the SQLite store.
 
 The stable SQL surface consists of `brain_symbols_v1`, `brain_relations_v1`,
 `brain_files_v1`, `brain_reverse_relations_v1` and `brain_symbol_fts_v1`. These are
@@ -51,9 +58,12 @@ The file view exposes content_hash as git-blob:<blob> from the indexed file reco
 or an empty string when no blob is available. It never hashes the live working
 tree, which may differ from the committed source.
 
-The search-store cache format is v5 so older stores are rebuilt. v4 added the views; v5
-adds the indexed symbol columns name_fold, qname_fold and container_id and the
-relation_type_counts meta key, for focused `--head` lookups.
+The search-store cache format is v6. Graph rebuilds older stores. Version 6
+adds the internal `declaration_line` column so type cards can start at the
+declaration even when a symbol's source span includes Python decorators or
+C++ template heads. Version 4 added the views. Version 5 added the indexed
+symbol columns `name_fold`, `qname_fold` and `container_id` and the
+`relation_type_counts` meta key for focused `--head` lookups.
 This does not change provider schema 1.x or symbol identity. Release this contract
 before the Brain consumer that retires its duplicate code graph.
 

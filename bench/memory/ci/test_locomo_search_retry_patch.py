@@ -21,6 +21,7 @@ import logging
 import os
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 PATCH_PATH = (
@@ -43,6 +44,10 @@ def load_wrapper() -> dict:
             raise AssertionError(f"unexpected non-added line in the wrapper: {line!r}")
         added.append(line[1:])
     namespace: dict = {"os": os, "asyncio": asyncio, "argparse": argparse}
+    client = next(PATCH_PATH.parent.glob("0002-*.patch")).read_text(encoding="utf-8")
+    helpers = client[client.index("+def search_status"):].splitlines()
+    exec("\n".join(line[1:] for line in helpers[:helpers.index(" class Mem0Client:")]
+                   if line.startswith("+")), namespace)
     exec("\n".join(added) + "\n", namespace)  # noqa: S102 - the artifact under test
     return namespace
 
@@ -94,6 +99,41 @@ class SearchRetryDropAccountingTest(unittest.IsolatedAsyncioTestCase):
         client = Mem0Client([RuntimeError("SEARCH_EXHAUSTED after 5 attempts for user=u")] * 4)
         await self.search(client)
         self.assertEqual(client.calls, 1)
+
+    async def test_configuration_errors_abort_on_first_attempt(self) -> None:
+        for name in ("AuthenticationError", "PermissionDeniedError", "BadRequestError", "NotFoundError"):
+            error = type(name, (Exception,), {})("timeout for user 500")
+            client = Mem0Client([error])
+            with self.subTest(name=name), self.assertRaises(type(error)):
+                await self.search(client)
+            self.assertEqual(client.calls, 1)
+        for status in (400, 401, 403, 404):
+            error = RuntimeError("request failed")
+            error.status = status
+            with self.subTest(status=status), self.assertRaises(RuntimeError):
+                await self.search(Mem0Client([error]))
+
+    async def test_sdk_status_label_cannot_hide_http_response(self) -> None:
+        error = RuntimeError("timeout")
+        error.status = "error"
+        error.response = SimpleNamespace(status_code=403)
+        client = Mem0Client([error, []])
+        with self.assertRaises(RuntimeError):
+            await self.search(client)
+        self.assertEqual(client.calls, 1)
+
+    async def test_retry_then_success(self) -> None:
+        error = RuntimeError("busy")
+        error.status_code = 429
+        client = Mem0Client([error, []])
+        self.assertEqual(await self.search(client), ([], False))
+        self.assertEqual(client.calls, 2)
+
+    async def test_drop_signals_override_transient_looking_ids(self) -> None:
+        for signal in ("SEARCH_EXHAUSTED", "BUFFER_MISSING"):
+            client = Mem0Client([RuntimeError(f"{signal} for user=503")])
+            self.assertEqual(await self.search(client), ([], True))
+            self.assertEqual(client.calls, 1)
 
     async def test_a_genuine_zero_match_is_not_a_drop(self) -> None:
         """`[]` is a valid retrieval result. Inferring a drop from emptiness
@@ -180,6 +220,10 @@ class Patch0002Test(unittest.TestCase):
         / "patches"
         / "0002-mem0_client-optional-date-injection.patch"
     )
+
+    def test_both_search_loops_propagate_configuration_errors(self) -> None:
+        text = self.PATCH.read_text(encoding="utf-8")
+        self.assertEqual(text.count("+                if search_configuration_error(exc):\n+                    raise"), 2)
 
     def test_both_swallow_sites_raise_instead_of_returning_empty(self) -> None:
         text = self.PATCH.read_text(encoding="utf-8")
