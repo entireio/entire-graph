@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -1106,13 +1107,13 @@ func deriveSelectiveSearchSnapshot(
 		}
 	}
 	var paths string
-	var stringsForSelection selectionStrings
+	var stringsForSelection snapshotStrings
 	if store != nil {
 		paths, err = searchSelectionPaths(allowedFiles)
 		if err != nil {
 			return ProviderSnapshot{}, err
 		}
-		stringsForSelection = newSelectionStrings(selective.Files)
+		stringsForSelection = newSnapshotStrings(selective.Files)
 		selective.Symbols, err = store.symbols(ctx, paths, stringsForSelection)
 		if err != nil {
 			return ProviderSnapshot{}, err
@@ -1261,11 +1262,7 @@ func deriveSelectiveSearchSnapshot(
 	for _, id := range externalIDs {
 		selective.Externals = append(selective.Externals, externalsByID[id])
 	}
-	sort.Slice(selective.Relations, func(i, j int) bool {
-		left := selective.Relations[i].Type + selective.Relations[i].FromID + selective.Relations[i].ToID
-		right := selective.Relations[j].Type + selective.Relations[j].FromID + selective.Relations[j].ToID
-		return left < right
-	})
+	sortSnapshotRelations(selective.Relations)
 
 	warnings := append([]ProviderWarning{}, sc.warnings...)
 	// Per-file warnings come next, where a build of the view places them, kept
@@ -1733,23 +1730,11 @@ func spliceFileChangesWithRelations(relations, history []RelationRecord) []Relat
 			}
 		}
 		refreshed = append(refreshed, history...)
-		sort.Slice(refreshed, func(i, j int) bool {
-			left, right := refreshed[i], refreshed[j]
-			return left.Type+left.FromID+left.ToID < right.Type+right.FromID+right.ToID
-		})
+		sortSnapshotRelations(refreshed)
 		return refreshed
 	}
-	keys := make([]string, len(history))
-	order := make([]int, len(history))
-	for index, relation := range history {
-		keys[index] = relation.Type + relation.FromID + relation.ToID
-		order[index] = index
-	}
-	sort.Slice(order, func(i, j int) bool { return keys[order[i]] < keys[order[j]] })
-	sorted := make([]RelationRecord, len(history))
-	for position, index := range order {
-		sorted[position] = history[index]
-	}
+	sorted := slices.Clone(history)
+	sortSnapshotRelations(sorted)
 	start, end, insert := -1, -1, len(relations)
 	for index := range relations {
 		kind := relations[index].Type

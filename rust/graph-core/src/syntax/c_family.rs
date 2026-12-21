@@ -52,8 +52,55 @@ fn qualify(scope: &str, name: &str) -> String {
         format!("{scope}.{name}")
     }
 }
-fn entity(node: Node, src: &[u8], kind: &str, name: String, _token: Node) -> Entity {
+// A recovered name can come from a type tag, macro argument or other token
+// outside the declarator chain. Match Go's declaratorBindingNode here, which
+// only records a line for an actual binding, even when extraction recovered
+// the symbol via a more permissive fallback.
+fn binding_line(mut n: Node, short: &str, src: &[u8]) -> Option<usize> {
+    for _ in 0..LIMIT {
+        match n.ty() {
+            b"identifier"
+            | b"field_identifier"
+            | b"type_identifier"
+            | b"property_identifier"
+            | b"simple_identifier"
+            | b"operator_name"
+            | b"operator_cast" => {
+                return (text(n, src) == short).then(|| line(n));
+            }
+            b"destructor_name" => {
+                let name: String = text(n, src).split_whitespace().collect();
+                return (name.strip_prefix('~').unwrap_or(&name)
+                    == short.strip_prefix('~').unwrap_or(short))
+                .then(|| line(n));
+            }
+            _ => {}
+        }
+        n = n
+            .field(b"name")
+            .or_else(|| n.field(b"declarator"))
+            .or_else(|| {
+                n.children()
+                    .into_iter()
+                    .find(|c| c.ty().ends_with(b"declarator"))
+            })?;
+    }
+    None
+}
+
+fn entity(node: Node, src: &[u8], kind: &str, name: String, decls: &[Node]) -> Entity {
     let block = text(node, src);
+    let short = name_line_short_name(&name);
+    let name_line = if decls.is_empty() {
+        declaration_name_line(node, &name, src)
+    } else if short.is_empty() {
+        0
+    } else {
+        decls
+            .iter()
+            .find_map(|&d| binding_line(d, short, src))
+            .unwrap_or(0)
+    };
     let mut e = Entity {
         kind: kind.into(),
         name,
@@ -62,7 +109,7 @@ fn entity(node: Node, src: &[u8], kind: &str, name: String, _token: Node) -> Ent
         end_line: unsafe { ts_node_end_point(node).row as usize + 1 },
         source_start_byte: node.start(),
         source_end_byte: node.end(),
-        name_line: line(_token),
+        name_line,
         body_hash: hash(&normalize(block)),
         ..Default::default()
     };
@@ -112,13 +159,13 @@ fn conversion(n: Node, src: &[u8]) -> String {
 
 // Walk the declarator chain toward the identifier. The innermost binding
 // distinguishes (*callback)(int), a data member, from (*make())(int), a method.
-fn binding(mut n: Node, src: &[u8], definition: bool) -> Option<(Node, String, bool)> {
+fn binding(mut n: Node, src: &[u8], definition: bool) -> Option<(String, bool)> {
     let root = n;
     let mut callable = false;
     for _ in 0..LIMIT {
         match n.ty() {
-            b"operator_cast" => return Some((n, conversion(n, src), true)),
-            b"operator_name" => return Some((n, canonical_operator(text(n, src)), true)),
+            b"operator_cast" => return Some((conversion(n, src), true)),
+            b"operator_name" => return Some((canonical_operator(text(n, src)), true)),
             b"qualified_identifier" | b"template_function" | b"destructor_name" if definition => {
                 n = n.field(b"name").or_else(|| n.children().last().copied())?;
                 continue;
@@ -130,7 +177,6 @@ fn binding(mut n: Node, src: &[u8], definition: bool) -> Option<(Node, String, b
             | b"field_identifier" => {
                 let name = text(n, src);
                 return Some((
-                    n,
                     if !definition && name.starts_with("operator") {
                         canonical_operator(name)
                     } else {
@@ -172,7 +218,7 @@ fn binding(mut n: Node, src: &[u8], definition: bool) -> Option<(Node, String, b
                     continue;
                 }
                 if node.ty() == b"identifier" {
-                    return Some((node, text(node, src).into(), callable));
+                    return Some((text(node, src).into(), callable));
                 }
                 queue.extend(node.children().into_iter().rev().map(|c| (c, depth + 1)));
             }
@@ -200,7 +246,7 @@ fn members(
         if decl.ty() == b"ERROR" {
             continue;
         }
-        let Some((token, name, method)) = binding(decl, src, false) else {
+        let Some((name, method)) = binding(decl, src, false) else {
             continue;
         };
         if name.is_empty() && decl.ty() != b"field_identifier" {
@@ -210,7 +256,13 @@ fn members(
             if !cpp {
                 continue;
             }
-            let mut e = entity(span, src, "method", qualify(scope, &name), token);
+            let mut e = entity(
+                span,
+                src,
+                "method",
+                qualify(scope, &name),
+                if template.is_some() { &[] } else { &decls },
+            );
             if decls.len() > 1 {
                 let prefix = &src[span.start()..decls[0].start()];
                 e.signature = normalize(&format!(
@@ -240,7 +292,7 @@ fn members(
             e.fingerprint = e.body_hash.clone();
             entities.push(e);
         } else if n.ty() == b"field_declaration" {
-            let mut e = entity(n, src, "field", qualify(scope, &name), token);
+            let mut e = entity(n, src, "field", qualify(scope, &name), &decls);
             // The provider finds bitfield width by name. Repeated anonymous
             // padding fields therefore share the first width in a declaration.
             let decl = if name.is_empty() {
@@ -300,8 +352,8 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                 let mut aliases = Vec::new();
                 for &decl in &declarations {
                     let alias = String::from_utf8_lossy(decl.first_name(src, LIMIT)).into_owned();
-                    if !alias.is_empty() && !aliases.iter().any(|(s, _)| s == &alias) {
-                        aliases.push((alias, decl))
+                    if !alias.is_empty() && !aliases.contains(&alias) {
+                        aliases.push(alias)
                     }
                 }
                 // Go first uses the trailing typedef name. On a function
@@ -335,16 +387,12 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     })
                     .unwrap_or_else(|| String::from_utf8_lossy(n.name(src, LIMIT)).into_owned());
                 if !alias.is_empty() {
-                    let token = aliases
-                        .iter()
-                        .find(|(s, _)| s == &alias)
-                        .map_or(n, |(_, decl)| *decl);
                     scope = alias.as_str().into();
-                    out.push(entity(n, src, "type", alias, token));
+                    out.push(entity(n, src, "type", alias, &declarations));
                     if aliases.len() > 1 {
-                        for (name, decl) in aliases {
+                        for name in aliases {
                             if name != scope.as_ref() {
-                                out.push(entity(n, src, "type", name, decl));
+                                out.push(entity(n, src, "type", name, &declarations));
                             }
                         }
                     }
@@ -353,7 +401,7 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
             b"class_specifier" | b"struct_specifier" | b"enum_specifier"
                 if n.ty() == b"class_specifier" || n.field(b"body").is_some() =>
             {
-                if let Some(token) = n.field(b"name") {
+                if n.field(b"name").is_some() {
                     let kind = match n.ty() {
                         b"class_specifier" => "class",
                         b"struct_specifier" => "struct",
@@ -362,7 +410,7 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     // Specializations carry a template_type rather than a
                     // bare type_identifier. Go's nodeName uses its base name.
                     scope = String::from_utf8_lossy(n.name(src, LIMIT)).as_ref().into();
-                    out.push(entity(n, src, kind, scope.to_string(), token));
+                    out.push(entity(n, src, kind, scope.to_string(), &[]));
                 }
             }
             b"declaration" | b"field_declaration"
@@ -393,16 +441,16 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                 }
             }
             b"function_definition" => {
-                if let Some((token, name, callable)) = n
-                    .field(b"declarator")
+                let decl = n.field(b"declarator");
+                if let Some((name, callable)) = decl
                     .and_then(|d| binding(d, src, true))
-                    .filter(|(_, name, _)| !name.is_empty())
+                    .filter(|(name, _)| !name.is_empty())
                     .or_else(|| {
                         // A macro used in the place of a declarator can be
                         // parsed as the type plus a missing identifier.
                         let name = n.name(src, LIMIT);
                         (!name.is_empty())
-                            .then(|| (n, String::from_utf8_lossy(name).into_owned(), true))
+                            .then(|| (String::from_utf8_lossy(name).into_owned(), true))
                     })
                 {
                     let data =
@@ -414,7 +462,7 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     } else {
                         "method"
                     };
-                    let mut e = entity(n, src, kind, qualify(&scope, &name), token);
+                    let mut e = entity(n, src, kind, qualify(&scope, &name), decl.as_slice());
                     if data {
                         e.fingerprint = hash(&normalize(&e.signature));
                     } else {
@@ -613,6 +661,27 @@ mod tests {
             .map(|e| e.signature.as_str())
             .collect();
         assert_eq!(blank, [" :6 unsigned", " :6 unsigned"]);
+        assert!(p
+            .entities
+            .iter()
+            .filter(|e| e.name.is_empty())
+            .all(|e| e.name_line == 0));
+    }
+
+    #[test]
+    fn name_lines_follow_declarator_bindings_only() {
+        use super::super::tests::lookup;
+        // A tab after typedef makes the Go extractor recover the tag name.
+        // It names the struct but does not bind the typedef.
+        let src = "typedef\tstruct Tag { int n; } Alias;\ntypedef int\n *\n First,\n Last;\nint (((f)))(void) {return 1;}";
+        for language in ["C", "C++"] {
+            let p = raw(language, src);
+            assert_eq!(lookup(&p, "type", "Tag").name_line, 0);
+            assert_eq!(lookup(&p, "struct", "Tag").name_line, 1);
+            assert_eq!(lookup(&p, "type", "First").name_line, 4);
+            assert_eq!(lookup(&p, "type", "Last").name_line, 5);
+            assert_eq!(lookup(&p, "function", "f").name_line, 0);
+        }
     }
     #[test]
     fn cpp_method_declarators_preserve_the_operator_token_line() {

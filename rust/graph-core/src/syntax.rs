@@ -208,14 +208,17 @@ fn fingerprint(entity: &Entity, block: &str) -> String {
     }
 }
 
+fn name_line_short_name(name: &str) -> &str {
+    let name = name.trim();
+    let name = name.rsplit_once("::").map_or(name, |(_, tail)| tail);
+    name.rsplit_once('.').map_or(name, |(_, tail)| tail)
+}
+
 // The public snapshot stores declaration spans. Raw parser callers also
 // distinguish the identifier token from preceding annotations and types.
-fn declaration_name_line(node: Node, name: &[u8], src: &[u8]) -> usize {
+fn declaration_name_line(node: Node, name: &str, src: &[u8]) -> usize {
     let line = |n: Node| unsafe { ts_node_start_point(n).row as usize + 1 };
-    let short = trim(name)
-        .rsplit(|&b| b == b'.' || b == b':')
-        .next()
-        .unwrap_or_default();
+    let short = name_line_short_name(name).as_bytes();
     if short.is_empty() {
         return 0;
     }
@@ -266,7 +269,7 @@ fn declaration_name_line(node: Node, name: &[u8], src: &[u8]) -> usize {
                 return token;
             }
             let text = trim(id.text(src));
-            if text == name || text == short {
+            if text == name.as_bytes() || text == short {
                 return line(id);
             }
         }
@@ -277,6 +280,7 @@ fn declaration_name_line(node: Node, name: &[u8], src: &[u8]) -> usize {
 fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
     let n = row.node;
     let qualified = &names[row.name..row.name + row.len];
+    let name = String::from_utf8_lossy(qualified).into_owned();
     let mut entity = Entity {
         kind: [
             "class",
@@ -302,14 +306,16 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
             "trigger",
         ][row.kind as usize]
             .into(),
-        name: String::from_utf8_lossy(qualified).into_owned(),
+        // Go compares the complete entity name and its last component.
+        // A computed member like C.[Symbol.iterator] need not match either.
+        name_line: declaration_name_line(n, &name, src),
+        name,
         start_line: unsafe { ts_node_start_point(n).row as usize + 1 },
         end_line: unsafe { ts_node_end_point(n).row as usize + 1 },
         local: row.flags & LOCAL != 0,
         bodyless: row.flags & BODYLESS != 0,
         source_start_byte: n.start(),
         source_end_byte: n.end(),
-        name_line: declaration_name_line(n, &qualified[row.len - row.unqualified..], src),
         ..Default::default()
     };
     if row.kind == Kind::Field {
@@ -720,6 +726,17 @@ mod tests {
         assert_eq!(lookup(&parsed, "function", "a").signature, "a = () =>");
         assert_eq!(lookup(&parsed, "method", "Foo.prototype.run").end_line, 4);
         assert_eq!(lookup(&parsed, "function", "runner").start_line, 5);
+    }
+
+    #[test]
+    fn computed_typescript_name_lines() {
+        let src =
+            b"class C {\n [Property.OWNER]?: string;\n [Symbol.iterator]: () => Iterator<T> = getIterator();\n [key]: string;\n}";
+        let parsed = parse("f.ts", "TypeScript", src);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        assert_eq!(lookup(&parsed, "field", "C.[Property.OWNER]").name_line, 0);
+        assert_eq!(lookup(&parsed, "field", "C.[Symbol.iterator]").name_line, 0);
+        assert_eq!(lookup(&parsed, "field", "C.[key]").name_line, 4);
     }
 
     #[test]

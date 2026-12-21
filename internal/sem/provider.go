@@ -624,6 +624,9 @@ type ProviderSnapshotOptions struct {
 	// Deliberately unexported: it is an internal wiring detail, not a documented
 	// option, and is not part of the cache key (it changes no snapshot content).
 	trackRepoIgnored bool
+	// rustSnapshotSymbols lets the accumulating sink share its final symbol
+	// array with the Rust evidence index. External streaming sinks stay nil.
+	rustSnapshotSymbols *[]SymbolRecord
 	// onUnmergedDataFlowEdge, when set, is told each DATA_FLOWS edge counted
 	// into W_DATA_FLOW_EVIDENCE_UNMERGED. BuildProviderSnapshotWithOptions uses
 	// it to remember WHICH edges those are, so a selective view filtered from
@@ -1149,6 +1152,7 @@ func evidenceLimit(spec profileSpec) string {
 func BuildProviderSnapshotWithOptions(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions) (ProviderSnapshot, error) {
 	var snapshot ProviderSnapshot
 	var summary SnapshotSummary
+	options.rustSnapshotSymbols = &snapshot.Symbols
 	options.onUnmergedDataFlowEdge = func(fromID, toID string) {
 		if snapshot.unmergedDataFlowEdges == nil {
 			snapshot.unmergedDataFlowEdges = map[string]struct{}{}
@@ -1181,12 +1185,37 @@ func BuildProviderSnapshotWithOptions(ctx context.Context, repo, providerVersion
 	snapshot.Header.PartialFailures = summary.PartialFailures
 	snapshot.Header.Stats = summary.Stats
 	snapshot.Header.Completeness = summary.Completeness
-	sort.Slice(snapshot.Relations, func(i, j int) bool {
-		left := snapshot.Relations[i].Type + snapshot.Relations[i].FromID + snapshot.Relations[i].ToID
-		right := snapshot.Relations[j].Type + snapshot.Relations[j].FromID + snapshot.Relations[j].ToID
-		return left < right
-	})
+	sortSnapshotRelations(snapshot.Relations)
 	return snapshot, nil
+}
+
+func sortSnapshotRelations(relations []RelationRecord) {
+	sort.Slice(relations, func(i, j int) bool {
+		return snapshotRelationLess(&relations[i], &relations[j])
+	})
+}
+
+// Compare the historical Type+FromID+ToID byte string without allocating two
+// temporary strings on every comparison. Tuple order differs for prefix IDs.
+func snapshotRelationLess(a, b *RelationRecord) bool {
+	left := []string{a.Type, a.FromID, a.ToID}
+	right := []string{b.Type, b.FromID, b.ToID}
+	for {
+		for len(left) > 0 && left[0] == "" {
+			left = left[1:]
+		}
+		for len(right) > 0 && right[0] == "" {
+			right = right[1:]
+		}
+		if len(left) == 0 || len(right) == 0 {
+			return len(left) < len(right)
+		}
+		n := min(len(left[0]), len(right[0]))
+		if c := strings.Compare(left[0][:n], right[0][:n]); c != 0 {
+			return c < 0
+		}
+		left[0], right[0] = left[0][n:], right[0][n:]
+	}
 }
 
 // registrationFunctionPattern extracts the handler name from a command-table
@@ -1548,6 +1577,17 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		}
 
 	}
+	// Only Rust decodes fresh strings for every field. Share repeated values
+	// when we retain the graph, without growing a dictionary of arbitrary IDs.
+	var decoded snapshotStrings
+	collectRust := core != nil && options.rustSnapshotSymbols != nil
+	if collectRust {
+		decoded = newSnapshotStrings(nil)
+	}
+	// The full Rust profile needs these records only for boundary evidence.
+	// Go resolution can mutate per-file records (e.g. ContainerID) after
+	// emission, so its accumulating sink must keep independent copies.
+	shareSymbols := collectRust && spec.includeEvidence
 	// Phase 1: workers independently read, classify, and parse files. Only this
 	// reducer mutates graph indexes or calls emit, and it consumes the original
 	// path order, so worker timing cannot change snapshot bytes. ctx.Err is
@@ -1563,6 +1603,12 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			return nil
 		}
 
+		if collectRust {
+			decoded.paths[result.path] = result.path
+			for i := range result.symbols {
+				decoded.symbol(&result.symbols[i])
+			}
+		}
 		languageSet[result.language] = struct{}{}
 		if err := emit(*result.file); err != nil {
 			return err
@@ -1592,9 +1638,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 					}
 				}
 			}
-			for _, symbol := range result.symbols {
-				if err := emit(symbol); err != nil {
-					return err
+			if !shareSymbols {
+				for _, symbol := range result.symbols {
+					if err := emit(symbol); err != nil {
+						return err
+					}
 				}
 			}
 			if core != nil {
@@ -1626,6 +1674,22 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	}
 	if err != nil {
 		return err
+	}
+	if shareSymbols && symbolCount > 0 {
+		// Copy once, at exact size, in emission order. Rebind the evidence
+		// lookup to the same array so the per-file buffers can be collected.
+		symbols := make([]SymbolRecord, 0, symbolCount)
+		for _, file := range files {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if group := recordsByFile[file.Path]; len(group) != 0 {
+				start := len(symbols)
+				symbols = append(symbols, group...)
+				recordsByFile[file.Path] = symbols[start:len(symbols):len(symbols)]
+			}
+		}
+		*options.rustSnapshotSymbols = symbols
 	}
 	emitProgress(BuildPhaseParse, len(sc.paths), symbolCount, relationCount)
 
@@ -1735,6 +1799,13 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		if core != nil {
 			var diagnostics rustDiagnostics
 			diagnostics, err = core.relations(ctx, func(r RelationRecord) error {
+				if collectRust {
+					decoded.relation(&r)
+					if spec.includeEvidence {
+						r.FromID = snapshotEndpoint(r.FromID, symbolsByID, filesByID)
+						r.ToID = snapshotEndpoint(r.ToID, symbolsByID, filesByID)
+					}
+				}
 				emitRelation(r, symbolsByID, filesByID)
 				return emitErr
 			})
@@ -4855,11 +4926,7 @@ func buildRelations(ctx context.Context, repoKey string, files []FileRecord, rec
 		relations = append(relations, r)
 	}, nil)
 	relations = dedupeRelations(relations)
-	sort.Slice(relations, func(i, j int) bool {
-		left := relations[i].Type + relations[i].FromID + relations[i].ToID
-		right := relations[j].Type + relations[j].FromID + relations[j].ToID
-		return left < right
-	})
+	sortSnapshotRelations(relations)
 	return relations
 }
 

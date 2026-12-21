@@ -8,6 +8,29 @@ import (
 	"testing"
 )
 
+func TestCacheEngineRejectsOldRustNameLines(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", exe)
+	var legacy bytes.Buffer
+	writeCacheKeyString(&legacy, "engine", "rust-provider-v1")
+	for _, engine := range []string{"go", "rust"} {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		var key bytes.Buffer
+		if err := writeCacheEngine(&key); err != nil {
+			t.Fatal(err)
+		}
+		if engine == "go" && key.Len() != 0 {
+			t.Fatal("Go cache keys must remain unchanged")
+		}
+		if engine == "rust" && (key.Len() == 0 || bytes.Equal(key.Bytes(), legacy.Bytes())) {
+			t.Fatal("Rust must miss both Go and pre-fix Rust caches")
+		}
+	}
+}
+
 // Reads must be isolated even before the Rust engine has built anything.
 // The executable is only checked for eligibility here. No Rust build is needed.
 func TestCacheEngineIsolation(t *testing.T) {
@@ -65,7 +88,12 @@ func TestRustCacheParity(t *testing.T) {
 	t.Setenv(searchStoreEnv, "1")
 	repo, cache := selectiveFilterFixture(t), t.TempDir()
 	write(t, repo, "parse.ts", "function parse(value: string): string;\nfunction parse(value: any) { return value }\n")
-	ancestorTestCommit(t, repo, "overload")
+	// A guessed name line for a computed field, anonymous bitfield or
+	// recovered typedef tag changes the cache without changing public NDJSON.
+	write(t, repo, "computed.ts", "interface Node {\n [Property.OWNER]?: string;\n}\n")
+	write(t, repo, "flags.c", "typedef\tstruct Flags {\n unsigned :3, ready:1;\n} Alias;\n")
+	write(t, repo, "names.cpp", "typedef int\n *\n First,\n Last;\n")
+	ancestorTestCommit(t, repo, "overload and declaration names")
 	ctx := t.Context()
 	const version = "dev"
 	run := func(engine string) []byte {

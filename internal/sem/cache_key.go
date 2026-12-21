@@ -32,7 +32,8 @@ func writeCacheEngine(writer io.Writer) error {
 		return err
 	}
 	if path != "" {
-		writeCacheKeyString(writer, "engine", "rust-provider-v1")
+		// v1 persisted incorrect name lines for some synthetic symbols.
+		writeCacheKeyString(writer, "engine", "rust-provider-v2")
 	}
 	return nil
 }

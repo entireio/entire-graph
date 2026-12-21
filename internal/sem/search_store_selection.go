@@ -18,44 +18,6 @@ type searchSelectionStore struct {
 	refreshHistory bool
 }
 
-// Each decoded row owns fresh strings. Reuse paths already in the selected
-// inventory and keep a small vocabulary for labels across decode batches.
-// Names, signatures, evidence details and external IDs never enter the pool.
-type selectionStrings struct {
-	paths  map[string]string
-	labels map[string]string
-}
-
-func newSelectionStrings(files []FileRecord) selectionStrings {
-	pool := selectionStrings{paths: make(map[string]string, len(files)), labels: make(map[string]string)}
-	for i := range files {
-		path := files[i].Path
-		pool.paths[path] = path
-	}
-	return pool
-}
-
-func (pool selectionStrings) path(value string) string {
-	if path, ok := pool.paths[value]; ok {
-		return path
-	}
-	// Evidence can name a file outside the selection.
-	return value
-}
-
-func (pool selectionStrings) label(value string) string {
-	if value == "" {
-		return ""
-	}
-	if existing, ok := pool.labels[value]; ok {
-		return existing
-	}
-	if len(pool.labels) < 256 {
-		pool.labels[value] = value
-	}
-	return value
-}
-
 func openSearchSelectionStore(ctx context.Context, entry cacheEntry, absRepo, commit, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions) (preloadedCompleteSnapshot, bool) {
 	// Unlike a focused lookup, query always verifies the digest of the gz entry.
 	store, db, err := openExactSearchStoreForEntry(ctx, entry, tree, cacheEntry.digest, false)
@@ -114,7 +76,7 @@ func searchSelectionPaths(files map[string]bool) (string, error) {
 
 // Keep only a batch of serialized rows and the private side maps alongside
 // the result. Reuse the full decoder so every internal field survives.
-func (s *searchSelectionStore) symbols(ctx context.Context, paths string, pool selectionStrings) ([]SymbolRecord, error) {
+func (s *searchSelectionStore) symbols(ctx context.Context, paths string, pool snapshotStrings) ([]SymbolRecord, error) {
 	const filter = " FROM symbols WHERE file_path IN (SELECT value FROM json_each(?))"
 	var count int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*)"+filter, paths).Scan(&count); err != nil {
@@ -136,11 +98,7 @@ func (s *searchSelectionStore) symbols(ctx context.Context, paths string, pool s
 		restoreCachedSearchInternals(&cache)
 		for i := range cache.Snapshot.Symbols {
 			symbol := &cache.Snapshot.Symbols[i]
-			symbol.FilePath = pool.path(symbol.FilePath)
-			symbol.Kind = pool.label(symbol.Kind)
-			symbol.Language = pool.label(symbol.Language)
-			symbol.RecordType = pool.label(symbol.RecordType)
-			symbol.StableIDVersion = pool.label(symbol.StableIDVersion)
+			pool.symbol(symbol)
 			if s.rename != nil {
 				symbol.ID = s.rename(symbol.ID)
 				symbol.ContainerID = s.rename(symbol.ContainerID)
@@ -204,7 +162,7 @@ func (s *searchSelectionStore) unmergedEdges(ctx context.Context, selected map[s
 // Stream edges directly into the selective builder in snapshot order. A
 // narrow selection can seek via relations_from. For broad selections a
 // sequential pass avoids building and sorting a second graph in SQLite.
-func (s *searchSelectionStore) relations(ctx context.Context, paths string, selected map[string]*string, pool selectionStrings, emit func(RelationRecord)) error {
+func (s *searchSelectionStore) relations(ctx context.Context, paths string, selected map[string]*string, pool snapshotStrings, emit func(RelationRecord)) error {
 	query := "SELECT " + searchStoreRelationColumns + " FROM relations"
 	var args []any
 	if len(selected) < s.symbolsTotal/4 {
@@ -234,15 +192,7 @@ func (s *searchSelectionStore) relations(ctx context.Context, paths string, sele
 		if err != nil {
 			return err
 		}
-		relation.Type = pool.label(relation.Type)
-		relation.TargetKind = pool.label(relation.TargetKind)
-		relation.RelationScope = pool.label(relation.RelationScope)
-		relation.Resolution = pool.label(relation.Resolution)
-		for i := range relation.Evidence {
-			evidence := &relation.Evidence[i]
-			evidence.Kind = pool.label(evidence.Kind)
-			evidence.FilePath = pool.path(evidence.FilePath)
-		}
+		pool.relation(&relation)
 		emit(relation)
 		return nil
 	}, args...)
