@@ -21,6 +21,7 @@ import logging
 import os
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 PATCH_PATH = (
@@ -111,6 +112,15 @@ class SearchRetryDropAccountingTest(unittest.IsolatedAsyncioTestCase):
             error.status = status
             with self.subTest(status=status), self.assertRaises(RuntimeError):
                 await self.search(Mem0Client([error]))
+
+    async def test_sdk_status_label_cannot_hide_http_response(self) -> None:
+        error = RuntimeError("timeout")
+        error.status = "error"
+        error.response = SimpleNamespace(status_code=403)
+        client = Mem0Client([error, []])
+        with self.assertRaises(RuntimeError):
+            await self.search(client)
+        self.assertEqual(client.calls, 1)
 
     async def test_retry_then_success(self) -> None:
         error = RuntimeError("busy")

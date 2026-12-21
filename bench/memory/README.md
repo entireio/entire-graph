@@ -245,7 +245,8 @@ The defects we found on our own side are listed in `RESULTS.md` §6 and were rem
 
 ### Copied Graphify source
 
-When Git cannot describe `GRAPHIFY_SOURCE`, the implementation record uses
+When `GRAPHIFY_SOURCE` has no Git checkout of its own or Git inspection fails,
+the implementation record uses
 `source_digest` (SHA-256 over sorted relative paths and content hashes of
 `.py` files). This covers the Python modules imported from the checkout.
 It excludes `.git`, `.venv`, `venv`, `__pycache__`, `build` and `dist`.

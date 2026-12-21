@@ -613,11 +613,11 @@ def _source_digest(root: Path) -> str:
                 entries += 1
                 if entries > 8192:
                     raise ValueError("arm source scan exceeds 8192 entries")
+                path = Path(child.path)
+                if child.is_symlink() or (os.name == "nt" and path.is_junction()):
+                    raise ValueError("arm source contains a link")
                 if child.name in excluded:
                     continue
-                path = Path(child.path)
-                if child.is_symlink() or path.is_junction():
-                    raise ValueError("arm source contains a link")
                 if child.is_dir(follow_symlinks=False):
                     pending.append(path)
                 elif path.suffix == ".py":
@@ -642,7 +642,21 @@ def _source_digest(root: Path) -> str:
     return "sha256:" + digest.hexdigest()
 
 
-def git_state(root: Path | str | None = None) -> dict:
+def _source_state(root: Path) -> dict:
+    """An enclosing checkout cannot identify a copy ignored by its parent."""
+    try:
+        mode = root.lstat().st_mode
+    except FileNotFoundError:
+        return {"commit": "", "dirty": False, "source_digest": "unavailable"}
+    if stat.S_ISLNK(mode) or (os.name == "nt" and root.is_junction()):
+        raise ValueError("arm source root is a link")
+    state = git_state(root, require_root=True)
+    if state["commit"]:
+        return state
+    return {"commit": "", "dirty": False, "source_digest": _source_digest(root)}
+
+
+def git_state(root: Path | str | None = None, *, require_root: bool = False) -> dict:
     root = str(Path(root) if root else Path(__file__).resolve().parents[2])
     failed = False
 
@@ -654,6 +668,10 @@ def git_state(root: Path | str | None = None) -> dict:
         except Exception:
             failed = True
             return ""
+
+    # Git walks up to a parent repository even for an ignored source copy.
+    if require_root and (_run("git", "rev-parse", "--show-prefix") or failed):
+        return {"commit": "", "dirty": False}
     status = _run("git", "status", "--porcelain")
     state = {"commit": _run("git", "rev-parse", "HEAD"), "dirty": bool(status)}
     if status:
@@ -789,9 +807,7 @@ def implementation_provenance() -> dict:
             root, source = _client_default(module, attribute), "default"
         if not root:
             continue
-        state = git_state(root)
-        if not state["commit"]:
-            state["source_digest"] = _source_digest(Path(root)) if Path(root).is_dir() else "unavailable"
+        state = _source_state(Path(root))
         out[var] = {"path": _fingerprint(root), "source": source, **state}
     return dict(sorted(out.items()))
 
