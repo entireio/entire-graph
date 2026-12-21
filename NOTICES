@@ -709,7 +709,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 --------------------------------------------------------------------------------
-charm.land/bubbletea/v2@v2.2.0
+charm.land/bubbletea/v2@v2.4.1
 License: MIT (verbatim text of LICENSE follows)
 --------------------------------------------------------------------------------
 
@@ -763,6 +763,39 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 --------------------------------------------------------------------------------
+github.com/bits-and-blooms/bitset@v1.24.6
+License: BSD-3-Clause (verbatim text of LICENSE follows)
+--------------------------------------------------------------------------------
+
+Copyright (c) 2014 the bitset authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+--------------------------------------------------------------------------------
 github.com/charmbracelet/colorprofile@v0.4.3
 License: MIT (verbatim text of LICENSE follows)
 --------------------------------------------------------------------------------
@@ -790,7 +823,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 --------------------------------------------------------------------------------
-github.com/charmbracelet/ultraviolet@v0.0.0-20261008173134-6b8d4baf91b4
+github.com/charmbracelet/ultraviolet@v0.0.0-20261204153200-39a299002c94
 License: MIT (verbatim text of LICENSE follows)
 --------------------------------------------------------------------------------
 
@@ -1006,7 +1039,7 @@ SOFTWARE.
 <http://www.opensource.org/licenses/mit-license.php>
 
 --------------------------------------------------------------------------------
-github.com/entireio/cli@v0.13.7-nightly.202612040616.f95c480b1
+github.com/entireio/cli@v0.14.2-nightly.202612180614.30649b0a4
 License: MIT (verbatim text of LICENSE follows)
 --------------------------------------------------------------------------------
 
@@ -1792,7 +1825,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 --------------------------------------------------------------------------------
-golang.org/x/sys@v0.50.0
+golang.org/x/sys@v0.51.0
 License: BSD-3-Clause (verbatim text of LICENSE follows)
 --------------------------------------------------------------------------------
 
@@ -1825,7 +1858,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
-golang.org/x/sys@v0.50.0
+golang.org/x/sys@v0.51.0
 Additional patent grant (verbatim text of PATENTS follows)
 --------------------------------------------------------------------------------
 
@@ -1853,7 +1886,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 --------------------------------------------------------------------------------
-golang.org/x/text@v0.44.0
+golang.org/x/text@v0.45.0
 License: BSD-3-Clause (verbatim text of LICENSE follows)
 --------------------------------------------------------------------------------
 
@@ -1886,7 +1919,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
-golang.org/x/text@v0.44.0
+golang.org/x/text@v0.45.0
 Additional patent grant (verbatim text of PATENTS follows)
 --------------------------------------------------------------------------------
 
