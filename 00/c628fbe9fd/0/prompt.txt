@@ -1,0 +1,1 @@
+Ok, for now, use the local helper instead and add clear agent instructions so other sessions do the same.
