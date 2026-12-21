@@ -395,36 +395,24 @@ func TestDeclarationLineSurvivesColdWarmAndSelectiveCache(t *testing.T) {
 	write(t, repo, "other.py", "def other():\n    return 1\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-m", "initial")
-	declarationLineOf := func(label string, symbols []SymbolRecord) {
-		t.Helper()
-		for _, symbol := range symbols {
-			if symbol.Name == "Point" {
-				if symbol.StartLine != 4 || symbol.declarationLine != 5 {
-					t.Errorf("%s: start %d declaration line %d; want 4 and 5", label, symbol.StartLine, symbol.declarationLine)
-				}
-				return
-			}
-		}
-		t.Errorf("%s: no Point symbol", label)
-	}
 	cacheDir := t.TempDir()
 	cold, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test-version", ProviderSnapshotOptions{Profile: ProfileFull}, cacheDir)
 	if err != nil || hit {
 		t.Fatalf("cold preindex: hit=%v err=%v", hit, err)
 	}
-	declarationLineOf("cold preindex", cold.Symbols)
+	checkPointDeclarationLine(t, "cold preindex", cold.Symbols)
 	warm, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test-version", ProviderSnapshotOptions{Profile: ProfileFull}, cacheDir)
 	if err != nil || !hit {
 		t.Fatalf("warm preindex: hit=%v err=%v", hit, err)
 	}
-	declarationLineOf("complete-cache hit", warm.Symbols)
+	checkPointDeclarationLine(t, "complete-cache hit", warm.Symbols)
 	selective, hit, err := loadOrBuildSearchGraphSnapshot(t.Context(), repo, "test-version", ProviderSnapshotOptions{
 		Profile: ProfileFull, OnlyFiles: []string{"shapes.py"},
 	}, cacheDir, false)
 	if err != nil || !hit {
 		t.Fatalf("selective derivation: hit=%v err=%v", hit, err)
 	}
-	declarationLineOf("selective from complete", selective.Symbols)
+	checkPointDeclarationLine(t, "selective from complete", selective.Symbols)
 	cache := newCachedSearchSnapshot("store-test", "commit-a", "tree-a", ProviderSnapshotOptions{}, cold, t.Context())
 	storePath := filepath.Join(t.TempDir(), "store.sqlite")
 	if err := buildSearchStore(t.Context(), storePath, "digest-a", nil, &cache); err != nil {
@@ -434,7 +422,20 @@ func TestDeclarationLineSurvivesColdWarmAndSelectiveCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	declarationLineOf("store", fromStore.Snapshot.Symbols)
+	checkPointDeclarationLine(t, "store", fromStore.Snapshot.Symbols)
+}
+
+func checkPointDeclarationLine(t *testing.T, label string, symbols []SymbolRecord) {
+	t.Helper()
+	for _, symbol := range symbols {
+		if symbol.Name == "Point" {
+			if symbol.StartLine != 4 || symbol.declarationLine != 5 {
+				t.Errorf("%s: start %d declaration line %d; want 4 and 5", label, symbol.StartLine, symbol.declarationLine)
+			}
+			return
+		}
+	}
+	t.Errorf("%s: no Point symbol", label)
 }
 
 // The C++ masking blanks a `= delete` overload but leaves its template head,
