@@ -275,29 +275,38 @@ the emitted `signature` even for a lone declaration. Inserting or reordering
 distinct overloads preserves existing IDs. Changing the emitted `signature`
 changes that declaration’s ID.
 
-### Keep PR review evidence local
+### Analyze every PR locally with Graph
 
-**Never put Graph evidence in a trail description, even temporarily.** Keep
-the author's description intact. Do not post evidence as a comment or finding
-to feed an agent. Findings are for actionable review issues.
+**Run and analyze a local Graph semantic diff for every PR review**, even
+when hosted Semantic Diff succeeds. Fetch the current target and PR commits.
+Compare their merge base with the exact PR head. Repeat after either ref moves.
 
-For open, same-repository PRs, use a trusted copy of the helper from the
-Graph checkout with Python 3, authenticated `gh` and the Graph plugin. Fetch
-the current base and PR commits first. Set `PR` to the GitHub PR number.
+For open, same-repository PRs, use a trusted copy of the helper with Python 3,
+authenticated `gh` and the Graph plugin. Set `PR` to the GitHub PR number.
 
 - Review the published head with `python3 scripts/graph-evidence.py "$PR"`.
 - Before pushing, commit first and run
   `python3 scripts/graph-evidence.py "$PR" --before-push`. Confirm the
-  reported head is the commit you intend to push. Repeat if either ref moves.
+  reported head is the commit you intend to push. Verify the published head
+  again after the push.
 
-The helper prints the Graph diff locally. Inspect warnings and check the Git
-diff for unsupported files. Report any failure or coverage gap. Never infer
-that zero parsed entities means no files changed.
+For other PRs, run `entire graph diff --repo . --base "$MERGE_BASE" --head "$HEAD_SHA" --json`
+with the resolved commit IDs. Use trusted tooling throughout. If the installed
+plugin lags the repository's parser, repeat the comparison with a local build
+from trusted `main`. Never build an untrusted PR to obtain the reviewer.
 
+Check the reported revisions. Inspect changed entities, signatures, moves,
+renames, dependent counts and their evidence. Trace consequential changes
+with Graph and verify them against source and tests. Compare the file list
+with Git, inspect warnings, and review unsupported or missing files directly.
+Summarize the semantic impact and any failures or coverage gaps for the user.
+Zero parsed entities alone cannot establish that nothing changed.
+
+Keep the Graph report local. **Never put Graph evidence in a trail description,
+even temporarily.** Do not post it as a comment or finding to feed an agent.
 Hosted Semantic Diff runs independently as one of eight ready-only project
-agents. Check its rationale for the current commit. If the sandbox cannot run
-Graph, distinguish its Git-only assessment from your local Graph analysis.
-Do not enable file runners.
+agents. Check its rationale for the current commit and distinguish Git-only
+results from local Graph analysis. Do not enable file runners.
 
 ### Working in a scratch worktree: adopt the session first
 
