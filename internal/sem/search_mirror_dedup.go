@@ -16,7 +16,9 @@ func dedupeSemanticMirrorCandidates(candidates []searchCandidate, q searchQuery,
 		return candidates
 	}
 
-	out := make([]searchCandidate, 0, len(candidates))
+	// Both search pools own their candidate rows. The write cursor never
+	// advances past the row being read. Discard references from the tail.
+	out := candidates[:0]
 	byFingerprint := make(map[string][]int)
 	for _, candidate := range candidates {
 		fingerprint, ok := searchMirrorFingerprint(candidate.result, symbolsByID)
@@ -52,6 +54,7 @@ func dedupeSemanticMirrorCandidates(candidates []searchCandidate, q searchQuery,
 			out[duplicateIndex] = kept
 		}
 	}
+	clear(candidates[len(out):])
 	return out
 }
 

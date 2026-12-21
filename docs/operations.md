@@ -140,9 +140,11 @@ On a complete SQLite store hit, `query --head` reads the file inventory and
 selects candidate files before loading their symbols. Narrow selections use
 the relation endpoint index. Broad selections scan relations in order and
 decode evidence only for retained edges. This keeps memory use sensitive to
-how much of the repository matches. `--index-all-files` uses the full loader,
-as do queries that cannot read the selective view. Existing v5 stores work
-without rebuilding. Newly written stores add an index on `symbols.file_path`.
+how much of the repository matches. With `--index-all-files`, a compatible
+store loads symbols in batches and follows relations on demand. Older stores,
+checkout identity rewrites and failed batch reads can require the full
+snapshot. Existing v5 stores work without rebuilding. Newly written stores
+add an index on `symbols.file_path`.
 
 ### Working-tree queries
 
@@ -172,6 +174,30 @@ depends on uncommitted changes.
 
 `index --report <path>` additionally writes a Markdown summary of the built
 graph for human review.
+
+### Memory and temporary storage
+
+On macOS and Linux, the CLI estimates available memory at startup and
+resamples it during indexing and search. It accounts for recent swap activity,
+OS pressure signals and, on Linux, visible memory limits on standard cgroup
+mounts. Concurrent commands from the same user sharing a temporary directory
+divide estimated headroom using advisory locks on an empty
+`entire-graph-memory-<uid>.lock` file. The file may remain after exit.
+
+Graph uses this estimate to pace Go garbage collection, size the parser
+worker pool at launch and adjust source batches as a query runs. An explicit
+`GOMEMLIMIT` takes precedence when lower. This is a soft target for Go memory.
+The Rust companion, Git and native parsers also consume memory. A single
+large input or the retained graph can exceed available RAM. When the OS
+cannot supply a memory estimate, Graph keeps its usual scheduling and GC
+settings.
+
+For a cold `index` or `health` build without a report, Graph can write
+symbol and relation records to a private temporary file while it sorts
+relation keys and builds the cache. Allow space for the uncompressed records
+on the cache volume. If the file cannot be created, Graph
+uses the in-memory path. Reports still need the complete snapshot in memory.
+These decisions preserve file coverage, ranking and cache identity.
 
 ### Observing cache state
 

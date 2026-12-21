@@ -231,6 +231,7 @@ func TestDedupeSemanticMirrorCandidatesPrefersAuthoredSource(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("deduped candidates = %#v, want one", got)
 	}
+	checkDedupedStorage(t, candidates, got)
 	if got[0].result.FilePath != "src/helpers/promise.ts" {
 		t.Fatalf("canonical path = %q, want authored source", got[0].result.FilePath)
 	}

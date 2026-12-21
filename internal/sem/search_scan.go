@@ -4,7 +4,10 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
+
+	"github.com/entireio/entire-graph/internal/membudget"
 )
 
 type searchFileScan struct {
@@ -19,7 +22,7 @@ type searchFileScan struct {
 // those bytes while they are still in the worker batch rather than reopening
 // every blob that did not fit in the query's content memo. Mutable views keep
 // their original read order. The ordered reducer owns all shared state.
-func scanSearchFiles(ctx context.Context, q searchQuery, paths []string, languages map[string]string,
+func scanSearchFiles(ctx context.Context, q searchQuery, paths []string, files []FileRecord, languages map[string]string,
 	index *searchSymbolIndex, byFile map[string][]SymbolRecord, options SearchOptions,
 	read contentReader, tracker *searchContentReadTracker, singlePass bool,
 ) (searchFileScan, error) {
@@ -72,27 +75,28 @@ func scanSearchFiles(ctx context.Context, q searchQuery, paths []string, languag
 	var pending []pendingSearchFile
 	workers := runtime.GOMAXPROCS(0)
 	chunkSize := max(workers*8, 64)
-	for start := 0; start < len(paths); start += chunkSize {
-		if err := ctx.Err(); err != nil {
+	// Reuse sorted inventory for size hints without building another map.
+	// Other inventories and mutable sources use the actual read sizes alone.
+	if !singlePass || !sort.SliceIsSorted(files, func(i, j int) bool { return files[i].Path < files[j].Path }) {
+		files = nil
+	}
+	for len(paths) > 0 {
+		source, ready, parallel, err := readSearchBatch(ctx, paths[:min(chunkSize, len(paths))], files, read, workers, membudget.Growth())
+		if err != nil {
 			return searchFileScan{}, err
 		}
-		chunk := paths[start:min(start+chunkSize, len(paths))]
+		chunk := paths[:len(source)]
+		paths = paths[len(source):]
+		if singlePass {
+			for i := range source {
+				ready[i] = inspect(source[i], ready[i])
+			}
+		}
 		groups, err := index.chunk(chunk, byFile)
 		if err != nil {
 			return searchFileScan{}, err
 		}
-		source := make([]string, len(chunk))
-		ready := make([]bool, len(chunk))
-		for i, path := range chunk {
-			if err := ctx.Err(); err != nil {
-				return searchFileScan{}, err
-			}
-			source[i], ready[i] = read(path)
-			if singlePass {
-				ready[i] = inspect(source[i], ready[i])
-			}
-		}
-		err = runIndexedPipeline(ctx, len(chunk), workers, func(_ context.Context, i int) fileMatches {
+		err = runIndexedPipeline(ctx, len(chunk), parallel, func(_ context.Context, i int) fileMatches {
 			var m fileMatches
 			if !ready[i] {
 				return m
@@ -117,6 +121,11 @@ func scanSearchFiles(ctx context.Context, q searchQuery, paths []string, languag
 			}
 			return nil
 		})
+		if index != nil && index.lazy != nil {
+			// retain has copied the matches. Release the rest before reading
+			// the next batch of source strings.
+			index.lazy.batch = nil
+		}
 		if err != nil {
 			return searchFileScan{}, err
 		}
@@ -124,7 +133,7 @@ func scanSearchFiles(ctx context.Context, q searchQuery, paths []string, languag
 			// Once every possible word has been seen the sequence is final.
 			// Later batches can score directly, even on a very large corpus.
 			final := q.withCorpusPresence(scan.fileDF)
-			if start+len(chunk) == len(paths) || len(final.matchableWords) == len(q.pendingWords) {
+			if len(paths) == 0 || len(final.matchableWords) == len(q.pendingWords) {
 				final.pendingWords = nil
 				if err := scan.resolvePending(ctx, final, pending); err != nil {
 					return searchFileScan{}, err
@@ -140,6 +149,44 @@ func scanSearchFiles(ctx context.Context, q searchQuery, paths []string, languag
 		scan.rereadBytes = tracker.bytes - beforeBytes
 	}
 	return scan, nil
+}
+
+// readSearchBatch reserves a quarter of available growth for source strings,
+// half for worker scratch (roughly two copies of the largest file per worker)
+// and the rest for symbols and results. These are scheduling estimates. A file
+// without a size hint may cross the target, and even an oversized file must
+// make progress. Unknown headroom keeps the original batch and worker counts.
+func readSearchBatch(ctx context.Context, paths []string, files []FileRecord, read contentReader, workers int, growth int64) ([]string, []bool, int, error) {
+	target := growth / 4
+	if growth > 0 && target == 0 {
+		paths = paths[:min(len(paths), 1)]
+	}
+	var total, largest int64
+	source := make([]string, 0, len(paths))
+	ready := make([]bool, 0, len(paths))
+	for i, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, 0, err
+		}
+		if growth > 0 && i > 0 {
+			if total >= target {
+				break
+			}
+			j := sort.Search(len(files), func(j int) bool { return files[j].Path >= path })
+			if j < len(files) && files[j].Path == path && int64(files[j].Bytes) > target-total {
+				break
+			}
+		}
+		content, ok := read(path)
+		source = append(source, content)
+		ready = append(ready, ok)
+		total += int64(len(content))
+		largest = max(largest, int64(len(content)))
+	}
+	if growth > 0 && largest > 0 {
+		workers = int(min(int64(workers), max(1, target/largest)))
+	}
+	return source, ready, workers, nil
 }
 
 type pendingSearchFile struct {

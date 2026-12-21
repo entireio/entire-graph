@@ -76,6 +76,7 @@ type cachedSymbolByteRange struct {
 }
 
 type cachedSearchSnapshot struct {
+	indexSpool      *indexSpool
 	CacheVersion    string  `json:"cache_version"`
 	ProviderVersion string  `json:"provider_version"`
 	Commit          string  `json:"commit"`
@@ -721,6 +722,17 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		return ProviderSnapshot{}, false, fmt.Errorf("resolve committed HEAD for preindex: %w", err)
 	}
 	repositoryKey := repoKey(ctx, absRepo)
+	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
+	if err != nil {
+		return ProviderSnapshot{}, false, err
+	}
+	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
+	if err != nil {
+		return ProviderSnapshot{}, false, err
+	}
+	if options.indexSpool != nil {
+		options.indexSpool.entry = entry
+	}
 	var snapshot ProviderSnapshot
 	var cacheHit bool
 	// The load below writes nothing (persistBuilt is false), so a digest it
@@ -748,14 +760,6 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	// command promises a durable artifact: persist it here with any error
 	// surfaced, then prove the entry a later query will open holds exactly those
 	// bytes.
-	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
-	if err != nil {
-		return ProviderSnapshot{}, false, err
-	}
-	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
-	if err != nil {
-		return ProviderSnapshot{}, false, err
-	}
 	if cacheHit {
 		// A hit is returned only after the persisted entry has been fully decoded
 		// and validated, so reading the same artifact again cannot strengthen the
@@ -910,18 +914,22 @@ func newCachedSearchSnapshot(providerVersion, commit, tree string, options Provi
 }
 
 func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom string, options ProviderSnapshotOptions, snapshot ProviderSnapshot, contexts ...context.Context) cachedSearchSnapshot {
-	cache := cachedSearchSnapshot{
-		DerivedFrom:     derivedFrom,
-		CacheVersion:    searchSnapshotCacheVersion,
-		ProviderVersion: providerVersion,
-		Commit:          commit,
-		Tree:            tree,
-		Profile:         options.Profile,
-		MaxParseBytes:   options.MaxParseBytes,
-		Worktree:        options.Worktree,
-		RepoScope:       cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...),
-		Snapshot:        snapshot,
+	var cache cachedSearchSnapshot
+	if options.indexSpool.active() {
+		// The spooled symbols have already contributed all private fields.
+		cache = options.indexSpool.meta
+		cache.indexSpool = options.indexSpool
 	}
+	cache.DerivedFrom = derivedFrom
+	cache.CacheVersion = searchSnapshotCacheVersion
+	cache.ProviderVersion = providerVersion
+	cache.Commit = commit
+	cache.Tree = tree
+	cache.Profile = options.Profile
+	cache.MaxParseBytes = options.MaxParseBytes
+	cache.Worktree = options.Worktree
+	cache.RepoScope = cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...)
+	cache.Snapshot = snapshot
 	for key := range snapshot.unmergedDataFlowEdges {
 		fromID, toID, _ := strings.Cut(key, "\x00")
 		cache.UnmergedDataFlowEdges = append(cache.UnmergedDataFlowEdges, [2]string{fromID, toID})
@@ -940,47 +948,51 @@ func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom stri
 		cache.FileLines[file.ID] = file.Lines
 	}
 	for _, symbol := range snapshot.Symbols {
-		if symbol.Local {
-			cache.LocalSymbolIDs = append(cache.LocalSymbolIDs, symbol.ID)
-		}
-		if symbol.bodyless {
-			cache.BodylessSymbolIDs = append(cache.BodylessSymbolIDs, symbol.ID)
-		}
-		if symbol.nameLine > 0 {
-			if cache.SymbolNameLines == nil {
-				cache.SymbolNameLines = make(map[string]int)
-			}
-			cache.SymbolNameLines[symbol.ID] = symbol.nameLine
-		}
-		if symbol.sourceEndByte > symbol.sourceStartByte {
-			if cache.SymbolByteRanges == nil {
-				cache.SymbolByteRanges = make(map[string]cachedSymbolByteRange)
-			}
-			cache.SymbolByteRanges[symbol.ID] = cachedSymbolByteRange{
-				Start: symbol.sourceStartByte,
-				End:   symbol.sourceEndByte,
-			}
-		}
-		if symbol.parameterNamesKnown {
-			cache.SymbolParameterNamesKnownIDs = append(cache.SymbolParameterNamesKnownIDs, symbol.ID)
-		}
-		if symbol.signatureTypesKnown {
-			if cache.SymbolSignatureTypes == nil {
-				cache.SymbolSignatureTypes = make(map[string]cachedSignatureTypes)
-			}
-			cache.SymbolSignatureTypes[symbol.ID] = cachedSignatureTypes{
-				Params:  symbol.paramTypeText,
-				Returns: symbol.returnTypeText,
-			}
-		}
-		if len(symbol.parameterNames) > 0 {
-			if cache.SymbolParameterNames == nil {
-				cache.SymbolParameterNames = make(map[string][]string)
-			}
-			cache.SymbolParameterNames[symbol.ID] = append([]string(nil), symbol.parameterNames...)
-		}
+		cache.addSymbolMetadata(symbol)
 	}
 	return cache
+}
+
+func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
+	if symbol.Local {
+		cache.LocalSymbolIDs = append(cache.LocalSymbolIDs, symbol.ID)
+	}
+	if symbol.bodyless {
+		cache.BodylessSymbolIDs = append(cache.BodylessSymbolIDs, symbol.ID)
+	}
+	if symbol.nameLine > 0 {
+		if cache.SymbolNameLines == nil {
+			cache.SymbolNameLines = make(map[string]int)
+		}
+		cache.SymbolNameLines[symbol.ID] = symbol.nameLine
+	}
+	if symbol.sourceEndByte > symbol.sourceStartByte {
+		if cache.SymbolByteRanges == nil {
+			cache.SymbolByteRanges = make(map[string]cachedSymbolByteRange)
+		}
+		cache.SymbolByteRanges[symbol.ID] = cachedSymbolByteRange{
+			Start: symbol.sourceStartByte,
+			End:   symbol.sourceEndByte,
+		}
+	}
+	if symbol.parameterNamesKnown {
+		cache.SymbolParameterNamesKnownIDs = append(cache.SymbolParameterNamesKnownIDs, symbol.ID)
+	}
+	if symbol.signatureTypesKnown {
+		if cache.SymbolSignatureTypes == nil {
+			cache.SymbolSignatureTypes = make(map[string]cachedSignatureTypes)
+		}
+		cache.SymbolSignatureTypes[symbol.ID] = cachedSignatureTypes{
+			Params:  symbol.paramTypeText,
+			Returns: symbol.returnTypeText,
+		}
+	}
+	if len(symbol.parameterNames) > 0 {
+		if cache.SymbolParameterNames == nil {
+			cache.SymbolParameterNames = make(map[string][]string)
+		}
+		cache.SymbolParameterNames[symbol.ID] = append([]string(nil), symbol.parameterNames...)
+	}
 }
 
 func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {

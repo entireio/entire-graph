@@ -30,6 +30,16 @@ func defaultProviderWorkerCount() int {
 	return boundedProviderWorkerCount(runtime.GOMAXPROCS(0))
 }
 
+// Limit the next provider launch, including the Rust companion, when
+// headroom is low. Allow two queued inputs per worker plus scratch for
+// parsing and native allocations. Never exclude an input to fit a budget.
+func providerWorkersForBudget(workers, maxBytes int, growth int64) int {
+	if growth <= 0 || maxBytes <= 0 {
+		return workers
+	}
+	return int(min(int64(workers), max(1, growth/int64(maxBytes)/4)))
+}
+
 func boundedProviderWorkerCount(maxProcs int) int {
 	if maxProcs < 1 {
 		return 1

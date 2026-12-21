@@ -1532,7 +1532,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	sparseDocumentCount := selection.sparseDocumentCount
 	sparseDocumentLength := selection.sparseDocumentLength
 	sparseCandidates := append([]searchCandidate(nil), selection.sparseCandidates...)
-	scan, err := scanSearchFiles(ctx, q, selectedFiles, fileLanguages, symbolsByID, symbolsByFile,
+	scan, err := scanSearchFiles(ctx, q, selectedFiles, snapshot.Files, fileLanguages, symbolsByID, symbolsByFile,
 		options, read, queryReads, useHead && cacheHit)
 	if err != nil {
 		return SearchResponse{}, err

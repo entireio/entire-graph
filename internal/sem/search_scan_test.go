@@ -60,7 +60,7 @@ func TestSearchSingleScanMatchesStatisticsFirst(t *testing.T) {
 					reads[path]++
 					return files[path], path != "missing"
 				}}
-				scan, err := scanSearchFiles(t.Context(), q, paths, nil, &searchSymbolIndex{}, byFile, options, tracker.Read, tracker, single)
+				scan, err := scanSearchFiles(t.Context(), q, paths, nil, nil, &searchSymbolIndex{}, byFile, options, tracker.Read, tracker, single)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -104,15 +104,54 @@ func TestSearchSingleScanOverflowAndCancellation(t *testing.T) {
 	q := buildSearchQuery("Needle")
 	tracker := &searchContentReadTracker{read: func(string) (string, bool) { return text, true }}
 	options := SearchOptions{ContextLines: 1, MaxRegionLines: 5, MaxSnippetLines: 3}
-	scan, err := scanSearchFiles(t.Context(), q, []string{"file"}, nil, &searchSymbolIndex{}, nil, options, cachedContentReader(tracker.Read), tracker, true)
+	scan, err := scanSearchFiles(t.Context(), q, []string{"file"}, nil, nil, &searchSymbolIndex{}, nil, options, cachedContentReader(tracker.Read), tracker, true)
 	if err != nil || len(scan.candidates) != 1 || tracker.files != 1 || tracker.bytes != int64(len(text)) || scan.rereadBytes != 0 {
 		t.Fatalf("unexpected reads %d / %d bytes, candidates=%d, err=%v", tracker.files, tracker.bytes, len(scan.candidates), err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = scanSearchFiles(ctx, q, []string{"file"}, nil, &searchSymbolIndex{}, nil, options, tracker.Read, tracker, true)
+	_, err = scanSearchFiles(ctx, q, []string{"file"}, nil, nil, &searchSymbolIndex{}, nil, options, tracker.Read, tracker, true)
 	if !errors.Is(err, context.Canceled) || tracker.files != 1 {
 		t.Fatalf("cancelled scan reads=%d err=%v", tracker.files, err)
+	}
+}
+
+func TestReadSearchBatchAdaptsWithoutChangingOrder(t *testing.T) {
+	t.Parallel()
+	paths := []string{"b", "a", "small", "oversize", "missing", "no-size", "tail"}
+	files := []FileRecord{{Path: "a", Bytes: 5}, {Path: "b", Bytes: 5}, {Path: "oversize", Bytes: 100}}
+	content := map[string]string{
+		"a": "12345", "b": "abcde", "small": "s", "oversize": strings.Repeat("x", 100), "no-size": "123456", "tail": "tail",
+	}
+	var reads []string
+	read := func(path string) (string, bool) {
+		reads = append(reads, path)
+		s, ok := content[path]
+		return s, ok
+	}
+	for _, step := range []struct {
+		growth         int64
+		count, workers int
+	}{
+		{48, 3, 2}, // Size hint defers the large file before reading it.
+		{1, 1, 1},  // An indivisible file still makes progress.
+		{20, 2, 1}, // Missing size hint, stop after the actual bytes cross the target.
+		{0, 1, 8},  // Unknown headroom restores normal concurrency.
+	} {
+		rest := paths[len(reads):]
+		source, ready, workers, err := readSearchBatch(t.Context(), rest, files, read, 8, step.growth)
+		if err != nil || len(source) != step.count || len(ready) != step.count || workers != step.workers {
+			t.Fatalf("growth=%d: source=%d ready=%d workers=%d error=%v", step.growth, len(source), len(ready), workers, err)
+		}
+		for i, path := range rest[:step.count] {
+			want, ok := content[path]
+			if source[i] != want || ready[i] != ok {
+				t.Fatalf("wrong content or status for %s", path)
+			}
+		}
+	}
+	if !slices.Equal(reads, paths) {
+		t.Fatalf("reads=%v, want %v", reads, paths)
 	}
 }
 

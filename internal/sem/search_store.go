@@ -289,8 +289,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		return err
 	}
 	defer putSymbol.Close()
-	for index := range cache.Snapshot.Symbols {
-		symbol := &cache.Snapshot.Symbols[index]
+	if err := cache.forEachIndexSymbol(ctx, func(symbol *SymbolRecord) error {
 		record, err := json.Marshal(symbol)
 		if err != nil {
 			return err
@@ -313,15 +312,16 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 			sigParams, sigReturns = types.Params, types.Returns
 			hasSignatureTypes = true
 		}
-		if _, err := putSymbol.ExecContext(ctx,
+		_, err = putSymbol.ExecContext(ctx,
 			symbol.ID, symbol.Name, symbol.QualifiedName, symbol.FilePath, symbol.Kind,
 			boolToInt(local[symbol.ID]), boolToInt(bodyless[symbol.ID]), cache.SymbolNameLines[symbol.ID],
 			byteStart, byteEnd, paramNames, boolToInt(paramKnown[symbol.ID]),
 			sigParams, sigReturns, boolToInt(hasSignatureTypes), string(record),
 			foldSymbolName(symbol.Name), foldSymbolName(symbol.QualifiedName), symbol.ContainerID,
-		); err != nil {
-			return err
-		}
+		)
+		return err
+	}); err != nil {
+		return err
 	}
 
 	putRelation, err := tx.PrepareContext(ctx, `INSERT INTO relations(
@@ -333,8 +333,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	defer putRelation.Close()
 	relationTypeCounts := map[string]int{}
-	for index := range cache.Snapshot.Relations {
-		relation := &cache.Snapshot.Relations[index]
+	if err := cache.forEachIndexRelation(ctx, func(relation *RelationRecord) error {
 		relationTypeCounts[relation.Type]++
 		var extra any
 		if relation.Evidence != nil || relation.WarningCodes != nil {
@@ -347,13 +346,14 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 			}
 			extra = string(encoded)
 		}
-		if _, err := putRelation.ExecContext(ctx,
+		_, err := putRelation.ExecContext(ctx,
 			relation.FromID, relation.ToID, relation.Type, relation.Confidence,
 			relation.Reason, relation.RelationScope, relation.Resolution,
 			relation.TargetKind, relation.EvidenceDropped, extra,
-		); err != nil {
-			return err
-		}
+		)
+		return err
+	}); err != nil {
+		return err
 	}
 	// The per-type counts of exactly the rows inserted above. A focused load
 	// holds only part of the relations, yet must report the whole snapshot's

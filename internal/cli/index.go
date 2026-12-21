@@ -121,7 +121,13 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		}
 	}
 	started := time.Now()
-	snapshot, cacheHit, err := sem.PreindexProviderSnapshot(ctx, repo, opts.Version, snapOptions, cacheDir)
+	var snapshot sem.ProviderSnapshot
+	var cacheHit bool
+	if flags.Report == "" {
+		snapshot.Header, cacheHit, err = sem.PreindexProviderSummary(ctx, repo, opts.Version, snapOptions, cacheDir)
+	} else {
+		snapshot, cacheHit, err = sem.PreindexProviderSnapshot(ctx, repo, opts.Version, snapOptions, cacheDir)
+	}
 	if bar != nil {
 		bar.clear()
 	}

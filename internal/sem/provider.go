@@ -28,6 +28,7 @@ import (
 
 	"github.com/entireio/entire-graph/internal/filedigest"
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/membudget"
 	"github.com/entireio/entire-graph/internal/termsafe"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
@@ -627,6 +628,9 @@ type ProviderSnapshotOptions struct {
 	// rustSnapshotSymbols lets the accumulating sink share its final symbol
 	// array with the Rust evidence index. External streaming sinks stay nil.
 	rustSnapshotSymbols *[]SymbolRecord
+	// indexSpool is supplied only by summary-only preindex callers. It keeps
+	// the public snapshot and report APIs fully materialized.
+	indexSpool *indexSpool
 	// onUnmergedDataFlowEdge, when set, is told each DATA_FLOWS edge counted
 	// into W_DATA_FLOW_EVIDENCE_UNMERGED. BuildProviderSnapshotWithOptions uses
 	// it to remember WHICH edges those are, so a selective view filtered from
@@ -1166,10 +1170,16 @@ func BuildProviderSnapshotWithOptions(ctx context.Context, repo, providerVersion
 		case FileRecord:
 			snapshot.Files = append(snapshot.Files, r)
 		case SymbolRecord:
+			if options.indexSpool.active() {
+				return options.indexSpool.addSymbol(r)
+			}
 			snapshot.Symbols = append(snapshot.Symbols, r)
 		case ExternalRecord:
 			snapshot.Externals = append(snapshot.Externals, r)
 		case RelationRecord:
+			if options.indexSpool.active() {
+				return options.indexSpool.addRelation(r)
+			}
 			snapshot.Relations = append(snapshot.Relations, r)
 		case SnapshotSummary:
 			summary = r
@@ -1185,7 +1195,13 @@ func BuildProviderSnapshotWithOptions(ctx context.Context, repo, providerVersion
 	snapshot.Header.PartialFailures = summary.PartialFailures
 	snapshot.Header.Stats = summary.Stats
 	snapshot.Header.Completeness = summary.Completeness
-	sortSnapshotRelations(snapshot.Relations)
+	if options.indexSpool.active() {
+		if err := options.indexSpool.finish(summary.Stats); err != nil {
+			return ProviderSnapshot{}, err
+		}
+	} else {
+		sortSnapshotRelations(snapshot.Relations)
+	}
 	return snapshot, nil
 }
 
@@ -1198,8 +1214,10 @@ func sortSnapshotRelations(relations []RelationRecord) {
 // Compare the historical Type+FromID+ToID byte string without allocating two
 // temporary strings on every comparison. Tuple order differs for prefix IDs.
 func snapshotRelationLess(a, b *RelationRecord) bool {
-	left := []string{a.Type, a.FromID, a.ToID}
-	right := []string{b.Type, b.FromID, b.ToID}
+	return snapshotRelationKeyLess([]string{a.Type, a.FromID, a.ToID}, []string{b.Type, b.FromID, b.ToID})
+}
+
+func snapshotRelationKeyLess(left, right []string) bool {
 	for {
 		for len(left) > 0 && left[0] == "" {
 			left = left[1:]
@@ -1481,6 +1499,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if sc.close != nil {
 		defer sc.close()
 	}
+	if options.indexSpool != nil {
+		options.indexSpool.start(len(sc.paths))
+	}
 	fileProgressEvery := len(sc.paths) / 100
 	if fileProgressEvery < 1 {
 		fileProgressEvery = 1
@@ -1523,6 +1544,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	startPhase()
 	spec := resolveProfile(options.Profile)
 	maxParseBytes := resolveMaxParseBytes(options.MaxParseBytes)
+	workers = providerWorkersForBudget(workers, maxParseBytes, membudget.Growth())
 	if err := emit(leanHeader(sc, providerVersion, spec)); err != nil {
 		return err
 	}
@@ -1580,7 +1602,8 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// Only Rust decodes fresh strings for every field. Share repeated values
 	// when we retain the graph, without growing a dictionary of arbitrary IDs.
 	var decoded snapshotStrings
-	collectRust := core != nil && options.rustSnapshotSymbols != nil
+	spoolRust := core != nil && options.indexSpool.active()
+	collectRust := core != nil && options.rustSnapshotSymbols != nil && !spoolRust
 	if collectRust {
 		decoded = newSnapshotStrings(nil)
 	}
@@ -1646,7 +1669,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 				}
 			}
 			if core != nil {
-				if spec.includeEvidence {
+				if spec.includeEvidence && !spoolRust {
 					recordsByFile[result.path] = result.symbols
 				}
 			} else if spec.name == ProfileSyntaxOnly {
@@ -1759,6 +1782,14 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		seenRelation[dedupKey] = struct{}{}
 		for _, id := range []string{r.FromID, r.ToID} {
 			if strings.HasPrefix(id, "external:") {
+				if spoolRust && spec.includeEvidence && isBoundaryRelation(r.Type) {
+					// Only boundary edges need the opposite endpoint's source
+					// fields. Fetch that row instead of retaining every symbol.
+					symbolsByID, emitErr = options.indexSpool.boundarySymbols(r, id)
+					if emitErr != nil {
+						return
+					}
+				}
 				mergeExternalRecord(externalsByID, externalRecordFor(r, id, symbolsByID, filesByID))
 			}
 		}
