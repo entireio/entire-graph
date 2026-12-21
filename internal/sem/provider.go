@@ -34,7 +34,8 @@ import (
 )
 
 const (
-	// SchemaVersion 1.5 adds the optional `dependents_evidence` field on
+	// SchemaVersion 1.6 adds the optional effect_scope on warnings and partial
+	// failures. 1.5 added the optional `dependents_evidence` field on
 	// EntityChange (persisted Result payload — diff/analyze/checkpoint), which
 	// states whether a dependents_count value is a heuristic estimate or one
 	// degraded further by a scan limit. 1.4 added optional derived relation
@@ -44,11 +45,53 @@ const (
 	// alongside boundary source locations (the `external` flag on external records
 	// and the per-symbol source-location fields). The shape is backward compatible
 	// for tolerant readers; the bump lets consumers detect the new fields.
-	SchemaVersion         = "1.5"
+	SchemaVersion         = "1.6"
 	ProviderName          = "entire-graph"
 	StableSymbolIDVersion = "compound-v1"
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
+	//
+	// Revision 17: libc++ headers and Python template strings can now
+	// yield declarations and relations missing from older snapshots.
+	//
+	// Revision 16: a decorated Python function or class starts at its first
+	// decorator, and a C++ template at its outermost `template<...>` head,
+	// instead of at the `def`/`class` line or the declaration after the head.
+	// Start lines, body hashes and fingerprints change for unchanged source, so
+	// revision-15 records must not be served.
+	//
+	// Revision 15: Markdown extraction tracks fences, so a `# comment` inside a
+	// code fence is no longer a phantom `section`, and a closing fence is no
+	// longer a second `code_fence_N_text`. Removing those renumbers every later
+	// `code_fence_N` in the file.
+	//
+	// Revision 14: Go GraphQL request literals add service relations to
+	// snapshots of unchanged source. Invalidate cached graphs missing them.
+	//
+	// Revision 13: PostgreSQL implicit table aliases named qualify now parse
+	// without an error (#439). Invalidate cached failures for unchanged SQL.
+	//
+	// Revision 12: SQL is parsed by tree-sitter-sql v0.3.13 (internal/sem/grammars/sql)
+	// instead of a March 2025 snapshot. Schema-qualified ALTER TYPE and DROP
+	// INDEX and EXTRACT(field FROM ...) now parse, so migrations flagged before
+	// yield their declarations, and recovery in files that still have syntax
+	// errors changes which declarations survive.
+	//
+	// Revision 11: a bare `&` in JSX text ("Terms & Privacy") or in a JSX
+	// attribute string (`href="/s?q=1&page=2"`) no longer fails the parse of a
+	// .tsx, .jsx or .js file (issue #409). Those files parsed with an ERROR node
+	// before; they now parse cleanly and may yield declarations and relations the
+	// recovered tree lost. The caches are keyed on the source tree, so revision-10
+	// records would keep serving the E_PARSE_ERROR.
+	//
+	// Revision 10: Rust is parsed by the vendored tree-sitter-rust v0.24.2
+	// grammar, regenerated at ABI 14, instead of the older one bundled with
+	// go-tree-sitter.
+	//
+	// Revision 9: only HCL `block` nodes become symbols. A Rust, Scala or Elixir
+	// block holding a bare identifier (`{ n }`, `(x)`) was emitted as a block
+	// symbol named after that identifier, which then showed up as a caller of
+	// the enclosing function. Snapshots cached under revision 8 still hold them.
 	//
 	// Revision 8: recover PostgreSQL identity columns, named CHECK constraints,
 	// and DO blocks with LANGUAGE clauses while preserving static declarations.
@@ -85,7 +128,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "8"
+	IdentityRevision     = "17"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -164,7 +207,7 @@ var ooRelationSupport = map[string][]string{
 	// (`impl Shape for Circle { fn area(..) }`), which the supertype pass
 	// already emits — see the rust-oo fixture.
 	"Rust": {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
-	"Go":   {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
+	"Go":   {"HANDLES_GRAPHQL", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
 	// Ruby states member acquisition with `include`/`prepend`/`extend` in the
 	// class body, which the provider now reads; header inheritance
 	// (`class A < B`) is not parsed yet, so only INHERITS is advertised.
@@ -260,6 +303,7 @@ var schemaFeatures = []string{
 	"completeness_breakdown",
 	"completeness_health",
 	"language_versions",
+	"partial_failure_effect_scope",
 	"relation_evidence",
 	"relation_evidence_dropped",
 	"relation_provenance",
@@ -341,7 +385,12 @@ type ProviderWarning struct {
 	Severity             string `json:"severity"`
 	FilePath             string `json:"file_path,omitempty"`
 	EffectOnCompleteness string `json:"effect_on_semantic_completeness"`
-	Detail               string `json:"detail,omitempty"`
+	// EffectScope is the machine-readable bound on what this diagnostic can
+	// affect: EffectScopeFile or EffectScopeSnapshot (schema 1.6). It is
+	// always DiagnosticEffectScope(Code, FilePath), stamped where diagnostics
+	// leave the provider (see withWarningEffectScopes).
+	EffectScope string `json:"effect_scope,omitempty"`
+	Detail      string `json:"detail,omitempty"`
 }
 
 type PartialFailure struct {
@@ -350,7 +399,9 @@ type PartialFailure struct {
 	FilePath             string `json:"file_path,omitempty"`
 	Language             string `json:"language,omitempty"`
 	EffectOnCompleteness string `json:"effect_on_semantic_completeness"`
-	Detail               string `json:"detail,omitempty"`
+	// EffectScope: see ProviderWarning.EffectScope (schema 1.6).
+	EffectScope string `json:"effect_scope,omitempty"`
+	Detail      string `json:"detail,omitempty"`
 }
 
 // AnalysisBudgetExceededCode marks a snapshot that did not run to completion:
@@ -452,6 +503,10 @@ type SymbolRecord struct {
 	// none, and consumers use the text fallback for them. Synthetic symbols: a tool keeps its
 	// handler's; routes and workflows, named by path, have none.
 	nameLine int
+	// declarationLine is Entity.declarationLine: the declaration's own first line when StartLine
+	// sits on a decorator or template head above it, 0 otherwise. Relation scans use it
+	// during parsing. Search caches preserve it for rendering type cards.
+	declarationLine int
 	// bodyless: this symbol declares a callable without defining it (a
 	// TypeScript overload signature or ambient declaration; see Entity.bodyless).
 	// Call resolution uses it to tell an overload set apart from genuinely
@@ -532,17 +587,6 @@ type ProviderSnapshot struct {
 	Externals []ExternalRecord
 	Symbols   []SymbolRecord
 	Relations []RelationRecord
-	// unmergedDataFlowEdges names the DATA_FLOWS edges (unmergedDataFlowEdgeKey)
-	// behind the header's W_DATA_FLOW_EVIDENCE_UNMERGED count; nil when there are
-	// none. The stream can only count them, but a snapshot holds every record, so
-	// it can keep which: selectiveSearchSnapshotFromFull recounts the ones its
-	// view retains instead of losing the disclosure. Private, so the wire schema
-	// is unchanged; the search cache carries it beside the other internals.
-	unmergedDataFlowEdges map[string]struct{}
-}
-
-func unmergedDataFlowEdgeKey(fromID, toID string) string {
-	return fromID + "\x00" + toID
 }
 
 type ProviderSnapshotOptions struct {
@@ -599,12 +643,6 @@ type ProviderSnapshotOptions struct {
 	// Deliberately unexported: it is an internal wiring detail, not a documented
 	// option, and is not part of the cache key (it changes no snapshot content).
 	trackRepoIgnored bool
-	// onUnmergedDataFlowEdge, when set, is told each DATA_FLOWS edge counted
-	// into W_DATA_FLOW_EVIDENCE_UNMERGED. BuildProviderSnapshotWithOptions uses
-	// it to remember WHICH edges those are, so a selective view filtered from
-	// the snapshot can disclose the ones it keeps. Internal wiring; it changes
-	// no snapshot content and is not part of any cache key.
-	onUnmergedDataFlowEdge func(fromID, toID string)
 	// cachePolicy is an immutable, bounded capture of external ignore inputs.
 	// Cache pipelines set it once and carry it through keying and construction.
 	cachePolicy *capturedIgnorePolicy
@@ -845,6 +883,10 @@ func Capabilities() CapabilityReport {
 			// `graph context --allow-ancestor`: a consumer passes the flag only
 			// when this is true, so an older provider (key absent) is a plain no.
 			"context_allow_ancestor": true,
+			// effect_scope ("file" or "snapshot") on every partial failure and
+			// warning, including `graph diff` warnings. Absent key: the field is
+			// not populated and the scope must be read as unknown.
+			"partial_failure_effect_scope": true,
 		},
 		FeaturesRequiringNetworkAccess: map[string]bool{
 			"grammar_download":  false,
@@ -1067,6 +1109,9 @@ type sourceContext struct {
 	// repoIgnored reports what the REPOSITORY's own ignore files removed from the
 	// listing Git produced, or nil when they removed nothing.
 	repoIgnored *RepoIgnoreReport
+	// worktreeMounts are the mount points a working-tree listing skipped; see
+	// openedSource.worktreeMounts.
+	worktreeMounts []string
 }
 
 // oversizeAt reports the oversize record for path when the source has one.
@@ -1120,12 +1165,6 @@ func evidenceLimit(spec profileSpec) string {
 func BuildProviderSnapshotWithOptions(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions) (ProviderSnapshot, error) {
 	var snapshot ProviderSnapshot
 	var summary SnapshotSummary
-	options.onUnmergedDataFlowEdge = func(fromID, toID string) {
-		if snapshot.unmergedDataFlowEdges == nil {
-			snapshot.unmergedDataFlowEdges = map[string]struct{}{}
-		}
-		snapshot.unmergedDataFlowEdges[unmergedDataFlowEdgeKey(fromID, toID)] = struct{}{}
-	}
 	err := StreamSnapshot(ctx, repo, providerVersion, options, func(record any) error {
 		switch r := record.(type) {
 		case SnapshotHeader:
@@ -1401,8 +1440,8 @@ func appendFailureClause(existing, incoming string) string {
 // known once the whole repository has been processed.
 //
 // Memory is bounded by the symbol/index metadata (no source content) plus the
-// relation dedup key set; it does not scale with held relation records or held
-// file contents.
+// relation dedup key set and a bounded buffer for pending DATA_FLOWS edges.
+// Larger frontiers spill to private temporary storage until the scan ends.
 func StreamSnapshot(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions, emit func(record any) error) error {
 	return streamSnapshotWithWorkerCount(ctx, repo, providerVersion, options, defaultProviderWorkerCount(), emit)
 }
@@ -1468,6 +1507,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	languageSet := map[string]struct{}{}
 	completenessLangs := map[string]LanguageCompleteness{}
 	var failures []PartialFailure
+	var fileWarnings []ProviderWarning
 	var files []FileRecord
 	recordsByFile := map[string][]SymbolRecord{}
 	structuralByFile := map[string][]structuralSymbol{}
@@ -1514,6 +1554,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		},
 		func(result providerFileResult) error {
 			failures = append(failures, result.failures...)
+			fileWarnings = append(fileWarnings, result.warnings...)
 			if result.hasPrecomputedImports {
 				precomputedImports[result.path] = result.precomputedImports
 			}
@@ -1581,12 +1622,6 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// collisions across realistic relation counts are negligible.
 	startPhase()
 	seenRelation := map[uint64]struct{}{}
-	// One digest per DATA_FLOWS edge, so a dropped duplicate can be compared
-	// against the record that was kept without retaining either record. Sits on
-	// the DATA_FLOWS subset of the map above, which is already held for every
-	// relation, so this adds no new memory class.
-	dataFlowEvidence := map[uint64]uint64{}
-	unmergedEvidenceEdges := 0
 	// A failed co-change history read is disclosed on the summary, never dropped.
 	var historyWarning ProviderWarning
 	hasHistoryWarning := false
@@ -1618,23 +1653,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		}
 		dedupKey := relationDedupKey(r)
 		if _, seen := seenRelation[dedupKey]; seen {
-			if r.Type == "DATA_FLOWS" {
-				// A duplicate carrying the same flows loses nothing. One carrying
-				// different flows is evidence this edge had a second producer that
-				// emission-site grouping could not see, and the record already
-				// written cannot be amended -- so count the edge and disclose it.
-				if kept, ok := dataFlowEvidence[dedupKey]; ok && kept != evidenceDigest(r.Evidence) {
-					unmergedEvidenceEdges++
-					delete(dataFlowEvidence, dedupKey) // count each edge once
-					if options.onUnmergedDataFlowEdge != nil {
-						options.onUnmergedDataFlowEdge(r.FromID, r.ToID)
-					}
-				}
-			}
 			return
-		}
-		if r.Type == "DATA_FLOWS" {
-			dataFlowEvidence[dedupKey] = evidenceDigest(r.Evidence)
 		}
 		seenRelation[dedupKey] = struct{}{}
 		for _, id := range []string{r.FromID, r.ToID} {
@@ -1676,11 +1695,13 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			symbolsByID, filesByID = recordIndexes(files, recordsByFile, relationsShouldStop)
 		}
 		var relationFailures []PartialFailure
-		forEachRelation(ctx, sc.key, files, recordsByFile, cancellableRead, precomputedImports, spec, workers, relationsShouldStop, func(r RelationRecord) {
+		if err := forEachRelation(ctx, sc.key, files, recordsByFile, cancellableRead, precomputedImports, spec, workers, relationsShouldStop, func(r RelationRecord) {
 			emitRelation(r, symbolsByID, filesByID)
 		}, func(failure PartialFailure) {
 			relationFailures = append(relationFailures, failure)
-		})
+		}); err != nil {
+			return err
+		}
 		// A file can fail in both phases with the same code (a parse budget
 		// blown in the entity pass usually blows the relation-phase scope parse
 		// too): report one record per code+file, exactly as the cache-derived
@@ -1731,11 +1752,14 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		}
 	}
 	warnings := sc.warnings
+	if len(fileWarnings) > 0 {
+		// Per-file warnings follow the source-listing warnings, in path order.
+		// The selective view derived from this snapshot places them the same
+		// way (selectiveSearchSnapshotFromFull), so cold and warm agree.
+		warnings = append(append([]ProviderWarning{}, sc.warnings...), fileWarnings...)
+	}
 	if warnings == nil {
 		warnings = []ProviderWarning{}
-	}
-	if unmergedEvidenceEdges > 0 {
-		warnings = append(warnings, unmergedDataFlowEvidenceWarning(unmergedEvidenceEdges))
 	}
 	if hasHistoryWarning {
 		warnings = append(warnings, historyWarning)
@@ -1747,8 +1771,8 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		RecordType:      "summary",
 		Languages:       sortedKeys(languageSet),
 		LanguageTiers:   languageTiers(languageSet),
-		Warnings:        warnings,
-		PartialFailures: failures,
+		Warnings:        withWarningEffectScopes(warnings),
+		PartialFailures: withFailureEffectScopes(failures),
 		Stats: ProviderStats{
 			Files:           len(files),
 			ParsedFiles:     parsedFileCount,
@@ -1799,7 +1823,7 @@ func topLevelBlockFromLines(lines []string, symbols []SymbolRecord) string {
 	}
 	masked := append([]string(nil), lines...)
 	for _, symbol := range symbols {
-		start := maxInt(1, symbol.StartLine)
+		start := maxInt(1, relationStartLine(symbol))
 		end := maxInt(start, symbol.EndLine)
 		if start > len(masked) {
 			continue
@@ -1955,40 +1979,6 @@ func useFastCFamilyParser(spec profileSpec, langSpec languageSpec) bool {
 	return langSpec.language == "C" || langSpec.language == "C++"
 }
 
-// evidenceDigest fingerprints an evidence array so two records for one edge can
-// be compared without keeping either. Order matters: the array is canonically
-// ordered, so a reordering is a real difference.
-func evidenceDigest(evidence []Evidence) uint64 {
-	h := fnv.New64a()
-	for _, e := range evidence {
-		_, _ = h.Write([]byte(e.Kind))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write([]byte(e.Detail))
-		_, _ = h.Write([]byte{0})
-	}
-	return h.Sum64()
-}
-
-// unmergedDataFlowEvidenceWarning reports DATA_FLOWS edges that more than one
-// symbol justified. Evidence is grouped where flows are emitted, which sees one
-// `from` symbol at a time, so an edge produced from two symbols keeps the first
-// producer's flows. Merging them needs a boundary that sees every producer,
-// which on a write-through stream means buffering every DATA_FLOWS record to the
-// end of the pass and emitting them out of canonical order. The count is
-// disclosed instead, so a consumer can tell a thin evidence array from a
-// complete one.
-func unmergedDataFlowEvidenceWarning(edges int) ProviderWarning {
-	return ProviderWarning{
-		Code:                 "W_DATA_FLOW_EVIDENCE_UNMERGED",
-		Severity:             "info",
-		EffectOnCompleteness: "each DATA_FLOWS relation carries every flow found by the symbol that produced it; on these edges a second symbol justified the same edge and its flows were dropped, so the evidence array explains the edge from one side only. The affected edges are counted, not identified: each record had already been written when its second producer appeared, so none of them can be marked individually and a consumer cannot tell from a relation alone whether it is one of them",
-		Detail: fmt.Sprintf(
-			"%d DATA_FLOWS edge(s) were justified by more than one symbol, typically mutual recursion where one side forwards a parameter and the other returns a call; the relation, its confidence and its reason are unaffected. Independent of EVIDENCE_TRUNCATED: one edge can be both, neither supersedes the other, and this count includes edges that were also truncated",
-			edges,
-		),
-	}
-}
-
 // relationDedupKey hashes a relation's identity (from, to, type) to a compact
 // 64-bit key for the streaming dedup set, keeping that set's memory small on
 // large repositories.
@@ -2104,6 +2094,9 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		close:       opened.close,
 		warnings:    warnings,
 		repoIgnored: opened.repoIgnored,
+		// The readers above already refuse these paths; search needs them
+		// too, to keep its working-tree Git grep out of them.
+		worktreeMounts: opened.worktreeMounts,
 	}, nil
 }
 
@@ -2275,6 +2268,7 @@ func entitySymbols(repoKey, path, language string, entities []Entity) []SymbolRe
 			sourceStartByte:         entity.sourceStartByte,
 			sourceEndByte:           entity.sourceEndByte,
 			nameLine:                entityNameLineWithin(entity),
+			declarationLine:         entityDeclarationLineWithin(entity),
 			bodyless:                entity.bodyless,
 			cPlusPlusOwners:         append([]string(nil), entity.cPlusPlusOwners...),
 			cPlusPlusDefinitionName: entity.cPlusPlusDefinitionName,
@@ -2324,6 +2318,7 @@ func syntheticBoundarySymbols(repoKey, path, language, content string, fileSymbo
 			ContainerID:     source.ContainerID,
 			sourceStartByte: source.sourceStartByte,
 			sourceEndByte:   source.sourceEndByte,
+			declarationLine: source.declarationLine,
 		})
 	}
 	for i, source := range fileSymbols {
@@ -2351,8 +2346,11 @@ func syntheticBoundarySymbols(repoKey, path, language, content string, fileSymbo
 			sourceEndByte:   source.sourceEndByte,
 			// A tool keeps its handler's name and coordinates, so the handler's name token is its
 			// name token too. Routes and workflows (above and below) are named by the path, a
-			// spelling no source token carries, and keep no name line.
-			nameLine: source.nameLine,
+			// spelling no source token carries, and keep no name line. All three keep their source's
+			// declaration line, so the relation scans and the file-level masking read a synthetic
+			// record from the same line as the symbol it stands on.
+			nameLine:        source.nameLine,
+			declarationLine: source.declarationLine,
 		})
 	}
 	if workflow := applicationWorkflowBoundary(path); workflow != "" {
@@ -2373,6 +2371,7 @@ func syntheticBoundarySymbols(repoKey, path, language, content string, fileSymbo
 			ContainerID:     source.ContainerID,
 			sourceStartByte: source.sourceStartByte,
 			sourceEndByte:   source.sourceEndByte,
+			declarationLine: source.declarationLine,
 		})
 	}
 	return symbols, false
@@ -2384,6 +2383,7 @@ type routeSource struct {
 	ContainerID     string
 	sourceStartByte int
 	sourceEndByte   int
+	declarationLine int
 }
 
 type resolvedCallTarget struct {
@@ -2403,7 +2403,7 @@ func routeBoundarySource(path, language string, fileSymbols []SymbolRecord) rout
 	sourceID := routeBoundarySourceID("", file, fileSymbols)
 	for _, symbol := range fileSymbols {
 		if symbol.ID == sourceID {
-			return routeSource{StartLine: symbol.StartLine, EndLine: symbol.EndLine, ContainerID: symbol.ID, sourceStartByte: symbol.sourceStartByte, sourceEndByte: symbol.sourceEndByte}
+			return routeSource{StartLine: symbol.StartLine, EndLine: symbol.EndLine, ContainerID: symbol.ID, sourceStartByte: symbol.sourceStartByte, sourceEndByte: symbol.sourceEndByte, declarationLine: symbol.declarationLine}
 		}
 	}
 	return routeSource{StartLine: 1, EndLine: 1}
@@ -2419,7 +2419,7 @@ func localReachable(from, to SymbolRecord) bool {
 	if !to.Local {
 		return true
 	}
-	return to.FilePath == from.FilePath && from.StartLine <= to.StartLine && to.StartLine <= from.EndLine
+	return to.FilePath == from.FilePath && relationStartLine(from) <= relationStartLine(to) && relationStartLine(to) <= from.EndLine
 }
 
 // implicitReceiverLanguage reports whether a bare `name()` call can mean
@@ -4160,7 +4160,7 @@ func resolveCallTargetsWithRawImportDeclarations(name string, from SymbolRecord,
 		// for overloads), so this guess must not inherit exact-call metadata.
 		best := local[0]
 		for _, c := range local[1:] {
-			if absInt(c.StartLine-from.StartLine) < absInt(best.StartLine-from.StartLine) {
+			if absInt(relationStartLine(c.SymbolRecord)-relationStartLine(from)) < absInt(relationStartLine(best.SymbolRecord)-relationStartLine(from)) {
 				best = c
 			}
 		}
@@ -4771,18 +4771,20 @@ func sameFileOverloadSet(candidates []SymbolRecord) ([]SymbolRecord, bool) {
 // buildRelations collects every relation, deduplicates (first occurrence wins,
 // in emission order), and sorts for stable output. Used by the in-memory
 // snapshot path; the streaming path uses forEachRelation directly.
-func buildRelations(ctx context.Context, repoKey string, files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent contentReader) []RelationRecord {
+func buildRelations(ctx context.Context, repoKey string, files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent contentReader) ([]RelationRecord, error) {
 	var relations []RelationRecord
-	forEachRelation(ctx, repoKey, files, recordsByFile, readContent, nil, resolveProfile(ProfileFull), defaultProviderWorkerCount(), nil, func(r RelationRecord) {
+	if err := forEachRelation(ctx, repoKey, files, recordsByFile, readContent, nil, resolveProfile(ProfileFull), defaultProviderWorkerCount(), nil, func(r RelationRecord) {
 		relations = append(relations, r)
-	}, nil)
+	}, nil); err != nil {
+		return nil, err
+	}
 	relations = dedupeRelations(relations)
 	sort.Slice(relations, func(i, j int) bool {
 		left := relations[i].Type + relations[i].FromID + relations[i].ToID
 		right := relations[j].Type + relations[j].FromID + relations[j].ToID
 		return left < right
 	})
-	return relations
+	return relations, nil
 }
 
 type structuralSymbol struct {
@@ -4958,6 +4960,13 @@ func buildGraphQLOperationRootAliases(files []FileRecord, recordsByFile map[stri
 	return graphqlOperationRootAliases
 }
 
+// scannedRelation carries the resolved callee's file for DATA_FLOWS. The
+// callee can be either endpoint, depending on the direction of the flow.
+type scannedRelation struct {
+	relation       RelationRecord
+	flowTargetFile string
+}
+
 // fileRelationScan is one file's share of the relation phase: what its scan
 // accumulates for later cross-file passes, replayed by the reducer in file order.
 //
@@ -4988,7 +4997,7 @@ type httpCallEntry struct {
 // by returning, exactly as the sequential loop did.
 var errRelationScanStopped = errors.New("relation scan stopped")
 
-func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent contentReader, precomputedImports map[string][]string, spec profileSpec, workers int, shouldStop func() bool, emit func(RelationRecord), recordFailure func(PartialFailure)) {
+func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent contentReader, precomputedImports map[string][]string, spec profileSpec, workers int, shouldStop func() bool, emit func(RelationRecord), recordFailure func(PartialFailure)) (relationErr error) {
 	// Nothing above the file loop used to consult shouldStop, so entering this
 	// function with an already-expired budget still bought three whole-repository
 	// index passes plus partialTypeCanonicalIDs before the first guard could run.
@@ -5304,11 +5313,18 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	// both resolve routes spelled as constants out of the same files.
 	constantsByFile := newFileStringConstants()
 	knownFiles := map[string]bool{}
-	for _, file := range files {
+	var flowFileIndex map[string]int
+	if needsDataFlow {
+		flowFileIndex = make(map[string]int, len(files))
+	}
+	for index, file := range files {
 		if shouldStop != nil && shouldStop() {
 			return
 		}
 		knownFiles[file.Path] = true
+		if needsDataFlow {
+			flowFileIndex[file.Path] = index
+		}
 		if route := webRouteBoundary(file.Path); route != "" {
 			handledRoutes[route] = struct{}{}
 		}
@@ -5487,7 +5503,8 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	// while a reducer replays each file's relations, failures and accumulator
 	// entries in the original file order. The reducer decides emission order, so
 	// worker timing cannot reach the snapshot bytes.
-	resolveFileRelations := func(workerCtx context.Context, file FileRecord, emit func(RelationRecord)) fileRelationScan {
+	resolveFileRelations := func(workerCtx context.Context, file FileRecord, stream func(scannedRelation)) fileRelationScan {
+		emit := func(r RelationRecord) { stream(scannedRelation{relation: r}) }
 		var result fileRelationScan
 		// Relations stream through a bounded channel to the ordered reducer.
 		// Failures remain per-file metadata, replayed after that file's relations.
@@ -5743,7 +5760,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			if shouldStop() {
 				return result
 			}
-			block := symbolBlockFromLines(lines, from)
+			block := relationBlockFromLines(lines, from)
 			if file.Language == "JavaScript" || file.Language == "TypeScript" || file.Language == "Julia" {
 				if exact, ok := exactSymbolSource(content, from); ok {
 					block = exact
@@ -6208,28 +6225,6 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			// (which spans its members) belongs to a member function, and that
 			// member already emits it.
 			if needsDataFlow && callableSymbol && from.Kind != "module" {
-				// Several flows can describe one edge: `f(a, b, c)` forwards three
-				// caller parameters into the same callee, and relation identity is
-				// from+to+type, so all three land on one record. Collect every flow
-				// for an edge into its evidence array here rather than emitting
-				// competing records and letting the dedupe keep an arbitrary first
-				// one — that reported one real flow as if it were the only one.
-				// Grouping at emit keeps the streaming path's bounded memory (the
-				// map lives for one symbol) and needs no dedupe-side merge.
-				//
-				// The residual this cannot reach: an edge two symbols each
-				// justify (A forwards a parameter into B, B returns A()) is
-				// produced twice from different `from` symbols, and the dedupe
-				// keeps the first, unmarked. Merging those needs a boundary that
-				// sees every producer, which on the streaming path means buffering
-				// all DATA_FLOWS records to the end of the pass -- memory that
-				// grows with the edge count, and output reordered out of the
-				// canonical order this change exists to guarantee. It costs a few
-				// edges here (currently 4 of 5,240, all of them mutual recursion
-				// inside one file), so it is documented in the schema rather than
-				// paid for. Revisit if a corpus shows it is not rare.
-				edgeOrder := []string{}
-				flowsByEdge := map[string]*RelationRecord{}
 				// Every lookup here has the same caller,
 				// imports and resolution mode. Multiple evidence items for one
 				// callee can therefore share its resolved targets (including misses).
@@ -6272,26 +6267,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 							EndLine:   from.EndLine,
 							Detail:    flow.Detail,
 						}
-						edgeKey := fromID + "\x00" + toID
-						if existing, ok := flowsByEdge[edgeKey]; ok {
-							// Past the cap the array stops growing, so the record has to
-							// say so rather than read as an exhaustive list again.
-							//
-							// Assigned, not appended: this branch runs once per dropped
-							// flow, not once per edge, so appending would repeat the code
-							// as many times as the cap dropped. Anything that later needs
-							// to preserve other warning codes here has to append under a
-							// contains-check, not switch to a bare append.
-							if len(existing.Evidence) >= dataFlowEvidenceLimit {
-								existing.WarningCodes = []string{evidenceTruncatedWarning}
-								existing.EvidenceDropped++
-								continue
-							}
-							existing.Evidence = append(existing.Evidence, item)
-							continue
-						}
-						edgeOrder = append(edgeOrder, edgeKey)
-						flowsByEdge[edgeKey] = &RelationRecord{
+						stream(scannedRelation{flowTargetFile: to.FilePath, relation: RelationRecord{
 							RecordType:    "relation",
 							FromID:        fromID,
 							ToID:          toID,
@@ -6303,18 +6279,20 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 							TargetKind:    "symbol",
 							Evidence:      []Evidence{item},
 							WarningCodes:  []string{},
-						}
+						}})
 					}
-				}
-				// returnFlowCalls is totally ordered and resolveCallTargets is
-				// deterministic, so both the edge order and each evidence array are
-				// reproducible without re-sorting.
-				for _, edgeKey := range edgeOrder {
-					emit(*flowsByEdge[edgeKey])
 				}
 			}
 			if fileNeedsServiceScan {
-				for _, boundary := range serviceBoundaries(from, block) {
+				// A Go declaration can share a line with another function.
+				// Keep its request literals local to the owning symbol.
+				serviceBlock := block
+				if file.Language == "Go" {
+					if exact, ok := exactSymbolSource(content, from); ok {
+						serviceBlock = exact
+					}
+				}
+				for _, boundary := range serviceBoundaries(from, serviceBlock) {
 					if !spec.emits(boundary.Relation) {
 						continue
 					}
@@ -6342,7 +6320,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			if fileNeedsRouteScan {
 				routeBlock := block
 				if maskedLines != nil {
-					routeBlock = symbolBlockFromLines(maskedLines, from)
+					routeBlock = relationBlockFromLines(maskedLines, from)
 				}
 				for _, route := range routeLiteralsForSymbol(file.Path, content, routeBlock, from, routeSymbolsByID, fileStringConstants) {
 					if _, ok := handledRoutes[route]; ok {
@@ -6696,20 +6674,38 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	// Syntax-only resolves no content-derived relations, so it runs no scan at
 	// all rather than starting workers that would each return nothing.
 	if profileNeedsPerFileScan(spec) {
+		// Only the endpoints can produce a flow. Finalize it after the later
+		// file, even if that file yields no flows or fails to load. The ordered
+		// reducer sees producers in file, symbol and returnFlowCalls order.
+		// Forward references may span the entire scan. Limit retained edges
+		// across all files together, including a single high-fan-in callee.
+		pending := dataFlowBuffer{budget: dataFlowBufferBudget}
+		defer func() {
+			if err := pending.close(); err != nil {
+				relationErr = errors.Join(relationErr, fmt.Errorf("clean up pending data flows: %w", err))
+			}
+		}()
 		scanErr := runIndexedStreamingPipeline(ctx, len(files), workers,
-			func(workerCtx context.Context, index int, stream func(RelationRecord)) fileRelationScan {
+			func(workerCtx context.Context, index int, stream func(scannedRelation)) fileRelationScan {
 				return resolveFileRelations(workerCtx, files[index], stream)
 			},
-			func(_ int, relation RelationRecord) error {
+			func(index int, item scannedRelation) error {
 				if shouldStop != nil && shouldStop() {
 					return errRelationScanStopped
 				}
-				emit(relation)
-				return nil
+				if item.relation.Type != "DATA_FLOWS" {
+					emit(item.relation)
+					return nil
+				}
+				last := max(index, flowFileIndex[item.flowTargetFile])
+				return pending.add(ctx, last, item.relation)
 			},
 			func(index int, scanned fileRelationScan) error {
 				if shouldStop != nil && shouldStop() {
 					return errRelationScanStopped
+				}
+				if err := pending.flush(ctx, index, shouldStop, emit); err != nil {
+					return err
 				}
 				if recordFailure != nil {
 					for _, failure := range scanned.failures {
@@ -6729,7 +6725,10 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				return nil
 			})
 		if scanErr != nil {
-			return
+			if errors.Is(scanErr, errRelationScanStopped) {
+				return nil // The caller owns the sink or cancellation error.
+			}
+			return fmt.Errorf("scan relations: %w", scanErr)
 		}
 	}
 
@@ -6858,6 +6857,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			emit(r)
 		}
 	}
+	return nil
 }
 
 // routeBridgeRelations pairs every HTTP client call on a route with every
@@ -13754,6 +13754,9 @@ type openedSource struct {
 	// repoIgnored reports what the REPOSITORY's own ignore files removed from the
 	// listing Git produced, or nil when they removed nothing. See RepoIgnoreReport.
 	repoIgnored *RepoIgnoreReport
+	// worktreeMounts are the mount points a working-tree listing skipped. The
+	// readers above already refuse them; see refuseWorktreeMountReads.
+	worktreeMounts []string
 }
 
 // openSource lists the repository's files and returns a per-file content reader
@@ -13920,7 +13923,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 	if options.trackRepoIgnored {
 		worktreeLedger = &repoIgnoreLedger{listingLimit: resolveMaxSourceFiles(options.maxFiles)}
 	}
-	paths, sweepWarnings, err := worktreeSourceFiles(ctx, repo, ignores, len(options.includeFiles) > 0, worktreeLedger)
+	paths, sweepWarnings, mounts, err := worktreeSourceListing(ctx, repo, ignores, len(options.includeFiles) > 0, worktreeLedger)
 	if err != nil {
 		return openedSource{}, err
 	}
@@ -13979,7 +13982,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// report exists to close.
 		confined := openManuallyConfinedWorktreeSource(repo, paths, ignores, warnings, maxReadBytes)
 		confined.repoIgnored = worktreeLedger.report()
-		return confined, nil
+		return refuseWorktreeMountReads(confined, mounts), nil
 	}
 	// Taken once, from the descriptor os.OpenRoot just pinned, and consulted by
 	// every fallback read below. See pinnedRootIdentity.
@@ -14035,14 +14038,19 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			return readPrefixFallback(pinned, repo, path, limit)
 		}
 		defer file.Close()
-		buf := make([]byte, limit)
-		n, err := io.ReadFull(file, buf)
-		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			return "", false
-		}
-		return string(buf[:n]), true
+		return readFilePrefix(file, limit)
 	}
-	return openedSource{
+	closeSource := root.Close
+	if len(mounts) > 0 {
+		var closeFiles func() error
+		read, readPrefix, closeFiles, err = mountRefusingWorktreeReaders(repo, pinned, maxReadBytes, registry)
+		if err != nil {
+			_ = root.Close()
+			return openedSource{}, err
+		}
+		closeSource = func() error { return errors.Join(closeFiles(), root.Close()) }
+	}
+	return refuseWorktreeMountReads(openedSource{
 		paths:      paths,
 		read:       read,
 		readPrefix: readPrefix,
@@ -14051,10 +14059,162 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// This field was nil while the working-tree reader held no handle. The root
 		// outlives every closure above, so the caller that closes the source is what
 		// releases it; every consumer already guards for a nil closer.
-		close:       root.Close,
+		close:       closeSource,
 		warnings:    warnings,
 		repoIgnored: worktreeLedger.report(),
-	}, nil
+	}, mounts), nil
+}
+
+func readFilePrefix(file *os.File, limit int) (string, bool) {
+	buf := make([]byte, limit)
+	n, err := io.ReadFull(file, buf)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return "", false
+	}
+	return string(buf[:n]), true
+}
+
+// mountRefusingWorktreeReaders replaces a worktree source's readers once its
+// listing skipped a mount point. Every read opens its file through
+// sweepDirectoryRoot.OpenFile, which refuses `..`, every symlink and every
+// mount crossing as part of the open itself. A check made before the open would
+// not be enough: a listed directory replaced by a link into a skipped mount
+// point after the listing would pass it, and even a Root.Lstat of the path
+// would look the file up through that link. Nothing falls back to a reader that
+// follows links, and the size cap and regular-file check run on the opened
+// descriptor. The oversize digest opens the same way.
+//
+// So while a mount point is skipped, a path that reaches its file through a
+// symlinked directory is unreadable. The listing never follows one, so only
+// by-name reads (an import specifier) can name such a path.
+//
+// The repository is reopened by its resolved absolute name, which the mount
+// table check needs, so the reopened root must be the directory pinned (the
+// one the source's os.Root holds) and on the anchor's device. A repository
+// path repointed in between fails the source instead of reading elsewhere.
+func mountRefusingWorktreeReaders(repo string, pinned fs.FileInfo, maxReadBytes int64, registry *oversizeRegistry) (
+	read func(string) (string, bool), readPrefix func(string, int) (string, bool), closeFiles func() error, err error,
+) {
+	repoAbs, err := filepath.Abs(repo)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	anchor, resolvedRepo, err := newPathTraversalAnchor(repoAbs, repoAbs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	root, err := newSweepDirectoryRoot(resolvedRepo)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	held, err := root.Stat()
+	if err != nil || pinned == nil || !os.SameFile(held, pinned) || !anchor.allows(held) {
+		_ = root.Close()
+		return nil, nil, nil, errors.Join(
+			fmt.Errorf("%w: the worktree root changed while it was being opened", errSymlinkChainOffVolume), err)
+	}
+	open := func(path string) (*os.File, fs.FileInfo, error) {
+		file, err := root.OpenFile(anchor, path)
+		if err != nil {
+			return nil, nil, err
+		}
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			_ = file.Close()
+			return nil, nil, errors.Join(fs.ErrInvalid, err)
+		}
+		return file, info, nil
+	}
+	registry.open = open
+	read = func(path string) (string, bool) {
+		file, info, err := open(path)
+		if err != nil {
+			return "", false
+		}
+		defer file.Close()
+		if maxReadBytes > 0 && info.Size() > maxReadBytes {
+			registry.note(path, info.Size())
+			return "", false
+		}
+		content, err := io.ReadAll(file)
+		if err != nil {
+			return "", false
+		}
+		return string(content), true
+	}
+	readPrefix = func(path string, limit int) (string, bool) {
+		file, _, err := open(path)
+		if err != nil {
+			return "", false
+		}
+		defer file.Close()
+		return readFilePrefix(file, limit)
+	}
+	return read, readPrefix, root.Close, nil
+}
+
+// refuseWorktreeMountReads keeps a worktree source's readers out of the mount
+// points its listing skipped. No listed path is at or below one, but readers
+// are also asked for paths by name: an import specifier can name one, and a
+// whole-tree Git grep can return one. Matching folds case and Unicode
+// normalization like the mount guard's rejections, so an alias a folding
+// filesystem would resolve into the mount is refused too. This check is by
+// name only and does no I/O; a spelling that reaches a mount point through a
+// symlinked directory is refused by the readers' own open (see
+// mountRefusingWorktreeReaders).
+//
+// The mount points are kept on the source so search can keep Git's
+// working-tree grep, which reads tracked paths wherever they are mounted, out of
+// them as well.
+func refuseWorktreeMountReads(opened openedSource, mounts []string) openedSource {
+	if len(mounts) == 0 {
+		return opened
+	}
+	opened = guardSourceReads(opened, skippedMountMatcher(mounts))
+	opened.worktreeMounts = append([]string(nil), mounts...)
+	return opened
+}
+
+// skippedMountMatcher reports whether a repo-relative path is, or is beneath,
+// one of mounts. Matching folds case and Unicode normalization like the mount
+// guard's rejections, so an alias a folding filesystem would resolve into a
+// mount matches too. It does no I/O.
+func skippedMountMatcher(mounts []string) func(string) bool {
+	keys := make([]string, 0, len(mounts))
+	for _, mount := range mounts {
+		keys = append(keys, mountPathKey(filepath.FromSlash(mount)))
+	}
+	return func(rel string) bool {
+		key := mountPathKey(filepath.FromSlash(rel))
+		for _, mount := range keys {
+			if mountPathContainsExact(mount, key) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// guardSourceReads makes both of opened's readers answer "unreadable" for every
+// path refused names, without consulting the reader underneath.
+func guardSourceReads(opened openedSource, refused func(string) bool) openedSource {
+	if read := opened.read; read != nil {
+		opened.read = func(rel string) (string, bool) {
+			if refused(rel) {
+				return "", false
+			}
+			return read(rel)
+		}
+	}
+	if readPrefix := opened.readPrefix; readPrefix != nil {
+		opened.readPrefix = func(rel string, limit int) (string, bool) {
+			if refused(rel) {
+				return "", false
+			}
+			return readPrefix(rel, limit)
+		}
+	}
+	return opened
 }
 
 // The fallback directory translation resolves the DIRECTORY portion of
@@ -14376,7 +14536,11 @@ type oversizeRegistry struct {
 	// pinned is the identity of the directory this registry's source selected.
 	// digestFallback re-resolves repo by name exactly as readFallback does, so it
 	// needs the same guard against that name being repointed mid-scan.
-	pinned  fs.FileInfo
+	pinned fs.FileInfo
+	// open, when set, is the only way the digest reaches a file: the source's
+	// listing skipped a mount point, and its readers open through it too. See
+	// mountRefusingWorktreeReaders.
+	open    func(string) (*os.File, fs.FileInfo, error)
 	mu      sync.Mutex
 	pending map[string]oversizePending
 	digests map[string]oversizeFile
@@ -14415,6 +14579,14 @@ func (r *oversizeRegistry) note(path string, size int64) {
 // through readFallback/readPrefixFallback: the destination is re-verified as
 // still inside the repository before the digest reads it.
 func (r *oversizeRegistry) digestContained(path string) (filedigest.Digest, error) {
+	if r.open != nil {
+		file, _, err := r.open(path)
+		if err != nil {
+			return filedigest.Digest{}, err
+		}
+		defer file.Close()
+		return filedigest.Stream(file)
+	}
 	if r.root == nil {
 		return r.digestFallback(path)
 	}
@@ -15043,6 +15215,18 @@ type gitDirExcluder struct {
 	// unreadableWalkWarning tell a caller WHICH paths were skipped instead of
 	// only that some directory, somewhere, was.
 	unreadableWalkDirs []string
+	// skippedMountDirs samples the mount points walkWorktreeFiles pruned unread,
+	// capped at maxUnreadableWalkDirSample like unreadableWalkDirs.
+	// hiddenEvidence counts every one of them too, for the same reason: a mount
+	// point the walk did not read may hold a `.git` pointer.
+	skippedMountDirs []string
+	// skippedMounts are the mount points the worktree preflight skipped. The
+	// pointer sweep over a pruned tree observes each child directory before it
+	// opens it, so it checks this set first rather than read a `.git` inside one.
+	skippedMounts map[string]struct{}
+	// inSkippedMount is skippedMountMatcher over the same mount points, for the
+	// probes that name a path rather than list one; nil when none was skipped.
+	inSkippedMount func(string) bool
 	// sweepUnreadableDirs samples the repo-relative directories descendObserving
 	// could not ReadDir (permission denied, etc.), capped at
 	// maxUnreadableWalkDirSample like unreadableWalkDirs. hiddenEvidence already
@@ -15086,6 +15270,30 @@ var errGitDirSweepHalted = errors.New("git directory sweep halted")
 // to say so itself.
 func (g *gitDirExcluder) noteUnreadableWalkDir(rel string) {
 	retainSmallestPathSample(&g.unreadableWalkDirs, rel)
+}
+
+// noteSkippedMountDir records one mount point the filesystem fallback pruned
+// unread because the worktree preflight found it in the mount table, for
+// skippedMountWarning.
+func (g *gitDirExcluder) noteSkippedMountDir(rel string) {
+	retainSmallestPathSample(&g.skippedMountDirs, rel)
+}
+
+// skippedMountWarning discloses the mount points the walk did not enter. The
+// rest of the worktree is listed; refusing the whole listing, which is what
+// this replaced, made every working-tree query fail in any checkout with a
+// mount inside it, such as a sandbox's read-only bind mount.
+func (g *gitDirExcluder) skippedMountWarning() []ProviderWarning {
+	if len(g.skippedMountDirs) == 0 {
+		return nil
+	}
+	return []ProviderWarning{{
+		Code:     "W_WALK_MOUNT_SKIPPED",
+		Severity: "warning",
+		EffectOnCompleteness: "one or more directories in the working tree are mount points, which the " +
+			"provider does not traverse, so any source under them is absent from this listing",
+		Detail: fmt.Sprintf("mount points skipped: %s", termsafe.Line(strings.Join(g.skippedMountDirs, ", "))),
+	}}
 }
 
 // noteUnreadableIgnorePolicyDir records one readable directory whose own
@@ -15284,6 +15492,14 @@ func resolveSweepDirectoryBudget() int {
 // observed the repository root — the `--separate-git-dir` case that needs no
 // listing to find.
 func newGitDirExcluder(ctx context.Context, repo string) *gitDirExcluder {
+	return newGitDirExcluderSkippingMounts(ctx, repo, nil)
+}
+
+// newGitDirExcluderSkippingMounts is newGitDirExcluder for a walk that prunes
+// mounts, the mount points the worktree preflight skipped. They are in place
+// before the root is observed, because that first observation can already take
+// the root for a git directory and probe its git-owned names.
+func newGitDirExcluderSkippingMounts(ctx context.Context, repo string, mounts []string) *gitDirExcluder {
 	excluder := &gitDirExcluder{
 		repo:                    repo,
 		targets:                 map[string]struct{}{},
@@ -15295,6 +15511,13 @@ func newGitDirExcluder(ctx context.Context, repo string) *gitDirExcluder {
 		rootEntryMatchCache:     map[string]bool{},
 		sweepCtx:                ctx,
 		sweepBudget:             resolveSweepDirectoryBudget(),
+		skippedMounts:           make(map[string]struct{}, len(mounts)),
+	}
+	for _, mount := range mounts {
+		excluder.skippedMounts[mount] = struct{}{}
+	}
+	if len(mounts) > 0 {
+		excluder.inSkippedMount = skippedMountMatcher(mounts)
 	}
 	excluder.observe("")
 	return excluder
@@ -15805,6 +16028,14 @@ func (g *gitDirExcluder) isGitSharedIndexEntry(name string) bool {
 func (g *gitDirExcluder) recordGitDirRootEntries() {
 	g.gitDirRoot = true
 	for _, name := range gitDirRootEntryNames {
+		// A mount point the preflight skipped is never looked up: an Lstat of
+		// one can activate an NFS, FUSE or autofs filesystem (see
+		// errPathCrossesKnownMount). The walk prunes it unread anyway; its name
+		// is still excluded, so the verdict does not rest on that.
+		if g.inSkippedMount != nil && g.inSkippedMount(name) {
+			g.targets[name] = struct{}{}
+			continue
+		}
 		entry := filepath.Join(g.repo, name)
 		info, err := os.Lstat(entry)
 		if err != nil {
@@ -16097,6 +16328,14 @@ var errPathRedirectUnreadable = errors.New("path redirect could not be inspected
 // filesystem before its different device identity is available to reject.
 var errPathCrossesKnownMount = fmt.Errorf("%w: path crosses a known mount point", errSymlinkChainOffVolume)
 
+// errWorktreeMountPoint narrows errPathCrossesKnownMount to the one shape the
+// worktree preflight may skip instead of failing closed: the directory being
+// opened is itself a mount-table entry, and no directory on the way to it from
+// the held root is. Nothing at or below that mount point has been looked up.
+// It still matches errSymlinkChainOffVolume and errPathCrossesKnownMount, so
+// every other sweep keeps treating it exactly as it did before.
+var errWorktreeMountPoint = fmt.Errorf("%w: directory is itself a mount point", errPathCrossesKnownMount)
+
 // base is the volume every hop must match; a hop landing on a different
 // volume aborts immediately, with no further Stat or Readlink issued on it or
 // anything beyond it. The error is the raw OS error from whichever hop failed
@@ -16165,6 +16404,12 @@ func (r *sameVolumePathResolver) Close() error {
 // the final Open returns a held handle so callers need not reopen a checked
 // pathname.
 func (r *sameVolumePathResolver) open(path string) (*os.File, string, error) {
+	return r.openWithLeafPolicy(path, false)
+}
+
+// When requireRegularLeaf is set, reject a link or special file at the final
+// component before following the link or opening the file.
+func (r *sameVolumePathResolver) openWithLeafPolicy(path string, requireRegularLeaf bool) (*os.File, string, error) {
 	if !filepath.IsAbs(path) {
 		path = trimTrailingPathSeparators(r.baseAbs) + string(filepath.Separator) + path
 	}
@@ -16200,6 +16445,9 @@ func (r *sameVolumePathResolver) open(path string) (*os.File, string, error) {
 		}
 		if !r.anchor.allows(info) {
 			return nil, "", errSymlinkChainOffVolume
+		}
+		if requireRegularLeaf && len(components) == 0 && !info.Mode().IsRegular() {
+			return nil, "", os.ErrInvalid
 		}
 		if !pathMayRedirect(info) {
 			resolved = append(resolved, component)
@@ -17224,6 +17472,14 @@ func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]stru
 				if dir != "" {
 					child = dir + "/" + entry.Name()
 				}
+				// observeOnce reads a child's `.git` before the child is opened, so
+				// a skipped mount point is dropped here, unread, with the same
+				// fail-closed evidence and disclosure the outer walk gives it.
+				if _, mounted := g.skippedMounts[child]; mounted {
+					g.hiddenEvidence++
+					g.noteSkippedMountDir(child)
+					continue
+				}
 				// Deduplicated before it is charged: a directory already queued has
 				// already been observed by this sweep, so re-observing it is a
 				// no-op that would spend the directory ledger twice.
@@ -17980,8 +18236,10 @@ func gitMetadataDirectoryPathsSafe(repoRoot, gitDir string) bool {
 // remote.*.partialCloneFilter monotonically, while extensions.partialClone is
 // read directly from the repository-format file. A later -c value cannot undo
 // either one. The metadata guard therefore has to decide on those namespaces
-// before Git starts: includes are always refused, and a partial clone is
-// admitted only when the runtime Git honours GIT_NO_LAZY_FETCH.
+// before Git starts: includes are refused unless they are a single plain
+// [include] naming a regular file beside the config (read and checked here in
+// Git's order), and a partial clone is admitted only when the runtime Git
+// honours GIT_NO_LAZY_FETCH.
 type gitLocalConfigPreflight struct {
 	hasInclude               bool
 	hasPartialCloneExtension bool
@@ -17989,6 +18247,7 @@ type gitLocalConfigPreflight struct {
 	worktreeConfig           bool
 	coreWorktree             string
 	hasCoreWorktree          bool
+	directCoreWorktree       *string
 }
 
 // declaresPartialClone reports whether this config makes Git treat the
@@ -18005,20 +18264,65 @@ func (config gitLocalConfigPreflight) declaresPartialClone() bool {
 // cannot turn this content check into an unbounded allocation; exceeding the
 // ceiling fails closed before any bytes are read.
 func gitLocalConfigPreflightFromOpened(opened *os.File, info os.FileInfo) (gitLocalConfigPreflight, bool) {
-	if info.Size() < 0 || info.Size() > maxGitFileBytes {
+	return gitLocalConfigPreflightFromOpenedWithInclude(opened, info, nil)
+}
+
+// gitLocalConfigPreflightFromOpenedWithInclude is gitLocalConfigPreflightFromOpened
+// for the repository's own config, which may follow one bare-filename include
+// through readInclude.
+func gitLocalConfigPreflightFromOpenedWithInclude(opened *os.File, info os.FileInfo, readInclude gitLocalIncludeReader) (gitLocalConfigPreflight, bool) {
+	content, ok := readGitLocalConfigFromOpened(opened, info)
+	if !ok {
 		return gitLocalConfigPreflight{}, false
+	}
+	return parseGitLocalConfigPreflightWithInclude(content, readInclude)
+}
+
+// readGitLocalConfigFromOpened returns the whole content of an opened config
+// file under the one-MiB metadata ceiling, or false for anything that is not a
+// regular file read in full.
+func readGitLocalConfigFromOpened(opened *os.File, info os.FileInfo) ([]byte, bool) {
+	if info.Size() < 0 || info.Size() > maxGitFileBytes {
+		return nil, false
 	}
 	regular, err := openedFileIsRegular(opened, info)
 	if err != nil || !regular {
-		return gitLocalConfigPreflight{}, false
+		return nil, false
 	}
 	content, whole, ok := readGitPointerWindowFromOpened(opened, maxGitFileBytes, info.Size())
 	if !ok || !whole {
 		// A file that grew after the handle's Stat is not the file whose size was
 		// admitted above. Refuse instead of parsing a raced prefix.
-		return gitLocalConfigPreflight{}, false
+		return nil, false
 	}
-	return parseGitLocalConfigPreflight(content)
+	return content, true
+}
+
+// gitLocalIncludeReaderBeside reads a bare-filename include from the directory
+// of the config at configPath (whose opened handle resolved to resolvedConfig),
+// with the same rooted, same-volume, regular-file and size checks as the config
+// itself. The resolver follows same-volume symlinks, so the include is also
+// refused unless it resolved to exactly that name beside the resolved config:
+// the file Git reads must be the file checked here, not whatever a link names.
+func gitLocalIncludeReaderBeside(resolver *sameVolumePathResolver, configPath, resolvedConfig string) gitLocalIncludeReader {
+	return func(name string) ([]byte, bool) {
+		if resolvedConfig == "" || !gitLocalIncludeNameSafe(name) {
+			return nil, false
+		}
+		opened, resolved, err := resolver.openWithLeafPolicy(filepath.Join(filepath.Dir(configPath), name), true)
+		if err != nil {
+			return nil, false
+		}
+		defer func() { _ = opened.Close() }()
+		if filepath.Dir(resolved) != filepath.Dir(resolvedConfig) || filepath.Base(resolved) != name {
+			return nil, false
+		}
+		info, err := opened.Stat()
+		if err != nil {
+			return nil, false
+		}
+		return readGitLocalConfigFromOpened(opened, info)
+	}
 }
 
 // gitConfigLogicalLines applies the part of Git's config lexer needed before
@@ -18316,7 +18620,38 @@ func parseGitConfigBool(value string, implicit bool) (bool, bool) {
 	return number != 0, true
 }
 
+// gitLocalIncludeReader returns the bytes of a bare-filename include that sits
+// beside the config being parsed, or false when it cannot be read safely.
+type gitLocalIncludeReader func(name string) ([]byte, bool)
+
 func parseGitLocalConfigPreflight(content []byte) (gitLocalConfigPreflight, bool) {
+	return parseGitLocalConfigPreflightWithInclude(content, nil)
+}
+
+// parseGitLocalConfigPreflightWithInclude parses repository config and, when
+// readInclude is set, follows a single plain [include] whose path is a bare
+// filename (issue #425). Every other include form still sets hasInclude.
+func parseGitLocalConfigPreflightWithInclude(content []byte, readInclude gitLocalIncludeReader) (gitLocalConfigPreflight, bool) {
+	var result gitLocalConfigPreflight
+	if !result.apply(content, readInclude) {
+		return gitLocalConfigPreflight{}, false
+	}
+	return result, true
+}
+
+// gitLocalIncludeNameSafe admits only a bare filename: no directory part, no
+// home (~) or %(prefix) expansion, nothing Git would resolve elsewhere.
+func gitLocalIncludeNameSafe(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if strings.ContainsAny(name, "/\\:~%\x00") {
+		return false
+	}
+	return filepath.Base(name) == name && !filepath.IsAbs(name)
+}
+
+func (result *gitLocalConfigPreflight) apply(content []byte, readInclude gitLocalIncludeReader) bool {
 	// Git accepts exactly one UTF-8 byte-order mark at byte zero. Normalize that
 	// one prefix before lexing, but leave displaced or repeated marks intact so
 	// syntax Git rejects still fails closed here.
@@ -18325,20 +18660,28 @@ func parseGitLocalConfigPreflight(content []byte) (gitLocalConfigPreflight, bool
 	}
 	lines, ok := gitConfigLogicalLines(content)
 	if !ok {
-		return gitLocalConfigPreflight{}, false
+		return false
 	}
-	var result gitLocalConfigPreflight
 	section := ""
 	topLevel := false
+	includeSeen, includeRead := false, false
 	for _, line := range lines {
 		parsedSection, subsection, header, sectionOK := parseGitConfigSection(line)
 		if !sectionOK {
-			return gitLocalConfigPreflight{}, false
+			return false
 		}
 		if header {
+			if parsedSection == "include" && !subsection && readInclude != nil && !includeSeen {
+				// A plain [include] is the one include form this preflight can
+				// follow; its path is checked and read below, in Git's order.
+				includeSeen = true
+				section = parsedSection
+				topLevel = true
+				continue
+			}
 			if parsedSection == "include" || parsedSection == "includeif" {
 				result.hasInclude = true
-				return result, true
+				return true
 			}
 			section = parsedSection
 			topLevel = !subsection
@@ -18349,22 +18692,53 @@ func parseGitLocalConfigPreflight(content []byte) (gitLocalConfigPreflight, bool
 			continue
 		}
 		if section == "" {
-			return gitLocalConfigPreflight{}, false
+			return false
 		}
 		name, rawValue, hasValue, variableOK := parseGitConfigVariable(line)
 		if !variableOK {
-			return gitLocalConfigPreflight{}, false
+			return false
+		}
+		if section == "include" {
+			// Only reachable with a reader, i.e. for the repository's own config.
+			// Anything other than one bare filename keeps today's refusal.
+			if name != "path" || !hasValue || includeRead {
+				result.hasInclude = true
+				return true
+			}
+			value, valueOK := parseGitConfigValue(rawValue)
+			if !valueOK || !gitLocalIncludeNameSafe(value) {
+				result.hasInclude = true
+				return true
+			}
+			includeRead = true
+			included, readOK := readInclude(value)
+			if !readOK {
+				result.hasInclude = true
+				return true
+			}
+			// Ordinary config reads expand includes here. Repository setup
+			// also reads the main file without includes. Check config.worktree
+			// if either view enables it, until a later direct key sets both.
+			directWorktreeConfig := result.worktreeConfig
+			if !result.apply(included, nil) {
+				return false
+			}
+			result.worktreeConfig = directWorktreeConfig || result.worktreeConfig
+			if result.hasInclude {
+				return true
+			}
+			continue
 		}
 		if section == "remote" && !topLevel {
 			switch name {
 			case "promisor":
 				value, valueOK := parseGitConfigValue(rawValue)
 				if !valueOK {
-					return gitLocalConfigPreflight{}, false
+					return false
 				}
 				enabled, boolOK := parseGitConfigBool(value, !hasValue)
 				if !boolOK {
-					return gitLocalConfigPreflight{}, false
+					return false
 				}
 				// Git's promisor callback adds on true but does not remove on a
 				// later false, so preserve any true occurrence rather than applying
@@ -18374,10 +18748,10 @@ func parseGitLocalConfigPreflight(content []byte) (gitLocalConfigPreflight, bool
 				}
 			case "partialclonefilter":
 				if !hasValue {
-					return gitLocalConfigPreflight{}, false
+					return false
 				}
 				if _, valueOK := parseGitConfigValue(rawValue); !valueOK {
-					return gitLocalConfigPreflight{}, false
+					return false
 				}
 				// Merely configuring a filter registers the named remote as a
 				// promisor, even without remote.<name>.promisor=true.
@@ -18391,35 +18765,51 @@ func parseGitLocalConfigPreflight(content []byte) (gitLocalConfigPreflight, bool
 		switch {
 		case section == "extensions" && name == "partialclone":
 			if !hasValue {
-				return gitLocalConfigPreflight{}, false
+				return false
 			}
 			if _, valueOK := parseGitConfigValue(rawValue); !valueOK {
-				return gitLocalConfigPreflight{}, false
+				return false
 			}
 			result.hasPartialCloneExtension = true
 		case section == "extensions" && name == "worktreeconfig":
 			value, valueOK := parseGitConfigValue(rawValue)
 			if !valueOK {
-				return gitLocalConfigPreflight{}, false
+				return false
 			}
 			enabled, boolOK := parseGitConfigBool(value, !hasValue)
 			if !boolOK {
-				return gitLocalConfigPreflight{}, false
+				return false
 			}
 			result.worktreeConfig = enabled
 		case section == "core" && name == "worktree":
 			if !hasValue {
-				return gitLocalConfigPreflight{}, false
+				return false
 			}
 			value, valueOK := parseGitConfigValue(rawValue)
 			if !valueOK || strings.IndexByte(value, 0) >= 0 {
-				return gitLocalConfigPreflight{}, false
+				return false
 			}
 			result.coreWorktree = value
 			result.hasCoreWorktree = true
+			if readInclude != nil {
+				result.directCoreWorktree = &value
+			}
 		}
 	}
-	return result, true
+	if includeSeen && !includeRead {
+		result.hasInclude = true
+	}
+	return true
+}
+
+// Check both the path used by repository setup and the one reported by
+// include-aware config reads. A later direct key replaces both values.
+func (config gitLocalConfigPreflight) worktreePathsSafe(resolver *sameVolumePathResolver, gitDir string) bool {
+	if direct := config.directCoreWorktree; direct != nil && *direct != config.coreWorktree &&
+		!gitCoreWorktreePathSafeWithResolver(resolver, gitDir, *direct) {
+		return false
+	}
+	return !config.hasCoreWorktree || gitCoreWorktreePathSafeWithResolver(resolver, gitDir, config.coreWorktree)
 }
 
 func gitCoreWorktreePathSafeWithResolver(resolver *sameVolumePathResolver, gitDir, value string) bool {
@@ -18489,7 +18879,8 @@ func gitMetadataDirectoryPathsSafeWithResolver(resolver *sameVolumePathResolver,
 			if regular {
 				switch entry {
 				case commonConfigPath:
-					commonConfig, commonConfigValid = gitLocalConfigPreflightFromOpened(opened, info)
+					commonConfig, commonConfigValid = gitLocalConfigPreflightFromOpenedWithInclude(opened, info,
+						gitLocalIncludeReaderBeside(resolver, commonConfigPath, resolved))
 				case worktreeConfigPath:
 					worktreeConfig, worktreeConfigValid = gitLocalConfigPreflightFromOpened(opened, info)
 				}
@@ -18505,8 +18896,7 @@ func gitMetadataDirectoryPathsSafeWithResolver(resolver *sameVolumePathResolver,
 		return false
 	}
 	partialClone := commonConfig.declaresPartialClone()
-	if commonConfig.hasCoreWorktree &&
-		!gitCoreWorktreePathSafeWithResolver(resolver, gitDir, commonConfig.coreWorktree) {
+	if !commonConfig.worktreePathsSafe(resolver, gitDir) {
 		return false
 	}
 	if commonConfig.worktreeConfig {
@@ -18514,8 +18904,7 @@ func gitMetadataDirectoryPathsSafeWithResolver(resolver *sameVolumePathResolver,
 			return false
 		}
 		partialClone = partialClone || worktreeConfig.declaresPartialClone()
-		if worktreeConfig.hasCoreWorktree &&
-			!gitCoreWorktreePathSafeWithResolver(resolver, gitDir, worktreeConfig.coreWorktree) {
+		if !worktreeConfig.worktreePathsSafe(resolver, gitDir) {
 			return false
 		}
 	}
@@ -19346,7 +19735,8 @@ func describeGitMetadataRefusal(repo string) string {
 	if state != gitCommonDirResolved {
 		return "its Git common directory could not be resolved inside this repository's filesystem"
 	}
-	opened, _, openErr := resolver.open(filepath.Join(common, "config"))
+	configPath := filepath.Join(common, "config")
+	opened, resolvedConfig, openErr := resolver.open(configPath)
 	if openErr != nil {
 		return ""
 	}
@@ -19355,7 +19745,10 @@ func describeGitMetadataRefusal(repo string) string {
 	if statErr != nil {
 		return ""
 	}
-	config, configOK := gitLocalConfigPreflightFromOpened(opened, info)
+	// Read the include exactly as the predicate does, so an admitted include
+	// never shows up as the cause and a refused one is still named.
+	config, configOK := gitLocalConfigPreflightFromOpenedWithInclude(opened, info,
+		gitLocalIncludeReaderBeside(resolver, configPath, resolvedConfig))
 	if !configOK {
 		return "its Git config could not be parsed under Git's own config grammar, so it is refused rather than guessed at"
 	}
@@ -19376,8 +19769,8 @@ func describeGitMetadataRefusal(repo string) string {
 	case partialCloneRefused && config.hasPartialCloneExtension:
 		return partialCloneRefusalReason("enables the partial-clone extension", guard)
 	case config.hasInclude:
-		return "its Git config uses include or includeIf, so the effective configuration is not knowable from this file alone"
-	case config.hasCoreWorktree && !gitCoreWorktreePathSafeWithResolver(resolver, gitDir, config.coreWorktree):
+		return "its Git config uses include or includeIf in a form this check cannot follow (only one [include] path naming a regular file beside the config is read), so the effective configuration is not knowable"
+	case !config.worktreePathsSafe(resolver, gitDir):
 		// The key merely being present is not the refusal; the predicate refuses
 		// only when the path it names leaves the repository's filesystem, so ask
 		// the same question rather than reporting a valid core.worktree as bad.
@@ -19506,39 +19899,47 @@ func (b *gitWorktreePreflightBudget) admitTraversalStep(ctx context.Context) boo
 // case spelling at a nested location declines Git enumeration. Symlinks are not
 // followed. Windows reparses are declined because Git for Windows can traverse
 // directory junctions even though the Go lstat view reports them as redirects.
-func gitWorktreeSafeBeforeListing(ctx context.Context, repo string) error {
+//
+// A directory that is itself a mount point is never opened. It is returned in
+// mounts, repo-relative with forward slashes, and declines Git enumeration the
+// way a nested marker does: Git's recursive walk would cross into it, and this
+// traversal cannot vouch for what it would find there. The filesystem fallback
+// may still run, but only by pruning every returned mount point unread.
+func gitWorktreeSafeBeforeListing(ctx context.Context, repo string) ([]string, error) {
 	repoAbs, err := filepath.Abs(repo)
 	if err != nil {
-		return fmt.Errorf("%w: %w: resolve selected root: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, err)
+		return nil, fmt.Errorf("%w: %w: resolve selected root: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, err)
 	}
 	anchor, resolvedRepo, err := newPathTraversalAnchor(repoAbs, repoAbs)
 	if err != nil {
-		return fmt.Errorf("%w: %w: anchor selected root: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, err)
+		return nil, fmt.Errorf("%w: %w: anchor selected root: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, err)
 	}
 	root, err := newSweepDirectoryRoot(resolvedRepo)
 	if err != nil {
-		return fmt.Errorf("%w: %w: hold selected root: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, err)
+		return nil, fmt.Errorf("%w: %w: hold selected root: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, err)
 	}
 	defer root.Close()
 
 	var budget gitWorktreePreflightBudget
 	if !budget.admitDirectory("") {
-		return fmt.Errorf("%w: %w: selected root exceeds the directory ceiling", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe)
+		return nil, fmt.Errorf("%w: %w: selected root exceeds the directory ceiling", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe)
 	}
 	return gitWorktreeSafeBeforeListingFromDirectories(ctx, root, anchor, &budget, []string{""})
 }
 
 // EnsureWorktreeSafeForFilesystemTraversal verifies that a subsequent bounded,
-// no-follow filesystem walk cannot enter a known mount or traversable redirect.
-// Nested .git markers and unreadable local subtrees are safe for such a walk:
-// the preflight checks every other reachable directory first, and the caller's
-// walker must preserve its ordinary skip behavior for those local paths.
-func EnsureWorktreeSafeForFilesystemTraversal(ctx context.Context, repo string) error {
-	err := gitWorktreeSafeBeforeListing(ctx, repo)
+// no-follow filesystem walk cannot enter a known mount or traversable redirect,
+// provided that walk prunes every returned mount point before it reads
+// anything at or below it. Nested .git markers and unreadable local subtrees
+// are safe for such a walk: the preflight checks every other reachable
+// directory first, and the caller's walker must preserve its ordinary skip
+// behavior for those local paths.
+func EnsureWorktreeSafeForFilesystemTraversal(ctx context.Context, repo string) ([]string, error) {
+	mounts, err := gitWorktreeSafeBeforeListing(ctx, repo)
 	if errors.Is(err, errGitWorktreeFallbackUnsafe) {
-		return err
+		return nil, err
 	}
-	return nil
+	return mounts, nil
 }
 
 func worktreePreflightCanSkipLocalFailure(err error) bool {
@@ -19555,11 +19956,12 @@ func gitWorktreeSafeBeforeListingFromDirectories(
 	anchor pathTraversalAnchor,
 	budget *gitWorktreePreflightBudget,
 	queue []string,
-) error {
+) ([]string, error) {
+	var mounts []string
 	var fallbackReason error
 	for cursor := 0; cursor < len(queue); cursor++ {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("%w: %w: traversal cancelled: %w", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, err)
+			return nil, fmt.Errorf("%w: %w: traversal cancelled: %w", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, err)
 		}
 		dir := queue[cursor]
 		opened, err := root.Open(anchor, dir, func() bool {
@@ -19567,12 +19969,16 @@ func gitWorktreeSafeBeforeListingFromDirectories(
 		})
 		if err != nil {
 			if errors.Is(err, errGitDirSweepHalted) && ctx.Err() != nil {
-				return fmt.Errorf("%w: %w: traversal cancelled: %w", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, ctx.Err())
+				return nil, fmt.Errorf("%w: %w: traversal cancelled: %w", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, ctx.Err())
+			}
+			if dir != "" && errors.Is(err, errWorktreeMountPoint) {
+				mounts, fallbackReason = skipWorktreeMountPoint(mounts, fallbackReason, dir)
+				continue
 			}
 			if errors.Is(err, errSymlinkChainOffVolume) ||
 				errors.Is(err, errGitDirSweepHalted) ||
 				!worktreePreflightCanSkipLocalFailure(err) {
-				return fmt.Errorf("%w: %w: open directory %q: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, filepath.ToSlash(dir), err)
+				return nil, fmt.Errorf("%w: %w: open directory %q: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, filepath.ToSlash(dir), err)
 			}
 			if fallbackReason == nil {
 				fallbackReason = fmt.Errorf("%w: open directory %q: %v", errGitWorktreePreflight, filepath.ToSlash(dir), err)
@@ -19592,7 +19998,7 @@ func gitWorktreeSafeBeforeListingFromDirectories(
 				}
 				if !budget.admitRawEntry(child) {
 					_ = opened.Close()
-					return fmt.Errorf(
+					return nil, fmt.Errorf(
 						"%w: %w: more than %d entries or %d aggregate path bytes",
 						errGitWorktreePreflight, errGitWorktreeFallbackUnsafe,
 						maxWorktreeWalkRawEntries,
@@ -19629,12 +20035,12 @@ func gitWorktreeSafeBeforeListingFromDirectories(
 				}
 				if runtime.GOOS == "windows" && entryType&fs.ModeIrregular != 0 {
 					_ = opened.Close()
-					return fmt.Errorf("%w: %w: reparse point at %q", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, child)
+					return nil, fmt.Errorf("%w: %w: reparse point at %q", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, child)
 				}
 				if entryType.IsDir() {
 					if !budget.admitDirectory(child) {
 						_ = opened.Close()
-						return fmt.Errorf(
+						return nil, fmt.Errorf(
 							"%w: %w: more than %d directories or %d aggregate directory-path bytes",
 							errGitWorktreePreflight, errGitWorktreeFallbackUnsafe,
 							maxWorktreeWalkDirectories,
@@ -19656,7 +20062,7 @@ func gitWorktreeSafeBeforeListingFromDirectories(
 				if infoErr != nil {
 					if !worktreePreflightCanSkipLocalFailure(infoErr) {
 						_ = opened.Close()
-						return fmt.Errorf("%w: %w: inspect ambiguous directory entry %q: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, child, infoErr)
+						return nil, fmt.Errorf("%w: %w: inspect ambiguous directory entry %q: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, child, infoErr)
 					}
 					if fallbackReason == nil {
 						fallbackReason = fmt.Errorf("%w: inspect ambiguous directory entry %q: %v", errGitWorktreePreflight, child, infoErr)
@@ -19666,7 +20072,7 @@ func gitWorktreeSafeBeforeListingFromDirectories(
 				if pathMayRedirect(info) {
 					if runtime.GOOS == "windows" {
 						_ = opened.Close()
-						return fmt.Errorf("%w: %w: reparse point at %q", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, child)
+						return nil, fmt.Errorf("%w: %w: reparse point at %q", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, child)
 					}
 					continue
 				}
@@ -19675,7 +20081,7 @@ func gitWorktreeSafeBeforeListingFromDirectories(
 				}
 				if !budget.admitDirectory(child) {
 					_ = opened.Close()
-					return fmt.Errorf(
+					return nil, fmt.Errorf(
 						"%w: %w: more than %d directories or %d aggregate directory-path bytes",
 						errGitWorktreePreflight, errGitWorktreeFallbackUnsafe,
 						maxWorktreeWalkDirectories,
@@ -19690,7 +20096,7 @@ func gitWorktreeSafeBeforeListingFromDirectories(
 			if !errors.Is(readErr, io.EOF) {
 				if !worktreePreflightCanSkipLocalFailure(readErr) {
 					_ = opened.Close()
-					return fmt.Errorf("%w: %w: read directory %q: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, filepath.ToSlash(dir), readErr)
+					return nil, fmt.Errorf("%w: %w: read directory %q: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, filepath.ToSlash(dir), readErr)
 				}
 				if fallbackReason == nil {
 					fallbackReason = fmt.Errorf("%w: read directory %q: %v", errGitWorktreePreflight, filepath.ToSlash(dir), readErr)
@@ -19699,10 +20105,25 @@ func gitWorktreeSafeBeforeListingFromDirectories(
 			break
 		}
 		if err := opened.Close(); err != nil {
-			return fmt.Errorf("%w: %w: close directory %q: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, filepath.ToSlash(dir), err)
+			return nil, fmt.Errorf("%w: %w: close directory %q: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, filepath.ToSlash(dir), err)
 		}
 	}
-	return fallbackReason
+	sort.Strings(mounts)
+	return mounts, fallbackReason
+}
+
+// skipWorktreeMountPoint records dir, which the mount table names itself and
+// nothing between it and the held root, and which Open looked up nothing
+// inside. Git would walk straight into it, so Git enumeration is declined, but
+// the mount is a boundary the fallback can prune unread rather than a reason
+// to refuse the whole worktree. Every other off-volume refusal still fails
+// closed.
+func skipWorktreeMountPoint(mounts []string, fallbackReason error, dir string) ([]string, error) {
+	rel := filepath.ToSlash(dir)
+	if fallbackReason == nil {
+		fallbackReason = fmt.Errorf("%w: mount point at %q", errGitWorktreePreflight, rel)
+	}
+	return append(mounts, rel), fallbackReason
 }
 
 func worktreeGitFallbackWarning(cause error) ProviderWarning {
@@ -19727,13 +20148,13 @@ func walkWorktreeFilesAfterGitFailure(
 	ledger *repoIgnoreLedger,
 	hasGitIndex bool,
 	cause error,
-) ([]string, []ProviderWarning, error) {
-	paths, warnings, err := walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, hasGitIndex)
+) ([]string, []ProviderWarning, []string, error) {
+	paths, warnings, mounts, err := walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, hasGitIndex)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	warnings = append(warnings, worktreeGitFallbackWarning(cause))
-	return paths, warnings, nil
+	return paths, warnings, mounts, nil
 }
 
 func isVendoredScanFile(rel, name string) bool {
@@ -19822,7 +20243,16 @@ func repositoryHasGitMetadata(repo string) bool {
 type worktreeFilesLister func(context.Context, string) ([]string, error)
 
 func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) ([]string, []ProviderWarning, error) {
-	return worktreeSourceFilesWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, gitutil.ListWorktreeFiles)
+	paths, warnings, _, err := worktreeSourceListing(ctx, repo, ignores, hasIncludeFiles, ledger)
+	return paths, warnings, err
+}
+
+// worktreeSourceListing is worktreeSourceFiles plus the mount points the listing
+// skipped, repo-relative with forward slashes. A source that reads the working
+// tree must refuse every path at or below one of them, because the listing's
+// guarantee that nothing beneath a mount point is read depends on it.
+func worktreeSourceListing(ctx context.Context, repo string, ignores ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) (paths []string, warnings []ProviderWarning, mounts []string, err error) {
+	return worktreeSourceListingWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, gitutil.ListWorktreeFiles)
 }
 
 func worktreeSourceFilesWithLister(
@@ -19833,6 +20263,18 @@ func worktreeSourceFilesWithLister(
 	ledger *repoIgnoreLedger,
 	listWorktreeFiles worktreeFilesLister,
 ) ([]string, []ProviderWarning, error) {
+	paths, warnings, _, err := worktreeSourceListingWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, listWorktreeFiles)
+	return paths, warnings, err
+}
+
+func worktreeSourceListingWithLister(
+	ctx context.Context,
+	repo string,
+	ignores ignoreMatcher,
+	hasIncludeFiles bool,
+	ledger *repoIgnoreLedger,
+	listWorktreeFiles worktreeFilesLister,
+) ([]string, []ProviderWarning, []string, error) {
 	if !gitMetadataSafeForSubprocessContext(ctx, repo) {
 		err := gitMetadataRefusalError(repo)
 		// No Git process is started. The fallback treats every ambiguous vendored
@@ -19844,22 +20286,25 @@ func worktreeSourceFilesWithLister(
 	trackedDirs, trackedErr := trackedDirSet(ctx, repo)
 	if trackedErr != nil {
 		if errors.Is(trackedErr, gitutil.ErrWorktreeListingTruncated) || errors.Is(trackedErr, errTrackedDirectoryBound) {
-			return nil, nil, fmt.Errorf("list Git index paths: %w", trackedErr)
+			return nil, nil, nil, fmt.Errorf("list Git index paths: %w", trackedErr)
 		}
 		if repositoryHasGitMetadata(repo) {
 			dirTracked := func(string) bool { return true }
 			return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, false, trackedErr)
 		}
 		dirTracked := func(string) bool { return false }
-		return walkWorktreeFiles(ctx, repo, ignores, dirTracked, ledger)
+		return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false)
 	}
 	dirTracked := func(rel string) bool {
 		_, ok := trackedDirs[rel]
 		return ok
 	}
-	if err := gitWorktreeSafeBeforeListing(ctx, repo); err != nil {
+	// A mount point inside the worktree is always reported with a non-nil
+	// decline, so Git never enumerates a tree that contains one; the fallback
+	// below repeats the preflight and prunes the mount points it finds.
+	if _, err := gitWorktreeSafeBeforeListing(ctx, repo); err != nil {
 		if errors.Is(err, errGitWorktreeFallbackUnsafe) {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, true, err)
 	}
@@ -19870,12 +20315,12 @@ func worktreeSourceFilesWithLister(
 		// path would leave the identical blind spot behind wherever Git cannot
 		// enumerate the tree.
 		if errors.Is(err, gitutil.ErrWorktreeListingTruncated) {
-			return nil, nil, fmt.Errorf("list Git worktree paths: %w", err)
+			return nil, nil, nil, fmt.Errorf("list Git worktree paths: %w", err)
 		}
 		if repositoryHasGitMetadata(repo) {
 			return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, true, err)
 		}
-		return walkWorktreeFiles(ctx, repo, ignores, dirTracked, ledger)
+		return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false)
 	}
 	// Git listed the tree, so it has already applied the checkout's own
 	// .git/info/exclude to the only content that list governs — untracked files.
@@ -19899,7 +20344,7 @@ func worktreeSourceFilesWithLister(
 		// when such a file was supplied.
 		ignored, ignoredErr := gitutil.ListIgnoredWorktreeFiles(ctx, repo)
 		if ignoredErr != nil {
-			return nil, nil, fmt.Errorf("list ignored Git worktree paths for explicit includes: %w", ignoredErr)
+			return nil, nil, nil, fmt.Errorf("list ignored Git worktree paths for explicit includes: %w", ignoredErr)
 		}
 		for _, rel := range ignored {
 			if finalIgnores.Reincluded(filepath.ToSlash(rel), false) {
@@ -19929,11 +20374,11 @@ func worktreeSourceFilesWithLister(
 		ctx, repo, maxNestedIgnoreFiles, includeEveryNestedIgnore,
 	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list worktree nested ignore files: %w", err)
+		return nil, nil, nil, fmt.Errorf("list worktree nested ignore files: %w", err)
 	}
 	vendorRules, err := worktreeVendorIgnoreRules(repo, ignores, nestedIgnores)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	// Every `gitdir:` pointer this listing can reach is resolved before any
 	// verdict is asked, so the answer cannot depend on listing order.
@@ -19949,7 +20394,7 @@ func worktreeSourceFilesWithLister(
 	// failures must be reported rather than silently admitting index symlinks.
 	indexNonRegular, indexErr := gitutil.IndexNonRegularPaths(ctx, repo)
 	if indexErr != nil {
-		return nil, nil, fmt.Errorf("list Git index modes: %w", indexErr)
+		return nil, nil, nil, fmt.Errorf("list Git index modes: %w", indexErr)
 	}
 	// The index alone cannot tell a materialized symlink from a replaced one.
 	// Both leave mode 120000 in the index with an ordinary file on disk: the
@@ -19961,7 +20406,7 @@ func worktreeSourceFilesWithLister(
 	// thing a worktree listing promises not to do.
 	indexReplaced, err := gitutil.IndexReplacedNonRegularPaths(ctx, repo, indexNonRegular)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	kinds := make([]listedPathKind, len(listed))
 	var listedDirs []string
@@ -19993,7 +20438,7 @@ func worktreeSourceFilesWithLister(
 	gitDirs.unlistedRoots, gitDirs.gitAnsweredRoots = gitSweepRootsFromGit(ctx, repo, gitDirs)
 	gitDirs.observeListedPaths(listed, listedDirs)
 	if err := gitDirs.listedObservationError(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	paths := make([]string, 0, len(listed))
 	seen := make(map[string]struct{}, len(listed))
@@ -20042,11 +20487,11 @@ func worktreeSourceFilesWithLister(
 		paths = append(paths, rel)
 	}
 	if err := gitDirs.listedObservationError(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	sort.Strings(paths)
 	warnings := append(gitDirs.sweepWarnings(), gitDirs.sweepUnreadableDirWarning()...)
-	return paths, warnings, nil
+	return paths, warnings, nil, nil
 }
 
 func includeEveryNestedIgnore(string) bool { return true }
@@ -20218,26 +20663,33 @@ func listingOrderKey(entry fs.DirEntry) string {
 // narrower test, and not every ignored path, is what this mode can disclose
 // honestly.
 func walkWorktreeFiles(ctx context.Context, repo string, ignores ignoreMatcher, dirTracked func(string) bool, ledger *repoIgnoreLedger) ([]string, []ProviderWarning, error) {
-	return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false)
+	paths, warnings, _, err := walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false)
+	return paths, warnings, err
 }
 
 // hasGitIndex licenses preserving the outer Git repository's nested boundaries.
 // A non-Git workspace may intentionally contain multiple independent projects;
 // its dirTracked=false also drives vendor policy, not proof of outer ownership.
-func walkWorktreeFilesWithGitScope(ctx context.Context, repo string, ignores ignoreMatcher, dirTracked func(string) bool, ledger *repoIgnoreLedger, hasGitIndex bool) ([]string, []ProviderWarning, error) {
+//
+// It also returns the mount points the walk pruned, for the source reader that
+// must refuse them too.
+func walkWorktreeFilesWithGitScope(ctx context.Context, repo string, ignores ignoreMatcher, dirTracked func(string) bool, ledger *repoIgnoreLedger, hasGitIndex bool) ([]string, []ProviderWarning, []string, error) {
 	// Every filesystem fallback enters through here, including paths selected
 	// before Git's index listing succeeds. Require the same complete held-root
 	// safety proof so an earlier Git failure cannot bypass mount detection.
-	if err := EnsureWorktreeSafeForFilesystemTraversal(ctx, repo); err != nil {
-		return nil, nil, err
+	// The mount points that proof skipped are handed to the walk, which prunes
+	// them unread; the walk itself does not detect mounts.
+	mounts, err := EnsureWorktreeSafeForFilesystemTraversal(ctx, repo)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	var paths []string
-	warnings, err := visitWalkWorktreeFiles(ctx, repo, ignores, dirTracked, ledger, hasGitIndex, func(rel string) bool {
+	warnings, err := visitWalkWorktreeFiles(ctx, repo, ignores, dirTracked, ledger, hasGitIndex, mounts, func(rel string) bool {
 		paths = append(paths, rel)
 		return true
 	})
 	sort.Strings(paths)
-	return paths, warnings, err
+	return paths, warnings, mounts, err
 }
 
 // visitWalkWorktreeFiles is the non-Git provider walk with a streaming sink.
@@ -20250,9 +20702,10 @@ func visitWalkWorktreeFiles(
 	dirTracked func(string) bool,
 	ledger *repoIgnoreLedger,
 	hasGitIndex bool,
+	mounts []string,
 	visit func(string) bool,
 ) ([]ProviderWarning, error) {
-	return visitWalkWorktreeFilesWithRawLimit(ctx, repo, ignores, dirTracked, ledger, hasGitIndex, 0, visit)
+	return visitWalkWorktreeFilesWithRawLimit(ctx, repo, ignores, dirTracked, ledger, hasGitIndex, mounts, 0, visit)
 }
 
 var errWorktreeRawPathLimit = errors.New("filesystem worktree raw path limit exceeded")
@@ -20323,12 +20776,13 @@ func visitWalkWorktreeFilesWithRawLimit(
 	dirTracked func(string) bool,
 	ledger *repoIgnoreLedger,
 	hasGitIndex bool,
+	mounts []string,
 	rawPathLimit int,
 	visit func(string) bool,
 ) ([]ProviderWarning, error) {
 	stack := newNestedIgnoreStack(repo, ignores)
 	defer stack.close()
-	gitDirs := newGitDirExcluder(ctx, repo)
+	gitDirs := newGitDirExcluderSkippingMounts(ctx, repo, mounts)
 	root, err := os.OpenRoot(repo)
 	if err != nil {
 		return nil, err
@@ -20338,6 +20792,8 @@ func visitWalkWorktreeFilesWithRawLimit(
 	if !budget.admitDirectory("") {
 		return nil, errWorktreeWalkDirectoryBound
 	}
+	skippedMounts := gitDirs.skippedMounts
+	stack.skippedMounts = skippedMounts
 	var paths []string
 	frames := []worktreeWalkFrame{{rel: ""}}
 	var walkErr error
@@ -20350,6 +20806,18 @@ func visitWalkWorktreeFilesWithRawLimit(
 		if !frame.ready {
 			rel := frame.rel
 			name := path.Base(rel)
+			// A mount point the preflight skipped is pruned before anything at or
+			// below it is read: not its `.git` pointer, not its .gitignore, not
+			// its entries. Like an unreadable directory, it may hide a `gitdir:`
+			// pointer naming a directory elsewhere in the tree, so it counts as
+			// hidden evidence for promoteUnverifiedGitDirs' fail-closed exclusion,
+			// and the omission is disclosed.
+			if _, mounted := skippedMounts[rel]; mounted && rel != "" {
+				gitDirs.hiddenEvidence++
+				gitDirs.noteSkippedMountDir(rel)
+				frames = frames[:len(frames)-1]
+				continue
+			}
 			// A directory's own `.git` pointer is read on the way in, before any
 			// of its children are visited, so a `--separate-git-dir` target
 			// beside it is already known when the walk reaches it.
@@ -20583,6 +21051,7 @@ func visitWalkWorktreeFilesWithRawLimit(
 	}
 	sort.Strings(paths)
 	warnings := append(gitDirs.sweepWarnings(), gitDirs.unreadableWalkWarning()...)
+	warnings = append(warnings, gitDirs.skippedMountWarning()...)
 	warnings = append(warnings, gitDirs.unreadableIgnorePolicyWarning()...)
 	warnings = append(warnings, gitDirs.sweepUnreadableDirWarning()...)
 	for _, rel := range paths {
@@ -27609,10 +28078,8 @@ func findMatchingStaticDelimiter(expr string, start int, open, close rune) int {
 	quote := rune(0)
 	escaped := false
 	templateDepth := 0
-	for i, r := range expr {
-		if i < start {
-			continue
-		}
+	for off, r := range expr[start:] {
+		i := start + off
 		if quote != 0 {
 			if escaped {
 				escaped = false
@@ -28311,7 +28778,8 @@ func pythonRouteDecoratorsNearSymbol(content string, symbol SymbolRecord) []pyth
 	if symbol.StartLine <= 0 {
 		return nil
 	}
-	lines, index := splitLineWindow(content, symbol.StartLine-1, annotationScanLines)
+	// The scan walks up from the declaration's own line, below every decorator.
+	lines, index := splitLineWindow(content, relationStartLine(symbol)-1, annotationScanLines)
 	seen := map[string]bool{}
 	var routes []pythonRouteDecorator
 	for i := index; i >= 0 && index-i <= annotationScanLines; i-- {
@@ -28880,7 +29348,8 @@ func annotationRouteLiteralsNearSymbol(content string, symbol SymbolRecord, spri
 	if springOnly {
 		return springAnnotationRouteLiteralsAroundSymbol(content, symbol)
 	}
-	lines, index := splitLineWindow(content, symbol.StartLine-1, annotationScanLines)
+	// The scan walks up from the declaration's own line, below every decorator.
+	lines, index := splitLineWindow(content, relationStartLine(symbol)-1, annotationScanLines)
 	seen := map[string]struct{}{}
 	for i := index; i >= 0 && index-i <= annotationScanLines; i-- {
 		line := strings.TrimSpace(lines[i])
@@ -29428,11 +29897,22 @@ func exactSymbolSource(content string, symbol SymbolRecord) (string, bool) {
 }
 
 func symbolBlockFromLines(lines []string, symbol SymbolRecord) string {
-	start := symbol.StartLine - 1
+	return lineBlock(lines, symbol.StartLine, symbol.EndLine)
+}
+
+// relationBlockFromLines is the part of symbol's block that relation scans read: from
+// relationStartLine, so the decorators or template heads at the top of its span are left out.
+func relationBlockFromLines(lines []string, symbol SymbolRecord) string {
+	return lineBlock(lines, relationStartLine(symbol), symbol.EndLine)
+}
+
+// lineBlock joins the 1-based lines first..last, clamped to lines.
+func lineBlock(lines []string, first, last int) string {
+	start := first - 1
 	if start < 0 {
 		start = 0
 	}
-	end := symbol.EndLine
+	end := last
 	if end > len(lines) {
 		end = len(lines)
 	}
@@ -29655,6 +30135,26 @@ func absoluteRepoPath(repo string) string {
 		return repo
 	}
 	return absolute
+}
+
+// repoKeyStrict is repoKey for a caller that keeps the answer it keys: metadata git may not run on,
+// or a failed remote lookup, is an error rather than the local/<basename> fallback. A repository
+// with no remote configured is not a failure and keys as local/<basename>, as in repoKey.
+func repoKeyStrict(ctx context.Context, repo string) (string, error) {
+	repo = absoluteRepoPath(repo)
+	if !gitMetadataSafeForSubprocessContext(ctx, repo) {
+		return "", gitMetadataRefusalError(repo)
+	}
+	urls, err := gitutil.RemoteURLsStrict(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	for _, remoteURL := range urls {
+		if key, ok := githubRepoKey(remoteURL); ok {
+			return key, nil
+		}
+	}
+	return "local/" + filepath.Base(repo), nil
 }
 
 func githubRemoteURLs(ctx context.Context, repo string) []string {

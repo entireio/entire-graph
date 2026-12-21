@@ -31,11 +31,10 @@ func AnalyzeGitRange(ctx context.Context, repo, base, head string, paths []strin
 // AnalyzeOptions configures optional semantic diff behavior.
 type AnalyzeOptions struct {
 	Progress func(AnalyzeProgressEvent)
-	// MaxDuration is the overall wall-clock budget for the analysis. When it
-	// runs out the analysis stops cleanly and returns the partial result built
-	// so far, with machine-readable W_ANALYSIS_BUDGET_EXCEEDED warnings
-	// enumerating what was skipped. Zero means no budget (historical
-	// behavior).
+	// MaxDuration sets a time budget for analysis. Zero disables the budget.
+	// If work is skipped, the partial result includes W_ANALYSIS_BUDGET_EXCEEDED
+	// warnings. The budget does not limit how long the caller can spend writing
+	// that result to a stalled output stream.
 	MaxDuration time.Duration
 }
 
@@ -793,6 +792,9 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		return Result{}, err
 	}
 	emitProgress("complete", len(changed), len(changed))
+	// Every warning is in; stamp each one's effect_scope here, once, rather
+	// than at each of the builders above.
+	result.Warnings = withWarningEffectScopes(result.Warnings)
 	return result, nil
 }
 
@@ -1030,6 +1032,8 @@ func parseFailureWarning(path string, status ParseStatus, outcome diffParseOutco
 	switch {
 	case outcome == diffSuppressed && code == "E_PARSE_TIMEOUT":
 		effect = "file diff suppressed; changes omitted because parser time budget was exceeded"
+	case outcome == diffSuppressed && status.GrammarGap:
+		effect = "file diff suppressed; the file is valid Go (go/parser accepts it), but the bundled tree-sitter Go grammar recovered no declarations from it on one side, so its changes are omitted"
 	case outcome == diffSuppressed:
 		effect = "file diff suppressed; changes omitted because the file could not be parsed"
 	case outcome == diffEntitiesSkipped:
@@ -1044,6 +1048,8 @@ func parseFailureWarning(path string, status ParseStatus, outcome diffParseOutco
 		// this outcome, so what is omitted is a real change below the limit,
 		// not a phantom one.
 		effect = "diff kept, but declarations nested deeper than the parser walk limit were not compared on one side; only changes visible on both sides are reported, so an addition or removal below the limit is omitted"
+	case status.GrammarGap:
+		effect = "the file is valid Go (go/parser accepts it) that the bundled tree-sitter Go grammar cannot fully parse on one side; diff kept, but changes inside the construct the grammar could not parse may be missing or reported as phantom changes"
 	default:
 		effect = "file parsed with syntax errors on one side; diff kept but may be incomplete or contain phantom changes"
 	}

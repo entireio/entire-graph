@@ -76,8 +76,17 @@
       "tree_sitter/parser.h"
     ],
     "abi": 14,
-    "local_changes": true,
-    "note": "the last ABI-14 generation; scanner.h is upstream's common/scanner.h, and scanner.c's include was rewritten from \"../../common/scanner.h\" to \"scanner.h\", which a refresh must redo by hand"
+    "note": "this revision was chosen as upstream's last ABI-14 generation; since the parser is now regenerated (tree-sitter-cli 0.24.6 matches the vendored files), it can be upgraded to a newer revision if desired. scanner.h is upstream's common/scanner.h, copied from the revision being vendored, and fsharp/scanner-header.patch points scanner.c's include at it; if upstream moves that header or changes the include, the refresh fails and local_build needs updating",
+    "local_build": {
+      "copy": [
+        {
+          "from": "common/scanner.h",
+          "to": "src/scanner.h"
+        }
+      ],
+      "patch": "fsharp/scanner-header.patch",
+      "tree_sitter_cli": "0.24.6"
+    }
   },
   {
     "language": "haskell",
@@ -154,6 +163,44 @@
     ],
     "abi": 14,
     "note": "upstream's tree_sitter/array.h was not vendored; a refresh adds it"
+  },
+  {
+    "language": "rust",
+    "url": "https://github.com/tree-sitter/tree-sitter-rust",
+    "reference": "v0.24.2",
+    "revision": "77a3747266f4d621d0757825e6b11edcbf991ca5",
+    "files": [
+      "LICENSE",
+      "parser.c",
+      "scanner.c",
+      "tree_sitter/alloc.h",
+      "tree_sitter/array.h",
+      "tree_sitter/parser.h"
+    ],
+    "abi": 14,
+    "local_build": {
+      "tree_sitter_cli": "0.27.2"
+    }
+  },
+  {
+    "language": "sql",
+    "url": "https://github.com/DerekStride/tree-sitter-sql",
+    "reference": "v0.3.13",
+    "revision": "4cd7224bfcf1fee23227c4d626760341c9b26772",
+    "files": [
+      "LICENSE",
+      "parser.c",
+      "scanner.c",
+      "tree_sitter/alloc.h",
+      "tree_sitter/array.h",
+      "tree_sitter/parser.h"
+    ],
+    "abi": 14,
+    "note": "sql/compatibility.patch supports qualified ALTER TYPE names and preserves PostgreSQL identifiers and aliases (see sql/README.md)",
+    "local_build": {
+      "patch": "sql/compatibility.patch",
+      "tree_sitter_cli": "0.24.7"
+    }
   },
   {
     "language": "swift",

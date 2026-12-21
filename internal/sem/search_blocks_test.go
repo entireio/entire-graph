@@ -167,7 +167,7 @@ func TestSignatureTypeFundingNeverDisplacesTheCoveringTest(t *testing.T) {
 		Name: "Edit", FilePath: "src/edit.go", StartLine: 3,
 		Fields: []string{"content string", "span TextRange"}, FieldsTotal: 2,
 	}}
-	kept, seated := fundSearchSignatureTypes(results, block, searchEnclosureHeadRanks)
+	kept, seated := fundSearchSignatureTypes(results, block, searchEnclosureHeadRanks, nil)
 	if len(seated) == 0 {
 		t.Fatal("the signature-type block could not be funded from a redundant tail locator")
 	}

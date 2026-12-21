@@ -92,7 +92,12 @@ store as a JSON descriptor without building it. Consumers open read-only and
 verify the entry digest; see [the store contract](docs/store-contract.md).
 `--ignore-file` and `--include-file` are repeatable and must match the indexed
 policy. `--cache-dir` selects its cache root. Missing stores report
-`store_unavailable=true`; build with `ENTIRE_GRAPH_SEARCH_STORE=1 entire graph index --head`.
+`store_unavailable=true`; build with `entire graph index --head`. The store is
+written by default. `ENTIRE_GRAPH_SEARCH_STORE=0` disables automatic reads and
+writes. Explicit `store` and `context` requests can still read an existing store.
+If `index`, a lookup or a query cannot write the store, the command still
+succeeds with a `W_SEARCH_STORE_UNAVAILABLE` warning. Lookups then load
+the full snapshot.
 
 ### context — bounded task context from the code store
 
@@ -192,14 +197,20 @@ The legacy 1:1 model (`--verbose`, `estimated_savings_*`) assumes each observed 
 exploration result, priced using that session's average exploration bytes/result, then subtracts
 graph result bytes. The 1:1 substitution is unvalidated; bytes/4 is only a rough token estimate.
 Queries, output truncation and task quality are not controlled, so this does not establish causal
-savings. `estimated_savings_est_tokens_unfloored` keeps negative sessions (the status line reads
-it), and `sessions_with_savings_comparison` distinguishes an available zero from no comparison.
+savings. `estimated_savings_est_tokens_unfloored` keeps negative sessions, and
+`sessions_with_savings_comparison` distinguishes an available zero from no comparison. The status
+line reads `modeled_balance_est_tokens` (net, signed) and `gross_covered_est_tokens` (gross).
 Legacy positive-only savings, percentage and graph-first JSON fields remain for compatibility;
 they are not human-facing evidence of savings or behavior. No network; local parse-cache writes
 can be disabled with `--no-cache`.
 `--transcript <path>` narrows
 the whole report to one session (that transcript plus its `<session>/subagents/*.jsonl`), which is
-what `scripts/entire-graph-statusline.sh` renders as a live Claude Code status line badge.
+the scope `entire graph statusline` renders as a live Claude Code status line, in tokens only,
+after the indexed graph's size (`N nodes | M edges`, shown only when HEAD itself is indexed).
+The status line is opt-in: `entire graph setup` asks at a terminal (default no) before installing
+it in `.claude/settings.local.json`, and never when another settings scope already defines one;
+`entire graph setup --statusline` installs it without asking, overriding a shared or user line,
+and `entire graph setup --no-statusline` skips it.
 
 **When:** a human asks what the graph is buying them. Agents should not run it as part of a coding task.
 
@@ -260,6 +271,11 @@ mise run check   # fmt + vet + race tests + build
 ```
 
 Contract rules that must not break: schema `1.x` is frozen and additive-only (`docs/adr/0001-ga-schema-contract.md`); the provider is **no-egress** (never add remote fetches, hosted API calls, telemetry, or runtime grammar downloads); `compound-v1` symbol IDs must stay stable across ordinary edits, and any parser change that RE-KEYS existing symbols must bump `IdentityRevision` (`internal/sem/provider.go`) in the same commit — the record and search caches are keyed on the git tree of the source, which a parser edit does not change, so without the bump upgraded users keep being served the old symbols from a stale cache and the fix is invisible; unsupported/unparseable files must surface as machine-readable partial failures, never silent drops. All logic lives under `internal/` (`sem` = parsing/graph/search, `cli` = hand-rolled dispatch, `gitutil` = git subprocess); `cmd/entire-graph/main.go` is a thin entry point. The plugin manifest (`entire-plugin.yml`) registers the subcommand `graph`, so users type `entire graph ...`. This project was **previously named `entire-sem`** — do not reintroduce the old name. **Entire Brain** (`entire-brain`) is the separate downstream consumer of this provider's NDJSON — not an old name for this project.
+
+For C++ member functions declared without a body, the ID includes a hash of
+the emitted `signature` even for a lone declaration. Inserting or reordering
+distinct overloads preserves existing IDs. Changing the emitted `signature`
+changes that declaration’s ID.
 
 ### Working in a scratch worktree: adopt the session first
 

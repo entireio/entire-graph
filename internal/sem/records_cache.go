@@ -51,7 +51,17 @@ import (
 // replays its summary, which lacks W_COCHANGE_HISTORY_UNAVAILABLE: the silent
 // drop the warning exists to end.
 // v24 retires body-laden Julia signatures and module DATA_FLOWS edges.
-const providerRecordsCacheVersion = "provider-records-v24-" + IdentityRevision
+// v25 retires summaries that report valid Go the bundled grammar cannot fully
+// parse as an E_PARSE_ERROR partial failure; this build reports it as a
+// W_GO_GRAMMAR_GAP warning, and a replayed v24 summary would keep the failure.
+// v26 retires streams built from an ignore file whose first bytes are a UTF-8
+// byte-order mark, which used to leave that mark on the first pattern and so
+// matched nothing. Such a stream carries files the repository asked to
+// exclude, and the ignore file's bytes -- which are in the key -- are the same
+// before and after the fix, so only the namespace can keep it from being
+// replayed.
+// v27 retires streams missing evidence from a second DATA_FLOWS producer.
+const providerRecordsCacheVersion = "provider-records-v27-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+
@@ -274,6 +284,7 @@ func BeginProviderRecordsCache(ctx context.Context, repo, providerVersion, commi
 	if err != nil {
 		return nil, err
 	}
+	noteCacheVersionUse(cacheDir, "records", providerRecordsCacheVersion)
 	transaction.enabled = true
 	return transaction, nil
 }

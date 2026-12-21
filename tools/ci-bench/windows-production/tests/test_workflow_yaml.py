@@ -26,7 +26,7 @@ class WorkflowYamlTests(unittest.TestCase):
         self.assertEqual(
             jobs["build"]["strategy"]["matrix"]["os"], ["ubuntu-latest", "macos-latest", "windows-latest"]
         )
-        self.assertEqual(jobs["lint"]["steps"][1]["with"], {"go-version": "1.27.x"})
+        self.assertEqual(jobs["lint"]["steps"][1]["with"], {"go-version-file": "go.mod"})
         self.assertIs(jobs["macos-test-shards"]["strategy"]["fail-fast"], False)
         self.assertIsInstance(jobs["macos-test-shards"]["timeout-minutes"], int)
         script = jobs["macos-test"]["steps"][-1]["run"]
