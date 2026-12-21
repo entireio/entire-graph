@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "2ed92f1cbd85",
+  "strategy": "manual-commit",
+  "branch": "codex/merge-data-flow-evidence",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/diagnostic_scope.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/2e/d92f1cbd85/0/metadata.json",
+      "transcript": "/2e/d92f1cbd85/0/full.jsonl",
+      "compact_transcript": "/2e/d92f1cbd85/0/transcript.jsonl",
+      "content_hash": "/2e/d92f1cbd85/0/content_hash.txt",
+      "prompt": "/2e/d92f1cbd85/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 22033,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3331655,
+    "output_tokens": 4637,
+    "api_call_count": 34,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 5431,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 18,
+      "credentialed_uri": 10,
+      "entropy": 5454,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
