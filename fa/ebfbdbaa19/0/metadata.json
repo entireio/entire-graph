@@ -1,0 +1,74 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "faebfbdbaa19",
+  "session_id": "01a28f46-01a7-74c1-b01a-6cfb606ff689",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-21T15:44:45.537341Z",
+  "branch": "codex/graph-rust-core-spike",
+  "checkpoints_count": 1,
+  "save_step_count": 2,
+  "files_touched": [
+    "internal/sem/search.go",
+    "internal/sem/search_closedset.go",
+    "internal/sem/search_related.go",
+    "internal/sem/search_scan.go",
+    "internal/sem/search_scan_test.go",
+    "internal/sem/search_sigtypes.go",
+    "internal/sem/search_store_lazy.go",
+    "internal/sem/search_store_lazy_test.go",
+    "internal/sem/search_symbol_index.go",
+    "internal/sem/search_typecard.go",
+    "internal/sem/search_warm_full_parity_test.go"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "aff7510a696d",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 100203,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 19315518,
+    "output_tokens": 20053,
+    "api_call_count": 123,
+    "subagent_tokens": {
+      "input_tokens": 307868,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 38970687,
+      "output_tokens": 48752,
+      "api_call_count": 244
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 3649048,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 464353426,
+    "output_tokens": 698995,
+    "api_call_count": 3266,
+    "subagent_tokens": {
+      "input_tokens": 6417034,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 658868215,
+      "output_tokens": 1019361,
+      "api_call_count": 4964
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 2594,
+    "layers": {
+      "betterleaks": 17,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2669,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 32
+  }
+}

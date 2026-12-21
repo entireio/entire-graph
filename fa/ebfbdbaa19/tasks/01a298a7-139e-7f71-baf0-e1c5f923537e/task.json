@@ -1,0 +1,17 @@
+{
+  "tool_use_id": "01a298a7-139e-7f71-baf0-e1c5f923537e",
+  "agent_id": "01a298a7-139e-7f71-baf0-e1c5f923537e",
+  "subagent_type": "worker",
+  "files": [
+    "internal/sem/search_warm_full_parity_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 51419,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7360687,
+    "output_tokens": 7173,
+    "api_call_count": 55
+  },
+  "started_at": "2026-12-21T13:50:18.585548+01:00",
+  "completed_at": "2026-12-21T16:31:12.305925+01:00"
+}

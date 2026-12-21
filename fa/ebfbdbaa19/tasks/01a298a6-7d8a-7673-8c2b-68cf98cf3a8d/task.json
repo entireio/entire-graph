@@ -1,0 +1,17 @@
+{
+  "tool_use_id": "01a298a6-7d8a-7673-8c2b-68cf98cf3a8d",
+  "agent_id": "01a298a6-7d8a-7673-8c2b-68cf98cf3a8d",
+  "subagent_type": "worker",
+  "files": [
+    "internal/sem/search.go"
+  ],
+  "token_usage": {
+    "input_tokens": 121995,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 17011634,
+    "output_tokens": 22831,
+    "api_call_count": 97
+  },
+  "started_at": "2026-12-21T13:49:38.573037+01:00",
+  "completed_at": "2026-12-21T16:31:12.301347+01:00"
+}

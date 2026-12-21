@@ -1,0 +1,58 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "faebfbdbaa19",
+  "strategy": "manual-commit",
+  "branch": "codex/graph-rust-core-spike",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/search.go",
+    "internal/sem/search_closedset.go",
+    "internal/sem/search_related.go",
+    "internal/sem/search_scan.go",
+    "internal/sem/search_scan_test.go",
+    "internal/sem/search_sigtypes.go",
+    "internal/sem/search_store_lazy.go",
+    "internal/sem/search_store_lazy_test.go",
+    "internal/sem/search_symbol_index.go",
+    "internal/sem/search_typecard.go",
+    "internal/sem/search_warm_full_parity_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/fa/ebfbdbaa19/0/metadata.json",
+      "transcript": "/fa/ebfbdbaa19/0/full.jsonl",
+      "compact_transcript": "/fa/ebfbdbaa19/0/transcript.jsonl",
+      "content_hash": "/fa/ebfbdbaa19/0/content_hash.txt",
+      "prompt": "/fa/ebfbdbaa19/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 100203,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 19315518,
+    "output_tokens": 20053,
+    "api_call_count": 123,
+    "subagent_tokens": {
+      "input_tokens": 307868,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 38970687,
+      "output_tokens": 48752,
+      "api_call_count": 244
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 2594,
+    "layers": {
+      "betterleaks": 17,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2669,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
