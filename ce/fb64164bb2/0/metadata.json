@@ -1,0 +1,92 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "cefb64164bb2",
+  "session_id": "01a28f46-01a7-74c1-b01a-6cfb606ff689",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-21T17:40:48.281927Z",
+  "branch": "codex/graph-rust-core-spike",
+  "checkpoints_count": 3,
+  "save_step_count": 1,
+  "files_touched": [
+    "cmd/entire-graph/main.go",
+    "docs/operations.md",
+    "internal/cli/index.go",
+    "internal/membudget/budget.go",
+    "internal/membudget/budget_test.go",
+    "internal/membudget/peers_other.go",
+    "internal/membudget/peers_unix.go",
+    "internal/membudget/peers_unix_test.go",
+    "internal/membudget/platform_darwin.go",
+    "internal/membudget/platform_darwin_test.go",
+    "internal/membudget/platform_linux.go",
+    "internal/membudget/platform_linux_test.go",
+    "internal/membudget/platform_other.go",
+    "internal/sem/cache_entry.go",
+    "internal/sem/index_spool.go",
+    "internal/sem/index_spool_encode.go",
+    "internal/sem/index_spool_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/provider_parallel.go",
+    "internal/sem/provider_parallel_test.go",
+    "internal/sem/search.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/search_mirror_dedup.go",
+    "internal/sem/search_mirror_dedup_test.go",
+    "internal/sem/search_near_dupe.go",
+    "internal/sem/search_near_dupe_test.go",
+    "internal/sem/search_scan.go",
+    "internal/sem/search_scan_test.go",
+    "internal/sem/search_store.go"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "82cc8e3078d1",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 270637,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 36945153,
+    "output_tokens": 56080,
+    "api_call_count": 249,
+    "subagent_tokens": {
+      "input_tokens": 367050,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 30857605,
+      "output_tokens": 47200,
+      "api_call_count": 253
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 3919685,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 501298579,
+    "output_tokens": 755075,
+    "api_call_count": 3515,
+    "subagent_tokens": {
+      "input_tokens": 6784084,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 689725820,
+      "output_tokens": 1066561,
+      "api_call_count": 5217
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 2626,
+    "layers": {
+      "betterleaks": 17,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2702,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 35
+  }
+}

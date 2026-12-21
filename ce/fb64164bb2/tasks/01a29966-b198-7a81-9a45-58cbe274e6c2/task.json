@@ -1,0 +1,18 @@
+{
+  "tool_use_id": "01a29966-b198-7a81-9a45-58cbe274e6c2",
+  "agent_id": "01a29966-b198-7a81-9a45-58cbe274e6c2",
+  "subagent_type": "worker",
+  "files": [
+    "internal/membudget/platform_linux.go",
+    "internal/membudget/platform_linux_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 83847,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4614845,
+    "output_tokens": 10027,
+    "api_call_count": 55
+  },
+  "started_at": "2026-12-21T17:19:34.634672+01:00",
+  "completed_at": "2026-12-21T18:40:41.953132+01:00"
+}

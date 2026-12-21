@@ -1,0 +1,21 @@
+{
+  "tool_use_id": "01a29946-e5f2-70f2-a7aa-aad875b78dce",
+  "agent_id": "01a29946-e5f2-70f2-a7aa-aad875b78dce",
+  "subagent_type": "default",
+  "files": [
+    "internal/sem/search.go",
+    "internal/sem/search_scan.go",
+    "internal/sem/search_mirror_dedup_test.go",
+    "internal/sem/search_near_dupe_test.go",
+    "internal/sem/search_scan_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 111262,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 12187189,
+    "output_tokens": 12155,
+    "api_call_count": 82
+  },
+  "started_at": "2026-12-21T16:44:52.180186+01:00",
+  "completed_at": "2026-12-21T17:12:38.431042+01:00"
+}
