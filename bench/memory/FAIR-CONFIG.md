@@ -289,8 +289,8 @@ Only mem0's re-run is free. The other five cost their ingest again — for eg th
 - `code_md5` — the 16-entry reconstructed-harness map in B9, including the Entra helper and
   dependency lock
 - `implementations` — the resolved path and sha256 of every backend build the run actually
-  executed (`ENTIRE_GRAPH_BIN`, `CMM_BIN`, `GRAPHIFY_PYTHON`, and the git state of
-  `GRAPHIFY_SOURCE`), with `source` naming where the name came from (the env override, or the
+  executed (`ENTIRE_GRAPH_BIN`, `CMM_BIN`, `GRAPHIFY_PYTHON`, and the Git state or
+  [copied source digest](README.md#copied-graphify-source) of `GRAPHIFY_SOURCE`), with `source` naming where the name came from (the env override, or the
   arm client's own default read from the module the run imported) and `resolved_via` whether it
   was already a path or was looked up on PATH. Digests are cached by file identity (device,
   inode, size, mtime) rather than by path, so a binary rebuilt between the four capture sites
@@ -366,14 +366,14 @@ ac2f46c9f0da1639477a737363745935  benchmarks/common/cmm_client.py
 46b628c9f8f53f84f6c2ce07f07ba318  benchmarks/common/entire_client.py
 3f7d918dc36ccc066ebdd4cbad3e80dc  benchmarks/common/entra_auth.py
 09fbe01db20aa425981f80f7c33a4fd8  benchmarks/common/graphify_client.py
-592bbcc560b15b88aabb2c9d0280380f  benchmarks/common/llm_client.py
-bb763cabd9e586cf9aa2699c67f96358  benchmarks/common/mem0_client.py
+4c25e2f22760b34ffd7317b0cf7070f7  benchmarks/common/llm_client.py
+6030d538ed279b680d20528193c468af  benchmarks/common/mem0_client.py
 abdbb9f272e4265153b7e3e71837007e  benchmarks/common/metrics.py
-6c660b643312e516220c07e5adec276d  benchmarks/common/runmeta.py
+35eeb4b56663e00af2c6648617c1bcad  benchmarks/common/runmeta.py
 7083a692eecbee5f73834e8f1d7f6804  benchmarks/common/test_bm25_client.py
 4fc59cb9e449551eac2b31b35230b0dd  benchmarks/common/utils.py
 8e0106beab951536141d39bf88d9ea27  benchmarks/locomo/prompts.py
-c3331bce8631d07cf69ae94cb82f821c  benchmarks/locomo/run.py
+fda0defba2de987f78884d96a9aafc42  benchmarks/locomo/run.py
 180750bea9900b826dd5990fc9e16787  benchmarks/longmemeval/prompts.py
 632e01d52537e5b931994d61a246cd9b  benchmarks/longmemeval/run.py
 457fdc543b219ebf0cb67d7c4e911025  requirements-lock-py312.txt
