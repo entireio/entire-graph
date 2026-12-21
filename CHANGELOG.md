@@ -181,6 +181,13 @@ auto-generated notes on
 
 ### Fixed
 
+- The Graph Semantic Diff runner now selects pushes and publishes a
+  `Blast radius` monitor alongside its narrative. Git and Graph compare
+  the same commits from the merge base to the branch tip. The summary
+  flags textual fallback and incomplete coverage. The separate Trail
+  Summary runner returns Markdown on API requests after the platform
+  retired automatic writes to the trail description.
+
 - `DATA_FLOWS` edges now combine evidence from both endpoints. The stream
   emits each edge after scanning the later endpoint file. The eight-item
   limit and `evidence_dropped` count apply across both endpoints. Graph

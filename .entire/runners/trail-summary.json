@@ -21,13 +21,11 @@
   },
   "select": {
     "trigger_types": [
-      "api",
-      "push"
+      "api"
     ]
   },
   "output": {
     "adapter": "markdown",
-    "result_type": "trail_summary",
-    "trail_field": "body"
+    "result_type": "trail_summary"
   }
 }
