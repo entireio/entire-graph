@@ -185,7 +185,11 @@ func searchSignatureTypeSurface(
 		return nil
 	}
 	byShortName := map[string][]SymbolRecord{}
-	for symbol := range symbolsByID.all {
+	wanted := map[string]bool{}
+	for _, ref := range candidates {
+		wanted[ref.name] = true
+	}
+	for symbol := range symbolsByID.matching("name_fold", wanted) {
 		if typeLikeKind(symbol.Kind) {
 			byShortName[symbol.Name] = append(byShortName[symbol.Name], symbol)
 		}
@@ -328,10 +332,13 @@ func searchSignatureTypeMembers(
 		seen[key] = true
 		members[ownerID] = append(members[ownerID], member)
 	}
-	for symbol := range symbolsByID.all {
+	for symbol := range symbolsByID.matching("container_id", wanted) {
 		if symbol.ContainerID != "" {
 			add(symbol.ContainerID, symbol)
 		}
+	}
+	if symbolsByID != nil && symbolsByID.lazy != nil {
+		relations = symbolsByID.lazy.incident(wanted)
 	}
 	for _, relation := range relations {
 		if relation.Type != "CONTAINS" || relation.RelationScope != "extension" {

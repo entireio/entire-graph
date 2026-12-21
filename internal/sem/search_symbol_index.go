@@ -9,6 +9,7 @@ import (
 // searchSymbolIndex borrows the search's snapshot. Each ID stores one row
 // number, even when several symbols share an ID.
 type searchSymbolIndex struct {
+	lazy *lazySearchGraph
 	rows []SymbolRecord
 	byID map[string]int
 }
@@ -57,6 +58,9 @@ func (index *searchSymbolIndex) lookup(id string) (SymbolRecord, bool) {
 	if index != nil {
 		if row, ok := index.byID[id]; ok {
 			return index.rows[row], true
+		}
+		if index.lazy != nil {
+			return index.fetch(id)
 		}
 	}
 	return SymbolRecord{}, false

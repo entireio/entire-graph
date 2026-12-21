@@ -540,6 +540,7 @@ func searchRelatedSiblingSites(
 		if !known {
 			continue
 		}
+		symbolsByID.lazy.files(container.FilePath)
 		for _, member := range symbolsByFile[container.FilePath] {
 			if member.ContainerID != containerID || member.Name != anchor.Name {
 				continue

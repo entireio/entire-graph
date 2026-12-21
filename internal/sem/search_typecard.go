@@ -393,7 +393,7 @@ func resolveSearchTypeCardTargets(
 	}
 	byQualifiedName := map[string][]SymbolRecord{}
 	if len(wanted) > 0 {
-		for symbol := range symbolsByID.all {
+		for symbol := range symbolsByID.matching("qname_fold", wanted) {
 			if wanted[symbol.QualifiedName] {
 				byQualifiedName[symbol.QualifiedName] = append(
 					byQualifiedName[symbol.QualifiedName], symbol,
@@ -836,7 +836,7 @@ func searchTypeCardClosureIndex(
 		return nil
 	}
 	byName := map[string][]SymbolRecord{}
-	for symbol := range symbolsByID.all {
+	for symbol := range symbolsByID.matching("name_fold", wanted) {
 		if symbol.Name == "" || !searchTypeCardContainerKind(symbol.Kind) {
 			continue
 		}

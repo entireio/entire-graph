@@ -324,7 +324,7 @@ func searchClosedSetNamedTypes(
 		return nil
 	}
 	named := make([]SymbolRecord, 0, searchClosedSetTypeCandidates)
-	for symbol := range symbolsByID.all {
+	for symbol := range symbolsByID.matching("name_fold", tokens) {
 		if !searchClosedSetVariantSetKind(symbol.Kind) || !tokens[symbol.Name] {
 			continue
 		}
