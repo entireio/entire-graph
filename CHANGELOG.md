@@ -181,6 +181,11 @@ auto-generated notes on
 
 ### Fixed
 
+- `DATA_FLOWS` edges now combine evidence from both endpoints. The stream
+  emits each edge after scanning the later endpoint file. The eight-item
+  limit and `evidence_dropped` count apply across both endpoints. Graph
+  retires `W_DATA_FLOW_EVIDENCE_UNMERGED` and rebuilds older graph caches.
+
 - C++ parsing now recognizes libc++ namespace and declaration macros.
   Python parsing handles 3.14 template strings in declarations and import
   scopes. Graph rebuilds older caches at identity revision 17.

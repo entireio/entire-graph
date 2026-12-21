@@ -258,11 +258,6 @@ func TestDataFlowFlushesAfterSilentCallee(t *testing.T) {
 
 func checkMergedDataFlows(t *testing.T, snapshot ProviderSnapshot, want int) []RelationRecord {
 	t.Helper()
-	for _, warning := range snapshot.Header.Warnings {
-		if warning.Code == "W_DATA_FLOW_EVIDENCE_UNMERGED" {
-			t.Fatal(warning)
-		}
-	}
 	var flows []RelationRecord
 	for _, r := range snapshot.Relations {
 		if r.Type != "DATA_FLOWS" {
@@ -297,19 +292,10 @@ func bravo(a int, b int, c int, d int, e int, f int, g int, h int, i int, j int)
 
 	count := 0
 	err := StreamSnapshot(t.Context(), repo, "bounds-test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}, func(record any) error {
-		switch r := record.(type) {
-		case RelationRecord:
-			if r.Type == "DATA_FLOWS" {
-				count++
-				if len(r.Evidence) != dataFlowEvidenceLimit || r.EvidenceDropped != 11-dataFlowEvidenceLimit || !slices.Equal(r.WarningCodes, []string{evidenceTruncatedWarning}) {
-					t.Fatalf("incorrect combined cap: %+v", r)
-				}
-			}
-		case SnapshotSummary:
-			for _, warning := range r.Warnings {
-				if warning.Code == "W_DATA_FLOW_EVIDENCE_UNMERGED" {
-					t.Fatal(warning)
-				}
+		if r, ok := record.(RelationRecord); ok && r.Type == "DATA_FLOWS" {
+			count++
+			if len(r.Evidence) != dataFlowEvidenceLimit || r.EvidenceDropped != 11-dataFlowEvidenceLimit || !slices.Equal(r.WarningCodes, []string{evidenceTruncatedWarning}) {
+				t.Fatalf("incorrect combined cap: %+v", r)
 			}
 		}
 		return nil

@@ -264,6 +264,8 @@ unknown fields):
   edge after scanning the later endpoint file. Evidence follows file and
   symbol traversal order, then the canonical flow order within each symbol.
   The first flow determines `reason`, `confidence` and resolution metadata.
+  The provider [spills pending flows to local temporary storage](trust-and-security.md#what-it-writes)
+  above a shared memory budget. Spilling preserves the same order and evidence.
   The first eight flows fit on each edge. If more flows justify the edge,
   `EVIDENCE_TRUNCATED` marks the partial array and `evidence_dropped` counts
   the omitted flows across both endpoints. Absent and zero both mean that

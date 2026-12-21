@@ -1440,8 +1440,8 @@ func appendFailureClause(existing, incoming string) string {
 // known once the whole repository has been processed.
 //
 // Memory is bounded by the symbol/index metadata (no source content) plus the
-// relation dedup key set; it does not scale with held relation records or held
-// file contents.
+// relation dedup key set and a bounded buffer for pending DATA_FLOWS edges.
+// Larger frontiers spill to private temporary storage until the scan ends.
 func StreamSnapshot(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions, emit func(record any) error) error {
 	return streamSnapshotWithWorkerCount(ctx, repo, providerVersion, options, defaultProviderWorkerCount(), emit)
 }
@@ -1695,11 +1695,13 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			symbolsByID, filesByID = recordIndexes(files, recordsByFile, relationsShouldStop)
 		}
 		var relationFailures []PartialFailure
-		forEachRelation(ctx, sc.key, files, recordsByFile, cancellableRead, precomputedImports, spec, workers, relationsShouldStop, func(r RelationRecord) {
+		if err := forEachRelation(ctx, sc.key, files, recordsByFile, cancellableRead, precomputedImports, spec, workers, relationsShouldStop, func(r RelationRecord) {
 			emitRelation(r, symbolsByID, filesByID)
 		}, func(failure PartialFailure) {
 			relationFailures = append(relationFailures, failure)
-		})
+		}); err != nil {
+			return err
+		}
 		// A file can fail in both phases with the same code (a parse budget
 		// blown in the entity pass usually blows the relation-phase scope parse
 		// too): report one record per code+file, exactly as the cache-derived
@@ -4769,18 +4771,20 @@ func sameFileOverloadSet(candidates []SymbolRecord) ([]SymbolRecord, bool) {
 // buildRelations collects every relation, deduplicates (first occurrence wins,
 // in emission order), and sorts for stable output. Used by the in-memory
 // snapshot path; the streaming path uses forEachRelation directly.
-func buildRelations(ctx context.Context, repoKey string, files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent contentReader) []RelationRecord {
+func buildRelations(ctx context.Context, repoKey string, files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent contentReader) ([]RelationRecord, error) {
 	var relations []RelationRecord
-	forEachRelation(ctx, repoKey, files, recordsByFile, readContent, nil, resolveProfile(ProfileFull), defaultProviderWorkerCount(), nil, func(r RelationRecord) {
+	if err := forEachRelation(ctx, repoKey, files, recordsByFile, readContent, nil, resolveProfile(ProfileFull), defaultProviderWorkerCount(), nil, func(r RelationRecord) {
 		relations = append(relations, r)
-	}, nil)
+	}, nil); err != nil {
+		return nil, err
+	}
 	relations = dedupeRelations(relations)
 	sort.Slice(relations, func(i, j int) bool {
 		left := relations[i].Type + relations[i].FromID + relations[i].ToID
 		right := relations[j].Type + relations[j].FromID + relations[j].ToID
 		return left < right
 	})
-	return relations
+	return relations, nil
 }
 
 type structuralSymbol struct {
@@ -4963,38 +4967,6 @@ type scannedRelation struct {
 	flowTargetFile string
 }
 
-// A dataFlowGroup holds only edges waiting for the same file to finish.
-// The first flow determines the relation metadata and position. Each further
-// flow contributes one item to the same capped evidence array.
-type dataFlowGroup struct {
-	positions map[[2]string]int
-	edges     []RelationRecord
-}
-
-func (g *dataFlowGroup) add(flow RelationRecord, laterFile bool) {
-	key := [2]string{flow.FromID, flow.ToID}
-	pos, found := g.positions[key]
-	if found && len(g.edges[pos].Evidence) == dataFlowEvidenceLimit {
-		edge := &g.edges[pos]
-		if edge.EvidenceDropped == 0 {
-			edge.WarningCodes = append(edge.WarningCodes, evidenceTruncatedWarning)
-		}
-		edge.EvidenceDropped++
-		return
-	}
-	if laterFile {
-		// A callee name can be a substring of a source buffer. Do not pin
-		// that buffer for the lifetime of a cross-file edge.
-		flow.Evidence[0].Detail = strings.Clone(flow.Evidence[0].Detail)
-	}
-	if found {
-		g.edges[pos].Evidence = append(g.edges[pos].Evidence, flow.Evidence[0])
-		return
-	}
-	g.positions[key] = len(g.edges)
-	g.edges = append(g.edges, flow)
-}
-
 // fileRelationScan is one file's share of the relation phase: what its scan
 // accumulates for later cross-file passes, replayed by the reducer in file order.
 //
@@ -5025,7 +4997,7 @@ type httpCallEntry struct {
 // by returning, exactly as the sequential loop did.
 var errRelationScanStopped = errors.New("relation scan stopped")
 
-func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent contentReader, precomputedImports map[string][]string, spec profileSpec, workers int, shouldStop func() bool, emit func(RelationRecord), recordFailure func(PartialFailure)) {
+func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent contentReader, precomputedImports map[string][]string, spec profileSpec, workers int, shouldStop func() bool, emit func(RelationRecord), recordFailure func(PartialFailure)) (relationErr error) {
 	// Nothing above the file loop used to consult shouldStop, so entering this
 	// function with an already-expired budget still bought three whole-repository
 	// index passes plus partialTypeCanonicalIDs before the first guard could run.
@@ -6705,7 +6677,14 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		// Only the endpoints can produce a flow. Finalize it after the later
 		// file, even if that file yields no flows or fails to load. The ordered
 		// reducer sees producers in file, symbol and returnFlowCalls order.
-		pending := make(map[int]*dataFlowGroup)
+		// Forward references may span the entire scan. Limit retained edges
+		// across all files together, including a single high-fan-in callee.
+		pending := dataFlowBuffer{budget: dataFlowBufferBudget}
+		defer func() {
+			if err := pending.close(); err != nil {
+				relationErr = errors.Join(relationErr, fmt.Errorf("clean up pending data flows: %w", err))
+			}
+		}()
 		scanErr := runIndexedStreamingPipeline(ctx, len(files), workers,
 			func(workerCtx context.Context, index int, stream func(scannedRelation)) fileRelationScan {
 				return resolveFileRelations(workerCtx, files[index], stream)
@@ -6719,26 +6698,14 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					return nil
 				}
 				last := max(index, flowFileIndex[item.flowTargetFile])
-				group := pending[last]
-				if group == nil {
-					group = &dataFlowGroup{positions: make(map[[2]string]int)}
-					pending[last] = group
-				}
-				group.add(item.relation, last > index)
-				return nil
+				return pending.add(ctx, last, item.relation)
 			},
 			func(index int, scanned fileRelationScan) error {
 				if shouldStop != nil && shouldStop() {
 					return errRelationScanStopped
 				}
-				if group := pending[index]; group != nil {
-					delete(pending, index)
-					for _, edge := range group.edges {
-						if shouldStop != nil && shouldStop() {
-							return errRelationScanStopped
-						}
-						emit(edge)
-					}
+				if err := pending.flush(ctx, index, shouldStop, emit); err != nil {
+					return err
 				}
 				if recordFailure != nil {
 					for _, failure := range scanned.failures {
@@ -6758,7 +6725,10 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				return nil
 			})
 		if scanErr != nil {
-			return
+			if errors.Is(scanErr, errRelationScanStopped) {
+				return nil // The caller owns the sink or cancellation error.
+			}
+			return fmt.Errorf("scan relations: %w", scanErr)
 		}
 	}
 
@@ -6887,6 +6857,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			emit(r)
 		}
 	}
+	return nil
 }
 
 // routeBridgeRelations pairs every HTTP client call on a route with every
