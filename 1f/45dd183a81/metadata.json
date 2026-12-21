@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "1f45dd183a81",
+  "strategy": "manual-commit",
+  "branch": "codex/local-graph-evidence",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "scripts/graph-evidence_test.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/1f/45dd183a81/0/metadata.json",
+      "transcript": "/1f/45dd183a81/0/full.jsonl",
+      "compact_transcript": "/1f/45dd183a81/0/transcript.jsonl",
+      "content_hash": "/1f/45dd183a81/0/content_hash.txt",
+      "prompt": "/1f/45dd183a81/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 64202,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 14584225,
+    "output_tokens": 17787,
+    "api_call_count": 69,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 6258,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 24,
+      "credentialed_uri": 10,
+      "entropy": 6278,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
