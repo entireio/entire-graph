@@ -413,11 +413,13 @@ auto-generated notes on
   line with exit 2. The pin changes checkout only, never committed content, and
   no CI runner could see the problem because all of them check out LF.
 
-## [0.5.0] - 2026-10-23
-
 ### Removed
 
 - Removed the standalone API-only Trail Summary runner.
+
+## [0.5.0] - 2026-10-23
+
+### Removed
 
 - The `init-agents` command, renamed to `setup` to match `entire brain setup`.
   The behavior is unchanged: `setup` installs the agent guide and managed
