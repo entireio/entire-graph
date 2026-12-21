@@ -4144,7 +4144,7 @@ func markdownEntities(content string, stop func() bool) []Entity {
 		if fence.holds(line) {
 			continue
 		}
-		item, body := items.enter(line)
+		item, body := items.enter(lines[i:])
 		if match := markdownEntitiesHeadingRe.FindStringSubmatch(line); match != nil {
 			name := strings.TrimSpace(strings.Trim(match[2], "#"))
 			entities = append(entities, simpleFallbackEntity("section", slugName(name), "markdown heading "+name, i+1, i+1, strings.TrimSpace(line)))
@@ -4197,15 +4197,15 @@ func markdownFenceEntity(index int, lang string, lineNumber int, line string) En
 // inside, innermost last.
 type markdownListItems []int
 
-// enter moves the scan to line: it leaves each item that a nonblank line is
+// enter processes lines[0]. It leaves each item that a nonblank line is
 // indented less than, and starts the item a list marker opens. It returns the
 // content column of the innermost item holding line (0 outside a list) and the
 // text where a fence could start: line without that indentation and marker, or
 // "" when line is blank or indented code. CommonMark lets a paragraph's lazy
 // continuation line stay in an item unindented; here it ends the item, so a
 // fence after it reads as one outside the list.
-func (items *markdownListItems) enter(line string) (item int, body string) {
-	column, body := markdownIndent(strings.TrimSuffix(line, "\r"), 0)
+func (items *markdownListItems) enter(lines []string) (item int, body string) {
+	column, body := markdownIndent(strings.TrimSuffix(lines[0], "\r"), 0)
 	if body == "" {
 		return items.innermost(), ""
 	}
@@ -4227,6 +4227,11 @@ func (items *markdownListItems) enter(line string) (item int, body string) {
 		next, rest := markdownIndent(body[len(marker):], end)
 		if next == end && rest != "" {
 			return item, body // no separator, e.g. "-flag"
+		}
+		// A marker alone already counts as the item's one permitted
+		// initial blank line. A second blank leaves no item to continue.
+		if rest == "" && len(lines) > 1 && strings.Trim(lines[1], " \t\r") == "" {
+			return item, ""
 		}
 		// An empty first line has one implicit column of padding, even
 		// with trailing whitespace. Five or more columns start indented

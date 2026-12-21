@@ -218,6 +218,10 @@ func TestMarkdownFenceStateNeverHidesLaterHeadings(t *testing.T) {
 		content: "-\n  ~~~sh\n  echo hi\n    ~~~\n## After\n~~~go\ncode\n~~~\n",
 		want:    []string{"code_fence:code_fence_1_sh@2", "section:After@5", "code_fence:code_fence_2_go@6"},
 	}, {
+		name:    "a blank line after an empty marker ends the item",
+		content: "-\n \t\n  ~~~sh\n# comment\n  ~~~\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@3", "section:After@6"},
+	}, {
 		name:    "trailing whitespace on an empty ordered marker does not add padding",
 		content: "10)   \r\n    ~~~sh\r\n    ~~~\r\n## After\r\n",
 		want:    []string{"code_fence:code_fence_1_sh@2", "section:After@4"},
