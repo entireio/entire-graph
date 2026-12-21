@@ -181,6 +181,11 @@ auto-generated notes on
 
 ### Fixed
 
+- A same-file rename now requires a unique best match in both directions.
+  When multiple old or new symbols tie, Graph reports separate removals and
+  additions instead of choosing a different rename across runs or claiming a
+  cross-file move.
+
 - `DATA_FLOWS` edges now combine evidence from both endpoints. The stream
   emits each edge after scanning the later endpoint file. The eight-item
   limit and `evidence_dropped` count apply across both endpoints. Graph
