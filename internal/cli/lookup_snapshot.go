@@ -33,9 +33,9 @@ type lookupFocus struct {
 // the full snapshot is loaded, and the verb then runs exactly as it always has.
 //
 // A focused snapshot is read-only and local to the verb that asked for it. Its
-// slices are partial and it carries no unmerged data-flow edges, so it must
-// never reach a cache write, a preloaded full snapshot, or the selective
-// derivation `query` builds from one. The verb reads it, answers, and drops it.
+// slices are partial, so it must never reach a cache write, a preloaded full
+// snapshot, or the selective derivation `query` builds from one. The verb
+// reads it, answers, and drops it.
 //
 // With traceLoad (EntireEnv.TraceLoad) it writes one line to stderr naming the
 // load that served the verb, focused or full (traceLookupLoad).

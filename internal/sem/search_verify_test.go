@@ -1558,7 +1558,7 @@ func TestSearchVerifyExplainKeepsTheTestExitStatus(t *testing.T) {
 	// A failing test command, and an explain filter that succeeds at explaining the failure.
 	failing := `sh -c 'echo "the test output"; exit 7'`
 	explain := "cat"
-	composed, overhead := composeSearchVerifyExplain(failing, explain)
+	composed, overhead := ComposeSearchVerifyExplain(failing, explain)
 	if overhead != len(composed)-len(failing) {
 		t.Fatalf("overhead %d does not account for the whole wrapper (%d)", overhead, len(composed)-len(failing))
 	}
@@ -1589,7 +1589,7 @@ func TestSearchVerifyExplainKeepsTheTestExitStatus(t *testing.T) {
 	}
 
 	// A passing test must still exit 0, or the wrapper would turn every green run red.
-	passing, _ := composeSearchVerifyExplain(`sh -c 'echo fine; exit 0'`, explain)
+	passing, _ := ComposeSearchVerifyExplain(`sh -c 'echo fine; exit 0'`, explain)
 	if output, err := exec.Command("sh", "-c", passing).CombinedOutput(); err != nil {
 		t.Fatalf("a passing test exited nonzero: %v (%q)", err, output)
 	}
@@ -1660,7 +1660,7 @@ func TestSearchVerifyExplainReportsAFailingExplainFilter(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			composed, overhead := composeSearchVerifyExplain(test.command, test.explain)
+			composed, overhead := ComposeSearchVerifyExplain(test.command, test.explain)
 			if overhead != len(composed)-len(test.command) {
 				t.Fatalf("overhead %d does not account for the whole wrapper (%d)",
 					overhead, len(composed)-len(test.command))
@@ -1746,7 +1746,7 @@ func TestSearchVerifyExplainContainsTheCallersFragment(t *testing.T) {
 	}} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			composed, overhead := composeSearchVerifyExplain(test.command, test.explain)
+			composed, overhead := ComposeSearchVerifyExplain(test.command, test.explain)
 			if overhead != len(composed)-len(test.command) {
 				t.Fatalf("overhead %d does not account for the whole wrapper (%d)",
 					overhead, len(composed)-len(test.command))

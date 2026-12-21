@@ -36,8 +36,8 @@ without version linker flags reports `dev`.
 - The Entire CLI (0.10.0 or later) must be on `PATH`.
 - Git 2.36 or later must be on `PATH`; committed-tree readers use its
   single-session `cat-file --batch-command` protocol.
-- Development uses Go 1.27. Tree-sitter bindings require CGO and a working C
-  compiler for the target platform.
+- Building from source requires Go 1.27.5 or later. Tree-sitter bindings
+  require CGO and a working C compiler for the target platform.
 - Local release builds require `tar` for non-Windows archives, `zip` or `7z`
   for Windows archives, and either `sha256sum` or `shasum`. Signing additionally
   requires `cosign` or `gpg` and a configured local key.
@@ -53,8 +53,9 @@ the cache directory costs a rebuild, nothing else.
 The cache root is resolved in order: `--cache-dir`, then
 `ENTIRE_PLUGIN_DATA_DIR`, then the per-user cache directory (`entire-graph`
 under the OS user cache path). The per-user fallback applies to `def`, `query`,
-`neighbors`, `impact`, `index`, `snapshot`, `symbols`, and `edges`. Of the
-interactive commands, only `explain` stops at `ENTIRE_PLUGIN_DATA_DIR` and
+`neighbors`, `impact`, `index`, `health`, `store`, `context`, `snapshot`, `symbols`,
+and `edges`. Of the interactive commands, only `explain` stops at
+`ENTIRE_PLUGIN_DATA_DIR` and
 rebuilds when neither the flag nor the variable is set. Repositories and
 worktrees sharing a cache root use keys to separate entries.
 
@@ -113,6 +114,11 @@ subdirectory. On a hit the loader rewrites what is specific to the
 checkout serving it: `repo_root` (which `def`, `neighbors`, and `impact` read
 source through), the commit, and, for a remote-less checkout, the
 `local/<name>` namespace in every symbol and file ID.
+
+For direct SQLite access, run `graph index --head` once per local namespace.
+A shared snapshot hit can still write a [store](store-contract.md#store-key)
+with the checkout's IDs. `graph context` can also translate the shared
+store's IDs when that checkout has no separate store yet.
 
 A provider-record entry binds the same graph-shaping inputs plus the exact
 commit and output mode, keyed on the full repository key; its header line's

@@ -128,10 +128,6 @@ its symbols.
 | Co-change (`impact.go:525-541`) | the post-load history splice, which covers every file |
 | Order | every slice is read by `rowid`, the snapshot's own order |
 
-Not loaded: the sidecar's `unmerged_data_flow_edges`. Only the selective
-derivation for `query` reads them (`search_cache.go`), and it never consumes a
-focused snapshot.
-
 ## The focus each verb builds (Task 5)
 
 A `FocusHop` applies one direction set to all of its types, so a hop that

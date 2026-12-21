@@ -102,7 +102,7 @@ before writes. All writes retain the existing Graph installer safeguards.
 
 Strict guidance adds the checks described above to the normal workflow.
 
-Graph-only discovery begins, when discovery is needed, with:
+In Graph-only mode, start every task that requires finding code with the following query.
 
 ```sh
 entire graph query --repo . --profile full --head --format agent --max-context-bytes 4096 --query "<task>"

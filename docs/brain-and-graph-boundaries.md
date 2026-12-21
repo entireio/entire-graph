@@ -21,7 +21,7 @@ Graph exposes a local CLI, [NDJSON snapshots](snapshot-format.md), and a
 [read-only SQLite store](store-contract.md) for committed-tree lookups.
 Brain consumes Graph data alongside its retained memories and history.
 Use the Brain CLI for that context. Brain
-[removed its local MCP server](https://github.com/entireio/entire-brain/blob/22e5bdfa/CHANGELOG.md#L336),
+[removed its local MCP server](https://github.com/entireio/entire-brain/blob/22e5bdfa9ea6fced2d05dad8eaceed959581ad38/CHANGELOG.md#L336),
 and Graph has no MCP server. Client lifecycle and access policy belong in the
 integration that invokes these tools.
 

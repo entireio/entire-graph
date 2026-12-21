@@ -26,11 +26,11 @@ jobs:
           # Compare the test merge with its base, including on a private repo.
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         id: go
         if: steps.checkout.outcome == 'success'
         continue-on-error: true
-        with: { go-version: "1.27.x" }
+        with: { go-version-file: go.mod }
 
       - name: Build and analyze the changeset
         id: risk

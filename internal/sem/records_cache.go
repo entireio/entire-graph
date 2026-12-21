@@ -60,7 +60,8 @@ import (
 // exclude, and the ignore file's bytes -- which are in the key -- are the same
 // before and after the fix, so only the namespace can keep it from being
 // replayed.
-const providerRecordsCacheVersion = "provider-records-v26-" + IdentityRevision
+// v27 retires streams missing evidence from a second DATA_FLOWS producer.
+const providerRecordsCacheVersion = "provider-records-v27-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+
@@ -283,6 +284,7 @@ func BeginProviderRecordsCache(ctx context.Context, repo, providerVersion, commi
 	if err != nil {
 		return nil, err
 	}
+	noteCacheVersionUse(cacheDir, "records", providerRecordsCacheVersion)
 	transaction.enabled = true
 	return transaction, nil
 }
