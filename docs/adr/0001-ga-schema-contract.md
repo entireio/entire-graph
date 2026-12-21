@@ -117,14 +117,11 @@ previously persisted entity deltas rather than merely append newly parsed ones.
 
 This is one global revision for parser identity rules across all languages.
 Read the installed provider's value with `entire graph version --json`.
-Compare the complete decimal string for equality. Numeric ordering has no
-contractual meaning. A bump invalidates both snapshot and search
+Compare the complete opaque string for equality. Revisions can include
+non-numeric values such as `js-ts-callable-scope-1` and have no defined
+ordering. A bump invalidates both snapshot and search
 cache namespaces even when the source tree and provider release are unchanged.
 It does not change the individual symbol-ID format.
-
-For example, revision `"11"` corrects parsing of bare ampersands in JSX text
-and attribute strings in `.tsx`, `.jsx` and `.js` files. Reusing revision `"10"`
-records could retain parse errors and omit declarations and relations.
 
 Revision `"5"` cuts Julia signatures to declaration headers. Same-name Julia
 overloads use a `#sig:<hash>` suffix derived from the signature, so their IDs

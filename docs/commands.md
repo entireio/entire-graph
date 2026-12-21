@@ -108,7 +108,7 @@ Stream and record formats are specified in
 usage when available. Claude Code runs it when you [opt in](agents.md).
 
 `stats` reports Graph and exploration usage in local coding-agent transcripts
-for humans. It caches summaries locally unless you pass `--no-cache`.
+for humans. It can cache summaries locally unless you pass `--no-cache`.
 The headline shows observed follow-up rates and a signed modeled balance with
 its assumption and comparison population. An absent follow-up does not prove
 an avoided call or measured savings. `--verbose` also retains the legacy

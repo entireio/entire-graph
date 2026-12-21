@@ -15,7 +15,7 @@ This file exists so the items below are not re-litigated each time a competitor 
 
 ## The verdicts
 
-### Client integration and MCP
+### Client integration and MCP — **the calling application's job**
 
 Graph exposes a local CLI, [NDJSON snapshots](snapshot-format.md), and a
 [read-only SQLite store](store-contract.md) for committed-tree lookups.

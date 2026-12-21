@@ -7,10 +7,9 @@ Entire Graph owns everything repository-local: tree-sitter parsing and
 semantic extraction, repository indexing and its derivative caches, cache
 freshness for one requested repository view, the interactive query surface
 (`query`, `def`, `explain`, `neighbors`, `impact`), and distribution of the
-agent instruction files via `setup`. Entire Brain owns durable and
-cross-repository state: persistence of ingested snapshots, memory that
-outlives one command, cross-project reconciliation, and the MCP/presentation
-surfaces built on top. The boundary rationale is in
+agent instruction files via `setup`. Entire Brain persists ingested snapshots,
+maintains durable memory, and reconciles facts across projects. Its CLI
+provides access to that context. The boundary rationale is in
 [Entire Brain and Entire Graph boundaries](brain-and-graph-boundaries.md).
 
 ## Scope
