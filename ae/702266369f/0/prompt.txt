@@ -1,0 +1,7 @@
+Hm, wouldn't it make more sense to only have one Security Review? If you remove Code Review, which agent covers this scope?
+
+---
+
+<send_user_message_question_reply>
+[{"questionItemId":"[\"request_user_input_async\",\"call_4d61f8ecee8d4753a23feaa07fa3446d\",0]","question":"Which configuration should I use for Graph’s eight slots?","answer":"Restore Code Review and combine security checks in one Graph-specific agent"}]
+</send_user_message_question_reply>
