@@ -2,7 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "b2f10412f59d",
   "strategy": "manual-commit",
-  "checkpoints_count": 2,
+  "checkpoints_count": 4,
   "files_touched": [
     ".gitattributes",
     "bench/search/README.md",
@@ -32,24 +32,31 @@
       "compact_transcript": "/b2/f10412f59d/1/transcript.jsonl",
       "content_hash": "/b2/f10412f59d/1/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/b2/f10412f59d/2/metadata.json",
+      "transcript": "/b2/f10412f59d/2/full.jsonl",
+      "compact_transcript": "/b2/f10412f59d/2/transcript.jsonl",
+      "content_hash": "/b2/f10412f59d/2/content_hash.txt",
+      "prompt": "/b2/f10412f59d/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 4709,
+    "input_tokens": 83489,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 489825,
-    "output_tokens": 787,
-    "api_call_count": 6
+    "cache_read_tokens": 20428733,
+    "output_tokens": 18192,
+    "api_call_count": 108
   },
   "redaction": {
-    "replacements": 3044,
+    "replacements": 3705,
     "layers": {
       "betterleaks": 26,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 14,
       "credentialed_uri": 0,
-      "entropy": 3039,
+      "entropy": 3700,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
