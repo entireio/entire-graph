@@ -76,6 +76,7 @@ pub struct File {
 }
 #[derive(Default, Debug)]
 pub struct Inventory {
+    pub workers: usize,
     pub stream_flows: bool,
     pub scope_timeout: Option<(u64, String)>,
     pub full: bool,

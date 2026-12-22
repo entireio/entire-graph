@@ -160,6 +160,8 @@ func TestRustMainParity(t *testing.T) {
 		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare providers")
 	}
 	repo := t.TempDir()
+	writeGoDispatchFixture(t, repo)
+	writeGoInterfaceIdentityFixture(t, repo)
 	for path, source := range map[string]string{
 		"Lib/genericpath.py": "def isdir(path):\n    return False\n",
 		"Lib/shutil.py":      "import os\ndef copy2(src, dst):\n    if os.path.isdir(dst):\n        return dst\n    return src\n",

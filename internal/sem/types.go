@@ -3382,72 +3382,11 @@ func isTypeName(name string) bool {
 	return true
 }
 
-var (
-	// `buf *bytes.Buffer`, `r []pkg.Type` — a name bound to a package-qualified type.
-	qualifiedTypedDeclRe = regexp.MustCompile(`\b([A-Za-z_]\w*)\s+[*&\[\]]*([a-z]\w*)\.[A-Z]\w*`)
-	// Same shape, keeping the TYPE as well: `comm communicator.Communicator`,
-	// `var c *ssh.Communicator`. Used to type a receiver whose declared type is
-	// package-qualified — parameterVarTypes only understands bare type names, so
-	// before this a parameter of an imported type had no receiver type at all.
-	qualifiedTypedDeclWithTypeRe = regexp.MustCompile(`\b([A-Za-z_]\w*)\s+[*&\[\]]*([a-z]\w*)\.([A-Z]\w*)`)
-	// `c := svc.New(...)`, `c = &pkg.Thing{...}` — a name bound to a package value.
-	qualifiedAssignRe = regexp.MustCompile(`\b([A-Za-z_]\w*)\s*:?=\s*&?([a-z]\w*)\.`)
-)
-
-// importedReceiverVarTypes maps each local variable or parameter whose declared
-// type (or assigned value) is package-qualified — e.g. `buf *bytes.Buffer` or
-// `c := svc.New()` — to that package qualifier, keeping only qualifiers that are
-// imports of the file. Package-qualified types are never captured as local
-// symbols, so this is how receiver-call resolution recognises a value of an
-// external type even when its bare type name was never resolved.
-func importedReceiverVarTypes(signature string, body symbolBody, importsByName map[string][]string, goModules goModuleIndex) map[string]string {
-	out := map[string]string{}
-	add := func(matches [][]string) {
-		for _, m := range matches {
-			if len(m) != 3 {
-				continue
-			}
-			name, pkg := m[1], m[2]
-			if _, exists := out[name]; exists {
-				continue
-			}
-			paths := importsByName[pkg]
-			if len(paths) == 0 {
-				continue
-			}
-			// A receiver qualified by an in-repository package (any module the
-			// repo declares — a sibling package imported from examples/, or a
-			// package in a nested tools/ module) is NOT external: its methods
-			// are local symbols, so the unique-method fallback should still
-			// resolve them. Only genuinely external receivers (stdlib/third-
-			// party) are recorded for suppression.
-			if importPathsInModule(paths, goModules) {
-				continue
-			}
-			out[name] = pkg
-		}
-	}
-	stripped := body.stripped
-	add(qualifiedTypedDeclRe.FindAllStringSubmatch(signature, -1))
-	add(qualifiedTypedDeclRe.FindAllStringSubmatch(stripped, -1))
-	add(qualifiedAssignRe.FindAllStringSubmatch(stripped, -1))
-	delete(out, "this")
-	delete(out, "self")
-	return out
-}
+var qualifiedTypedDeclWithTypeRe = regexp.MustCompile(`\b([A-Za-z_]\w*)\s+[*&\[\]]*([a-z]\w*)\.([A-Z]\w*)`)
 
 // goInModuleQualifiedReceiverTypes maps each Go parameter or local whose declared
 // type is package-qualified by an IN-MODULE import (`comm
 // communicator.Communicator`) to that {package alias, type} pair.
-//
-// parameterVarTypes requires a bare, capitalised type name, so a parameter of an
-// imported type was never typed at all: terraform's
-// `runScripts(..., comm communicator.Communicator, ...)` left `comm` untyped, and
-// every `comm.Connect/Disconnect/Upload` call fell through to the
-// globally-unique-name tier, which cannot fire because the interface and each of
-// its implementations share the method name. External (stdlib/third-party)
-// qualifiers are excluded — their methods are not local symbols, and
-// importedReceiverVarTypes already records them for suppression.
 func goInModuleQualifiedReceiverTypes(signature string, body symbolBody, importsByName map[string][]string, goModules goModuleIndex) map[string]pkgQualType {
 	out := map[string]pkgQualType{}
 	if goModules.empty() {

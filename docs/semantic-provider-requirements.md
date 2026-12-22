@@ -287,7 +287,8 @@ Relation vocabulary:
 - `EXTENDS` — class extends class, interface extends interface, Rust supertrait.
 - `INHERITS` — normalized inheritance edge emitted alongside language-specific
   `EXTENDS` or `IMPLEMENTS` facts where applicable.
-- `IMPLEMENTS` — class implements interface, Rust `impl Trait for Type`.
+- `IMPLEMENTS` — class implements interface, Rust `impl Trait for Type`,
+  or a Go type satisfies a named interface.
 - `OVERRIDES` — a method that redefines a same-named method on a resolved
   supertype (derived from EXTENDS/IMPLEMENTS; only when both the supertype and
   its methods are known local symbols).
@@ -387,6 +388,38 @@ resolved to a local type symbol when one exists or an external `type` endpoint
 otherwise. C# cannot syntactically separate a base class from interfaces, so it
 uses the `I<Upper>` naming heuristic at lower confidence. Per-language support
 is reported in `capabilities` under `relation_support_by_language`.
+
+### Go method sets and receiver calls
+
+In the full profile, the provider compares the signatures of every explicit
+method of a nonempty named Go interface with methods declared on a concrete
+type in the repository. Unexported methods must belong to the same package.
+An inferred `IMPLEMENTS` edge (confidence 0.85) runs from the concrete type to
+the interface. Its `method_set` evidence names `T` when values satisfy the
+interface and `*T` when any required method needs a pointer. Both share the
+existing type symbol.
+
+An interface call keeps its edge to the requirement. With one to eight matching
+types, it also gets a `CALLS` candidate per implementing method at confidence
+at most 0.7. Candidates are considered in file, line and symbol ID order.
+Above eight matches the call stays on the requirement alone. The cap does
+not truncate `IMPLEMENTS` edges.
+
+Receiver inference follows named fields, package variables, conversions,
+composite literals and functions or methods with a single declared result.
+A value temporary cannot call a pointer method directly. An addressable
+local can. Closures inherit outer bindings and may shadow them. The resolver
+checks one level of promotion through embedded fields. Ties and unresolved
+field paths yield no inferred target. These edges use `type_inferred` and
+`call_site` evidence. The walk stops at expression depth 16 or closure depth
+64. Functions without a syntax plan retain the source-based receiver and
+import passes.
+
+The provider recognizes methods on an explicitly named generic receiver but
+does not instantiate type arguments, track function values or predict the
+runtime type. It skips interfaces with embedded requirements or type sets
+to avoid matching only part of a contract. Promoted methods do not count
+toward the explicit method set used for `IMPLEMENTS`.
 
 Relation extraction continues to grow. Remaining known expansion areas are
 deeper fallback-format semantics and deeper flow analysis; the current contract

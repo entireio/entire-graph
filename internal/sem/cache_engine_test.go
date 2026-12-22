@@ -15,7 +15,7 @@ func TestCacheEngineRejectsPreviousRustRevision(t *testing.T) {
 	}
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", exe)
 	var legacy bytes.Buffer
-	writeCacheKeyString(&legacy, "engine", "rust-provider-v2")
+	writeCacheKeyString(&legacy, "engine", "rust-provider-v3")
 	for _, engine := range []string{"go", "rust"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 		var key bytes.Buffer

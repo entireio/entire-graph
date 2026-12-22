@@ -220,7 +220,7 @@ var ooRelationSupport = map[string][]string{
 	// (`impl Shape for Circle { fn area(..) }`), which the supertype pass
 	// already emits — see the rust-oo fixture.
 	"Rust": {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
-	"Go":   {goValueReference, "HANDLES_GRAPHQL", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
+	"Go":   {goValueReference, "IMPLEMENTS", "HANDLES_GRAPHQL", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
 	// Ruby states member acquisition with `include`/`prepend`/`extend` in the
 	// class body, which the provider now reads; header inheritance
 	// (`class A < B`) is not parsed yet, so only INHERITS is advertised.
@@ -5616,11 +5616,12 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	if needsCallScan {
 		vuex = buildVuexStore(files, recordsByFile, readContent, knownFiles, manifestImports, shouldStop)
 	}
-	// Import blocks of files OTHER than the one being scanned, which the Go
-	// interface-implementation hop needs to decide package qualifiers across the
-	// declaring files. Lazy and memoised: only files that actually reach a
-	// signature comparison are read.
+	// Build package scopes, explicit method sets and typed receiver plans once
+	// before the per-file workers start reading them.
 	goFileImportIndex := newGoFileImports(readContent, files, manifestImports.goModules)
+	if needsReceiverCalls {
+		goFileImportIndex.indexDispatch(ctx, workers, files, recordsByFile, symbolsByShortName, methodsByContainer, goRouteMasks, emit, shouldStop)
+	}
 
 	// pythonModuleExists reports whether the repo contains a Python file that the
 	// strict dotted-module matcher resolves `module` to (the module's own source
@@ -6721,7 +6722,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				for _, r := range receiverCallRelations(from, body, methodsByContainer, superContainerByID, implementersByContainer, symbolsByShortName, returnTypesBySymbolNameAndFile, returnTypesBySymbolNameAndDir, importsByName, manifestImports.goModules, goFileImportIndex, pkgVarTypesByDir[filepath.ToSlash(filepath.Dir(file.Path))], phpPropTypes, kotlinPropTypes, typeScriptPropTypes, fieldsByContainer, swiftTypes) {
 					emit(r)
 				}
-				for _, r := range importedReceiverCallRelations(from, body, importsByName, symbolsByShortName) {
+				for _, r := range importedReceiverCallRelations(from, body, importsByName, symbolsByShortName, goFileImportIndex.dispatch) {
 					emit(r)
 				}
 			}
@@ -8072,7 +8073,26 @@ func receiverCallRelations(from SymbolRecord, body symbolBody, methodsByContaine
 		// class-level member types can resolve it hop by hop.
 		csChainCalls = csharpMemberChainCalls(block)
 	}
-	if len(calls) == 0 && len(allReceiverCalls) == 0 && len(chainedCalls) == 0 && len(returnedCalls) == 0 && len(chainedReturnCalls) == 0 && len(deepChainedReturnCalls) == 0 && len(returnedChainCalls) == 0 && len(returnedDeepChainCalls) == 0 && len(rubyBareCalls) == 0 && len(phpStatics) == 0 && len(phpPropCalls) == 0 && len(phpFactoryChains) == 0 && len(rustPathCalls) == 0 && len(csChainCalls) == 0 && len(kotlinChains) == 0 && len(javaChains) == 0 && len(swiftChains) == 0 {
+	// In Go, the final selector of h.child.M is not a call on a variable
+	// named child. Only pass standalone selectors to the flat scanner.
+	var inferred []RelationRecord
+	var plan goCallPlan
+	var planned bool
+	if from.Language == "Go" && goImports != nil && goImports.dispatch != nil {
+		plan, planned = goImports.dispatch.plans[from.ID]
+	}
+	if planned {
+		inferred = plan.calls[:len(plan.calls):len(plan.calls)]
+		var flat []receiverCall
+		for _, c := range calls {
+			if plan.flat[c.Receiver+"."+c.Method] {
+				flat = append(flat, c)
+			}
+		}
+		calls, allReceiverCalls = flat, flat
+		chainedCalls, returnedCalls, chainedReturnCalls, deepChainedReturnCalls, returnedChainCalls, returnedDeepChainCalls = nil, nil, nil, nil, nil, nil
+	}
+	if len(inferred) == 0 && len(calls) == 0 && len(allReceiverCalls) == 0 && len(chainedCalls) == 0 && len(returnedCalls) == 0 && len(chainedReturnCalls) == 0 && len(deepChainedReturnCalls) == 0 && len(returnedChainCalls) == 0 && len(returnedDeepChainCalls) == 0 && len(rubyBareCalls) == 0 && len(phpStatics) == 0 && len(phpPropCalls) == 0 && len(phpFactoryChains) == 0 && len(rustPathCalls) == 0 && len(csChainCalls) == 0 && len(kotlinChains) == 0 && len(javaChains) == 0 && len(swiftChains) == 0 {
 		return nil
 	}
 	varTypes := parameterVarTypes(from.Signature)
@@ -8347,13 +8367,10 @@ func receiverCallRelations(from SymbolRecord, body symbolBody, methodsByContaine
 			}
 		}
 	}
-	importedReceiverVars := importedReceiverVarTypes(from.Signature, body, importsByName, goModules)
-	// Receivers declared with an in-module package-qualified type
-	// (`comm communicator.Communicator`). parameterVarTypes cannot see these, so
-	// without this tier an interface-typed parameter — the ordinary way Go passes
-	// a collaborator — carries no receiver type at all.
-	goQualifiedReceiverVars := map[string]pkgQualType{}
-	if from.Language == "Go" {
+	// On parser recovery there may be no plan for this function. Retain
+	// the source-based package-qualified and chain tiers in that case.
+	var goQualifiedReceiverVars map[string]pkgQualType
+	if from.Language == "Go" && !planned {
 		goQualifiedReceiverVars = goInModuleQualifiedReceiverTypes(from.Signature, body, importsByName, goModules)
 	}
 	deepReturnedCallSuffixes := receiverDeepChainSuffixes(deepChainedReturnCalls, returnedDeepChainCalls)
@@ -8368,7 +8385,7 @@ func receiverCallRelations(from SymbolRecord, body symbolBody, methodsByContaine
 	for name := range localTypes {
 		delete(paramTypes, name)
 	}
-	var relations []RelationRecord
+	relations := inferred
 	methodResolved := map[string]bool{}
 	for _, call := range calls {
 		method, confidence, reason, resolution, scope, ok := receiverQualifiedMethodTarget(from, call, sharedTypeCandidates(from, symbolsByShortName[call.Method]), returnTypesBySymbolNameAndFile)
@@ -8688,62 +8705,6 @@ func receiverCallRelations(from SymbolRecord, body symbolBody, methodsByContaine
 				WarningCodes: []string{},
 			})
 		}
-	}
-	// Globally-unique method-name fallback: when receiver-type resolution did not
-	// resolve a Go receiver.method() call and exactly one method with this short
-	// name exists in the workspace, resolve to it. This is conflict-free for Go
-	// once package selectors and external receiver variables have been excluded:
-	// a unique method name means type-based and name-based resolution agree.
-	for _, call := range calls {
-		if call.Receiver == "this" || call.Receiver == "self" {
-			continue
-		}
-		if methodResolved[call.Receiver+"."+call.Method] {
-			continue
-		}
-		if from.Language != "Go" {
-			continue
-		}
-		if len(importsByName[call.Receiver]) > 0 {
-			continue
-		}
-		// Skip receivers that are values of an external/imported type: the call
-		// targets that package's method, not a same-named local one. The receiver
-		// is detected from a package-qualified binding (`buf *bytes.Buffer`,
-		// `w := json.NewEncoder()`) whose import path is external to this module
-		// (importedReceiverVarTypes excludes in-module packages). The fallback
-		// still fires for local-typed and fully-unknown receivers.
-		if _, external := importedReceiverVars[call.Receiver]; external {
-			continue
-		}
-		m, ok := uniqueMethodByShortName(sharedTypeCandidates(from, symbolsByShortName[call.Method]))
-		if !ok || m.ID == from.ID {
-			continue
-		}
-		methodResolved[call.Receiver+"."+call.Method] = true
-		scope := "file"
-		if m.FilePath != from.FilePath {
-			scope = "module"
-		}
-		relations = append(relations, RelationRecord{
-			RecordType:    "relation",
-			FromID:        from.ID,
-			ToID:          m.ID,
-			Type:          "CALLS",
-			Confidence:    0.68,
-			Reason:        "method call matched globally unique method name",
-			RelationScope: scope,
-			Resolution:    "name_only",
-			TargetKind:    "symbol",
-			Evidence: []Evidence{{
-				Kind:      "call_site",
-				FilePath:  from.FilePath,
-				StartLine: from.StartLine,
-				EndLine:   from.EndLine,
-				Detail:    call.Receiver + "." + call.Method,
-			}},
-			WarningCodes: []string{},
-		})
 	}
 	for _, call := range calls {
 		if from.Language != "Zig" || call.Receiver == "this" || call.Receiver == "self" {
@@ -9766,7 +9727,7 @@ func receiverCallRelations(from SymbolRecord, body symbolBody, methodsByContaine
 			break
 		}
 	}
-	return appendGoInterfaceImplementationCalls(relations, from, symbolsByShortName, methodsByContainer, goImports)
+	return appendGoInterfaceImplementationCalls(relations, from, symbolsByShortName, goImports)
 }
 
 func receiverQualifiedMethodTarget(from SymbolRecord, call receiverCall, candidates []SymbolRecord, returnTypesBySymbolNameAndFile map[string]map[string][]string) (SymbolRecord, float64, string, string, string, bool) {
@@ -9823,91 +9784,6 @@ const goInterfaceImplementationFanoutCap = 8
 func goInterfaceRequirementMethod(symbol SymbolRecord) bool {
 	return symbol.Language == "Go" && symbol.Kind == "method" &&
 		!strings.HasPrefix(strings.TrimSpace(symbol.Signature), "func")
-}
-
-// goInterfaceImplementationMethods carries a call that resolved onto a Go
-// interface method requirement through to the concrete methods that satisfy it.
-//
-// Go interface satisfaction is implicit — there is no `implements` clause to
-// read, so implementersByContainer (which is built from declaration syntax) is
-// empty for every Go interface. Satisfaction is recovered structurally instead: a
-// type implements the interface when it declares a method for every requirement.
-// Two guards keep that from degenerating:
-//
-//   - a single-requirement interface is satisfied by any type that happens to own
-//     a same-named method (`Close`, `String`, `Error` are everywhere), so it only
-//     carries through when the called name is unique in the workspace — the same
-//     conservative tier the pre-interface-symbol code used;
-//   - more than goInterfaceImplementationFanoutCap satisfying types means the
-//     interface edge stands alone.
-//
-// The interface-method edge itself is always emitted by the caller; this is only
-// the extra implementation hop.
-func goInterfaceImplementationMethods(ifaceMethod SymbolRecord, symbolsByShortName map[string][]SymbolRecord, methodsByContainer map[string]map[string]SymbolRecord, goImports *goFileImports) []SymbolRecord {
-	if !goInterfaceRequirementMethod(ifaceMethod) || ifaceMethod.ContainerID == "" {
-		return nil
-	}
-	members := methodsByContainer[ifaceMethod.ContainerID]
-	requirements := make([]string, 0, len(members))
-	for name, member := range members {
-		// A container mixing requirement-shaped and body-carrying methods is not
-		// an interface body (a struct with an embedded anonymous interface field,
-		// say), so it declares no satisfaction contract.
-		if !goInterfaceRequirementMethod(member) {
-			return nil
-		}
-		requirements = append(requirements, name)
-	}
-	if len(requirements) == 0 {
-		return nil
-	}
-	sort.Strings(requirements)
-	if len(requirements) == 1 {
-		if _, unique := uniqueGoConcreteMethodByShortName(sharedTypeCandidates(ifaceMethod, symbolsByShortName[ifaceMethod.Name])); !unique {
-			return nil
-		}
-	}
-	byContainer := map[string]SymbolRecord{}
-	var order []string
-	for _, candidate := range sharedTypeCandidates(ifaceMethod, symbolsByShortName[ifaceMethod.Name]) {
-		if candidate.Language != "Go" || candidate.Kind != "method" || candidate.ContainerID == "" {
-			continue
-		}
-		if candidate.ContainerID == ifaceMethod.ContainerID || goInterfaceRequirementMethod(candidate) {
-			continue
-		}
-		if _, seen := byContainer[candidate.ContainerID]; seen {
-			continue
-		}
-		implMembers := methodsByContainer[candidate.ContainerID]
-		satisfied := true
-		for _, requirement := range requirements {
-			implMember, ok := implMembers[requirement]
-			if !ok || !goImports.signaturesMatch(members[requirement], implMember) {
-				satisfied = false
-				break
-			}
-		}
-		if !satisfied {
-			continue
-		}
-		byContainer[candidate.ContainerID] = candidate
-		order = append(order, candidate.ContainerID)
-	}
-	if len(order) == 0 || len(order) > goInterfaceImplementationFanoutCap {
-		return nil
-	}
-	out := make([]SymbolRecord, 0, len(order))
-	for _, containerID := range order {
-		out = append(out, byContainer[containerID])
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].FilePath != out[j].FilePath {
-			return out[i].FilePath < out[j].FilePath
-		}
-		return out[i].StartLine < out[j].StartLine
-	})
-	return out
 }
 
 // goMethodSignaturesMatch compares signatures using only explicit import evidence.
@@ -10155,22 +10031,6 @@ func goCanonicalTypeText(text string, walk *goEvidenceWalk) (string, bool) {
 	return out.String(), true
 }
 
-// uniqueGoConcreteMethodByShortName is uniqueMethodByShortName restricted to Go
-// methods that carry a body, so an interface requirement of the same name does
-// not itself count as a second candidate.
-func uniqueGoConcreteMethodByShortName(candidates []SymbolRecord) (SymbolRecord, bool) {
-	var methods []SymbolRecord
-	for _, candidate := range candidates {
-		if candidate.Language == "Go" && candidate.Kind == "method" && !goInterfaceRequirementMethod(candidate) {
-			methods = append(methods, candidate)
-		}
-	}
-	if len(methods) == 1 {
-		return methods[0], true
-	}
-	return SymbolRecord{}, false
-}
-
 // goMethodSymbolByID resolves a symbol ID back to its record using only the
 // short-name index. A method's stable ID ends in `:method:<Container>.<Name>`, so
 // the trailing dotted segment gives the bucket to search; anything else (a file
@@ -10201,8 +10061,8 @@ func goMethodSymbolByID(id string, symbolsByShortName map[string][]SymbolRecord)
 // never rewritten — this is purely additive, and the interface node keeps the
 // incoming edge that used to be impossible (a Go interface had no method symbols
 // at all, so terraform's communicator.Communicator was a dead end).
-func appendGoInterfaceImplementationCalls(relations []RelationRecord, from SymbolRecord, symbolsByShortName map[string][]SymbolRecord, methodsByContainer map[string]map[string]SymbolRecord, goImports *goFileImports) []RelationRecord {
-	if from.Language != "Go" || len(relations) == 0 {
+func appendGoInterfaceImplementationCalls(relations []RelationRecord, from SymbolRecord, symbolsByShortName map[string][]SymbolRecord, goImports *goFileImports) []RelationRecord {
+	if from.Language != "Go" || len(relations) == 0 || goImports == nil || goImports.dispatch == nil {
 		return relations
 	}
 	existing := map[string]bool{}
@@ -10224,7 +10084,7 @@ func appendGoInterfaceImplementationCalls(relations []RelationRecord, from Symbo
 		if !ok {
 			continue
 		}
-		for _, impl := range goInterfaceImplementationMethods(ifaceMethod, symbolsByShortName, methodsByContainer, goImports) {
+		for _, impl := range goImports.dispatch.candidates[ifaceMethod.ID] {
 			if impl.ID == from.ID || existing[impl.ID] {
 				continue
 			}
@@ -10759,13 +10619,18 @@ func importedReceiverCallTargets(from SymbolRecord, modules []string, candidates
 	return targets
 }
 
-func importedReceiverCallRelations(from SymbolRecord, body symbolBody, importsByName map[string][]string, symbolsByShortName map[string][]SymbolRecord) []RelationRecord {
+func importedReceiverCallRelations(from SymbolRecord, body symbolBody, importsByName map[string][]string, symbolsByShortName map[string][]SymbolRecord, dispatch *goDispatch) []RelationRecord {
 	if typeLikeKind(from.Kind) {
 		return nil
 	}
 	var relations []RelationRecord
 	seen := map[string]bool{}
 	for _, call := range receiverCalls(body) {
+		if from.Language == "Go" && dispatch != nil {
+			if plan, ok := dispatch.plans[from.ID]; ok && !plan.flat[call.Receiver+"."+call.Method] {
+				continue
+			}
+		}
 		localTargets := importedReceiverCallTargets(from, importsByName[call.Receiver], symbolsByShortName[call.Method])
 		if len(localTargets) > 0 {
 			for _, target := range localTargets {

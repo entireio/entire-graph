@@ -153,7 +153,11 @@ pub fn resolve_masked(
     let modules = modules::Modules::new(inv);
     let vue = vue::Vue::new(inv, &modules);
     let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
-    let go = inv.full.then(|| full_go::Index::new(inv));
+    let go = inv.full.then(|| {
+        let mut go = full_go::Index::new(inv);
+        go.index_dispatch(inv, masks, emit);
+        go
+    });
     let c = inv.full.then(|| full_c::Index::new(inv));
     let mut failures = Vec::new();
     let js_scans = inv
