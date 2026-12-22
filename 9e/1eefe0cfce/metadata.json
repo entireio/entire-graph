@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "9e1eefe0cfce",
+  "strategy": "manual-commit",
+  "branch": "codex/3341-graph-ranking",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "bench/search/README.md",
+    "docs/search.md",
+    "internal/cli/help.go",
+    "internal/cli/search.go",
+    "internal/cli/search_graphrank_test.go",
+    "internal/sem/search.go",
+    "internal/sem/search_graphrank.go",
+    "internal/sem/search_graphrank_test.go",
+    "scripts/compare-search-ranking.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/9e/1eefe0cfce/0/metadata.json",
+      "transcript": "/9e/1eefe0cfce/0/full.jsonl",
+      "compact_transcript": "/9e/1eefe0cfce/0/transcript.jsonl",
+      "content_hash": "/9e/1eefe0cfce/0/content_hash.txt",
+      "prompt": "/9e/1eefe0cfce/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 3962,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 475243,
+    "output_tokens": 781,
+    "api_call_count": 5
+  },
+  "redaction": {
+    "replacements": 1580,
+    "layers": {
+      "betterleaks": 24,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 6,
+      "credentialed_uri": 0,
+      "entropy": 1585,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
