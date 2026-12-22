@@ -521,6 +521,8 @@ func TestVueTemplateLiteralsDoNotHideScript(t *testing.T) {
 		`<div title="</template>"><template #footer>slot</template></div>`,
 		`{{ text === '<template>' ? '</other>' : '' }}`,
 		`{{ '</template>' }}`,
+		`<span>{{ unfinished</span>`,
+		strings.Repeat("{{", 1000),
 	} {
 		source := "<template>" + body + "</template><script setup>run()</script>"
 		view, ok := vueScriptViewOf(source)

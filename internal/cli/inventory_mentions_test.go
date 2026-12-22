@@ -106,9 +106,9 @@ func TestInventoryMentionDisclosureReachesImpactAndNeighbors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"impact text", []string{"impact", "--repo", repo, "--symbol", "formatDue"}, "Unmodelled mentions (calls there are not in the graph): files: src/Badge.vue, src/Card.svelte"},
+		{"impact text", []string{"impact", "--repo", repo, "--symbol", "formatDue"}, "Scan for unmodelled mentions (possible missing callers): files: src/Badge.vue, src/Card.svelte"},
 		{"neighbors json", []string{"neighbors", "--repo", repo, "--symbol", "formatDue", "--direction", "in", "--format", "json"}, inventoryMentionDisclosureCode},
-		{"neighbors agent", []string{"neighbors", "--repo", repo, "--symbol", "formatDue", "--direction", "in", "--format", "agent"}, "Unmodelled mentions"},
+		{"neighbors agent", []string{"neighbors", "--repo", repo, "--symbol", "formatDue", "--direction", "in", "--format", "agent"}, "Scan for unmodelled mentions"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			if out := run(testCase.args...); !strings.Contains(out, testCase.want) {

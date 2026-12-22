@@ -201,10 +201,7 @@ func withInventoryMentionDisclosure(warnings []sem.ProviderWarning, snapshot sem
 func inventoryMentionNote(warnings []sem.ProviderWarning) string {
 	for _, warning := range warnings {
 		if warning.Code == inventoryMentionDisclosureCode {
-			if !strings.HasPrefix(warning.Detail, "files: ") {
-				return "Incomplete scan for unmodelled mentions: " + warning.Detail
-			}
-			return "Unmodelled mentions (calls there are not in the graph): " + warning.Detail
+			return "Scan for unmodelled mentions (possible missing callers): " + warning.Detail
 		}
 	}
 	return ""

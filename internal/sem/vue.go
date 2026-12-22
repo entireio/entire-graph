@@ -239,7 +239,11 @@ func vueBlockEnd(content, lower, name string, from int) (int, int) {
 			// Tag-like text in interpolation expressions is not markup.
 			end := strings.Index(content[i+2:], "}}")
 			if end < 0 {
-				return len(content), len(content)
+				// An unmatched opener is plain text. No later opener can
+				// close either, so scan only for tags in the remaining text.
+				delimiters = "<"
+				i += 2
+				continue
 			}
 			i += end + 4
 		case content[i] == '{':
