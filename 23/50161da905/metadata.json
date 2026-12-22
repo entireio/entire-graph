@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "2350161da905",
+  "strategy": "manual-commit",
+  "branch": "codex/restack-local",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".gitattributes",
+    "AGENTS.md",
+    "docs/commands.md",
+    "internal/cli/help.go",
+    "internal/cli/impact.go",
+    "internal/cli/impact_default_golden_test.go",
+    "internal/cli/impact_paths.go",
+    "internal/cli/impact_paths_test.go",
+    "internal/cli/lookup_snapshot.go",
+    "internal/cli/testdata/impact_default.json.golden",
+    "internal/cli/testdata/impact_default.text.golden"
+  ],
+  "sessions": [
+    {
+      "metadata": "/23/50161da905/0/metadata.json",
+      "transcript": "/23/50161da905/0/full.jsonl",
+      "compact_transcript": "/23/50161da905/0/transcript.jsonl",
+      "content_hash": "/23/50161da905/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2078,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 211577,
+    "output_tokens": 378,
+    "api_call_count": 3
+  },
+  "redaction": {
+    "replacements": 2905,
+    "layers": {
+      "betterleaks": 26,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 14,
+      "credentialed_uri": 0,
+      "entropy": 2900,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
