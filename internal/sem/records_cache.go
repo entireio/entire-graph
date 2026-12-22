@@ -65,7 +65,8 @@ import (
 // v43 retires incomplete TypeScript import and call targets.
 // v44 retires entries predating Go method-set and receiver resolution.
 // v45 resolves default export lists and re-exported defaults.
-const providerRecordsCacheVersion = "provider-records-v45-" + IdentityRevision
+// v46 includes JSX and TSX component render calls.
+const providerRecordsCacheVersion = "provider-records-v46-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+

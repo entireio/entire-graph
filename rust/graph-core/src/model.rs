@@ -33,6 +33,8 @@ pub struct Entity {
     pub source_end_byte: usize,
     #[serde(skip)]
     pub js_block: std::ops::Range<u32>,
+    #[serde(skip)]
+    pub js_object_owner: u32,
     pub name_line: usize,
     pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,
@@ -168,6 +170,7 @@ pub struct Symbol {
     pub source_start_byte: usize,
     pub source_end_byte: usize,
     pub js_block: std::ops::Range<u32>,
+    pub js_object_owner: u32,
 }
 
 impl Entity {

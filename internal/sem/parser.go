@@ -4995,6 +4995,13 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 		}
 		if entity.Kind == "function" || entity.Kind == "method" {
 			if language == "JavaScript" || language == "TypeScript" {
+				if node.Type() == "method_definition" {
+					if body := node.Parent(); validNode(body) && body.Type() == "object" {
+						if decl := body.Parent(); validNode(decl) && decl.Type() == "variable_declarator" {
+							entity.jsObjectOwner = decl.StartByte()
+						}
+					}
+				}
 				entity.parameterNames = jsEntityParameterNames(node, src)
 				entity.parameterNamesKnown = true
 			} else if names, known := astParameterNames(node, src); known {

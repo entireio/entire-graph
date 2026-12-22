@@ -262,6 +262,34 @@ fn python<'a>(
     }
 }
 
+// Calls and JSX tags follow the same bounded named re-export chain.
+pub(super) fn follow_js_member<'a>(
+    modules: &modules::Modules<'a>,
+    mut target: usize,
+    local: &str,
+    member: &mut Option<String>,
+    resolved: &mut HashSet<&'a str>,
+    forwarders: &mut Vec<&'a str>,
+) -> usize {
+    for _ in 0..8 {
+        let current = member.as_deref().unwrap_or(local);
+        let Some((next, original)) = modules.named_export(target, current) else {
+            if let Some(origin) = modules.local_export(target, current) {
+                *member = Some(origin.to_owned());
+            }
+            break;
+        };
+        forwarders.push(modules.path(target));
+        *member = Some(original.to_owned());
+        if next == target || resolved.contains(modules.path(next)) {
+            break;
+        }
+        resolved.insert(modules.path(target));
+        target = next;
+    }
+    target
+}
+
 pub fn scan<'a>(
     f: &File,
     content: &str,
@@ -278,25 +306,18 @@ pub fn scan<'a>(
             binding.raw.push(spec.into());
             binding.js_member = member.map(str::to_owned);
             if let Some((i, ..)) = modules.resolve(&f.path, spec) {
-                let mut target = i;
-                if js(&f.language) {
-                    for _ in 0..8 {
-                        let current = binding.js_member.as_deref().unwrap_or(local);
-                        let Some((next, original)) = modules.named_export(target, current) else {
-                            if let Some(origin) = modules.local_export(target, current) {
-                                binding.js_member = Some(origin.to_owned());
-                            }
-                            break;
-                        };
-                        binding.js_forwarders.push(modules.path(target));
-                        binding.js_member = Some(original.to_owned());
-                        if next == target || binding.resolved.contains(modules.path(next)) {
-                            break;
-                        }
-                        binding.resolved.insert(modules.path(target));
-                        target = next;
-                    }
-                }
+                let target = if js(&f.language) {
+                    follow_js_member(
+                        modules,
+                        i,
+                        local,
+                        &mut binding.js_member,
+                        &mut binding.resolved,
+                        &mut binding.js_forwarders,
+                    )
+                } else {
+                    i
+                };
                 modules.follow(
                     target,
                     binding.js_member.as_deref().unwrap_or(local),

@@ -81,6 +81,7 @@ fn scope_truncated(file: &File) -> Option<bool> {
 
 #[derive(Default)]
 pub(crate) struct Scan {
+    pub(crate) renders: Vec<Render>,
     pub(crate) namespace: HashMap<String, String>,
     pub(crate) calls: HashMap<String, BTreeSet<String>>,
 }
@@ -105,6 +106,7 @@ struct Context {
 }
 
 struct Namespace {
+    jsx_exports: Vec<(String, usize)>,
     path: String,
     body: Span,
     declaration: Span,
@@ -118,12 +120,143 @@ fn qualify(prefix: &str, name: &str) -> String {
     }
 }
 
-fn bindings<'a>(source: &'a [u8], node: Option<Node>, span: Span, out: &mut Vec<(&'a str, Span)>) {
+pub(crate) struct Render {
+    pub tag: String,
+    pub line: usize,
+    pub pos: usize,
+    pub target: Component,
+}
+
+pub(crate) enum Component {
+    Local {
+        start: usize,
+        method: bool,
+    },
+    Import {
+        module: String,
+        member: String,
+        imported_member: Option<String>,
+    },
+}
+
+// Namespace blocks can be reopened. Retain direct value exports by
+// declaration offset and check uniqueness across all matching blocks.
+fn jsx_namespace_exports(body: Node, src: &[u8]) -> Vec<(String, usize)> {
+    let mut exports = Vec::new();
+    let mut add = |decl: Node| {
+        if let Some(name) = decl.field(b"name") {
+            exports.push((text(src, name).to_owned(), decl.start()));
+        }
+    };
+    for decl in body
+        .children()
+        .into_iter()
+        .filter(|n| n.ty() == b"export_statement")
+        .filter_map(|n| n.field(b"declaration"))
+    {
+        match decl.ty() {
+            b"function_declaration" | b"class_declaration" | b"abstract_class_declaration" => {
+                add(decl)
+            }
+            b"lexical_declaration" | b"variable_declaration" => {
+                decl.children().into_iter().for_each(&mut add)
+            }
+            _ => {}
+        }
+    }
+    exports
+}
+
+// Index only methods available directly on the binding, never nested
+// methods or those requiring an instance.
+fn jsx_methods(
+    decl: Node,
+    body: Option<Node>,
+    methods: &mut HashMap<(usize, String), Option<usize>>,
+    src: &[u8],
+) {
+    let Some(body) = body.filter(|b| matches!(b.ty(), b"object" | b"class_body")) else {
+        return;
+    };
+    for method in body.children() {
+        // Value fields only match when the declaration parser emitted
+        // a method symbol at this exact offset.
+        if !matches!(
+            method.ty(),
+            b"method_definition" | b"field_definition" | b"public_field_definition"
+        ) || (body.ty() == b"class_body"
+            && !method.all_children().iter().any(|c| c.ty() == b"static"))
+        {
+            continue;
+        }
+        if let Some(name) = method.field(b"name").or_else(|| method.field(b"property")) {
+            methods
+                .entry((decl.start(), text(src, name).to_owned()))
+                .and_modify(|pos| *pos = None)
+                .or_insert(Some(method.start()));
+        }
+    }
+}
+
+fn jsx_imports<'a>(
+    src: &'a [u8],
+    node: Node,
+    imports: &mut HashMap<&'a str, Vec<(&'a str, &'a str)>>,
+) {
+    let Some(spec) = node.field(b"source") else {
+        return;
+    };
+    // The type-only keyword and an imported identifier named type have
+    // different syntax nodes, regardless of whitespace and comments.
+    let type_only = |n: Node| n.all_children().iter().any(|c| c.ty() == b"type");
+    if type_only(node) {
+        return;
+    }
+    let module = text(src, spec).trim_matches(['\'', '"']);
+    let mut add =
+        |local: &'a str, name: &'a str| imports.entry(local).or_default().push((module, name));
+    for clause in node
+        .children()
+        .into_iter()
+        .filter(|n| n.ty() == b"import_clause")
+    {
+        for item in clause.children() {
+            match item.ty() {
+                b"identifier" => add(text(src, item), "default"),
+                b"namespace_import" => {
+                    if let Some(id) = item.children().first() {
+                        add(text(src, *id), "*")
+                    }
+                }
+                b"named_imports" => {
+                    for spec in item.children() {
+                        if let Some(name) = spec.field(b"name") {
+                            if !type_only(spec) {
+                                add(
+                                    text(src, spec.field(b"alias").unwrap_or(name)),
+                                    text(src, name),
+                                )
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn bindings<'a>(
+    source: &'a [u8],
+    node: Option<Node>,
+    span: Span,
+    out: &mut Vec<(&'a str, Span, Option<usize>)>,
+) {
     let mut stack: Vec<_> = node.into_iter().collect();
     while let Some(n) = stack.pop() {
         match n.ty() {
             b"identifier" | b"type_identifier" | b"shorthand_property_identifier_pattern" => {
-                out.push((text(source, n), span))
+                out.push((text(source, n), span, None))
             }
             b"required_parameter" | b"optional_parameter" => {
                 stack.extend(n.field(b"pattern").or_else(|| n.field(b"name")))
@@ -173,11 +306,17 @@ impl Scan {
             std::sync::LazyLock::new(|| {
                 regex::bytes::Regex::new(r"(?-u:\b(?:namespace|module)(?:\s|/))").unwrap()
             });
-        if !matches!(file.language.as_str(), "TypeScript" | "Vue") || !DECLARATION.is_match(src) {
+        let jsx = file.path.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.eq_ignore_ascii_case("jsx") || ext.eq_ignore_ascii_case("tsx")
+        });
+        if !jsx
+            && (!matches!(file.language.as_str(), "TypeScript" | "Vue")
+                || !DECLARATION.is_match(src))
+        {
             return None;
         }
         let mut parser = Parser::new(unsafe {
-            if file.path.ends_with(".tsx") {
+            if jsx {
                 tree_sitter_tsx()
             } else {
                 tree_sitter_typescript()
@@ -219,6 +358,10 @@ impl Scan {
         let mut hidden = Vec::new();
         let mut declarations = Vec::new();
         let mut calls = Vec::new();
+        let mut imports = HashMap::new();
+        let mut methods = HashMap::new();
+        let mut signatures = HashSet::new();
+        let mut renders = Vec::new();
         while let Some((n, depth, mut ctx)) = stack.pop() {
             if depth >= super::LIMIT {
                 continue;
@@ -237,6 +380,11 @@ impl Scan {
                                 .join(".");
                             ctx.prefix = qualify(&ctx.prefix, &name);
                             namespaces.push(Namespace {
+                                jsx_exports: if jsx {
+                                    jsx_namespace_exports(body, src)
+                                } else {
+                                    vec![]
+                                },
                                 path: ctx.prefix.clone(),
                                 body: Span::new(body),
                                 declaration: ctx.lexical,
@@ -254,25 +402,50 @@ impl Scan {
                 | b"abstract_class_declaration"
                 | b"enum_declaration" => {
                     if let Some(name) = n.field(b"name").map(|name| text(src, name)) {
-                        declarations.push((name, qualify(&ctx.prefix, name), ctx.lexical));
+                        if jsx && n.ty() == b"function_signature" {
+                            signatures.insert(n.start());
+                        }
+                        if jsx
+                            && matches!(
+                                n.ty(),
+                                b"class_declaration" | b"abstract_class_declaration"
+                            )
+                        {
+                            jsx_methods(n, n.field(b"body"), &mut methods, src);
+                        }
+                        declarations.push((
+                            name,
+                            qualify(&ctx.prefix, name),
+                            ctx.lexical,
+                            n.start(),
+                        ));
                     }
                 }
                 b"class" | b"function" | b"function_expression" | b"generator_function" => {
-                    bindings(src, n.field(b"name"), Span::new(n), &mut hidden)
+                    if let Some(id) = n.field(b"name") {
+                        if jsx && n.ty() == b"class" {
+                            jsx_methods(n, n.field(b"body"), &mut methods, src);
+                        }
+                        hidden.push((text(src, id), Span::new(n), Some(n.start())));
+                    }
                 }
                 b"lexical_declaration" | b"variable_declaration" => {
                     for child in &children {
                         if child.ty() == b"variable_declarator" {
-                            bindings(
-                                src,
-                                child.field(b"name"),
-                                if n.ty() == b"lexical_declaration" {
-                                    ctx.lexical
-                                } else {
-                                    ctx.function
-                                },
-                                &mut hidden,
-                            );
+                            let name = child.field(b"name");
+                            let scope = if n.ty() == b"lexical_declaration" {
+                                ctx.lexical
+                            } else {
+                                ctx.function
+                            };
+                            if let Some(id) = name.filter(|v| v.ty() == b"identifier") {
+                                if jsx {
+                                    jsx_methods(*child, child.field(b"value"), &mut methods, src);
+                                }
+                                hidden.push((text(src, id), scope, Some(child.start())));
+                            } else {
+                                bindings(src, name, scope, &mut hidden);
+                            }
                         }
                     }
                 }
@@ -291,6 +464,32 @@ impl Scan {
                     }
                 }
                 b"catch_clause" => bindings(src, n.field(b"parameter"), Span::new(n), &mut hidden),
+                b"import_statement" if jsx => jsx_imports(src, n, &mut imports),
+                b"jsx_opening_element" | b"jsx_self_closing_element" if jsx => {
+                    if let Some(name) = n.field(b"name") {
+                        let parts = if name.ty() == b"identifier" {
+                            vec![text(src, name)]
+                        } else {
+                            member(src, name).unwrap_or_default()
+                        };
+                        if matches!(parts.len(), 2 | 3)
+                            || parts.len() == 1
+                                && parts[0]
+                                    .as_bytes()
+                                    .first()
+                                    .is_some_and(|c| !c.is_ascii_lowercase())
+                        {
+                            // TSX nodes can start with whitespace before the '<'.
+                            let prefix = &src[n.start()..name.start()];
+                            if let Some(offset) = prefix.iter().position(|c| *c == b'<') {
+                                let line =
+                                    unsafe { super::ts_node_start_point(n).row as usize + 1 }
+                                        + prefix[..offset].iter().filter(|c| **c == b'\n').count();
+                                renders.push((n.start() + offset, line, parts));
+                            }
+                        }
+                    }
+                }
                 b"call_expression" | b"new_expression" => {
                     if let Some(callee) = n.field(b"function").or_else(|| n.field(b"constructor")) {
                         if let Some(parts) = member(src, callee) {
@@ -326,7 +525,7 @@ impl Scan {
                     .map(|child| (child, depth + 1, ctx.clone())),
             );
         }
-        if namespaces.is_empty() {
+        if namespaces.is_empty() && renders.is_empty() {
             return None;
         }
         let mut paths = HashSet::new();
@@ -338,7 +537,9 @@ impl Scan {
         }
         // A declaration in the very same lexical scope as its namespace
         // merges into the namespace, so its name need not shadow the receiver.
-        for (name, path, scope) in declarations {
+        // A merged declaration still supplies the runtime value for JSX.
+        let mut merged = Vec::new();
+        for (name, path, scope, decl) in declarations {
             if !namespaces.iter().any(|ns| {
                 ns.declaration == scope
                     && (ns.path == path
@@ -347,7 +548,9 @@ impl Scan {
                             .strip_prefix(&path)
                             .is_some_and(|s| s.starts_with('.')))
             }) {
-                hidden.push((name, scope))
+                hidden.push((name, scope, Some(decl)))
+            } else if !renders.is_empty() {
+                merged.push((name, scope, Some(decl)))
             }
         }
         let enclosing = |pos: usize| {
@@ -357,14 +560,7 @@ impl Scan {
                 .max_by_key(|ns| ns.body.0)
                 .map(|ns| ns.path.as_str())
         };
-        let mut result = Self::default();
-        for symbol in &file.symbols {
-            if let Some(scope) = enclosing(symbol.source_start_byte) {
-                result.namespace.insert(symbol.id.clone(), scope.to_owned());
-            }
-        }
-        for (pos, parts) in calls {
-            let (terminal, receiver) = parts.split_last().unwrap();
+        let namespace_path = |pos: usize, receiver: &[&str]| {
             let raw = receiver.join(".");
             let mut prefix = enclosing(pos).unwrap_or_default();
             let path = loop {
@@ -377,7 +573,7 @@ impl Scan {
                 }
                 prefix = prefix.rsplit_once('.').map_or("", |(parent, _)| parent);
             };
-            let Some(path) = path else { continue };
+            let path = path?;
             let anchor = namespaces
                 .iter()
                 .filter(|s| {
@@ -391,12 +587,98 @@ impl Scan {
                 .map(|s| s.body.0)
                 .min()
                 .unwrap_or(-1);
-            if hidden
-                .iter()
-                .any(|(name, span)| *name == receiver[0] && span.contains(pos) && span.0 >= anchor)
-            {
-                continue;
+            if hidden.iter().any(|(name, span, _)| {
+                *name == receiver[0] && span.contains(pos) && span.0 >= anchor
+            }) {
+                return None;
             }
+            Some(path)
+        };
+        let mut result = Self::default();
+        for (pos, line, parts) in renders {
+            let root = parts[0];
+            let matches = hidden.iter().chain(&merged).filter(|(name, scope, decl)| {
+                *name == root
+                    && scope.contains(pos)
+                    && !decl.is_some_and(|start| signatures.contains(&start))
+            });
+            let namespace = parts.split_last().and_then(|(name, receiver)| {
+                if receiver.is_empty() {
+                    return None;
+                }
+                let path = namespace_path(pos, receiver)?;
+                let mut exports = namespaces
+                    .iter()
+                    .filter(|ns| ns.path == path)
+                    .flat_map(|ns| &ns.jsx_exports)
+                    .filter(|(local, _)| local == name);
+                let (_, start) = exports.next()?;
+                Some(exports.next().is_none().then_some(*start))
+            });
+            let target = if let Some(start) = namespace {
+                let Some(start) = start else { continue };
+                Component::Local {
+                    start,
+                    method: false,
+                }
+            } else if let Some((_, scope, decl)) =
+                matches.clone().max_by_key(|(_, scope, _)| scope.0)
+            {
+                let Some(decl) = decl else { continue };
+                if parts.len() > 2 || matches.filter(|(_, s, _)| s.0 == scope.0).count() != 1 {
+                    continue;
+                }
+                let offset = if parts.len() == 2 {
+                    let Some(Some(pos)) = methods.get(&(*decl, parts[1].to_owned())) else {
+                        continue;
+                    };
+                    *pos
+                } else {
+                    *decl
+                };
+                Component::Local {
+                    start: offset,
+                    method: parts.len() == 2,
+                }
+            } else {
+                let Some(&[(module, member)]) = imports.get(root).map(Vec::as_slice) else {
+                    continue;
+                };
+                let (name, imported_member) = match (member, parts.as_slice()) {
+                    ("*", [_, member, field]) => (*member, Some((*field).to_owned())),
+                    ("*", [_, member]) => (*member, None),
+                    ("*", _) => continue,
+                    (name, [_, field]) => (name, Some((*field).to_owned())),
+                    (name, [_]) => (name, None),
+                    _ => continue,
+                };
+                Component::Import {
+                    module: module.to_owned(),
+                    member: name.to_owned(),
+                    imported_member,
+                }
+            };
+            result.renders.push(Render {
+                tag: parts.join("."),
+                pos,
+                line,
+                target,
+            });
+        }
+        if namespaces.is_empty() {
+            return Some(result);
+        }
+
+        for symbol in &file.symbols {
+            if let Some(scope) = enclosing(symbol.source_start_byte) {
+                result.namespace.insert(symbol.id.clone(), scope.to_owned());
+            }
+        }
+        for (pos, parts) in calls {
+            let (terminal, receiver) = parts.split_last().unwrap();
+            let Some(path) = namespace_path(pos, receiver) else {
+                continue;
+            };
             let full = qualify(&path, terminal);
             let mut top = true;
             for symbol in &file.symbols {

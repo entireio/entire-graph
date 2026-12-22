@@ -54,6 +54,18 @@ fn resolved_call(
 }
 mod imports;
 mod js_calls;
+mod jsx;
+
+fn append_evidence(edge: &mut Relation, item: Evidence) {
+    if edge.evidence.len() == 8 {
+        if edge.evidence_dropped == 0 {
+            edge.warning_codes.push("EVIDENCE_TRUNCATED".into())
+        }
+        edge.evidence_dropped += 1;
+    } else {
+        edge.evidence.push(item);
+    }
+}
 mod js_maps;
 mod modules;
 mod python;
@@ -160,7 +172,7 @@ pub fn resolve_masked(
     });
     let c = inv.full.then(|| full_c::Index::new(inv));
     let mut failures = Vec::new();
-    let js_scans = inv
+    let js_scans: js_calls::Scans = inv
         .files
         .iter()
         .filter(|f| !f.skip)
@@ -241,6 +253,17 @@ pub fn resolve_masked(
                     || source.contains("import")
                     || f.symbols.iter().any(|s| s.kind == "method")))
             .then(|| crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)),
+        };
+        let mut renders = js_scans
+            .get(f.path.as_str())
+            .map(|scan| jsx::Renders::new(f, &scan.renders, &global, &modules))
+            .unwrap_or_default();
+        // All call producers, including the full-profile receiver pass,
+        // must see pending render sites before the stream drops duplicates.
+        let downstream = &mut *emit;
+        let emit = &mut |mut relation| {
+            renders.merge(&mut relation);
+            downstream(relation)
         };
         let offsets = std::iter::once(0)
             .chain(source.match_indices('\n').map(|(i, _)| i + 1))
@@ -433,6 +456,7 @@ pub fn resolve_masked(
         if inv.full && matches!(f.language.as_str(), "C#" | "Kotlin") {
             signature::extensions(f, &global, emit);
         }
+        renders.flush(downstream);
     }
     if let Some(last) = inv.files.len().checked_sub(1) {
         pending.flush(last, emit);
