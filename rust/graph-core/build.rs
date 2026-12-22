@@ -95,6 +95,10 @@ fn main() {
     });
     cc::Build::new()
         .cpp(true)
+        // The companion runs without PATH. Ask rustc for a static MinGW
+        // C++ runtime at the library itself, since its -Bdynamic can
+        // override a general -static link argument.
+        .cpp_link_stdlib_static(env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-gnu"))
         .warnings(false)
         .flag_if_supported("-std=c++14")
         .file(path.join("yaml/scanner.cc"))

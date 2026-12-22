@@ -75,6 +75,13 @@ def smoke(pair):
             "commit", "-qm", "example", cwd=repo, env=env)
         go = dict(env, ENTIRE_GRAPH_ENGINE="go")
         rust = dict(env, ENTIRE_GRAPH_ENGINE="rust")
+        # Launch without toolchain DLLs on PATH, as the Go host does.
+        # A missing runtime here reports the companion's own exit status
+        # instead of an EOF from the host reading an empty pipe.
+        if os.name == "nt":
+            output(pair / CORE, "--provider-v2", cwd=repo,
+                   env={"SYSTEMROOT": os.environ["SYSTEMROOT"]},
+                   input=b'{"version":2,"key":"smoke","profile":"syntax-only","workers":1}\nnull\n')
         for profile in ("syntax-only", "fast", "full"):
             cmd = [pair / HOST, "snapshot", "--repo", ".", "--format", "ndjson",
                    "--profile", profile, "--worktree"]
