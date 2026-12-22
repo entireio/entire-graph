@@ -14,9 +14,14 @@ impl Calls<'_> {
         let block = python::mask(block);
         let names = resolver::scan_names(&block, false, false, true);
         for name in names.keys().copied() {
-            if from
-                .is_some_and(|s| s.name == name || self.children.contains(&(s.id.as_str(), name)))
-            {
+            if from.is_some_and(|s| {
+                (s.name == name
+                    && !self
+                        .py
+                        .as_ref()
+                        .is_some_and(|py| py.method_calls_name(s, name, &self.source.symbols)))
+                    || self.children.contains(&(s.id.as_str(), name))
+            }) {
                 continue;
             }
             if let Some(scopes) = self.py.as_ref().filter(|scopes| {
@@ -72,10 +77,83 @@ impl Calls<'_> {
                 }
             }
         }
+        if let Some(from) = from {
+            self.python_attributes(from, emit);
+        }
         if let Some(from) = from.filter(|_| {
             !self.bindings.is_empty() && extension(&self.source.path).eq_ignore_ascii_case("py")
         }) {
             self.python_selectors(index, from, &block, emit);
+        }
+    }
+
+    fn python_attributes(&self, from: &Symbol, emit: &mut dyn FnMut(Relation)) {
+        let Some(calls) = self
+            .py
+            .as_ref()
+            .and_then(|p| p.attribute_calls.get(&from.id))
+        else {
+            return;
+        };
+        for call in calls {
+            let (typ, field, name) = (&call.typ, &call.field, &call.method);
+            let module = call.module.replace('.', "/");
+            let mut owners = self
+                .global
+                .get(typ.as_str())
+                .into_iter()
+                .flatten()
+                .filter(|s| {
+                    s.language == "Python"
+                        && s.kind == "class"
+                        && !s.local
+                        && s.container_id.is_empty()
+                })
+                .filter(|s| {
+                    if module.is_empty() {
+                        return s.file_path == from.file_path;
+                    }
+                    if call.module.starts_with('.') {
+                        return imports::Binding::python(&call.module, typ)
+                            .matches(&from.file_path, &s.file_path);
+                    }
+                    let path = stem(&s.file_path);
+                    let path = path.strip_suffix("/__init__").unwrap_or(path);
+                    path == module || path.strip_suffix(&module).is_some_and(|p| p.ends_with('/'))
+                });
+            let (Some(owner), None) = (owners.next(), owners.next()) else {
+                continue;
+            };
+            let mut methods = self
+                .global
+                .get(name.as_str())
+                .into_iter()
+                .flatten()
+                .filter(|s| s.container_id == owner.id && s.kind == "method");
+            let (Some(to), None) = (methods.next(), methods.next()) else {
+                continue;
+            };
+            if from.id == to.id {
+                continue;
+            }
+            let mut r = resolved_call(
+                from,
+                to,
+                0.86,
+                if call.same_method {
+                    "receiver typed by Python same-method assignment"
+                } else {
+                    "receiver typed by Python __init__ assignment"
+                },
+                if from.file_path == to.file_path {
+                    "file"
+                } else {
+                    "module"
+                },
+                "type_inferred",
+            );
+            evidence(&mut r, from, "call_site", &format!("self.{field}.{name}"));
+            emit(r)
         }
     }
 

@@ -87,7 +87,7 @@ profile never silently drops a relation family.
 - `full` — the complete relation graph: `DEFINES`, `CONTAINS`, `IMPORTS`,
   `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`,
   `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `READS_FIELD`,
-  `WRITES_FIELD`, `ACCESSES`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
+  `WRITES_FIELD`, `ACCESSES`, `X-ENTIRE:REFERENCES`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
   `HANDLES_GRAPHQL`, `HANDLES_TRPC`, `HTTP_CALLS`, `EMITS`, `LISTENS_ON`,
   `HANDLES_TOOL`, `CONFIGURES`, `SIMILAR_TO`, `TESTS`,
   `RESOURCE_DEPENDS_ON`, `DATA_FLOWS`, and `FILE_CHANGES_WITH`, with full
@@ -298,7 +298,13 @@ Relation vocabulary:
   an unresolved/dynamic receiver, or to a name that is not a known field, are
   skipped — no guessed edges. Bare implicit-`this` access (no `receiver.`) is
   not resolved in this pass.
-- `USES_TYPE` — a function/method references a local type in its signature
+- `X-ENTIRE:REFERENCES` — a Go function passes a method value as an argument,
+  or a package variable initializer references a function value. The source
+  of an initializer reference is its file. The resolver requires a unique
+  target and a known receiver type for methods. It supports one declared
+  field in the selector and skips ambiguous bindings and indirect calls.
+- `USES_TYPE` — a Go file references a type in a package variable initializer,
+  or a function/method references a local type in its signature
   (resolved against known type symbols, so primitives and library types are
   excluded). This is the broad signature edge.
 - `PARAM_TYPE` / `RETURNS_TYPE` — a function/method references a local type in

@@ -167,6 +167,7 @@ var relationTypes = []string{
 	"READS_FIELD",
 	"WRITES_FIELD",
 	"ACCESSES",
+	goValueReference,
 	"HANDLES_ROUTE",
 	"HANDLES_GRPC",
 	"HANDLES_GRAPHQL",
@@ -218,7 +219,7 @@ var ooRelationSupport = map[string][]string{
 	// (`impl Shape for Circle { fn area(..) }`), which the supertype pass
 	// already emits — see the rust-oo fixture.
 	"Rust": {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
-	"Go":   {"HANDLES_GRAPHQL", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
+	"Go":   {goValueReference, "HANDLES_GRAPHQL", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
 	// Ruby states member acquisition with `include`/`prepend`/`extend` in the
 	// class body, which the provider now reads; header inheritance
 	// (`class A < B`) is not parsed yet, so only INHERITS is advertised.
@@ -775,7 +776,7 @@ func (s profileSpec) skippedRelationFamilies() []string {
 // family is enabled, so the streaming path can skip re-reading file content
 // entirely for syntax-only profiles.
 func profileNeedsPerFileScan(spec profileSpec) bool {
-	for _, t := range []string{"IMPORTS", "CALLS", "ASYNC_CALLS", "HANDLES_ROUTE", "HANDLES_GRPC", "HANDLES_GRAPHQL", "HANDLES_TRPC", "HTTP_CALLS", "EMITS", "LISTENS_ON", "EXTENDS", "INHERITS", "IMPLEMENTS", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "CONFIGURES", "DATA_FLOWS"} {
+	for _, t := range []string{"IMPORTS", "CALLS", "ASYNC_CALLS", "HANDLES_ROUTE", "HANDLES_GRPC", "HANDLES_GRAPHQL", "HANDLES_TRPC", "HTTP_CALLS", "EMITS", "LISTENS_ON", "EXTENDS", "INHERITS", "IMPLEMENTS", "READS_FIELD", "WRITES_FIELD", "ACCESSES", goValueReference, "CONFIGURES", "DATA_FLOWS"} {
 		if spec.relations[t] {
 			return true
 		}
@@ -5829,6 +5830,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		// inventory-only `document` symbols (whose block is the whole file) and
 		// over data/markup languages, inventing cross-language call edges.
 		fileNeedsCallScan := needsCallScan && callExtractionLanguage(file.Language) && !skipFastCFamilyCallScan(spec, file.Language)
+		if file.Language == "Go" && spec.emits(goValueReference) {
+			goValueRelations(file, content, currentFileSymbols, symbolsByShortName, importsByName, manifestImports.goModules, emit)
+		}
 		var pythonBareScopes *pythonBareImportScopes
 		var pythonIncompleteAliases map[string][]pythonImportContext
 		if fileNeedsCallScan && file.Language == "Python" {
@@ -6275,7 +6279,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					}
 				}
 				for _, name := range sortedKeysOf(callNames) {
-					if name == from.Name {
+					if name == from.Name && !pythonBareScopes.methodCallsName(from, name, symbolsByShortName[name]) {
 						continue
 					}
 					inputs := pythonCallImportBinding(name, from, file.Language, pythonBareScopes, symbolsByShortName, callImportsByName, file.Path, manifestImports, knownFiles, readContent)
@@ -6446,6 +6450,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 							emit(relation)
 						}
 					}
+				}
+				if pythonBareScopes != nil && pythonBareScopes.complete && needsReceiverCalls {
+					pythonBareScopes.attributes.relations(from, symbolsByShortName, emit)
 				}
 				for _, relation := range pythonDottedRelations {
 					emit(relation)
@@ -7958,7 +7965,7 @@ func receiverCallRelations(from SymbolRecord, body symbolBody, methodsByContaine
 	// The language-specific scanners below take the text and strip it their own
 	// way, behind their own masks. Only the generic ones share body's copy.
 	block := body.text
-	calls := receiverCalls(body)
+	calls := receiverCallsForLanguage(body, from.Language)
 	allReceiverCalls := calls
 	if from.Language == "Dart" {
 		// Dart property assignment invokes a setter method when one exists

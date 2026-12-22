@@ -39,8 +39,8 @@ requests also fail when their complete structural envelope cannot fit.
 The default `neighbors --relation CALLS` includes both `CALLS` and `CONSTRUCTS`.
 The caller and callee lists in `impact` also include `ASYNC_CALLS`.
 For a Go function or method, `neighbors` (direction `in` or `both`) and
-`impact` warn that value references are unmodelled
-(`W_VALUE_REFERENCES_UNMODELLED` in JSON). Check the suggested `grep` hits for
+`impact` warn that value references are excluded from caller lists
+(`W_VALUE_REFERENCES_UNMODELLED` in JSON). Use `neighbors --relation X-ENTIRE:REFERENCES --direction in` with the full profile for method arguments and package initializer references. Check the suggested `grep` hits for
 uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.

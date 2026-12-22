@@ -6,6 +6,7 @@ pub(crate) mod c_family;
 mod extra;
 mod flow;
 mod go_gap;
+pub(crate) mod go_values;
 mod groovy;
 mod hcl;
 mod js_parameters;
@@ -668,7 +669,11 @@ fn parse_masked(
                 .cmp(&b.relation_start())
                 .then_with(|| a.name.cmp(&b.name))
         });
-        if root.has_error() {
+        if root.has_error()
+            && !(lang == Language::Kotlin
+                && !out.exceeded
+                && reparse::kotlin_member_separators(&mut parser, root, &masked))
+        {
             let mut detail = syntax_errors(root, src, line_offset);
             if out.exceeded {
                 detail.push_str(&format!("; AST nesting also exceeded the {LIMIT}-level walk limit, so declarations nested deeper than that were not extracted"))

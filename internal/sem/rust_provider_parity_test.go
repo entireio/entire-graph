@@ -185,6 +185,7 @@ func TestRustMainParity(t *testing.T) {
 	} {
 		writeFile(t, repo, path, source)
 	}
+	writeParserResolutionFixtures(t, repo)
 	writeCockroachFixtures(t, repo)
 	for i, sql := range malformedCockroachStatements() {
 		writeFile(t, repo, fmt.Sprintf("malformed_%d.sql", i), sql)

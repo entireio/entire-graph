@@ -205,6 +205,9 @@ pub fn resolve_masked(
             .as_ref()
             .filter(|_| matches!(f.language.as_str(), "C" | "C++"));
         let go = go.as_ref().filter(|_| f.language == "Go");
+        if let Some(index) = go {
+            index.values(f, &source, emit);
+        }
         if !scans(&f.language) && !inv.full {
             continue;
         }
@@ -222,8 +225,11 @@ pub fn resolve_masked(
             children,
             bindings: &bindings,
             source: f,
-            py: (f.language == "Python" && (inv.full || source.contains("import")))
-                .then(|| crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)),
+            py: (f.language == "Python"
+                && (inv.full
+                    || source.contains("import")
+                    || f.symbols.iter().any(|s| s.kind == "method")))
+            .then(|| crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)),
         };
         let offsets = std::iter::once(0)
             .chain(source.match_indices('\n').map(|(i, _)| i + 1))
@@ -513,9 +519,14 @@ impl Calls<'_> {
                 self.namespace_call(from, name, emit);
                 continue;
             }
-            if from
-                .is_some_and(|s| s.name == name || self.children.contains(&(s.id.as_str(), name)))
-            {
+            if from.is_some_and(|s| {
+                (s.name == name
+                    && !self
+                        .py
+                        .as_ref()
+                        .is_some_and(|py| py.method_calls_name(s, name, &self.source.symbols)))
+                    || self.children.contains(&(s.id.as_str(), name))
+            }) {
                 continue;
             }
             let mut add = |to: &Symbol, confidence: f64, reason: &str, resolution: &str| {
@@ -581,6 +592,17 @@ impl Calls<'_> {
                 .copied()
                 .filter(eligible);
             if let Some(to) = local.next() {
+                // A captured or local parameter can hide a same-file class
+                // even when the file has no corresponding import.
+                if to.kind == "class"
+                    && targets.is_none()
+                    && self
+                        .py
+                        .as_ref()
+                        .is_some_and(|scopes| !scopes.generic_allowed(from, name))
+                {
+                    continue;
+                }
                 if local.next().is_none() {
                     add(to, 0.92, call_forms::local_reason(lang, to), "exact")
                 }

@@ -61,7 +61,8 @@ import (
 // before and after the fix, so only the namespace can keep it from being
 // replayed.
 // v27 retires streams missing evidence from a second DATA_FLOWS producer.
-const providerRecordsCacheVersion = "provider-records-v27-" + IdentityRevision
+// v29 retires Kotlin separator errors and missing Python calls and Go value references.
+const providerRecordsCacheVersion = "provider-records-v29-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+

@@ -4,9 +4,18 @@
 use super::{tree_sitter_python, ts_node_start_point, ts_tree_root_node, Node, Parser, Symbol};
 use std::collections::{HashMap, HashSet};
 
+pub(crate) struct AttributeCall {
+    pub(crate) typ: String,
+    pub(crate) module: String,
+    pub(crate) field: String,
+    pub(crate) method: String,
+    pub(crate) same_method: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
+    pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
 }
@@ -36,6 +45,7 @@ impl Scopes {
             calls: Vec::new(),
         };
         walker.collect(root);
+        state.attribute_calls = walker.attribute_calls();
         for (frame, name, pos) in &walker.calls {
             let (binding, generic) = walker.lookup(*frame, name, *pos);
             let owner = walker.frames[*frame].owner;
@@ -60,6 +70,16 @@ impl Scopes {
             }
         }
         state
+    }
+
+    // The definition itself looks like a call to the text scanner.
+    pub(crate) fn method_calls_name(&self, s: &Symbol, name: &str, file: &[Symbol]) -> bool {
+        s.kind == "method"
+            && (self.generic.get(&s.id).and_then(|m| m.get(name)) == Some(&true)
+                && file.iter().any(|t| {
+                    t.name == name && t.kind == "function" && !t.local && t.container_id.is_empty()
+                })
+                || !self.targets(Some(s), name).is_empty())
     }
 
     pub(crate) fn generic_allowed(&self, from: Option<&Symbol>, local: &str) -> bool {
@@ -89,12 +109,22 @@ enum Kind {
 }
 
 type Imported<'a> = (&'a str, &'a str);
+#[derive(Clone, Copy)]
+enum Binding<'a> {
+    Class,
+    Import(Imported<'a>),
+    Other,
+}
+
 #[derive(Default)]
 struct Frame<'a> {
+    method: Option<(&'a Symbol, Node, usize)>,
+    attribute_owner: Option<usize>,
+    attributes: Vec<(Node, usize)>,
     parent: Option<usize>,
     owner: &'a str,
     kind: Kind,
-    bindings: HashMap<&'a str, Vec<(usize, Option<Imported<'a>>)>>,
+    bindings: HashMap<&'a str, Vec<(usize, Binding<'a>)>>,
     globals: HashSet<&'a str>,
     nonlocals: HashSet<&'a str>,
     // The class body sees the old outer binding. Deferred code in a method
@@ -118,13 +148,15 @@ impl<'a> Walker<'a> {
         loop {
             let frame = &self.frames[i];
             if let Some(bindings) = frame.bindings.get(name) {
-                for &(at, member) in bindings.iter().rev() {
+                for &(at, binding) in bindings.iter().rev() {
                     if at <= pos && hidden != Some((name, at)) {
-                        // Module definitions are ordinary targets. Parameters
-                        // and other function-local bindings hide workspace names.
-                        let generic =
-                            member.map_or(frame.owner.is_empty(), |(target, _)| target == name);
-                        return (member, generic);
+                        // A visible local class is a constructor target even inside a
+                        // closure. A later assignment or parameter hides it again.
+                        return match binding {
+                            Binding::Class => (None, true),
+                            Binding::Import(member) => (Some(member), member.0 == name),
+                            Binding::Other => (None, frame.owner.is_empty()),
+                        };
                     }
                 }
                 if matches!(frame.kind, Kind::Function | Kind::Comprehension)
@@ -161,18 +193,23 @@ impl<'a> Walker<'a> {
         });
         index
     }
-    fn bind(&mut self, frame: usize, name: &'a str, at: usize, member: Option<Imported<'a>>) {
+    fn bind(&mut self, frame: usize, name: &'a str, at: usize, binding: Binding<'a>) {
         self.frames[frame]
             .bindings
             .entry(name)
             .or_default()
-            .push((at, member));
+            .push((at, binding));
     }
     fn targets(&mut self, frame: usize, node: Option<Node>, at: usize, pattern: bool) {
         let mut stack: Vec<_> = node.into_iter().collect();
         while let Some(n) = stack.pop() {
             match n.ty() {
-                b"identifier" => self.bind(frame, self.text(n), at, None),
+                b"identifier" => self.bind(frame, self.text(n), at, Binding::Other),
+                b"attribute" if at != usize::MAX && self.self_field(n).is_some() => {
+                    if let Some(owner) = self.frames[frame].attribute_owner {
+                        self.frames[owner].attributes.push((n, frame));
+                    }
+                }
                 b"case_pattern" | b"union_pattern" | b"as_pattern" | b"splat_pattern"
                     if pattern =>
                 {
@@ -197,6 +234,7 @@ impl<'a> Walker<'a> {
                 | b"lambda_parameters"
                 | b"tuple"
                 | b"list"
+                | b"expression_list"
                 | b"pattern_list"
                 | b"list_pattern"
                 | b"tuple_pattern"
@@ -231,9 +269,136 @@ impl<'a> Walker<'a> {
                 frame,
                 local,
                 node.start(),
-                node.field(b"module_name").map(|m| (name, self.text(m))),
+                node.field(b"module_name")
+                    .map_or(Binding::Other, |m| Binding::Import((name, self.text(m)))),
             );
         }
+    }
+
+    fn self_field(&self, node: Node) -> Option<&'a str> {
+        if node.ty() != b"attribute" || self.text(node.field(b"object")?) != "self" {
+            return None;
+        }
+        Some(self.text(node.field(b"attribute")?))
+    }
+
+    // Only one write per class and field can infer a type. Outside __init__
+    // a constructor only types later calls in its own method.
+    fn attribute_calls(&self) -> HashMap<String, Vec<AttributeCall>> {
+        let mut types = HashMap::new();
+        let mut calls = Vec::new();
+        for (frame_id, frame) in self.frames.iter().enumerate() {
+            let Some((from, params, header)) = frame.method else {
+                continue;
+            };
+            let params = params.children();
+            let single = |name: &str| frame.bindings.get(name).is_some_and(|b| b.len() == 1);
+            if !single("self") || !params.first().is_some_and(|n| self.text(*n) == "self") {
+                continue;
+            }
+            // Method annotations use definition-scope bindings. A body import
+            // cannot change the meaning of an earlier annotation.
+            let resolve_type = |scope, node: Node| {
+                let name = self.text(node);
+                let module_bindings = self.frames[0].bindings.get(name).map_or(0, Vec::len);
+                if module_bindings > 1 {
+                    return None;
+                }
+                let (imported, generic) = self.lookup(scope, name, node.start());
+                if let Some(binding) = imported {
+                    return Some(binding);
+                }
+                // A class can share the module's emitted owner but its
+                // assignments still hide module classes in method headers.
+                if scope == header
+                    && self.frames[header].parent.is_some_and(|id| {
+                        let parent = &self.frames[id];
+                        parent.kind == Kind::Class
+                            && parent.bindings.get(name).is_some_and(|events| {
+                                events.iter().any(|(at, _)| *at <= node.start())
+                            })
+                    })
+                {
+                    return None;
+                }
+                (generic && module_bindings == 1).then_some((name, ""))
+            };
+            let mut annotations = HashMap::new();
+            if from.name == "__init__" {
+                for p in params.iter().skip(1) {
+                    if let (Some(typ), Some(name)) = (p.field(b"type"), p.children().first()) {
+                        if single(self.text(*name)) {
+                            if let Some(binding) = resolve_type(header, typ) {
+                                annotations.insert(self.text(*name), binding);
+                            }
+                        }
+                    }
+                }
+            }
+            for &(n, scope) in &frame.attributes {
+                if n.ty() == b"call" {
+                    if let Some(f) = n.field(b"function").filter(|f| f.ty() == b"attribute") {
+                        if let (Some(field), Some(method)) = (
+                            f.field(b"object").and_then(|o| self.self_field(o)),
+                            f.field(b"attribute"),
+                        ) {
+                            calls.push((from, field, self.text(method), n.start()));
+                        }
+                    }
+                    continue;
+                }
+                if n.ty() == b"attribute" {
+                    // Ignore writes to a different self in a nested function.
+                    let mut id = scope;
+                    while id != frame_id
+                        && !self.frames[id].bindings.contains_key("self")
+                        && !self.frames[id].globals.contains("self")
+                    {
+                        id = self.frames[id].parent.unwrap();
+                    }
+                    if id == frame_id {
+                        if let Some(field) = self.self_field(n) {
+                            types.insert((&from.container_id, field), None);
+                        }
+                    }
+                    continue;
+                }
+                let Some(field) = n.field(b"left").and_then(|l| self.self_field(l)) else {
+                    continue;
+                };
+                let typ = n.field(b"right").and_then(|rhs| match rhs.ty() {
+                    b"identifier" => annotations.get(self.text(rhs)).copied(),
+                    b"call" => rhs
+                        .field(b"function")
+                        .filter(|c| {
+                            c.ty() == b"identifier" && !frame.bindings.contains_key(self.text(*c))
+                        })
+                        .and_then(|c| resolve_type(frame_id, c)),
+                    _ => None,
+                });
+                let local = (from.name != "__init__").then_some((&from.id, n.end()));
+                types
+                    .entry((&from.container_id, field))
+                    .and_modify(|t| *t = None)
+                    .or_insert(typ.map(|binding| (binding, local)));
+            }
+        }
+        let mut out = HashMap::<_, Vec<_>>::new();
+        for (from, field, method, at) in calls {
+            if let Some(Some(((typ, module), local))) = types.get(&(&from.container_id, field)) {
+                if local.is_some_and(|(id, assigned_at)| id != &from.id || at < assigned_at) {
+                    continue;
+                }
+                out.entry(from.id.clone()).or_default().push(AttributeCall {
+                    typ: (*typ).to_owned(),
+                    module: (*module).to_owned(),
+                    field: field.to_owned(),
+                    method: method.to_owned(),
+                    same_method: local.is_some(),
+                });
+            }
+        }
+        out
     }
 
     fn collect(&mut self, root: Node) {
@@ -248,9 +413,10 @@ impl<'a> Walker<'a> {
                     };
                     let mut header = scope;
                     let mut id = owner;
+                    let mut method = None;
                     if let Some(name) = n.field(b"name") {
                         let name = self.text(name);
-                        self.bind(scope, name, body.start(), None);
+                        self.bind(scope, name, body.start(), Binding::Other);
                         let line = unsafe { ts_node_start_point(n).row } as usize + 1;
                         let Some(f) = self
                             .symbols
@@ -267,9 +433,20 @@ impl<'a> Walker<'a> {
                         };
                         id = &f.id;
                         header = self.child(scope, Kind::Header, id);
+                        if f.kind == "method" {
+                            method = n.field(b"parameters").map(|p| (f, p, header));
+                        }
                     }
                     let child = self.child(self.parent(scope), Kind::Function, id);
+                    self.frames[child].method = method;
                     self.targets(child, n.field(b"parameters"), 0, false);
+                    // Only nested writes to a captured self can invalidate
+                    // an enclosing method's receiver type.
+                    self.frames[child].attribute_owner = if method.is_some() {
+                        Some(child)
+                    } else {
+                        self.frames[scope].attribute_owner
+                    };
                     todo.push((body, child));
                     for part in children
                         .into_iter()
@@ -283,7 +460,7 @@ impl<'a> Walker<'a> {
                 b"class_definition" => {
                     let child = self.child(scope, Kind::Class, owner);
                     if let Some(name) = n.field(b"name") {
-                        self.bind(scope, self.text(name), n.start(), None);
+                        self.bind(scope, self.text(name), n.start(), Binding::Class);
                         self.frames[child].class_name = Some((self.text(name), n.start()));
                     }
                     todo.extend(children.into_iter().rev().map(|n| (n, child)));
@@ -294,6 +471,7 @@ impl<'a> Walker<'a> {
                 | b"dictionary_comprehension"
                 | b"generator_expression" => {
                     let child = self.child(self.parent(scope), Kind::Comprehension, owner);
+                    self.frames[child].attribute_owner = self.frames[scope].attribute_owner;
                     let mut first = true;
                     for part in children {
                         if part.ty() == b"for_in_clause" {
@@ -309,6 +487,9 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 b"call" => {
+                    if self.frames[scope].method.is_some() {
+                        self.frames[scope].attributes.push((n, scope));
+                    }
                     if let Some(f) = n.field(b"function").filter(|f| f.ty() == b"identifier") {
                         self.calls.push((scope, self.text(f), f.start()));
                     }
@@ -319,7 +500,15 @@ impl<'a> Walker<'a> {
                     } else {
                         n.end()
                     };
-                    self.targets(scope, n.field(b"left"), at, false);
+                    if n.ty() == b"assignment"
+                        && at != usize::MAX
+                        && self.frames[scope].method.is_some()
+                        && n.field(b"left").and_then(|l| self.self_field(l)).is_some()
+                    {
+                        self.frames[scope].attributes.push((n, scope));
+                    } else {
+                        self.targets(scope, n.field(b"left"), at, false);
+                    }
                 }
                 b"named_expression" => {
                     let mut ambient = scope;
