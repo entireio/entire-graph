@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "b2f10412f59d",
+  "strategy": "manual-commit",
+  "branch": "codex/restack-local",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".gitattributes",
+    "bench/search/README.md",
+    "docs/search.md",
+    "internal/cli/help.go",
+    "internal/cli/search.go",
+    "internal/cli/search_graphrank_test.go",
+    "internal/cli/testdata/query-current.golden",
+    "internal/sem/search.go",
+    "internal/sem/search_graphrank.go",
+    "internal/sem/search_graphrank_test.go",
+    "internal/sem/search_store_lazy.go",
+    "internal/sem/search_store_lazy_test.go",
+    "scripts/compare-search-ranking.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b2/f10412f59d/0/metadata.json",
+      "transcript": "/b2/f10412f59d/0/full.jsonl",
+      "compact_transcript": "/b2/f10412f59d/0/transcript.jsonl",
+      "content_hash": "/b2/f10412f59d/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 4709,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 489825,
+    "output_tokens": 787,
+    "api_call_count": 6
+  },
+  "redaction": {
+    "replacements": 2922,
+    "layers": {
+      "betterleaks": 26,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 14,
+      "credentialed_uri": 0,
+      "entropy": 2917,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
