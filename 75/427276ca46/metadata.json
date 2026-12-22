@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "75427276ca46",
+  "strategy": "manual-commit",
+  "branch": "codex/graph-rust-core-spike",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/rust-handover.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/75/427276ca46/0/metadata.json",
+      "transcript": "/75/427276ca46/0/full.jsonl",
+      "compact_transcript": "/75/427276ca46/0/transcript.jsonl",
+      "content_hash": "/75/427276ca46/0/content_hash.txt",
+      "prompt": "/75/427276ca46/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 11919,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3233839,
+    "output_tokens": 4867,
+    "api_call_count": 16,
+    "subagent_tokens": {
+      "input_tokens": 169060,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 332093,
+      "output_tokens": 305,
+      "api_call_count": 3
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 2905,
+    "layers": {
+      "betterleaks": 17,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2981,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
