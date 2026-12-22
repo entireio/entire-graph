@@ -1040,6 +1040,8 @@ func parseFailureWarning(path string, status ParseStatus, outcome diffParseOutco
 		// The entity sets were never compared, so this file cannot produce
 		// phantom entity changes; what it can do is omit real ones.
 		effect = "entity comparison skipped; one side's parser walk was truncated before it reached any declaration, so only this file's module-scope change is reported and individual symbol changes are omitted"
+	case code == "E_UNSUPPORTED_LANGUAGE":
+		effect = "component diff kept, but an unsupported script language limits comparison to facts visible on both sides"
 	case code == "E_PARSE_DEPTH_EXCEEDED":
 		// Never suppressed (ParseStatus.Partial), so the "syntax errors" wording
 		// below would be wrong on both counts: the file parsed, and what is

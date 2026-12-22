@@ -45,6 +45,15 @@ uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.
 
+For a JavaScript, TypeScript or Vue symbol, the same answers add a
+`W_INVENTORY_MENTIONS_UNMODELLED` warning and line when the symbol is mentioned
+by name where calls are not modelled: in files the graph keeps only as inventory
+(Svelte, Astro, HTML, Handlebars, Pug, CoffeeScript, LiveScript, Elm, Mint), or
+in a Vue component's template or unsupported script. The warning names files
+to check for missing callers. This bounded text scan can match comments or
+unrelated symbols of the same name. It reports skipped files and exhausted
+scan budgets even when no mention was found.
+
 Cache visibility differs by command and format. JSON from `def`, `query`, `impact`,
 and `neighbors` includes cache fields. Text output from `impact` and
 `neighbors` starts with an `Index: cache-hit` or `cache-miss` header. Agent
