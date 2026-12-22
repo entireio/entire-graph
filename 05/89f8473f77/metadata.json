@@ -1,0 +1,59 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "0589f8473f77",
+  "strategy": "manual-commit",
+  "branch": "codex/3333-clean-worktree-cache",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "README.md",
+    "docs/README.md",
+    "docs/adr/0002-committed-tree-cache-key.md",
+    "docs/adr/0004-working-tree-cache-security-boundary.md",
+    "docs/adr/0005-verified-working-tree-reuse.md",
+    "docs/agents.md",
+    "docs/operations.md",
+    "internal/cli/env.go",
+    "internal/cli/verified_worktree_test.go",
+    "internal/gitutil/tree_blob_ids.go",
+    "internal/sem/cache_ignore_inputs_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/rust_provider.go",
+    "internal/sem/search.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/search_cache_worktree_test.go",
+    "internal/sem/search_store_focus.go",
+    "internal/sem/search_worktree.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/05/89f8473f77/0/metadata.json",
+      "transcript": "/05/89f8473f77/0/full.jsonl",
+      "compact_transcript": "/05/89f8473f77/0/transcript.jsonl",
+      "content_hash": "/05/89f8473f77/0/content_hash.txt",
+      "prompt": "/05/89f8473f77/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10668,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2118842,
+    "output_tokens": 2450,
+    "api_call_count": 16,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 1339,
+    "layers": {
+      "betterleaks": 22,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 6,
+      "credentialed_uri": 0,
+      "entropy": 1346,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
