@@ -91,7 +91,7 @@ fn sketch<S: std::borrow::Borrow<Symbol>>(
         if !matches!(s.kind.as_str(), "function" | "method") {
             continue;
         }
-        let Some(&start) = lines.get(s.start_line.wrapping_sub(1)) else {
+        let Some(&start) = lines.get(s.relation_start().wrapping_sub(1)) else {
             continue;
         };
         let end = lines.get(s.end_line).map_or(content.len(), |i| i - 1);

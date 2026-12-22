@@ -324,6 +324,10 @@ fn template_decltypes(src: &mut [u8]) {
 
 pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
     let mut result = src.to_vec();
+    let libcxx = cpp && src.windows(8).any(|s| s == b"_LIBCPP_");
+    if libcxx {
+        libcxx_checks(&mut result);
+    }
     if cpp {
         template_decltypes(&mut result);
         replace(&mut result, &JL_ANNOTATION, b"");
@@ -380,6 +384,9 @@ pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
         } else if !cpp {
             i = c_line(&mut lines, i);
         } else {
+            if libcxx {
+                libcxx_line(lines[i]);
+            }
             i = cpp_line(&mut lines, i);
         }
         i += 1;
@@ -392,7 +399,7 @@ pattern!(
 );
 pattern!(
     CPP_ANNOTATION_FUNCTION_LIKE_MACRO,
-    r#"\b(?:GTEST_API_|GMOCK_API_|GTEST_DISABLE_MSC_WARNINGS_PUSH_|GTEST_DISABLE_MSC_WARNINGS_POP_|GTEST_ATTRIBUTE_[A-Za-z0-9_]+|GTEST_INTERNAL_DEPRECATED|GTEST_LOCK_EXCLUDED_|GTEST_EXCLUSIVE_LOCK_REQUIRED_|DOCTEST_MSVC_SUPPRESS_WARNING|DOCTEST_CLANG_SUPPRESS_WARNING|DOCTEST_GCC_SUPPRESS_WARNING|__attribute__)\s*\("#
+    r#"\b(?:_LIBCPP_NO_SANITIZE|GTEST_API_|GMOCK_API_|GTEST_DISABLE_MSC_WARNINGS_PUSH_|GTEST_DISABLE_MSC_WARNINGS_POP_|GTEST_ATTRIBUTE_[A-Za-z0-9_]+|GTEST_INTERNAL_DEPRECATED|GTEST_LOCK_EXCLUDED_|GTEST_EXCLUSIVE_LOCK_REQUIRED_|DOCTEST_MSVC_SUPPRESS_WARNING|DOCTEST_CLANG_SUPPRESS_WARNING|DOCTEST_GCC_SUPPRESS_WARNING|__attribute__)\s*\("#
 );
 pattern!(
     CPP_TEST_MACRO,
@@ -734,7 +741,11 @@ fn cpp_line(lines: &mut [&mut [u8]], i: usize) -> usize {
                 - l.iter().filter(|&&b| b == b'{').count() as isize;
             if depth <= 0 {
                 let before = l.split(|&b| b == b'{').next().unwrap();
-                if depth == 0 && before.contains(&b')') && !before.contains(&b'=') {
+                if depth == 0
+                    && before.contains(&b')')
+                    && !before.contains(&b'=')
+                    && !before.trim_ascii_start().starts_with(b"return [")
+                {
                     rewrite(lines[i], b"}");
                 }
                 break;
@@ -778,7 +789,7 @@ fn cpp_line(lines: &mut [&mut [u8]], i: usize) -> usize {
             Some(b"")
         }
         _ if contains(b"::operator bool()") => Some(b"bool op() {"),
-        _ if starts(b"if (auto ") => Some(if contains(b"{") {
+        _ if starts(b"if (auto ") && call_end(t, 3).is_some() => Some(if contains(b"{") {
             b"if (true) {"
         } else {
             b"if (true)"
@@ -909,5 +920,52 @@ mod tests {
         let masked = mask(input, false);
         assert!(masked.ends_with(b"\nint x;\n"));
         assert!(!masked.contains(&b'/'));
+    }
+}
+
+fn libcxx_checks(src: &mut [u8]) {
+    pattern!(
+        CHECK,
+        r"(?m)^[ \t]*_LIBCPP_REQUIRE_CPP17_OUTPUT_ITERATOR\([^;{}]*\);"
+    );
+    for r in CHECK.find_iter(src).map(|m| m.range()).collect::<Vec<_>>() {
+        let text = &mut src[r];
+        if call_end(text, 0) == Some(text.len() - 1) {
+            for b in text {
+                if !matches!(*b, b'\r' | b'\n' | b';') {
+                    *b = b' '
+                }
+            }
+        }
+    }
+}
+fn libcxx_line(line: &mut [u8]) {
+    pattern!(
+        ANNOTATION,
+        r"\b_LIBCPP_(?:(?:HIDE|EXPORTED)_FROM_ABI|CONSTEXPR(?:_SINCE_CXX[0-9]+)?|DEPRECATED_IN_CXX[0-9]+|ALWAYS_INLINE|LIFETIMEBOUND|NO_UNIQUE_ADDRESS|NODEBUG)\b"
+    );
+    pattern!(NOEXCEPT, r"\b_NOEXCEPT_?\b");
+    pattern!(
+        ALIGN,
+        r"\b_LIBCPP_ALIGNOF\(\w+\)\s*>=\s*_LIBCPP_ALIGNOF\(\w+\)"
+    );
+    pattern!(
+        TAG,
+        r"\btypename\s+(?:std::)?\w+<\w+>::(?:template\s+)?\w+(?:<\w+>)?\s*\(\s*\)"
+    );
+    match line.trim_ascii() {
+        b"_LIBCPP_BEGIN_NAMESPACE_STD" => return rewrite(line, b"namespace std {"),
+        b"_LIBCPP_END_NAMESPACE_STD" => return rewrite(line, b"}"),
+        b"_LIBCPP_PUSH_MACROS" | b"_LIBCPP_POP_MACROS" => return line.fill(b' '),
+        _ => {}
+    }
+    replace(line, &ANNOTATION, b"");
+    replace(line, &NOEXCEPT, b"noexcept");
+    for r in ALIGN.find_iter(line).map(|m| m.range()).collect::<Vec<_>>() {
+        let value = String::from_utf8_lossy(&line[r.clone()]).replace("_LIBCPP_ALIGNOF", "alignof");
+        fill(&mut line[r], format!("({value})").as_bytes());
+    }
+    for start in TAG.find_iter(line).map(|m| m.start()).collect::<Vec<_>>() {
+        line[start..start + 8].fill(b' ');
     }
 }

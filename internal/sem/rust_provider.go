@@ -123,16 +123,17 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 // The private fields below are consumed by search, SCIP and SQLite caches.
 // They must never become part of the public SymbolRecord serialization.
 type rustSymbol struct {
-	Symbol                   SymbolRecord
-	Local, Bodyless, Linkage bool
-	Start, End, Line         int
-	Params, Owners           []string
-	Types                    *[2]string
-	Definition               string
+	Symbol                        SymbolRecord
+	Local, Bodyless, Linkage      bool
+	Start, End, Line, Declaration int
+	Params, Owners                []string
+	Types                         *[2]string
+	Definition                    string
 }
 
 func (m rustSymbol) record() SymbolRecord {
 	s := m.Symbol
+	s.declarationLine = m.Declaration
 	s.Local, s.bodyless, s.cLinkage = m.Local, m.Bodyless, m.Linkage
 	s.sourceStartByte, s.sourceEndByte, s.nameLine = m.Start, m.End, m.Line
 	s.cPlusPlusOwners, s.cPlusPlusDefinitionName = m.Owners, m.Definition

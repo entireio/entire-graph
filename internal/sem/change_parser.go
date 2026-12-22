@@ -139,6 +139,7 @@ type changeParseResponse struct {
 	Entities []struct {
 		Entity
 		Local, Bodyless bool
+		DeclarationLine int        `json:"declaration_line"`
 		NameLine        int        `json:"name_line"`
 		Start           int        `json:"source_start_byte"`
 		End             int        `json:"source_end_byte"`
@@ -182,7 +183,7 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, ParseStat
 	var status ParseStatus
 	for _, d := range append(reply.Failures, reply.Warnings...) {
 		depth := d.Code == "E_PARSE_DEPTH_EXCEEDED"
-		status = ParseStatus{ParseError: true, Code: d.Code, Detail: d.Detail, Partial: depth,
+		status = ParseStatus{ParseError: true, Code: d.Code, Detail: d.Detail, Partial: depth || d.Code == "E_UNSUPPORTED_LANGUAGE",
 			DepthExceeded: depth || strings.Contains(d.Detail, "AST nesting also exceeded"),
 			GrammarGap:    d.Code == GoGrammarGapCode}
 	}
@@ -192,6 +193,7 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, ParseStat
 	}
 	for i, item := range reply.Entities {
 		e := item.Entity
+		e.declarationLine = item.DeclarationLine
 		e.Local, e.bodyless = item.Local, item.Bodyless
 		e.sourceStartByte, e.sourceEndByte, e.nameLine = item.Start, item.End, item.NameLine
 		e.parameterNames, e.parameterNamesKnown = item.Parameters, item.Parameters != nil

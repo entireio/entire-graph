@@ -15,7 +15,7 @@ fn slug(s: &str) -> String {
 }
 fn simple(kind: &str, name: &str, sig: &str, start: usize, end: usize, block: &str) -> Entity {
     let name = slug(name);
-    Entity {
+    let mut e = Entity {
         kind: kind.into(),
         name: if name.is_empty() { kind.into() } else { name },
         signature: normalize(sig),
@@ -23,9 +23,13 @@ fn simple(kind: &str, name: &str, sig: &str, start: usize, end: usize, block: &s
         end_line: end,
         body_hash: hash(&normalize(block)),
         ..Default::default()
-    }
+    };
+    e.fingerprint = crate::syntax::fingerprint(&e, block);
+    e
 }
 mod graphql;
+mod markdown;
+pub(crate) mod vue;
 pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
     let mut result = Parsed::default();
     let out = &mut result.entities;
@@ -43,7 +47,7 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
             stem,
         ));
         if lang == "Vue" {
-            out.extend(parse(path, "HTML", src).entities);
+            return vue::component(path, src, out.pop().unwrap());
         }
         return result;
     }
@@ -104,7 +108,10 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
         }
     }
     let mut seen = HashSet::new();
-    let mut fence = 0;
+    if lang == "Markdown" {
+        markdown::extract(&lines, out);
+        return result;
+    }
     for (i, &line) in lines.iter().enumerate() {
         let mut add = |kind: &str, name: &str, sig: String, unique: bool| {
             if !unique || seen.insert((kind.to_owned(), name.to_owned())) {
@@ -146,28 +153,8 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
                     add("target", &c[1], format!("make target {}", &c[1]), false)
                 }
             }
-            "Markdown" => {
-                if let Some(c) = re!(r"^(#{1,6})\s+(.+)$").captures(line) {
-                    let name = c[2].trim_matches('#').trim();
-                    add(
-                        "section",
-                        &slug(name),
-                        format!("markdown heading {name}"),
-                        false,
-                    )
-                } else if let Some(c) = re!(r"^\x60{3}\s*([A-Za-z0-9_+-]*)").captures(line) {
-                    fence += 1;
-                    let name = if c[1].is_empty() { "text" } else { &c[1] };
-                    add(
-                        "code_fence",
-                        &format!("code_fence_{fence}_{name}"),
-                        format!("markdown code fence {name}"),
-                        false,
-                    )
-                }
-            }
             "HTML" => {
-                for c in re!(r#"\bid\s*=\s*["']([^"']+)["']"#).captures_iter(line) {
+                for c in re!(r#"(?:^|\s)id\s*=\s*["']([^"']+)["']"#).captures_iter(line) {
                     let name = slug(&c[1]);
                     if !name.is_empty() {
                         add("element", &name, format!("html id {}", &c[1]), true)

@@ -221,7 +221,7 @@ fn annotation_lines(
     marker: char,
     mut collect: impl FnMut(&str),
 ) {
-    if offsets.is_empty() || s.start_line == 0 {
+    if offsets.is_empty() || s.relation_start() == 0 {
         return;
     }
     let line = |idx: usize| {
@@ -229,7 +229,7 @@ fn annotation_lines(
         let end = offsets.get(idx + 1).copied().unwrap_or(src.len());
         src[start..end].trim()
     };
-    let idx = (s.start_line - 1).min(offsets.len() - 1);
+    let idx = (s.relation_start() - 1).min(offsets.len() - 1);
     if line(idx).starts_with(marker) {
         for n in idx..(idx + 9).min(offsets.len()) {
             let item = line(n);

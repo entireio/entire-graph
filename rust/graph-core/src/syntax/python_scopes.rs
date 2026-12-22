@@ -18,6 +18,12 @@ impl Scopes {
         let Some(tree) = parser.parse(source.as_bytes()) else {
             return state;
         };
+        let tree = super::reparse::recover(
+            &mut parser,
+            tree,
+            source.as_bytes(),
+            super::Language::Python,
+        );
         let root = unsafe { ts_tree_root_node(tree.0) };
         if root.has_error() {
             state.malformed = true;
@@ -252,10 +258,10 @@ impl<'a> Walker<'a> {
                             .filter(|s| {
                                 matches!(s.kind.as_str(), "function" | "method")
                                     && s.name == name
-                                    && s.start_line <= line
+                                    && s.relation_start() <= line
                                     && line <= s.end_line
                             })
-                            .min_by_key(|s| s.end_line - s.start_line)
+                            .min_by_key(|s| s.end_line - s.relation_start())
                         else {
                             continue;
                         };

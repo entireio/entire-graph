@@ -151,3 +151,52 @@ func TestRustProviderStopsEarly(t *testing.T) {
 		}
 	}
 }
+
+// Exercise the public wire stream including ordering, diagnostics, and
+// relation evidence. The same inputs also go through the raw diff parser.
+func TestRustMainParity(t *testing.T) {
+	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
+		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare providers")
+	}
+	repo := t.TempDir()
+	for path, source := range map[string]string{
+		"Guide.md":        "# First\n~~~~go\n# hidden\n~~~\n~~~~\n- ~~~js\n  # hidden\n# Visible\n~~~\n# Last\n",
+		"client.go":       "package api\nfunc first() {}; func query() { graphql.NewRequest(\"query Read { item }\") }\n",
+		"a.go":            "package api\nfunc Left(n int) int { return Right(n) }\n",
+		"b.go":            "package api\nfunc Right(n int) int { return Left(n) }\n",
+		"src/pkg/lib.py":  "def read():\n    return 10\n",
+		"main.py":         "try:\n    from pkg import lib\nexcept ImportError:\n    from src.pkg import lib\n@wrap(1)\ndef run():\n    lib.CACHE.clear()\n    return lib.read()\n",
+		"view.rs":         "struct View;\nimpl View { fn get(&self) -> &[u8] { &[] } }\nfn use_view(name: View) { let name = name.get(); }\n",
+		"template.py":     "def greet(name):\n    return t'Hello {name}'\n",
+		"header.hpp":      "_LIBCPP_BEGIN_NAMESPACE_STD\ntemplate<class T>\n_LIBCPP_HIDE_FROM_ABI T copy(T x) { return x; }\n_LIBCPP_END_NAMESPACE_STD\n",
+		"db.sql":          "SELECT * FROM things qualify LIMIT 1;\n",
+		"Page.vue":        "<template><p id='valid' data-id='no' :id='dynamic'/></template>\n<script setup lang='ts'>\nimport { read, type Item } from './util'\ndefineProps<{data: Item}>()\nread()\nemit('ready')\n</script>\n",
+		"util.ts":         "export interface Item { id: string }\nexport function read(): Item { return {id: 'a'} }\n",
+		"unsupported.vue": "<template><span id='kept'/></template><script lang='coffee'>x = 1</script>\n",
+		"broken.vue":      "<script>function broken( {</script>\n",
+		"malformed.py":    "def broken(:\n    return 1\n",
+	} {
+		writeFile(t, repo, path, source)
+	}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			export := func(engine string) []byte {
+				t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+				var b bytes.Buffer
+				opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
+				if err := StreamSnapshot(t.Context(), repo, "test", opts, json.NewEncoder(&b).Encode); err != nil {
+					t.Fatal(err)
+				}
+				return b.Bytes()
+			}
+			want, got := export("go"), export("rust")
+			if !bytes.Equal(want, got) {
+				i := 0
+				for i < min(len(want), len(got)) && want[i] == got[i] {
+					i++
+				}
+				t.Errorf("snapshot byte %d differs\nGo: %s\nRust: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
+			}
+		})
+	}
+}

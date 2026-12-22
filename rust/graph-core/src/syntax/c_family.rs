@@ -484,6 +484,13 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
             }
             _ => {}
         }
+        if cpp && template.is_some() {
+            for e in &mut out[first..] {
+                if !e.bodyless {
+                    wrapper::extend(e, n, src);
+                }
+            }
+        }
         if in_c {
             for e in &mut out[first..] {
                 if !e.bodyless {

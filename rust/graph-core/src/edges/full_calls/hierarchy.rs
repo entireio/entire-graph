@@ -121,7 +121,7 @@ fn php_returns(source: &str) -> HashMap<&str, String> {
     out
 }
 impl<'a> Index<'a> {
-    pub(in crate::edges) fn new(inv: &'a Inventory) -> Self {
+    pub(in crate::edges) fn new(inv: &'a Inventory, vue: &vue::Vue<'a>) -> Self {
         let mut index = Self::default();
         let mut ambiguous = HashSet::new();
         let mut types: ByName<'a> = HashMap::new();
@@ -196,7 +196,15 @@ impl<'a> Index<'a> {
                 }
             }
         }
+        vue.merge(&mut index.methods);
         for file in files {
+            if file.language == "Vue" {
+                for s in &file.symbols {
+                    if let Some(parent) = vue.base(s) {
+                        index.overrides.push((&s.id, parent));
+                    }
+                }
+            }
             if file.language == "PHP" {
                 if let Ok(source) = std::str::from_utf8(&file.content) {
                     index

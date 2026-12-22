@@ -1,9 +1,10 @@
 //! External service endpoints and the internal calls implied by HTTP paths.
+mod go;
 use super::*;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
-fn endpoint(
+pub(super) fn endpoint(
     s: &Symbol,
     kind: &str,
     target: &str,
@@ -60,10 +61,10 @@ fn http_call_path_join_arg_re() -> &'static regex::Regex {
     )
 }
 fn listen_call_re() -> &'static regex::Regex {
-    re!(r#"(?i)\.\s*(?:on|once|subscribe|addeventlistener|addlistener)\s*\(\s*["']([^"']+)["']"#)
+    re!(r#"(?i)\.\s*\$?(?:on|once|subscribe|addeventlistener|addlistener)\s*\(\s*["']([^"']+)["']"#)
 }
 fn emit_call_re() -> &'static regex::Regex {
-    re!(r#"(?i)\.\s*(?:emit|publish|dispatch|broadcast)\s*\(\s*["']([^"']+)["']"#)
+    re!(r#"(?i)\.\s*\$?(?:emit|publish|dispatch|broadcast)\s*\(\s*["']([^"']+)["']"#)
 }
 fn trpc_procedure_re() -> &'static regex::Regex {
     re!(
@@ -111,6 +112,9 @@ pub(super) fn boundaries(s: &Symbol, block: &str, emit: &mut dyn FnMut(Relation)
                 ));
             }
         }
+    }
+    if s.language == "Go" {
+        go::requests(s, block, emit);
     }
     if matches!(
         s.language.as_str(),
@@ -187,6 +191,7 @@ pub(super) fn scan(
     source: &str,
     offsets: &[usize],
     constants: &OnceCell<routes::Values>,
+    vuex: bool,
     emit: &mut dyn FnMut(Relation),
 ) {
     if !enabled(s) {
@@ -248,19 +253,21 @@ pub(super) fn scan(
             }
         }
     }
-    for (kind, pattern) in [("EMITS", emit_call_re()), ("LISTENS_ON", listen_call_re())] {
-        for c in pattern.captures_iter(block) {
-            let mut r = endpoint(
-                s,
-                kind,
-                "channel",
-                &c[1],
-                0.6,
-                "event/channel name detected by emit/listen pattern",
-                "channel_call_site",
-            );
-            r.warning_codes.push("WEAK_PATTERN".into());
-            emit(r)
+    if !vuex {
+        for (kind, pattern) in [("EMITS", emit_call_re()), ("LISTENS_ON", listen_call_re())] {
+            for c in pattern.captures_iter(block) {
+                let mut r = endpoint(
+                    s,
+                    kind,
+                    "channel",
+                    &c[1],
+                    0.6,
+                    "event/channel name detected by emit/listen pattern",
+                    "channel_call_site",
+                );
+                r.warning_codes.push("WEAK_PATTERN".into());
+                emit(r)
+            }
         }
     }
     if js(&s.language) && !is_type(s) {

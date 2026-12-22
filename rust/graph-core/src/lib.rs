@@ -17,7 +17,7 @@ mod symbols;
 mod syntax;
 mod yaml;
 use model::*;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
@@ -63,6 +63,11 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                     } else {
                         parse(f)
                     };
+                    if f.language == "Vue" {
+                        let view = fallback::vue::view(&f.content);
+                        f.content = view.script;
+                        f.script_sources = view.sources;
+                    }
                     f.failures.extend(parsed.failures);
                     if !syntax_only {
                         syntax::js_scopes::check_truncation(f);
@@ -150,8 +155,6 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
         }
     }
     let mut seen = HashSet::new();
-    let mut flow_evidence = HashMap::new();
-    let mut duplicate_flows = 0usize;
     let mut counts = BTreeMap::new();
     let mut external = BTreeMap::<String, Option<(String, String)>>::new();
     let mut status = Ok(());
@@ -168,21 +171,6 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
         }
         let key = edge_key(&r);
         let fresh = seen.insert(key);
-        if r.kind == "DATA_FLOWS" {
-            let hash = r
-                .evidence
-                .iter()
-                .flat_map(|e| e.kind.bytes().chain([0]).chain(e.detail.bytes()).chain([0]))
-                .fold(14695981039346656037u64, |h, b| {
-                    (h ^ b as u64).wrapping_mul(1099511628211)
-                });
-            if fresh {
-                flow_evidence.insert(key, hash);
-            } else if flow_evidence.get(&key).is_some_and(|&old| old != hash) {
-                flow_evidence.remove(&key);
-                duplicate_flows += 1;
-            }
-        }
         if !fresh {
             return;
         }
@@ -241,15 +229,6 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
         None
     };
     status?;
-    if duplicate_flows > 0 {
-        inv.warnings.push(Diagnostic{
-            code:"W_DATA_FLOW_EVIDENCE_UNMERGED".into(),severity:"info".into(),
-            effect_scope:"snapshot".into(),
-            effect_on_semantic_completeness:"each DATA_FLOWS relation carries every flow found by the symbol that produced it; on these edges a second symbol justified the same edge and its flows were dropped, so the evidence array explains the edge from one side only. The affected edges are counted, not identified: each record had already been written when its second producer appeared, so none of them can be marked individually and a consumer cannot tell from a relation alone whether it is one of them".into(),
-            detail:format!("{} DATA_FLOWS edge(s) were justified by more than one symbol, typically mutual recursion where one side forwards a parameter and the other returns a call; the relation, its confidence and its reason are unaffected. Independent of EVIDENCE_TRUNCATED: one edge can be both, neither supersedes the other, and this count includes edges that were also truncated",duplicate_flows),
-            ..Default::default()
-        });
-    }
     if let Some(err) = history_error {
         inv.warnings.push(Diagnostic{code:"W_COCHANGE_HISTORY_UNAVAILABLE".into(), severity:"warning".into(),
             effect_on_semantic_completeness:"git history could not be read, so this snapshot has no FILE_CHANGES_WITH (co-change) relations; an empty co-change answer means unknown, not uncoupled".into(),

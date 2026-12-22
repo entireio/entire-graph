@@ -183,6 +183,7 @@ impl<'a> Calls<'a> {
                 if let Some(ty) = ty {
                     vars.methods
                         .entry(name.to_owned())
+                        .and_modify(|v| v.1 = Source::Factory)
                         .or_insert((ty.clone(), Source::Factory));
                 }
             }

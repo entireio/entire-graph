@@ -205,7 +205,7 @@ impl Index {
                         }
                     })
             }
-            b".ts" | b".tsx" | b".js" | b".jsx" => {
+            b".ts" | b".tsx" | b".js" | b".jsx" | b".vue" => {
                 if !spec.starts_with(b"./") && !spec.starts_with(b"../") {
                     return None;
                 }
@@ -221,7 +221,7 @@ impl Index {
                     });
                 }
                 for prefix in [base.clone(), join(&base, b"index")] {
-                    for suffix in [b".ts".as_slice(), b".tsx", b".js", b".jsx"] {
+                    for suffix in [b".ts".as_slice(), b".tsx", b".js", b".jsx", b".vue"] {
                         if let Some(i) = find(&[prefix.as_slice(), suffix].concat()) {
                             return Some(i);
                         }

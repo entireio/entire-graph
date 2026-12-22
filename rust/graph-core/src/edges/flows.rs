@@ -618,3 +618,60 @@ mod tests {
         );
     }
 }
+
+// Only the two endpoints can justify an edge. Release it at the end of
+// the later file, in first-producer order, with one shared evidence cap.
+#[derive(Default)]
+pub(super) struct Pending<'a> {
+    files: HashMap<&'a str, usize>,
+    groups: HashMap<usize, Group>,
+}
+#[derive(Default)]
+struct Group {
+    positions: HashMap<(String, String), usize>,
+    records: Vec<Relation>,
+}
+impl<'a> Pending<'a> {
+    pub fn new(inv: &'a Inventory) -> Self {
+        let mut pending = Self::default();
+        if inv.full {
+            for (index, f) in inv.files.iter().enumerate() {
+                for s in &f.symbols {
+                    if matches!(s.kind.as_str(), "function" | "method") || is_type(s) {
+                        pending.files.insert(&s.id, index);
+                    }
+                }
+            }
+        }
+        pending
+    }
+    pub fn add(&mut self, index: usize, from: &Symbol, mut r: Relation) {
+        let other = if from.id == r.from_id {
+            &r.to_id
+        } else {
+            &r.from_id
+        };
+        let last = index.max(self.files.get(other.as_str()).copied().unwrap_or(index));
+        let group = self.groups.entry(last).or_default();
+        let key = (r.from_id.clone(), r.to_id.clone());
+        if let Some(&pos) = group.positions.get(&key) {
+            let edge = &mut group.records[pos];
+            let room = 8 - edge.evidence.len();
+            let dropped = r.evidence_dropped + r.evidence.len().saturating_sub(room);
+            if dropped > 0 && edge.evidence_dropped == 0 {
+                edge.warning_codes.push("EVIDENCE_TRUNCATED".into());
+            }
+            edge.evidence_dropped += dropped;
+            r.evidence.truncate(room);
+            edge.evidence.append(&mut r.evidence);
+        } else {
+            group.positions.insert(key, group.records.len());
+            group.records.push(r);
+        }
+    }
+    pub fn flush(&mut self, index: usize, emit: &mut dyn FnMut(Relation)) {
+        if let Some(group) = self.groups.remove(&index) {
+            group.records.into_iter().for_each(emit);
+        }
+    }
+}

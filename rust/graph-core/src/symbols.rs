@@ -124,12 +124,14 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         let mut lexical = None;
         if e.start_line > 0 && e.end_line >= e.start_line {
             while open.last().is_some_and(|&j| {
-                entities[j].start_line > e.start_line || entities[j].end_line < e.end_line
+                entities[j].relation_start() > e.relation_start()
+                    || entities[j].end_line < e.end_line
             }) {
                 open.pop();
             }
             if open.last().is_some_and(|&j| {
-                entities[j].start_line == e.start_line && entities[j].end_line == e.end_line
+                entities[j].relation_start() == e.relation_start()
+                    && entities[j].end_line == e.end_line
             }) {
                 open.pop();
             }
@@ -180,6 +182,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             language: language.clone(),
             container_id,
             name_line: e.name_line,
+            declaration_line: e.declaration_line,
             local: e.local,
             bodyless: e.bodyless,
             source_start_byte: e.source_start_byte,

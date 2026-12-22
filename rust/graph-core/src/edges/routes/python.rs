@@ -231,7 +231,11 @@ pub(crate) fn django(inv: &Inventory) -> Vec<Relation> {
 
 pub(super) fn decorators<'a>(src: &'a str, offsets: &[usize], s: &Symbol) -> Vec<&'a str> {
     let mut out = Vec::new();
-    let Some(start) = s.start_line.checked_sub(1).filter(|i| *i < offsets.len()) else {
+    let Some(start) = s
+        .relation_start()
+        .checked_sub(1)
+        .filter(|i| *i < offsets.len())
+    else {
         return out;
     };
     for i in (start.saturating_sub(8)..=start).rev() {

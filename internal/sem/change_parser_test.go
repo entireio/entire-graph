@@ -56,6 +56,12 @@ func TestRustChangeParserParity(t *testing.T) {
 		{"lib.h", "@interface Widget : NSObject\n@end\n"},
 		{"lib.c", "int read(int x) { return x; }\n"},
 		{"empty.go", ""},
+		{"decorated.py", "@wrap(1)\ndef read(x):\n    return x\n"},
+		{"generic.cpp", "template<class T>\nT copy(T x) { return x; }\n"},
+		{"fences.md", "~~~ts\n# hidden\n~~~\n# Title\n"},
+		{"Panel.vue", "<template><div id='root' /></template>\n<script setup lang='ts'>\nfunction open() {}\n</script>\n"},
+		{"Unsupported.vue", "<script lang='coffee'>x = 1</script>"},
+		{"query.sql", "SELECT * FROM things qualify LIMIT 1;\n"},
 		{"bad.go", "package p\nfunc Broken(\n"},
 		{"math.jl", "function sum_values(x,y)\n x + y\nend\n"},
 		{"sample.ts", "function f(x: number): number;\nfunction f(x: number) { return x; }\n"},
@@ -74,7 +80,7 @@ func TestRustChangeParserParity(t *testing.T) {
 			continue
 		}
 		for i, e := range got {
-			if e.similaritySource != want[i].similaritySource || e.Local != want[i].Local || e.bodyless != want[i].bodyless {
+			if e.declarationLine != want[i].declarationLine || e.nameLine != want[i].nameLine || e.similaritySource != want[i].similaritySource || e.Local != want[i].Local || e.bodyless != want[i].bodyless {
 				t.Errorf("%q: different private metadata on %q", tc.path, e.Name)
 			}
 		}

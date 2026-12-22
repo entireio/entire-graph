@@ -95,7 +95,15 @@ impl Calls<'_> {
             if tail.is_empty() && bound.raw.iter().all(|s| s.trim_start_matches('.') == alias) {
                 continue;
             }
-            for module in &bound.python_modules {
+            // A single selector after "from pkg import member" targets
+            // pkg, even if pkg/member.py also exists. Longer chains use
+            // the verified submodule as their base.
+            let bases = if tail.is_empty() {
+                &bound.raw
+            } else {
+                &bound.python_modules
+            };
+            for module in bases {
                 if module == alias && tail.is_empty() {
                     continue;
                 }
@@ -143,15 +151,15 @@ pub fn owner_block(block: &str, owner: &Symbol, symbols: &[Symbol]) -> Option<St
         .iter()
         .filter(|s| {
             matches!(s.kind.as_str(), "function" | "method" | "class")
-                && owner.start_line < s.start_line
+                && owner.relation_start() < s.start_line
                 && s.end_line <= owner.end_line
         })
         .peekable();
     nested.peek()?;
     let mut lines: Vec<_> = block.split('\n').collect();
     for child in nested {
-        let start = child.start_line - owner.start_line;
-        let end = child.end_line - owner.start_line;
+        let start = child.relation_start() - owner.relation_start();
+        let end = child.end_line - owner.relation_start();
         if let Some(span) = lines.get_mut(start..=end) {
             span.fill("");
         }

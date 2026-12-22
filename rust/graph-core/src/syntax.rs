@@ -10,6 +10,8 @@ mod groovy;
 mod hcl;
 mod js_parameters;
 mod parameters;
+mod reparse;
+mod wrapper;
 use parameters::{parameter_names, signature_types};
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
@@ -199,7 +201,7 @@ impl Node {
     }
 }
 
-fn fingerprint(entity: &Entity, block: &str) -> String {
+pub(crate) fn fingerprint(entity: &Entity, block: &str) -> String {
     match block.split_once('\n') {
         Some((_, tail)) => hash(&normalize(tail)),
         None => hash(&normalize(
@@ -594,6 +596,7 @@ fn parse_masked(
         };
         // Node and Row are borrowed from this tree. Materialize all data
         // before dropping it, including on each position-preserving retry.
+        let tree = reparse::recover(&mut parser, tree, &masked, lang);
         let root = unsafe { ts_tree_root_node(tree.0) };
         if pass < 4 && js && root.has_error() && mask::jsx(root, masked.to_mut()) {
             continue;
@@ -619,6 +622,9 @@ fn parse_masked(
             .map(|row| extra::adjust(row, src, lang, metadata(row, &out.names, src)))
             .collect();
         for (row, entity) in out.rows.iter().zip(&mut parsed.entities) {
+            if lang == Language::Python {
+                wrapper::extend(entity, row.node, src);
+            }
             if matches!(row.kind, Kind::Function | Kind::Method) {
                 entity.parameter_names = if js {
                     Some(js_parameters::names(row, src))
@@ -651,8 +657,8 @@ fn parse_masked(
             recovery::objc_methods(src, &mut parsed.entities)
         }
         parsed.entities.sort_by(|a, b| {
-            a.start_line
-                .cmp(&b.start_line)
+            a.relation_start()
+                .cmp(&b.relation_start())
                 .then_with(|| a.name.cmp(&b.name))
         });
         if root.has_error() {

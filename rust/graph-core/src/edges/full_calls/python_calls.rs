@@ -112,8 +112,14 @@ impl Calls<'_> {
                     } else {
                         module.clone()
                     }
-                } else if let Some(base) = bound.python_modules.first() {
-                    format!("{base}.{tail}")
+                } else if !bound.python_modules.is_empty() {
+                    for base in &bound.python_modules {
+                        let target = format!("{base}.{tail}");
+                        if !group.iter().any(|(m, _)| m == &target) {
+                            group.push((target, true));
+                        }
+                    }
+                    continue;
                 } else {
                     continue;
                 };

@@ -188,7 +188,7 @@ fn order(
 pub(super) fn sort(items: &mut [Entity]) {
     let n = items.len();
     let mut xs = (0..n).collect::<Vec<_>>();
-    let key = |i: usize| (items[i].start_line, items[i].name.as_str());
+    let key = |i: usize| (items[i].relation_start(), items[i].name.as_str());
     order(&mut xs, None, usize::BITS - n.leading_zeros(), &|a, b| {
         key(a) < key(b)
     });

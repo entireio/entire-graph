@@ -28,6 +28,7 @@ mod ocaml;
 pub(crate) mod services;
 pub(crate) mod signature;
 mod swift_exposure;
+mod vue;
 
 fn resolved_call(
     from: &Symbol,
@@ -80,7 +81,7 @@ fn stem(path: &str) -> &str {
     }
 }
 fn js(language: &str) -> bool {
-    matches!(language, "JavaScript" | "TypeScript")
+    matches!(language, "JavaScript" | "TypeScript" | "Vue")
 }
 fn scans(language: &str) -> bool {
     matches!(
@@ -113,6 +114,7 @@ fn scans(language: &str) -> bool {
             | "SQL"
             | "Swift"
             | "TypeScript"
+            | "Vue"
             | "Zig"
             | "Zsh"
     )
@@ -141,7 +143,9 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
-    let extra = inv.full.then(|| full_calls::Index::new(inv));
+    let modules = modules::Modules::new(inv);
+    let vue = vue::Vue::new(inv, &modules);
+    let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
     let go = inv.full.then(|| full_go::Index::new(inv));
     let c = inv.full.then(|| full_c::Index::new(inv));
     let mut failures = Vec::new();
@@ -154,7 +158,7 @@ pub fn resolve_masked(
                 .map(|scan| (f.path.as_str(), scan))
         })
         .collect();
-    let modules = modules::Modules::new(inv);
+
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -182,12 +186,17 @@ pub fn resolve_masked(
         .filter(|s| s.kind == "function" || is_type(s) || inv.full && s.kind == "macro")
         .collect();
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-    for f in &inv.files {
+    let mut pending = flows::Pending::new(inv);
+    for (index_file, f) in inv.files.iter().enumerate() {
+        if index_file > 0 {
+            pending.flush(index_file - 1, emit);
+        }
         if f.skip {
             continue;
         }
         let source = String::from_utf8_lossy(&f.content);
         let bindings = imports::scan(f, &source, &modules, emit);
+        let store = vue.bindings(f);
         if f.language == "F#" {
             fsharp.scan(f, &source, emit);
             continue;
@@ -236,14 +245,23 @@ pub fn resolve_masked(
             String::from_utf8_lossy(&masked).into_owned()
         });
         let constants = std::cell::OnceCell::new();
+        let component = f
+            .symbols
+            .iter()
+            .find(|s| f.language == "Vue" && s.kind == "component");
         for from in &f.symbols {
+            if f.language == "Vue"
+                && matches!(from.kind.as_str(), "document" | "component" | "element")
+            {
+                continue;
+            }
             let range = if (js(&f.language) || f.language == "Julia")
                 && from.source_start_byte < from.source_end_byte
                 && from.source_end_byte <= source.len()
             {
                 from.source_start_byte..from.source_end_byte
             } else {
-                let Some(&start) = offsets.get(from.start_line.wrapping_sub(1)) else {
+                let Some(&start) = offsets.get(from.relation_start().wrapping_sub(1)) else {
                     continue;
                 };
                 let end = offsets.get(from.end_line).map_or(source.len(), |i| i - 1);
@@ -286,10 +304,18 @@ pub fn resolve_masked(
                                 calls.targets(Some(from), name, true)
                             }
                         },
-                        emit,
+                        &mut |r| pending.add(index_file, from, r),
                     );
                 }
-                services::boundaries(from, block, emit);
+                let service_block =
+                    if f.language == "Go" && from.source_end_byte > from.source_start_byte {
+                        source
+                            .get(from.source_start_byte..from.source_end_byte)
+                            .unwrap_or(block)
+                    } else {
+                        block
+                    };
+                services::boundaries(from, service_block, emit);
             }
             if matches!(
                 f.language.as_str(),
@@ -310,7 +336,23 @@ pub fn resolve_masked(
                 );
             }
             if let Some(extra) = extra.as_ref() {
-                services::scan(from, block, &source, &offsets, &constants, emit);
+                if let Some(bindings) = &store {
+                    if !is_type(from) && from.kind != "variable" {
+                        vue.calls(from, block, bindings, emit);
+                    }
+                }
+                if f.language == "Vue" || store.is_some() {
+                    vue::channels(from, block, emit);
+                }
+                services::scan(
+                    from,
+                    block,
+                    &source,
+                    &offsets,
+                    &constants,
+                    store.is_some(),
+                    emit,
+                );
                 if let Some(go) = go {
                     go.receivers(f, from, block, range.start, &bindings, emit);
                 } else if f.language == "C++" || c.is_none() && scans(&f.language) {
@@ -339,11 +381,37 @@ pub fn resolve_masked(
         } else if let Some(c) = c {
             c.scan(f, None, &top, &calls.children, emit);
         } else if scans(&f.language) {
-            calls.scan_profile(extra.as_ref(), None, &top, 0, emit);
+            if inv.full {
+                if let Some(owner) = component {
+                    vue::channels(owner, &top, emit);
+                }
+                if let Some(bindings) = &store {
+                    let file_symbol = Symbol {
+                        id: f.id.clone(),
+                        file_path: f.path.as_str().into(),
+                        ..Default::default()
+                    };
+                    vue.calls(component.unwrap_or(&file_symbol), &top, bindings, emit);
+                }
+            }
+            calls.scan_profile(extra.as_ref(), None, &top, 0, &mut |mut r| {
+                if let Some(owner) = component.filter(|_| r.from_id == f.id) {
+                    r.from_id = owner.id.clone();
+                }
+                emit(r)
+            });
+        }
+        if inv.full {
+            if let Some(owner) = component {
+                vue.parents(owner, emit);
+            }
         }
         if inv.full && matches!(f.language.as_str(), "C#" | "Kotlin") {
             signature::extensions(f, &global, emit);
         }
+    }
+    if let Some(last) = inv.files.len().checked_sub(1) {
+        pending.flush(last, emit);
     }
     if let Some(extra) = extra {
         extra.finish(emit);

@@ -32,6 +32,7 @@ pub struct Entity {
     pub source_start_byte: usize,
     pub source_end_byte: usize,
     pub name_line: usize,
+    pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,
     pub signature_types: Option<Box<(String, String)>>,
 }
@@ -64,6 +65,8 @@ pub struct File {
     pub bytes: usize,
     #[serde(skip)]
     pub content: Vec<u8>,
+    #[serde(skip)]
+    pub script_sources: Vec<String>,
     #[serde(skip)]
     pub skip: bool,
     #[serde(skip)]
@@ -140,6 +143,7 @@ impl std::fmt::Display for SharedText {
 #[derive(Default, Debug, Clone)]
 pub struct Symbol {
     pub name_line: usize,
+    pub declaration_line: usize,
     pub signature_types: Option<Box<(String, String)>>,
     pub parameter_names: Option<Box<[String]>>,
     pub cpp: Option<Box<CppMetadata>>,
@@ -161,7 +165,16 @@ pub struct Symbol {
     pub source_end_byte: usize,
 }
 
+impl Entity {
+    pub fn relation_start(&self) -> usize {
+        self.start_line.max(self.declaration_line)
+    }
+}
 impl Symbol {
+    pub fn relation_start(&self) -> usize {
+        self.start_line.max(self.declaration_line)
+    }
+
     // These are only used while constructing and serializing public records.
     pub fn release_wire_fields(&mut self) {
         self.body_hash = Box::default();

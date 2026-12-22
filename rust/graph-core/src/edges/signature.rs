@@ -194,9 +194,10 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         .files
         .iter()
         .filter(|f| {
-            f.symbols
-                .iter()
-                .any(|s| matches!(s.kind.as_str(), "function" | "method"))
+            f.symbols.iter().any(|s| {
+                matches!(s.kind.as_str(), "function" | "method")
+                    || s.kind == "component" && s.signature_types.is_some()
+            })
         })
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
@@ -217,6 +218,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         for (f, bindings) in files.iter().zip(&imports) {
             for s in &f.symbols {
                 if !matches!(s.kind.as_str(), "function" | "method")
+                    && !(pass == 1 && s.kind == "component" && s.signature_types.is_some())
                     || pass != 2 && s.signature.is_empty()
                 {
                     continue;

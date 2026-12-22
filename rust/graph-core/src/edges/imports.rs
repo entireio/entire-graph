@@ -213,7 +213,9 @@ fn python<'a>(
             if relative || !module.contains('.') {
                 specs.insert(child.clone());
             }
-            let submodule = modules.resolve(&f.path, &child).map(|_| child.as_str());
+            let submodule = modules
+                .python_module_exists(&child)
+                .then_some(child.as_str());
             bind(
                 local,
                 if relative { &child } else { module },
@@ -311,7 +313,7 @@ pub fn scan<'a>(
                 }
             }
         }
-        "js" | "ts" | "jsx" | "tsx" => {
+        "js" | "ts" | "jsx" | "tsx" | "vue" => {
             for line in lines.filter(|line| line.contains("import") || line.contains("require")) {
                 if let Some(c)=re!(r#"^\s*import\s+.*?\s+from\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]|(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)"#).captures(line){
                     for m in c.iter().skip(1).flatten(){specs.insert(m.as_str().trim().to_owned());}
@@ -430,7 +432,7 @@ pub fn scan<'a>(
             }
         }
     }
-    for spec in specs {
+    for spec in specs.into_iter().chain(f.script_sources.iter().cloned()) {
         let mut r = Relation {
             from_id: f.id.clone(),
             kind: "IMPORTS".into(),

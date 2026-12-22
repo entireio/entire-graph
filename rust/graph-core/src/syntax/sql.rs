@@ -223,6 +223,7 @@ fn project_do(masked: &mut [u8]) {
             let mut parser = Parser::new(unsafe { tree_sitter_sql() });
             if !parser
                 .parse(&sql)
+                .map(|tree| reparse::recover(&mut parser, tree, &sql, Language::Sql))
                 .is_some_and(|tree| !unsafe { ts_tree_root_node(tree.0) }.has_error())
             {
                 blank(projection)

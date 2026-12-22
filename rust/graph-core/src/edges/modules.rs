@@ -90,6 +90,24 @@ pub(super) fn manifest_sources(inv: &Inventory) -> impl Iterator<Item = (&str, &
 }
 
 impl<'a> Modules<'a> {
+    pub(super) fn python_module_exists(&self, spec: &str) -> bool {
+        let key = spec.replace('.', "/");
+        self.inv.files.iter().any(|f| {
+            let Some(path) = f
+                .path
+                .strip_suffix(".py")
+                .or_else(|| f.path.strip_suffix(".pyi"))
+            else {
+                return false;
+            };
+            let matches = |p: &str| {
+                p == key
+                    || p.strip_suffix(key.as_str())
+                        .is_some_and(|prefix| prefix.ends_with('/'))
+            };
+            matches(path) || path.strip_suffix("/__init__").is_some_and(matches)
+        })
+    }
     pub(super) fn full(&self) -> bool {
         self.inv.full
     }
@@ -126,7 +144,11 @@ impl<'a> Modules<'a> {
                 }
             }
             if js(&f.language) {
-                let key = stem(&f.path);
+                let key = if f.language == "Vue" {
+                    f.path.as_str()
+                } else {
+                    stem(&f.path)
+                };
                 this.javascript.entry(key).or_insert(i);
                 if let Some(root) = key.strip_suffix("/index") {
                     this.javascript.entry(root).or_insert(i);
@@ -234,7 +256,7 @@ impl<'a> Modules<'a> {
                 .copied()
                 .filter(different)
                 .map(|i| (i, 0.93, "Go module import resolved through go.mod")),
-            "js" | "jsx" | "ts" | "tsx" if !spec.starts_with('.') => {
+            "js" | "jsx" | "ts" | "tsx" | "vue" if !spec.starts_with('.') => {
                 for pkg in &self.packages {
                     let Some(rest) = spec.strip_prefix(&pkg.name) else {
                         continue;
@@ -274,7 +296,11 @@ impl<'a> Modules<'a> {
                     }
                 }
                 self.js_maps.resolve(path, spec, |key| {
-                    self.javascript.get(key).copied().filter(different)
+                    self.javascript
+                        .get(key)
+                        .or_else(|| self.javascript.get(format!("{key}.vue").as_str()))
+                        .copied()
+                        .filter(different)
                 })
             }
             _ => None,
