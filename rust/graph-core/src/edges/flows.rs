@@ -455,7 +455,7 @@ pub(super) fn scan(
     let mut facts = Facts::new();
     return_flows(&text, &from.language, &mut facts);
     forwarding(&text, from, &mut facts);
-    let mut records: Vec<Relation> = Vec::new();
+
     let mut previous = String::new();
     let mut current = vec![];
     for (name, kind, detail) in facts {
@@ -477,21 +477,7 @@ pub(super) fn scan(
                 (&to.to_id, &from.id, 0.75)
             };
             let item = Evidence::symbol(kind, from, &detail);
-            if let Some(r) = records
-                .iter_mut()
-                .find(|r| r.from_id == *a && r.to_id == *b)
-            {
-                if r.evidence.len() >= 8 {
-                    if r.evidence_dropped == 0 {
-                        r.warning_codes.push("EVIDENCE_TRUNCATED".into())
-                    }
-                    r.evidence_dropped += 1;
-                } else {
-                    r.evidence.push(item)
-                }
-                continue;
-            }
-            records.push(Relation {
+            emit(Relation {
                 from_id: a.clone(),
                 to_id: b.clone(),
                 kind: "DATA_FLOWS".into(),
@@ -504,9 +490,6 @@ pub(super) fn scan(
                 ..Default::default()
             });
         }
-    }
-    for r in records {
-        emit(r)
     }
 }
 fn reason(kind: &str) -> &'static str {
@@ -569,6 +552,7 @@ mod tests {
             ..Default::default()
         };
         let mut rows = vec![];
+        let mut pending = Pending::default();
         scan(
             &s,
             block,
@@ -580,8 +564,9 @@ mod tests {
                     ..Default::default()
                 }]
             },
-            &mut |r| rows.push(r),
+            &mut |r| pending.add(0, &s, r, &mut |_| unreachable!()),
         );
+        pending.flush(0, &mut |r| rows.push(r));
         rows
     }
     #[test]
@@ -623,6 +608,7 @@ mod tests {
 // the later file, in first-producer order, with one shared evidence cap.
 #[derive(Default)]
 pub(super) struct Pending<'a> {
+    stream: bool,
     files: HashMap<&'a str, usize>,
     groups: HashMap<usize, Group>,
 }
@@ -633,7 +619,10 @@ struct Group {
 }
 impl<'a> Pending<'a> {
     pub fn new(inv: &'a Inventory) -> Self {
-        let mut pending = Self::default();
+        let mut pending = Self {
+            stream: inv.full && inv.stream_flows,
+            ..Default::default()
+        };
         if inv.full {
             for (index, f) in inv.files.iter().enumerate() {
                 for s in &f.symbols {
@@ -645,31 +634,50 @@ impl<'a> Pending<'a> {
         }
         pending
     }
-    pub fn add(&mut self, index: usize, from: &Symbol, mut r: Relation) {
+    pub fn add(
+        &mut self,
+        index: usize,
+        from: &Symbol,
+        mut r: Relation,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         let other = if from.id == r.from_id {
             &r.to_id
         } else {
             &r.from_id
         };
         let last = index.max(self.files.get(other.as_str()).copied().unwrap_or(index));
+        if self.stream {
+            r.flow_file = last + 1;
+            emit(r);
+            return;
+        }
         let group = self.groups.entry(last).or_default();
         let key = (r.from_id.clone(), r.to_id.clone());
         if let Some(&pos) = group.positions.get(&key) {
             let edge = &mut group.records[pos];
-            let room = 8 - edge.evidence.len();
-            let dropped = r.evidence_dropped + r.evidence.len().saturating_sub(room);
-            if dropped > 0 && edge.evidence_dropped == 0 {
-                edge.warning_codes.push("EVIDENCE_TRUNCATED".into());
+            if edge.evidence.len() == 8 {
+                if edge.evidence_dropped == 0 {
+                    edge.warning_codes.push("EVIDENCE_TRUNCATED".into());
+                }
+                edge.evidence_dropped += 1;
+            } else {
+                edge.evidence.append(&mut r.evidence);
             }
-            edge.evidence_dropped += dropped;
-            r.evidence.truncate(room);
-            edge.evidence.append(&mut r.evidence);
         } else {
             group.positions.insert(key, group.records.len());
             group.records.push(r);
         }
     }
     pub fn flush(&mut self, index: usize, emit: &mut dyn FnMut(Relation)) {
+        if self.stream {
+            emit(Relation {
+                record_type: "flow_end",
+                flow_file: index + 1,
+                ..Default::default()
+            });
+            return;
+        }
         if let Some(group) = self.groups.remove(&index) {
             group.records.into_iter().for_each(emit);
         }

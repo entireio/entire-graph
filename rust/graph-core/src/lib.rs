@@ -117,8 +117,8 @@ pub fn run() -> io::Result<()> {
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (path, profile) = match args.as_slice() {
-        [flag] if flag == "--provider-v1" => return provider::run(),
-        [flag] if flag == "--parse-v1" => return raw::run(),
+        [flag] if flag == "--provider-v2" => return provider::run(),
+        [flag] if flag == "--parse-v2" => return raw::run(),
         [path] => (path, Profile::Fast),
         [flag, mode, path] if flag == "--profile" && (mode == "fast" || mode == "full") => (
             path,

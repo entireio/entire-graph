@@ -27,9 +27,9 @@ The `parity` feature adds a test-only parser command.
 * `graph_core::snapshot(repo, profile, writer)` emits NDJSON from HEAD. Select
   `Profile::Fast` or `Profile::Full`. The CLI equivalent is
   `standalone-graph [--profile fast|full] REPO`, defaulting to fast.
-* `--provider-v1` accepts a host-selected inventory and supports syntax-only,
+* `--provider-v2` accepts a host-selected inventory and supports syntax-only,
   fast and full analysis. The host owns repository policy and public output.
-* `--parse-v1` accepts a series of per-file requests for change analysis.
+* `--parse-v2` accepts a series of per-file requests for change analysis.
 
 The private transports are versioned separately from the public NDJSON
 schema. Their implementations live in [provider.rs](src/provider.rs) and

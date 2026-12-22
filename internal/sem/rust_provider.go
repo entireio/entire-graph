@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -20,6 +21,7 @@ type rustProvider struct {
 	decoder *json.Decoder
 	pending []providerFileResult
 	count   int
+	full    bool
 }
 
 type rustSource struct {
@@ -51,7 +53,7 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &rustProvider{cmd: cmd, decoder: json.NewDecoder(out)}
+	p := &rustProvider{cmd: cmd, full: spec.name == ProfileFull, decoder: json.NewDecoder(out)}
 	err = p.send(ctx, bufio.NewWriterSize(in, 128<<10), sc, spec, maxBytes, workers)
 	closeErr := in.Close()
 	if err == nil {
@@ -70,7 +72,7 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceContext, spec profileSpec, maxBytes, workers int) error {
 	enc := json.NewEncoder(w)
 	if err := enc.Encode(map[string]any{
-		"version": 1, "key": sc.key, "profile": spec.name, "workers": boundedProviderWorkerCount(workers),
+		"version": 2, "key": sc.key, "profile": spec.name, "workers": boundedProviderWorkerCount(workers),
 		"scope_timeout_us": max(1, jsScanParseTimeout.Microseconds()), "scope_timeout_label": jsScanParseTimeout.String(),
 	}); err != nil {
 		return err
@@ -170,7 +172,7 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 	if err := p.decode(ctx, &header); err != nil {
 		return err
 	}
-	if len(header) != 2 || header[0] != 1 || header[1] != p.count {
+	if len(header) != 2 || header[0] != 2 || header[1] != p.count {
 		return fmt.Errorf("invalid Rust provider header %v", header)
 	}
 	for _, r := range p.pending {
@@ -213,25 +215,59 @@ type rustDiagnostics struct {
 	Warnings []ProviderWarning
 }
 
-func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) error) (rustDiagnostics, error) {
+func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) error) (result rustDiagnostics, err error) {
+	// Rust resolves each flow and reports the later endpoint's file.
+	// Use the same ordered, spillable reducer as the native producer.
+	pending := dataFlowBuffer{budget: dataFlowBufferBudget}
+	defer func() {
+		if closeErr := pending.close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("clean up pending data flows: %w", closeErr))
+		}
+	}()
+	finished := 0
 	for {
 		var row struct {
 			RelationRecord
 			rustDiagnostics
+			FlowFile int `json:"flow_file"`
 		}
 		if err := p.decode(ctx, &row); err != nil {
 			return rustDiagnostics{}, err
 		}
 		switch row.RecordType {
+		case "flow":
+			if !p.full || row.FlowFile <= finished || row.FlowFile > p.count || row.Type != "DATA_FLOWS" || row.FromID == "" || row.ToID == "" || len(row.Evidence) != 1 || row.EvidenceDropped != 0 {
+				return rustDiagnostics{}, fmt.Errorf("invalid Rust flow")
+			}
+			row.RecordType = "relation"
+			if err := pending.add(ctx, row.FlowFile, row.RelationRecord); err != nil {
+				return rustDiagnostics{}, err
+			}
+		case "flow_end":
+			if !p.full || row.FlowFile != finished+1 || row.FlowFile > p.count {
+				return rustDiagnostics{}, fmt.Errorf("invalid Rust flow boundary")
+			}
+			finished++
+			var emitErr error
+			err := pending.flush(ctx, finished, func() bool { return emitErr != nil || ctx.Err() != nil }, func(r RelationRecord) { emitErr = emit(r) })
+			if emitErr != nil {
+				return rustDiagnostics{}, emitErr
+			}
+			if ctx.Err() != nil {
+				return rustDiagnostics{}, ctx.Err()
+			}
+			if err != nil {
+				return rustDiagnostics{}, err
+			}
 		case "relation":
-			if row.FromID == "" || row.ToID == "" || row.Type == "" {
+			if row.Type == "DATA_FLOWS" || row.FromID == "" || row.ToID == "" || row.Type == "" {
 				return rustDiagnostics{}, fmt.Errorf("invalid Rust relation")
 			}
 			if err := emit(row.RelationRecord); err != nil {
 				return rustDiagnostics{}, err
 			}
 		case "done":
-			if row.Failures == nil || row.Warnings == nil || p.decoder.Decode(new(any)) != io.EOF {
+			if (p.full && finished != p.count) || row.Failures == nil || row.Warnings == nil || p.decoder.Decode(new(any)) != io.EOF {
 				return rustDiagnostics{}, fmt.Errorf("invalid Rust provider trailer")
 			}
 			err := p.cmd.Wait()

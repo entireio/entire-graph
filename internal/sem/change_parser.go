@@ -178,7 +178,7 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, ParseStat
 	w.sequence++
 	if reply.Sequence != w.sequence || reply.Language != language || reply.Entities == nil ||
 		reply.Failures == nil || reply.Warnings == nil || len(reply.Failures)+len(reply.Warnings) > 1 {
-		return nil, ParseStatus{}, errors.New("invalid --parse-v1 response")
+		return nil, ParseStatus{}, errors.New("invalid --parse-v2 response")
 	}
 	var status ParseStatus
 	for _, d := range append(reply.Failures, reply.Warnings...) {

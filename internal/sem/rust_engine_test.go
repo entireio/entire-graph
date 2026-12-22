@@ -38,10 +38,12 @@ func TestEngineSelection(t *testing.T) {
 // successful summary, including when the file count happens to be zero.
 func TestRustProviderInvalidResponses(t *testing.T) {
 	for _, input := range []string{
-		"", "[2,0]", "[1,1]", "[1,0]", "[1,0] null",
-		`[1,0] {"record_type":"relation"}`,
-		`[1,0] {"record_type":"done"}`,
-		`[1,0] {"record_type":"done","warnings":[],"failures":[]} true`,
+		"", "[1,0]", "[2,1]", "[2,0]", "[2,0] null",
+		`[2,0] {"record_type":"relation"}`,
+		`[2,0] {"record_type":"flow_end","flow_file":1}`,
+		`[2,0] {"record_type":"flow","type":"DATA_FLOWS"}`,
+		`[2,0] {"record_type":"done"}`,
+		`[2,0] {"record_type":"done","warnings":[],"failures":[]} true`,
 	} {
 		p := &rustProvider{decoder: json.NewDecoder(strings.NewReader(input))}
 		if err := p.files(t.Context(), func(providerFileResult) error { t.Fatal("unexpected file"); return nil }); err == nil {
@@ -61,7 +63,7 @@ func TestRustCommandIsStdioOnly(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", binary)
 	t.Setenv("GIT_CONFIG_COUNT", "9")
 	t.Setenv("SAMPLE_SECRET", "private")
-	for changes, want := range map[bool]string{false: "--provider-v1", true: "--parse-v1"} {
+	for changes, want := range map[bool]string{false: "--provider-v2", true: "--parse-v2"} {
 		cmd := rustCommand(t.Context(), binary, changes)
 		if cmd.Path != binary || len(cmd.Args) != 2 || cmd.Args[1] != want {
 			t.Fatalf("unexpected worker command %v", cmd.Args)

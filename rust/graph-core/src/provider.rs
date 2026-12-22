@@ -49,12 +49,13 @@ pub(crate) fn run() -> io::Result<()> {
     let mut line = String::new();
     input.read_line(&mut line)?;
     let req: Request = serde_json::from_str(&line)?;
-    if req.version != 1 || !matches!(req.profile.as_str(), "full" | "fast" | "syntax-only") {
+    if req.version != 2 || !matches!(req.profile.as_str(), "full" | "fast" | "syntax-only") {
         return Err(io::Error::other("unsupported provider request"));
     }
     let syntax_only = req.profile == "syntax-only";
     let mut inv = Inventory {
         key: req.key,
+        stream_flows: true,
         scope_timeout: req.scope_timeout_us.zip(req.scope_timeout_label),
         full: req.profile == "full",
         ..Default::default()
@@ -89,7 +90,7 @@ pub(crate) fn run() -> io::Result<()> {
     crate::populate_with_options(&mut inv, req.workers.clamp(1, 8), syntax_only);
     crate::symbols::registration_aliases(&mut inv);
     let mut out = io::BufWriter::with_capacity(256 * 1024, io::stdout().lock());
-    row(&mut out, (1, inv.files.len()))?;
+    row(&mut out, (2, inv.files.len()))?;
     for f in &mut inv.files {
         if syntax_only {
             f.content = Vec::new();
@@ -124,7 +125,14 @@ pub(crate) fn run() -> io::Result<()> {
     let mut status = Ok(());
     let mut emit = |mut r: Relation| {
         if status.is_ok() {
-            r.record_type = "relation";
+            if r.record_type == "flow_end" {
+                status = row(
+                    &mut out,
+                    serde_json::json!({"record_type":"flow_end","flow_file":r.flow_file}),
+                );
+                return;
+            }
+            r.record_type = if r.flow_file > 0 { "flow" } else { "relation" };
             status = row(&mut out, r);
         }
     };

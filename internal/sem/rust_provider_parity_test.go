@@ -153,7 +153,7 @@ func TestRustProviderStopsEarly(t *testing.T) {
 }
 
 // Exercise the public wire stream including ordering, diagnostics, and
-// relation evidence. The same inputs also go through the raw diff parser.
+// relation evidence. TestRustChangeParserParity covers the raw diff parser.
 func TestRustMainParity(t *testing.T) {
 	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
 		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare providers")

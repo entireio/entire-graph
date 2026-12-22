@@ -32,8 +32,8 @@ func writeCacheEngine(writer io.Writer) error {
 		return err
 	}
 	if path != "" {
-		// v1 persisted incorrect name lines for some synthetic symbols.
-		writeCacheKeyString(writer, "engine", "rust-provider-v2")
+		// v3 includes wrapper spans, Vue scripts and merged flow evidence.
+		writeCacheKeyString(writer, "engine", "rust-provider-v3")
 	}
 	return nil
 }

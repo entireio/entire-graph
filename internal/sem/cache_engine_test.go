@@ -8,14 +8,14 @@ import (
 	"testing"
 )
 
-func TestCacheEngineRejectsOldRustNameLines(t *testing.T) {
+func TestCacheEngineRejectsPreviousRustRevision(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", exe)
 	var legacy bytes.Buffer
-	writeCacheKeyString(&legacy, "engine", "rust-provider-v1")
+	writeCacheKeyString(&legacy, "engine", "rust-provider-v2")
 	for _, engine := range []string{"go", "rust"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 		var key bytes.Buffer

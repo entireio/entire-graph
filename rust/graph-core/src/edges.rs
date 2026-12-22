@@ -304,7 +304,7 @@ pub fn resolve_masked(
                                 calls.targets(Some(from), name, true)
                             }
                         },
-                        &mut |r| pending.add(index_file, from, r),
+                        &mut |r| pending.add(index_file, from, r, emit),
                     );
                 }
                 let service_block =

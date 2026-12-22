@@ -15,6 +15,7 @@ pub struct Modules<'a> {
     go: HashMap<String, usize>,
     packages_by_name: packages::Packages,
     python: python_modules::Registry,
+    python_suffixes: HashSet<&'a str>,
     csharp: csharp::Registry,
     rust: rust_modules::Registry,
     js_maps: js_maps::Maps,
@@ -91,23 +92,10 @@ pub(super) fn manifest_sources(inv: &Inventory) -> impl Iterator<Item = (&str, &
 
 impl<'a> Modules<'a> {
     pub(super) fn python_module_exists(&self, spec: &str) -> bool {
-        let key = spec.replace('.', "/");
-        self.inv.files.iter().any(|f| {
-            let Some(path) = f
-                .path
-                .strip_suffix(".py")
-                .or_else(|| f.path.strip_suffix(".pyi"))
-            else {
-                return false;
-            };
-            let matches = |p: &str| {
-                p == key
-                    || p.strip_suffix(key.as_str())
-                        .is_some_and(|prefix| prefix.ends_with('/'))
-            };
-            matches(path) || path.strip_suffix("/__init__").is_some_and(matches)
-        })
+        self.python_suffixes
+            .contains(spec.replace('.', "/").as_str())
     }
+
     pub(super) fn full(&self) -> bool {
         self.inv.full
     }
@@ -119,6 +107,7 @@ impl<'a> Modules<'a> {
             go: HashMap::new(),
             packages_by_name: packages::Packages::new(inv),
             python: python_modules::Registry::new(inv),
+            python_suffixes: HashSet::new(),
             csharp: csharp::Registry::new(inv),
             rust: rust_modules::Registry::new(inv),
             js_maps: js_maps::Maps::new(inv),
@@ -129,6 +118,22 @@ impl<'a> Modules<'a> {
         let module = inv.manifests.get("go.mod").and_then(|s| go_module(s));
         for (i, f) in inv.files.iter().enumerate() {
             this.local.push_file(&f.path, i);
+            // Strict dotted Python calls accept any source root. Index
+            // borrowed suffixes once instead of rescanning all repository
+            // paths for each "from pkg import sub" binding.
+            if let Some(path) = f
+                .path
+                .strip_suffix(".py")
+                .or_else(|| f.path.strip_suffix(".pyi"))
+            {
+                for mut key in std::iter::once(path).chain(path.strip_suffix("/__init__")) {
+                    this.python_suffixes.insert(key);
+                    while let Some((_, rest)) = key.split_once('/') {
+                        this.python_suffixes.insert(rest);
+                        key = rest;
+                    }
+                }
+            }
             let dir = directory(&f.path);
             if f.path.ends_with(".go") {
                 if let Some(module) = module {

@@ -76,6 +76,7 @@ pub struct File {
 }
 #[derive(Default, Debug)]
 pub struct Inventory {
+    pub stream_flows: bool,
     pub scope_timeout: Option<(u64, String)>,
     pub full: bool,
     pub manifests: std::collections::BTreeMap<String, Vec<u8>>,
@@ -213,6 +214,9 @@ impl Serialize for Symbol {
 }
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Relation {
+    // One-based ordinal on private provider frames only.
+    #[serde(skip_serializing_if = "zero")]
+    pub flow_file: usize,
     pub record_type: &'static str,
     pub from_id: String,
     pub to_id: String,
