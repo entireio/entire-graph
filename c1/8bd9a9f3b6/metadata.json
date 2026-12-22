@@ -1,0 +1,59 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "c18bd9a9f3b6",
+  "strategy": "manual-commit",
+  "branch": "codex/3339-vue-test-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/store-contract.md",
+    "internal/cli/neighbors.go",
+    "internal/cli/neighbors_vue_test.go",
+    "internal/sem/js_specs.go",
+    "internal/sem/js_specs_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/search_covertest.go",
+    "internal/sem/search_store_context.go",
+    "internal/sem/test_path.go",
+    "internal/sem/testdata/vue-specs/ImportTest.js",
+    "internal/sem/testdata/vue-specs/barrel.ts",
+    "internal/sem/testdata/vue-specs/store.js",
+    "internal/sem/testdata/vue-specs/subject.js",
+    "internal/sem/testdata/vue-specs/testdata/scenarios.js",
+    "internal/sem/testdata/vuecorpus/README.md",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/edges/vue/specs_edges.rs",
+    "rust/graph-core/src/syntax/js_scopes/specs.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/c1/8bd9a9f3b6/0/metadata.json",
+      "transcript": "/c1/8bd9a9f3b6/0/full.jsonl",
+      "compact_transcript": "/c1/8bd9a9f3b6/0/transcript.jsonl",
+      "content_hash": "/c1/8bd9a9f3b6/0/content_hash.txt",
+      "prompt": "/c1/8bd9a9f3b6/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10211,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 443193,
+    "output_tokens": 1785,
+    "api_call_count": 9
+  },
+  "redaction": {
+    "replacements": 1804,
+    "layers": {
+      "betterleaks": 26,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 6,
+      "credentialed_uri": 0,
+      "entropy": 1807,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
