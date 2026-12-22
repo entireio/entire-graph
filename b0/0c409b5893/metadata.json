@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "b00c409b5893",
+  "strategy": "manual-commit",
+  "branch": "codex/cor-2410-cockroachdb-sql",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/cockroachdb_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b0/0c409b5893/0/metadata.json",
+      "transcript": "/b0/0c409b5893/0/full.jsonl",
+      "compact_transcript": "/b0/0c409b5893/0/transcript.jsonl",
+      "content_hash": "/b0/0c409b5893/0/content_hash.txt",
+      "prompt": "/b0/0c409b5893/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 15602,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2385714,
+    "output_tokens": 4475,
+    "api_call_count": 21
+  },
+  "redaction": {
+    "replacements": 1299,
+    "layers": {
+      "betterleaks": 20,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 6,
+      "credentialed_uri": 0,
+      "entropy": 1308,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

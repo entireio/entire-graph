@@ -1,0 +1,39 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "b00c409b5893",
+  "session_id": "01a29b57-a5c4-7062-82d7-741919555c80",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-22T15:53:29.262762Z",
+  "branch": "codex/cor-2410-cockroachdb-sql",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/cockroachdb_test.go"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 15602,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2385714,
+    "output_tokens": 4475,
+    "api_call_count": 21
+  },
+  "redaction": {
+    "replacements": 1299,
+    "layers": {
+      "betterleaks": 20,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 6,
+      "credentialed_uri": 0,
+      "entropy": 1308,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 17
+  }
+}
