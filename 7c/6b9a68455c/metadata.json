@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "7c6b9a68455c",
+  "strategy": "manual-commit",
+  "branch": "codex/3345-typescript-imports",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/provider.go",
+    "internal/sem/typescript_imports_test.go",
+    "rust/graph-core/src/edges/js_maps.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/7c/6b9a68455c/0/metadata.json",
+      "transcript": "/7c/6b9a68455c/0/full.jsonl",
+      "compact_transcript": "/7c/6b9a68455c/0/transcript.jsonl",
+      "content_hash": "/7c/6b9a68455c/0/content_hash.txt",
+      "prompt": "/7c/6b9a68455c/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 40376,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7999668,
+    "output_tokens": 11613,
+    "api_call_count": 71,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 936,
+    "layers": {
+      "betterleaks": 16,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 4,
+      "credentialed_uri": 0,
+      "entropy": 947,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
