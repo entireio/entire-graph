@@ -29,8 +29,8 @@ id="first-on-line" :data-column-id="column.id"></span>
 	}
 	// Dropping the phantom elements changes parser output for unchanged trees,
 	// and the record and search caches key on the tree, so only the revision
-	// bump stops revision-8 records from serving the phantoms back.
-	if IdentityRevision == "8" {
-		t.Fatal("the literal-id correction must invalidate revision 8")
+	// bump stops revision-17 records from serving the phantoms back.
+	if IdentityRevision == "17" {
+		t.Fatal("the literal-id correction must invalidate revision 17")
 	}
 }

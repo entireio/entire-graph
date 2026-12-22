@@ -97,29 +97,27 @@ func withValueReferenceDisclosure(warnings []sem.ProviderWarning, focus neighbor
 	return append(append(make([]sem.ProviderWarning, 0, len(warnings)+1), warnings...), disclosure)
 }
 
-// queryScopedDisclosureCodes are the warnings a query adds about its own answer (value references,
-// unparsed files that mention the symbol), not diagnostics of the snapshot.
-var queryScopedDisclosureCodes = map[string]bool{
-	valueReferenceDisclosureCode:   true,
-	inventoryMentionDisclosureCode: true,
-}
-
-// snapshotWarnings returns warnings without the query-scoped disclosures, for the completeness
-// banners, which report diagnostics "in this snapshot".
+// snapshotWarnings keeps only diagnostics about the snapshot for completeness
+// banners. Query disclosures qualify an answer. Run warnings, such as a failed
+// SQLite store write, appear separately after the answer.
 func snapshotWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
 	for index, warning := range warnings {
-		if !queryScopedDisclosureCodes[warning.Code] {
+		if !notSnapshotDiagnostic(warning.Code) {
 			continue
 		}
 		kept := append(make([]sem.ProviderWarning, 0, len(warnings)-1), warnings[:index]...)
 		for _, rest := range warnings[index+1:] {
-			if !queryScopedDisclosureCodes[rest.Code] {
+			if !notSnapshotDiagnostic(rest.Code) {
 				kept = append(kept, rest)
 			}
 		}
 		return kept
 	}
 	return warnings
+}
+
+func notSnapshotDiagnostic(code string) bool {
+	return code == valueReferenceDisclosureCode || code == inventoryMentionDisclosureCode || sem.IsRunWarning(code)
 }
 
 // hasWarningCode reports whether warnings carry code.

@@ -116,10 +116,10 @@ as a need to refresh derived semantic data. History consumers must also migrate
 previously persisted entity deltas rather than merely append newly parsed ones.
 
 This is one global revision for parser identity rules across all languages.
-The value is a decimal revision encoded as a string, currently `"5"`. Consumers
-compare the complete opaque string for equality rather than relying on numeric
-ordering. The field name supplies its meaning; the value names no language or
-feature. A bump invalidates both snapshot and search
+Read the installed provider's value with `entire graph version --json`.
+Compare the complete opaque string for equality. Revisions can include
+non-numeric values such as `js-ts-callable-scope-1` and have no defined
+ordering. A bump invalidates both snapshot and search
 cache namespaces even when the source tree and provider release are unchanged.
 It does not change the individual symbol-ID format.
 

@@ -1,9 +1,12 @@
 package sem
 
 import (
+	"go/scanner"
+	"go/token"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -526,6 +529,47 @@ func graphqlShorthandRootFields(text string) []string {
 	return graphqlRootSelectionFields(trimmed[1:close])
 }
 
+// GraphQL comments, block strings and quoted argument values can contain
+// complete examples of operations. Mask them together so a # inside a string
+// cannot hide the rest of the request.
+var goGraphQLNonCode = regexp.MustCompile(`(?s)#[^\r\n]*|"""(?:\\"""|.)*?"""|"(?:\\.|[^"\\])*"`)
+
+// goGraphQLDocuments accepts literal first arguments to graphql.NewRequest
+// and explicitly marked documents. Go tokenization skips comments and keeps
+// a constructor written inside a fixture string from looking like a call.
+func goGraphQLDocuments(block string) []hostLanguageLiteral {
+	if !strings.Contains(block, "NewRequest") && !strings.Contains(block, "#graphql") {
+		return nil
+	}
+	var lex scanner.Scanner
+	file := token.NewFileSet().AddFile("", -1, len(block))
+	lex.Init(file, []byte(block), func(token.Position, string) {}, 0)
+	var docs []hostLanguageLiteral
+	var prev [5]string
+	_, kind, value := lex.Scan()
+	for kind != token.EOF {
+		_, next, nextValue := lex.Scan()
+		if kind == token.STRING && prev[4] != "+" && next != token.ADD && next != token.LBRACK {
+			// Reject a longer selector (client.graphql.NewRequest) and
+			// require the literal to be the entire argument.
+			direct := prev[0] != "." && prev[1] == "graphql" && prev[2] == "." &&
+				prev[3] == "NewRequest" && prev[4] == "(" && (next == token.RPAREN || next == token.COMMA)
+			text, err := strconv.Unquote(value)
+			first, _, _ := strings.Cut(text, "\n")
+			if err == nil && (direct || strings.TrimSpace(first) == "#graphql") {
+				text = goGraphQLNonCode.ReplaceAllString(text, " ")
+				docs = append(docs, hostLanguageLiteral{Text: text, Tag: "graphql"})
+			}
+		}
+		if kind != token.IDENT {
+			value = kind.String()
+		}
+		prev = [5]string{prev[1], prev[2], prev[3], prev[4], value}
+		kind, value = next, nextValue
+	}
+	return docs
+}
+
 func serviceBoundaries(symbol SymbolRecord, block string) []serviceBoundary {
 	var out []serviceBoundary
 	seen := map[string]bool{}
@@ -596,9 +640,14 @@ func serviceBoundaries(symbol SymbolRecord, block string) []serviceBoundary {
 		// operation in a standalone .graphql/.gql document. Host languages
 		// still need the literal, because that is where their prose and code
 		// false positives come from.
-		scanned := hostLanguageLiterals(block)
-		if symbol.Language == "GraphQL" {
+		var scanned []hostLanguageLiteral
+		switch symbol.Language {
+		case "GraphQL":
 			scanned = []hostLanguageLiteral{{Text: block, Tag: "gql"}}
+		case "Go":
+			scanned = goGraphQLDocuments(block)
+		default:
+			scanned = hostLanguageLiterals(block)
 		}
 		for _, literal := range scanned {
 			// GraphQL query shorthand omits both the keyword and the name:

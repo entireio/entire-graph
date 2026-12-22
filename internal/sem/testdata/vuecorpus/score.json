@@ -307,7 +307,7 @@
     ]
   },
   "taskboard": {
-    "found": 220,
+    "found": 221,
     "total": 306,
     "tags": {
       "baseline": {
@@ -319,7 +319,7 @@
         "total": 16
       },
       "event-bus": {
-        "found": 3,
+        "found": 4,
         "total": 15
       },
       "false-elements": {
@@ -408,6 +408,7 @@
       "relation CONTAINS src/components/TaskCard.vue#TaskCard:component -\u003e src/components/TaskCard.vue#select",
       "relation CONTAINS src/components/base/BaseButton.vue#BaseButton:component -\u003e src/components/base/BaseButton.vue#handleClick",
       "relation CONTAINS src/stores/tasks.ts#useTaskStore -\u003e src/stores/tasks.ts#addTask",
+      "relation EMITS src/components/BoardColumn.vue#BoardColumn:component -\u003e ext:task-moved",
       "relation EMITS src/components/CommentItem.vue#reply -\u003e ext:reply",
       "relation EMITS src/components/TaskCard.vue#select -\u003e ext:select",
       "relation EMITS src/components/TaskForm.vue#onSubmit -\u003e ext:submit",

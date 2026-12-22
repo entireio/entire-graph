@@ -78,6 +78,13 @@ including files that omit the syntax declaration, proto2 field labels, and
 groups. Compatibility parsing preserves original source locations, signatures,
 and hashes; genuinely malformed files still surface as partial failures.
 
+Vue single-file components support JavaScript, JSX, TypeScript and TSX in
+`<script>` and `<script setup>`. Script locations refer to the original
+`.vue` file. An unsupported inline script language produces a partial failure
+(`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
+Template mentions can trigger a warning in `impact` and `neighbors`. They
+do not count as calls.
+
 ## Inventory-Only Languages
 
 - ABAP

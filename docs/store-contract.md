@@ -3,8 +3,24 @@
 `entire graph store --repo <checkout> --profile full` resolves the search store
 for the checkout's committed HEAD and current provider/policy identity. It never
 builds an index. `--ignore-file` and `--include-file` select the same policy variant
-as `graph index` and `graph context`. Build using `graph index --head` with
-`ENTIRE_GRAPH_SEARCH_STORE=1` when no store exists.
+as `graph index` and `graph context`. Build using `graph index --head` when no
+store exists.
+
+The store is written by default: `graph index --head`, and a cold `--head`
+lookup (`def`, `neighbors`, `impact`, `explain`) that persists a complete entry,
+write it beside the gz entry. `ENTIRE_GRAPH_SEARCH_STORE` set to `0`, `false`,
+`off`, `no` or the empty string disables automatic store reads and writes.
+With the variable unset or any other value, both are enabled. Explicit
+`graph store` and `graph context` requests can still read an existing store
+with automatic use disabled. With it enabled, `graph index --head` rebuilds
+a missing, stale or undecodable store from the entry on a cache hit.
+If the store write fails during this repair or a cold build by `index`,
+a `--head` lookup or `query`, the command still succeeds. Its `warnings` carry
+`W_SEARCH_STORE_UNAVAILABLE` with the reason (`explain`'s `warnings` is present
+only when it carries one); lookups then take the full snapshot load. After a
+search-store version bump, an existing store is treated
+as missing: lookups fall back to the full snapshot load (correct, slower) until
+`graph index --head` or the next cache-miss write rebuilds the store.
 
 The JSON descriptor carries `contract_version: 1`, an absolute `path`,
 `entry_digest`, indexed `commit` and `tree`, a provider `header`, and file/symbol/
@@ -14,14 +30,26 @@ compare the JSON-encoded `meta.entry_digest` on that connection to the descripto
 before reading. Publication replaces the file atomically; a digest mismatch is a
 retryable resolution race. Never persist the path as a portable artifact.
 
-Graph keeps the newest three stores per repository and checkout scope, plus
-any store built for the publishing checkout's current HEAD tree, and removes
-older ones when it publishes a new one. `ENTIRE_GRAPH_SEARCH_STORE_KEEP` changes
-the count; 0 or a negative value keeps every store. The gz snapshot entries are
-never removed, and `graph index --head` rebuilds an evicted store from its entry
+When publishing a store, Graph considers stores in the same repository and
+checkout scope, newest first by modification time. The default window ends
+at three stores or just before the next store would push the total over 1 GiB.
+Graph always keeps the newest store, even if it alone exceeds 1 GiB. It also
+protects the newly published store and stores for the publishing checkout's
+current HEAD tree, so retained stores can exceed both limits.
+`ENTIRE_GRAPH_SEARCH_STORE_KEEP` changes the count. Zero or a negative
+value disables store eviction within the current cache version.
+
+Store eviction leaves the gz snapshot entries intact, so
+`graph index --head` rebuilds an evicted store from its entry
 without reparsing. A store removed after it was resolved reads as
 `store_unavailable` on the next resolution. On POSIX a connection that already
 has the store open keeps reading it; on Windows an open store is not removed.
+
+Separately, committed-tree cache users keep the current version and the newest
+previous cache in each family for rollback. They can reclaim versions older
+than that after 24 hours without recorded use. Successful `graph store` and `graph context`
+reads may refresh `last-used.marker` in the version directory. They do not
+prune versions or modify the SQLite store.
 
 The stable SQL surface consists of `brain_symbols_v1`, `brain_relations_v1`,
 `brain_files_v1`, `brain_reverse_relations_v1` and `brain_symbol_fts_v1`. These are
@@ -35,13 +63,18 @@ The file view exposes content_hash as git-blob:<blob> from the indexed file reco
 or an empty string when no blob is available. It never hashes the live working
 tree, which may differ from the committed source.
 
-The search-store cache format is v4 so older stores are rebuilt with the views.
+The search-store cache format is v6. Graph rebuilds older stores. Version 6
+adds the internal `declaration_line` column so type cards can start at the
+declaration even when a symbol's source span includes Python decorators or
+C++ template heads. Version 4 added the views. Version 5 added the indexed
+symbol columns `name_fold`, `qname_fold` and `container_id` and the
+`relation_type_counts` meta key for focused `--head` lookups.
 This does not change provider schema 1.x or symbol identity. Release this contract
 before the Brain consumer that retires its duplicate code graph.
 
 ## Store key
 
-A store is a sidecar of one search snapshot entry and shares its key. The key is
+A store is a sidecar of one search snapshot entry. The snapshot key is
 `searchSnapshotKeyForSchema` (`internal/sem/search_cache.go`) and hashes exactly:
 
 - the search cache version and the provider schema version;
@@ -53,6 +86,15 @@ A store is a sidecar of one search snapshot entry and shares its key. The key is
 - the built-in secret rules digest;
 - the **ignore policy**: each `--ignore-file` and `--include-file` path with its
   content, and the repository-root `.graphignore` content or its absence.
+
+Local checkouts with different `local/<name>` keys can share a snapshot.
+`graph context` translates the stored IDs into the requesting checkout's
+namespace, including for ancestor results. Direct SQLite consumers need
+matching IDs on disk. Run `graph index --head` in each checkout to publish
+a separate SQLite file for each additional namespace. These files share
+the snapshot's entry digest and follow the same retention rules. Until a
+matching file exists, `graph store` reports `store_unavailable:true`.
+The descriptor's `header.repo_root` always names the requesting checkout.
 
 A trigger that wants to know when a new store is needed (Brain's watch step) can
 therefore watch three inputs: the HEAD tree, the provider version from

@@ -181,11 +181,12 @@ func ancestorTestStorePath(t *testing.T, repo, cacheDir, tree string) (string, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := searchSnapshotKey(absRepo, repoKey(t.Context(), absRepo), ancestorTestVersion, tree, options, t.Context())
+	repositoryKey := repoKey(t.Context(), absRepo)
+	key, err := searchSnapshotKey(absRepo, repositoryKey, ancestorTestVersion, tree, options, t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, db, err := openExactSearchStore(t.Context(), cacheDir, key, tree)
+	store, db, err := openExactSearchStore(t.Context(), cacheDir, key, tree, repositoryKey)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -60,6 +60,68 @@ def settings(package="example/heavy", binary="heavy.test.exe", shard_count=2):
 
 
 class PlanShardTests(unittest.TestCase):
+    def test_heavy_packages_and_inventory_require_normalized_relative_paths(self):
+        config = settings()
+        inventory = self.compiled_inventory()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "input.json"
+            for relative in (
+                "", ".", "..", "/heavy", "heavy/", "a//b", "a/./b", "a/../b",
+                "a\\b", "a\x00b", "C:/heavy", "d:heavy", "a/D:/heavy",
+            ):
+                with self.subTest(relative=relative):
+                    config["heavyPackages"][0]["argument"] = "./" + relative
+                    plan_shards.write_json(path, config)
+                    with self.assertRaisesRegex(ValueError, "heavy package argument"):
+                        plan_shards.load_settings(path)
+                    inventory["packageDirectoryRelative"] = relative
+                    plan_shards.write_json(path, inventory)
+                    with self.assertRaisesRegex(ValueError, "packageDirectoryRelative"):
+                        plan_shards.load_inventories([path])
+
+    def test_heavy_arguments_require_prefix_and_no_whitespace(self):
+        config = settings()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            for argument in (None, "heavy", "./a b", "./a\tb", "./a\u00a0b"):
+                with self.subTest(argument=argument):
+                    config["heavyPackages"][0]["argument"] = argument
+                    plan_shards.write_json(path, config)
+                    with self.assertRaisesRegex(ValueError, "heavy package argument"):
+                        plan_shards.load_settings(path)
+
+    @staticmethod
+    def compiled_inventory():
+        inventory = normalized_inventory(
+            "example/heavy", "heavy.test.exe", [{"name": "TestA", "kind": "Test"}]
+        )
+        environment = inventory.pop("targetEnvironment")
+        return {
+            **inventory,
+            "schema": plan_shards.INVENTORY_SCHEMA,
+            "goos": environment["GOOS"],
+            "goarch": environment["GOARCH"],
+            "cgoEnabled": environment["CGO_ENABLED"],
+            "listExitCode": 0,
+        }
+
+    def test_inventory_requires_integer_size_and_zero_exit_code(self):
+        inventory = self.compiled_inventory()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "inventory.json"
+            plan_shards.write_json(path, inventory)
+            loaded = plan_shards.load_inventories([path])
+            self.assertEqual(loaded[0]["packageDirectoryRelative"], "internal/heavy")
+            for key, invalid, message in (
+                ("binarySizeBytes", [True, 0, -1, 1.0, "1", None], "binarySizeBytes"),
+                ("listExitCode", [False, 1, 0.0, "0", None], "listing did not exit zero"),
+            ):
+                for value in invalid:
+                    with self.subTest(key=key, value=value):
+                        plan_shards.write_json(path, {**inventory, key: value})
+                        with self.assertRaisesRegex(ValueError, message):
+                            plan_shards.load_inventories([path])
+
     def test_listing_includes_default_roots_and_excludes_benchmarks(self):
         roots, benchmarks = prepare.classify_listing(
             ["TestAlpha", "ExampleThing", "FuzzBytes", "BenchmarkParser"], "fixture"

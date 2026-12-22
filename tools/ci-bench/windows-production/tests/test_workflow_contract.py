@@ -106,7 +106,7 @@ def setup_python():
 
 
 def setup_go_shared_cache():
-    return {"uses": SETUP_GO, "with": {"go-version": "1.27.x", "cache-dependency-path": "go.sum"}}
+    return {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache-dependency-path": "go.sum"}}
 
 
 def download(name, directory, **keys):
@@ -196,7 +196,7 @@ def prepare_job(prefix, target):
         "outputs": {"shard-matrix": "${{ steps.shard-matrix.outputs.value }}"},
         "steps": [
             checkout(),
-            {"uses": SETUP_GO, "id": "setup-go", "with": {"go-version": "1.27.x", "cache": False}},
+            {"uses": SETUP_GO, "id": "setup-go", "with": {"go-version-file": "go.mod", "cache": False}},
             {"name": "Locate the Go caches", "id": "go-caches", "shell": shell, "run": locate},
             {
                 "name": "Restore the newest compile-and-plan build cache",
@@ -433,7 +433,7 @@ EXPECTED_LINUX_TEST_JOB = {
     "runs-on": "${{ matrix.runner }}",
     "steps": [
         checkout(),
-        {"uses": SETUP_GO, "with": {"go-version": "1.27.x"}},
+        {"uses": SETUP_GO, "with": {"go-version-file": "go.mod"}},
         {"run": "go test -timeout 30m ./..."},
     ],
 }

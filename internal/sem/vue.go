@@ -27,7 +27,8 @@ type vueScriptView struct {
 	// content has the source's exact length; only script bodies survive.
 	content string
 	// dialect is "js", "jsx", "ts" or "tsx".
-	dialect string
+	dialect     string
+	unsupported bool // non-empty inline script with an unknown language
 }
 
 // vueScriptViewOf returns the script view of a single-file component. It
@@ -39,6 +40,9 @@ func vueScriptViewOf(content string) (vueScriptView, bool) {
 	dialect := ""
 	hasBody := false
 	for _, block := range blocks {
+		if strings.TrimSpace(content[block.bodyStart:block.bodyEnd]) == "" {
+			continue
+		}
 		lang := "js"
 		if match := vueLangAttrRe.FindStringSubmatch(block.attrs); match != nil {
 			lang = strings.ToLower(match[1])
@@ -46,12 +50,10 @@ func vueScriptViewOf(content string) (vueScriptView, bool) {
 		switch lang {
 		case "js", "javascript", "jsx", "ts", "typescript", "tsx":
 		default:
-			return vueScriptView{}, false
+			return vueScriptView{unsupported: true}, false
 		}
 		dialect = vueMergeDialect(dialect, lang)
-		if strings.TrimSpace(content[block.bodyStart:block.bodyEnd]) != "" {
-			hasBody = true
-		}
+		hasBody = true
 	}
 	if !hasBody {
 		return vueScriptView{}, false
@@ -71,7 +73,7 @@ func vueScriptViewOf(content string) (vueScriptView, bool) {
 	return vueScriptView{content: string(masked), dialect: dialect}, true
 }
 
-var vueLangAttrRe = regexp.MustCompile(`(?i)(?:^|\s)lang\s*=\s*["']?([A-Za-z]+)`)
+var vueLangAttrRe = regexp.MustCompile(`(?i)(?:^|\s)lang\s*=\s*["']?([^"'\s>/]+)`)
 
 // vueMergeDialect combines the dialects of a file's script blocks. A component
 // may pair <script lang="ts"> with <script setup lang="ts">; mixed blocks parse
@@ -190,7 +192,7 @@ func vueOpenTag(content string, at int) (name, attrs string, end int, selfClosin
 	for i < len(content) && (isASCIILetter(content[i]) || (i > start && (isASCIIDigit(content[i]) || content[i] == '-'))) {
 		i++
 	}
-	if i == start {
+	if i == start || !vueTagNameEnds(content, i) {
 		return "", "", 0, false, false
 	}
 	name = strings.ToLower(content[start:i])
@@ -205,6 +207,8 @@ func vueOpenTag(content string, at int) (name, attrs string, end int, selfClosin
 			}
 		case ch == '"' || ch == '\'':
 			quote = ch
+		case ch == '<':
+			return "", "", 0, false, false
 		case ch == '>':
 			attrs = content[attrStart:i]
 			return name, attrs, i + 1, strings.HasSuffix(strings.TrimSpace(attrs), "/"), true
@@ -416,20 +420,30 @@ func jsImporterExtension(ext string) bool {
 // defineProps.
 func vueMacroTypeText(script string) string {
 	var parts []string
-	for _, match := range vueMacroRe.FindAllStringIndex(script, -1) {
+	code := stripCodeLiteralsAndComments(script)
+	// Do not rescan the tail for nested or unmatched type arguments.
+	scanned := 0
+	for _, match := range vueMacroRe.FindAllStringIndex(code, -1) {
+		if match[0] < scanned {
+			continue
+		}
+		scanned = len(code)
 		open := match[1] - 1 // the '<'
 		depth := 0
 		for i := open; i < len(script); i++ {
-			switch script[i] {
+			switch code[i] {
 			case '<':
 				depth++
 			case '>':
-				if i > 0 && script[i-1] == '=' {
+				if i > 0 && code[i-1] == '=' {
 					continue // an arrow (=>) inside a function type
 				}
 				depth--
 				if depth == 0 {
-					parts = append(parts, script[open+1:i])
+					scanned = i + 1
+					if strings.HasPrefix(strings.TrimLeft(code[scanned:], " \t\n\r"), "(") {
+						parts = append(parts, script[open+1:i])
+					}
 					i = len(script)
 				}
 			}
@@ -544,12 +558,13 @@ func vueComponentParents(files []FileRecord, recordsByFile map[string][]SymbolRe
 			return vueComponentParent{}, false
 		}
 		var list []vueComponentParent
-		if match := vueExtendsOptionRe.FindStringSubmatch(content); match != nil {
+		code := stripCodeLiteralsAndComments(content)
+		if match := vueExtendsOptionRe.FindStringSubmatch(code); match != nil {
 			if parent, ok := resolve(match[1], "EXTENDS"); ok {
 				list = append(list, parent)
 			}
 		}
-		if match := vueMixinsOptionRe.FindStringSubmatch(content); match != nil {
+		if match := vueMixinsOptionRe.FindStringSubmatch(code); match != nil {
 			for _, name := range vueIdentifierRe.FindAllString(match[1], -1) {
 				if parent, ok := resolve(name, "INHERITS"); ok {
 					list = append(list, parent)
@@ -666,15 +681,30 @@ func vueChannelEvents(content string) []channelEvent {
 		seen[key] = true
 		out = append(out, channelEvent{Relation: relation, Name: name})
 	}
-	for _, re := range []*regexp.Regexp{vueEmitMemberRe, vueEmitBareRe} {
-		for _, m := range re.FindAllStringSubmatch(content, -1) {
-			add("EMITS", m[1])
+	code := stripCodeLiteralsAndComments(content)
+	for _, re := range []*regexp.Regexp{vueEmitMemberRe, vueEmitBareRe, vueListenRe} {
+		relation := "EMITS"
+		if re == vueListenRe {
+			relation = "LISTENS_ON"
+		}
+		for _, match := range re.FindAllStringSubmatchIndex(content, -1) {
+			if vueLiteralArgument(content, code, match) {
+				add(relation, content[match[2]:match[3]])
+			}
 		}
 	}
-	for _, m := range vueListenRe.FindAllStringSubmatch(content, -1) {
-		add("LISTENS_ON", m[1])
-	}
 	return out
+}
+
+// vueLiteralArgument checks the call against the position-preserving code
+// mask. A string inside an example or comment has no live opening parenthesis,
+// and a concatenation is not a static name.
+func vueLiteralArgument(source, code string, match []int) bool {
+	if !strings.Contains(code[match[0]:match[2]], "(") || source[match[2]-1] != source[match[3]] {
+		return false
+	}
+	tail := strings.TrimLeft(source[match[1]:], " \t\r\n")
+	return strings.HasPrefix(tail, ",") || strings.HasPrefix(tail, ")")
 }
 
 // Vuex addresses store members by string: `dispatch('tickets/fetchTickets')`,
@@ -735,12 +765,16 @@ func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord,
 			continue
 		}
 		content, ok := readContent(file.Path)
-		if !ok || !vuexStoreCtorRe.MatchString(content) && !(vuexCreateStoreRe.MatchString(content) && vuexImportRe.MatchString(content)) {
+		if !ok || !strings.Contains(content, "Store") {
+			continue
+		}
+		code := stripCodeLiteralsAndComments(content)
+		if !vuexStoreCtorRe.MatchString(code) && !(vuexCreateStoreRe.MatchString(code) && vuexImportRe.MatchString(content)) {
 			continue
 		}
 		found = true
-		store.index(file.Path, "", content, recordsByFile[file.Path])
-		match := vuexModulesRe.FindStringSubmatch(content)
+		store.index("", content, recordsByFile[file.Path])
+		match := vuexModulesRe.FindStringSubmatch(code)
 		if match == nil {
 			continue
 		}
@@ -766,11 +800,11 @@ func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord,
 				if !readOK {
 					continue
 				}
-				if vuexNamespacedRe.MatchString(moduleContent) {
+				if vuexNamespacedRe.MatchString(stripCodeLiteralsAndComments(moduleContent)) {
 					store.namespaceOf[target] = namespace
-					store.index(target, namespace, moduleContent, recordsByFile[target])
+					store.index(namespace, moduleContent, recordsByFile[target])
 				} else {
-					store.index(target, "", moduleContent, recordsByFile[target])
+					store.index("", moduleContent, recordsByFile[target])
 				}
 				break
 			}
@@ -787,43 +821,23 @@ func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord,
 // those are module constants (`const actions = { ... }`) or written inline in
 // the exported options. The objects themselves are usually unexported
 // constants with no symbol, so members are placed by the object's source range.
-func (store *vuexStore) index(path, namespace, content string, records []SymbolRecord) {
-	type span struct {
-		kind       string
-		start, end int
+func (store *vuexStore) index(namespace, content string, records []SymbolRecord) {
+	// Only immediate object members can be addressed by a store key.
+	// Track brace depth in one pass so helpers inside methods are excluded.
+	code := stripCodeLiteralsAndComments(content)
+	objects := map[int]string{}
+	for _, match := range vuexMemberObjectRe.FindAllStringSubmatchIndex(code, -1) {
+		start, end := match[2], match[3]
+		if start < 0 {
+			start, end = match[4], match[5]
+		}
+		objects[match[1]-1] = vuexMemberContainer[code[start:end]]
 	}
-	stripped := stripCodeLiteralsAndComments(content)
-	var spans []span
-	for _, match := range vuexMemberObjectRe.FindAllStringSubmatchIndex(stripped, -1) {
-		var name string
-		if match[2] >= 0 {
-			name = stripped[match[2]:match[3]]
-		} else {
-			name = stripped[match[4]:match[5]]
-		}
-		open := match[1] - 1
-		depth, closeAt := 0, -1
-		for i := open; i < len(stripped) && closeAt < 0; i++ {
-			switch stripped[i] {
-			case '{':
-				depth++
-			case '}':
-				depth--
-				if depth == 0 {
-					closeAt = i
-				}
-			}
-		}
-		if closeAt < 0 {
-			continue
-		}
-		spans = append(spans, span{
-			kind:  vuexMemberContainer[name],
-			start: open,
-			end:   closeAt,
-		})
+	if len(objects) == 0 {
+		return
 	}
 	lineStarts := jsLineStarts(content)
+	at := map[int][]SymbolRecord{}
 	for _, record := range records {
 		if record.Kind != "method" && record.Kind != "function" {
 			continue
@@ -836,40 +850,50 @@ func (store *vuexStore) index(path, namespace, content string, records []SymbolR
 			}
 			start = lineStarts[record.StartLine-1]
 		}
-		for _, object := range spans {
-			if start <= object.start || start >= object.end {
-				continue
+		at[start] = append(at[start], record)
+	}
+	var stack []int
+	for i := 0; i < len(code); i++ {
+		if records := at[i]; len(records) > 0 && len(stack) > 0 {
+			if kind := objects[stack[len(stack)-1]]; kind != "" {
+				for _, record := range records {
+					key := record.Name
+					if namespace != "" {
+						key = namespace + "/" + key
+					}
+					if store.members[kind] == nil {
+						store.members[kind] = map[string]SymbolRecord{}
+					}
+					if old, exists := store.members[kind][key]; exists && old.ID != record.ID {
+						// Two stores can use the same key. Never choose one by file order.
+						store.members[kind][key] = SymbolRecord{}
+					} else {
+						store.members[kind][key] = record
+					}
+				}
 			}
-			key := record.Name
-			if namespace != "" {
-				key = namespace + "/" + record.Name
+		}
+		switch code[i] {
+		case '{':
+			stack = append(stack, i)
+		case '}':
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
 			}
-			if store.members[object.kind] == nil {
-				store.members[object.kind] = map[string]SymbolRecord{}
-			}
-			if _, exists := store.members[object.kind][key]; !exists {
-				store.members[object.kind][key] = record
-			}
-			break
 		}
 	}
 }
 
-// resolve finds the member a store string names from a file. A name without a
-// namespace, written inside a namespaced module, means that module's own
-// member, as Vuex resolves it; anywhere else it means a root or
-// non-namespaced member.
+// resolve applies the caller's namespace before looking up the store key.
 func (store *vuexStore) resolve(kind, name, fromPath string) (SymbolRecord, bool) {
 	members := store.members[kind]
-	if !strings.Contains(name, "/") {
-		if namespace, ok := store.namespaceOf[fromPath]; ok {
-			if member, found := members[namespace+"/"+name]; found {
-				return member, true
-			}
-		}
+	// Vuex prefixes even slash-containing keys in module-local context.
+	// Only { root: true } bypasses this, by passing an empty fromPath.
+	if namespace, ok := store.namespaceOf[fromPath]; ok {
+		name = namespace + "/" + name
 	}
-	member, ok := members[name]
-	return member, ok
+	member := members[name]
+	return member, member.ID != ""
 }
 
 // vuexBinding is a component method or computed property that a map helper
@@ -883,9 +907,16 @@ type vuexBinding struct {
 // helpers: the local name each binds to the store key it reaches.
 func vuexMapBindings(content string) map[string]vuexBinding {
 	bindings := map[string]vuexBinding{}
-	for _, match := range vuexMapHelperRe.FindAllStringSubmatch(content, -1) {
-		kind := map[string]string{"Actions": "action", "Mutations": "mutation", "Getters": "getter"}[match[1]]
-		namespace, list := match[2], match[3]
+	code := stripCodeLiteralsAndComments(content)
+	for _, match := range vuexMapHelperRe.FindAllStringSubmatchIndex(content, -1) {
+		if code[match[0]] != 'm' {
+			continue
+		}
+		kind := map[string]string{"Actions": "action", "Mutations": "mutation", "Getters": "getter"}[content[match[2]:match[3]]]
+		namespace, list := "", content[match[6]:match[7]]
+		if match[4] >= 0 {
+			namespace = content[match[4]:match[5]]
+		}
 		qualify := func(name string) string {
 			if namespace != "" {
 				return namespace + "/" + name
@@ -941,6 +972,7 @@ func vuexRootOption(call string) bool {
 // callsIn returns the store members a code block reaches: by dispatch, commit
 // or getter string, or through a map-helper binding used as `this.name`.
 func (store *vuexStore) callsIn(fromPath, block string, bindings map[string]vuexBinding) []vuexCall {
+	code := stripCodeLiteralsAndComments(block)
 	var calls []vuexCall
 	seen := map[string]bool{}
 	add := func(kind, key, scopePath string) {
@@ -956,6 +988,9 @@ func (store *vuexStore) callsIn(fromPath, block string, bindings map[string]vuex
 		call *regexp.Regexp
 	}{{"action", vuexDispatchRe}, {"mutation", vuexCommitRe}} {
 		for _, match := range operation.call.FindAllStringSubmatchIndex(block, -1) {
+			if !vueLiteralArgument(block, code, match) {
+				continue
+			}
 			scopePath := fromPath
 			if store.namespaceOf[fromPath] != "" && vuexRootOption(block[match[0]:]) {
 				scopePath = "" // explicit root lookup bypasses the module namespace
@@ -964,12 +999,14 @@ func (store *vuexStore) callsIn(fromPath, block string, bindings map[string]vuex
 		}
 	}
 	for _, re := range []*regexp.Regexp{vuexGetterIndexRe, vuexGetterMemberRe} {
-		for _, match := range re.FindAllStringSubmatch(block, -1) {
-			add("getter", match[1], fromPath)
+		for _, match := range re.FindAllStringSubmatchIndex(block, -1) {
+			if code[match[0]] == 'g' {
+				add("getter", block[match[2]:match[3]], fromPath)
+			}
 		}
 	}
 	if len(bindings) > 0 {
-		for _, match := range vuexThisMemberRe.FindAllStringSubmatch(block, -1) {
+		for _, match := range vuexThisMemberRe.FindAllStringSubmatch(code, -1) {
 			if binding, ok := bindings[match[1]]; ok {
 				add(binding.kind, binding.key, fromPath)
 			}

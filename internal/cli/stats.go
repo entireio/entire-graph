@@ -347,7 +347,7 @@ func runStats(ctx context.Context, opts Options, args []string) error {
 
 	if found {
 		// ONE clock reading drives both halves of the window, so the mtime prune and the
-		// per-session filter can never disagree about where the boundary sits.
+		// record filter can never disagree about where the boundary sits.
 		cutoff := time.Time{}
 		if window > 0 {
 			cutoff = time.Now().Add(-window)
@@ -573,11 +573,12 @@ type fileSummary struct {
 	Unkeyed statsTokens `json:"unkeyed,omitempty"`
 }
 
-// fileScanner turns one transcript file into one fileSummary. Its fields are its whole state, and
-// they are exported with JSON names because the status line checkpoints a scanner between two
-// lines (transcriptCheckpoint) and resumes it later: a field added here is checkpointed with the
-// rest. No map or slice is omitempty, since nil and empty differ for a timeline entry's Delivered.
+// fileScanner turns one transcript into one fileSummary. The status line checkpoints
+// its exported fields between lines (transcriptCheckpoint) and resumes them later.
+// No map or slice is omitempty, since nil and empty differ for a timeline entry's Delivered.
 type fileScanner struct {
+	// Only set during a windowed rescan. Checkpoints always cover the full file.
+	window   *statsWindow
 	Summary  fileSummary     `json:"summary"`
 	Pending  map[string]int  `json:"pending"` // tool_use id -> index into Summary.Calls
 	SeenUse  map[string]bool `json:"seen_use"`
@@ -604,6 +605,18 @@ func newFileScanner() *fileScanner {
 
 func (s *fileScanner) consume(record transcriptRecord) {
 	if ts, err := time.Parse(time.RFC3339, record.Timestamp); err == nil {
+		if s.window != nil && ts.Before(s.window.cutoff) {
+			// Forks can replay these same IDs with newer timestamps.
+			if record.Message.Usage != nil && record.Message.ID != "" {
+				s.window.usage[record.Message.ID] = true
+			}
+			for _, block := range decodeContentBlocks(record.Message.Content) {
+				if block.Type == "tool_use" && block.ID != "" {
+					s.window.calls[block.ID] = true
+				}
+			}
+			return
+		}
 		nanos := ts.UnixNano()
 		if s.Summary.FirstUnixNano == 0 || nanos < s.Summary.FirstUnixNano {
 			s.Summary.FirstUnixNano = nanos
@@ -612,7 +625,7 @@ func (s *fileScanner) consume(record transcriptRecord) {
 			s.Summary.LastUnixNano = nanos
 		}
 	}
-	if usage := record.Message.Usage; usage != nil {
+	if usage := record.Message.Usage; usage != nil && (s.window == nil || !s.window.usage[record.Message.ID]) {
 		s.consumeUsage(record.Message.ID, statsTokens{
 			Input:      usage.InputTokens,
 			CacheWrite: usage.CacheCreationIn,
@@ -663,7 +676,7 @@ func (s *fileScanner) consumeToolUse(block contentBlock, cwd string) {
 	// One tool_use id is one API call. A re-serialised turn repeats the block, and counting
 	// every occurrence would bill the same call twice; first occurrence wins.
 	if block.ID != "" {
-		if s.SeenUse[block.ID] {
+		if s.SeenUse[block.ID] || (s.window != nil && s.window.calls[block.ID]) {
 			return
 		}
 		s.SeenUse[block.ID] = true
@@ -733,12 +746,17 @@ func (s *fileScanner) consumeToolResult(block contentBlock) {
 const transcriptMaxLineBytes = 16 * 1024 * 1024
 
 func summariseTranscript(path string) (fileSummary, bool) {
+	return summariseTranscriptSince(path, nil)
+}
+
+func summariseTranscriptSince(path string, window *statsWindow) (fileSummary, bool) {
 	handle, err := os.Open(path) //nolint:gosec // the path comes from walking the caller's own transcript directory
 	if err != nil {
 		return fileSummary{}, false // skip unreadable transcripts rather than abort the report
 	}
 	defer func() { _ = handle.Close() }()
 	scanner := newFileScanner()
+	scanner.window = window
 	_, tail, _ := consumeTranscriptLines(scanner, bufio.NewReaderSize(handle, 64*1024), nil)
 	scanner.consumeLine(tail)
 	scanner.finishFollowUp()
@@ -1054,39 +1072,129 @@ func (c *statsCollector) session(key string) *sessionAcc {
 
 // run parses the candidate transcripts and folds them into sessions.
 //
-// The --since window is applied HERE, by file mtime, before anything is opened. That is the
-// whole performance story: a project's transcript directory reaches gigabytes (2.2 GB over 3,313
-// files was the report that prompted this), and `--since 1d` used to JSON-parse every byte of it
-// before throwing the result away in the per-session filter.
+// First prune whole sessions by mtime. A project's transcripts can reach gigabytes,
+// so avoid parsing inactive sessions just to discard their records.
 //
 // The prune is sound in ONE direction only. A file whose mtime precedes the window start cannot
 // contain a record inside the window, because records are written by appending — dropping it is
 // safe. The converse does not hold (a file touched today can carry months of older records), so
-// a file that survives is still parsed in full and still filtered per session afterwards.
+// the full-file summary below establishes whether a record-level pass is needed.
 // Pruning is decided per SESSION, not per file, so a subagent transcript can never be separated
 // from the transcript that owns it.
 func (c *statsCollector) run(files []transcriptFile, cutoff time.Time) {
 	c.considered = len(files)
 	c.cache.retain(files)
-	keep := map[string]bool{}
+	bySession := make(map[string][]transcriptFile)
 	for _, file := range files {
-		if cutoff.IsZero() || !file.modTime.Before(cutoff) {
-			keep[file.session] = true
+		bySession[file.session] = append(bySession[file.session], file)
+	}
+	for key, group := range bySession {
+		for _, file := range group {
+			if cutoff.IsZero() || !file.modTime.Before(cutoff) {
+				c.mergeTranscripts(key, group, cutoff)
+				break
+			}
 		}
 	}
-	for _, file := range files {
-		if !keep[file.session] {
-			continue
+	c.cache.save()
+}
+
+// A call or billed message belongs to the window in which it first appeared.
+// Track excluded IDs across the session, since a fork can replay the same
+// history in a different transcript. Never persist this window in the memo.
+type statsWindow struct {
+	cutoff time.Time
+	calls  map[string]bool
+	usage  map[string]bool
+}
+
+func (w *statsWindow) exclude(summary fileSummary) {
+	for _, call := range summary.Calls {
+		if call.ID != "" {
+			w.calls[call.ID] = true
 		}
+	}
+	for _, usage := range summary.Usage {
+		w.usage[usage.ID] = true
+	}
+}
+
+func (w *statsWindow) hasReplay(summary fileSummary) bool {
+	for _, call := range summary.Calls {
+		if w.calls[call.ID] {
+			return true
+		}
+	}
+	for _, usage := range summary.Usage {
+		if w.usage[usage.ID] {
+			return true
+		}
+	}
+	return false
+}
+
+type windowedTranscript struct {
+	path    string
+	summary fileSummary
+	cached  bool
+}
+
+// Rescanning replaces only the report's view. The memo still holds the
+// full summary, but a file we had to parse is no longer a cache hit.
+func (c *statsCollector) rescan(t *windowedTranscript, w *statsWindow) bool {
+	if t.cached {
+		c.fromCache--
+		t.cached = false
+	}
+	var ok bool
+	t.summary, ok = summariseTranscriptSince(t.path, w)
+	return ok
+}
+
+func (c *statsCollector) mergeTranscripts(key string, files []transcriptFile, cutoff time.Time) {
+	var pending []windowedTranscript
+	window := &statsWindow{cutoff: cutoff, calls: map[string]bool{}, usage: map[string]bool{}}
+	for _, file := range files {
+		before := c.fromCache
 		summary, ok := c.summarise(file)
 		if !ok {
 			continue
 		}
 		c.transcripts++
 		c.malformed += summary.Malformed
-		c.session(file.session).merge(summary)
+		if cutoff.IsZero() {
+			c.session(key).merge(summary)
+			continue
+		}
+		item := windowedTranscript{path: file.readPath(), summary: summary, cached: c.fromCache != before}
+		if summary.FirstUnixNano != 0 && summary.FirstUnixNano < cutoff.UnixNano() {
+			if summary.LastUnixNano < cutoff.UnixNano() {
+				window.exclude(summary)
+				continue
+			}
+			if !c.rescan(&item, window) {
+				continue
+			}
+		}
+		pending = append(pending, item)
 	}
-	c.cache.save()
+	// The original may sort after its replay. Rebuild affected timelines
+	// before merging so excluded calls cannot count as follow-ups either.
+	for _, item := range pending {
+		if window.hasReplay(item.summary) && !c.rescan(&item, window) {
+			continue
+		}
+		c.session(key).merge(item.summary)
+	}
+}
+
+// Read the target whose identity was captured during enumeration, even if an
+// alias has since been retargeted.
+func (file transcriptFile) readPath() string {
+	if file.identity != "" {
+		return file.identity
+	}
+	return file.path
 }
 
 func (c *statsCollector) summarise(file transcriptFile) (fileSummary, bool) {
@@ -1094,12 +1202,7 @@ func (c *statsCollector) summarise(file transcriptFile) (fileSummary, bool) {
 		c.fromCache++
 		return summary, true
 	}
-	// Read the same target whose identity was captured during enumeration.
-	// Retargeting an alias must not store another file's data under this key.
-	path := file.identity
-	if path == "" {
-		path = file.path
-	}
+	path := file.readPath()
 	var summary fileSummary
 	var ok bool
 	if c.resume != nil && file.size >= statsCacheMinTranscriptBytes {

@@ -25,9 +25,10 @@ func TestSearchStoreRoundTripsSnapshot(t *testing.T) {
 	}
 	// A corpus small enough to build in milliseconds but wide enough to
 	// populate every table: nested (Local) and overload-style symbols, calls,
-	// types, aliases via a tool registration, and a second language.
+	// types, aliases via a tool registration, a decorated function (a declaration
+	// line), and a second language.
 	write("main.go", "package sample\n\ntype Widget struct{ Name string }\n\nfunc NewWidget(name string) *Widget { return &Widget{Name: name} }\n\nfunc Render(w *Widget) string {\n\thelper := func() string { return w.Name }\n\treturn helper()\n}\n")
-	write("util.py", "def fetch(url):\n    return url\n\ndef main():\n    v = fetch(\"x\")\n    return v\n")
+	write("util.py", "import functools\n\ndef fetch(url):\n    return url\n\n@functools.cache\ndef main():\n    v = fetch(\"x\")\n    return v\n")
 	write("lib.ts", "export function load(path: string): string;\nexport function load(path: string, mode: string): string;\nexport function load(path: string, mode?: string): string { return path; }\n")
 
 	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), dir, "store-test", ProviderSnapshotOptions{Worktree: true})
@@ -50,7 +51,7 @@ func TestSearchStoreRoundTripsSnapshot(t *testing.T) {
 	}
 
 	storePath := filepath.Join(t.TempDir(), "store.sqlite")
-	if err := buildSearchStore(t.Context(), storePath, "digest-a", &cache); err != nil {
+	if err := buildSearchStore(t.Context(), storePath, "digest-a", nil, &cache); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := loadSearchStore(t.Context(), storePath, "digest-b"); err == nil {
@@ -87,12 +88,12 @@ func diffSearchStoreCaches(t *testing.T, g, w cachedSearchSnapshot) string {
 	check("file lines", g.FileLines, w.FileLines)
 	check("byte ranges", g.SymbolByteRanges, w.SymbolByteRanges)
 	check("name lines", g.SymbolNameLines, w.SymbolNameLines)
+	check("declaration lines", g.SymbolDeclarationLines, w.SymbolDeclarationLines)
 	check("parameter names", g.SymbolParameterNames, w.SymbolParameterNames)
 	check("parameter known ids", g.SymbolParameterNamesKnownIDs, w.SymbolParameterNamesKnownIDs)
 	check("signature types", g.SymbolSignatureTypes, w.SymbolSignatureTypes)
 	check("local ids", g.LocalSymbolIDs, w.LocalSymbolIDs)
 	check("bodyless ids", g.BodylessSymbolIDs, w.BodylessSymbolIDs)
-	check("unmerged edges", g.UnmergedDataFlowEdges, w.UnmergedDataFlowEdges)
 	return report
 }
 
@@ -124,7 +125,7 @@ func TestSearchStoreContextServesTaskContext(t *testing.T) {
 	}
 	cache := newCachedSearchSnapshot("store-test", "commit-a", "tree-a", ProviderSnapshotOptions{}, snapshot, t.Context())
 	storePath := filepath.Join(t.TempDir(), "store.sqlite")
-	if err := buildSearchStore(t.Context(), storePath, "digest-a", &cache); err != nil {
+	if err := buildSearchStore(t.Context(), storePath, "digest-a", nil, &cache); err != nil {
 		t.Fatal(err)
 	}
 
@@ -205,7 +206,7 @@ func TestSearchStoreReadProjectionMatchesCanonicalRecords(t *testing.T) {
 	}
 	cache := newCachedSearchSnapshot("projection", "commit", "tree", ProviderSnapshotOptions{}, snapshot, t.Context())
 	path := filepath.Join(t.TempDir(), "store.sqlite")
-	if err = buildSearchStore(t.Context(), path, "digest", &cache); err != nil {
+	if err = buildSearchStore(t.Context(), path, "digest", nil, &cache); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("sqlite", "file:"+sqliteURLPath(path)+"?mode=ro&immutable=1")

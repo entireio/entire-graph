@@ -137,8 +137,8 @@ func TestVueComponentParsesScriptDeclarations(t *testing.T) {
 		}
 	}
 	// Parsing the scripts changes parser output for unchanged .vue trees.
-	if IdentityRevision == "8" {
-		t.Fatal("Vue script parsing must invalidate revision 8")
+	if IdentityRevision == "17" {
+		t.Fatal("Vue script parsing must invalidate revision 17")
 	}
 }
 
@@ -150,7 +150,7 @@ func TestVueComponentWithoutScriptKeepsFileEntities(t *testing.T) {
 		"<template>\n  <div id=\"only\"></div>\n</template>\n<script lang=\"coffee\">\nx = 1\n</script>\n",
 	} {
 		entities, language, status := TreeSitterParser{}.ParseWithStatus("Only.vue", source)
-		if language != "Vue" || status.ParseError {
+		if language != "Vue" || status.ParseError != strings.Contains(source, "coffee") {
 			t.Fatalf("language %q status %+v", language, status)
 		}
 		got := map[string]bool{}
@@ -264,7 +264,7 @@ func TestVuexStoreResolvesStoreStrings(t *testing.T) {
 		{ID: "m:count", Name: "count", Kind: "method", StartLine: 15},
 	}
 	store := &vuexStore{members: map[string]map[string]SymbolRecord{}, namespaceOf: map[string]string{"store/items.js": "items"}}
-	store.index("store/items.js", "items", module, records)
+	store.index("items", module, records)
 
 	for _, testCase := range []struct {
 		kind, name, from, want string
@@ -328,8 +328,8 @@ func TestVueScriptViewWithLengthChangingCharacters(t *testing.T) {
 	if _, ok := vueScriptViewOf("<template>\n" + strings.Repeat("İK", 200)); ok {
 		t.Fatal("a component with no script must report no view")
 	}
-	if IdentityRevision == "8" {
-		t.Fatal("the byte-length correction changes parser output and must invalidate revision 8")
+	if IdentityRevision == "17" {
+		t.Fatal("the byte-length correction changes parser output and must invalidate revision 17")
 	}
 }
 
@@ -429,5 +429,95 @@ export default new Vuex.Store({
 				}
 			}
 		}
+	}
+}
+
+func TestVueUnsupportedScriptPreservesInventoryAndReportsGap(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Only.vue", "<template><div id='real'/></template><script lang='coffee'>x = 1</script>")
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failures := snapshot.Header.PartialFailures
+	if len(failures) != 1 || failures[0].Code != "E_UNSUPPORTED_LANGUAGE" || failures[0].FilePath != "Only.vue" || len(snapshot.Symbols) != 3 {
+		t.Fatalf("unsupported script: failures=%+v symbols=%v", failures, symbolIDs(snapshot.Symbols))
+	}
+}
+
+func TestVueScriptIsNotMarkup(t *testing.T) {
+	source := `<template><span id="real"/></template><script setup>
+const id = 'fake'
+const example = ' id="example"'
+</script>`
+	entities, _, _ := TreeSitterParser{}.ParseWithStatus("App.vue", source)
+	for _, e := range entities {
+		if e.Kind == "element" && e.Name != "real" {
+			t.Errorf("element from script: %s", e.Name)
+		}
+	}
+}
+
+func TestVueIgnoreNonCodeReferences(t *testing.T) {
+	code := `// defineProps<Comment>(); this.$emit('comment'); dispatch("load")
+const sample = "defineProps<Example>(); bus.on('example'); store.dispatch('load')"
+defineProps<Props>()
+bus.on('real')`
+	if got := vueMacroTypeText(code); got != "Props" {
+		t.Errorf("macro types %q", got)
+	}
+	if events := vueChannelEvents(code); len(events) != 1 || events[0].Name != "real" {
+		t.Errorf("events %+v", events)
+	}
+	store := vuexStore{members: map[string]map[string]SymbolRecord{"action": {"load": {ID: "root"}, "other/load": {ID: "other"}}}, namespaceOf: map[string]string{"items.js": "items"}}
+	for _, block := range []string{code, "dispatch('load')", "dispatch('other/load')", "dispatch('load' + id, null, {root:true})"} {
+		if calls := store.callsIn("items.js", block, nil); len(calls) > 0 {
+			t.Errorf("unexpected store call in %q: %s", block, calls[0].target.ID)
+		}
+	}
+}
+
+func TestVuexNestedFunctionIsNotAnAction(t *testing.T) {
+	source := "const actions = { load() { function helper() {} } }"
+	store := vuexStore{members: map[string]map[string]SymbolRecord{}}
+	var records []SymbolRecord
+	for _, name := range []string{"load", "helper"} {
+		start := strings.Index(source, name)
+		records = append(records, SymbolRecord{ID: name, Kind: "method", Name: name, sourceStartByte: start, sourceEndByte: start + len(name)})
+	}
+	store.index("", source, records)
+	if _, ok := store.resolve("action", "helper", ""); ok {
+		t.Error("nested helper registered as an action")
+	}
+	if _, ok := store.resolve("action", "load", ""); !ok {
+		t.Error("missing action")
+	}
+}
+
+func TestVueSetupEventsBelongToComponent(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "App.vue", `<template><div @click="emit('template')" /></template>
+<script setup>
+const emit = defineEmits(['ready'])
+emit('ready')
+bus.on('change', refresh)
+function refresh() { emit('nested') }
+</script>`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	component, ok := vueComponentRecord(snapshot.Symbols)
+	if !ok {
+		t.Fatal("missing component")
+	}
+	got := map[string]bool{}
+	for _, r := range snapshot.Relations {
+		if r.FromID == component.ID && (r.Type == "EMITS" || r.Type == "LISTENS_ON") {
+			got[r.Type+" "+r.Evidence[0].Detail] = true
+		}
+	}
+	if len(got) != 2 || !got["EMITS ready"] || !got["LISTENS_ON change"] {
+		t.Fatalf("setup events %v", got)
 	}
 }

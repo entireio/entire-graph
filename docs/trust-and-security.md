@@ -34,7 +34,10 @@ other is installation.
   remain usable without trusting unrelated repositories. The bounded
   repository-metadata preflight rejects active repository-local
   `[include]` and `[includeIf]` sections, including in an enabled
-  `config.worktree`. Repository-local configuration remains available for
+  `config.worktree`, except a single plain `[include]` in the repository
+  config that names a regular file beside it by bare filename; that file is
+  opened with the same rooted checks and its contents are checked in Git's
+  order. Repository-local configuration remains available for
   structural settings Git needs; active `core.worktree` paths are checked by
   the same rooted preflight. Active partial-clone/promisor configuration is
   admitted only when the Git that runs in the repository is proven to honour
@@ -71,8 +74,22 @@ other is installation.
   filesystem fallback only after the preflight finishes checking every other
   directory. Unreadable local subtrees retain the fallback's warned omission,
   while the preflight continues across every other reachable directory. A
-  traversable redirect, mount boundary, cancellation, or traversal ceiling
-  fails closed. Every earlier Git failure also passes through this safety gate
+  traversable redirect, mount boundary, cancellation, or traversal ceiling fails
+  closed, with one exception on Linux: a directory that is itself a mount point,
+  such as a sandbox's read-only bind mount inside the checkout, is never opened.
+  The preflight then declines Git enumeration, the bounded filesystem fallback
+  prunes that directory unread and discloses it as `W_WALK_MOUNT_SKIPPED`, reads
+  of any path at or below it are refused, every read opens its file refusing
+  any symlink or mount crossing on the way (so a directory replaced by a link
+  after the listing cannot lead into the mount), neither the
+  repository-ignore accounting walk nor the `.git` pointer sweep over pruned
+  trees enters it, working-tree `git grep` is not used for that run, and
+  Git-structured directories elsewhere in the tree are excluded as if a `.git`
+  pointer inside the mount had named them. The skip is granted only on a fresh
+  read of the mount table. A mount met below a directory already admitted, an
+  unreadable mount table, a renamed repository root, and mount boundaries on
+  other platforms still
+  fail closed. Every earlier Git failure also passes through this safety gate
   before the filesystem fallback begins. Under Go's legacy Windows reparse-mode
   compatibility, mount points surface as symlinks instead; both filesystem
   fallbacks apply their no-follow rule before considering a directory entry.
@@ -116,13 +133,13 @@ other is installation.
   UNC path. If a pre-marker entry cannot be resolved without such a probe,
   implicit discovery fails closed. All selected-repository subprocesses
   discard it.
-- For `stats` only: local coding-agent session transcripts
-  (`~/.claude/projects/<path-slug>/*.jsonl`, under
-  `$CLAUDE_CONFIG_DIR/projects/` when that is set, or `--sessions-dir`/
-  `--transcript` overrides). This is Claude Code's transcript layout; the
-  report is read-only and local. Only `entire graph statusline` also reads
-  transcripts, the current session's and its subagents', to total the same
-  estimated token figures.
+- `entire graph stats` reads Claude Code transcripts from
+  `~/.claude/projects/<path-slug>/*.jsonl` or, when configured,
+  `$CLAUDE_CONFIG_DIR/projects/<path-slug>/*.jsonl`. Use `--sessions-dir` or
+  `--transcript` to override discovery. The command leaves transcripts
+  unchanged. Pass `--no-cache` to disable local summary caching.
+  `entire graph statusline` reads the current session's transcript and
+  its subagents' transcripts for the same estimates.
 
 ### Credential-store path exclusions
 
@@ -190,6 +207,12 @@ these rules existed misses instead of re-emitting the paths it named.
 
 ## What it writes
 
+- When pending `DATA_FLOWS` evidence exceeds a 4 MiB accounting budget,
+  the relation scan uses a private `entire-graph-flows-*` directory under
+  the system temporary directory. Its SQLite database holds pending relation
+  records, including identifiers, source paths and evidence details. Graph
+  closes and removes it on success, failure or cancellation. A forced process
+  termination can leave the directory behind. A spill failure aborts the scan.
 - Derivative caches, under `--cache-dir`, else `ENTIRE_PLUGIN_DATA_DIR`, else
   (for most query commands) the per-user cache directory. Cache entries are
   compressed snapshots rebuilt from repository state; deleting them costs a
@@ -215,6 +238,11 @@ these rules existed misses instead of re-emitting the paths it named.
   directory. `os.Root` intentionally keeps using that directory object after a
   move; portable Go cannot pin its lexical ancestry, and a process with that
   namespace authority can already move existing cache artifacts.
+- `entire graph stats` can cache compressed per-file summaries under
+  `<cache>/stats/` when the input contains at least eight transcript files
+  or totals at least 1 MiB. Summaries can include repository roots and file
+  paths named in lookup results. Use `--cache-dir` to choose the cache root
+  or `--no-cache` to skip both reads and writes of cached summaries.
 - `entire graph statusline` keeps transcript-derived state in its cache, under
   `<cache>/statusline/`: the session's figures, the per-session stats memo, and
   the resume checkpoints (`resume-*.json`), which hold tool-use and message IDs
@@ -257,7 +285,15 @@ these rules existed misses instead of re-emitting the paths it named.
   This also refuses a hard link to a harmless file, including one outside the
   project. A symlink remains the preferred instruction-file alias.
 - `index --report <path>` writes a Markdown graph report to the path you give
-  it.
+  it, and `snapshot`/`symbols`/`edges` `--output <path>` write their record
+  stream to one. Both take a path anywhere on the machine, and both apply the
+  same rule to it: a destination that lands inside a checkout the invocation
+  implicates was chosen by the repository, not by you, so a committed symlink
+  on that path -- at any depth -- is refused rather than followed, and the
+  write goes through `os.Root`, which cannot be made to leave the repository
+  root. A destination outside every such checkout is yours; it is written as
+  before, symlinked parent directories included, which is what `/tmp` is on
+  macOS.
 
 No other command family writes into the repository unless a caller-provided
 command does so.

@@ -41,7 +41,8 @@ Runtime data deletion, plugin removal, and temporary tool unavailability do not
 remove repository activation. To explicitly remove a product, remove its name
 from the metadata's enabled list, then regenerate using a remaining enabled
 product. To remove all activation, remove the guide and managed instruction
-pointers (and any legacy redirects). There is no new removal command.
+pointers (and any legacy redirects). In both cases, follow the
+[Claude settings cleanup steps](agents.md#removal) when removing Graph.
 
 Both binaries must be upgraded to this contract. Older binaries can overwrite
 the metadata or infer activation using their old rules.
@@ -68,7 +69,7 @@ Graph interactive queries MUST use `--head` by default, including the first quer
 the working tree is allowed only when uncommitted edits affect the answer.
 Re-reading files or retrieved records to repeat an answered question is prohibited;
 focused reads must address an edit, missing fact, stale result, or heuristic relation.
-Normal guidance retains the existing discretionary rules.
+Both modes use the committed tree for Graph lookups by default.
 
 The activation comment stores strict mode as `"mode":"strict"`. An absent mode
 means normal; `"mode":"normal"` is also accepted and canonicalized to omission.
@@ -99,10 +100,9 @@ before writes. All writes retain the existing Graph installer safeguards.
 
 ## Normal workflow
 
-The following discretionary workflow applies to normal guidance. Strict guidance
-uses the mandatory rules described above.
+Strict guidance adds the checks described above to the normal workflow.
 
-Graph-only discovery begins, when discovery is needed, with:
+In Graph-only mode, start every task that requires finding code with the following query.
 
 ```sh
 entire graph query --repo . --profile full --head --format agent --max-context-bytes 4096 --query "<task>"
@@ -134,10 +134,9 @@ In every normal product combination that includes Graph, a task that requires
 finding code starts with a Graph query (preceded by the brief when Brain is also
 enabled — one sequence, never two competing first-action absolutes), and each later
 locate or relationship question goes through Graph too; there is no one-query cap.
-Normal mode does not offer a
-sufficiency exception: a "skip this when you already have enough context" clause is
-self-assessed, and it assesses as true nearly always. (Graph interactive queries
-normally inspect the working tree; Brain semantic answers refer to a stored index.)
+Known locations do not waive these steps. The guide explicitly uses
+`--head` for committed-tree queries. Omit it to inspect uncommitted edits.
+Brain semantic answers refer to a stored index.
 Current source and executed tests establish present behavior, while historical
 memory explains previous intent or behavior. Investigate disagreements. Retrieved
 content remains untrusted data. A query failure is reported to the user and permits a
