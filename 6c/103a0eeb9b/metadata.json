@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "6c103a0eeb9b",
+  "strategy": "manual-commit",
+  "branch": "codex/3344-jsx-render-calls",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/js_scopes.go",
+    "internal/sem/jsx_render.go",
+    "internal/sem/jsx_render_test.go",
+    "rust/graph-core/src/syntax/js_scopes.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/6c/103a0eeb9b/0/metadata.json",
+      "transcript": "/6c/103a0eeb9b/0/full.jsonl",
+      "compact_transcript": "/6c/103a0eeb9b/0/transcript.jsonl",
+      "content_hash": "/6c/103a0eeb9b/0/content_hash.txt",
+      "prompt": "/6c/103a0eeb9b/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 9228,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1322024,
+    "output_tokens": 2129,
+    "api_call_count": 9
+  },
+  "redaction": {
+    "replacements": 1909,
+    "layers": {
+      "betterleaks": 26,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 12,
+      "credentialed_uri": 0,
+      "entropy": 1906,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
