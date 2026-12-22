@@ -2,8 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "22afcaf2c7ce",
   "strategy": "manual-commit",
-  "branch": "codex/3341-graph-ranking",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "docs/search.md",
     "internal/cli/search_graphrank_test.go",
@@ -19,6 +18,13 @@
       "compact_transcript": "/22/afcaf2c7ce/0/transcript.jsonl",
       "content_hash": "/22/afcaf2c7ce/0/content_hash.txt",
       "prompt": "/22/afcaf2c7ce/0/prompt.txt"
+    },
+    {
+      "metadata": "/22/afcaf2c7ce/1/metadata.json",
+      "transcript": "/22/afcaf2c7ce/1/full.jsonl",
+      "compact_transcript": "/22/afcaf2c7ce/1/transcript.jsonl",
+      "content_hash": "/22/afcaf2c7ce/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
@@ -29,14 +35,14 @@
     "api_call_count": 9
   },
   "redaction": {
-    "replacements": 1701,
+    "replacements": 1823,
     "layers": {
       "betterleaks": 24,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 6,
       "credentialed_uri": 0,
-      "entropy": 1706,
+      "entropy": 1828,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
