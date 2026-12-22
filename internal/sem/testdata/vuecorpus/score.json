@@ -1,6 +1,6 @@
 {
   "helpdesk": {
-    "found": 307,
+    "found": 316,
     "total": 316,
     "tags": {
       "baseline": {
@@ -68,7 +68,7 @@
         "total": 23
       },
       "tests": {
-        "found": 0,
+        "found": 9,
         "total": 9
       }
     },
@@ -241,6 +241,15 @@
       "relation LISTENS_ON src/views/TicketDetail.vue#TicketDetail:component -\u003e ext:reply-sent",
       "relation LISTENS_ON src/views/TicketDetail.vue#created -\u003e ext:ticket:updated",
       "relation OVERRIDES src/views/Customers.vue#fetchPage -\u003e src/components/base/BaseListView.vue#fetchPage",
+      "relation TESTS tests/unit/TicketReplyForm.spec.js -\u003e src/components/tickets/TicketReplyForm.vue#TicketReplyForm:component",
+      "relation TESTS tests/unit/TicketReplyForm.spec.js -\u003e src/components/tickets/TicketReplyForm.vue#submitReply",
+      "relation TESTS tests/unit/TicketRow.spec.js -\u003e src/components/tickets/TicketRow.vue#TicketRow:component",
+      "relation TESTS tests/unit/paginationMixin.spec.js -\u003e src/mixins/paginationMixin.js#nextPage",
+      "relation TESTS tests/unit/paginationMixin.spec.js -\u003e src/mixins/paginationMixin.js#paginationMixin",
+      "relation TESTS tests/unit/sla.spec.js -\u003e src/utils/sla.js#isBreached",
+      "relation TESTS tests/unit/tickets.spec.js -\u003e src/store/modules/tickets.js#SET_TICKETS",
+      "relation TESTS tests/unit/tickets.spec.js -\u003e src/store/modules/tickets.js#applyFilters",
+      "relation TESTS tests/unit/tickets.spec.js -\u003e src/store/modules/tickets.js#fetchTickets",
       "symbol src/App.vue#App:component",
       "symbol src/App.vue#helpdesk-app:element",
       "symbol src/App.vue#main-content:element",
@@ -383,7 +392,7 @@
     ]
   },
   "taskboard": {
-    "found": 298,
+    "found": 306,
     "total": 306,
     "tags": {
       "baseline": {
@@ -439,7 +448,7 @@
         "total": 26
       },
       "tests": {
-        "found": 0,
+        "found": 8,
         "total": 8
       },
       "ts-types": {
@@ -597,6 +606,14 @@
       "relation LISTENS_ON src/views/BoardView.vue#BoardView:component -\u003e ext:toggle-priority",
       "relation LISTENS_ON src/views/ProjectsView.vue#ProjectsView:component -\u003e ext:next",
       "relation LISTENS_ON src/views/TaskView.vue#TaskView:component -\u003e ext:close",
+      "relation TESTS src/composables/useDragDrop.spec.ts -\u003e src/composables/useDragDrop.ts#useDragDrop",
+      "relation TESTS tests/components/TaskCard.spec.ts -\u003e src/components/TaskCard.vue#TaskCard:component",
+      "relation TESTS tests/composables/useFilters.spec.ts -\u003e src/composables/useFilters.ts#matchesFilters",
+      "relation TESTS tests/composables/useFilters.spec.ts -\u003e src/composables/useFilters.ts#useFilters",
+      "relation TESTS tests/composables/usePagination.spec.ts -\u003e src/composables/usePagination.ts#clampPage",
+      "relation TESTS tests/composables/usePagination.spec.ts -\u003e src/composables/usePagination.ts#usePagination",
+      "relation TESTS tests/stores/auth.spec.ts -\u003e src/stores/auth.ts#useAuthStore",
+      "relation TESTS tests/stores/tasks.spec.ts -\u003e src/stores/tasks.ts#useTaskStore",
       "relation USES_TYPE|PARAM_TYPE src/components/AssigneeAvatar.vue#AssigneeAvatar:component -\u003e src/types/user.ts#User",
       "relation USES_TYPE|PARAM_TYPE src/components/AssigneePicker.vue#choose -\u003e src/types/user.ts#User",
       "relation USES_TYPE|PARAM_TYPE src/components/BoardColumn.vue#BoardColumn:component -\u003e src/types/project.ts#Column",

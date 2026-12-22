@@ -5842,7 +5842,12 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		} else {
 			importsByName = importedNamesFor(file.Path, content)
 		}
-		importsByName, callImports := resolvedImportedNameModulesWithAliases(file.Path, importsByName, manifestImports, knownFiles, readContent, jsAliases)
+		var specModules, specAliases map[string]string
+		if jsAliases != nil && spec.emits("TESTS") && IsConventionalTestPath(file.Path) {
+			specModules = map[string]string{}
+			specAliases = maps.Clone(jsAliases)
+		}
+		importsByName, callImports := resolvedImportedNameModulesWithAliases(file.Path, importsByName, manifestImports, knownFiles, readContent, jsAliases, specModules)
 		var clientVerbs map[string]bool
 		if jsAliases != nil {
 			clientVerbs = jsClientVerbs(callImports, jsAliases, readContent)
@@ -6006,14 +6011,25 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			// calls that may shadow imports, including setup store calls.
 			var jsScanErr error
 			stores = vueStoreImports(file.Path, callImports, jsAliases, symbolsByShortName, recordsByFile)
+			var specs *jsSpecScan
+			if specModules != nil {
+				specs = newJSSpecScan(importsByName, specAliases, specModules)
+			}
 			collisions = newJSCallCollisions(currentFileSymbols, importsByName)
-			jsScan, jsScanErr = scanJSWithStores(ctx, file.Path, content, stores, collisions)
+			jsScan, jsScanErr = scanJSWithBindings(ctx, file.Path, content, stores, specs, collisions)
 			if stores != nil && jsScanErr == nil {
 				top, ok := vueComponentRecord(recordsByFile[file.Path])
 				if !ok {
 					top = SymbolRecord{ID: fromID, FilePath: file.Path, Kind: "file"}
 				}
 				stores.emit(jsScan, top, emit)
+			}
+			if specs != nil && jsScanErr == nil {
+				resolve := func(path, module string) string {
+					target, _ := resolveImportSpecPath(path, module, manifestImports, knownFiles, readContent)
+					return target
+				}
+				specs.emit(ctx, file, jsScan, stores, recordsByFile, methodsByContainer, readContent, resolve, emit)
 			}
 			if jsScanErr != nil && recordFailure != nil {
 				// Surface the degraded relation pass the same way entity-phase
@@ -25038,14 +25054,14 @@ const resolvedImportPathPrefix = "\x00resolved\x00"
 const missingTSPathAlias = "\x00missing-ts-alias\x00"
 
 func resolvedImportedNameModules(importingPath string, imports map[string][]string, manifestImports manifestImportResolver, knownFiles map[string]bool, readContent contentReader) map[string][]string {
-	resolved, _ := resolvedImportedNameModulesWithAliases(importingPath, imports, manifestImports, knownFiles, readContent, nil)
+	resolved, _ := resolvedImportedNameModulesWithAliases(importingPath, imports, manifestImports, knownFiles, readContent, nil, nil)
 	return resolved
 }
 
 // Keep the complete module graph for imports and types. A call can use
 // the final member spelling only after its explicit re-export chain, never
 // to select a private declaration in one of the forwarding modules.
-func resolvedImportedNameModulesWithAliases(importingPath string, imports map[string][]string, manifestImports manifestImportResolver, knownFiles map[string]bool, readContent contentReader, aliases map[string]string) (resolved, calls map[string][]string) {
+func resolvedImportedNameModulesWithAliases(importingPath string, imports map[string][]string, manifestImports manifestImportResolver, knownFiles map[string]bool, readContent contentReader, aliases, direct map[string]string) (resolved, calls map[string][]string) {
 	if len(imports) == 0 {
 		return imports, imports
 	}
@@ -25072,6 +25088,10 @@ func resolvedImportedNameModulesWithAliases(importingPath string, imports map[st
 			member := name
 			if aliases[name] != "" {
 				member = aliases[name]
+			}
+			// Preserve the directly imported module before sorting the closure.
+			if direct != nil && len(modules) == 1 {
+				direct[name] = targetPath
 			}
 			// Follow an unambiguous named barrel chain using the spelling
 			// visible in each module, retaining the local name at the call site.
