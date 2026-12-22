@@ -122,6 +122,66 @@ A nearer lexical binding shadows the outer one. Dynamic keys and helpers
 absent from the returned object stay unresolved. Template uses are scored
 separately from script uses even when both refer to the same member.
 
+## Vitest and Jest coverage
+
+The full profile emits one `TESTS` edge per spec file and exercised symbol.
+The scanner first looks for `test_call` evidence in a registered `it` or
+`test` callback, including nested calls such as `expect(() => check())`.
+The callback can be inline or a local function passed by name. In
+`../vue-specs/named.spec.ts`, `it('checks drafts', checksDraft)` points to
+the `verifyRow()` call inside `checksDraft`. Parameterized `it.each` and
+`test.each` use the same rules. In `../vue-specs/parameterized.spec.ts`,
+both rows share the call to `parameterDraft(row)` inside `checkDraft`, so
+the spec supplies one edge for that symbol.
+
+Throw assertions such as `expect(rejectDraft).toThrow()` and
+`assert.throws(rejectDraft)` invoke their function argument. The recorded
+line points to the argument, including when a local alias names the subject.
+Inspecting a reference with `expect(rejectDraft).toBeDefined()` supplies no
+evidence of execution. See `../vue-specs/assertions.spec.ts`.
+
+Vitest `fails` and Jest `failing` execute the callback and count toward
+coverage. The `vitest-fails.spec.ts` and `jest-failing.spec.js` fixtures
+combine these modifiers with ordinary tests, focused tests and parameter
+tables. A `skip` or `todo` modifier still disables the callback.
+
+For symbols without direct evidence, the scanner follows calls to local
+helpers, including helpers that call one another. In
+`../vue-specs/helpers.spec.ts`, calling `makeDraft()` exercises `useDraft()`.
+The recorded line is the call to `useDraft()` in the helper. A nearer binding
+shadows an outer helper with the same name.
+
+The scanner follows registrations from module scope through nested suites,
+direct calls to local helpers and immediately invoked function expressions
+(IIFEs). The `../vue-specs/iterators.spec.js` fixture also covers `for...of`
+loops and synchronous iterator callbacks such as `forEach` and `map`.
+Inside an active test, these invocations can exercise symbols as shown
+in `../vue-specs/immediate.spec.ts`. An empty array or an iterator’s
+`thisArg` supplies no callback evidence.
+Registrations inside uncalled helpers, timer callbacks or other test bodies
+do not count. Tests inside `describe.skip`, `suite.skip` or `xdescribe`
+contribute no coverage, even with `test.only`.
+
+Import aliases retain their local spelling. The index follows direct `mount` and
+`shallowMount` calls from `@vue/test-utils`, local helpers that return those
+calls, and `wrapper.vm` methods on the resulting component or single mixin.
+It also follows imported functions, store and composable calls, and direct
+Vuex action, mutation and getter calls.
+
+A setup helper can call its callback without mounting a component.
+In `../vue-specs/lifecycle.spec.js`, the call to `useDraft()` inside
+`withSetup` counts as coverage. Registering `onMounted`, `onUnmounted` or
+`onScopeDispose` there supplies no evidence that the hook ran. The scanner
+does not infer lifecycle events from a helper’s name, so it can miss a
+hook that a helper actually triggers internally.
+
+The shared `../vue-specs` fixture checks shadowing, unused imports, uncalled
+helpers, ambiguous re-exports and duplicate names. Search and store context
+can suggest a spec at the recorded call line, even if the test has no named
+function. Existing `CALLS` edges keep their original
+owners. For example, excluding tests from the callers of `useDragDrop`
+removes its colocated spec and keeps `BoardColumn`.
+
 ## Template calls and events
 
 A resolved component tag emits `CALLS` from the enclosing component. Full

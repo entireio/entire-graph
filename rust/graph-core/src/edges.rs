@@ -1,6 +1,7 @@
 //! Fast-profile imports and call edges. File order, sorted call names within
 //! each source block, and the final module-level block are part of the stream.
 use crate::model::*;
+use crate::syntax::js_scopes::specs;
 use std::collections::{HashMap, HashSet};
 #[path = "shared/relations.rs"]
 pub(crate) mod resolver;
@@ -184,8 +185,24 @@ pub fn resolve_masked(
                        output: &mut dyn FnMut(Relation)| {
         let bindings = imports::scan(f, source, &modules, output);
         let mut stores = vue.store_imports(f, &bindings);
+        let mut tests = (inv.full
+            && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
+            && specs::spec_path(&f.path))
+        .then(|| {
+            specs::Specs::new(bindings.iter().map(|(local, b)| {
+                (
+                    local.as_str(),
+                    b.js_member.as_deref().unwrap_or(local),
+                    b.raw.first().map_or("", String::as_str),
+                )
+            }))
+        });
         let collisions = js_calls::collisions(f, &bindings);
-        let scan = if namespace || !collisions.is_empty() || !stores.factories.is_empty() {
+        let scan = if namespace
+            || !collisions.is_empty()
+            || !stores.factories.is_empty()
+            || tests.is_some()
+        {
             let track = (!stores.factories.is_empty()).then_some(&mut stores);
             Scan::new(
                 f,
@@ -193,12 +210,13 @@ pub fn resolve_masked(
                 inv.scope_timeout.as_ref(),
                 &mut failures,
                 track,
+                tests.as_mut(),
                 refs,
             )
         } else {
             None
         };
-        (bindings, stores, scan)
+        (bindings, stores, tests, scan)
     };
     let mut js_scans = js_calls::Scans::new();
     let mut prepared = HashMap::new();
@@ -211,7 +229,7 @@ pub fn resolve_masked(
             continue;
         }
         let mut imports = Vec::new();
-        let (bindings, stores, scan) = prepare(
+        let (bindings, stores, tests, scan) = prepare(
             f,
             &String::from_utf8_lossy(&f.content),
             true,
@@ -221,7 +239,7 @@ pub fn resolve_masked(
         if let Some(scan) = scan {
             js_scans.insert(f.path.as_str(), scan);
         }
-        prepared.insert(f.path.as_str(), (bindings, stores, imports));
+        prepared.insert(f.path.as_str(), (bindings, stores, tests, imports));
     }
 
     let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
@@ -261,16 +279,16 @@ pub fn resolve_masked(
             continue;
         }
         let source = String::from_utf8_lossy(&f.content);
-        let (bindings, mut stores) =
-            if let Some((bindings, stores, imports)) = prepared.remove(f.path.as_str()) {
+        let (bindings, mut stores, tests) =
+            if let Some((bindings, stores, tests, imports)) = prepared.remove(f.path.as_str()) {
                 imports.into_iter().for_each(&mut *emit);
-                (bindings, stores)
+                (bindings, stores, tests)
             } else {
-                let (bindings, stores, scan) = prepare(f, &source, false, None, emit);
+                let (bindings, stores, tests, scan) = prepare(f, &source, false, None, emit);
                 if let Some(scan) = scan {
                     js_scans.insert(f.path.as_str(), scan);
                 }
-                (bindings, stores)
+                (bindings, stores, tests)
             };
         let store = vue.bindings(f);
         if f.language == "F#" {
@@ -293,8 +311,19 @@ pub fn resolve_masked(
             .iter()
             .map(|s| (s.container_id.as_str(), s.name.as_str()))
             .collect();
-        if !stores.factories.is_empty() {
+        if !stores.factories.is_empty() || tests.is_some() {
             vue.store_uses(f, &mut stores, emit);
+            if let (Some(tests), Some(index)) = (tests, extra.as_ref()) {
+                vue.spec_edges(
+                    f,
+                    &tests,
+                    &bindings,
+                    &modules,
+                    &stores,
+                    &index.methods,
+                    emit,
+                );
+            }
         }
         let mut vue_renders = vue::templates::Renders::default();
         if f.language == "Vue" {

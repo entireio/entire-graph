@@ -117,6 +117,10 @@ impl<'a> Modules<'a> {
         self.inv.full
     }
 
+    pub(super) fn scope_timeout_us(&self) -> Option<u64> {
+        self.inv.scope_timeout.as_ref().map(|(micros, _)| *micros)
+    }
+
     pub fn new(inv: &'a Inventory) -> Self {
         let mut this = Self {
             local: Default::default(),
@@ -418,6 +422,9 @@ impl<'a> Modules<'a> {
         };
         Some((*target, original))
     }
+    pub(super) fn default_binding(&self, path: &str) -> Option<&str> {
+        self.local_export(self.local.file(path)?, "default")
+    }
     pub(super) fn js_symbols(&self, path: &str) -> &'a [Symbol] {
         self.local
             .file(path)
@@ -426,6 +433,9 @@ impl<'a> Modules<'a> {
     pub(super) fn js_source(&self, path: &str) -> Option<&str> {
         // This path is already resolved. A stem may name a different sibling.
         self.local.file(path).map(|i| self.source(i))
+    }
+    pub(super) fn file(&self, path: &str) -> Option<&'a File> {
+        self.inv.files.get(self.local.file(path)?)
     }
     pub(super) fn source(&self, i: usize) -> &str {
         std::str::from_utf8(&self.inv.files[i].content).unwrap_or_default()

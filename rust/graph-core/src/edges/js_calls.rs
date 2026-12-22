@@ -285,6 +285,7 @@ mod tests {
                 &mut Vec::new(),
                 None,
                 None,
+                None,
             )
             .unwrap()
         };

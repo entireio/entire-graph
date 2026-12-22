@@ -1,5 +1,6 @@
 //! Resolve only lexical TypeScript namespace receivers. A dotted call
 //! on an ordinary object never becomes a bare workspace name.
+pub(crate) mod specs;
 pub(crate) mod stores;
 use super::{tree_sitter_tsx, tree_sitter_typescript, ts_tree_root_node, File, Node, Parser};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -762,7 +763,7 @@ impl<'a> InlineBindings<'a> {
         let tree = parser.parse(&super::mask::typescript(src, false))?;
         let root = unsafe { ts_tree_root_node(tree.0) };
         let mut scopes =
-            LexicalScopes::collect::<INLINE>(root, src, None, None, false, &HashSet::new());
+            LexicalScopes::collect::<INLINE>(root, src, None, None, None, false, &HashSet::new());
         if scopes.truncated {
             return None;
         }
@@ -817,6 +818,7 @@ impl<'a> LexicalScopes<'a> {
         src: &'a [u8],
         mut stores: Option<&mut stores::Stores>,
         ref_scope: Option<Span>,
+        mut specs: Option<&mut specs::Specs>,
         jsx: bool,
         collisions: &HashSet<&str>,
     ) -> Self {
@@ -850,6 +852,9 @@ impl<'a> LexicalScopes<'a> {
             }
             if let Some(stores) = stores.as_deref_mut() {
                 stores.visit(n, parent, src);
+            }
+            if let Some(specs) = specs.as_deref_mut() {
+                specs.visit(n, parent, src, &ctx);
             }
             let children = n.children();
             match n.ty() {
@@ -1021,18 +1026,13 @@ impl Scan {
             && DECLARATION.is_match(&file.content)
     }
 
-    pub(crate) fn new(
-        file: &File,
-        collisions: &HashSet<&str>,
-        budget: Option<&(u64, String)>,
-        failures: &mut Vec<crate::model::Diagnostic>,
-        mut stores: Option<&mut stores::Stores>,
-        mut vue: Option<&mut VueScript>,
-    ) -> Option<Self> {
+    // The scope walk and lazily resolved spec exports must see the same
+    // position-preserving grammar input and relation-phase time limit.
+    fn parse_tree(file: &File, timeout_us: Option<u64>) -> Option<super::Tree> {
         let src = &file.content;
-        let jsx = Self::is_jsx(file);
+        let flow = file.language == "JavaScript" && super::flow::detected(src);
         let mut parser = Parser::new(unsafe {
-            if jsx || file.language == "JavaScript" && super::flow::detected(src) {
+            if Self::is_jsx(file) || flow {
                 tree_sitter_tsx()
             } else if file.language == "JavaScript" {
                 super::tree_sitter_javascript()
@@ -1042,20 +1042,34 @@ impl Scan {
         });
         // The entity and relation walks have independent time budgets.
         // Tree-sitter interprets zero as unlimited, even for an expired budget.
-        if let Some((micros, _)) = budget {
+        if let Some(micros) = timeout_us {
             unsafe {
-                super::ts_parser_set_timeout_micros(parser.0, (*micros).max(1));
+                super::ts_parser_set_timeout_micros(parser.0, micros.max(1));
             }
         }
         // The component's position-preserving script view has no extension.
         // Use the same TypeScript masking as the content-only Go scope scan.
-        let masked = if file.language == "JavaScript" && super::flow::detected(src) {
+        let masked = if flow {
             Some(super::flow::mask(src))
         } else {
             (file.language == "Vue" || file.path.ends_with(".ts"))
                 .then(|| super::mask::typescript(src, false))
         };
-        let Some(tree) = parser.parse(masked.as_deref().unwrap_or(src)) else {
+        parser.parse(masked.as_deref().unwrap_or(src))
+    }
+
+    pub(crate) fn new(
+        file: &File,
+        collisions: &HashSet<&str>,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+        mut stores: Option<&mut stores::Stores>,
+        mut specs: Option<&mut specs::Specs>,
+        mut vue: Option<&mut VueScript>,
+    ) -> Option<Self> {
+        let src = &file.content;
+        let jsx = Self::is_jsx(file);
+        let Some(tree) = Self::parse_tree(file, budget.map(|(micros, _)| *micros)) else {
             let duration = budget.map_or("5s", |(_, label)| label.as_str());
             let mut d = super::diagnostic(
                 &file.path,
@@ -1121,6 +1135,7 @@ impl Scan {
             src,
             stores.as_deref_mut(),
             ref_scope,
+            specs.as_deref_mut(),
             jsx,
             collisions,
         );
@@ -1128,6 +1143,7 @@ impl Scan {
             && namespaces.is_empty()
             && renders.is_empty()
             && stores.is_none()
+            && specs.is_none()
             && vue.is_none()
         {
             return None;
@@ -1235,12 +1251,20 @@ impl Scan {
                     member: (*member).into(),
                 });
             }
-            if namespaces.is_empty() && stores.is_none() && bare.is_empty() && renders.is_empty() {
+            if namespaces.is_empty()
+                && stores.is_none()
+                && specs.is_none()
+                && bare.is_empty()
+                && renders.is_empty()
+            {
                 return None;
             }
         }
         if let Some(stores) = stores {
             stores.scopes(&hidden)
+        }
+        if let Some(specs) = specs {
+            specs.scopes(&hidden)
         }
         let enclosing = |pos: usize| {
             namespaces
@@ -1453,7 +1477,16 @@ mod tests {
             .to_vec(),
             ..Default::default()
         };
-        let scan = Scan::new(&file, &HashSet::new(), None, &mut Vec::new(), None, None).unwrap();
+        let scan = Scan::new(
+            &file,
+            &HashSet::new(),
+            None,
+            &mut Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             scan.calls["file"],
             BTreeSet::from(["App.Tools.run".to_owned()])

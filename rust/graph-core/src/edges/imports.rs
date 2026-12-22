@@ -6,6 +6,7 @@ pub type Bindings<'a> = HashMap<String, Binding<'a>>;
 pub struct Binding<'a> {
     pub(super) raw: Vec<String>,
     pub(super) js_member: Option<String>,
+    pub(super) js_authored_member: Option<String>,
     // A named re-export forwards this binding. Its private declarations
     // cannot supply the final member name, even when the spelling is unchanged.
     js_forwarders: Vec<&'a str>,
@@ -15,7 +16,7 @@ pub struct Binding<'a> {
     // Preserve renamed members for parse recovery, when the AST cannot
     // provide lexical import contexts. An empty member is a module object.
     pub(super) python_aliases: Vec<(String, String)>,
-    resolved: HashSet<&'a str>,
+    pub(super) resolved: HashSet<&'a str>,
     pub(super) missing_alias: bool,
 }
 
@@ -324,6 +325,7 @@ fn scan_with_options<'a>(
             let binding = bindings.entry(local.into()).or_default();
             binding.raw.push(spec.into());
             binding.js_member = member.map(str::to_owned);
+            binding.js_authored_member = binding.js_member.clone();
             binding.js_non_default |= non_default;
             if let Some((i, ..)) = modules.resolve(&f.path, spec) {
                 let target = if js(&f.language) {

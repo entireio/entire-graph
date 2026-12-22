@@ -414,7 +414,7 @@ func (s *jsScanState) jsxImportTargets(path string, manifests manifestImportReso
 		imports[tag] = []string{binding.Module}
 		aliases[tag] = binding.Imported
 	}
-	all, resolved := resolvedImportedNameModulesWithAliases(path, imports, manifests, files, read, aliases)
+	all, resolved := resolvedImportedNameModulesWithAliases(path, imports, manifests, files, read, aliases, nil)
 	for tag, member := range aliases {
 		if member != "default" {
 			continue
