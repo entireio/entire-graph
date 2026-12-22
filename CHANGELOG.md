@@ -185,6 +185,13 @@ auto-generated notes on
 
 ### Fixed
 
+- JavaScript, TypeScript and Vue imports now use root `jsconfig.json` when
+  `tsconfig.json` is absent. Graph resolves multiline named imports, renamed
+  calls and lazy imports with bundler comments. Sibling functions in a
+  composable can call each other, and a method can call a same-named import.
+  Method parameters no longer count as callback arguments. Bare HTTP verbs
+  imported from client helpers no longer count as route registrations.
+
 - TypeScript imports and calls now follow local `tsconfig.json` `extends`
   arrays, resolve path aliases against the effective `baseUrl` and find
   files such as `foo.shared.ts` for `./foo.shared`. For duplicate aliases,

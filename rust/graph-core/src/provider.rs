@@ -30,6 +30,8 @@ struct Metadata<'a> {
     bodyless: bool,
     start: usize,
     end: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    js_block: Option<[u32; 2]>,
     line: usize,
     declaration: usize,
     params: Option<&'a [String]>,
@@ -109,6 +111,8 @@ pub(crate) fn run() -> io::Result<()> {
                     bodyless: s.bodyless,
                     start: s.source_start_byte,
                     end: s.source_end_byte,
+                    js_block: (!s.js_block.is_empty())
+                        .then_some([s.js_block.start, s.js_block.end]),
                     line: s.name_line,
                     declaration: s.declaration_line,
                     params: s.parameter_names.as_deref(),

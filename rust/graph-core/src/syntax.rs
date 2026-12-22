@@ -22,6 +22,7 @@ pub(crate) use mask::{fsharp_calls, fsharp_direct};
 mod proto;
 pub(crate) mod python_scopes;
 mod recovery;
+pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
 mod secondary;

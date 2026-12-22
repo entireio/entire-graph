@@ -51,6 +51,9 @@ type Entity struct {
 	// intentionally remain line based. A zero start is valid when end > start.
 	sourceStartByte int
 	sourceEndByte   int
+	// Enclosing lexical block of a nested JS/TS declaration. The symbol
+	// container alone cannot distinguish siblings in different blocks.
+	jsBlock jsBlockScope
 	// nameLine is the 1-based line of the token that NAMES the declaration in the parse tree (the
 	// grammar's `name` field, or the identifier leaf spelled like the name outside comments,
 	// literals and annotations), 0 when the extractor had no parse node for it. It is what renderers

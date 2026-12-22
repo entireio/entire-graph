@@ -128,6 +128,7 @@ type rustSymbol struct {
 	Symbol                        SymbolRecord
 	Local, Bodyless, Linkage      bool
 	Start, End, Line, Declaration int
+	JSBlock                       [2]uint32 `json:"js_block"`
 	Params, Owners                []string
 	Types                         *[2]string
 	Definition                    string
@@ -138,6 +139,7 @@ func (m rustSymbol) record() SymbolRecord {
 	s.declarationLine = m.Declaration
 	s.Local, s.bodyless, s.cLinkage = m.Local, m.Bodyless, m.Linkage
 	s.sourceStartByte, s.sourceEndByte, s.nameLine = m.Start, m.End, m.Line
+	s.jsBlock = jsBlockScope{m.JSBlock[0], m.JSBlock[1]}
 	s.cPlusPlusOwners, s.cPlusPlusDefinitionName = m.Owners, m.Definition
 	// Cache restoration and Go's parser both canonicalize empty slices to
 	// nil. Preserve the independent flag for a known empty parameter list.

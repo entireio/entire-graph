@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 #[derive(Default)]
 pub(super) struct Maps {
     private: Value,
+    jsconfig: bool,
     imports: Value,
     scopes: Vec<(String, Value)>,
     paths: BTreeMap<String, Vec<String>>,
@@ -93,7 +94,14 @@ impl Maps {
     fn load_tsconfig(&mut self, inv: &Inventory) {
         // Visit higher-precedence configs first: child, then parents from
         // right to left. Shared ancestors and cycles need only one visit.
-        let mut stack = vec!["tsconfig.json".to_owned()];
+        self.jsconfig =
+            !super::modules::manifest_sources(inv).any(|(path, _)| path == "tsconfig.json");
+        let root = if self.jsconfig {
+            "jsconfig.json"
+        } else {
+            "tsconfig.json"
+        };
+        let mut stack = vec![root.to_owned()];
         let mut seen = HashSet::new();
         let mut aliases = BTreeMap::new();
         while let Some(path) = stack.pop() {
@@ -223,7 +231,15 @@ impl Maps {
         if let Some((_, targets, wildcard)) = self.ts_targets(spec) {
             for target in targets {
                 if let Some(i) = lookup_ts(&target.replacen('*', wildcard, 1)) {
-                    return Some((i, 0.9, "JS/TS path alias resolved through tsconfig.json"));
+                    return Some((
+                        i,
+                        0.9,
+                        if self.jsconfig {
+                            "JS/TS path alias resolved through jsconfig.json"
+                        } else {
+                            "JS/TS path alias resolved through tsconfig.json"
+                        },
+                    ));
                 }
             }
         }
@@ -231,7 +247,11 @@ impl Maps {
         Some((
             i,
             0.88,
-            "JS/TS bare module import resolved through tsconfig.json baseUrl",
+            if self.jsconfig {
+                "JS/TS bare module import resolved through jsconfig.json baseUrl"
+            } else {
+                "JS/TS bare module import resolved through tsconfig.json baseUrl"
+            },
         ))
     }
 }

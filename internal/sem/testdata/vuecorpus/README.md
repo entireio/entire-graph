@@ -93,7 +93,12 @@ analysis did not cover yet.
 
 These observations describe the original baseline. The current provider parses
 Vue scripts, filters bound and data attributes from HTML IDs, and recognizes
-Vue events and Vuex calls. See `score.json` for the exact facts it detects.
+Vue events and Vuex calls. JavaScript, TypeScript and Vue scripts share a
+project resolver. It reads root `tsconfig.json`, falling back to `jsconfig.json`
+when absent. Both support local `extends`, `baseUrl` and `paths`. Lazy imports
+can include bundler comments. The script pass binds direct
+`defineAsyncComponent` loaders and lazy entries in the `components` option.
+The template pass owns the render edge from a tag to that component. See `score.json` for the exact facts it detects.
 
 - `.vue` script blocks are not parsed, so every tag except `baseline` and
   `lazy-imports` starts near zero.
