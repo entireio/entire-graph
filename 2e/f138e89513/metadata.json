@@ -1,0 +1,66 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "2ef138e89513",
+  "strategy": "manual-commit",
+  "branch": "codex/3336-vue-store-bindings",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/js_scopes.go",
+    "internal/sem/parser.go",
+    "internal/sem/provider.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/testdata/vue-stores/Demo.vue",
+    "internal/sem/testdata/vue-stores/agents.js",
+    "internal/sem/testdata/vue-stores/drag.js",
+    "internal/sem/testdata/vue-stores/guard.ts",
+    "internal/sem/testdata/vue-stores/lookup.js",
+    "internal/sem/testdata/vue-stores/root.js",
+    "internal/sem/testdata/vue-stores/stores.ts",
+    "internal/sem/testdata/vuecorpus/README.md",
+    "internal/sem/testdata/vuecorpus/score.json",
+    "internal/sem/vue.go",
+    "internal/sem/vue_script.go",
+    "internal/sem/vue_stores.go",
+    "internal/sem/vue_stores_test.go",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/js_calls.rs",
+    "rust/graph-core/src/edges/vue.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs",
+    "rust/graph-core/src/syntax/js_scopes/stores.rs",
+    "rust/graph-core/src/syntax/vue.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/2e/f138e89513/0/metadata.json",
+      "transcript": "/2e/f138e89513/0/full.jsonl",
+      "compact_transcript": "/2e/f138e89513/0/transcript.jsonl",
+      "content_hash": "/2e/f138e89513/0/content_hash.txt",
+      "prompt": "/2e/f138e89513/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2909,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 422490,
+    "output_tokens": 828,
+    "api_call_count": 5,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 1556,
+    "layers": {
+      "betterleaks": 24,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 6,
+      "credentialed_uri": 0,
+      "entropy": 1561,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
