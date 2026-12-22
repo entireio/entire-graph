@@ -1212,7 +1212,7 @@ func deriveSelectiveSearchSnapshot(
 		seenRelations[key] = struct{}{}
 		for _, id := range []string{relation.FromID, relation.ToID} {
 			if strings.HasPrefix(id, "external:") {
-				mergeExternalRecord(externalsByID, externalRecordFor(relation, id, symbolsByID, filesByID))
+				mergeExternalRecord(externalsByID, externalRecordFor(relation, id, symbolsByID, filesByID, nil))
 			}
 		}
 		relationsByType[relation.Type]++

@@ -197,6 +197,13 @@ large input or the retained graph can exceed available RAM. When the OS
 cannot supply a memory estimate, Graph keeps its usual scheduling and GC
 settings.
 
+For full-profile NDJSON exports with the Rust preview, the CLI streams
+symbols and keeps a smaller lookup of the source fields needed for
+external endpoints, such as route handlers. Memory still grows with the
+number of symbols and distinct relations. The Rust process also retains
+its input while resolving relations. SCIP export collects the complete
+graph before writing its protobuf output.
+
 For a cold `index` or `health` build, Graph can write symbol and relation
 records to a private temporary file while it sorts relation keys and builds
 the cache. This also applies to `index --report`, which collects counts by

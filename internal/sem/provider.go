@@ -1611,6 +1611,14 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// Go resolution can mutate per-file records (e.g. ContainerID) after
 	// emission, so its accumulating sink must keep independent copies.
 	shareSymbols := collectRust && spec.includeEvidence
+	// A Rust stream has already emitted the symbols when the companion
+	// starts sending relations. Only external boundary evidence can refer
+	// back to their source fields. Avoid retaining both the decoded graph
+	// and a second symbol index alongside the companion's live graph.
+	var boundaryIndex rustBoundaryIndex
+	if core != nil && spec.includeEvidence && !spoolRust && !collectRust {
+		boundaryIndex = make(rustBoundaryIndex)
+	}
 	// Phase 1: workers independently read, classify, and parse files. Only this
 	// reducer mutates graph indexes or calls emit, and it consumes the original
 	// path order, so worker timing cannot change snapshot bytes. ctx.Err is
@@ -1669,7 +1677,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 				}
 			}
 			if core != nil {
-				if spec.includeEvidence && !spoolRust {
+				if boundaryIndex != nil {
+					if err := boundaryIndex.add(ctx, result.file, result.symbols); err != nil {
+						return err
+					}
+				} else if shareSymbols {
 					recordsByFile[result.path] = result.symbols
 				}
 			} else if spec.name == ProfileSyntaxOnly {
@@ -1790,7 +1802,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 						return
 					}
 				}
-				mergeExternalRecord(externalsByID, externalRecordFor(r, id, symbolsByID, filesByID))
+				mergeExternalRecord(externalsByID, externalRecordFor(r, id, symbolsByID, filesByID, boundaryIndex))
 			}
 		}
 		relationsByType[r.Type]++
@@ -13801,10 +13813,10 @@ func recordIndexes(files []FileRecord, recordsByFile map[string][]SymbolRecord, 
 // externalRecordFor builds the external endpoint record implied by one relation
 // endpoint id, attaching a boundary source location when the relation provides
 // one.
-func externalRecordFor(relation RelationRecord, id string, symbolsByID map[string]*SymbolRecord, filesByID map[string]*FileRecord) ExternalRecord {
+func externalRecordFor(relation RelationRecord, id string, symbolsByID map[string]*SymbolRecord, filesByID map[string]*FileRecord, compact rustBoundaryIndex) ExternalRecord {
 	kind, value := externalParts(id)
 	record := ExternalRecord{RecordType: "external", ID: id, Kind: kind, Value: value, External: true}
-	if source, ok := boundarySourceLocation(relation, id, symbolsByID, filesByID); ok {
+	if source, ok := boundarySourceLocation(relation, id, symbolsByID, filesByID, compact); ok {
 		record.FilePath = source.FilePath
 		record.StartLine = source.StartLine
 		record.EndLine = source.EndLine
@@ -13835,7 +13847,7 @@ type boundarySource struct {
 	SourceSymbol string
 }
 
-func boundarySourceLocation(relation RelationRecord, externalID string, symbolsByID map[string]*SymbolRecord, filesByID map[string]*FileRecord) (boundarySource, bool) {
+func boundarySourceLocation(relation RelationRecord, externalID string, symbolsByID map[string]*SymbolRecord, filesByID map[string]*FileRecord, compact rustBoundaryIndex) (boundarySource, bool) {
 	if !isBoundaryRelation(relation.Type) {
 		return boundarySource{}, false
 	}
@@ -13843,15 +13855,13 @@ func boundarySourceLocation(relation RelationRecord, externalID string, symbolsB
 	if sourceID == externalID {
 		sourceID = relation.ToID
 	}
+	if compact != nil {
+		if source, ok := compact.lookup(sourceID); ok {
+			return source, true
+		}
+	}
 	if symbol, ok := symbolsByID[sourceID]; ok {
-		return boundarySource{
-			FilePath:     symbol.FilePath,
-			StartLine:    symbol.StartLine,
-			EndLine:      symbol.EndLine,
-			Signature:    symbol.Signature,
-			Language:     symbol.Language,
-			SourceSymbol: symbol.QualifiedName,
-		}, true
+		return symbolBoundarySource(symbol), true
 	}
 	if file, ok := filesByID[sourceID]; ok {
 		return boundarySource{

@@ -65,7 +65,12 @@ def smoke(pair):
                    ENTIRE_GRAPH_SEARCH_STORE="0")
         run("git", "init", "-q", cwd=repo, env=env)
         (repo / "demo.go").write_text("package demo\nfunc Start() { Stop() }\nfunc Stop() {}\n")
-        run("git", "add", "demo.go", cwd=repo, env=env)
+        # A full stream must still locate the handler after emitting its symbol.
+        (repo / "routes.go").write_text(
+            'package demo\nimport "net/http"\n'
+            'func Register() { http.HandleFunc("/demo", Handler) }\n'
+            'func Handler(w http.ResponseWriter, r *http.Request) {}\n')
+        run("git", "add", "demo.go", "routes.go", cwd=repo, env=env)
         run("git", "-c", "user.name=Smoke", "-c", "user.email=smoke@example.invalid",
             "commit", "-qm", "example", cwd=repo, env=env)
         go = dict(env, ENTIRE_GRAPH_ENGINE="go")
@@ -79,6 +84,11 @@ def smoke(pair):
                     or not any(r.get("name") == "Start" for r in rows)
                     or not any(r.get("type") == "DEFINES" for r in rows)):
                 sys.exit(f"Incomplete Go smoke fixture ({profile})")
+            if profile == "full" and not any(
+                    r.get("id") == "external:route:/demo" and r.get("file_path") == "routes.go"
+                    and r.get("source_symbol") == "Handler" and r.get("start_line") == 4
+                    for r in rows):
+                sys.exit("Go smoke fixture is missing route handler evidence")
             if output(*cmd, cwd=repo, env=rust) != reference:
                 sys.exit(f"Rust snapshot differs from Go ({profile})")
         (repo / "demo.go").write_text("package demo\nfunc Start() {}\nfunc Stop() {}\n")
