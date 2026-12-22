@@ -198,7 +198,7 @@ pub fn resolve_masked(
         let bindings = imports::scan(f, &source, &modules, emit);
         let store = vue.bindings(f);
         if f.language == "F#" {
-            fsharp.scan(f, &source, emit);
+            fsharp.scan(f, &source, index_file, &mut pending, emit);
             continue;
         }
         let c = c

@@ -160,6 +160,11 @@ func TestRustMainParity(t *testing.T) {
 	}
 	repo := t.TempDir()
 	for path, source := range map[string]string{
+		"Lib/genericpath.py": "def isdir(path):\n    return False\n",
+		"Lib/shutil.py":      "import os\ndef copy2(src, dst):\n    if os.path.isdir(dst):\n        return dst\n    return src\n",
+		"Json.fs":            "module Json\nlet serialize (x: int) = x + 1\n",
+		"Use.fs":             "module Use\nopen Json\nlet run (x: int) = Json.serialize(x)\n",
+
 		"Guide.md":        "# First\n~~~~go\n# hidden\n~~~\n~~~~\n- ~~~js\n  # hidden\n# Visible\n~~~\n# Last\n",
 		"client.go":       "package api\nfunc first() {}; func query() { graphql.NewRequest(\"query Read { item }\") }\n",
 		"a.go":            "package api\nfunc Left(n int) int { return Right(n) }\n",

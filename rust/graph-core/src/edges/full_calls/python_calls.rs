@@ -102,35 +102,31 @@ impl Calls<'_> {
             }
             let tail = pieces.collect::<Vec<_>>().join(".");
             let group = groups.entry(name).or_default();
-            for module in &bound.raw {
-                let target = if tail.is_empty() {
-                    if module == alias {
-                        continue;
-                    }
-                    if module == "os" && alias == "path" {
-                        "os.path".to_owned()
-                    } else {
-                        module.clone()
-                    }
-                } else if !bound.python_modules.is_empty() {
-                    for base in &bound.python_modules {
-                        let target = format!("{base}.{tail}");
-                        if !group.iter().any(|(m, _)| m == &target) {
-                            group.push((target, true));
-                        }
-                    }
+            let bases = if tail.is_empty() {
+                &bound.raw
+            } else {
+                &bound.python_modules
+            };
+            for module in bases {
+                let target = if !tail.is_empty() {
+                    format!("{module}.{tail}")
+                } else if module == alias {
                     continue;
+                } else if module == "os" && alias == "path" {
+                    "os.path".to_owned()
                 } else {
-                    continue;
+                    module.clone()
                 };
+                if group.iter().any(|(m, external)| *external && m == &target) {
+                    continue;
+                }
                 if target == "os.path" || module == "os.path" {
+                    // These local implementations are never external targets.
                     for local in ["genericpath", "posixpath", "ntpath"] {
                         group.push((local.into(), false));
                     }
                 }
-                if !group.iter().any(|(m, _)| m == &target) {
-                    group.push((target, true));
-                }
+                group.push((target, true));
             }
         }
         for (name, mut modules) in groups {

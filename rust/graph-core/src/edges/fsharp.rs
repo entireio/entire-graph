@@ -212,7 +212,14 @@ impl<'a> Project<'a> {
         Some(r)
     }
 
-    pub fn scan(&self, file: &File, source: &str, emit: &mut dyn FnMut(Relation)) {
+    pub fn scan(
+        &self,
+        file: &File,
+        source: &str,
+        index_file: usize,
+        pending: &mut flows::Pending<'_>,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         let text = mask(source);
         let direct = source
             .contains('$')
@@ -360,7 +367,9 @@ impl<'a> Project<'a> {
                         .into_iter()
                         .collect()
                 };
-                flows::scan(from, &body, targets, emit);
+                flows::scan(from, &body, targets, &mut |r| {
+                    pending.add(index_file, from, r, emit)
+                });
                 full_calls::async_calls(
                     from,
                     &body,
