@@ -2,8 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "c5373a3b7c70",
   "strategy": "manual-commit",
-  "branch": "codex/3333-clean-worktree-cache",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "docs/adr/0005-verified-working-tree-reuse.md",
     "internal/agentsetup/guide.go",
@@ -32,27 +31,34 @@
       "compact_transcript": "/c5/373a3b7c70/0/transcript.jsonl",
       "content_hash": "/c5/373a3b7c70/0/content_hash.txt",
       "prompt": "/c5/373a3b7c70/0/prompt.txt"
+    },
+    {
+      "metadata": "/c5/373a3b7c70/1/metadata.json",
+      "transcript": "/c5/373a3b7c70/1/full.jsonl",
+      "compact_transcript": "/c5/373a3b7c70/1/transcript.jsonl",
+      "content_hash": "/c5/373a3b7c70/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 83457,
+    "input_tokens": 149187,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 8008134,
-    "output_tokens": 9950,
-    "api_call_count": 50,
+    "cache_read_tokens": 20544010,
+    "output_tokens": 27944,
+    "api_call_count": 108,
     "subagent_tokens_complete": false
   },
   "redaction": {
-    "replacements": 1498,
+    "replacements": 1829,
     "layers": {
       "betterleaks": 24,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 6,
       "credentialed_uri": 0,
-      "entropy": 1503,
+      "entropy": 1834,
       "key_context": 0,
-      "provider_token": 0,
+      "provider_token": 1,
       "shell_stdin": 0
     }
   }
