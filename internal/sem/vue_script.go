@@ -12,6 +12,7 @@ type vueDeclaration struct {
 	computed bool
 	handler  string
 	store    bool
+	members  map[string]int // public name to declaration byte offset in this factory
 }
 
 // vueScriptDeclarations reuses the dialect parser's tree. Inspect only
@@ -46,6 +47,19 @@ func vueScriptDeclarations(root *sitter.Node, src []byte, inline bool, entities 
 		}
 		entities = append(entities, e)
 	}
+	vueStoreDeclarations(root, src, inline, mark, func(n, key *sitter.Node, owner string) {
+		if _, ok := byStart[int(n.StartByte())]; ok {
+			return
+		}
+		before := len(entities)
+		add(n, key, "")
+		if len(entities) > before {
+			if n.Type() == "pair" {
+				entities[before].Kind = "method"
+			}
+			entities[before].Name = owner + "." + entities[before].Name
+		}
+	})
 	for i := 0; i < int(root.NamedChildCount()); i++ {
 		stmt := root.NamedChild(i)
 		decl := stmt
@@ -67,10 +81,6 @@ func vueScriptDeclarations(root *sitter.Node, src []byte, inline bool, entities 
 				case "defineModel":
 					if inline && stmt.Type() != "export_statement" {
 						add(n, n.ChildByFieldName("name"), "")
-					}
-				case "defineStore":
-					if stmt.Type() == "export_statement" {
-						mark(n, vueDeclaration{store: true})
 					}
 				}
 			}
@@ -140,22 +150,6 @@ func vueWatchHandler(value *sitter.Node, src []byte) string {
 		return string(src[value.StartByte()+1 : value.EndByte()-1])
 	}
 	return ""
-}
-
-// Use the ordinary imported-name resolver for setup factory calls. A store
-// remains a variable in the inventory; only defineStore's result is callable.
-func vueStoreFactory(candidates []SymbolRecord, modules []string, path string) (SymbolRecord, bool) {
-	var target SymbolRecord
-	for _, s := range candidates {
-		if s.vue == nil || !s.vue.store || !importedNameMatchesFile(modules, path, s.FilePath) {
-			continue
-		}
-		if target.ID != "" {
-			return SymbolRecord{}, false
-		}
-		target = s
-	}
-	return target, target.ID != ""
 }
 
 func vueScriptRelation(from, to SymbolRecord, kind, reason, evidence, detail string) RelationRecord {

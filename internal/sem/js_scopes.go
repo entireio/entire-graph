@@ -108,10 +108,10 @@ type jsDottedCall struct {
 // non-nil error so the caller can record a partial failure instead of
 // silently degrading (a timeout wraps context.DeadlineExceeded).
 func newJSScanState(ctx context.Context, path, content string) (*jsScanState, error) {
-	return scanJSWithBindings(ctx, path, content, jsCallCollisions{})
+	return scanJSWithStores(ctx, path, content, nil, jsCallCollisions{})
 }
 
-func scanJSWithBindings(ctx context.Context, path, content string, collisions jsCallCollisions) (*jsScanState, error) {
+func scanJSWithStores(ctx context.Context, path, content string, stores *vueStoreScan, collisions jsCallCollisions) (*jsScanState, error) {
 	// jsScanGrammar masks the source before any parse happens, which is the
 	// same "a later stage was reached unbudgeted" shape as the parse itself.
 	// Guard the whole scan on entry, not just the parse inside it.
@@ -121,28 +121,28 @@ func scanJSWithBindings(ctx context.Context, path, content string, collisions js
 	if isVuePath(path) {
 		// A component's script view carries no extension of its own and may be
 		// either dialect: try TypeScript, then TSX, as content-only callers do.
-		return scanJSScript(ctx, content, collisions)
+		return scanJSScript(ctx, content, stores, collisions)
 	}
 	grammar, parseSrc := jsScanGrammar(path, content)
-	return buildJSScanState(ctx, grammar, parseSrc, content, path, collisions)
+	return buildJSScanState(ctx, grammar, parseSrc, content, path, stores, collisions)
 }
 
 // newJSScanStateForContent serves content-only callers (no path available):
 // it prefers the TypeScript grammar and falls back to TSX when the parse
 // fails outright.
 func newJSScanStateForContent(ctx context.Context, content string) (*jsScanState, error) {
-	return scanJSScript(ctx, content, jsCallCollisions{})
+	return scanJSScript(ctx, content, nil, jsCallCollisions{})
 }
 
-func scanJSScript(ctx context.Context, content string, collisions jsCallCollisions) (*jsScanState, error) {
+func scanJSScript(ctx context.Context, content string, stores *vueStoreScan, collisions jsCallCollisions) (*jsScanState, error) {
 	if ctx.Err() != nil {
 		return emptyJSScanState(content), ctx.Err()
 	}
-	state, err := buildJSScanState(ctx, treesitterts.GetLanguage(), []byte(maskTypeScriptUnsupportedSyntax(content)), content, "", collisions)
+	state, err := buildJSScanState(ctx, treesitterts.GetLanguage(), []byte(maskTypeScriptUnsupportedSyntax(content)), content, "", stores, collisions)
 	if state.parsed || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 		return state, err
 	}
-	return buildJSScanState(ctx, treesittertsx.GetLanguage(), []byte(content), content, "", collisions)
+	return buildJSScanState(ctx, treesittertsx.GetLanguage(), []byte(content), content, "", stores, collisions)
 }
 
 // emptyJSScanState is the "nothing was scanned" state every failure path
@@ -183,7 +183,7 @@ var jsScanParseTimeout = treeSitterParseTimeout
 // context.Background: the relation-phase scan is per file, so a scan rooted at
 // Background let every remaining file spend up to jsScanParseTimeout after the
 // caller's context was already done.
-func buildJSScanState(ctx context.Context, grammar *sitter.Language, parseSrc []byte, content, path string, collisions jsCallCollisions) (*jsScanState, error) {
+func buildJSScanState(ctx context.Context, grammar *sitter.Language, parseSrc []byte, content, path string, stores *vueStoreScan, collisions jsCallCollisions) (*jsScanState, error) {
 	state := emptyJSScanState(content)
 	if ext := strings.ToLower(filepath.Ext(path)); ext == ".jsx" || ext == ".tsx" {
 		state.jsxImports = map[string][]jsImportBinding{}
@@ -234,7 +234,7 @@ func buildJSScanState(ctx context.Context, grammar *sitter.Language, parseSrc []
 	// context through the walk and through the post-walk passes, and return the
 	// caller's error so the relation phase records the degraded scan the same
 	// way it records a timed-out parse.
-	walker := &jsScopeWalker{src: parseSrc, state: state, budget: ctx, collisions: collisions}
+	walker := &jsScopeWalker{src: parseSrc, stores: stores, state: state, budget: ctx, collisions: collisions}
 	walker.walk(root, jsScopeContext{
 		lexStart:  -1,
 		lexEnd:    len(content),
@@ -499,6 +499,7 @@ type jsDeclarationBinding struct {
 
 type jsScopeWalker struct {
 	collisions jsCallCollisions
+	stores     *vueStoreScan
 	src        []byte
 	state      *jsScanState
 	// declarationBindings holds function/class/enum declaration names pending
@@ -550,6 +551,9 @@ func (w *jsScopeWalker) walk(node *sitter.Node, ctx jsScopeContext, depth int) {
 	if depth >= maxParseWalkDepth {
 		w.state.depthTruncated = true
 		return
+	}
+	if w.stores != nil {
+		w.stores.visit(node, w.src)
 	}
 	switch node.Type() {
 	case "statement_block", "class_body", "switch_body":
@@ -771,6 +775,9 @@ func (w *jsScopeWalker) addDeclaratorBindings(node *sitter.Node, scopeStart, sco
 		declarator := node.NamedChild(i)
 		if declarator.Type() != "variable_declarator" {
 			continue
+		}
+		if w.stores != nil && node.Type() == "lexical_declaration" && node.Child(0).Type() == "const" {
+			w.stores.bind(declarator, w.src, scopeStart)
 		}
 		name := declarator.ChildByFieldName("name")
 		if validNode(name) && name.Type() == "identifier" {

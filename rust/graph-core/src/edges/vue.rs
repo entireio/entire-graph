@@ -16,6 +16,7 @@ pub(super) struct Vue<'a> {
     owners: HashMap<&'a str, Vec<&'a Symbol>>,
     external: HashMap<&'a str, Vec<&'a Symbol>>,
     factories: ByName<'a>,
+    declarations: HashMap<(&'a str, usize), &'a Symbol>,
     store: bool,
     members: HashMap<(&'static str, String), Option<&'a Symbol>>,
     scopes: HashMap<&'a str, String>,
@@ -80,17 +81,27 @@ fn namespaced(code: &str) -> bool {
 impl<'a> Vue<'a> {
     pub fn new(inv: &'a Inventory, modules: &modules::Modules<'a>) -> Self {
         let mut v = Self::default();
+        for f in inv.files.iter().filter(|f| !f.skip && js(&f.language)) {
+            if f.symbols
+                .iter()
+                .any(|s| matches!(s.vue.as_deref(), Some(VueDeclaration::Factory { .. })))
+            {
+                for s in &f.symbols {
+                    if matches!(s.vue.as_deref(), Some(VueDeclaration::Factory { .. })) {
+                        v.factories.entry(&s.name).or_default().push(s);
+                    }
+                    v.declarations
+                        .entry((f.path.as_str(), s.source_start_byte))
+                        .or_insert(s);
+                }
+            }
+        }
         if !inv.files.iter().any(|f| f.language == "Vue") {
             return v;
         }
         for f in &inv.files {
             if f.skip || !js(&f.language) {
                 continue;
-            }
-            for s in &f.symbols {
-                if matches!(s.vue.as_deref(), Some(VueDeclaration::Store)) {
-                    v.factories.entry(&s.name).or_default().push(s);
-                }
             }
             if f.language == "Vue" {
                 let Some(owner) = component(f) else { continue };
@@ -277,43 +288,99 @@ impl<'a> Vue<'a> {
             }
         }
     }
-    pub fn setup(
+    pub fn store_imports(
         &self,
-        owner: &Symbol,
-        calls: &Calls,
-        block: &str,
+        f: &File,
         bindings: &imports::Bindings,
-        emit: &mut dyn FnMut(Relation),
-    ) {
-        if self.factories.is_empty() {
-            return;
+    ) -> crate::syntax::js_scopes::stores::Stores<'a> {
+        let mut stores = crate::syntax::js_scopes::stores::Stores::default();
+        if self.factories.is_empty() || !js(&f.language) {
+            return stores;
         }
-        for (name, callback) in resolver::scan_names(block, false, false, false) {
-            if callback || calls.scoped_use(None, name).is_some_and(|s| !s.imported) {
-                continue;
-            }
-            let Some(binding) = bindings.get(name) else {
-                continue;
-            };
+        for (name, binding) in bindings {
             let exported = binding.js_member.as_deref().unwrap_or(name);
+            if exported == "storeToRefs" && binding.raw.iter().any(|m| m == "pinia") {
+                stores.refs.insert(name.clone());
+            }
             let Some(candidates) = self.factories.get(exported) else {
                 continue;
             };
             let mut matching = candidates
                 .iter()
-                .filter(|s| binding.matches(&owner.file_path, &s.file_path));
-            if let Some(to) = matching.next() {
-                if matching.next().is_none() {
-                    emit(script_relation(
-                        owner,
-                        to,
-                        "CALLS",
+                .filter(|s| binding.matches_call(&f.path, &s.file_path));
+            if let (Some(to), None) = (matching.next(), matching.next()) {
+                stores.factories.insert(name.clone(), *to);
+            }
+        }
+        stores
+    }
+    pub fn store_uses(
+        &self,
+        f: &File,
+        stores: &mut crate::syntax::js_scopes::stores::Stores<'a>,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        let file_symbol = Symbol {
+            id: f.id.clone(),
+            file_path: f.path.as_str().into(),
+            ..Default::default()
+        };
+        let top = component(f).unwrap_or(&file_symbol);
+        let mut seen = HashSet::new();
+        for u in &stores.uses {
+            let Some(to) = stores.target(u, &self.declarations) else {
+                continue;
+            };
+            let from = f
+                .symbols
+                .iter()
+                .filter(|s| {
+                    matches!(s.kind.as_str(), "function" | "method")
+                        && (s.source_start_byte..s.source_end_byte).contains(&u.pos)
+                })
+                .max_by_key(|s| s.source_start_byte)
+                .unwrap_or(top);
+            let kind = if u.call { "CALLS" } else { "ACCESSES" };
+            if u.factory && u.member.is_empty() {
+                // The generic top-level scan uses the file ID even in an SFC.
+                let owner = if from.kind == "component" {
+                    &f.id
+                } else {
+                    &from.id
+                };
+                stores
+                    .handled
+                    .entry(owner.clone())
+                    .or_default()
+                    .insert(u.root.clone());
+            }
+            if !seen.insert((&from.id, &to.id, kind)) {
+                continue;
+            }
+            let (reason, evidence) = if u.factory && u.member.is_empty() {
+                if from.kind == "component" {
+                    (
                         "Vue setup calls an imported store factory",
                         "top_level_call_site",
-                        name,
-                    ))
+                    )
+                } else {
+                    (
+                        "Vue script calls an imported store factory",
+                        "store_factory",
+                    )
                 }
-            }
+            } else {
+                (
+                    "Vue binding resolves to a store or composable member",
+                    "store_member",
+                )
+            };
+            let detail = if u.member.is_empty() {
+                u.root.clone()
+            } else {
+                format!("{}.{}", u.root, u.member)
+            };
+            emit(script_relation(from, to, kind, reason, evidence, &detail))
         }
     }
 

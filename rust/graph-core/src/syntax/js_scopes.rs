@@ -1,5 +1,6 @@
 //! Resolve TypeScript namespace receivers and bare calls whose imported
 //! name collides with a local function.
+pub(crate) mod stores;
 use super::{tree_sitter_tsx, tree_sitter_typescript, ts_tree_root_node, File, Node, Parser};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -277,6 +278,160 @@ fn jsx_imports<'a>(
     }
 }
 
+// A conditional or captured write may replace an exposed callable. Use the
+// binding pattern so property writes cannot invalidate the receiver itself.
+pub(super) fn remove_reassigned(body: Node, src: &[u8], locals: &mut HashMap<String, usize>) {
+    let mut stack = vec![body];
+    let mut names = vec![];
+    let mut shadows = None;
+    while let Some(n) = stack.pop() {
+        if locals.is_empty() {
+            break;
+        }
+        stack.extend(n.children());
+        let mut target = match n.ty() {
+            b"assignment_expression" | b"augmented_assignment_expression" | b"for_in_statement" => {
+                n.field(b"left")
+            }
+            b"update_expression" => n.field(b"argument"),
+            _ => continue,
+        };
+        while let Some(value) = target.filter(|n| n.ty() == b"parenthesized_expression") {
+            target = value.children().into_iter().next();
+        }
+        let Some(target) = target else { continue };
+        bindings(src, Some(target), Span::new(n), &mut names);
+        for (name, _, _) in names.drain(..) {
+            if !locals.contains_key(name) {
+                continue;
+            }
+            let inner = shadows.get_or_insert_with(|| nested_bindings(body, src));
+            if !inner
+                .get(name)
+                .is_some_and(|spans| spans.iter().any(|s| s.contains(target.start())))
+            {
+                locals.remove(name);
+            }
+        }
+    }
+}
+
+// Collect shadows before resolving any write, including declarations below
+// the assignment. A var belongs to its function, not the nearest block.
+fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
+    let outer = Span::new(body);
+    let mut stack = vec![(
+        body,
+        Context {
+            lexical: outer,
+            function: outer,
+            prefix: String::new(),
+        },
+    )];
+    let mut names = vec![];
+    let mut shadows = HashMap::<_, Vec<_>>::new();
+    while let Some((n, mut ctx)) = stack.pop() {
+        let children = n.children();
+        match ctx.bind_node(n, src, &mut names) {
+            Binding::Declaration(name) => names.push((name, ctx.lexical, Some(n.start()))),
+            Binding::Variables(scope) => {
+                for child in &children {
+                    if child.ty() == b"variable_declarator" {
+                        bindings(src, child.field(b"name"), scope, &mut names);
+                    }
+                }
+            }
+            Binding::Other => {}
+        }
+        for (name, scope, _) in names.drain(..) {
+            if scope.0 > outer.0 {
+                shadows.entry(name).or_default().push(scope);
+            }
+        }
+        stack.extend(children.into_iter().map(|child| (child, ctx.clone())));
+    }
+    shadows
+}
+
+// The file scan needs extra metadata on declarations and variables for
+// namespace merging, store initializers and JSX methods.
+enum Binding<'a> {
+    Declaration(&'a str),
+    Variables(Span),
+    Other,
+}
+
+impl Context {
+    // Both walks must enter the same scopes, even for bindings that
+    // won't produce symbols, such as a catch parameter or a loop head.
+    fn bind_node<'a>(
+        &mut self,
+        n: Node,
+        src: &'a [u8],
+        hidden: &mut Vec<(&'a str, Span, Option<usize>)>,
+    ) -> Binding<'a> {
+        let mut declaration = Binding::Other;
+        match n.ty() {
+            b"statement_block" | b"class_body" | b"switch_body" | b"for_statement" => {
+                self.lexical = Span::new(n)
+            }
+            b"function_declaration"
+            | b"generator_function_declaration"
+            | b"function_signature"
+            | b"class_declaration"
+            | b"abstract_class_declaration"
+            | b"enum_declaration" => {
+                if let Some(id) = n.field(b"name") {
+                    declaration = Binding::Declaration(text(src, id));
+                }
+            }
+            b"class" | b"function" | b"function_expression" | b"generator_function" => {
+                if let Some(id) = n.field(b"name") {
+                    hidden.push((text(src, id), Span::new(n), Some(n.start())));
+                }
+            }
+            b"lexical_declaration" => return Binding::Variables(self.lexical),
+            b"variable_declaration" => return Binding::Variables(self.function),
+            b"for_in_statement" => {
+                if let Some(kind) = n.field(b"kind") {
+                    bindings(
+                        src,
+                        n.field(b"left"),
+                        if kind.ty() == b"var" {
+                            self.function
+                        } else {
+                            Span::new(n)
+                        },
+                        hidden,
+                    );
+                }
+            }
+            b"catch_clause" => bindings(src, n.field(b"parameter"), Span::new(n), hidden),
+            _ => {}
+        }
+        if matches!(
+            n.ty(),
+            b"function_declaration"
+                | b"generator_function_declaration"
+                | b"function_signature"
+                | b"function"
+                | b"function_expression"
+                | b"generator_function"
+                | b"arrow_function"
+                | b"method_definition"
+        ) {
+            self.function = Span::new(n);
+            bindings(
+                src,
+                n.field(b"parameters").or_else(|| n.field(b"parameter")),
+                self.function,
+                hidden,
+            );
+        }
+        declaration
+    }
+}
+
 fn bindings<'a>(
     source: &'a [u8],
     node: Option<Node>,
@@ -347,14 +502,15 @@ impl Scan {
         collisions: &HashSet<&str>,
         budget: Option<&(u64, String)>,
         failures: &mut Vec<crate::model::Diagnostic>,
+        mut stores: Option<&mut stores::Stores>,
     ) -> Option<Self> {
         let src = &file.content;
         let jsx = Self::is_jsx(file);
         let mut parser = Parser::new(unsafe {
-            if file.language == "JavaScript" && !jsx {
-                super::tree_sitter_javascript()
-            } else if jsx {
+            if jsx || file.language == "JavaScript" && super::flow::detected(src) {
                 tree_sitter_tsx()
+            } else if file.language == "JavaScript" {
+                super::tree_sitter_javascript()
             } else {
                 tree_sitter_typescript()
             }
@@ -368,7 +524,12 @@ impl Scan {
         }
         // The component's position-preserving script view has no extension.
         // Use the same TypeScript masking as the content-only Go scope scan.
-        let masked = (file.language == "Vue").then(|| super::mask::typescript(src, false));
+        let masked = if file.language == "JavaScript" && super::flow::detected(src) {
+            Some(super::flow::mask(src))
+        } else {
+            (file.language == "Vue" || file.path.ends_with(".ts"))
+                .then(|| super::mask::typescript(src, false))
+        };
         let Some(tree) = parser.parse(masked.as_deref().unwrap_or(src)) else {
             let duration = budget.map_or("5s", |(_, label)| label.as_str());
             let mut d = super::diagnostic(
@@ -383,6 +544,7 @@ impl Scan {
         let root = unsafe { ts_tree_root_node(tree.0) };
         let scope = Span(-1, src.len());
         let mut stack = vec![(
+            root,
             root,
             0,
             Context {
@@ -400,9 +562,12 @@ impl Scan {
         let mut signatures = HashSet::new();
         let mut renders = Vec::new();
         let mut bare = vec![];
-        while let Some((n, depth, mut ctx)) = stack.pop() {
+        while let Some((n, parent, depth, mut ctx)) = stack.pop() {
             if depth >= super::LIMIT {
                 continue;
+            }
+            if let Some(stores) = stores.as_deref_mut() {
+                stores.visit(n, parent, src);
             }
             let children = n.children();
             match n.ty() {
@@ -430,52 +595,29 @@ impl Scan {
                         }
                     }
                 }
-                b"statement_block" | b"class_body" | b"switch_body" | b"for_statement" => {
-                    ctx.lexical = Span::new(n)
-                }
-                b"function_declaration"
-                | b"generator_function_declaration"
-                | b"function_signature"
-                | b"class_declaration"
-                | b"abstract_class_declaration"
-                | b"enum_declaration" => {
-                    if let Some(name) = n.field(b"name").map(|name| text(src, name)) {
-                        if jsx && n.ty() == b"function_signature" {
-                            signatures.insert(n.start());
-                        }
-                        if jsx
-                            && matches!(
-                                n.ty(),
-                                b"class_declaration" | b"abstract_class_declaration"
-                            )
-                        {
-                            jsx_methods(n, n.field(b"body"), &mut methods, src);
-                        }
-                        declarations.push((
-                            name,
-                            qualify(&ctx.prefix, name),
-                            ctx.lexical,
-                            n.start(),
-                        ));
+                _ => {}
+            }
+            match ctx.bind_node(n, src, &mut hidden) {
+                Binding::Declaration(name) => {
+                    if jsx && n.ty() == b"function_signature" {
+                        signatures.insert(n.start());
                     }
-                }
-                b"class" | b"function" | b"function_expression" | b"generator_function" => {
-                    if let Some(id) = n.field(b"name") {
-                        if jsx && n.ty() == b"class" {
-                            jsx_methods(n, n.field(b"body"), &mut methods, src);
-                        }
-                        hidden.push((text(src, id), Span::new(n), Some(n.start())));
+                    if jsx && matches!(n.ty(), b"class_declaration" | b"abstract_class_declaration")
+                    {
+                        jsx_methods(n, n.field(b"body"), &mut methods, src);
                     }
+                    declarations.push((name, qualify(&ctx.prefix, name), ctx.lexical, n.start()));
                 }
-                b"lexical_declaration" | b"variable_declaration" => {
+                Binding::Variables(scope) => {
                     for child in &children {
                         if child.ty() == b"variable_declarator" {
+                            if let Some(s) = stores.as_deref_mut().filter(|_| {
+                                n.ty() == b"lexical_declaration"
+                                    && n.text(src).starts_with(b"const")
+                            }) {
+                                s.bind(*child, src, ctx.lexical);
+                            }
                             let name = child.field(b"name");
-                            let scope = if n.ty() == b"lexical_declaration" {
-                                ctx.lexical
-                            } else {
-                                ctx.function
-                            };
                             if let Some(id) = name.filter(|v| v.ty() == b"identifier") {
                                 if jsx {
                                     jsx_methods(*child, child.field(b"value"), &mut methods, src);
@@ -487,21 +629,12 @@ impl Scan {
                         }
                     }
                 }
-                b"for_in_statement" => {
-                    if let Some(k) = n.field(b"kind") {
-                        bindings(
-                            src,
-                            n.field(b"left"),
-                            if k.ty() == b"var" {
-                                ctx.function
-                            } else {
-                                Span::new(n)
-                            },
-                            &mut hidden,
-                        );
-                    }
+                Binding::Other => {}
+            }
+            match n.ty() {
+                b"class" if jsx && n.field(b"name").is_some() => {
+                    jsx_methods(n, n.field(b"body"), &mut methods, src);
                 }
-                b"catch_clause" => bindings(src, n.field(b"parameter"), Span::new(n), &mut hidden),
                 b"import_statement" if jsx => jsx_imports(src, n, &mut imports),
                 b"jsx_opening_element" | b"jsx_self_closing_element" if jsx => {
                     if let Some(name) = n.field(b"name") {
@@ -551,33 +684,14 @@ impl Scan {
                 }
                 _ => {}
             }
-            if matches!(
-                n.ty(),
-                b"function_declaration"
-                    | b"generator_function_declaration"
-                    | b"function_signature"
-                    | b"function"
-                    | b"function_expression"
-                    | b"generator_function"
-                    | b"arrow_function"
-                    | b"method_definition"
-            ) {
-                ctx.function = Span::new(n);
-                bindings(
-                    src,
-                    n.field(b"parameters").or_else(|| n.field(b"parameter")),
-                    ctx.function,
-                    &mut hidden,
-                );
-            }
             stack.extend(
                 children
                     .into_iter()
                     .rev()
-                    .map(|child| (child, depth + 1, ctx.clone())),
+                    .map(|child| (child, n, depth + 1, ctx.clone())),
             );
         }
-        if namespaces.is_empty() && renders.is_empty() && bare.is_empty() {
+        if namespaces.is_empty() && renders.is_empty() && bare.is_empty() && stores.is_none() {
             return None;
         }
         let mut paths = HashSet::new();
@@ -604,6 +718,9 @@ impl Scan {
             } else if !renders.is_empty() || !bare.is_empty() {
                 merged.push((name, scope, Some(decl)))
             }
+        }
+        if let Some(stores) = stores {
+            stores.scopes(&hidden)
         }
         let enclosing = |pos: usize| {
             namespaces
@@ -816,7 +933,7 @@ mod tests {
             .to_vec(),
             ..Default::default()
         };
-        let scan = Scan::scan(&file, &HashSet::new(), None, &mut Vec::new()).unwrap();
+        let scan = Scan::scan(&file, &HashSet::new(), None, &mut Vec::new(), None).unwrap();
         assert_eq!(
             scan.calls["file"],
             BTreeSet::from(["App.Tools.run".to_owned()])

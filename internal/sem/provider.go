@@ -5996,13 +5996,22 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		var jsSymbolNamespaces map[string]string
 		var jsScan *jsScanState
 		var collisions jsCallCollisions
+		var stores *vueStoreScan
 		if fileNeedsCallScan && (file.Language == "JavaScript" || file.Language == "TypeScript") {
 			// Vue files already use the TypeScript analysis language here.
 			// Share the same scope scan for namespace receivers and bare
 			// calls that may shadow imports, including setup store calls.
 			var jsScanErr error
+			stores = vueStoreImports(file.Path, callImports, jsAliases, symbolsByShortName, recordsByFile)
 			collisions = newJSCallCollisions(currentFileSymbols, importsByName)
-			jsScan, jsScanErr = scanJSWithBindings(ctx, file.Path, content, collisions)
+			jsScan, jsScanErr = scanJSWithStores(ctx, file.Path, content, stores, collisions)
+			if stores != nil && jsScanErr == nil {
+				top, ok := vueComponentRecord(recordsByFile[file.Path])
+				if !ok {
+					top = SymbolRecord{ID: fromID, FilePath: file.Path, Kind: "file"}
+				}
+				stores.emit(jsScan, top, emit)
+			}
 			if jsScanErr != nil && recordFailure != nil {
 				// Surface the degraded relation pass the same way entity-phase
 				// parse failures are surfaced, so a timed-out or failed scope
@@ -6038,6 +6047,19 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			}
 		}
 		scopedCalls := jsScan.scopedUses(currentFileSymbols, importsByName, collisions)
+		// Factory calls are emitted separately. A shadowed import can only
+		// resolve to local declarations visible at the actual call sites.
+		storeLocalTargets := func(from SymbolRecord, owner, name string) []resolvedCallTarget {
+			use := scopedCalls[owner][name]
+			if use == nil {
+				return resolveCallTargets(name, from, nil, currentFileSymbols, nil, false)
+			}
+			var targets []resolvedCallTarget
+			for _, local := range use.locals {
+				targets = append(targets, resolvedCallTarget{SymbolRecord: local, Confidence: 0.92, Reason: "direct call expression resolved to same-file symbol", Resolution: "exact", Scope: "file"})
+			}
+			return targets
+		}
 		resolveCall := func(name string, from SymbolRecord, raw []SymbolRecord, modules [][]string, imports map[string][]string, methods bool, offsets []int) []resolvedCallTarget {
 			owner := from.ID
 			if from.Kind == "component" || from.Kind == "file" {
@@ -6390,6 +6412,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					if scopedCalls != nil && scopedCalls[from.ID][name] == nil && len(importsByName[name]) != 0 && jsNestedDeclaration(from, name, currentFileSymbols) {
 						continue
 					}
+					if stores.handledFactory(from.ID, name) && scopedCalls[from.ID][name] == nil {
+						continue
+					}
 					if name == from.Name && !pythonBareScopes.methodCallsName(from, name, symbolsByShortName[name]) && !jsMethodCallsImport(from, callBlock, importsByName) {
 						continue
 					}
@@ -6425,7 +6450,12 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					}
 					var targets []resolvedCallTarget
 					suppressExternal := false
-					if file.Language == "Python" && !pythonGenericAllowed {
+					if stores.pinia(name) {
+						// The import was shadowed. Preserve same-file callable
+						// resolution without falling back to the hidden import.
+						targets = storeLocalTargets(from, from.ID, name)
+						suppressExternal = true
+					} else if file.Language == "Python" && !pythonGenericAllowed {
 						suppressExternal = true
 					} else if _, namespaceCall := jsNamespaceCalls[name]; namespaceCall {
 						// Same-file namespace members first, then members of a
@@ -6848,7 +6878,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				for _, owner := range owners {
 					receiver := from
 					receiver.ContainerID = owner
-					if from.vue != nil && !from.vue.store && (vueFile || external) {
+					if from.vue != nil && from.vue.members == nil && (vueFile || external) {
 						vueOptionRelations(from, block, methodsByContainer[owner], send)
 					}
 					for _, r := range receiverCallRelations(receiver, body, methodsByContainer, superContainerByID, implementersByContainer, symbolsByShortName, returnTypesBySymbolNameAndFile, returnTypesBySymbolNameAndDir, importsByName, manifestImports.goModules, goFileImportIndex, pkgVarTypesByDir[filepath.ToSlash(filepath.Dir(file.Path))], phpPropTypes, kotlinPropTypes, typeScriptPropTypes, fieldsByContainer, swiftTypes) {
@@ -6924,16 +6954,6 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					emitVuexCalls(fileSource, topLevel)
 				}
 				topLevelNames := callLikeIdentifiers(topLevel, file.Language)
-				if vueFile {
-					for _, name := range sortedKeysOf(topLevelNames) {
-						if use := scopedCalls[""][name]; use != nil && !use.imported {
-							continue
-						}
-						if to, ok := vueStoreFactory(callCandidates(fileSource, name), importsByName[name], file.Path); ok {
-							emit(vueScriptRelation(fileSource, to, "CALLS", "Vue setup calls an imported store factory", "top_level_call_site", name))
-						}
-					}
-				}
 				jsCallableArgumentOnly := map[string]bool{}
 				jsNamespaceCalls := map[string]struct{}{}
 				topLevelFSharpQualifiers := map[string]map[string]struct{}{}
@@ -7013,6 +7033,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					}
 				}
 				for _, name := range sortedKeysOf(topLevelNames) {
+					if stores.handledFactory(fileSource.ID, name) && scopedCalls[""][name] == nil {
+						continue
+					}
 					inputs := callInputs(name, fileSource, callImports)
 					rawCandidates := inputs.rawCandidates
 					rawImportModuleSets := inputs.rawImportModuleSets
@@ -7032,7 +7055,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 						}
 					}
 					var targets []resolvedCallTarget
-					if file.Language == "Python" && !pythonGenericAllowed {
+					if stores.pinia(name) {
+						targets = storeLocalTargets(fileSource, "", name)
+					} else if file.Language == "Python" && !pythonGenericAllowed {
 						targets = nil
 					} else if _, namespaceCall := jsNamespaceCalls[name]; namespaceCall {
 						// Same chain as the per-symbol namespace path above; the

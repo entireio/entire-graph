@@ -83,6 +83,20 @@ impl Calls<'_> {
     }
 
     pub(super) fn skip_name(&self, from: Option<&Symbol>, name: &str, block: &str) -> bool {
+        let owner = from.map_or(&self.source.id, |s| &s.id);
+        if self
+            .stores
+            .handled
+            .get(owner)
+            .is_some_and(|calls| calls.contains(name))
+            // The same owner can call both a store and a block-local
+            // function shadowing its import. Keep those local call sites.
+            && !self
+                .scoped_use(from, name)
+                .is_some_and(|u| !u.locals.is_empty())
+        {
+            return true;
+        }
         let Some(s) = from else { return false };
         // A nested declaration looks like a call in a text scan, even on
         // a shared line. Prefer real call sites for imported names.
@@ -264,7 +278,14 @@ mod tests {
         };
         let mut bindings = imports::Bindings::new();
         let scan = |bindings: &imports::Bindings| {
-            Scan::scan(&file, &collisions(&file, bindings), None, &mut Vec::new()).unwrap()
+            Scan::scan(
+                &file,
+                &collisions(&file, bindings),
+                None,
+                &mut Vec::new(),
+                None,
+            )
+            .unwrap()
         };
         assert!(Scan::needs_namespace_scan(&file));
         assert!(scan(&bindings).bare.is_empty());

@@ -75,7 +75,8 @@ import (
 // v50 retains JS lexical blocks for selective derivation and resolves default re-exports.
 // v51 includes JSX and TSX component render calls.
 // v52 retires incomplete Vue script ownership, symbols and calls.
-const searchSnapshotCacheVersion = "search-snapshot-v52-" + IdentityRevision
+// v53 retires incomplete Vue store declarations and member targets.
+const searchSnapshotCacheVersion = "search-snapshot-v53-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`
