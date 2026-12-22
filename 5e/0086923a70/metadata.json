@@ -2,8 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "5e0086923a70",
   "strategy": "manual-commit",
-  "branch": "codex/3343-go-dispatch",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "internal/sem/go_dispatch_test.go"
   ],
@@ -14,6 +13,13 @@
       "compact_transcript": "/5e/0086923a70/0/transcript.jsonl",
       "content_hash": "/5e/0086923a70/0/content_hash.txt",
       "prompt": "/5e/0086923a70/0/prompt.txt"
+    },
+    {
+      "metadata": "/5e/0086923a70/1/metadata.json",
+      "transcript": "/5e/0086923a70/1/full.jsonl",
+      "compact_transcript": "/5e/0086923a70/1/transcript.jsonl",
+      "content_hash": "/5e/0086923a70/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
@@ -24,14 +30,14 @@
     "api_call_count": 9
   },
   "redaction": {
-    "replacements": 1756,
+    "replacements": 2055,
     "layers": {
       "betterleaks": 26,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 6,
       "credentialed_uri": 0,
-      "entropy": 1759,
+      "entropy": 2058,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
