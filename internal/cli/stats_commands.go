@@ -1,0 +1,172 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+
+	"github.com/entireio/entire-graph/internal/sem"
+)
+
+type codexBatch struct {
+	commands []string
+	// Other output may be mixed into this invocation, even if only one
+	// command was classifiable (e.g. a computed sibling or an echo).
+	ambiguous   bool
+	conditional bool
+}
+
+// Interpret only the arguments of a normalized tool call. Neither the
+// wrapper nor any fragment of the shell command is ever evaluated.
+func codexCommands(ctx context.Context, name string, input json.RawMessage, cwd string) (codexBatch, string) {
+	if len(input) > transcriptMaxLineBytes {
+		return codexBatch{}, cwd
+	}
+	var args struct {
+		Cmd                  string
+		Command              json.RawMessage
+		Code, Input, Workdir string
+	}
+	_ = json.Unmarshal(input, &args)
+	if args.Workdir != "" {
+		if filepath.IsAbs(args.Workdir) {
+			cwd = args.Workdir
+		} else {
+			cwd = filepath.Join(cwd, args.Workdir)
+		}
+	}
+	var batch codexBatch
+	var scripts []string
+	switch name {
+	case "exec_command", "functions.exec_command", "Bash", "shell", "shell_command", "local_shell":
+		command := args.Cmd
+		if command == "" && json.Unmarshal(args.Command, &command) != nil {
+			var words []string
+			if json.Unmarshal(args.Command, &words) == nil {
+				command = shellScriptArg(words)
+				if command == "" {
+					for i, word := range words {
+						words[i] = "'" + strings.ReplaceAll(word, "'", "'\\''") + "'"
+					}
+					command = strings.Join(words, " ")
+				}
+			}
+		}
+		scripts = []string{command}
+	case "exec", "functions.exec":
+		script := args.Input
+		if script == "" {
+			script = args.Code
+		}
+		if script == "" {
+			_ = json.Unmarshal(input, &script)
+		}
+		scripts, batch.ambiguous = sem.WrappedShellScripts(ctx, script)
+	}
+	for _, script := range scripts {
+		batch.shellBatch(ctx, script, 0)
+	}
+	return batch, cwd
+}
+
+// A literal shell -c argument is itself a script. An arbitrary argv list is
+// not one: a quoted separator passed to a program must remain data.
+func shellScriptArg(words []string) string {
+	if len(words) < 3 {
+		return ""
+	}
+	switch filepath.Base(words[0]) {
+	case "sh", "bash", "zsh", "dash":
+		if strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c") {
+			return words[2]
+		}
+	}
+	return ""
+}
+
+// Reuse the stats classifiers for each pipeline head. Keep redirects
+// attached so writes and heredoc producers stay excluded. Only the first
+// side of && and || is unconditional.
+func (b *codexBatch) shellBatch(ctx context.Context, script string, depth int) {
+	b.shellBatchIn(ctx, script, depth, "")
+}
+
+func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int, dirPrefix string) {
+	var stop, errexit, unconfirmed bool
+	ambiguous := sem.WalkShellStages(ctx, script, hasStdoutRedirect, func(cmd sem.ShellStage) bool {
+		if stop {
+			return false
+		}
+		stage := cmd.Source
+		if cmd.Conditional || (cmd.TopLevel && unconfirmed) {
+			// Keep unsplit output visible without assuming that the shell
+			// took a short-circuit branch or continued after a fallible
+			// command under errexit.
+			if _, ok := graphVerbFromCommand(stage); ok || isExploringShellCommand(stage) {
+				b.conditional = true
+			}
+			return false
+		}
+		words := shellArgWords(stage)
+		if errexit && cmd.TopLevel && len(words) != 0 {
+			switch words[0] {
+			case "set", "true", ":", "false", "exit", "return":
+			default:
+				unconfirmed = true
+			}
+		}
+		if isWritingShellStage(stage) || hasStdoutRedirect(stage) {
+			// A heredoc is data, but cat can still print it alongside a
+			// subsequent lookup. It must not turn into a located path.
+			if !hasStdoutRedirect(stage) {
+				b.ambiguous = true
+			}
+			return false
+		}
+		if _, _, ok := shellDirectoryCommand(words); ok && cmd.TopLevel {
+			// Keep the original spelling for graphCallRootFromCommand: it
+			// knows which cd targets are literal and which cannot be priced.
+			dirPrefix += stage + "; "
+			return true
+		}
+		if cmd.TopLevel && len(words) > 0 {
+			switch words[0] {
+			case "exit", "return":
+				stop = true
+				return false
+			case "set":
+				for i, opt := range words[1:] {
+					if len(opt) < 2 || (opt[0] != '-' && opt[0] != '+') || opt == "--" {
+						break
+					}
+					if strings.Contains(opt, "e") || (opt[1:] == "o" && i+2 < len(words) && words[i+2] == "errexit") {
+						errexit = opt[0] == '-'
+					}
+				}
+			case "false":
+				stop = errexit
+			}
+		}
+		if nested := shellScriptArg(words); nested != "" && depth < maxSubstitutionDepth {
+			b.shellBatchIn(ctx, nested, depth+1, dirPrefix)
+			return false
+		}
+		// Classify the outer consumer independently. Passing its nested
+		// command to the ordinary classifier would bill the latter twice.
+		stage = cmd.Outer
+		if _, ok := graphVerbFromSegments(stage); ok {
+			b.commands = append(b.commands, dirPrefix+stage)
+		} else if bashExploreCommands[shellCommandWord(stage)] {
+			b.commands = append(b.commands, stage)
+		} else {
+			switch shellCommandWord(stage) {
+			case "cd", "set", "true", "false", ":":
+			default:
+				b.ambiguous = true
+			}
+		}
+		return true
+	})
+	b.ambiguous = b.ambiguous || ambiguous
+}
