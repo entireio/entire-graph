@@ -136,10 +136,6 @@ func TestVueComponentParsesScriptDeclarations(t *testing.T) {
 			t.Errorf("phantom symbol from a template binding: %s", symbol.ID)
 		}
 	}
-	// Parsing the scripts changes parser output for unchanged .vue trees.
-	if IdentityRevision == "17" {
-		t.Fatal("Vue script parsing must invalidate revision 17")
-	}
 }
 
 // Without a parseable script the component keeps exactly the inventory
@@ -327,9 +323,6 @@ func TestVueScriptViewWithLengthChangingCharacters(t *testing.T) {
 	// the end of the lowercase copy.
 	if _, ok := vueScriptViewOf("<template>\n" + strings.Repeat("İK", 200)); ok {
 		t.Fatal("a component with no script must report no view")
-	}
-	if IdentityRevision == "17" {
-		t.Fatal("the byte-length correction changes parser output and must invalidate revision 17")
 	}
 }
 
@@ -519,5 +512,74 @@ function refresh() { emit('nested') }
 	}
 	if len(got) != 2 || !got["EMITS ready"] || !got["LISTENS_ON change"] {
 		t.Fatalf("setup events %v", got)
+	}
+}
+
+func TestVueTemplateLiteralsDoNotHideScript(t *testing.T) {
+	for _, body := range []string{
+		`<div v-if="text === '<template>'"></div>`,
+		`<div title="</template>"><template #footer>slot</template></div>`,
+		`{{ text === '<template>' ? '</other>' : '' }}`,
+		`{{ '</template>' }}`,
+	} {
+		source := "<template>" + body + "</template><script setup>run()</script>"
+		view, ok := vueScriptViewOf(source)
+		if !ok || strings.TrimSpace(view.content) != "run()" || VueTemplateBody(source) != body {
+			t.Errorf("wrong block boundaries for %s", body)
+		}
+	}
+}
+
+func TestVuexMappedArrayPreservesLocalKey(t *testing.T) {
+	bindings := vuexMapBindings("...mapActions(['customers/fetchCustomers'])")
+	store := vuexStore{members: map[string]map[string]SymbolRecord{"action": {"customers/fetchCustomers": {ID: "fetch"}}}}
+	for _, tc := range []struct {
+		source string
+		want   int
+	}{
+		{"this.fetchCustomers()", 0},
+		{"this['customers/fetchCustomers']()", 1},
+		{"// this['customers/fetchCustomers']()", 0},
+	} {
+		if got := store.callsIn("App.vue", tc.source, bindings); len(got) != tc.want {
+			t.Errorf("%q got %d calls, want %d", tc.source, len(got), tc.want)
+		}
+	}
+}
+
+func TestVuexInlineModuleNamespace(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "App.vue", `<script>
+function wrong() { store.dispatch('load') }
+function right() { store.dispatch('cart/load') }
+function shared() { store.dispatch('clear') }
+</script>`)
+	writeFile(t, repo, "store.js", `import {createStore} from 'vuex'
+export default createStore({
+  modules: {
+    cart: {
+      actions: { load({commit}) { commit('save') } },
+      namespaced: true,
+      mutations: { save() {} },
+    },
+    common: { actions: { clear() {} } }
+  }
+})`)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		file, from, to string
+		want           bool
+	}{
+		{"App.vue", "wrong", "load", false},
+		{"App.vue", "right", "load", true},
+		{"App.vue", "shared", "clear", true},
+		{"store.js", "load", "save", true},
+	} {
+		if got := hasRelationBySymbolNameAndFile(snapshot, "CALLS", tc.from, tc.file, tc.to, "store.js"); got != tc.want {
+			t.Errorf("%s -> %s = %v", tc.from, tc.to, got)
+		}
 	}
 }

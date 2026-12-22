@@ -63,7 +63,7 @@ func TestInventoryMentionDisclosure(t *testing.T) {
 	}
 
 	// A byte budget that runs out after the first mention stops the scan and
-	// says so; a scan that finds nothing before stopping reports nothing.
+	// says so.
 	defer func(limit int) { inventoryMentionMaxBytes = limit }(inventoryMentionMaxBytes)
 	inventoryMentionMaxBytes = len(strings.Join(source["src/Badge.vue"], "\n"))
 	warning, ok = inventoryMentionDisclosure(snapshot, neighborEndpoint{Name: "formatDue", Language: "TypeScript"}, read)
@@ -154,5 +154,38 @@ func TestInventoryMentionIgnoresScriptSharingTemplateLine(t *testing.T) {
 		if found != (name == "show") {
 			t.Errorf("template mention of %s = %v", name, found)
 		}
+	}
+}
+
+func TestInventoryMentionIncompleteScanWithoutHits(t *testing.T) {
+	snapshot := sem.ProviderSnapshot{Header: sem.SnapshotHeader{Commit: "committed"}, Files: []sem.FileRecord{
+		{Path: "huge.vue", Language: "Vue", Bytes: callSiteMaxFileBytes + 1},
+		{Path: "other.vue", Language: "Vue"},
+	}}
+	warning, ok := inventoryMentionDisclosure(snapshot, neighborEndpoint{Name: "save", Language: "Vue"}, func(path string) ([]string, bool) {
+		if path != "other.vue" {
+			t.Fatalf("read oversized file %q", path)
+		}
+		return []string{"<template/>"}, true
+	})
+	note := inventoryMentionNote([]sem.ProviderWarning{warning})
+	if !ok || !strings.Contains(note, "skipped 1 oversized or unreadable file") || strings.Contains(note, "files:") {
+		t.Fatalf("incomplete scan note = %q", note)
+	}
+}
+
+func TestInventoryMentionUnsupportedVueScript(t *testing.T) {
+	repo := t.TempDir()
+	source := "<template><div/></template><script lang='coffee'>save item</script>"
+	write(t, repo, "Card.vue", source)
+	snapshot, err := sem.BuildProviderSnapshotWithOptions(t.Context(), repo, "test", sem.ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	warning, ok := inventoryMentionDisclosure(snapshot, neighborEndpoint{Name: "save", Language: "TypeScript"}, func(path string) ([]string, bool) {
+		return []string{source}, true
+	})
+	if !ok || warning.Detail != "files: Card.vue" || !strings.Contains(warning.EffectOnCompleteness, "(Vue) mentions save") {
+		t.Fatalf("unsupported script: %+v", warning)
 	}
 }

@@ -69,7 +69,7 @@ analysis did not cover yet.
 
 | Tag | Gap | What it measures |
 |---|---|---|
-| `baseline` | | Facts the provider emits today: plain `.ts`/`.js` code, `.vue` component symbols, static HTML ids. The test fails if any is missing. |
+| `baseline` | | Facts covered by the original provider, including plain `.ts`/`.js` code, `.vue` component symbols, static HTML ids. The test fails if any is missing. |
 | `script-symbols` | G2 | Functions, consts, and classes declared in `<script>` or `<script setup>` |
 | `script-imports` | G3 | IMPORTS from a `.vue` file to `.ts`, `.js`, or `.vue` files |
 | `script-calls` | G3 | CALLS from a script function to an imported function |
@@ -87,12 +87,13 @@ analysis did not cover yet.
 | `tests` | new | TESTS from spec files to the composables, stores, and components they cover |
 | `script-src` | new | `<script src="./x.js">` external script blocks |
 | `js-resolution` | | Plain JavaScript and TypeScript resolution gaps that Vue apps hit: multi-line and aliased imports, a call to an imported function with the caller's own name, and calls between sibling functions nested in a composable or setup store |
-| `false-relations` | | Edges the provider emits today that a correct graph must not (see `absent_relations`) |
+| `false-relations` | | False positives from the original provider (see `absent_relations`) |
 
-## Provider Findings
+## Baseline before Vue script support
 
-Building the corpus surfaced these behaviors in today's provider. Each one that
-fits a fact is scored; the rest are recorded here so they are not lost.
+These observations describe the original baseline. The current provider parses
+Vue scripts, filters bound and data attributes from HTML IDs, and recognizes
+Vue events and Vuex calls. See `score.json` for the exact facts it detects.
 
 - `.vue` script blocks are not parsed, so every tag except `baseline` and
   `lazy-imports` starts near zero.

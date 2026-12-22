@@ -51,13 +51,9 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 18: HTML and Vue element symbols come only from a literal `id`
-	// attribute. `data-id=`, `:task-id=`, `:id=` and `v-bind:id=` no longer mint
-	// elements, so snapshots of unchanged trees must drop those phantom symbols.
-	// Vue single-file components also parse their <script> and <script setup>
-	// blocks, found on an ASCII-only lowercase copy that keeps byte offsets, so
-	// unchanged .vue trees gain function, class and method symbols nested under
-	// the component.
+	// Revision 18: drop phantom HTML and Vue elements from bound and data
+	// attributes. Vue snapshots gain script symbols, imports, calls, types,
+	// inheritance, events and Vuex relations.
 	//
 	// Revision 17: libc++ headers and Python template strings can now
 	// yield declarations and relations missing from older snapshots.
@@ -5842,7 +5838,11 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		// emitVuexCalls links the store members a block reaches by string, from a
 		// symbol's own block or, for the top-level pass, from the file or component.
 		emitVuexCalls := func(from SymbolRecord, block string) {
-			for _, call := range vuex.callsIn(file.Path, block, vuexBindings) {
+			scope := file.Path
+			if vuex.namespaceOf[from.ID] != "" {
+				scope = from.ID
+			}
+			for _, call := range vuex.callsIn(scope, block, vuexBindings) {
 				if call.target.ID == from.ID {
 					continue
 				}
@@ -6499,7 +6499,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				emitVuexCalls(from, block)
 			}
 			if fileNeedsChannelScan {
-				if vueFile {
+				// A store dispatch in a JS/TS mixin is a Vuex call just as it
+				// is in the component. Keep generic dispatch in other projects.
+				if vueFile || vuexFile {
 					emitChannels(from, vueChannelEvents(block))
 				} else {
 					emitChannels(from, channelEvents(block))

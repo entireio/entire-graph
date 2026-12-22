@@ -223,14 +223,27 @@ func vueOpenTag(content string, at int) (name, attrs string, end int, selfClosin
 // have no nested tags of their own name.
 func vueBlockEnd(content, lower, name string, from int) (int, int) {
 	depth := 1
-	open, closing := "<"+name, "</"+name
+	closing := "</" + name
+	delimiters := "<"
+	if name == "template" {
+		delimiters = "<{"
+	}
 	for i := from; i < len(content); {
-		next := strings.IndexByte(content[i:], '<')
+		next := strings.IndexAny(content[i:], delimiters)
 		if next < 0 {
-			return len(content), len(content)
+			break
 		}
 		i += next
 		switch {
+		case strings.HasPrefix(content[i:], "{{"):
+			// Tag-like text in interpolation expressions is not markup.
+			end := strings.Index(content[i+2:], "}}")
+			if end < 0 {
+				return len(content), len(content)
+			}
+			i += end + 4
+		case content[i] == '{':
+			i++
 		case name == "template" && strings.HasPrefix(content[i:], "<!--"):
 			i = vueCommentEnd(content, i)
 		case strings.HasPrefix(lower[i:], closing) && vueTagNameEnds(lower, i+len(closing)):
@@ -243,13 +256,14 @@ func vueBlockEnd(content, lower, name string, from int) (int, int) {
 				return i, i + gt + 1
 			}
 			i += gt + 1
-		case name != "script" && name != "style" && strings.HasPrefix(lower[i:], open) && vueTagNameEnds(lower, i+len(open)):
-			_, _, end, selfClosing, ok := vueOpenTag(content, i)
+		case name != "script" && name != "style":
+			// Consume the whole opening tag, including quoted attributes.
+			tag, _, end, selfClosing, ok := vueOpenTag(content, i)
 			if !ok {
 				i++
 				continue
 			}
-			if !selfClosing {
+			if tag == name && !selfClosing {
 				depth++
 			}
 			i = end
@@ -717,7 +731,7 @@ type vuexStore struct {
 	// ("tickets/fetchTickets" for a namespaced module, the bare name for the
 	// root or a non-namespaced module) to the declaring method.
 	members map[string]map[string]SymbolRecord
-	// namespaceOf is each namespaced module file's namespace.
+	// namespaceOf maps imported module paths and inline member IDs to namespaces.
 	namespaceOf map[string]string
 }
 
@@ -725,8 +739,8 @@ var (
 	vuexStoreCtorRe     = regexp.MustCompile(`\bVuex\s*\.\s*Store\s*\(`)
 	vuexCreateStoreRe   = regexp.MustCompile(`\bcreateStore\s*\(`)
 	vuexImportRe        = regexp.MustCompile(`(?:\bfrom\s*|\brequire\s*\(\s*)['"]vuex['"]`)
-	vuexModulesRe       = regexp.MustCompile(`\bmodules\s*:\s*\{([^}]*)\}`)
-	vuexModuleEntryRe   = regexp.MustCompile(`([A-Za-z_$][\w$]*)\s*(?::\s*([A-Za-z_$][\w$]*))?`)
+	vuexModulesRe       = regexp.MustCompile(`\bmodules\s*:\s*\{`)
+	vuexModuleEntryRe   = regexp.MustCompile(`^([A-Za-z_$][\w$]*)\s*(?::\s*([A-Za-z_$][\w$]*))?$`)
 	vuexNamespacedRe    = regexp.MustCompile(`\bnamespaced\s*:\s*true\b`)
 	vuexDispatchRe      = regexp.MustCompile(`\bdispatch\s*\(\s*['"]([^'"]+)['"]`)
 	vuexCommitRe        = regexp.MustCompile(`\bcommit\s*\(\s*['"]([^'"]+)['"]`)
@@ -736,6 +750,7 @@ var (
 	vuexQuotedRe        = regexp.MustCompile(`['"]([^'"]+)['"]`)
 	vuexObjectEntryRe   = regexp.MustCompile(`([A-Za-z_$][\w$]*)\s*:\s*['"]([^'"]+)['"]`)
 	vuexThisMemberRe    = regexp.MustCompile(`\bthis\s*\.\s*([A-Za-z_$][\w$]*)`)
+	vuexThisIndexRe     = regexp.MustCompile(`\bthis\s*\[\s*['"]([^'"]+)['"]\s*\]`)
 	vuexMemberContainer = map[string]string{"actions": "action", "mutations": "mutation", "getters": "getter"}
 	vuexMemberObjectRe  = regexp.MustCompile(`(?:\b(?:const|let|var)\s+(actions|mutations|getters)\s*=\s*\{|(?:^|[\s,{])(actions|mutations|getters)\s*:\s*\{)`)
 )
@@ -773,18 +788,14 @@ func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord,
 			continue
 		}
 		found = true
-		store.index("", content, recordsByFile[file.Path])
-		match := vuexModulesRe.FindStringSubmatch(code)
-		if match == nil {
+		modules := store.index("", content, recordsByFile[file.Path])
+		if len(modules) == 0 {
 			continue
 		}
 		imports := importedJavaScriptNames(content)
-		for _, entry := range vuexModuleEntryRe.FindAllStringSubmatch(match[1], -1) {
-			namespace, local := entry[1], entry[1]
-			if entry[2] != "" {
-				local = entry[2]
-			}
-			for _, spec := range imports[local] {
+		for _, module := range modules {
+			namespace := module.name
+			for _, spec := range imports[module.local] {
 				target, ok := resolveLocalImport(file.Path, spec, knownFiles)
 				if !ok {
 					resolved, manifestOK := manifestImports.resolve(file.Path, spec)
@@ -816,15 +827,59 @@ func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord,
 	return store
 }
 
+type vuexModuleImport struct{ name, local string }
+
+// vuexModules separates imported modules from inline objects. An inline
+// namespace is keyed by its opening brace, so a sibling's actions and root
+// actions in the same file cannot accidentally inherit it.
+func vuexModules(code string) ([]vuexModuleImport, map[int]string) {
+	match := vuexModulesRe.FindStringIndex(code)
+	if match == nil {
+		return nil, nil
+	}
+	offset := match[1]
+	end := findMatchingStaticDelimiter(code, offset-1, '{', '}')
+	if end < 0 {
+		return nil, nil
+	}
+	var imports []vuexModuleImport
+	inline := map[int]string{}
+	for _, field := range splitTopLevelStaticComma(strings.TrimSuffix(strings.TrimSpace(code[offset:end]), ",")) {
+		pos := strings.Index(code[offset:end], field)
+		if pos < 0 {
+			break
+		}
+		start := offset + pos
+		offset = start + len(field)
+		if entry := vuexModuleEntryRe.FindStringSubmatch(field); entry != nil {
+			local := entry[2]
+			if local == "" {
+				local = entry[1]
+			}
+			imports = append(imports, vuexModuleImport{entry[1], local})
+			continue
+		}
+		key, value, ok := strings.Cut(field, ":")
+		if !ok || !strings.HasPrefix(strings.TrimSpace(value), "{") {
+			continue
+		}
+		if vuexNamespacedRe.MatchString(value) {
+			inline[start+strings.IndexByte(field, '{')] = strings.TrimSpace(key)
+		}
+	}
+	return imports, inline
+}
+
 // index records a module file's actions, mutations and getters: the methods
 // declared inside its `actions`, `mutations` and `getters` objects, whether
 // those are module constants (`const actions = { ... }`) or written inline in
 // the exported options. The objects themselves are usually unexported
 // constants with no symbol, so members are placed by the object's source range.
-func (store *vuexStore) index(namespace, content string, records []SymbolRecord) {
+func (store *vuexStore) index(namespace, content string, records []SymbolRecord) []vuexModuleImport {
 	// Only immediate object members can be addressed by a store key.
 	// Track brace depth in one pass so helpers inside methods are excluded.
 	code := stripCodeLiteralsAndComments(content)
+	imports, inline := vuexModules(code)
 	objects := map[int]string{}
 	for _, match := range vuexMemberObjectRe.FindAllStringSubmatchIndex(code, -1) {
 		start, end := match[2], match[3]
@@ -834,7 +889,7 @@ func (store *vuexStore) index(namespace, content string, records []SymbolRecord)
 		objects[match[1]-1] = vuexMemberContainer[code[start:end]]
 	}
 	if len(objects) == 0 {
-		return
+		return imports
 	}
 	lineStarts := jsLineStarts(content)
 	at := map[int][]SymbolRecord{}
@@ -856,20 +911,17 @@ func (store *vuexStore) index(namespace, content string, records []SymbolRecord)
 	for i := 0; i < len(code); i++ {
 		if records := at[i]; len(records) > 0 && len(stack) > 0 {
 			if kind := objects[stack[len(stack)-1]]; kind != "" {
+				scope := namespace
+				if len(stack) >= 2 {
+					if module := inline[stack[len(stack)-2]]; module != "" {
+						if scope != "" {
+							scope += "/"
+						}
+						scope += module
+					}
+				}
 				for _, record := range records {
-					key := record.Name
-					if namespace != "" {
-						key = namespace + "/" + key
-					}
-					if store.members[kind] == nil {
-						store.members[kind] = map[string]SymbolRecord{}
-					}
-					if old, exists := store.members[kind][key]; exists && old.ID != record.ID {
-						// Two stores can use the same key. Never choose one by file order.
-						store.members[kind][key] = SymbolRecord{}
-					} else {
-						store.members[kind][key] = record
-					}
+					store.addMember(kind, scope, record)
 				}
 			}
 		}
@@ -881,6 +933,27 @@ func (store *vuexStore) index(namespace, content string, records []SymbolRecord)
 				stack = stack[:len(stack)-1]
 			}
 		}
+	}
+	return imports
+}
+
+func (store *vuexStore) addMember(kind, scope string, record SymbolRecord) {
+	key := record.Name
+	if scope != "" {
+		key = scope + "/" + key
+		if store.namespaceOf == nil {
+			store.namespaceOf = map[string]string{}
+		}
+		store.namespaceOf[record.ID] = scope
+	}
+	if store.members[kind] == nil {
+		store.members[kind] = map[string]SymbolRecord{}
+	}
+	if old, exists := store.members[kind][key]; exists && old.ID != record.ID {
+		// Two stores can use the same key. Never choose one by file order.
+		store.members[kind][key] = SymbolRecord{}
+	} else {
+		store.members[kind][key] = record
 	}
 }
 
@@ -930,9 +1003,8 @@ func vuexMapBindings(content string) map[string]vuexBinding {
 			continue
 		}
 		for _, entry := range vuexQuotedRe.FindAllStringSubmatch(list, -1) {
-			key := qualify(entry[1])
-			local := key[strings.LastIndexByte(key, '/')+1:]
-			bindings[local] = vuexBinding{kind: kind, key: key}
+			// Only an explicit namespace argument is absent from the local key.
+			bindings[entry[1]] = vuexBinding{kind: kind, key: qualify(entry[1])}
 		}
 	}
 	return bindings
@@ -1006,9 +1078,14 @@ func (store *vuexStore) callsIn(fromPath, block string, bindings map[string]vuex
 		}
 	}
 	if len(bindings) > 0 {
-		for _, match := range vuexThisMemberRe.FindAllStringSubmatch(code, -1) {
-			if binding, ok := bindings[match[1]]; ok {
-				add(binding.kind, binding.key, fromPath)
+		for _, re := range []*regexp.Regexp{vuexThisMemberRe, vuexThisIndexRe} {
+			for _, match := range re.FindAllStringSubmatchIndex(block, -1) {
+				if code[match[0]] != 't' {
+					continue
+				}
+				if binding, ok := bindings[block[match[2]:match[3]]]; ok {
+					add(binding.kind, binding.key, "")
+				}
 			}
 		}
 	}

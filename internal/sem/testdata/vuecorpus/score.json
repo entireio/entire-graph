@@ -1,6 +1,6 @@
 {
   "helpdesk": {
-    "found": 231,
+    "found": 233,
     "total": 316,
     "tags": {
       "baseline": {
@@ -20,7 +20,7 @@
         "total": 11
       },
       "false-relations": {
-        "found": 0,
+        "found": 1,
         "total": 6
       },
       "global-registration": {
@@ -60,7 +60,7 @@
         "total": 7
       },
       "store-members": {
-        "found": 19,
+        "found": 20,
         "total": 22
       },
       "template-edges": {
@@ -73,6 +73,7 @@
       }
     },
     "found_facts": [
+      "absent EMITS src/router/index.js#authGuard -\u003e ext:auth/restoreSession",
       "absent src/components/agents/AgentSelect.vue#inputId",
       "absent src/components/base/BaseModal.vue#titleId",
       "absent src/components/layout/AppSidebar.vue#main-nav",
@@ -103,6 +104,7 @@
       "relation CALLS src/views/CustomerDetail.vue#save -\u003e src/store/modules/notifications.js#PUSH",
       "relation CALLS src/views/Customers.vue#created -\u003e src/utils/debounce.js#debounce",
       "relation CALLS src/views/Customers.vue#fetchPage -\u003e src/components/base/BaseListView.vue#load",
+      "relation CALLS src/views/Customers.vue#fetchPage -\u003e src/store/modules/customers.js#fetchCustomers",
       "relation CALLS src/views/Dashboard.vue#atRiskCount -\u003e src/utils/sla.js#slaStatus",
       "relation CALLS src/views/Login.vue#signIn -\u003e src/views/Login.vue#validate",
       "relation CALLS src/views/Login.vue#validate -\u003e src/mixins/formValidationMixin.js#validateEmail",

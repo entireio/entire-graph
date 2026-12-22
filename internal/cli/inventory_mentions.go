@@ -77,12 +77,20 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 			mutable = true
 		}
 	}
+	unsupportedScripts := map[string]bool{}
+	for _, failure := range snapshot.Header.PartialFailures {
+		if failure.Code == "E_UNSUPPORTED_LANGUAGE" {
+			unsupportedScripts[failure.FilePath] = true
+		}
+	}
 	var hits []string
+	skipped := 0
 	labels := map[string]bool{}
 	scannedFiles, scannedLines, scannedBytes, truncated := 0, 0, 0, false
 	for _, file := range files {
 		// The committed source reader always refuses oversized blobs.
 		if !mutable && file.Bytes > callSiteMaxFileBytes {
+			skipped++
 			continue
 		}
 		remainingBytes := inventoryMentionMaxBytes - scannedBytes
@@ -99,6 +107,7 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 		scannedFiles++
 		lines, ok := read(file.Path)
 		if !ok {
+			skipped++
 			continue
 		}
 		// Charge the whole read, including scripts, styles and files with no
@@ -119,7 +128,7 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 		}
 		label := file.Language
 		found := false
-		if file.Language == "Vue" {
+		if file.Language == "Vue" && !unsupportedScripts[file.Path] {
 			label = "Vue template"
 			found = mention.MatchString(sem.VueTemplateBody(strings.Join(lines, "\n")))
 		} else {
@@ -135,7 +144,7 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 			labels[label] = true
 		}
 	}
-	if len(hits) == 0 {
+	if len(hits) == 0 && skipped == 0 && !truncated {
 		return sem.ProviderWarning{}, false
 	}
 	names := make([]string, 0, len(labels))
@@ -147,24 +156,33 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 	if len(shown) > inventoryMentionShown {
 		shown = shown[:inventoryMentionShown]
 	}
-	detail := "files: " + strings.Join(shown, ", ")
-	if more := len(hits) - len(shown); more > 0 {
-		detail += fmt.Sprintf(" (+%d more)", more)
+	var details []string
+	effect := "Some unmodelled files could not be checked for mentions of " + focus.Name + ". Callers and impact may be incomplete."
+	if len(hits) > 0 {
+		files := "files: " + strings.Join(shown, ", ")
+		if more := len(hits) - len(shown); more > 0 {
+			files += fmt.Sprintf(" (+%d more)", more)
+		}
+		details = append(details, files)
+		verb := "mention"
+		if len(hits) == 1 {
+			verb = "mentions"
+		}
+		effect = fmt.Sprintf("%d file%s (%s) %s %s, but calls written there are not in the graph, so they are missing from its callers and impact",
+			len(hits), pluralSuffix(len(hits)), strings.Join(names, ", "), verb, focus.Name)
+	}
+	if skipped > 0 {
+		details = append(details, fmt.Sprintf("skipped %d oversized or unreadable file%s", skipped, pluralSuffix(skipped)))
 	}
 	if truncated {
-		detail += fmt.Sprintf("; scan stopped after %d file%s, so more may exist", scannedFiles, pluralSuffix(scannedFiles))
-	}
-	verb := "mention"
-	if len(hits) == 1 {
-		verb = "mentions"
+		details = append(details, fmt.Sprintf("scan stopped after %d file%s, so more may exist", scannedFiles, pluralSuffix(scannedFiles)))
 	}
 	return sem.ProviderWarning{
-		Code:        inventoryMentionDisclosureCode,
-		Severity:    "info",
-		EffectScope: sem.DiagnosticEffectScope(inventoryMentionDisclosureCode, ""),
-		EffectOnCompleteness: fmt.Sprintf("%d file%s (%s) %s %s, but calls written there are not in the graph, so they are missing from its callers and impact",
-			len(hits), pluralSuffix(len(hits)), strings.Join(names, ", "), verb, focus.Name),
-		Detail: detail,
+		Code:                 inventoryMentionDisclosureCode,
+		Severity:             "info",
+		EffectScope:          sem.DiagnosticEffectScope(inventoryMentionDisclosureCode, ""),
+		EffectOnCompleteness: effect,
+		Detail:               strings.Join(details, "; "),
 	}, true
 }
 
@@ -183,6 +201,9 @@ func withInventoryMentionDisclosure(warnings []sem.ProviderWarning, snapshot sem
 func inventoryMentionNote(warnings []sem.ProviderWarning) string {
 	for _, warning := range warnings {
 		if warning.Code == inventoryMentionDisclosureCode {
+			if !strings.HasPrefix(warning.Detail, "files: ") {
+				return "Incomplete scan for unmodelled mentions: " + warning.Detail
+			}
 			return "Unmodelled mentions (calls there are not in the graph): " + warning.Detail
 		}
 	}

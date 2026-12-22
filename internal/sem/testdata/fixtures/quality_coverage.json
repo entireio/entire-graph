@@ -54,7 +54,7 @@
     "CONTAINS": 104,
     "DATA_FLOWS": 27,
     "DEFINES": 228,
-    "EMITS": 4,
+    "EMITS": 2,
     "EXTENDS": 10,
     "HANDLES_GRAPHQL": 2,
     "HANDLES_GRPC": 1,
