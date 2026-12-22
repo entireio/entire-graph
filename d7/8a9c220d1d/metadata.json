@@ -2,8 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "d78a9c220d1d",
   "strategy": "manual-commit",
-  "branch": "codex/restack-local",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "CHANGELOG.md",
     "internal/sem/change_parser_test.go",
@@ -54,6 +53,13 @@
       "compact_transcript": "/d7/8a9c220d1d/0/transcript.jsonl",
       "content_hash": "/d7/8a9c220d1d/0/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/d7/8a9c220d1d/1/metadata.json",
+      "transcript": "/d7/8a9c220d1d/1/full.jsonl",
+      "compact_transcript": "/d7/8a9c220d1d/1/transcript.jsonl",
+      "content_hash": "/d7/8a9c220d1d/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
@@ -64,14 +70,14 @@
     "api_call_count": 23
   },
   "redaction": {
-    "replacements": 2770,
+    "replacements": 3315,
     "layers": {
       "betterleaks": 26,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 14,
+      "credential_value": 22,
       "credentialed_uri": 0,
-      "entropy": 2765,
+      "entropy": 3316,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
