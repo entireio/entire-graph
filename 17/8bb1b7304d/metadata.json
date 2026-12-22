@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "178bb1b7304d",
+  "strategy": "manual-commit",
+  "branch": "codex/3339-vue-test-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/js_specs.go",
+    "internal/sem/js_specs_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/testdata/vue-specs/models.ts",
+    "internal/sem/testdata/vue-specs/renamed.js",
+    "internal/sem/testdata/vue-specs/renamed.spec.js",
+    "rust/graph-core/src/edges/vue/specs_edges.rs",
+    "rust/graph-core/src/syntax/js_scopes/specs.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/17/8bb1b7304d/0/metadata.json",
+      "transcript": "/17/8bb1b7304d/0/full.jsonl",
+      "compact_transcript": "/17/8bb1b7304d/0/transcript.jsonl",
+      "content_hash": "/17/8bb1b7304d/0/content_hash.txt",
+      "prompt": "/17/8bb1b7304d/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 17903,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7444279,
+    "output_tokens": 4228,
+    "api_call_count": 33,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 2072,
+    "layers": {
+      "betterleaks": 26,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 12,
+      "credentialed_uri": 0,
+      "entropy": 2069,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
