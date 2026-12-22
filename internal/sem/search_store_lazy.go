@@ -256,6 +256,12 @@ func (g *lazySearchGraph) loadRows(ids []int64) ([]SymbolRecord, error) {
 // without asking SQLite to sort the full records. Refreshed history is
 // file-to-file only and never incident to any of these symbol IDs.
 func (g *lazySearchGraph) incident(ids map[string]bool) []RelationRecord {
+	return g.incidentLimit(ids, -1)
+}
+
+// SQLite treats a negative limit as unbounded. A ranking request reads
+// one extra row to detect overflow without materializing the remaining rows.
+func (g *lazySearchGraph) incidentLimit(ids map[string]bool, limit int) []RelationRecord {
 	if len(ids) == 0 || g.err != nil {
 		return nil
 	}
@@ -268,7 +274,7 @@ func (g *lazySearchGraph) incident(ids map[string]bool) []RelationRecord {
 		SELECT rowid FROM relations WHERE from_id IN (SELECT value FROM json_each(?1))
 		UNION
 		SELECT rowid FROM relations WHERE to_id IN (SELECT value FROM json_each(?1))
-	) ORDER BY rowid`
+	) ORDER BY rowid LIMIT ?2`
 	var relations []RelationRecord
 	g.err = scanSearchStoreRows(g.ctx, g.store.db, query, func(scan rowScanner) error {
 		r, err := scanSearchStoreRelation(scan)
@@ -278,7 +284,7 @@ func (g *lazySearchGraph) incident(ids map[string]bool) []RelationRecord {
 		g.pool.relation(&r)
 		relations = append(relations, r)
 		return nil
-	}, string(data))
+	}, string(data), limit)
 	return relations
 }
 

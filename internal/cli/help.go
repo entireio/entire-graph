@@ -235,6 +235,7 @@ var commandDocs = []commandDoc{
 			{name: "--format", arg: "text|json|ndjson|agent", def: "json", desc: "Output format; text is tiered for reading, agent is compact"},
 			{name: "--head", desc: "Search committed objects directly. The default checks working-tree inputs before reusing the committed cache"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "fast", desc: "Parsing depth; use full for bug-fix/locate (call-graph active)"},
+			{name: "--ranking", arg: "current|graph", def: "current", desc: "Experimental graph mode reranks semantic candidates before selection with personalized PageRank. JSON includes component scores"},
 			{name: "--deep", desc: "Also run the exhaustive BM25 pass and fuse it (slower)"},
 			{name: "--callee-hop", desc: "Add called-helper results beyond --top-k, subject to byte-budget and ranked-source protections"},
 			{name: "--single-resolution", desc: "One result per ranked unit; do not spend spare slots on finer regions of a prose document"},

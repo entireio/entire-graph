@@ -92,6 +92,23 @@ func TestLazySearchGraphQueries(t *testing.T) {
 	if got := g.incident(ids); !reflect.DeepEqual(got, expected) {
 		t.Fatalf("relation order, fields or multiplicity changed: %d vs %d (%v)", len(got), len(expected), g.err)
 	}
+	// The lazy reader must return one overflow row, in the same order
+	// as a full read. Use a small budget on this real SQLite fixture.
+	if len(expected) < 3 {
+		t.Fatal("fixture must exceed the incident limit")
+	}
+	if rows := g.incidentLimit(ids, 2); !reflect.DeepEqual(rows, expected[:2]) {
+		t.Fatalf("limited incident read: %d rows, %v", len(rows), g.err)
+	}
+	var pool []searchCandidate
+	for id := range ids {
+		pool = append(pool, searchCandidate{score: 1, result: SearchResult{SymbolID: id}})
+	}
+	before := append([]searchCandidate(nil), pool...)
+	diag, err := rerankWithRelationLimit(ctx, pool, buildSearchQuery("flux"), ProviderSnapshot{}, g, true, 1)
+	if err != nil || diag.Fallback != "input_relation_bound" || diag.InputRelations != 2 || !reflect.DeepEqual(before, pool) {
+		t.Fatalf("lazy overflow: %+v, %v", diag, err)
+	}
 	boosts := map[string]float64{}
 	g.boosts(ids, boosts)
 	if boosts[normalize.ID] == 0 || !reflect.DeepEqual(boosts, searchGraphCallerBoosts(full.Relations, eager)) {
