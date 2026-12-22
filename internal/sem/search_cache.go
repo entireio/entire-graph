@@ -72,7 +72,8 @@ import (
 // v34 retires Kotlin separator errors and missing Python calls and Go value references.
 // v48 retires incomplete TypeScript import and call targets.
 // v49 retires entries predating Go method-set and receiver resolution.
-const searchSnapshotCacheVersion = "search-snapshot-v49-" + IdentityRevision
+// v50 retains JS lexical blocks for selective derivation and resolves default re-exports.
+const searchSnapshotCacheVersion = "search-snapshot-v50-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`
@@ -96,11 +97,14 @@ type cachedSearchSnapshot struct {
 	// intentionally absent from the public wire format, but relation resolution
 	// consumes them. Preserve those internal fields so a complete preindex can
 	// derive an exact selective view without reparsing source files.
-	FileLines                    map[string]int                   `json:"file_lines,omitempty"`
-	LocalSymbolIDs               []string                         `json:"local_symbol_ids,omitempty"`
-	SymbolByteRanges             map[string]cachedSymbolByteRange `json:"symbol_byte_ranges,omitempty"`
-	SymbolParameterNames         map[string][]string              `json:"symbol_parameter_names,omitempty"`
-	SymbolParameterNamesKnownIDs []string                         `json:"symbol_parameter_names_known_ids,omitempty"`
+	FileLines        map[string]int                   `json:"file_lines,omitempty"`
+	LocalSymbolIDs   []string                         `json:"local_symbol_ids,omitempty"`
+	SymbolByteRanges map[string]cachedSymbolByteRange `json:"symbol_byte_ranges,omitempty"`
+	// A nested declaration may be visible in only part of its container.
+	// Replaying a selective search needs the same lexical range as a cold scan.
+	SymbolJSBlocks               map[string][2]uint32 `json:"symbol_js_blocks,omitempty"`
+	SymbolParameterNames         map[string][]string  `json:"symbol_parameter_names,omitempty"`
+	SymbolParameterNamesKnownIDs []string             `json:"symbol_parameter_names_known_ids,omitempty"`
 	// Signature types travel with the same reasoning as parameter names: they
 	// are AST metadata the type passes consume, so a cache hit must reproduce
 	// them or a cached run would fall back to the signature-string split and
@@ -1009,6 +1013,12 @@ func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
 			End:   symbol.sourceEndByte,
 		}
 	}
+	if block := symbol.jsBlock; block.end > block.start {
+		if cache.SymbolJSBlocks == nil {
+			cache.SymbolJSBlocks = make(map[string][2]uint32)
+		}
+		cache.SymbolJSBlocks[symbol.ID] = [2]uint32{block.start, block.end}
+	}
 	if symbol.parameterNamesKnown {
 		cache.SymbolParameterNamesKnownIDs = append(cache.SymbolParameterNamesKnownIDs, symbol.ID)
 	}
@@ -1054,6 +1064,9 @@ func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 		if sourceRange, ok := cache.SymbolByteRanges[symbol.ID]; ok && sourceRange.End > sourceRange.Start {
 			symbol.sourceStartByte = sourceRange.Start
 			symbol.sourceEndByte = sourceRange.End
+		}
+		if block, ok := cache.SymbolJSBlocks[symbol.ID]; ok {
+			symbol.jsBlock = jsBlockScope{block[0], block[1]}
 		}
 		symbol.parameterNames = append([]string(nil), cache.SymbolParameterNames[symbol.ID]...)
 		symbol.parameterNamesKnown = parameterNamesKnownIDs[symbol.ID]

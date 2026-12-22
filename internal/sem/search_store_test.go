@@ -29,6 +29,7 @@ func TestSearchStoreRoundTripsSnapshot(t *testing.T) {
 	// line), and a second language.
 	write("main.go", "package sample\n\ntype Widget struct{ Name string }\n\nfunc NewWidget(name string) *Widget { return &Widget{Name: name} }\n\nfunc Render(w *Widget) string {\n\thelper := func() string { return w.Name }\n\treturn helper()\n}\n")
 	write("util.py", "import functools\n\ndef fetch(url):\n    return url\n\n@functools.cache\ndef main():\n    v = fetch(\"x\")\n    return v\n")
+	write("scope.js", "export function use() { if (flag) { function local() {} } }")
 	write("lib.ts", "export function load(path: string): string;\nexport function load(path: string, mode: string): string;\nexport function load(path: string, mode?: string): string { return path; }\n")
 
 	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), dir, "store-test", ProviderSnapshotOptions{Worktree: true})
@@ -87,6 +88,7 @@ func diffSearchStoreCaches(t *testing.T, g, w cachedSearchSnapshot) string {
 	check("relations", g.Snapshot.Relations, w.Snapshot.Relations)
 	check("file lines", g.FileLines, w.FileLines)
 	check("byte ranges", g.SymbolByteRanges, w.SymbolByteRanges)
+	check("JS blocks", g.SymbolJSBlocks, w.SymbolJSBlocks)
 	check("name lines", g.SymbolNameLines, w.SymbolNameLines)
 	check("declaration lines", g.SymbolDeclarationLines, w.SymbolDeclarationLines)
 	check("parameter names", g.SymbolParameterNames, w.SymbolParameterNames)

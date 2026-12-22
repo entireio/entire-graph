@@ -5012,6 +5012,9 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 		}
 		if inFunc && (entity.Kind == "function" || entity.Kind == "method") {
 			entity.Local = true // nested inside another function
+			if entity.Kind == "function" && (language == "JavaScript" || language == "TypeScript") {
+				entity.jsBlock = enclosingJSBlock(node)
+			}
 		}
 		*entities = append(*entities, entity)
 		// A C/C++ typedef can bind several names at once; entityFromNode
@@ -9298,6 +9301,20 @@ func javascriptExportedVariableEntities(content string, stop func() bool) []Enti
 // its signature.
 var jsDefaultExportPattern = regexp.MustCompile(`(?m)^[ \t]*export\s+default\s+(async\s+)?(function\s*\*?\s*\(|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|class\s*\{)`)
 
+// Declaration extraction and import resolution use the same synthetic
+// name, including the first-dot rule for files such as loader.worker.ts.
+func jsAnonymousDefault(path, stripped string) (string, []int) {
+	loc := jsDefaultExportPattern.FindStringSubmatchIndex(stripped)
+	if loc == nil {
+		return "", nil
+	}
+	base := filepath.Base(path)
+	if dot := strings.IndexByte(base, '.'); dot > 0 {
+		base = base[:dot]
+	}
+	return base, loc
+}
+
 func javascriptDefaultExportEntities(path, content string) []Entity {
 	// Match on comment- and literal-stripped source, exactly as the SQL regex
 	// fallbacks above do and for the same reason: this pattern is line-anchored
@@ -9309,14 +9326,7 @@ func javascriptDefaultExportEntities(path, content string) []Entity {
 	// index the ORIGINAL content and the signature, block and hashes are cut
 	// from real source.
 	stripped := stripCodeLiteralsAndComments(content)
-	loc := jsDefaultExportPattern.FindStringSubmatchIndex(stripped)
-	if loc == nil {
-		return nil
-	}
-	base := filepath.Base(path)
-	if dot := strings.IndexByte(base, '.'); dot > 0 {
-		base = base[:dot]
-	}
+	base, loc := jsAnonymousDefault(path, stripped)
 	if base == "" {
 		return nil
 	}

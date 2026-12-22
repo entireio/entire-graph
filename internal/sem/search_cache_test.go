@@ -26,6 +26,7 @@ func TestSearchSnapshotCachePreservesPrivateSymbolMetadata(t *testing.T) {
 			ID:                  "symbol-id",
 			sourceStartByte:     17,
 			sourceEndByte:       43,
+			jsBlock:             jsBlockScope{11, 45},
 			parameterNames:      []string{"B", "value"},
 			parameterNamesKnown: true,
 			paramTypeText:       "Input, int",
@@ -53,6 +54,9 @@ func TestSearchSnapshotCachePreservesPrivateSymbolMetadata(t *testing.T) {
 	symbol := restored.Snapshot.Symbols[0]
 	if symbol.sourceStartByte != 17 || symbol.sourceEndByte != 43 {
 		t.Fatalf("restored byte range = [%d,%d), want [17,43)", symbol.sourceStartByte, symbol.sourceEndByte)
+	}
+	if symbol.jsBlock != (jsBlockScope{11, 45}) {
+		t.Fatalf("restored JS block = %+v, want [11,45)", symbol.jsBlock)
 	}
 	if !reflect.DeepEqual(symbol.parameterNames, []string{"B", "value"}) {
 		t.Fatalf("restored private parameter names = %#v", symbol.parameterNames)
@@ -1742,5 +1746,56 @@ export function useList(items: string[]): any[] {
 	if len(calls) != 1 || calls[0].Resolution != "import_resolved" {
 		t.Fatalf("cached fast selective snapshot lost the overload collapse: %#v",
 			relationsOfType(selective.Relations, "CALLS"))
+	}
+}
+
+func TestSelectiveSearchSnapshotPreservesJSBlocks(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	paths := []string{"src/scoped.js", "src/overlap.js"}
+	for _, path := range paths {
+		data, err := os.ReadFile(filepath.Join(vueResolutionRoot, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, repo, path, string(data))
+	}
+	write(t, repo, "src/unrelated.js", "export function unrelated() {}")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "initial")
+	for _, mode := range []string{"0", "1"} {
+		t.Run("store="+mode, func(t *testing.T) {
+			t.Setenv(searchStoreEnv, mode)
+			cacheDir := t.TempDir()
+			opts := ProviderSnapshotOptions{Profile: ProfileFull}
+			if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test-version", opts, cacheDir); err != nil {
+				t.Fatal(err)
+			}
+			opts.OnlyFiles = paths
+			snapshot, hit, err := loadOrBuildSearchGraphSnapshot(t.Context(), repo, "test-version", opts, cacheDir, false)
+			if err != nil || !hit {
+				t.Fatalf("selective cache hit=%t, err=%v", hit, err)
+			}
+			symbols := map[string]SymbolRecord{}
+			for _, symbol := range snapshot.Symbols {
+				symbols[symbol.ID] = symbol
+			}
+			want := map[string]string{"inside": "src/scoped.js", "outside": "src/overlap.js"}
+			for _, edge := range snapshot.Relations {
+				from, to := symbols[edge.FromID], symbols[edge.ToID]
+				if edge.Type != "CALLS" || to.Name != "load" || (from.Name != "inside" && from.Name != "outside") {
+					continue
+				}
+				if want[from.Name] != to.FilePath {
+					t.Errorf("%s calls load in %s, expected %s", from.Name, to.FilePath, want[from.Name])
+				}
+				delete(want, from.Name)
+			}
+			if len(want) > 0 {
+				t.Errorf("missing scoped load calls: %v", want)
+			}
+		})
 	}
 }

@@ -180,9 +180,7 @@ impl Calls<'_> {
                 });
                 continue;
             }
-            if from
-                .is_some_and(|s| s.name == name || self.children.contains(&(s.id.as_str(), name)))
-            {
+            if self.skip_name(from, name, block) {
                 continue;
             }
             if let (Some(scope), Some(from)) = (&scope, from) {

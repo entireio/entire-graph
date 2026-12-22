@@ -3,7 +3,45 @@ use crate::syntax::js_scopes::Scan;
 
 pub(super) type Scans<'a> = HashMap<&'a str, Scan>;
 
+pub(super) fn reachable(from: &Symbol, to: &Symbol) -> bool {
+    if from.file_path != to.file_path {
+        return false;
+    }
+    if js(&from.language)
+        && to.kind == "function"
+        && !from.container_id.is_empty()
+        && from.container_id == to.container_id
+    {
+        return to.js_block.is_empty() || to.js_block.contains(&(from.source_start_byte as u32));
+    }
+    (from.start_line..=from.end_line).contains(&to.start_line)
+}
+
 impl Calls<'_> {
+    pub(super) fn skip_name(&self, from: Option<&Symbol>, name: &str, block: &str) -> bool {
+        let Some(s) = from else { return false };
+        if self.children.contains(&(s.id.as_str(), name)) {
+            return true;
+        }
+        if s.name != name
+            || self
+                .py
+                .as_ref()
+                .is_some_and(|py| py.method_calls_name(s, name, &self.source.symbols))
+        {
+            return false;
+        }
+        // Object method names are property keys. The header alone is not
+        // a call, but the body can call a same-named imported function.
+        !(js(&s.language)
+            && s.kind == "method"
+            && self.bindings.contains_key(name)
+            && !flows::params(s).contains(name)
+            && block.split_once(')').is_some_and(|(_, body)| {
+                resolver::scan_names(body, false, false, false).contains_key(name)
+            }))
+    }
+
     pub(super) fn namespace_call(
         &self,
         from: Option<&Symbol>,

@@ -3,6 +3,75 @@
 //! follow it. A mounted route must never suppress an earlier literal.
 use super::*;
 
+pub(crate) fn http_verb(name: &str) -> bool {
+    matches!(
+        name,
+        "get" | "post" | "put" | "patch" | "delete" | "head" | "options"
+    )
+}
+
+fn axios_instance(source: &str, name: &str) -> bool {
+    let declaration = re!(r"(?m)^\s*(?:const|let|var)\s+([\w$]+)\s*=\s*axios\.create\s*\(");
+    declaration
+        .captures_iter(source)
+        .any(|instance| &instance[1] == name)
+}
+
+// Inspect the resolved export. Server and client helpers can share a module.
+pub(crate) fn client_wrapper(name: &str, source: &str) -> bool {
+    let wrapper = re!(
+        r"(?m)^\s*export\s+(?:(?:async\s+)?function\s+|(?:const|let|var)\s+)(get|post|put|patch|delete|head|options)\s*(?:=\s*(?:async\s+)?)?(?:<[^>\n]+>\s*)?(?:\([^)]*\)|[\w$]+)\s*(?::\s*[^={;\n]+)?\s*(?:=>\s*)?(?:\{\s*return\s+)?(?:await\s+)?([\w$]+)(?:\.(\w+))?\s*(?:<[^>\n]+>\s*)?\("
+    );
+    // An example in a comment or string is neither a client wrapper
+    // nor evidence that its receiver is an Axios instance.
+    let code = resolver::masked(source);
+    wrapper.captures_iter(&code).any(|m| {
+        let method = m.get(3).map_or("", |v| v.as_str());
+        let receiver = &m[2];
+        &m[1] == name
+            && ((receiver == "fetch" && method.is_empty())
+                || receiver == "axios"
+                || (method == name && axios_instance(&code, receiver)))
+    })
+}
+
+// Mask only the imported client call. A router registration on the
+// same line must still reach the literal fallback.
+pub(crate) fn mask_clients(
+    block: &str,
+    imports: &imports::Bindings,
+    from: &Symbol,
+) -> Option<String> {
+    if imports.is_empty() {
+        return None;
+    }
+    let mut masked: Option<Vec<u8>> = None;
+    let mut params = None;
+    for c in re!(r"\b(get|post|put|patch|delete|head|options)\s*\(").captures_iter(block) {
+        let Some(binding) = imports.get(&c[1]) else {
+            continue;
+        };
+        let m = c.get(0).unwrap();
+        if block[..m.start()].trim_end().ends_with('.')
+            || !binding.js_client
+            || params
+                .get_or_insert_with(|| crate::edges::flows::params(from))
+                .contains(&c[1])
+        {
+            continue;
+        }
+        if let Some(end) = delimiter(&block[m.end()..], ')') {
+            let bytes = masked.get_or_insert_with(|| block.as_bytes().to_owned());
+            for b in &mut bytes[m.start()..=m.end() + end] {
+                if *b != b'\n' {
+                    *b = b' ';
+                }
+            }
+        }
+    }
+    masked.and_then(|s| String::from_utf8(s).ok())
+}
+
 struct Route<'a> {
     receiver: &'a str,
     path: String,

@@ -64,7 +64,8 @@ import (
 // v29 retires Kotlin separator errors and missing Python calls and Go value references.
 // v43 retires incomplete TypeScript import and call targets.
 // v44 retires entries predating Go method-set and receiver resolution.
-const providerRecordsCacheVersion = "provider-records-v44-" + IdentityRevision
+// v45 resolves default export lists and re-exported defaults.
+const providerRecordsCacheVersion = "provider-records-v45-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+
