@@ -310,16 +310,27 @@ impl<'a> Index<'a> {
             return cached.clone();
         }
         let matches = self.find_implementations(iface);
+        let matches = if matches.len() > INTERFACE_FANOUT_CAP {
+            vec![]
+        } else {
+            matches
+        };
         self.implementations
             .borrow_mut()
             .insert(&iface.id, matches.clone());
         matches
     }
-    fn find_implementations(&self, iface: &'a Symbol) -> Vec<&'a Symbol> {
+    pub(super) fn find_implementations(&self, iface: &'a Symbol) -> Vec<&'a Symbol> {
         let Some(members) = self.methods.get(iface.container_id.as_str()) else {
             return vec![];
         };
-        if members.values().any(|m| !requirement(m)) {
+        if members.values().any(|m| !requirement(m))
+            || self
+                .dispatch
+                .packages
+                .contains_key(iface.file_path.as_str())
+                && self.dispatch.interfaces.get(iface.container_id.as_str()) != Some(&members.len())
+        {
             return vec![];
         }
         let candidates = self
@@ -327,9 +338,6 @@ impl<'a> Index<'a> {
             .iter()
             .copied()
             .filter(|s| s.kind == "method" && !requirement(s));
-        if members.len() == 1 && candidates.clone().take(2).count() != 1 {
-            return vec![];
-        }
         let mut requirements: Vec<_> = members.iter().collect();
         requirements.sort_unstable_by_key(|(name, _)| *name);
         let mut seen = HashSet::new();
@@ -346,15 +354,15 @@ impl<'a> Index<'a> {
                 let Some(method) = methods.get(k) else {
                     return false;
                 };
-                self.signatures_match(member, method)
+                !requirement(method)
+                    && (k.chars().next().is_some_and(char::is_uppercase)
+                        || self.same_package(&member.file_path, &method.file_path))
+                    && self.signatures_match(member, method)
             }) {
                 matches.push(candidate);
             }
         }
-        if matches.len() > 8 {
-            return vec![];
-        }
-        matches.sort_by_key(|s| (&s.file_path, s.start_line));
+        matches.sort_by_key(|s| (&s.file_path, s.start_line, &s.id));
         matches
     }
 }

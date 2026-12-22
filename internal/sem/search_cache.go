@@ -71,7 +71,8 @@ import (
 // v32 retires DATA_FLOWS edges with evidence from only the first producer.
 // v34 retires Kotlin separator errors and missing Python calls and Go value references.
 // v48 retires incomplete TypeScript import and call targets.
-const searchSnapshotCacheVersion = "search-snapshot-v48-" + IdentityRevision
+// v49 retires entries predating Go method-set and receiver resolution.
+const searchSnapshotCacheVersion = "search-snapshot-v49-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`

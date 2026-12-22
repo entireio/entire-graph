@@ -3,7 +3,10 @@
 use super::*;
 use std::collections::BTreeSet;
 
+const INTERFACE_FANOUT_CAP: usize = 8;
+
 mod chains;
+mod dispatch;
 mod receivers;
 mod signatures;
 mod values;
@@ -12,6 +15,7 @@ type Imports = HashMap<String, String>;
 type SignatureCache<'a> = HashMap<(&'a str, &'a str), Option<String>>;
 
 pub(super) struct Index<'a> {
+    dispatch: crate::syntax::go_dispatch::Dispatch,
     files: HashMap<&'a str, &'a File>,
     names: ByName<'a>,
     function_fields: ByName<'a>,
@@ -137,6 +141,7 @@ impl<'a> Index<'a> {
             })
             .collect();
         let mut this = Self {
+            dispatch: Default::default(),
             files: HashMap::new(),
             names: HashMap::new(),
             function_fields: HashMap::new(),
