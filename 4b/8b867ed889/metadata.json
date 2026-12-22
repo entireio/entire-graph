@@ -2,8 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "4b8b867ed889",
   "strategy": "manual-commit",
-  "branch": "codex/restack-local",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "README.md",
     "docs/adr/0005-verified-working-tree-reuse.md",
@@ -33,6 +32,13 @@
       "compact_transcript": "/4b/8b867ed889/0/transcript.jsonl",
       "content_hash": "/4b/8b867ed889/0/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/4b/8b867ed889/1/metadata.json",
+      "transcript": "/4b/8b867ed889/1/full.jsonl",
+      "compact_transcript": "/4b/8b867ed889/1/transcript.jsonl",
+      "content_hash": "/4b/8b867ed889/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
@@ -44,14 +50,14 @@
     "subagent_tokens_complete": false
   },
   "redaction": {
-    "replacements": 2916,
+    "replacements": 3219,
     "layers": {
       "betterleaks": 26,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 14,
+      "credential_value": 16,
       "credentialed_uri": 0,
-      "entropy": 2911,
+      "entropy": 3212,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
