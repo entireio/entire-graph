@@ -2,8 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "d96434b36d9f",
   "strategy": "manual-commit",
-  "branch": "codex/restack-local",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "docs/store-contract.md",
     "internal/cli/neighbors.go",
@@ -63,6 +62,13 @@
       "compact_transcript": "/d9/6434b36d9f/0/transcript.jsonl",
       "content_hash": "/d9/6434b36d9f/0/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/d9/6434b36d9f/1/metadata.json",
+      "transcript": "/d9/6434b36d9f/1/full.jsonl",
+      "compact_transcript": "/d9/6434b36d9f/1/transcript.jsonl",
+      "content_hash": "/d9/6434b36d9f/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
@@ -73,14 +79,14 @@
     "api_call_count": 18
   },
   "redaction": {
-    "replacements": 2902,
+    "replacements": 3532,
     "layers": {
-      "betterleaks": 26,
+      "betterleaks": 28,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 14,
       "credentialed_uri": 0,
-      "entropy": 2897,
+      "entropy": 3525,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
