@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 mod chains;
 mod receivers;
 mod signatures;
+mod values;
 type Members<'a> = HashMap<&'a str, HashMap<&'a str, &'a Symbol>>;
 type Imports = HashMap<String, String>;
 type SignatureCache<'a> = HashMap<(&'a str, &'a str), Option<String>>;

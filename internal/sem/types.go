@@ -2926,11 +2926,32 @@ var receiverCallRe = regexp.MustCompile(`([A-Za-z_$][\w$]*)\s*(?:->|\.)\s*([A-Za
 // block (literals and comments stripped). Leading `$` is dropped so PHP
 // receivers line up with variable names.
 func receiverCalls(body symbolBody) []receiverCall {
+	return receiverCallsForLanguage(body, "")
+}
+
+// Check only the tokens immediately left of the receiver. Searching the
+// whole prefix at each call would rescan long function bodies repeatedly.
+func pythonSelfPrefix(prefix string) bool {
+	const spaces = " \t\r\n\f"
+	left, ok := strings.CutSuffix(strings.TrimRight(prefix, spaces), ".")
+	if !ok {
+		return false
+	}
+	before, ok := strings.CutSuffix(strings.TrimRight(left, spaces), "self")
+	return ok && (before == "" || !isIdentifierByte(before[len(before)-1]))
+}
+
+func receiverCallsForLanguage(body symbolBody, language string) []receiverCall {
 	stripped := body.stripped
 	var out []receiverCall
 	seen := map[string]bool{}
 	for _, m := range body.relationMatchIndices(receiverCallRe) {
 		if len(m) < 6 {
+			continue
+		}
+		// Resolve self.field.method() through the Python scope walker.
+		// Filter before deduplication so a separate local call still counts.
+		if language == "Python" && pythonSelfPrefix(stripped[:m[2]]) {
 			continue
 		}
 		receiver := strings.TrimPrefix(stripped[m[2]:m[3]], "$")
