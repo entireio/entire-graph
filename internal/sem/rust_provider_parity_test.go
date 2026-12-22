@@ -195,23 +195,27 @@ func TestRustMainParity(t *testing.T) {
 	}
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
-			export := func(engine string) []byte {
-				t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-				var b bytes.Buffer
-				opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
-				if err := StreamSnapshot(t.Context(), repo, "test", opts, json.NewEncoder(&b).Encode); err != nil {
-					t.Fatal(err)
-				}
-				return b.Bytes()
-			}
-			want, got := export("go"), export("rust")
-			if !bytes.Equal(want, got) {
-				i := 0
-				for i < min(len(want), len(got)) && want[i] == got[i] {
-					i++
-				}
-				t.Errorf("snapshot byte %d differs\nGo: %s\nRust: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
-			}
+			assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
 		})
+	}
+}
+
+func assertRustSnapshotParity(t *testing.T, repo string, opts ProviderSnapshotOptions) {
+	t.Helper()
+	export := func(engine string) []byte {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		var b bytes.Buffer
+		if err := StreamSnapshot(t.Context(), repo, "test", opts, json.NewEncoder(&b).Encode); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	want, got := export("go"), export("rust")
+	if !bytes.Equal(want, got) {
+		i := 0
+		for i < min(len(want), len(got)) && want[i] == got[i] {
+			i++
+		}
+		t.Errorf("snapshot byte %d differs\nGo: %s\nRust: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
 	}
 }

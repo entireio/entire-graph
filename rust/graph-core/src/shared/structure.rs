@@ -213,12 +213,20 @@ impl Index {
                 let ext = extension(&base);
                 if !ext.is_empty() {
                     let stem = &base[..base.len() - ext.len()];
-                    return find(&base).or_else(|| match ext.to_ascii_lowercase().as_slice() {
-                        b".js" => find(&[stem, b".ts"].concat())
-                            .or_else(|| find(&[stem, b".tsx"].concat())),
-                        b".jsx" => find(&[stem, b".tsx"].concat()),
-                        _ => None,
-                    });
+                    if let Some(i) = find(&base) {
+                        return Some(i);
+                    }
+                    match ext.to_ascii_lowercase().as_slice() {
+                        b".js" => {
+                            return find(&[stem, b".ts"].concat())
+                                .or_else(|| find(&[stem, b".tsx"].concat()))
+                        }
+                        b".jsx" => return find(&[stem, b".tsx"].concat()),
+                        b".ts" | b".tsx" | b".vue" => return None,
+                        _ if base.starts_with(b"../") || base == b".." => return None,
+                        // Other suffixes may be part of the stem, e.g. foo.shared.ts.
+                        _ => {}
+                    }
                 }
                 for prefix in [base.clone(), join(&base, b"index")] {
                     for suffix in [b".ts".as_slice(), b".tsx", b".js", b".jsx", b".vue"] {
@@ -293,6 +301,10 @@ impl Index {
     #[cfg(feature = "standalone")]
     pub(crate) fn push_file(&mut self, path: &str, ordinal: usize) {
         self.add_file(path.as_bytes(), ordinal + 1);
+    }
+    #[cfg(feature = "standalone")]
+    pub(crate) fn file(&self, path: &str) -> Option<usize> {
+        self.files.get(path.as_bytes())?.checked_sub(1)
     }
     #[cfg(feature = "standalone")]
     pub(crate) fn import(&self, path: &str, spec: &str) -> Option<usize> {

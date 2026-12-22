@@ -18,7 +18,7 @@ pub struct Modules<'a> {
     python_suffixes: HashSet<&'a str>,
     csharp: csharp::Registry,
     rust: rust_modules::Registry,
-    js_maps: js_maps::Maps,
+    pub(super) js_maps: js_maps::Maps,
     javascript: HashMap<&'a str, usize>,
     packages: Vec<Package>,
     exports: HashMap<usize, HashMap<String, Vec<usize>>>,
@@ -261,7 +261,7 @@ impl<'a> Modules<'a> {
                 .copied()
                 .filter(different)
                 .map(|i| (i, 0.93, "Go module import resolved through go.mod")),
-            "js" | "jsx" | "ts" | "tsx" | "vue" if !spec.starts_with('.') => {
+            _ if js_importer(path) && !spec.starts_with('.') => {
                 for pkg in &self.packages {
                     let Some(rest) = spec.strip_prefix(&pkg.name) else {
                         continue;
@@ -300,13 +300,18 @@ impl<'a> Modules<'a> {
                         });
                     }
                 }
-                self.js_maps.resolve(path, spec, |key| {
-                    self.javascript
-                        .get(key)
-                        .or_else(|| self.javascript.get(format!("{key}.vue").as_str()))
-                        .copied()
-                        .filter(different)
-                })
+                self.js_maps.resolve(
+                    path,
+                    spec,
+                    |key| {
+                        self.javascript
+                            .get(key)
+                            .or_else(|| self.javascript.get(format!("{key}.vue").as_str()))
+                            .copied()
+                            .filter(different)
+                    },
+                    |file| self.local.file(file).filter(different),
+                )
             }
             _ => None,
         }

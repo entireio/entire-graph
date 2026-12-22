@@ -10,6 +10,7 @@ pub struct Binding<'a> {
     // provide lexical import contexts. An empty member is a module object.
     pub(super) python_aliases: Vec<(String, String)>,
     resolved: HashSet<&'a str>,
+    pub(super) missing_alias: bool,
 }
 
 impl Binding<'_> {
@@ -36,6 +37,10 @@ impl Binding<'_> {
             || (target.ends_with(".go") && self.resolved.iter().any(|s| same_go_package(s)))
         {
             return true;
+        }
+        // Do not expand a known JS/TS target to every matching suffix.
+        if self.missing_alias || (!self.resolved.is_empty() && js_importer(path)) {
+            return false;
         }
         let base = stem(target);
         self.raw.iter().any(|s| {
@@ -264,6 +269,14 @@ pub fn scan<'a>(
             binding.raw.push(spec.into());
             if let Some((i, ..)) = modules.resolve(&f.path, spec) {
                 modules.follow(i, local, 0, &mut binding.resolved);
+            } else if js_importer(&f.path)
+                && !spec.starts_with('.')
+                && modules
+                    .js_maps
+                    .ts_targets(spec)
+                    .is_some_and(|(pattern, _, _)| pattern != "*")
+            {
+                binding.missing_alias = true;
             }
         }
     };
