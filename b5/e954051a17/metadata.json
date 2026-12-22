@@ -2,8 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "b5e954051a17",
   "strategy": "manual-commit",
-  "branch": "codex/3335-vue-template-calls",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "internal/sem/js_scopes.go",
     "internal/sem/testdata/vue-template/PrivateRefs.vue",
@@ -23,26 +22,33 @@
       "compact_transcript": "/b5/e954051a17/0/transcript.jsonl",
       "content_hash": "/b5/e954051a17/0/content_hash.txt",
       "prompt": "/b5/e954051a17/0/prompt.txt"
+    },
+    {
+      "metadata": "/b5/e954051a17/1/metadata.json",
+      "transcript": "/b5/e954051a17/1/full.jsonl",
+      "compact_transcript": "/b5/e954051a17/1/transcript.jsonl",
+      "content_hash": "/b5/e954051a17/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 18675,
+    "input_tokens": 55165,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 4225322,
-    "output_tokens": 5575,
-    "api_call_count": 43
+    "cache_read_tokens": 9441819,
+    "output_tokens": 18334,
+    "api_call_count": 78
   },
   "redaction": {
-    "replacements": 2638,
+    "replacements": 3703,
     "layers": {
       "betterleaks": 26,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 12,
+      "credential_value": 16,
       "credentialed_uri": 0,
-      "entropy": 2635,
+      "entropy": 3696,
       "key_context": 0,
-      "provider_token": 0,
+      "provider_token": 1,
       "shell_stdin": 0
     }
   }
