@@ -11,6 +11,7 @@ import (
 // and the single snapshot reducer. More parse products are added by the
 // provider without changing the scheduling contract.
 type providerFileResult struct {
+	reused                bool
 	source                string // only held until transferred to the Rust worker
 	index                 int
 	path                  string
@@ -271,6 +272,9 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		return result
 	}
 
+	if sc.overlay != nil && sc.overlay.reuse(&result, file, content) {
+		return result
+	}
 	if forRust {
 		result.file, result.language, result.parsed = &file, language, true
 		return result

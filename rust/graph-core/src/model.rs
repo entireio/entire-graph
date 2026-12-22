@@ -119,7 +119,8 @@ pub struct Inventory {
 // Paths, languages, kinds and parent IDs repeat across many symbols in a file.
 // A single pointer per field keeps symbols small. Empty values (in particular
 // root container IDs) need neither an allocation nor a reference count.
-#[derive(Default, Debug, Clone, Eq, PartialEq, PartialOrd, Ord, Hash)]
+#[derive(Default, Debug, Clone, Eq, PartialEq, PartialOrd, Ord, Hash, serde::Deserialize)]
+#[serde(from = "String")]
 pub struct SharedText(Option<std::sync::Arc<String>>);
 
 impl SharedText {
@@ -169,13 +170,16 @@ impl std::fmt::Display for SharedText {
     }
 }
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, serde::Deserialize)]
+#[serde(default)]
 pub struct Symbol {
+    #[serde(skip)]
     pub vue: Option<Box<VueDeclaration>>,
     pub name_line: usize,
     pub declaration_line: usize,
     pub signature_types: Option<Box<(String, String)>>,
     pub parameter_names: Option<Box<[String]>>,
+    #[serde(skip)]
     pub cpp: Option<Box<CppMetadata>>,
     pub id: String,
     pub kind: SharedText,

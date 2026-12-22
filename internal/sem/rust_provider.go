@@ -17,11 +17,13 @@ import (
 // No source bytes survive in the Go queue, and edges are consumed one at a
 // time. A failed sink or cancellation must reap the child even mid-frame.
 type rustProvider struct {
-	cmd     *exec.Cmd
-	decoder *json.Decoder
-	pending []providerFileResult
-	count   int
-	full    bool
+	cmd              *exec.Cmd
+	decoder          *json.Decoder
+	pending          []providerFileResult
+	count            int
+	reused           int
+	full             bool
+	flowBufferBudget int
 }
 
 type rustSource struct {
@@ -30,6 +32,7 @@ type rustSource struct {
 	Language string `json:"language"`
 	Size     int    `json:"size"`
 	Skip     bool   `json:"skip"`
+	Cached   *int   `json:"cached,omitempty"`
 }
 
 func (p *rustProvider) close() {
@@ -53,7 +56,7 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &rustProvider{cmd: cmd, full: spec.name == ProfileFull, decoder: json.NewDecoder(out)}
+	p := &rustProvider{cmd: cmd, full: spec.name == ProfileFull, decoder: json.NewDecoder(out), flowBufferBudget: spec.flowBufferBudget}
 	err = p.send(ctx, bufio.NewWriterSize(in, 128<<10), sc, spec, maxBytes, workers)
 	closeErr := in.Close()
 	if err == nil {
@@ -87,6 +90,11 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 				src.ID, src.Language = r.file.ID, r.language
 				p.count++
 			}
+			if r.reused {
+				count := len(r.symbols)
+				src.Cached = &count
+				p.reused++
+			}
 			if r.file != nil || src.Size > 0 {
 				if err := enc.Encode(src); err != nil {
 					return err
@@ -94,6 +102,28 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 				if _, err := w.WriteString(r.source); err != nil {
 					return err
 				}
+			}
+			if r.reused {
+				for _, s := range r.symbols {
+					m := rustSymbol{
+						Symbol: s, Local: s.Local, Bodyless: s.bodyless, Linkage: s.cLinkage,
+						Start: s.sourceStartByte, End: s.sourceEndByte,
+						JSBlock:       [2]uint32{s.jsBlock.start, s.jsBlock.end},
+						JSObjectOwner: s.jsObjectOwner,
+						Line:          s.nameLine, Declaration: s.declarationLine,
+						Owners: s.cPlusPlusOwners, Definition: s.cPlusPlusDefinitionName,
+					}
+					if s.parameterNamesKnown {
+						m.Params = append([]string{}, s.parameterNames...)
+					}
+					if s.signatureTypesKnown {
+						m.Types = &[2]string{s.paramTypeText, s.returnTypeText}
+					}
+					if err := enc.Encode(m); err != nil {
+						return err
+					}
+				}
+				r.symbols = nil
 			}
 			r.source = ""
 			if r.file != nil || len(r.failures) > 0 {
@@ -129,6 +159,7 @@ type rustSymbol struct {
 	Local, Bodyless, Linkage      bool
 	Start, End, Line, Declaration int
 	JSBlock                       [2]uint32 `json:"js_block"`
+	JSObjectOwner                 uint32    `json:"js_object_owner,omitempty"`
 	Params, Owners                []string
 	Types                         *[2]string
 	Definition                    string
@@ -140,6 +171,7 @@ func (m rustSymbol) record() SymbolRecord {
 	s.Local, s.bodyless, s.cLinkage = m.Local, m.Bodyless, m.Linkage
 	s.sourceStartByte, s.sourceEndByte, s.nameLine = m.Start, m.End, m.Line
 	s.jsBlock = jsBlockScope{m.JSBlock[0], m.JSBlock[1]}
+	s.jsObjectOwner = m.JSObjectOwner
 	s.cPlusPlusOwners, s.cPlusPlusDefinitionName = m.Owners, m.Definition
 	// Cache restoration and Go's parser both canonicalize empty slices to
 	// nil. Preserve the independent flag for a known empty parameter list.
@@ -174,7 +206,9 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 	if err := p.decode(ctx, &header); err != nil {
 		return err
 	}
-	if len(header) != 2 || header[0] != 2 || header[1] != p.count {
+	// A companion must explicitly confirm reuse. Older binaries can still
+	// serve a fresh request after the host discards the overlay.
+	if (p.reused == 0 && len(header) != 2) || (p.reused > 0 && (len(header) != 3 || header[2] != p.reused)) || header[0] != 2 || header[1] != p.count {
 		return fmt.Errorf("invalid Rust provider header %v", header)
 	}
 	for _, r := range p.pending {
@@ -212,6 +246,25 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 	return nil
 }
 
+// The host receives cached grammar warnings in source order. Merge those
+// into the companion's file warnings without sorting the companion stream.
+// Snapshot warnings stay after the file diagnostics, including the history
+// warning that the host adds later when finalizing the summary.
+func mergeRustWarnings(cached, companion []ProviderWarning) []ProviderWarning {
+	if len(cached) == 0 {
+		return companion
+	}
+	merged := make([]ProviderWarning, 0, len(cached)+len(companion))
+	for _, w := range companion {
+		for len(cached) > 0 && (w.FilePath == "" || cached[0].FilePath < w.FilePath) {
+			merged = append(merged, cached[0])
+			cached = cached[1:]
+		}
+		merged = append(merged, w)
+	}
+	return append(merged, cached...)
+}
+
 type rustDiagnostics struct {
 	Failures []PartialFailure
 	Warnings []ProviderWarning
@@ -220,7 +273,7 @@ type rustDiagnostics struct {
 func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) error) (result rustDiagnostics, err error) {
 	// Rust resolves each flow and reports the later endpoint's file.
 	// Use the same ordered, spillable reducer as the native producer.
-	pending := dataFlowBuffer{budget: dataFlowBufferBudget}
+	pending := dataFlowBuffer{budget: p.flowBufferBudget}
 	defer func() {
 		if closeErr := pending.close(); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("clean up pending data flows: %w", closeErr))

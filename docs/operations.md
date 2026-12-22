@@ -80,7 +80,7 @@ through the same writable namespace.
 
 - The **search snapshot cache** backs committed-tree lookups by `query`,
   `def`, `explain`, `neighbors`, and `impact`, as well as `index` and `health`.
-  Working-tree queries always bypass it. The associated SQLite
+  Working-tree queries can reuse verified entries. The associated SQLite
   [store](store-contract.md) serves read-only `store` and `context` requests.
 - The **provider records cache** backs the bulk streams (`snapshot`,
   `symbols`, `edges`). It is committed-tree only; `--worktree` streams always
@@ -157,9 +157,24 @@ can load the records into memory to answer the query.
 Interactive queries default to the working tree. Graph compares the provider's
 file list and hashes the raw bytes of each input against a pinned HEAD tree.
 It also checks ignore policy and manifests used for import resolution. A match
-uses the committed cache and store for the selected engine and options. A
-difference or incomplete verification triggers a fresh working-tree build.
-Graph never persists a snapshot built from working-tree bytes.
+uses the committed cache and store for the selected engine and options.
+
+For body-only edits, Graph can reuse parsed declarations from a complete
+committed entry. It verifies the edited files’ signatures, owners, imports,
+exports and other declarations, then rebuilds relations from the selected
+sources. The overlay lasts for one request. Graph never stores working-tree
+bytes in the committed cache. A changed interface, inventory or policy,
+missing parser metadata, an edit outside the selected corpus, or uncertain
+verification triggers a fresh build. The overlay accepts up to 32 edited
+files and 4 MiB of combined old and new source.
+
+An overlay reports a cache miss and carries the usual working-tree warning.
+JSON responses report execution separately under `stats.worktree_overlay`
+for `query` and `worktree_overlay` for `def`, `neighbors` and `impact`.
+`files_reparsed` and `files_reused` count file-level entity extraction.
+`resolution_files` counts the selected inventory passed to the resolver.
+Resolution can include further source and scope scans. Use `--no-cache`
+to force a fresh comparison.
 
 Git status can invoke conversion filters and conceal raw edits. Graph avoids
 it and repeats verification on each request. See

@@ -120,7 +120,11 @@ func LoadFocusedProviderSnapshot(ctx context.Context, repo, providerVersion stri
 	options ProviderSnapshotOptions, cacheDir string, disableCache bool,
 	focus SnapshotFocus) (ProviderSnapshot, bool, bool, error) {
 	if options.Worktree && !disableCache && cacheDir != "" {
-		if verified := verifyWorktree(ctx, repo, options); verified != nil {
+		if verified := compareWorktree(ctx, repo, options); verified != nil && len(verified.edited) > 0 {
+			if snapshot, ok := verified.buildOverlay(ctx, repo, providerVersion, cacheDir, options); ok {
+				return snapshot, false, false, nil
+			}
+		} else if verified != nil {
 			snapshot, focused, hit, err := loadProviderLookup(ctx, repo, providerVersion, verified.options, cacheDir, false, focus)
 			if err == nil && verified.commit == snapshot.Header.Commit && verified.tree == snapshot.Header.Tree {
 				return snapshot, focused, hit, nil

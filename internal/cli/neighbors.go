@@ -103,11 +103,12 @@ type neighborResponse struct {
 	Relation      string `json:"relation"`
 	// Direction echoes which half of the adjacency was asked for. Without it a
 	// reader cannot tell an empty section from a section that was never queried.
-	Direction     string `json:"direction"`
-	Query         string `json:"query"`
-	File          string `json:"file,omitempty"`
-	Line          int    `json:"line,omitempty"`
-	IndexCacheHit bool   `json:"index_cache_hit"`
+	Direction     string            `json:"direction"`
+	Query         string            `json:"query"`
+	File          string            `json:"file,omitempty"`
+	Line          int               `json:"line,omitempty"`
+	Overlay       *sem.OverlayStats `json:"worktree_overlay,omitempty"`
+	IndexCacheHit bool              `json:"index_cache_hit"`
 	// IndexCacheDisabled records that this run had nowhere to store the index it
 	// built, so the next relation query pays the same cost again. Relation verbs
 	// index the WHOLE repository (search only parses its candidate files), which
@@ -194,6 +195,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
 	queryLatency := time.Since(queryStarted)
+	response.Overlay = snapshot.Overlay
 	response.IndexCacheHit = cacheHit
 	response.IndexCacheDisabled = cacheDir == "" || flags.DisableCache
 	response.IndexLatencyMS = indexLatency.Milliseconds()
