@@ -164,6 +164,9 @@ type searchStoreRelationExtra struct {
 // header and the envelope scalars travel as JSON under single meta keys; they
 // are tiny and never read selectively.
 type searchStoreMeta struct {
+	ParseMetadata   bool    `json:"parse_metadata,omitempty"`
+	HasCPP          bool    `json:"has_cpp,omitempty"`
+	HasJSOwners     bool    `json:"has_js_object_owners,omitempty"`
 	CacheVersion    string  `json:"cache_version"`
 	ProviderVersion string  `json:"provider_version"`
 	Commit          string  `json:"commit"`
@@ -208,6 +211,9 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	defer putMeta.Close()
 	meta := searchStoreMeta{
+		ParseMetadata:   cache.ParseMetadata,
+		HasCPP:          len(cache.CPP) > 0,
+		HasJSOwners:     len(cache.SymbolJSObjectOwners) > 0,
 		CacheVersion:    cache.CacheVersion,
 		ProviderVersion: cache.ProviderVersion,
 		Commit:          cache.Commit,
@@ -223,6 +229,14 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		"entry_digest":  entryDigest,
 		"envelope":      meta,
 		"header":        cache.Snapshot.Header,
+	}
+	if meta.HasJSOwners {
+		metaValues["js_object_owners"] = cache.SymbolJSObjectOwners
+	}
+	if meta.HasCPP {
+		// Read only for complete loads so a focused lookup need not decode
+		// every out-of-line definition's lexical ownership.
+		metaValues["cpp"] = cache.CPP
 	}
 	if stamp != nil {
 		metaValues["entry_stamp"] = stamp
@@ -450,6 +464,16 @@ func readSearchStore(ctx context.Context, path, wantEntryDigest string, summary 
 		return cachedSearchSnapshot{}, err
 	}
 	cache.applySearchStoreMeta(meta)
+	if summary == nil && meta.HasJSOwners {
+		if err := readSearchStoreMetaKey(ctx, db, "js_object_owners", &cache.SymbolJSObjectOwners); err != nil {
+			return cachedSearchSnapshot{}, err
+		}
+	}
+	if summary == nil && meta.HasCPP {
+		if err := readSearchStoreMetaKey(ctx, db, "cpp", &cache.CPP); err != nil {
+			return cachedSearchSnapshot{}, err
+		}
+	}
 	if err := readSearchStoreMetaKey(ctx, db, "header", &cache.Snapshot.Header); err != nil {
 		return cachedSearchSnapshot{}, err
 	}
@@ -525,6 +549,7 @@ func readSearchStore(ctx context.Context, path, wantEntryDigest string, summary 
 // applySearchStoreMeta restores the envelope scalars a store keeps under its
 // "envelope" meta key.
 func (cache *cachedSearchSnapshot) applySearchStoreMeta(meta searchStoreMeta) {
+	cache.ParseMetadata = meta.ParseMetadata
 	cache.CacheVersion = meta.CacheVersion
 	cache.ProviderVersion = meta.ProviderVersion
 	cache.Commit = meta.Commit
@@ -964,6 +989,9 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 	// parameter names, etc.) from the restored records under their new IDs.
 	options := ProviderSnapshotOptions{Profile: raw.Profile, MaxParseBytes: raw.MaxParseBytes}
 	projected := newCachedSearchSnapshot(raw.ProviderVersion, raw.Commit, raw.Tree, options, raw.Snapshot, ctx)
+	// Rebinding restores IDs but cannot recover private parser metadata
+	// that an older entry never stored. Keep it ineligible for overlays.
+	projected.ParseMetadata = raw.ParseMetadata
 	return publishSearchStore(ctx, entry, projection, digest.String(), &projected)
 }
 

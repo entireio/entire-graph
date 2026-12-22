@@ -94,21 +94,22 @@ type impactSection struct {
 type impactResponse struct {
 	// Text groups and counts must be computed before the display limit is applied.
 	textLimit          int
-	FormatVersion      int    `json:"format_version"`
-	RepoRoot           string `json:"repo_root"`
-	Commit             string `json:"commit,omitempty"`
-	Tree               string `json:"tree,omitempty"`
-	Profile            string `json:"profile"`
-	Query              string `json:"query"`
-	File               string `json:"file,omitempty"`
-	Line               int    `json:"line,omitempty"`
-	Depth              int    `json:"depth"`
-	IndexCacheHit      bool   `json:"index_cache_hit"`
-	IndexCacheDisabled bool   `json:"index_cache_disabled,omitempty"`
-	IndexLatencyMS     int64  `json:"index_latency_ms"`
-	QueryLatencyMS     int64  `json:"query_latency_ms"`
-	TotalLatencyMS     int64  `json:"total_latency_ms"`
-	FocusMatchesTotal  int    `json:"focus_matches_total"`
+	FormatVersion      int               `json:"format_version"`
+	RepoRoot           string            `json:"repo_root"`
+	Commit             string            `json:"commit,omitempty"`
+	Tree               string            `json:"tree,omitempty"`
+	Profile            string            `json:"profile"`
+	Query              string            `json:"query"`
+	File               string            `json:"file,omitempty"`
+	Line               int               `json:"line,omitempty"`
+	Depth              int               `json:"depth"`
+	Overlay            *sem.OverlayStats `json:"worktree_overlay,omitempty"`
+	IndexCacheHit      bool              `json:"index_cache_hit"`
+	IndexCacheDisabled bool              `json:"index_cache_disabled,omitempty"`
+	IndexLatencyMS     int64             `json:"index_latency_ms"`
+	QueryLatencyMS     int64             `json:"query_latency_ms"`
+	TotalLatencyMS     int64             `json:"total_latency_ms"`
+	FocusMatchesTotal  int               `json:"focus_matches_total"`
 	// See neighborResponse for what these three report; impact resolves its focus through the same
 	// shared resolver, so it answers a misspelled or ambiguous query the same way.
 	FuzzyMatch     bool   `json:"fuzzy_match,omitempty"`
@@ -237,6 +238,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	finalizeImpactEvidence(&response)
 	report.update("Preparing results", "Grouping callers and tests; formatting the summary")
 	queryLatency := time.Since(queryStarted)
+	response.Overlay = snapshot.Overlay
 	response.IndexCacheHit = cacheHit
 	response.IndexCacheDisabled = cacheDir == "" || flags.DisableCache
 	response.IndexLatencyMS = indexLatency.Milliseconds()

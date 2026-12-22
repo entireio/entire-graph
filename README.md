@@ -272,9 +272,11 @@ To narrow a diff, use root-relative path filters, for example
 
 Queries can write a derivative local cache; they never modify repository files.
 Default working-tree queries compare the listed files and raw input bytes
-with a pinned HEAD tree before using its cache and store. Any difference or
-failed check triggers a fresh build. `--head` skips verification and reads
-committed content even when the checkout has edits.
+with a pinned HEAD tree before using its cache and store. For verified
+body-only edits, an [in-memory overlay](docs/operations.md#working-tree-queries)
+can reuse unchanged files’ parsed declarations. Graph rebuilds if the
+interface changes or verification fails. `--head` reads committed content
+directly even when the checkout has edits.
 
 Cache state is visible where the format reports it: the default `query` JSON
 carries `stats.index_cache_hit`, and `impact`/`neighbors` text output opens

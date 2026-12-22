@@ -23,6 +23,7 @@ const (
 	maxVerificationBytes      = 512 << 20
 	maxVerificationInputBytes = 4 << 20
 	maxVerificationCandidates = 1 << 16
+	maxOverlayEdits           = 32
 )
 
 // A proof belongs to one request. Only the committed reader may populate
@@ -30,9 +31,12 @@ const (
 type verifiedWorktree struct {
 	commit, tree string
 	options      ProviderSnapshotOptions
+	edited       map[string]string // path to verified Git object ID of the new bytes
 }
 
-func verifyWorktree(ctx context.Context, repo string, options ProviderSnapshotOptions) *verifiedWorktree {
+// A nil comparison requires a fresh build. Only an empty edited set
+// permits serving the committed graph directly.
+func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotOptions) *verifiedWorktree {
 	abs, err := filepath.Abs(repo)
 	if err != nil || options.ProjectVersion != nil {
 		return nil
@@ -99,16 +103,16 @@ func verifyWorktree(ctx context.Context, repo string, options ProviderSnapshotOp
 	}
 
 	check := blobComparison{ctx: ctx, root: root, blobs: blobs, remaining: maxVerificationBytes,
-		seen: make(map[string]os.FileInfo), buf: make([]byte, 64<<10)}
+		seen: make(map[string]os.FileInfo), buf: make([]byte, 64<<10), edited: make(map[string]string)}
 	var goFiles, rustFiles, cargoFiles []string
 	for _, path := range paths {
 		if jsImporterExtension(filepath.Ext(path)) {
 			var source bytes.Buffer
-			if blobs[path].Size > maxVerificationInputBytes || !check.matches(path, &source) ||
+			if blobs[path].Size > maxVerificationInputBytes || !check.source(path, &source) ||
 				!check.scriptInputs(path, source.String()) {
 				return nil
 			}
-		} else if !check.matches(path, nil) {
+		} else if !check.source(path, nil) {
 			return nil
 		}
 		// Like buildManifestImportResolver, include listed manifests even
@@ -167,7 +171,7 @@ func verifyWorktree(ctx context.Context, repo string, options ProviderSnapshotOp
 		return nil
 	}
 	options.Worktree = false
-	return &verifiedWorktree{commit, tree, options}
+	return &verifiedWorktree{commit, tree, options, check.edited}
 }
 
 type blobComparison struct {
@@ -179,37 +183,61 @@ type blobComparison struct {
 	buf            []byte
 	candidates     map[string]struct{}
 	candidateBytes int
+	edited         map[string]string
+	editBytes      int64
 }
 
 // Hash the exact bytes, including Git's object header. The object ID format
 // belongs to the repository. No index timestamps, filters or conversions.
 func (c *blobComparison) matches(path string, capture *bytes.Buffer) bool {
+	return c.compareBlob(path, capture, false)
+}
+
+// Only ordinary, supported source files may differ. Optional inputs (policy,
+// manifests and otherwise excluded dependencies) always require exact bytes.
+func (c *blobComparison) source(path string, capture *bytes.Buffer) bool {
+	return c.compareBlob(path, capture, Supported(path))
+}
+
+func (c *blobComparison) compareBlob(path string, capture *bytes.Buffer, editable bool) bool {
 	blob, ok := c.blobs[path]
 	if !ok || blob.Size > c.remaining || c.ctx.Err() != nil {
 		return false
 	}
 	name := filepath.FromSlash(path)
-	file, ok := openHeadKeyInput(c.root, name, blob.Size)
+	limit := blob.Size
+	if editable {
+		limit = min(c.remaining, max(limit, maxVerificationInputBytes))
+	}
+	file, ok := openHeadKeyInput(c.root, name, limit)
 	if !ok || file == nil {
 		return false
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || info.Size() != blob.Size {
+	if err != nil || info.Size() > limit || (!editable && info.Size() != blob.Size) ||
+		(capture != nil && info.Size() > maxVerificationInputBytes) {
 		return false
 	}
 	h := sha1.New()
 	if len(blob.ID) == sha256.Size*2 {
 		h = sha256.New()
 	}
-	fmt.Fprintf(h, "blob %d\x00", blob.Size)
+	fmt.Fprintf(h, "blob %d\x00", info.Size())
 	var dst io.Writer = h
 	if capture != nil {
 		dst = io.MultiWriter(dst, capture)
 	}
-	n, err := io.CopyBuffer(dst, io.LimitReader(file, blob.Size+1), c.buf)
-	if err != nil || n != blob.Size || hex.EncodeToString(h.Sum(nil)) != blob.ID {
+	n, err := io.CopyBuffer(dst, io.LimitReader(file, info.Size()+1), c.buf)
+	if err != nil || n != info.Size() {
 		return false
+	}
+	if id := hex.EncodeToString(h.Sum(nil)); id != blob.ID || n != blob.Size {
+		c.editBytes += n + blob.Size
+		if !editable || len(c.edited) >= maxOverlayEdits || c.editBytes > maxVerificationInputBytes {
+			return false
+		}
+		c.edited[path] = id
 	}
 	c.seen[name] = info
 	c.remaining -= n
@@ -219,7 +247,8 @@ func (c *blobComparison) matches(path string, capture *bytes.Buffer) bool {
 func (c *blobComparison) optional(path string) bool {
 	name := filepath.FromSlash(path)
 	if _, ok := c.seen[name]; ok {
-		return true
+		_, edited := c.edited[path]
+		return !edited
 	}
 	if _, ok := c.blobs[path]; ok {
 		return c.matches(path, nil)

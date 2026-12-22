@@ -503,12 +503,12 @@ func TestVerifiedWorktreeSHA256(t *testing.T) {
 	write(t, repo, "app.go", "package app\nfunc Alpha() {}\n")
 	ancestorTestCommit(t, repo, "sha256")
 	opts := ProviderSnapshotOptions{Worktree: true}
-	if verified := verifyWorktree(t.Context(), repo, opts); verified == nil || len(verified.tree) != 64 {
+	if verified := compareWorktree(t.Context(), repo, opts); verified == nil || len(verified.tree) != 64 || len(verified.edited) != 0 {
 		t.Fatal("unchanged SHA-256 tree failed verification")
 	}
 	write(t, repo, "app.go", "package app\nfunc Delta() {}\n")
-	if verifyWorktree(t.Context(), repo, opts) != nil {
-		t.Fatal("edited SHA-256 tree verified")
+	if verified := compareWorktree(t.Context(), repo, opts); verified == nil || len(verified.edited["app.go"]) != 64 {
+		t.Fatal("edited SHA-256 blob was not identified")
 	}
 }
 
@@ -540,7 +540,7 @@ func TestVerifiedWorktreeExcludedBarrel(t *testing.T) {
 			}
 			opts := head
 			opts.Worktree = true
-			if !tracked && verifyWorktree(t.Context(), repo, opts) == nil {
+			if !tracked && compareWorktree(t.Context(), repo, opts) == nil {
 				t.Fatal("absent barrel prevented reuse before the edit")
 			}
 			write(t, repo, "barrel.ts", "export {run} from './b'\n")
@@ -639,7 +639,7 @@ func TestVerifiedWorktreeEngineSelectionWithoutCompanion(t *testing.T) {
 	}
 	for _, engine := range []string{"go", "rust", "go"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		verified := verifyWorktree(t.Context(), repo, opts)
+		verified := compareWorktree(t.Context(), repo, opts)
 		if verified == nil {
 			t.Fatalf("%s: verification failed", engine)
 		}
@@ -678,11 +678,11 @@ func TestVerifiedWorktreeRustCrateRoot(t *testing.T) {
 			}
 			ancestorTestCommit(t, repo, "crate root inputs")
 			opts := ProviderSnapshotOptions{Profile: ProfileFull, Worktree: true}
-			if !tc.tracked && verifyWorktree(t.Context(), repo, opts) == nil {
+			if !tc.tracked && compareWorktree(t.Context(), repo, opts) == nil {
 				t.Fatal("absent crate root prevented clean reuse")
 			}
 			write(t, repo, tc.path, "pub use crate::b as selected;\n")
-			if verifyWorktree(t.Context(), repo, opts) != nil {
+			if compareWorktree(t.Context(), repo, opts) != nil {
 				t.Fatal("changed implicit crate root accepted")
 			}
 		})

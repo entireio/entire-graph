@@ -60,6 +60,7 @@ const (
 // SearchOptions controls local issue-to-code retrieval. Search reads the same
 // HEAD/worktree view and ignore rules as provider snapshots.
 type SearchOptions struct {
+	overlay           *verifiedWorktree
 	Worktree          bool
 	IgnoreFiles       []string
 	IncludeFiles      []string
@@ -380,8 +381,9 @@ type SearchResult struct {
 }
 
 type SearchStats struct {
-	QueryConstraintsTruncated bool `json:"query_constraints_truncated,omitempty"`
-	FilesScanned              int  `json:"files_scanned"`
+	Overlay                   *OverlayStats `json:"worktree_overlay,omitempty"`
+	QueryConstraintsTruncated bool          `json:"query_constraints_truncated,omitempty"`
+	FilesScanned              int           `json:"files_scanned"`
 	// RepoIgnoredFiles counts the files Git listed that the REPOSITORY's own
 	// ignore rules removed from this corpus before FilesScanned was taken. It sits
 	// beside FilesScanned deliberately: read alone, "scanned N files" invites the
@@ -1145,11 +1147,13 @@ var sparseSearchStopWords = map[string]bool{
 func SearchRepository(ctx context.Context, repo, providerVersion, query string, options SearchOptions) (SearchResponse, error) {
 	if options.Worktree && !options.DisableCache && options.CacheDir != "" {
 		start := time.Now()
-		verified := verifyWorktree(ctx, repo, ProviderSnapshotOptions{
+		verified := compareWorktree(ctx, repo, ProviderSnapshotOptions{
 			Worktree: true, IgnoreFiles: options.IgnoreFiles, IncludeFiles: options.IncludeFiles,
 			Profile: options.Profile, MaxParseBytes: options.MaxParseBytes,
 		})
-		if verified != nil {
+		if verified != nil && len(verified.edited) > 0 {
+			options.overlay = verified
+		} else if verified != nil {
 			committed := options
 			committed.Worktree = false
 			committed.verified = verified
@@ -1495,7 +1499,13 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			options.CacheDir != "" && len(snapshotOptions.OnlyFiles) == 0 && searchStoreEnabled() {
 			snapshotOptions.indexSpool = newQuerySpool(ctx)
 		}
-		snapshot, cacheHit, err = loadOrBuildSearchGraphSnapshot(ctx, repo, providerVersion, snapshotOptions, options.CacheDir, searchCacheDisabled)
+		var overlaid bool
+		if options.overlay != nil {
+			snapshot, overlaid = options.overlay.buildOverlay(ctx, repo, providerVersion, options.CacheDir, snapshotOptions)
+		}
+		if !overlaid {
+			snapshot, cacheHit, err = loadOrBuildSearchGraphSnapshot(ctx, repo, providerVersion, snapshotOptions, options.CacheDir, searchCacheDisabled)
+		}
 		if spool := snapshotOptions.indexSpool; spool != nil {
 			if store := spool.queryStore; store != nil {
 				defer store.db.Close()
@@ -2237,6 +2247,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if partialFailures == nil {
 		partialFailures = []PartialFailure{}
 	}
+	stats.Overlay = snapshot.Overlay
 	return SearchResponse{
 		Query:                 query,
 		RepoRoot:              snapshot.Header.RepoRoot,

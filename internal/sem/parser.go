@@ -706,7 +706,7 @@ func parseWithSpec(ctx context.Context, path, content string, spec languageSpec,
 		entities = appendMissingEntities(entities, javascriptAssignmentMethodEntities(content)...)
 		entities = appendMissingEntities(entities, javascriptDefaultExportEntities(path, content)...)
 		entities = append(entities, graphqlResolverEntities(path, content)...)
-		if isVuePath(path) || strings.Contains(content, "export") && (strings.Contains(content, "default") || strings.Contains(content, "defineStore") || strings.Contains(content, "vue") || strings.Contains(content, "pinia")) {
+		if mayHaveVueDeclarations(path, content) {
 			entities = vueScriptDeclarations(root, entitySrc, isVuePath(path), entities)
 		}
 	}

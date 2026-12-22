@@ -141,6 +141,7 @@ type defResponse struct {
 	Warnings         []sem.ProviderWarning  `json:"warnings"`
 	PartialFailures  []sem.PartialFailure   `json:"partial_failures"`
 	Completeness     sem.CompletenessReport `json:"completeness"`
+	Overlay          *sem.OverlayStats      `json:"worktree_overlay,omitempty"`
 	IndexCacheHit    bool                   `json:"index_cache_hit"`
 	IndexLatencyMS   int64                  `json:"index_latency_ms"`
 	QueryLatencyMS   int64                  `json:"query_latency_ms"`
@@ -215,6 +216,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 		query := flags
 		query.Symbol = symbol
 		response := buildDefResponse(snapshot, query)
+		response.Overlay = snapshot.Overlay
 		response.IndexCacheHit = cacheHit
 		response.IndexLatencyMS = indexLatency.Milliseconds()
 		response.QueryLatencyMS = time.Since(queryStarted).Milliseconds()

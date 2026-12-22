@@ -21,6 +21,54 @@ struct Source {
     language: String,
     size: usize,
     skip: bool,
+    // Only supplied for verified, unchanged inputs. Read the private
+    // metadata one symbol at a time after the source bytes.
+    cached: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Cached {
+    symbol: Symbol,
+    local: bool,
+    bodyless: bool,
+    start: usize,
+    end: usize,
+    line: usize,
+    declaration: usize,
+    #[serde(rename = "js_block")]
+    js_block: [u32; 2],
+    #[serde(default, rename = "js_object_owner")]
+    js_object_owner: u32,
+    params: Option<Box<[String]>>,
+    types: Option<Box<(String, String)>>,
+    linkage: bool,
+    owners: Option<Vec<String>>,
+    definition: String,
+}
+
+impl Cached {
+    fn restore(self) -> Symbol {
+        let mut s = self.symbol;
+        s.local = self.local;
+        s.bodyless = self.bodyless;
+        s.source_start_byte = self.start;
+        s.source_end_byte = self.end;
+        s.name_line = self.line;
+        s.declaration_line = self.declaration;
+        s.js_block = self.js_block[0]..self.js_block[1];
+        s.js_object_owner = self.js_object_owner;
+        s.parameter_names = self.params;
+        s.signature_types = self.types;
+        if self.linkage || self.owners.is_some() || !self.definition.is_empty() {
+            s.cpp = Some(Box::new(CppMetadata {
+                c_linkage: self.linkage,
+                owners: self.owners.unwrap_or_default(),
+                definition_name: self.definition,
+            }));
+        }
+        s
+    }
 }
 
 #[derive(Serialize)]
@@ -32,6 +80,8 @@ struct Metadata<'a> {
     end: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     js_block: Option<[u32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    js_object_owner: Option<u32>,
     line: usize,
     declaration: usize,
     params: Option<&'a [String]>,
@@ -62,6 +112,7 @@ pub(crate) fn run() -> io::Result<()> {
         full: req.profile == "full",
         ..Default::default()
     };
+    let mut cached = Vec::new();
     loop {
         line.clear();
         input.read_line(&mut line)?;
@@ -73,10 +124,21 @@ pub(crate) fn run() -> io::Result<()> {
         if src.id.is_empty() {
             inv.manifests.insert(src.path, content);
         } else {
+            let mut symbols = Vec::new();
+            if let Some(count) = src.cached {
+                cached.push(inv.files.len());
+                for _ in 0..count {
+                    line.clear();
+                    input.read_line(&mut line)?;
+                    let row: Cached = serde_json::from_str(&line)?;
+                    symbols.push(row.restore());
+                }
+            }
             inv.files.push(File {
+                symbols,
                 id: src.id,
                 path: src.path,
-                language: if src.skip {
+                language: if src.skip || src.cached.is_some() {
                     src.language
                 } else {
                     crate::inventory::classify_content(&src.language, &content).to_owned()
@@ -84,15 +146,34 @@ pub(crate) fn run() -> io::Result<()> {
                 record_type: "file",
                 bytes: src.size,
                 content,
-                skip: src.skip,
+                skip: src.skip || src.cached.is_some(),
                 ..Default::default()
             });
         }
     }
     crate::populate_with_options(&mut inv, req.workers.clamp(1, 8), syntax_only);
+    // The resolver needs source views and scripts even when the entity
+    // parser was skipped. Diagnostics for cached parses stay with the host.
+    for &index in &cached {
+        let f = &mut inv.files[index];
+        f.skip = false;
+        if f.language == "Vue" {
+            let view = crate::fallback::vue::view(&f.content);
+            f.content = view.script;
+            f.script_sources = view.sources;
+        }
+        if !syntax_only {
+            crate::syntax::js_scopes::check_truncation(f);
+            inv.failures.append(&mut f.failures);
+        }
+    }
     crate::symbols::registration_aliases(&mut inv);
     let mut out = io::BufWriter::with_capacity(256 * 1024, io::stdout().lock());
-    row(&mut out, (2, inv.files.len()))?;
+    if cached.is_empty() {
+        row(&mut out, (2, inv.files.len()))?;
+    } else {
+        row(&mut out, (2, inv.files.len(), cached.len()))?;
+    }
     for f in &mut inv.files {
         if syntax_only {
             f.content = Vec::new();
@@ -113,6 +194,7 @@ pub(crate) fn run() -> io::Result<()> {
                     end: s.source_end_byte,
                     js_block: (!s.js_block.is_empty())
                         .then_some([s.js_block.start, s.js_block.end]),
+                    js_object_owner: (s.js_object_owner != 0).then_some(s.js_object_owner),
                     line: s.name_line,
                     declaration: s.declaration_line,
                     params: s.parameter_names.as_deref(),

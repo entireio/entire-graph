@@ -599,6 +599,7 @@ type CapabilityReport struct {
 }
 
 type ProviderSnapshot struct {
+	Overlay   *OverlayStats `json:"-"`
 	Header    SnapshotHeader
 	Files     []FileRecord
 	Externals []ExternalRecord
@@ -607,6 +608,7 @@ type ProviderSnapshot struct {
 }
 
 type ProviderSnapshotOptions struct {
+	overlay      *bodyOverlay
 	NoNetwork    bool
 	Worktree     bool
 	IgnoreFiles  []string
@@ -627,6 +629,9 @@ type ProviderSnapshotOptions struct {
 	MaxFiles int
 	// afterWorktreeHash is a test seam before the final stability checks.
 	afterWorktreeHash func()
+	// flowBufferBudget overrides the spill threshold for one build. Used by
+	// differential tests to exercise both providers' disk-backed reducers.
+	flowBufferBudget *int
 	// Profile selects the indexing depth: full (all relations), fast (symbol
 	// inventory, imports, shallow local calls, boundaries, IaC, no evidence), or
 	// syntax-only (file/symbol inventory and structure only). Empty means full.
@@ -753,6 +758,7 @@ type profileSpec struct {
 	// shareRelationFacts changes execution only, never emitted records. Keep
 	// the reference path available for differential tests of the full profile.
 	shareRelationFacts bool
+	flowBufferBudget   int
 }
 
 func (s profileSpec) emits(relationType string) bool { return s.relations[relationType] }
@@ -845,7 +851,7 @@ func resolveProfile(p Profile) profileSpec {
 	case ProfileFast:
 		return profileSpec{name: ProfileFast, relations: relationTypeSet("DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, callResolution: "shallow"}
 	default:
-		return profileSpec{name: ProfileFull, relations: relationTypeSet(relationTypes...), includeEvidence: true, callResolution: "full", shareRelationFacts: true}
+		return profileSpec{name: ProfileFull, relations: relationTypeSet(relationTypes...), includeEvidence: true, callResolution: "full", shareRelationFacts: true, flowBufferBudget: dataFlowBufferBudget}
 	}
 }
 
@@ -1119,6 +1125,7 @@ type oversizeReader func(path string) (oversizeFile, bool)
 // the file list, a per-file content reader, and git-state warnings. It holds no
 // file content itself.
 type sourceContext struct {
+	overlay    *bodyOverlay
 	absRepo    string
 	key        string
 	commit     string
@@ -1529,6 +1536,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if sc.close != nil {
 		defer sc.close()
 	}
+	if options.overlay != nil {
+		if !options.Worktree || !options.overlay.bind(&sc, engine) {
+			return errInvalidOverlay
+		}
+	}
 	if options.indexSpool != nil {
 		options.indexSpool.start(len(sc.paths))
 	}
@@ -1573,6 +1585,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// left unassigned.
 	startPhase()
 	spec := resolveProfile(options.Profile)
+	if options.flowBufferBudget != nil {
+		spec.flowBufferBudget = *options.flowBufferBudget
+	}
 	maxParseBytes := resolveMaxParseBytes(options.MaxParseBytes)
 	workers = providerWorkersForBudget(workers, maxParseBytes, membudget.Growth())
 	if err := emit(leanHeader(sc, providerVersion, spec)); err != nil {
@@ -1623,7 +1638,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		// by its own census pass BEFORE the file loop; the candidate symbols
 		// themselves are then emitted in their own file's place, as every other
 		// symbol is.
-		aliasCandidateCount, err = registrationCandidateCounts(ctx, censusSource, spec, maxParseBytes, workers, aliasesByHandler)
+		if sc.overlay != nil {
+			aliasCandidateCount = sc.overlay.aliasCounts(aliasesByHandler)
+		} else {
+			aliasCandidateCount, err = registrationCandidateCounts(ctx, censusSource, spec, maxParseBytes, workers, aliasesByHandler)
+		}
 		if err != nil {
 			return err
 		}
@@ -1655,6 +1674,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// polled before every reduction: reducing one more result means emitting a
 	// whole file's symbol list into the caller's sink after it was cancelled.
 	reduceFile := func(result providerFileResult) error {
+		if sc.overlay != nil && !sc.overlay.accept(result) {
+			return errInvalidOverlay
+		}
 		failures = append(failures, result.failures...)
 		fileWarnings = append(fileWarnings, result.warnings...)
 		if result.hasPrecomputedImports {
@@ -1681,7 +1703,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		if result.parsed {
 			parsedFileCount++
 			if core == nil {
-				applyCppSpecializationAliases(result.symbols)
+				if !result.reused {
+					applyCppSpecializationAliases(result.symbols)
+				}
 				for index := range result.symbols {
 					symbol := &result.symbols[index]
 					// Only a callable can carry the verb: a registration table
@@ -1739,6 +1763,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	}
 	if err != nil {
 		return err
+	}
+	if sc.overlay != nil && sc.overlay.stats.FilesReparsed != len(sc.overlay.proof.edited) {
+		return errInvalidOverlay
 	}
 	if shareSymbols && symbolCount > 0 {
 		// Copy once, at exact size, in emission order. Rebind the evidence
@@ -1863,7 +1890,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			if err != nil {
 				return err
 			}
-			fileWarnings = append(fileWarnings, diagnostics.Warnings...)
+			fileWarnings = mergeRustWarnings(fileWarnings, diagnostics.Warnings)
 			relationFailures = diagnostics.Failures
 		} else {
 			if err := forEachRelation(ctx, sc.key, files, recordsByFile, cancellableRead, precomputedImports, spec, workers, relationsShouldStop, func(r RelationRecord) {
@@ -7218,7 +7245,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		// reducer sees producers in file, symbol and returnFlowCalls order.
 		// Forward references may span the entire scan. Limit retained edges
 		// across all files together, including a single high-fan-in callee.
-		pending := dataFlowBuffer{budget: dataFlowBufferBudget}
+		pending := dataFlowBuffer{budget: spec.flowBufferBudget}
 		defer func() {
 			if err := pending.close(); err != nil {
 				relationErr = errors.Join(relationErr, fmt.Errorf("clean up pending data flows: %w", err))

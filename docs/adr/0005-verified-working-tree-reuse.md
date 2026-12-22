@@ -55,11 +55,12 @@ check them again.
 Verified queries can share the committed compressed snapshot and SQLite
 store. Cache misses remain possible on clean checkouts, including truncated
 listings, incomplete reads, unsupported file shapes and verification budget
-limits. A changed tree gets a fresh build with working-tree provenance.
+limits. A changed tree keeps working-tree provenance. The body-edit extension
+below describes when it can reuse file-level parse results.
 For `def`, `neighbors`, `impact` and `explain`, `worktree_snapshot` describes
 the source of the records and annotations. It is true for a fresh worktree
-read. A verified committed answer omits it, even on a cold build. Only the
-fresh reader emits `W_WORKTREE_SNAPSHOT`.
+read and for a body-edit overlay. A verified committed answer omits it,
+even on a cold build. Both working-tree paths emit `W_WORKTREE_SNAPSHOT`.
 Bulk working-tree streams, session replay restrictions, explicit cache
 disablement and the Go default with opt-in Rust are unchanged.
 
@@ -67,3 +68,29 @@ Each verification costs at least a scan of the listed bytes. The existing
 target for unchanged `def`, `impact` and `neighbors` on this repository is
 under 0.8 seconds. Timing validation and optimizing very large checkouts are
 separate work.
+
+## Extension for body-only edits
+
+The Go host treats a raw source mismatch as a candidate for a one-request
+overlay. It loads only a complete matching committed entry with private parser
+metadata, including byte ranges, parameter types and C++ ownership. It checks
+the new bytes against the comparison, pins the remaining reads to committed
+objects, and rechecks the inputs before accepting the result. Older entries
+can still serve clean hits. Rebuild the committed index to add the metadata.
+
+Each file owns its symbol records and parser diagnostics. Changed files
+replace those contributions in path order. The host compares the declaration
+records, import bindings and source outside callable spans. It discards the
+overlay on any interface change or uncertainty. Rust receives cached symbol
+records alongside unchanged sources and must acknowledge their reuse. The
+normal engine selector still chooses Go by default and Rust on request.
+
+The dependency boundary for relations is the entire selected corpus.
+Resolution can depend on other files, negative lookups and arbitrary body
+text. A return flow can start in an unchanged file. Replaying the original
+ordered reducers from sources recovers contributions even when the committed
+evidence was truncated. It also rebuilds external endpoints, history edges,
+diagnostics and the indexes used for search. This design saves entity parsing
+and repeats resolution, including scope scans. The one-file query target is
+under 1.5 seconds against the original 7.5-second baseline. Timing validation
+remains deferred until benchmarking is requested.
