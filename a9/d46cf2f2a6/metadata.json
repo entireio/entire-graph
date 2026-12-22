@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "a9d46cf2f2a6",
+  "strategy": "manual-commit",
+  "branch": "codex/3341-graph-ranking",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/search.md",
+    "internal/cli/search_graphrank_test.go",
+    "internal/sem/search_graphrank.go",
+    "internal/sem/search_graphrank_test.go",
+    "internal/sem/search_store_lazy_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a9/d46cf2f2a6/0/metadata.json",
+      "transcript": "/a9/d46cf2f2a6/0/full.jsonl",
+      "compact_transcript": "/a9/d46cf2f2a6/0/transcript.jsonl",
+      "content_hash": "/a9/d46cf2f2a6/0/content_hash.txt",
+      "prompt": "/a9/d46cf2f2a6/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 9307,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2079833,
+    "output_tokens": 2851,
+    "api_call_count": 9
+  },
+  "redaction": {
+    "replacements": 1765,
+    "layers": {
+      "betterleaks": 26,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 6,
+      "credentialed_uri": 0,
+      "entropy": 1768,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
