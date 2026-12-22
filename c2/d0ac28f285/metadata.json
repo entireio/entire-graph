@@ -2,8 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "c2d0ac28f285",
   "strategy": "manual-commit",
-  "branch": "codex/3338-js-vue-resolution",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "internal/sem/provider.go",
     "internal/sem/testdata/vue-resolution/src/api/index.js",
@@ -22,6 +21,13 @@
       "compact_transcript": "/c2/d0ac28f285/0/transcript.jsonl",
       "content_hash": "/c2/d0ac28f285/0/content_hash.txt",
       "prompt": "/c2/d0ac28f285/0/prompt.txt"
+    },
+    {
+      "metadata": "/c2/d0ac28f285/1/metadata.json",
+      "transcript": "/c2/d0ac28f285/1/full.jsonl",
+      "compact_transcript": "/c2/d0ac28f285/1/transcript.jsonl",
+      "content_hash": "/c2/d0ac28f285/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
@@ -32,14 +38,14 @@
     "api_call_count": 61
   },
   "redaction": {
-    "replacements": 1405,
+    "replacements": 1591,
     "layers": {
       "betterleaks": 22,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 6,
+      "credential_value": 8,
       "credentialed_uri": 0,
-      "entropy": 1412,
+      "entropy": 1596,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
