@@ -2,8 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "ae400f21f35e",
   "strategy": "manual-commit",
-  "branch": "codex/3343-go-dispatch",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "docs/semantic-provider-requirements.md",
     "internal/sem/cache_engine_test.go",
@@ -34,24 +33,31 @@
       "compact_transcript": "/ae/400f21f35e/0/transcript.jsonl",
       "content_hash": "/ae/400f21f35e/0/content_hash.txt",
       "prompt": "/ae/400f21f35e/0/prompt.txt"
+    },
+    {
+      "metadata": "/ae/400f21f35e/1/metadata.json",
+      "transcript": "/ae/400f21f35e/1/full.jsonl",
+      "compact_transcript": "/ae/400f21f35e/1/transcript.jsonl",
+      "content_hash": "/ae/400f21f35e/1/content_hash.txt",
+      "prompt": "/ae/400f21f35e/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 11338,
+    "input_tokens": 173052,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 1621114,
-    "output_tokens": 2022,
-    "api_call_count": 13
+    "cache_read_tokens": 10350008,
+    "output_tokens": 27700,
+    "api_call_count": 90
   },
   "redaction": {
-    "replacements": 1313,
+    "replacements": 1471,
     "layers": {
       "betterleaks": 20,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 6,
       "credentialed_uri": 0,
-      "entropy": 1322,
+      "entropy": 1480,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
