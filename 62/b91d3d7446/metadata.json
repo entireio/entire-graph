@@ -1,0 +1,82 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "62b91d3d7446",
+  "strategy": "manual-commit",
+  "branch": "codex/restack-local",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/js_scopes.go",
+    "internal/sem/model.go",
+    "internal/sem/parser.go",
+    "internal/sem/provider.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/testdata/vue-script/Block.js",
+    "internal/sem/testdata/vue-script/First.vue",
+    "internal/sem/testdata/vue-script/Mixed.vue",
+    "internal/sem/testdata/vue-script/Namespace.ts",
+    "internal/sem/testdata/vue-script/Options.vue",
+    "internal/sem/testdata/vue-script/Plain.vue.js",
+    "internal/sem/testdata/vue-script/Scope.vue",
+    "internal/sem/testdata/vue-script/Second.vue",
+    "internal/sem/testdata/vue-script/Setup.vue",
+    "internal/sem/testdata/vue-script/Shadow.vue",
+    "internal/sem/testdata/vue-script/clock.js",
+    "internal/sem/testdata/vue-script/lib.js",
+    "internal/sem/testdata/vue-script/local.js",
+    "internal/sem/testdata/vue-script/shared.js",
+    "internal/sem/testdata/vue-script/store.ts",
+    "internal/sem/testdata/vue-script/tsconfig.json",
+    "internal/sem/testdata/vuecorpus/README.md",
+    "internal/sem/testdata/vuecorpus/score.json",
+    "internal/sem/types.go",
+    "internal/sem/vue.go",
+    "internal/sem/vue_script.go",
+    "internal/sem/vue_script_test.go",
+    "internal/sem/vue_test.go",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/fsharp.rs",
+    "rust/graph-core/src/edges/full_c.rs",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/full_calls/direct.rs",
+    "rust/graph-core/src/edges/js_calls.rs",
+    "rust/graph-core/src/edges/vue.rs",
+    "rust/graph-core/src/fallback/vue.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/shared/relations.rs",
+    "rust/graph-core/src/symbols.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs",
+    "rust/graph-core/src/syntax/vue.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/62/b91d3d7446/0/metadata.json",
+      "transcript": "/62/b91d3d7446/0/full.jsonl",
+      "compact_transcript": "/62/b91d3d7446/0/transcript.jsonl",
+      "content_hash": "/62/b91d3d7446/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 12699,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2720940,
+    "output_tokens": 2296,
+    "api_call_count": 12
+  },
+  "redaction": {
+    "replacements": 2817,
+    "layers": {
+      "betterleaks": 26,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 14,
+      "credentialed_uri": 0,
+      "entropy": 2812,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
