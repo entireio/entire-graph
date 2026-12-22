@@ -5616,6 +5616,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		}
 	}
 	manifestImports := buildManifestImportResolver(files, readContent, shouldStop)
+	templates := vueTemplates{records: recordsByFile, files: knownFiles, read: readContent, manifests: manifestImports, full: spec.name == ProfileFull}
 	// Vue merges a component's mixins and extends base into the component, so
 	// their methods answer `this.x()` unless the component defines x itself.
 	// Merging them here, before any worker reads the map, lets receiver
@@ -5638,7 +5639,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	// helpers); nil when the repository has no Vuex store.
 	var vuex *vuexStore
 	if needsCallScan {
-		vuex = buildVuexStore(files, recordsByFile, readContent, knownFiles, manifestImports, shouldStop)
+		vuex = templates.buildRegistries(ctx, files, shouldStop)
 	}
 	// Build package scopes, explicit method sets and typed receiver plans once
 	// before the per-file workers start reading them.
@@ -5761,10 +5762,12 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				imports = importsFor(file.Path, content)
 			}
 		}
+		var vueRaw string
 		if vueFile && readRawContent != nil {
 			// <script src="./x.js"> imports the component's script; the tag is
 			// blank in the script view, so its src comes from the raw file.
 			if raw, ok := readRawContent(file.Path); ok {
+				vueRaw = raw
 				imports = append(imports, vueScriptSources(raw)...)
 			}
 		}
@@ -6120,6 +6123,12 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					}},
 					WarningCodes: []string{"WEAK_PATTERN"},
 				})
+			}
+		}
+		var renders vueRenders
+		if vueRaw != "" && fileNeedsCallScan {
+			if owner, ok := vueComponentRecord(recordsByFile[file.Path]); ok {
+				renders = templates.scan(workerCtx, owner, vueRaw, content, jsScan, stores, emit, emitChannels)
 			}
 		}
 		vuexFile := vuex != nil && needsCallScan && jsImporterExtension(filepath.Ext(file.Path))
@@ -6878,7 +6887,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				for _, owner := range owners {
 					receiver := from
 					receiver.ContainerID = owner
-					if from.vue != nil && from.vue.members == nil && (vueFile || external) {
+					if from.vue.componentMember() && (vueFile || external) {
 						vueOptionRelations(from, block, methodsByContainer[owner], send)
 					}
 					for _, r := range receiverCallRelations(receiver, body, methodsByContainer, superContainerByID, implementersByContainer, symbolsByShortName, returnTypesBySymbolNameAndFile, returnTypesBySymbolNameAndDir, importsByName, manifestImports.goModules, goFileImportIndex, pkgVarTypesByDir[filepath.ToSlash(filepath.Dir(file.Path))], phpPropTypes, kotlinPropTypes, typeScriptPropTypes, fieldsByContainer, swiftTypes) {
@@ -7096,7 +7105,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 						if typeLikeKind(to.Kind) {
 							relType = "CONSTRUCTS"
 						}
-						emit(RelationRecord{
+						edge := RelationRecord{
 							RecordType:    "relation",
 							FromID:        fileSource.ID,
 							ToID:          to.ID,
@@ -7112,7 +7121,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 								Detail:   name,
 							}},
 							WarningCodes: []string{},
-						})
+						}
+						renders.merge(&edge)
+						emit(edge)
 					}
 					for _, relation := range pythonIncompleteAliasExternal {
 						emit(relation)
@@ -7121,6 +7132,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			}
 		}
 
+		renders.flush(emit)
 		if needsTypes {
 			for _, r := range typeRelationsForFile(repoKey, file, content, recordsByFile[file.Path], symbolsByShortName) {
 				if r.Type == "EXTENDS" || r.Type == "IMPLEMENTS" {
@@ -24900,30 +24912,50 @@ func importedJavaScriptNames(content string) map[string][]string {
 }
 
 func jsNamesAndAliases(content string) (map[string][]string, map[string]string) {
+	return jsImportBindings(content, false)
+}
+
+func jsImportBindings(content string, forTemplate bool) (map[string][]string, map[string]string) {
 	aliases := map[string]string{}
 	imports := map[string][]string{}
 	constants := staticJSStringConstants(content)
 	add := func(local, module string) {
 		local = strings.TrimSpace(local)
 		module = strings.TrimSpace(module)
+		if prev, exists := imports[local]; exists && prev == nil {
+			return
+		}
 		if local != "" && module != "" {
 			imports[local] = append(imports[local], module)
 		}
+	}
+	// Only a default import denotes the SFC itself. Keep other local
+	// names present but unresolved so they still shadow global tags.
+	addMember := func(original, local, module string) {
+		if forTemplate && original != "default" {
+			if local != "" {
+				imports[local] = nil
+			}
+			return
+		}
+		add(local, module)
 	}
 	if strings.Contains(content, "import") {
 		for _, m := range jsAsyncComponent.FindAllStringSubmatch(content, -1) {
 			add(m[1], m[2])
 		}
-		for _, option := range jsComponentsOption.FindAllStringSubmatch(content, -1) {
-			for _, m := range jsAsyncOption.FindAllStringSubmatch(option[1], -1) {
-				add(m[1], m[2])
+		if !forTemplate {
+			for _, option := range jsComponentsOption.FindAllStringSubmatch(content, -1) {
+				for _, m := range jsAsyncOption.FindAllStringSubmatch(option[1], -1) {
+					add(m[1], m[2])
+				}
 			}
 		}
 	}
 	for _, match := range importedJavaScriptNamesNamedImport.FindAllStringSubmatch(content, -1) {
 		for _, item := range strings.Split(match[1], ",") {
 			original, local := javascriptImportNames(item)
-			add(local, match[2])
+			addMember(original, local, match[2])
 			if original != local {
 				aliases[local] = original
 			}
@@ -24935,11 +24967,12 @@ func jsNamesAndAliases(content string) (map[string][]string, map[string]string) 
 		aliases[match[1]] = "default"
 	}
 	for _, match := range importedJavaScriptNamesNamespaceImport.FindAllStringSubmatch(content, -1) {
-		add(match[1], match[2])
+		addMember("*", match[1], match[2])
 	}
 	for _, match := range importedJavaScriptNamesRequireNamed.FindAllStringSubmatch(content, -1) {
 		for _, item := range strings.Split(match[1], ",") {
-			add(javascriptImportedLocalName(item), match[2])
+			original, local := javascriptImportNames(item)
+			addMember(original, local, match[2])
 		}
 	}
 	for _, match := range importedJavaScriptNamesRequireDefault.FindAllStringSubmatch(content, -1) {
@@ -24954,7 +24987,8 @@ func jsNamesAndAliases(content string) (map[string][]string, map[string]string) 
 			continue
 		}
 		for _, item := range strings.Split(match[1], ",") {
-			add(javascriptImportedLocalName(item), module)
+			original, local := javascriptImportNames(item)
+			addMember(original, local, module)
 		}
 	}
 	for _, match := range importedJavaScriptNamesRequireDefaultExpr.FindAllStringSubmatch(content, -1) {

@@ -19,7 +19,11 @@ pub struct CppMetadata {
 
 #[derive(Debug, Clone)]
 pub enum VueDeclaration {
-    Method,
+    Method {
+        template: bool,
+    },
+    Option,
+    TemplateNames(Vec<String>),
     Computed,
     Watch(String),
     Factory {
@@ -84,6 +88,12 @@ pub struct File {
     pub content: Vec<u8>,
     #[serde(skip)]
     pub script_sources: Vec<String>,
+    #[serde(skip)]
+    pub vue_template: Vec<u8>,
+    #[serde(skip)]
+    pub vue_blocks: Vec<crate::fallback::vue::TemplateBlock>,
+    #[serde(skip)]
+    pub vue_setup: Option<std::ops::Range<usize>>,
     #[serde(skip)]
     pub skip: bool,
     #[serde(skip)]

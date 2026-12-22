@@ -51,7 +51,7 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
         }
     };
     match lang {
-        "Java" | "Groovy" | "TypeScript" | "JavaScript" | "PHP" => {
+        "Java" | "Groovy" | "TypeScript" | "JavaScript" | "Vue" | "PHP" => {
             let signature = strip_generics(&symbol.signature);
             if let Some(c) = re!(r"(?is)\bextends\b(.*?)(?:\bimplements\b|$)").captures(&signature)
             {
@@ -301,7 +301,7 @@ impl<'a> Index<'a> {
             }
         }
     }
-    pub(super) fn inheritance(&self, calls: &Calls<'_>, emit: &mut dyn FnMut(Relation)) {
+    pub(in crate::edges) fn inheritance(&self, calls: &Calls<'_>, emit: &mut dyn FnMut(Relation)) {
         for base in self
             .bases
             .get(calls.source.path.as_str())

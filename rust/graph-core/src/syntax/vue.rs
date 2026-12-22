@@ -97,10 +97,27 @@ pub(super) fn declarations(root: Node, src: &[u8], inline: bool, entities: &mut 
         if obj.ty() != b"object" {
             continue;
         }
+        // Ordinary modules expose methods registrations and setup's direct
+        // return object, not every helper declared in the file.
+        let module: HashMap<_, _> = entities
+            .iter()
+            .filter(|e| e.kind == "function" && !e.local)
+            .map(|e| (e.name.clone(), e.source_start_byte))
+            .collect();
+        let mut public = HashMap::new();
+        let mut setup = HashMap::new();
         for option in obj.children() {
+            let (name, func) = if option.ty() == b"pair" {
+                (option.field(b"key"), option.field(b"value"))
+            } else {
+                (option.field(b"name"), Some(option))
+            };
+            if let Some(f) = func.filter(|_| name.is_some_and(|k| k.text(src) == b"setup")) {
+                setup = setup_members(f, src, module.clone());
+            }
             if option.ty() == b"method_definition" {
                 if let Some(&i) = at.get(&option.start()) {
-                    entities[i].vue = Some(Box::new(VueDeclaration::Method))
+                    entities[i].vue = Some(Box::new(VueDeclaration::Option))
                 }
                 continue;
             }
@@ -114,13 +131,16 @@ pub(super) fn declarations(root: Node, src: &[u8], inline: bool, entities: &mut 
             let Some(group) = option.field(b"value").filter(|n| n.ty() == b"object") else {
                 continue;
             };
+            if section == b"methods" {
+                object_members(group, src, &mut public, &module, &mut vec![], false);
+            }
             for item in group.children() {
                 if item.ty() == b"method_definition" {
                     if let Some(&i) = at.get(&item.start()) {
                         entities[i].vue = Some(Box::new(if section == b"computed" {
                             VueDeclaration::Computed
                         } else {
-                            VueDeclaration::Method
+                            VueDeclaration::Method { template: false }
                         }))
                     }
                 } else if inline && section == b"watch" {
@@ -136,7 +156,41 @@ pub(super) fn declarations(root: Node, src: &[u8], inline: bool, entities: &mut 
                 }
             }
         }
+        // The setup result shadows methods regardless of option order. Only
+        // expose a method to templates if it survives this merge.
+        public.extend(setup);
+        for (name, pos) in public {
+            let Some(&i) = at.get(&pos) else { continue };
+            if matches!(entities[i].kind.as_str(), "function" | "method") {
+                match entities[i].vue.as_deref_mut() {
+                    None => {
+                        entities[i].vue = Some(Box::new(VueDeclaration::TemplateNames(vec![name])))
+                    }
+                    Some(VueDeclaration::TemplateNames(names)) => names.push(name),
+                    Some(VueDeclaration::Method { template }) => *template = true,
+                    _ => {}
+                }
+            }
+        }
     }
+}
+
+// Retain declaration offsets so returned aliases and shadowing work for
+// template refs and template handlers alike.
+pub(super) fn setup_members(
+    f: Node,
+    src: &[u8],
+    mut locals: HashMap<String, usize>,
+) -> HashMap<String, usize> {
+    for arg in super::js_scopes::binding_names(
+        src,
+        f.field(b"parameters").or_else(|| f.field(b"parameter")),
+    ) {
+        locals.remove(arg);
+    }
+    let mut setup = HashMap::new();
+    returned(f, src, &mut setup, locals, &mut vec![], true);
+    setup
 }
 
 fn text(n: Node, src: &[u8]) -> String {
@@ -196,7 +250,7 @@ fn stores(
         if def.ty() == b"object" {
             options(def, src, true, &mut members, arrows)
         } else {
-            returned(def, src, &mut members, arrows)
+            returned(def, src, &mut members, HashMap::new(), arrows, false)
         }
         for item in &arrows[start..] {
             owners.insert(item.start(), text(name, src));
@@ -341,9 +395,15 @@ fn branch_returns(node: Node) -> bool {
 }
 
 // Do not expose nested helpers or private declarations omitted from return.
-fn returned(f: Node, src: &[u8], members: &mut HashMap<String, usize>, arrows: &mut Vec<Node>) {
+fn returned(
+    f: Node,
+    src: &[u8],
+    members: &mut HashMap<String, usize>,
+    mut locals: HashMap<String, usize>,
+    arrows: &mut Vec<Node>,
+    setup: bool,
+) {
     let Some(body) = f.field(b"body") else { return };
-    let mut locals = HashMap::new();
     let mut computed = Vec::new();
     let mut remember = |n: Node| {
         if let Some(k) = n.field(b"name").filter(|k| k.ty() == b"identifier") {
@@ -354,6 +414,11 @@ fn returned(f: Node, src: &[u8], members: &mut HashMap<String, usize>, arrows: &
                 .is_some_and(|f| f.text(src) == b"computed")
             {
                 computed.push(n)
+            }
+        } else {
+            // A pattern shadows module handlers without providing a known callable.
+            for name in super::js_scopes::binding_names(src, n.field(b"name")) {
+                locals.remove(name);
             }
         }
     };
@@ -387,6 +452,22 @@ fn returned(f: Node, src: &[u8], members: &mut HashMap<String, usize>, arrows: &
     let Some(obj) = obj.filter(|n| n.ty() == b"object") else {
         return;
     };
+    object_members(obj, src, members, &locals, arrows, setup);
+    arrows.extend(
+        computed
+            .into_iter()
+            .filter(|n| members.values().any(|&offset| offset == n.start())),
+    );
+}
+
+fn object_members(
+    obj: Node,
+    src: &[u8],
+    members: &mut HashMap<String, usize>,
+    locals: &HashMap<String, usize>,
+    arrows: &mut Vec<Node>,
+    setup: bool,
+) {
     // A spread or dynamic property can replace every earlier binding.
     // Explicit keys overwrite only themselves, even for unresolved values.
     for n in obj.children() {
@@ -429,6 +510,9 @@ fn returned(f: Node, src: &[u8], members: &mut HashMap<String, usize>, arrows: &
             b"shorthand_property_identifier" => {
                 if let Some(&offset) = locals.get(&name) {
                     members.insert(name, offset);
+                } else if setup {
+                    // Even a non-callable setup value hides a method of that name.
+                    members.insert(name, usize::MAX);
                 }
             }
             b"method_definition" => {
@@ -441,14 +525,11 @@ fn returned(f: Node, src: &[u8], members: &mut HashMap<String, usize>, arrows: &
                     members.insert(name, n.start());
                 } else if let Some(&offset) = locals.get(&text(v, src)) {
                     members.insert(name, offset);
+                } else if setup {
+                    members.insert(name, usize::MAX);
                 }
             }
             _ => {}
         }
     }
-    arrows.extend(
-        computed
-            .into_iter()
-            .filter(|n| members.values().any(|&offset| offset == n.start())),
-    );
 }

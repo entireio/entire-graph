@@ -113,8 +113,6 @@ impl Calls<'_> {
                 },
                 emit,
             );
-        } else {
-            index.inheritance(self, emit);
         }
     }
 
