@@ -76,7 +76,8 @@ import (
 // v51 includes JSX and TSX component render calls.
 // v52 retires incomplete Vue script ownership, symbols and calls.
 // v53 retires incomplete Vue store declarations and member targets.
-const searchSnapshotCacheVersion = "search-snapshot-v53-" + IdentityRevision
+// v54 adds Vue template calls and events.
+const searchSnapshotCacheVersion = "search-snapshot-v54-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`

@@ -68,6 +68,11 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                         let view = fallback::vue::view(&f.content);
                         f.content = view.script;
                         f.script_sources = view.sources;
+                        if !syntax_only && !view.blocks.is_empty() {
+                            f.vue_blocks = view.blocks;
+                            f.vue_setup = view.setup;
+                            f.vue_template = view.markup;
+                        }
                     }
                     f.failures.extend(parsed.failures);
                     if !syntax_only {

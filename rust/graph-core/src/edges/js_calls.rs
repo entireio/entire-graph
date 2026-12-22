@@ -278,16 +278,17 @@ mod tests {
         };
         let mut bindings = imports::Bindings::new();
         let scan = |bindings: &imports::Bindings| {
-            Scan::scan(
+            Scan::new(
                 &file,
                 &collisions(&file, bindings),
                 None,
                 &mut Vec::new(),
                 None,
+                None,
             )
             .unwrap()
         };
-        assert!(Scan::needs_namespace_scan(&file));
+        assert!(Scan::needs_namespace(&file));
         assert!(scan(&bindings).bare.is_empty());
         bindings.insert("second".into(), imports::Binding::default());
         let result = scan(&bindings);

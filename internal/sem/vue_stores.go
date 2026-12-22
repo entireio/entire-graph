@@ -96,7 +96,7 @@ func vueStoreDeclarations(root *sitter.Node, src []byte, inline bool, mark func(
 			if fn.Type() == "object" {
 				options(fn, members)
 			} else {
-				vueReturnedMembers(fn, src, members, arrow)
+				vueReturnedMembers(fn, src, members, map[string]int{}, arrow, false)
 			}
 		}
 		if pinia || len(members) > 0 {
@@ -240,12 +240,11 @@ func vueBranchReturns(node *sitter.Node) bool {
 
 // Only a directly returned property exposes a local declaration. Nested helpers
 // and names absent from the return object remain private.
-func vueReturnedMembers(fn *sitter.Node, src []byte, members map[string]int, arrow func(*sitter.Node, *sitter.Node)) {
+func vueReturnedMembers(fn *sitter.Node, src []byte, members, locals map[string]int, arrow func(*sitter.Node, *sitter.Node), setup bool) {
 	body := fn.ChildByFieldName("body")
 	if !validNode(body) {
 		return
 	}
-	locals := map[string]int{}
 	var computed []*sitter.Node
 	remember := func(n *sitter.Node) {
 		if name := n.ChildByFieldName("name"); validNode(name) && name.Type() == "identifier" {
@@ -254,6 +253,11 @@ func vueReturnedMembers(fn *sitter.Node, src []byte, members map[string]int, arr
 				if callee := value.ChildByFieldName("function"); validNode(callee) && callee.Content(src) == "computed" {
 					computed = append(computed, n)
 				}
+			}
+		} else {
+			// Destructuring shadows module handlers without supplying a known callable.
+			for _, binding := range jsPatternBindingNames(name, src) {
+				delete(locals, binding)
 			}
 		}
 	}
@@ -291,6 +295,20 @@ func vueReturnedMembers(fn *sitter.Node, src []byte, members map[string]int, arr
 	if !validNode(obj) || obj.Type() != "object" {
 		return
 	}
+	vueObjectMembers(obj, src, members, locals, arrow, setup)
+	for _, n := range computed {
+		for _, offset := range members {
+			if offset == int(n.StartByte()) {
+				arrow(n, n.ChildByFieldName("name"))
+				break
+			}
+		}
+	}
+}
+
+// Public names can be aliases. Retain the declaration offset so a same-named
+// helper in another scope cannot become the target of a template or store call.
+func vueObjectMembers(obj *sitter.Node, src []byte, members, locals map[string]int, arrow func(*sitter.Node, *sitter.Node), setup bool) {
 	// Object properties apply left to right. A spread or dynamic key can
 	// replace any prior binding. A later explicit property establishes its
 	// own binding even when its value cannot be resolved.
@@ -333,6 +351,9 @@ func vueReturnedMembers(fn *sitter.Node, src []byte, members map[string]int, arr
 		case "shorthand_property_identifier":
 			if offset, ok := locals[name]; ok {
 				members[name] = offset
+			} else if setup {
+				// Even a non-callable setup value hides a method of that name.
+				members[name] = -1
 			}
 		case "method_definition":
 			members[name] = int(n.StartByte())
@@ -346,14 +367,8 @@ func vueReturnedMembers(fn *sitter.Node, src []byte, members map[string]int, arr
 				members[name] = int(n.StartByte())
 			} else if offset, ok := locals[value.Content(src)]; ok {
 				members[name] = offset
-			}
-		}
-	}
-	for _, n := range computed {
-		for _, offset := range members {
-			if offset == int(n.StartByte()) {
-				arrow(n, n.ChildByFieldName("name"))
-				break
+			} else if setup {
+				members[name] = -1
 			}
 		}
 	}

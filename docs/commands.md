@@ -45,11 +45,20 @@ uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.
 
+For Vue single-file components, a resolved component tag also creates a
+`CALLS` edge. A child’s callers include the enclosing component, even inside
+slots. Full snapshots record each opening tag as `render_site` evidence on
+that edge, following ordinary calls and subject to the eight-item limit.
+Native elements and ambiguous registrations produce no render edge.
+Template handlers can resolve independently of the child. Parent listeners
+use `LISTENS_ON` and inline emissions use `EMITS`.
+
 For a JavaScript, TypeScript or Vue symbol, the same answers add a
 `W_INVENTORY_MENTIONS_UNMODELLED` warning and line when the symbol is mentioned
-by name where calls are not modelled: in files the graph keeps only as inventory
+by name in a source with incomplete call coverage. This includes inventory files
 (Svelte, Astro, HTML, Handlebars, Pug, CoffeeScript, LiveScript, Elm, Mint), or
-in a Vue component's template or unsupported script. The warning names files
+a Vue template or unsupported script. A resolved tag may also appear in the
+warning because the scan includes other expressions. The warning names files
 to check for missing callers. This bounded text scan can match comments or
 unrelated symbols of the same name. It reports skipped files and exhausted
 scan budgets even when no mention was found.

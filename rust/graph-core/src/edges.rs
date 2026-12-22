@@ -163,9 +163,9 @@ pub fn resolve_masked(
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
     let modules = modules::Modules::new(inv);
-    let vue = vue::Vue::new(inv, &modules);
+    let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
-    let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
+    let mut vue_scripts = std::mem::take(&mut vue.scripts);
     let go = inv.full.then(|| {
         let mut go = full_go::Index::new(inv);
         go.index_dispatch(inv, masks, emit);
@@ -177,43 +177,54 @@ pub fn resolve_masked(
     // Reopened namespaces need a workspace-wide index before the first
     // file emits calls. Keep their imports until that file's turn so its
     // namespace and store bindings share one scope walk, even on timeout.
-    let mut prepare =
-        |f: &File, source: &str, namespace: bool, output: &mut dyn FnMut(Relation)| {
-            let bindings = imports::scan(f, source, &modules, output);
-            let mut stores = vue.store_imports(f, &bindings);
-            let collisions = js_calls::collisions(f, &bindings);
-            let scan = if namespace || !collisions.is_empty() || !stores.factories.is_empty() {
-                let track = (!stores.factories.is_empty()).then_some(&mut stores);
-                Scan::scan(
-                    f,
-                    &collisions,
-                    inv.scope_timeout.as_ref(),
-                    &mut failures,
-                    track,
-                )
-            } else {
-                None
-            };
-            (bindings, stores, scan)
+    let mut prepare = |f: &File,
+                       source: &str,
+                       namespace: bool,
+                       refs: Option<&mut crate::syntax::js_scopes::VueScript>,
+                       output: &mut dyn FnMut(Relation)| {
+        let bindings = imports::scan(f, source, &modules, output);
+        let mut stores = vue.store_imports(f, &bindings);
+        let collisions = js_calls::collisions(f, &bindings);
+        let scan = if namespace || !collisions.is_empty() || !stores.factories.is_empty() {
+            let track = (!stores.factories.is_empty()).then_some(&mut stores);
+            Scan::new(
+                f,
+                &collisions,
+                inv.scope_timeout.as_ref(),
+                &mut failures,
+                track,
+                refs,
+            )
+        } else {
+            None
         };
+        (bindings, stores, scan)
+    };
     let mut js_scans = js_calls::Scans::new();
     let mut prepared = HashMap::new();
-    for f in inv
-        .files
-        .iter()
-        .filter(|f| !f.skip && Scan::needs_namespace_scan(f))
-    {
+    for f in &inv.files {
+        if f.skip
+            || !(Scan::needs_namespace(f)
+                || Scan::is_jsx(f)
+                || vue_scripts.contains_key(f.path.as_str()))
+        {
+            continue;
+        }
         let mut imports = Vec::new();
-        let (bindings, stores, scan) =
-            prepare(f, &String::from_utf8_lossy(&f.content), true, &mut |r| {
-                imports.push(r)
-            });
+        let (bindings, stores, scan) = prepare(
+            f,
+            &String::from_utf8_lossy(&f.content),
+            true,
+            vue_scripts.get_mut(f.path.as_str()),
+            &mut |r| imports.push(r),
+        );
         if let Some(scan) = scan {
             js_scans.insert(f.path.as_str(), scan);
         }
         prepared.insert(f.path.as_str(), (bindings, stores, imports));
     }
 
+    let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -255,7 +266,7 @@ pub fn resolve_masked(
                 imports.into_iter().for_each(&mut *emit);
                 (bindings, stores)
             } else {
-                let (bindings, stores, scan) = prepare(f, &source, false, emit);
+                let (bindings, stores, scan) = prepare(f, &source, false, None, emit);
                 if let Some(scan) = scan {
                     js_scans.insert(f.path.as_str(), scan);
                 }
@@ -284,6 +295,10 @@ pub fn resolve_masked(
             .collect();
         if !stores.factories.is_empty() {
             vue.store_uses(f, &mut stores, emit);
+        }
+        let mut vue_renders = vue::templates::Renders::default();
+        if f.language == "Vue" {
+            vue_renders = vue.templates(inv, &modules, f, &bindings, &stores, &vue_scripts, emit);
         }
         let calls = Calls {
             stores: &stores,
@@ -512,9 +527,15 @@ pub fn resolve_masked(
             calls.scan_profile(extra.as_ref(), None, &top, 0, &mut |mut r| {
                 if let Some(owner) = component.filter(|_| r.from_id == f.id) {
                     r.from_id = owner.id.clone();
+                    vue_renders.merge(&mut r);
                 }
                 emit(r)
             });
+            // Finish top-level calls (including Vue renders) before class edges.
+            vue_renders.flush(emit);
+            if let Some(index) = &extra {
+                index.inheritance(&calls, emit);
+            }
         }
         if inv.full {
             if let Some(owner) = component {

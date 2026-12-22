@@ -217,6 +217,34 @@ func vueOpenTag(content string, at int) (name, attrs string, end int, selfClosin
 	return "", "", 0, false, false
 }
 
+// Only native spellings enter RCDATA or raw text. A component such as
+// <Title> can still have normal children. Neither comments nor tag-like
+// strings in the text can open a new block or end an enclosing template.
+func vueRawText(name string) bool {
+	switch name {
+	case "textarea", "title", "script", "style", "iframe", "noscript", "xmp", "noembed", "noframes":
+		return true
+	}
+	return false
+}
+
+func vueRawTextEnd(text, name string, start int) int {
+	for {
+		offset := strings.Index(text[start:], "</")
+		if offset < 0 {
+			return len(text)
+		}
+		start += offset + 2
+		end := start + len(name)
+		if end <= len(text) && strings.EqualFold(text[start:end], name) && vueTagNameEnds(text, end) {
+			if gt := strings.IndexByte(text[end:], '>'); gt >= 0 {
+				return end + gt + 1
+			}
+			return len(text)
+		}
+	}
+}
+
 // vueBlockEnd returns the start and end of the closing tag for a top-level
 // block named name whose opening tag ends at from. Same-name tags nest (a
 // <template> holds <template v-slot> children); raw-text blocks like <style>
@@ -269,6 +297,8 @@ func vueBlockEnd(content, lower, name string, from int) (int, int) {
 			}
 			if tag == name && !selfClosing {
 				depth++
+			} else if name == "template" && !selfClosing && vueRawText(content[i+1:i+1+len(tag)]) {
+				end = vueRawTextEnd(content, tag, end)
 			}
 			i = end
 		default:
@@ -542,7 +572,7 @@ func vueComponentParents(files []FileRecord, recordsByFile map[string][]SymbolRe
 		}
 		if optionsPath != file.Path {
 			for _, member := range recordsByFile[optionsPath] {
-				if member.vue != nil && member.vue.members == nil {
+				if member.vue.componentMember() {
 					external(component, member)
 				}
 			}
@@ -771,11 +801,10 @@ var (
 	vuexMemberObjectRe  = regexp.MustCompile(`(?:\b(?:const|let|var)\s+(actions|mutations|getters)\s*=\s*\{|(?:^|[\s,{])(actions|mutations|getters)\s*:\s*\{)`)
 )
 
-// buildVuexStore indexes the repository's Vuex store, or returns nil when there
-// is none. Only a repository with Vue components is searched, and a root must be
-// Vuex's own (`new Vuex.Store(`, or `createStore(` in a file importing vuex), so
-// repositories without Vuex, Redux ones included, pay nothing.
-func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent contentReader, knownFiles map[string]bool, manifestImports manifestImportResolver, stop func() bool) *vuexStore {
+// buildRegistries indexes global component names and Vuex roots together.
+// A Vue project only needs one script read per file for these lookups.
+// The store remains nil unless the script constructs a Vuex store.
+func (v *vueTemplates) buildRegistries(ctx context.Context, files []FileRecord, stop func() bool) *vuexStore {
 	hasComponents := false
 	for _, file := range files {
 		if file.Language == "Vue" {
@@ -786,17 +815,22 @@ func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord,
 	if !hasComponents {
 		return nil
 	}
+	v.globals = vueRegistry{}
 	store := &vuexStore{members: map[string]map[string]SymbolRecord{}, namespaceOf: map[string]string{}}
 	found := false
 	for _, file := range files {
 		if stop != nil && stop() {
 			return nil
 		}
-		if !jsLikeExtension(filepath.Ext(file.Path)) {
+		if !jsImporterExtension(filepath.Ext(file.Path)) {
 			continue
 		}
-		content, ok := readContent(file.Path)
-		if !ok || !strings.Contains(content, "Store") {
+		content, ok := v.read(file.Path)
+		if !ok {
+			continue
+		}
+		v.register(ctx, file.Path, content)
+		if file.Language == "Vue" || !strings.Contains(content, "Store") {
 			continue
 		}
 		code := stripCodeLiteralsAndComments(content)
@@ -804,7 +838,7 @@ func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord,
 			continue
 		}
 		found = true
-		modules := store.index("", content, recordsByFile[file.Path])
+		modules := store.index("", content, v.records[file.Path])
 		if len(modules) == 0 {
 			continue
 		}
@@ -812,26 +846,26 @@ func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord,
 		for _, module := range modules {
 			namespace := module.name
 			for _, spec := range imports[module.local] {
-				target, ok := resolveLocalImport(file.Path, spec, knownFiles)
+				target, ok := resolveLocalImport(file.Path, spec, v.files)
 				if !ok {
-					resolved, manifestOK := manifestImports.resolve(file.Path, spec)
+					resolved, manifestOK := v.manifests.resolve(file.Path, spec)
 					target, ok = resolved.Path, manifestOK
 				}
 				if !ok {
-					target, ok = vueAliasSuffixTarget(spec, knownFiles)
+					target, ok = vueAliasSuffixTarget(spec, v.files)
 				}
 				if !ok {
 					continue
 				}
-				moduleContent, readOK := readContent(target)
+				moduleContent, readOK := v.read(target)
 				if !readOK {
 					continue
 				}
 				if vuexNamespacedRe.MatchString(stripCodeLiteralsAndComments(moduleContent)) {
 					store.namespaceOf[target] = namespace
-					store.index(namespace, moduleContent, recordsByFile[target])
+					store.index(namespace, moduleContent, v.records[target])
 				} else {
-					store.index("", moduleContent, recordsByFile[target])
+					store.index("", moduleContent, v.records[target])
 				}
 				break
 			}

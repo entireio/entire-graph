@@ -202,6 +202,13 @@ impl<'a> Stores<'a> {
             Some(VueDeclaration::Factory { pinia: true, .. })
         )
     }
+    pub(crate) fn setup_local(&self, name: &str, range: &std::ops::Range<usize>) -> bool {
+        self.locals.get(name).is_some_and(|bindings| {
+            bindings
+                .iter()
+                .any(|(b, scope)| *scope < 0 && range.contains(&b.pos))
+        })
+    }
     pub(crate) fn target(
         &self,
         access: &Access,

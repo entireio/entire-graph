@@ -270,12 +270,35 @@ func readRepoFileLines(repoRoot, relPath string) ([]string, bool) {
 	return strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n"), true
 }
 
-// callEvidenceSpan extracts the caller-body span and the written call text from
-// a relation's evidence. The caller of a CALLS edge owns the evidence, so the
-// span is the caller's body or, for a render, the opening tag line.
+// Tag locations are exact, including kebab-case components and multiline
+// attributes whose handler name is absent from the opening line. Ordinary
+// call evidence retains precedence when the pair also has a script call.
+func templateCallSite(evidence []sem.Evidence, dropped int) *callSite {
+	var site *callSite
+	for _, item := range evidence {
+		if item.StartLine <= 0 {
+			continue
+		}
+		switch item.Kind {
+		case "call_site":
+			return nil
+		case "render_site", "template_call":
+			if site == nil {
+				// Sites beyond the evidence cap still contribute to the total.
+				site = &callSite{FilePath: item.FilePath, Line: item.StartLine, AdditionalSites: dropped}
+			} else {
+				site.AdditionalSites++
+			}
+		}
+	}
+	return site
+}
+
+// callEvidenceSpan extracts the caller body and written call text when
+// an ordinary call needs source recovery.
 func callEvidenceSpan(evidence []sem.Evidence) (filePath string, start, end int, token string, ok bool) {
 	for _, item := range evidence {
-		if (item.Kind != "call_site" && item.Kind != "render_site") || item.StartLine <= 0 {
+		if item.Kind != "call_site" || item.StartLine <= 0 {
 			continue
 		}
 		return item.FilePath, item.StartLine, item.EndLine, item.Detail, true
