@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "b1c97983a757",
+  "strategy": "manual-commit",
+  "branch": "codex/cor-2410-cockroachdb-sql",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "internal/sem/rust_provider_parity_test.go",
+    "rust/graph-core/src/syntax/js_scopes.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b1/c97983a757/0/metadata.json",
+      "transcript": "/b1/c97983a757/0/full.jsonl",
+      "compact_transcript": "/b1/c97983a757/0/transcript.jsonl",
+      "content_hash": "/b1/c97983a757/0/content_hash.txt",
+      "prompt": "/b1/c97983a757/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 24576,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4400097,
+    "output_tokens": 7739,
+    "api_call_count": 34,
+    "subagent_tokens": {
+      "input_tokens": 674,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 568547,
+      "output_tokens": 167,
+      "api_call_count": 3
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 2705,
+    "layers": {
+      "betterleaks": 26,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 12,
+      "credentialed_uri": 0,
+      "entropy": 2702,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

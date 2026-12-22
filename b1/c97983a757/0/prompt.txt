@@ -1,0 +1,19 @@
+<send_user_message_question_reply>
+[{"questionItemId":"[\"request_user_input_async\",\"call_c9f9e89b0be848399d39ffe7339d58c1\",0]","question":"#3342 explicitly parks compiler integration until #3343 ships and a measured inventory justifies it. Should I keep that decision gate while I implement all 11 other remaining trails?","answer":"Keep #3342 parked as written"}]
+</send_user_message_question_reply>
+
+---
+
+Did you address all trail findings?
+
+---
+
+Address the remaining three findings with subagents in parallel, push the fixes to their respective branches, and keep monitoring until all reviews have finished with zero open findings.
+
+---
+
+So all trails are ready to merge, no open findings, all evals checked and reviewed, no merge conflicts?
+
+---
+
+Use subagents in parallel to fix the CI failures, resolve all merge conflicts and address the outstanding eval concerns. Keep each trail independently verifiable, push the fixes and monitor until everything is green. Don't merge.
