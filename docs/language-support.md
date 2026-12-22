@@ -16,8 +16,8 @@ and honest unsupported/degraded coverage reporting.
 Current generated counts:
 
 - Supported language/filetype names: 185
-- Semantic languages: 36
-- Inventory-only languages: 149
+- Semantic languages: 37
+- Inventory-only languages: 148
 
 ## Semantic Languages
 
@@ -54,6 +54,7 @@ Current generated counts:
 - Scala
 - Swift
 - TypeScript
+- Vue
 - YAML
 - Zig
 - Zsh
@@ -76,6 +77,13 @@ Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and
 groups. Compatibility parsing preserves original source locations, signatures,
 and hashes; genuinely malformed files still surface as partial failures.
+
+Vue single-file components support JavaScript, JSX, TypeScript and TSX in
+`<script>` and `<script setup>`. Script locations refer to the original
+`.vue` file. An unsupported inline script language produces a partial failure
+(`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
+Template mentions can trigger a warning in `impact` and `neighbors`. They
+do not count as calls.
 
 ## Inventory-Only Languages
 
@@ -215,7 +223,6 @@ and hashes; genuinely malformed files still surface as partial failures.
 - Vala
 - Vim Script
 - Visual Basic .NET
-- Vue
 - VuePress
 - WebAssembly
 - Wolfram Language

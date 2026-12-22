@@ -117,7 +117,7 @@ func TestRelationFactsAllLanguageRelationsMatchReference(t *testing.T) {
 					}
 					var output bytes.Buffer
 					encoder := json.NewEncoder(&output)
-					forEachRelation(t.Context(), "test", snapshot.Files, records, read, nil, spec, workers, nil, func(record RelationRecord) {
+					if err := forEachRelation(t.Context(), "test", snapshot.Files, records, read, nil, spec, workers, nil, func(record RelationRecord) {
 						if err := encoder.Encode(record); err != nil {
 							t.Error(err)
 						}
@@ -125,7 +125,9 @@ func TestRelationFactsAllLanguageRelationsMatchReference(t *testing.T) {
 						if err := encoder.Encode(failure); err != nil {
 							t.Error(err)
 						}
-					})
+					}); err != nil {
+						t.Fatal(err)
+					}
 					if reference == nil {
 						reference = append([]byte(nil), output.Bytes()...)
 						if len(reference) == 0 {

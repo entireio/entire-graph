@@ -1,13 +1,14 @@
 package sem
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
 
 func TestParserIdentityRevisionsSnapshotAndCaches(t *testing.T) {
 	header := leanHeader(sourceContext{}, "same-release", profileSpec{})
-	if header.IdentityRevision != "11" {
+	if header.IdentityRevision != "18" {
 		t.Fatalf("identity=%q", header.IdentityRevision)
 	}
 	if !strings.HasSuffix(searchSnapshotCacheVersion, "-"+header.IdentityRevision) || !strings.HasSuffix(providerRecordsCacheVersion, "-"+header.IdentityRevision) {
@@ -116,5 +117,172 @@ func TestRemainingNestedCallableCorrectionsAreRevisioned(t *testing.T) {
 	}
 	if IdentityRevision == "3" {
 		t.Fatal("the Swift/Kotlin/Rust/PHP nested-callable corrections must invalidate revision 3")
+	}
+}
+
+// Fence tracking removes phantom sections (headings inside fences) and phantom
+// closing fences, which renumbers later code_fence_N names: a re-key.
+func TestMarkdownFenceCorrectionIsRevisioned(t *testing.T) {
+	assertMarkdownEntities(t, strings.Join([]string{
+		"# Title",
+		"```bash",
+		"# not a heading",
+		"```",
+		"## Real",
+		"~~~python",
+		"## also not a heading",
+		"```",
+		"~~~",
+		"```text``` is inline code, not a fence",
+		"```",
+		"# kept: a fence that never closes is not a fence",
+	}, "\n"),
+		"section:Title@1",
+		"code_fence:code_fence_1_bash@2",
+		"section:Real@5",
+		"code_fence:code_fence_2_python@6",
+		"section:kept:-a-fence-that-never-closes-is-not-a-fence@12",
+	)
+	if IdentityRevision == "14" {
+		t.Fatal("Markdown fence correction must invalidate the previous parser revision")
+	}
+}
+
+// A fence closes only on a run at least as long as the one that opened it, so a
+// four-backtick fence can show a three-backtick example, comment lines and all.
+// Windows line endings close a fence the same way.
+func TestMarkdownLongerFenceHoldsAShorterOne(t *testing.T) {
+	assertMarkdownEntities(t, strings.Join([]string{
+		"````markdown",
+		"```bash",
+		"# nested example",
+		"```",
+		"````",
+		"```sh\r",
+		"# crlf comment\r",
+		"```\r",
+		"## After\r",
+	}, "\n"),
+		"code_fence:code_fence_1_markdown@1",
+		"code_fence:code_fence_2_sh@6",
+		"section:After@9",
+	)
+}
+
+// Fence state must never hide a heading the scan without it found. Both ends of
+// a fence may be indented up to three columns relative to its container.
+// A list fence ends at its closer or with its item. A top-level fence counts
+// only when a later delimiter closes it.
+func TestMarkdownFenceStateNeverHidesLaterHeadings(t *testing.T) {
+	for _, testCase := range []struct {
+		name    string
+		content string
+		want    []string
+	}{{
+		name:    "indented opener, unindented closer",
+		content: "  ```sh\necho hi\n```\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@4"},
+	}, {
+		name:    "four-space delimiter inside a fence is code",
+		content: "```sh\n    ```\n# still code\n```\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@5"},
+	}, {
+		name:    "four-space opener is indented code",
+		content: "    ```sh\n# Heading\n",
+		want:    []string{"section:Heading@2"},
+	}, {
+		name:    "tab opener is indented code",
+		content: "\t```sh\n# Heading\n",
+		want:    []string{"section:Heading@2"},
+	}, {
+		name:    "fence on a bullet's first line",
+		content: "- ```sh\n  echo hi\n  ```\n\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@5"},
+	}, {
+		name:    "unclosed fence ends with its list item",
+		content: "- ```sh\n  echo hi\n\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@4"},
+	}, {
+		name:    "an outdented delimiter after an unclosed list fence opens the next fence",
+		content: "- ```sh\n  echo hi\n\n```\nfirst example\n```\n## Between\n```\nsecond example\n```\n## End\n",
+		want: []string{
+			"code_fence:code_fence_1_sh@1", "code_fence:code_fence_2_text@4", "section:Between@7",
+			"code_fence:code_fence_3_text@8", "section:End@11",
+		},
+	}, {
+		name:    "fence on a list item's continuation line closes at the item's column",
+		content: "- item\n  ```sh\n  echo hi\n    ```\n\n## After\n```go\ncode\n```\n## End\n",
+		want:    []string{"code_fence:code_fence_1_sh@2", "section:After@6", "code_fence:code_fence_2_go@7", "section:End@10"},
+	}, {
+		name:    "marker alone gives the item one column of padding",
+		content: "-\n  ~~~sh\n  echo hi\n    ~~~\n## After\n~~~go\ncode\n~~~\n",
+		want:    []string{"code_fence:code_fence_1_sh@2", "section:After@5", "code_fence:code_fence_2_go@6"},
+	}, {
+		name:    "a blank line after an empty marker ends the item",
+		content: "-\n \t\n  ~~~sh\n# comment\n  ~~~\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@3", "section:After@6"},
+	}, {
+		name:    "trailing whitespace on an empty ordered marker does not add padding",
+		content: "10)   \r\n    ~~~sh\r\n    ~~~\r\n## After\r\n",
+		want:    []string{"code_fence:code_fence_1_sh@2", "section:After@4"},
+	}, {
+		name:    "tab after a marker reaches the next tab stop",
+		content: "-\t~~~sh\n\techo hi\n\t~~~\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@4"},
+	}, {
+		name:    "tab-indented closer inside an item releases the following fence",
+		content: "- ~~~sh\n\techo hi\n\t~~~\n  ~~~go\n  code\n  ~~~\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@1", "code_fence:code_fence_2_go@4", "section:After@7"},
+	}, {
+		name:    "first line of a nested item on the same line as its parent",
+		content: "- 1. ~~~sh\n     echo hi\n     ~~~\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@4"},
+	}, {
+		name:    "unclosed fence on a continuation line ends with its list item",
+		content: "1. step\n   ```sh\n   echo hi\n## Next\n```\nfoo\n```\n",
+		want:    []string{"code_fence:code_fence_1_sh@2", "section:Next@4", "code_fence:code_fence_2_text@5"},
+	}, {
+		name:    "numbered steps with fences indented under them",
+		content: "1. Install:\n\n   ```sh\n   npm i\n   ```\n\n2. Run:\n\n   ```sh\n   # comment\n   ```\n\n## Next\n",
+		want:    []string{"code_fence:code_fence_1_sh@3", "code_fence:code_fence_2_sh@9", "section:Next@13"},
+	}, {
+		name:    "five spaces after a list marker start indented code, not a fence",
+		content: "-     ```sh\n      # x\n      ```\n## After\n",
+		want:    []string{"section:After@4"},
+	}, {
+		name:    "fence after a list has ended is top-level again",
+		content: "- item\n\n```sh\n# comment\n```\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@3", "section:After@6"},
+	}, {
+		name:    "fence on a nested ordered item closes at the item's column",
+		content: "- item\n  1. ```js\n     # x\n     ```\n## After\n```\ncode\n```\n",
+		want:    []string{"code_fence:code_fence_1_js@2", "section:After@5", "code_fence:code_fence_2_text@6"},
+	}, {
+		name:    "thematic break does not start a list",
+		content: "- - -\n  ~~~sh\n# comment\n  ~~~\n## After\n",
+		want:    []string{"code_fence:code_fence_1_sh@2", "section:After@5"},
+	}, {
+		name:    "an earlier long closer cannot close a later long opener",
+		content: "~~~~sh\n~~~~\n~~~~go\n## After\n~~~js\ncode\n~~~\n",
+		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@4", "code_fence:code_fence_2_js@5"},
+	}, {
+		name:    "top-level fence that never closes is an ordinary line",
+		content: "## Before\n```sh\n# Heading\n",
+		want:    []string{"section:Before@1", "section:Heading@3"},
+	}} {
+		t.Run(testCase.name, func(t *testing.T) {
+			assertMarkdownEntities(t, testCase.content, testCase.want...)
+		})
+	}
+}
+
+func assertMarkdownEntities(t *testing.T, content string, want ...string) {
+	t.Helper()
+	var got []string
+	for _, entity := range markdownEntities(content, nil) {
+		got = append(got, fmt.Sprintf("%s:%s@%d", entity.Kind, entity.Name, entity.StartLine))
+	}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("markdown entities =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 }

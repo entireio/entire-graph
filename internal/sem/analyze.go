@@ -31,11 +31,10 @@ func AnalyzeGitRange(ctx context.Context, repo, base, head string, paths []strin
 // AnalyzeOptions configures optional semantic diff behavior.
 type AnalyzeOptions struct {
 	Progress func(AnalyzeProgressEvent)
-	// MaxDuration is the overall wall-clock budget for the analysis. When it
-	// runs out the analysis stops cleanly and returns the partial result built
-	// so far, with machine-readable W_ANALYSIS_BUDGET_EXCEEDED warnings
-	// enumerating what was skipped. Zero means no budget (historical
-	// behavior).
+	// MaxDuration sets a time budget for analysis. Zero disables the budget.
+	// If work is skipped, the partial result includes W_ANALYSIS_BUDGET_EXCEEDED
+	// warnings. The budget does not limit how long the caller can spend writing
+	// that result to a stalled output stream.
 	MaxDuration time.Duration
 }
 
@@ -1062,6 +1061,8 @@ func parseFailureWarning(path string, status ParseStatus, outcome diffParseOutco
 		// The entity sets were never compared, so this file cannot produce
 		// phantom entity changes; what it can do is omit real ones.
 		effect = "entity comparison skipped; one side's parser walk was truncated before it reached any declaration, so only this file's module-scope change is reported and individual symbol changes are omitted"
+	case code == "E_UNSUPPORTED_LANGUAGE":
+		effect = "component diff kept, but an unsupported script language limits comparison to facts visible on both sides"
 	case code == "E_PARSE_DEPTH_EXCEEDED":
 		// Never suppressed (ParseStatus.Partial), so the "syntax errors" wording
 		// below would be wrong on both counts: the file parsed, and what is
@@ -1302,7 +1303,9 @@ func compareEntities(before, after []Entity, suppressOneSided bool) (changes []E
 	}
 
 	// Score each pair once, before consuming any candidate. A rename must
-	// be the unique best match in both directions.
+	// be the unique best match in both directions in the original sets.
+	// Never promote a runner-up after its competitor is taken. Doing so
+	// could hide an exact move to another file behind a weaker local match.
 	successors := make([]renameChoice, len(oldEntities))
 	predecessors := make([]renameChoice, len(newEntities))
 	for i, from := range oldEntities {
@@ -1795,8 +1798,7 @@ func sortChanges(changes []EntityChange) {
 
 // keyedEntityMaps assigns each entity an ephemeral key such that entities that
 // should be diffed against each other receive the same key on both sides. The
-// keys are opaque: they are used only inside compareEntities/bestRename and are
-// never persisted or emitted.
+// keys are private to compareEntities and are never persisted or emitted.
 //
 // Matching is evidence-first within each Kind:Name group:
 //

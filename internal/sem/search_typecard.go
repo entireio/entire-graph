@@ -435,14 +435,15 @@ func searchPathDir(filePath string) string {
 // provider's flattened signature, because the verbatim first line of a struct (`type Foo
 // struct {`) carries none of the fields the card exists to show.
 func searchTypeCardDeclaration(symbol SymbolRecord, cache *searchRelatedFileCache) (TypeCardEntry, bool) {
+	start := searchTypeCardDeclarationStart(symbol)
 	entry := TypeCardEntry{
 		Name:     searchTypeCardName(symbol),
 		FilePath: symbol.FilePath,
-		Line:     symbol.StartLine,
+		Line:     start,
 	}
-	if symbol.StartLine > 0 && symbol.EndLine == symbol.StartLine {
-		if lines, ok := cache.get(symbol.FilePath); ok && len(lines) >= symbol.StartLine {
-			verbatim := strings.TrimSpace(lines[symbol.StartLine-1])
+	if start > 0 && symbol.EndLine == start {
+		if lines, ok := cache.get(symbol.FilePath); ok && len(lines) >= start {
+			verbatim := strings.TrimSpace(lines[start-1])
 			// A one-line "container" whose text ASSIGNS is a statement the provider mistook for
 			// a declaration (`struct client *target = lookupClientByID(id);`). Printing it as
 			// the declaration of that type is the wrong-declaration failure, so the candidate is
@@ -460,7 +461,7 @@ func searchTypeCardDeclaration(symbol SymbolRecord, cache *searchRelatedFileCach
 	// comment-only ones dropped. The provider's flattened signature keeps the prose, and prose
 	// is what the byte cap then spends itself on: one measured struct spent all 160 bytes on two
 	// sentences of doc comment and showed not one field. The fields are the answer.
-	if searchTypeCardContainerKind(symbol.Kind) && symbol.EndLine > symbol.StartLine {
+	if searchTypeCardContainerKind(symbol.Kind) && symbol.EndLine > start {
 		if lines, ok := cache.get(symbol.FilePath); ok {
 			if decl := searchTypeCardBlockDecl(lines, symbol); decl != "" {
 				entry.Decl = truncateSearchTypeCardDecl(decl)
@@ -472,15 +473,24 @@ func searchTypeCardDeclaration(symbol SymbolRecord, cache *searchRelatedFileCach
 		entry.Decl = truncateSearchTypeCardDecl(collapseSearchTypeCardSpace(signature))
 		return entry, true
 	}
-	if symbol.StartLine > 0 {
-		if lines, ok := cache.get(symbol.FilePath); ok && len(lines) >= symbol.StartLine {
-			if verbatim := strings.TrimSpace(lines[symbol.StartLine-1]); verbatim != "" {
+	if start > 0 {
+		if lines, ok := cache.get(symbol.FilePath); ok && len(lines) >= start {
+			if verbatim := strings.TrimSpace(lines[start-1]); verbatim != "" {
 				entry.Decl = truncateSearchTypeCardDecl(verbatim)
 				return entry, true
 			}
 		}
 	}
 	return TypeCardEntry{}, false
+}
+
+// searchTypeCardDeclarationStart is the line the card renders a declaration from and points at:
+// the declaration's own first line, below a Python decorator or C++ template head that StartLine
+// covers (relationStartLine). Rendered from StartLine, `@dataclass(frozen=True)` above `class
+// Point` would open a parenthesis before the name, and searchTypeCardEntryDeclares rightly drops
+// a container that does that.
+func searchTypeCardDeclarationStart(symbol SymbolRecord) int {
+	return relationStartLine(symbol)
 }
 
 // searchTypeCardEntryDeclares is the card's own correctness check: the text it is about to print
@@ -538,7 +548,7 @@ func searchTypeCardName(symbol SymbolRecord) string {
 // every line that declares something and dropping the ones that only comment on it. Lines stay
 // verbatim (trimmed); nothing is reworded, so what the card shows is what the file says.
 func searchTypeCardBlockDecl(lines []string, symbol SymbolRecord) string {
-	start, end := clampRegion(symbol.StartLine, symbol.EndLine, len(lines))
+	start, end := clampRegion(searchTypeCardDeclarationStart(symbol), symbol.EndLine, len(lines))
 	if start == 0 {
 		return ""
 	}
@@ -933,10 +943,11 @@ func searchTypeCardSignatureDeclares(symbol SymbolRecord) bool {
 }
 
 func searchTypeCardDeclarationSpan(symbol SymbolRecord) int {
-	if !searchTypeCardContainerKind(symbol.Kind) || symbol.EndLine < symbol.StartLine {
+	start := searchTypeCardDeclarationStart(symbol)
+	if !searchTypeCardContainerKind(symbol.Kind) || symbol.EndLine < start {
 		return 1
 	}
-	return symbol.EndLine - symbol.StartLine + 1
+	return symbol.EndLine - start + 1
 }
 
 func searchTypeCardLocalityRank(symbol SymbolRecord, anchorPath, anchorDir string) int {

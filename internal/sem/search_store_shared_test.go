@@ -111,16 +111,53 @@ func TestSearchStoreSharedCheckoutIdentity(t *testing.T) {
 	}
 	index(source, shared, true)
 	checkContext(false)
+	// An unreadable projection cannot mask a healthy shared store. Context
+	// can translate the shared rows, but a descriptor must never expose them.
+	if err := os.WriteFile(b.Path, []byte("invalid SQLite"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checkContext(false)
+	if _, err := DescribeSearchStore(ctx, clone, version, shared, opts); !errors.Is(err, ErrSearchStoreMissing) {
+		t.Fatalf("corrupt projection descriptor error = %v", err)
+	}
+	index(clone, shared, true)
+	describe(clone, shared)
+
+	damageProjection := func(statement string) {
+		t.Helper()
+		db, err := sql.Open("sqlite", "file:"+sqliteURLPath(b.Path)+"?mode=rw")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.Exec(statement)
+		if closeErr := db.Close(); err != nil || closeErr != nil {
+			t.Fatalf("damage projection: exec=%v close=%v", err, closeErr)
+		}
+	}
+	// A valid envelope alone cannot prove the projection's rows decode.
+	damageProjection("UPDATE symbols SET record = '{'")
+	index(clone, shared, true)
+	checkContext(false)
+
+	// A gz-only hit in the second checkout restores both databases.
+	for _, path := range []string{a.Path, b.Path} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	index(clone, shared, true)
+	describe(source, shared)
+	describe(clone, shared)
+	// Unlike an unreadable projection, a verified tree mismatch must
+	// never be hidden by a successful shared read or ancestor fallback.
+	damageProjection("UPDATE meta SET value = json_set(value, '$.tree', 'wrong') WHERE key = 'envelope'")
+	if _, err := LoadSearchStoreContextAllowingAncestor(ctx, clone, version, shared, "RenderWidget", opts, 12, 4, 200, 1); !errors.Is(err, errSearchStoreNotExact) {
+		t.Fatalf("mis-keyed projection error = %v", err)
+	}
 	if err := os.Remove(b.Path); err != nil {
 		t.Fatal(err)
 	}
 	checkContext(false)
-	index(clone, shared, true)
-	describe(clone, shared)
-	describe(source, shared)
-	if err := os.Remove(b.Path); err != nil {
-		t.Fatal(err)
-	}
 	write(t, clone, "gadget.go", "package sample\n")
 	ancestorTestCommit(t, clone, "change one file")
 	checkContext(true)

@@ -97,10 +97,9 @@ func withValueReferenceDisclosure(warnings []sem.ProviderWarning, focus neighbor
 	return append(append(make([]sem.ProviderWarning, 0, len(warnings)+1), warnings...), disclosure)
 }
 
-// snapshotWarnings returns warnings without the two that are not diagnostics of the snapshot, for
-// the completeness banners, which report diagnostics "in this snapshot": the query-scoped
-// disclosure, and a sqlite store this run could not write, which leaves the graph complete and is
-// printed after the answer instead (writeRunWarningLines).
+// snapshotWarnings keeps only diagnostics about the snapshot for completeness
+// banners. Query disclosures qualify an answer. Run warnings, such as a failed
+// SQLite store write, appear separately after the answer.
 func snapshotWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
 	for index, warning := range warnings {
 		if !notSnapshotDiagnostic(warning.Code) {
@@ -118,7 +117,7 @@ func snapshotWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
 }
 
 func notSnapshotDiagnostic(code string) bool {
-	return code == valueReferenceDisclosureCode || sem.IsRunWarning(code)
+	return code == valueReferenceDisclosureCode || code == inventoryMentionDisclosureCode || sem.IsRunWarning(code)
 }
 
 // hasWarningCode reports whether warnings carry code.

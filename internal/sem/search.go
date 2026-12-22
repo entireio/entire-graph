@@ -97,6 +97,10 @@ type SearchOptions struct {
 	// MaxIndexedFiles values remain exact compatibility limits.
 	progressivePreselection bool
 	eagerGraph              bool // retry after a failed on-demand store read
+	// explicitMaxIndexedFiles is internal: the caller set MaxIndexedFiles. That limit is
+	// an exact one the caller chose, so preselection reports no confidence for its cut.
+	// A TopK-adaptive limit is not explicit.
+	explicitMaxIndexedFiles bool
 	// coldCompleteEligible is internal policy, set by searchRepository: this query
 	// missed the complete preindex, and nothing it asked for rules out the
 	// cold-complete build (a cache directory is in use, the search is on HEAD, and
@@ -382,18 +386,19 @@ type SearchStats struct {
 	// ignore rules removed from this corpus before FilesScanned was taken. It sits
 	// beside FilesScanned deliberately: read alone, "scanned N files" invites the
 	// reading that N is what the repository contains.
-	RepoIgnoredFiles               int     `json:"files_excluded_by_repo_ignore_rules,omitempty"`
-	PreselectionBackend            string  `json:"preselection_backend,omitempty"`
-	PreselectionPasses             int     `json:"preselection_passes,omitempty"`
-	PreselectionFilesExamined      int     `json:"preselection_files_examined,omitempty"`
-	PreselectionConfidence         float64 `json:"preselection_confidence,omitempty"`
-	PreselectionCoverage           float64 `json:"preselection_coverage,omitempty"`
-	PreselectionDiversity          float64 `json:"preselection_diversity,omitempty"`
-	PreselectionWidened            bool    `json:"preselection_widened,omitempty"`
-	PreselectionBounded            bool    `json:"preselection_bounded,omitempty"`
-	UsagePreselectionBackend       string  `json:"identifier_usage_preselection_backend,omitempty"`
-	UsagePreselectionPasses        int     `json:"identifier_usage_preselection_passes,omitempty"`
-	UsagePreselectionFilesExamined int     `json:"identifier_usage_preselection_files_examined,omitempty"`
+	RepoIgnoredFiles               int      `json:"files_excluded_by_repo_ignore_rules,omitempty"`
+	PreselectionBackend            string   `json:"preselection_backend,omitempty"`
+	PreselectionPasses             int      `json:"preselection_passes,omitempty"`
+	PreselectionFilesExamined      int      `json:"preselection_files_examined,omitempty"`
+	PreselectionConfidence         *float64 `json:"preselection_confidence,omitempty"`
+	PreselectionBoundaryGap        *float64 `json:"preselection_boundary_gap,omitempty"`
+	PreselectionCoverage           float64  `json:"preselection_coverage,omitempty"`
+	PreselectionDiversity          float64  `json:"preselection_diversity,omitempty"`
+	PreselectionWidened            bool     `json:"preselection_widened,omitempty"`
+	PreselectionBounded            bool     `json:"preselection_bounded,omitempty"`
+	UsagePreselectionBackend       string   `json:"identifier_usage_preselection_backend,omitempty"`
+	UsagePreselectionPasses        int      `json:"identifier_usage_preselection_passes,omitempty"`
+	UsagePreselectionFilesExamined int      `json:"identifier_usage_preselection_files_examined,omitempty"`
 	// Content-read counters report blobs hydrated into the Go process. Git's
 	// own immutable-tree scans are represented by the backend/pass/examined
 	// counters above; their internal byte IO is deliberately not estimated.
@@ -598,6 +603,11 @@ type SearchResponse struct {
 	// and contents could influence preselection, scores, ordering, and rendered
 	// confidence. It stays out of schema 1.x and is used only by session replay.
 	replayProvenancePaths []string
+	// budgetRefitShed counts the removals the budget re-fit had to make, plus one when the passes
+	// after the anchored blocks had to fall back (search_refit.go). The payload reports removals
+	// through its stats; this total exists so a test can tell a pass that held its own share of the
+	// ceiling from one the re-fit had to rescue. It stays out of schema 1.x.
+	budgetRefitShed int
 }
 
 // boundedWorktreeSearchReplayProvenance sorts and deduplicates the already
@@ -1179,6 +1189,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// An explicit --max-indexed-files bounds cold parsing, so it also rules out
 	// building the complete snapshot on a cold miss (see coldCompletePolicy).
 	explicitIndexedFileBound := options.MaxIndexedFiles > 0
+	options.explicitMaxIndexedFiles = explicitIndexedFileBound
 	if options.MaxIndexedFiles <= 0 {
 		options.MaxIndexedFiles = defaultSearchIndexedFiles(options.TopK)
 		if options.defaultIndexedFilesForTest > 0 {
@@ -1375,6 +1386,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 				PreselectionPasses:        selection.preselectionPasses,
 				PreselectionFilesExamined: selection.preselectionFilesExamined,
 				PreselectionConfidence:    selection.preselectionConfidence,
+				PreselectionBoundaryGap:   selection.preselectionBoundaryGap,
 				PreselectionCoverage:      selection.preselectionCoverage,
 				PreselectionDiversity:     selection.preselectionDiversity,
 				PreselectionWidened:       selection.preselectionWidened,
@@ -1604,6 +1616,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		PreselectionPasses:        selection.preselectionPasses,
 		PreselectionFilesExamined: selection.preselectionFilesExamined,
 		PreselectionConfidence:    selection.preselectionConfidence,
+		PreselectionBoundaryGap:   selection.preselectionBoundaryGap,
 		PreselectionCoverage:      selection.preselectionCoverage,
 		PreselectionDiversity:     selection.preselectionDiversity,
 		PreselectionWidened:       selection.preselectionWidened,
@@ -1985,6 +1998,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	var typeCard []TypeCardEntry
 	var coverageNote *SearchCoverageNote
 	graph.results(results)
+	var protected map[searchRefitKey]bool
 	if anchors := searchTypeCardAnchor(results, symbolsByID, symbolsByFile, searchEnclosureHeadRanks); len(anchors) > 0 {
 		relations := snapshot.Relations
 		if graph != nil {
@@ -1997,6 +2011,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		)
 		results, typeCard, coverageNote, stats.CoveringTests, stats.TypeCardEntries =
 			mergeSearchContractContext(results, context, options.MaxContextBytes, options.TopK)
+		if stats.CoveringTests > 0 {
+			protected = context.protected
+		}
 	}
 	graph.results(results)
 	var signatureTypes []SearchSignatureType
@@ -2005,12 +2022,28 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			block := searchSignatureTypeSurface(
 				anchors[0], symbolsByID, symbolsByFile, snapshot.Relations, searchSignatureTypeLimit,
 			)
-			results, signatureTypes = fundSearchSignatureTypes(results, block, searchEnclosureHeadRanks)
+			results, signatureTypes = fundSearchSignatureTypes(results, block, searchEnclosureHeadRanks, protected)
 		}
 	}
 	stats.SignatureTypes = len(signatureTypes)
 	if len(signatureTypes) > 0 {
 		stats.SignatureTypeBytes = serializedSearchResultBytes(signatureTypes)
+	}
+	// The ceiling is held ONCE more, after the last pass that grows the ranking or the reference
+	// blocks and BEFORE any block below picks its anchor, so a pass that overshot its own share
+	// degrades the response instead of making Validate reject it (issue 208), and every block below
+	// still describes results that go out. A payload that already fits is untouched. See
+	// search_refit.go for the removal order and why it never edits a snippet.
+	refit := refitSearchPayloadToBudget(
+		results, typeCard, signatureTypes, options.MaxContextBytes, searchEnclosureHeadRanks, protected,
+	)
+	budgetRefitShed := refit.shed()
+	if budgetRefitShed > 0 {
+		results, typeCard, signatureTypes = settleSearchBudgetRefit(refit, &stats)
+		if stats.CoveringTests == 0 {
+			// The note describes the test it accompanies, so it cannot outlive it.
+			coverageNote = nil
+		}
 	}
 	// The three agent-asked blocks. Each one replaces a specific tool call an agent measurably
 	// makes anyway — a repo-wide grep, a fumbled test invocation, and the read that discovers a
@@ -2069,7 +2102,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		// Compose here, in the emitted string, rather than asking the agent to compose. `explain`
 		// passes the build output through before appending declarations, so this stays a superset of
 		// what the bare command printed — the agent loses nothing by running the longer line.
-		composed, overhead := composeSearchVerifyExplain(
+		composed, overhead := ComposeSearchVerifyExplain(
 			verifyCommand.Command, options.VerifyExplainCommand)
 		verifyCommand.Command = composed
 		// The wrapper is caller-configured FIXED overhead, not content the ranking produced, so it is
@@ -2112,6 +2145,8 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// Containment is resolved before promotion, not after, so the slots a duplicate was occupying
 	// are handed back to the expansion and spent on regions the payload does not already show.
 	results = dropContainedProseResults(results)
+	// The ranking the blocks above were built from, kept so an overshoot below can fall back to it.
+	settled := append([]SearchResult(nil), results...)
 	reserved := stats.SignatureTypeBytes
 	if len(typeCard) > 0 {
 		reserved += serializedSearchResultBytes(typeCard)
@@ -2129,6 +2164,13 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		results, ranked[:minInt(bodyHeadRanks, len(ranked))], symbolsByID, read,
 		options.MaxContextBytes, reserved,
 	)
+	// Promotion and certification run after the blocks chose their anchors, so an overshoot here is
+	// not shed in yield order (that could remove a result a block describes). Both passes are
+	// enrichment of a ranking that already fits, so the payload falls back to that ranking instead.
+	if searchPayloadOverBudget(results, typeCard, signatureTypes, options.MaxContextBytes) {
+		results, certified = settled, 0
+		budgetRefitShed++
+	}
 	stats.CompleteSymbols += certified
 	stats.CandidatesSelected = len(results)
 	stats.ProsePassages, stats.ProsePassageBytes = searchPassageStats(results)
@@ -2141,7 +2183,8 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// re-derived from three separate counters. See search_blocks.go.
 	stats.ContextBlockBytes = searchContextBlockBytes(stats)
 	stats.ContextBudgetBytes = callerContextBytes
-	stats.ResultsDropped = dropped
+	// Added to, not assigned: the budget re-fit above has already counted its own drops.
+	stats.ResultsDropped += dropped
 	stats.SnippetsTruncated = truncated
 	// Query and usage counters are disjoint physical reads. Identifier lookups
 	// already satisfied by the shared content cache add zero usage bytes.
@@ -2184,6 +2227,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		PartialFailures:       withFailureEffectScopes(withRepoIgnorePartialFailures(partialFailures, selection.repoIgnored)),
 		Completeness:          diagnostics.Completeness,
 		replayProvenancePaths: replayProvenancePaths,
+		budgetRefitShed:       budgetRefitShed,
 	}, nil
 }
 
@@ -2556,7 +2600,8 @@ type searchFileSelection struct {
 	preselectionBackend       string
 	preselectionPasses        int
 	preselectionFilesExamined int
-	preselectionConfidence    float64
+	preselectionConfidence    *float64
+	preselectionBoundaryGap   *float64
 	preselectionCoverage      float64
 	preselectionDiversity     float64
 	preselectionWidened       bool
@@ -2649,7 +2694,9 @@ func preselectSearchFiles(
 		// A resolved commit is what says "this is a Git repository", so a needle the posting lists
 		// cannot price can be answered exactly by one `git grep`. An empty treeish means the working
 		// tree, which is what a worktree search indexes; a HEAD search must grep the commit itself.
-		gitGrepUsable: source.commit != "",
+		// A working-tree grep reads every tracked path, including any under a mount point the
+		// listing skipped, so it is not used when the listing skipped one.
+		gitGrepUsable: source.commit != "" && len(source.worktreeMounts) == 0,
 	}
 	if !options.Worktree {
 		selection.gitGrepTreeish = source.commit
@@ -2787,7 +2834,9 @@ func preselectSearchFiles(
 	scanPaths := source.paths
 	usedGitIndexPreselection := false
 	gitIndexPasses := 1
-	if shouldUseGitGrepPreselection(options.Worktree, len(source.paths)) {
+	// Same reason as gitGrepUsable above: Git's working-tree grep would read tracked paths
+	// under a mount point the listing skipped.
+	if len(source.worktreeMounts) == 0 && shouldUseGitGrepPreselection(options.Worktree, len(source.paths)) {
 		allowed := make(map[string]bool, len(source.paths))
 		for _, filePath := range source.paths {
 			allowed[filePath] = true
@@ -3120,7 +3169,10 @@ func preselectSearchFiles(
 		)
 		selection.files = assessment.Files
 		selection.preselectionPasses = assessment.Passes
-		selection.preselectionConfidence = assessment.Confidence
+		// A capped selection has already used every slot the registration
+		// bridge can spend, so its coverage describes the final selection.
+		selection.preselectionConfidence = &assessment.Confidence
+		selection.preselectionBoundaryGap = &assessment.BoundaryGap
 		selection.preselectionCoverage = assessment.Coverage
 		selection.preselectionDiversity = assessment.Diversity
 		selection.preselectionWidened = assessment.Widened
@@ -3134,6 +3186,16 @@ func preselectSearchFiles(
 		})
 		if len(legacyFiles) > options.MaxIndexedFiles {
 			legacyFiles = legacyFiles[:options.MaxIndexedFiles]
+			// A TopK-adaptive limit also cuts the candidate pool, but never
+			// runs rank fusion. Report coverage without inventing a gap.
+			if !options.explicitMaxIndexedFiles {
+				kept := make([]searchPreselectionEvidence, len(legacyFiles))
+				for i, file := range legacyFiles {
+					kept[i].MatchedTerms = file.matchedTerms
+				}
+				confidence := searchPreselectionCoverage(kept, matchedAnywhere, q)
+				selection.preselectionConfidence = &confidence
+			}
 		}
 		selection.files = make([]string, len(legacyFiles))
 		for index, file := range legacyFiles {
@@ -3165,6 +3227,15 @@ func preselectSearchFiles(
 		selection.gitGrepTreeish = ""
 	}
 	return selection, nil
+}
+
+// markSearchHits marks in result each term hits marks.
+func markSearchHits(result, hits []bool) {
+	for index, hit := range hits {
+		if hit && index < len(result) {
+			result[index] = true
+		}
+	}
 }
 
 const (
@@ -7498,7 +7569,7 @@ func (response SearchResponse) Validate() error {
 		return fmt.Errorf("search prose passage accounting mismatch: %d/%d != %d/%d",
 			response.Stats.ProsePassages, response.Stats.ProsePassageBytes, passages, passageBytes)
 	}
-	if response.Stats.ContextBudgetBytes > 0 && response.Stats.ResultBytes > response.Stats.ContextBudgetBytes {
+	if response.Stats.ContextBudgetBytes > 0 && response.Stats.ResultBytes > searchFundedCeiling(response.Stats.ContextBudgetBytes) {
 		return fmt.Errorf("search result context exceeds byte budget: %d > %d", response.Stats.ResultBytes, response.Stats.ContextBudgetBytes)
 	}
 	// Every block outside `results` — signature types, type card, container map — is accounted

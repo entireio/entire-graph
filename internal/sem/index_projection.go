@@ -24,7 +24,12 @@ func readIndexSummary(ctx context.Context, entry cacheEntry, absRepo, commit, re
 	if options.indexSpool.counts != nil {
 		projection.counts = &counts
 	}
-	cached, ok := readSearchStoreForEntry(ctx, entry, &projection)
+	cached, ok := readSearchStoreForEntry(ctx, entry, localSearchStoreEntry(entry, repositoryKey), &projection)
+	if !ok {
+		counts = IndexSymbolCounts{}
+		projection.relations = storedRelationCounts{}
+		cached, ok = readSearchStoreForEntry(ctx, entry, searchStoreEntryFor(entry), &projection)
+	}
 	if !ok {
 		// The store may have failed on its very last row.
 		counts = IndexSymbolCounts{}

@@ -129,9 +129,19 @@ func TestSearchCacheIsSharedAcrossRemotelessClonesUnderTheirOwnNamespace(t *test
 			if err != nil {
 				t.Fatal(err)
 			}
-			if profile == ProfileFull && (len(cold.Relations) == 0 || len(cold.Externals) == 0 || len(cold.Header.PartialFailures) == 0 || len(cold.unmergedDataFlowEdges) == 0) {
-				t.Fatalf("fixture too thin to audit the rebind: %d relations, %d externals, %d failures, %d unmerged flows",
-					len(cold.Relations), len(cold.Externals), len(cold.Header.PartialFailures), len(cold.unmergedDataFlowEdges))
+			if profile == ProfileFull {
+				if len(cold.Externals) == 0 || len(cold.Header.PartialFailures) == 0 {
+					t.Fatal("fixture must include externals and partial failures")
+				}
+				merged := 0
+				for _, edge := range cold.Relations {
+					if edge.Type == "DATA_FLOWS" && len(edge.Evidence) == 2 && edge.Evidence[0].FilePath == "ledger/flow.go" {
+						merged++
+					}
+				}
+				if merged != 2 {
+					t.Fatalf("got %d merged flow edges, want both directions", merged)
+				}
 			}
 			if !reflect.DeepEqual(served, cold) {
 				t.Fatalf("shared entry differs from a cold build in the clone:\nserved header=%#v\ncold header=%#v\nfirst differing relation: %s",

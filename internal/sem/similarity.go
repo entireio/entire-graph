@@ -63,7 +63,7 @@ func splitmix64(state *uint64) uint64 {
 // similarityRelations is a whole-repository producer: it used to materialize
 // its entire result before returning, so the caller's per-record stop guard
 // could not run until the whole pass was done. The signature pass is
-// superlinear -- symbolBlockFromLines re-scans an enclosing symbol's whole body
+// superlinear -- relationBlockFromLines re-scans an enclosing symbol's whole body
 // once per nested symbol -- and measured 6.1s of work charged to a budget that
 // had already expired on one 2k-nested-function file. shouldStop is nil
 // whenever the caller has no deadline, so an unbudgeted build carries no check
@@ -98,7 +98,7 @@ func similarityRelations(recordsByFile map[string][]SymbolRecord, readContent co
 			if symbol.Kind != "function" && symbol.Kind != "method" {
 				continue
 			}
-			shingles := bodyShingles(symbolBlockFromLines(lines, symbol))
+			shingles := bodyShingles(relationBlockFromLines(lines, symbol))
 			if len(shingles) < minShingles {
 				continue
 			}

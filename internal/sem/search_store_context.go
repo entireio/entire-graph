@@ -648,29 +648,39 @@ func openExactSearchStore(ctx context.Context, cacheDir, key, tree, repositoryKe
 	if err != nil {
 		return exactSearchStore{}, nil, err
 	}
-	// Prefer the local projection when present. Context can also use the
-	// shared store before this checkout indexes or after its projection expires.
-	var store exactSearchStore
-	var db *sql.DB
-	err = ErrSearchStoreMissing
+	open := func(candidate cacheEntry) (exactSearchStore, *sql.DB, error) {
+		store, db, err := openExactSearchStoreAt(ctx, entry, candidate, tree, cacheEntry.digest, false)
+		if err != nil {
+			return exactSearchStore{}, nil, err
+		}
+		if err := readSearchStoreMetaKey(ctx, db, "header", &store.header); err != nil {
+			_ = db.Close()
+			return exactSearchStore{}, nil, err
+		}
+		store.repositoryKey = repositoryKey
+		return store, db, nil
+	}
+	// A missing or unreadable projection need not hide a usable shared
+	// store. A verified tree mismatch remains a hard failure on either path.
 	if strings.HasPrefix(repositoryKey, "local/") {
-		store, db, err = openExactSearchStoreAt(ctx, entry, localSearchStoreEntry(entry, repositoryKey), tree, cacheEntry.digest, false)
+		store, db, err := open(localSearchStoreEntry(entry, repositoryKey))
+		if err == nil {
+			if store.header.RepoKey == repositoryKey {
+				return store, db, nil
+			}
+			_ = db.Close()
+		} else if errors.Is(err, errSearchStoreNotExact) || ctx.Err() != nil {
+			return exactSearchStore{}, nil, err
+		}
 	}
-	if errors.Is(err, ErrSearchStoreMissing) {
-		store, db, err = openExactSearchStoreForEntry(ctx, entry, tree, cacheEntry.digest, false)
-	}
+	store, db, err := open(searchStoreEntryFor(entry))
 	if err != nil {
-		return exactSearchStore{}, nil, err
-	}
-	if err := readSearchStoreMetaKey(ctx, db, "header", &store.header); err != nil {
-		_ = db.Close()
 		return exactSearchStore{}, nil, err
 	}
 	if store.header.RepoKey != repositoryKey && !(strings.HasPrefix(store.header.RepoKey, "local/") && strings.HasPrefix(repositoryKey, "local/")) {
 		_ = db.Close()
 		return exactSearchStore{}, nil, ErrSearchStoreMissing
 	}
-	store.repositoryKey = repositoryKey
 	return store, db, nil
 }
 
@@ -738,6 +748,9 @@ func openExactSearchStoreAt(ctx context.Context, entry, store cacheEntry, tree s
 	if meta.Tree != tree {
 		return fail(searchStoreTreeMismatch(tree, meta.Tree))
 	}
+	// A store read builds nothing, so the version directory's mtime never shows
+	// it. Record the use so a newer build sharing this cache root keeps it.
+	noteCacheVersionRead(entry.root, "search", searchSnapshotCacheVersion)
 	return exactSearchStore{path: path, entryDigest: storedDigest, meta: meta}, db, nil
 }
 

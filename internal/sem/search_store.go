@@ -42,7 +42,10 @@ import (
 // v5 adds the indexed symbol columns name_fold, qname_fold and container_id
 // and the relation_type_counts meta key, with their first reader, the focused
 // lookup load (search_store_focus.go); v4 stores lack them and are rebuilt.
-const searchStoreVersion = "search-store-sqlite-v5"
+// v6 adds the symbol column declaration_line (SymbolDeclarationLines), read by
+// the type card; v5 stores lack it and are rebuilt.
+// v7 removes the redundant table of edges with one-sided flow evidence.
+const searchStoreVersion = "search-store-sqlite-v7"
 
 // searchStoreEnv gates automatic sidecar writes and reads. It is ON
 // unless the operator opts out: the focused lookup reads depend on the store
@@ -81,6 +84,7 @@ CREATE TABLE symbols (
 	local INTEGER NOT NULL,
 	bodyless INTEGER NOT NULL,
 	name_line INTEGER NOT NULL,
+	declaration_line INTEGER NOT NULL,
 	byte_start INTEGER,
 	byte_end INTEGER,
 	param_names TEXT,
@@ -107,7 +111,6 @@ CREATE TABLE relations (
 );
 CREATE INDEX relations_from ON relations(from_id);
 CREATE INDEX relations_to ON relations(to_id);
-CREATE TABLE unmerged_data_flow_edges (from_id TEXT NOT NULL, to_id TEXT NOT NULL);
 -- Versioned read-only projection for consumers. These views contain no copy
 -- of the graph; indexes on the underlying endpoint/id columns still apply.
 CREATE VIEW brain_symbols_v1 AS SELECT id, kind, name, qualified_name, file_path,
@@ -281,10 +284,10 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	putSymbol, err := tx.PrepareContext(ctx, `INSERT INTO symbols(
 		id, name, qualified_name, file_path, kind, local, bodyless, name_line,
-		byte_start, byte_end, param_names, param_names_known,
+		declaration_line, byte_start, byte_end, param_names, param_names_known,
 		sig_param_types, sig_return_types, has_signature_types, record,
 		name_fold, qname_fold, container_id
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -315,7 +318,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		_, err = putSymbol.ExecContext(ctx,
 			symbol.ID, symbol.Name, symbol.QualifiedName, symbol.FilePath, symbol.Kind,
 			boolToInt(local[symbol.ID]), boolToInt(bodyless[symbol.ID]), cache.SymbolNameLines[symbol.ID],
-			byteStart, byteEnd, paramNames, boolToInt(paramKnown[symbol.ID]),
+			cache.SymbolDeclarationLines[symbol.ID], byteStart, byteEnd, paramNames, boolToInt(paramKnown[symbol.ID]),
 			sigParams, sigReturns, boolToInt(hasSignatureTypes), string(record),
 			foldSymbolName(symbol.Name), foldSymbolName(symbol.QualifiedName), symbol.ContainerID,
 		)
@@ -367,17 +370,6 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		return err
 	}
 
-	putUnmerged, err := tx.PrepareContext(ctx, `INSERT INTO unmerged_data_flow_edges(from_id, to_id) VALUES (?, ?)`)
-	if err != nil {
-		return err
-	}
-	defer putUnmerged.Close()
-	for key := range cache.Snapshot.unmergedDataFlowEdges {
-		fromID, toID, _ := strings.Cut(key, "\x00")
-		if _, err := putUnmerged.ExecContext(ctx, fromID, toID); err != nil {
-			return err
-		}
-	}
 	if _, err := tx.ExecContext(ctx, searchStoreFocusIndexes); err != nil {
 		return err
 	}
@@ -522,19 +514,6 @@ func readSearchStore(ctx context.Context, path, wantEntryDigest string, summary 
 		return cachedSearchSnapshot{}, err
 	}
 
-	if err := scanSearchStoreRows(ctx, db, `SELECT from_id, to_id FROM unmerged_data_flow_edges ORDER BY rowid`, func(scan rowScanner) error {
-		var fromID, toID string
-		if err := scan(&fromID, &toID); err != nil {
-			return err
-		}
-		if summary == nil {
-			cache.UnmergedDataFlowEdges = append(cache.UnmergedDataFlowEdges, [2]string{fromID, toID})
-		}
-		return nil
-	}); err != nil {
-		return cachedSearchSnapshot{}, err
-	}
-
 	restoreCachedSearchInternals(&cache)
 	return cache, nil
 }
@@ -628,7 +607,7 @@ func scanSearchStoreExternal(scan rowScanner) (ExternalRecord, error) {
 	return external, err
 }
 
-const searchStoreSymbolColumns = `record, local, bodyless, name_line, byte_start, byte_end,
+const searchStoreSymbolColumns = `record, local, bodyless, name_line, declaration_line, byte_start, byte_end,
 	param_names, param_names_known, sig_param_types, sig_return_types, has_signature_types`
 
 // searchStoreSymbolRow is one symbol row before its record is decoded: the
@@ -637,6 +616,7 @@ type searchStoreSymbolRow struct {
 	record            string
 	local, bodyless   bool
 	nameLine          int
+	declarationLine   int
 	byteStart         sql.NullInt64
 	byteEnd           sql.NullInt64
 	paramNames        sql.NullString
@@ -648,7 +628,7 @@ type searchStoreSymbolRow struct {
 
 func scanSearchStoreSymbolRow(scan rowScanner) (searchStoreSymbolRow, error) {
 	var row searchStoreSymbolRow
-	err := scan(&row.record, &row.local, &row.bodyless, &row.nameLine, &row.byteStart, &row.byteEnd,
+	err := scan(&row.record, &row.local, &row.bodyless, &row.nameLine, &row.declarationLine, &row.byteStart, &row.byteEnd,
 		&row.paramNames, &row.paramKnown, &row.sigParams, &row.sigReturns, &row.hasSignatureTypes)
 	return row, err
 }
@@ -680,6 +660,12 @@ func decodeSearchStoreSymbols(cache *cachedSearchSnapshot, symbolRows []searchSt
 				cache.SymbolNameLines = make(map[string]int)
 			}
 			cache.SymbolNameLines[id] = row.nameLine
+		}
+		if row.declarationLine != 0 {
+			if cache.SymbolDeclarationLines == nil {
+				cache.SymbolDeclarationLines = make(map[string]int)
+			}
+			cache.SymbolDeclarationLines[id] = row.declarationLine
 		}
 		if row.byteStart.Valid && row.byteEnd.Valid {
 			if cache.SymbolByteRanges == nil {
@@ -912,27 +898,33 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 	if !searchStoreEnabled() {
 		return nil
 	}
-	var sharedOK bool
-	if decodedSearchStore(ctx, entry) {
+	shared := searchStoreEntryFor(entry)
+	projection := localSearchStoreEntry(entry, repositoryKey)
+	// Check only metadata here. The hit already decoded the preferred
+	// database, and a failed projection decode must force its repair even
+	// when the shared store supplied a valid snapshot.
+	verifiedKey := func(store cacheEntry) string {
 		memoized := func(entry cacheEntry) (cacheDigest, error) { return memoizedEntryDigest(ctx, entry) }
-		if shared, db, err := openExactSearchStoreForEntry(ctx, entry, tree, memoized, false); err == nil {
-			var header struct {
-				RepoKey string `json:"repo_key"`
-			}
-			sharedOK = readSearchStoreMetaKey(ctx, db, "header", &header) == nil
-			_ = db.Close()
-			if sharedOK && header.RepoKey == repositoryKey {
-				return nil
-			}
-			if sharedOK {
-				// The full load checked only the shared store. Verify this checkout's
-				// projection independently before skipping repair of its rows.
-				store := localSearchStoreEntry(entry, repositoryKey)
-				cached, err := readSearchStore(ctx, filepath.Join(store.root, store.relative), shared.entryDigest, &indexProjection{})
-				if err == nil && cached.Tree == tree && cached.Snapshot.Header.RepoKey == repositoryKey {
-					return nil
-				}
-			}
+		_, db, err := openExactSearchStoreAt(ctx, entry, store, tree, memoized, false)
+		if err != nil {
+			return ""
+		}
+		defer db.Close()
+		var header struct {
+			RepoKey string `json:"repo_key"`
+		}
+		if readSearchStoreMetaKey(ctx, db, "header", &header) != nil {
+			return ""
+		}
+		return header.RepoKey
+	}
+	var sharedOK bool
+	decodedProjection := decodedSearchStore(ctx, projection)
+	if decodedProjection || decodedSearchStore(ctx, shared) {
+		sharedKey := verifiedKey(shared)
+		sharedOK = sharedKey != ""
+		if sharedKey == repositoryKey || (sharedOK && decodedProjection && verifiedKey(projection) == repositoryKey) {
+			return nil
 		}
 	}
 	digest, err := entry.digest()
@@ -957,11 +949,11 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 	if raw.Snapshot.Header.RepoKey != repositoryKey {
 		return fmt.Errorf("incompatible search store repository %q", raw.Snapshot.Header.RepoKey)
 	}
-	// Rebuild the ID-keyed auxiliary tables (file lines, byte ranges, flow
-	// endpoints, etc.) from the restored records under their new IDs.
+	// Rebuild the ID-keyed auxiliary tables (file lines, byte ranges,
+	// parameter names, etc.) from the restored records under their new IDs.
 	options := ProviderSnapshotOptions{Profile: raw.Profile, MaxParseBytes: raw.MaxParseBytes}
-	projection := newCachedSearchSnapshot(raw.ProviderVersion, raw.Commit, raw.Tree, options, raw.Snapshot, ctx)
-	return publishSearchStore(ctx, entry, localSearchStoreEntry(entry, repositoryKey), digest.String(), &projection)
+	projected := newCachedSearchSnapshot(raw.ProviderVersion, raw.Commit, raw.Tree, options, raw.Snapshot, ctx)
+	return publishSearchStore(ctx, entry, projection, digest.String(), &projected)
 }
 
 // SearchStoreUnavailableCode names the header warning a command carries when
@@ -1034,14 +1026,14 @@ func withEntryDigestMemo(ctx context.Context) context.Context {
 	return context.WithValue(ctx, entryDigestMemoKey{}, &entryDigestMemo{digests: map[string]cacheDigest{}})
 }
 
-func decodedSearchStore(ctx context.Context, entry cacheEntry) bool {
+func decodedSearchStore(ctx context.Context, store cacheEntry) bool {
 	memo, _ := ctx.Value(entryDigestMemoKey{}).(*entryDigestMemo)
 	if memo == nil {
 		return false
 	}
 	memo.mu.Lock()
 	defer memo.mu.Unlock()
-	return memo.decodedStore == entry
+	return memo.decodedStore == store
 }
 
 // memoizedEntryDigest is entry.digest(), served from the context's memo when
@@ -1152,15 +1144,14 @@ func searchEntryStampMatches(ctx context.Context, db *sql.DB, entry cacheEntry) 
 // when the store is enabled and the sidecar matches the entry on disk. The
 // bool reports whether the store answered; every failure is a quiet miss so
 // the gz entry stays authoritative.
-func loadSearchStoreForEntry(ctx context.Context, entry cacheEntry) (cachedSearchSnapshot, bool) {
-	return readSearchStoreForEntry(ctx, entry, nil)
+func loadSearchStoreForEntry(ctx context.Context, entry, store cacheEntry) (cachedSearchSnapshot, bool) {
+	return readSearchStoreForEntry(ctx, entry, store, nil)
 }
 
-func readSearchStoreForEntry(ctx context.Context, entry cacheEntry, summary *indexProjection) (cachedSearchSnapshot, bool) {
+func readSearchStoreForEntry(ctx context.Context, entry, store cacheEntry, summary *indexProjection) (cachedSearchSnapshot, bool) {
 	if !searchStoreEnabled() {
 		return cachedSearchSnapshot{}, false
 	}
-	store := searchStoreEntryFor(entry)
 	path := filepath.Join(store.root, store.relative)
 	if _, err := os.Stat(path); err != nil {
 		return cachedSearchSnapshot{}, false
@@ -1175,7 +1166,7 @@ func readSearchStoreForEntry(ctx context.Context, entry cacheEntry, summary *ind
 	}
 	if memo, ok := ctx.Value(entryDigestMemoKey{}).(*entryDigestMemo); ok {
 		memo.mu.Lock()
-		memo.decodedStore = entry
+		memo.decodedStore = store
 		memo.mu.Unlock()
 	}
 	return cache, true

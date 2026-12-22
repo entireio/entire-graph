@@ -381,7 +381,7 @@ func TestFundSearchSignatureTypesNeverGrowsThePayload(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			baseline := serializedSearchResultBytes(testCase.results)
-			kept, seated := fundSearchSignatureTypes(testCase.results, block, searchEnclosureHeadRanks)
+			kept, seated := fundSearchSignatureTypes(testCase.results, block, searchEnclosureHeadRanks, nil)
 			if testCase.wantBlock != (len(seated) > 0) {
 				t.Fatalf("seated block = %v, want %v", len(seated) > 0, testCase.wantBlock)
 			}

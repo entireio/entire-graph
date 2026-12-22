@@ -411,13 +411,14 @@ func fundSearchSignatureTypes(
 	results []SearchResult,
 	block []SearchSignatureType,
 	headRanks int,
+	protected map[searchRefitKey]bool,
 ) ([]SearchResult, []SearchSignatureType) {
 	if len(block) == 0 || len(results) == 0 {
 		return results, nil
 	}
 	baseline := serializedSearchResultBytes(results)
 	floor := minInt(len(results), headRanks)
-	order := searchRelatedDisplacementOrder(results, floor)
+	order := searchRelatedDisplacementOrderSparing(results, floor, protected)
 	// Displacement is minimised FIRST and the block sized second: a ranked
 	// locator is worth more than a longer member list, so the cheapest plan that
 	// seats any block at all wins, and the block then grows into whatever the one

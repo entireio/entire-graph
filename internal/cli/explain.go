@@ -36,19 +36,16 @@ import (
 //
 // So this is not another instruction. It is a command that composes with the build in ONE shell call,
 // and the VERIFY block emits it pre-composed, so the agent runs the command it was given and the
-// declarations arrive with the failure:
+// declarations arrive with the failure. The shell runs the build and the
+// provider stays read-only.
 //
-//	( o=$(go test ./internal/configs -run '^TestX$' 2>&1); r=$?; printf '%s\n' "$o" | entire graph explain --repo .; exit $r )
-//
-// The status capture is not decoration. `<test> 2>&1 | entire graph explain` replaces the test's exit
-// status with the PIPE's, which is this command's — so a failing test reports success and the agent
-// stops. `set -o pipefail` cannot fix it either: the line runs in whatever shell the caller has, and
-// on Debian-family systems /bin/sh is dash, where `set -o pipefail` is fatal rather than merely
-// absent. The POSIX capture above keeps the test's own `$?` and exits with it.
-//
-// One turn replaces build -> grep symbol -> read range. It quotes no source it was not asked for and
-// it stays read-only: the build is run by the shell, not by this process, so the provider remains a
-// pure analyzer.
+// Use the same POSIX sh wrapper in both examples and in VERIFY. Only the
+// numeric test status is captured. The reader drains the pipe if explain
+// exits early, so the test can finish and report its own failure status.
+const explainExampleCommand = `go test ./internal/configs -run '^TestX$'`
+
+var explainExample, _ = sem.ComposeSearchVerifyExplain(explainExampleCommand, "entire graph explain --repo .")
+
 const (
 	// explainMaxSymbols bounds how many distinct names are resolved. A cascading build failure can
 	// name hundreds; the first few are the cause and the rest are consequences.
@@ -242,8 +239,7 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 		// Spelled with the status capture, not a bare pipe: a bare pipe hands the caller this
 		// command's exit status in place of the test's, so a failing test reads as a pass. Anyone who
 		// copies the example gets the form that keeps the status.
-		return errors.New("explain reads a failing build's output on stdin: pipe it, e.g. " +
-			`( o=$(<verify command> 2>&1); r=$?; printf '%s\n' "$o" | entire graph explain --repo .; exit $r )`)
+		return errors.New("explain reads a failing build's output on stdin. Example for POSIX sh: " + explainExample)
 	}
 	// PASS THE BUILD OUTPUT THROUGH, AS IT ARRIVES. This is what makes the command safe to bake into
 	// the VERIFY line as `<test command> 2>&1 | entire graph explain`: a filter adds to what the agent

@@ -308,6 +308,8 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		}
 		effect := "file parsed with syntax errors; semantic facts may be incomplete"
 		switch code {
+		case "E_UNSUPPORTED_LANGUAGE":
+			effect = "component inventory retained, but script declarations and relations are unavailable"
 		case "E_PARSE_TIMEOUT":
 			effect = "file record emitted but symbol parsing skipped because parser time budget was exceeded"
 		case "E_PARSE_DEPTH_EXCEEDED":

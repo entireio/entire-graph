@@ -57,13 +57,14 @@ fn main() {
     }
     for name in [
         "objc", "perl", "rust", "clojure", "csharp", "dart", "erlang", "fsharp", "haskell",
-        "julia", "r", "swift", "zig",
+        "julia", "r", "swift", "sql", "zig",
     ] {
         let dir = PathBuf::from("../../internal/sem/grammars").join(name);
         println!("cargo:rerun-if-changed={}", dir.display());
         vendored.push((name, dir));
     }
-    for dir in ["../../internal/sem/pgsql/src", "../../internal/sem/zsh"] {
+    {
+        let dir = "../../internal/sem/zsh";
         let path = PathBuf::from(dir);
         println!("cargo:rerun-if-changed={dir}");
         native

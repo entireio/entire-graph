@@ -25,9 +25,9 @@ import (
 	perl "github.com/entireio/entire-graph/internal/sem/grammars/perl"
 	rlang "github.com/entireio/entire-graph/internal/sem/grammars/r"
 	rust "github.com/entireio/entire-graph/internal/sem/grammars/rust"
+	sqlgrammar "github.com/entireio/entire-graph/internal/sem/grammars/sql"
 	swift "github.com/entireio/entire-graph/internal/sem/grammars/swift"
 	zig "github.com/entireio/entire-graph/internal/sem/grammars/zig"
-	"github.com/entireio/entire-graph/internal/sem/pgsql"
 	"github.com/entireio/entire-graph/internal/sem/zsh"
 	sitter "github.com/smacker/go-tree-sitter"
 	"github.com/smacker/go-tree-sitter/bash"
@@ -448,6 +448,21 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 	if !ok {
 		return nil, "", ParseStatus{}
 	}
+	if spec.language == "Vue" {
+		// A single-file component parses through its script blocks under their
+		// JavaScript or TypeScript grammar (see vue.go). A component with no
+		// script, or a script language the provider does not parse, keeps the
+		// grammar-less component/element extraction below.
+		if view, ok := vueScriptViewOf(content); ok {
+			return parseVueComponent(ctx, path, content, view)
+		} else if view.unsupported {
+			entities, language, status := parseWithSpec(ctx, path, content, spec, false, false)
+			if !status.ParseError {
+				status = ParseStatus{ParseError: true, Partial: true, Code: "E_UNSUPPORTED_LANGUAGE", Detail: "Vue script language is not supported"}
+			}
+			return entities, language, status
+		}
+	}
 	flowJS := false
 	if spec.language == "JavaScript" && looksLikeFlowJavaScript(content) {
 		// Flow-typed JavaScript parses with the vendored TSX grammar (a
@@ -459,8 +474,16 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		flowJS = true
 	}
 	if spec.language == "SQL" {
-		spec.grammar = pgsql.GetLanguage()
+		spec.grammar = sqlgrammar.GetLanguage()
 	}
+	return parseWithSpec(ctx, path, content, spec, strings.EqualFold(filepath.Ext(path), ".tsx"), flowJS)
+}
+
+// parseWithSpec parses content under an already selected language spec. tsx
+// selects the TSX mask for TypeScript, and flowJS the Flow mask for JavaScript
+// parsed with the TSX grammar. It is ParseWithStatusCtx minus spec selection, so
+// a .vue file can parse its script view under the script's own grammar.
+func parseWithSpec(ctx context.Context, path, content string, spec languageSpec, tsx, flowJS bool) ([]Entity, string, ParseStatus) {
 	// The stop predicate is built HERE, above the three return paths that never
 	// reach tree-sitter, not below them: the dedicated Groovy parser, every
 	// grammar-less fallback parser and YAML's entity extraction each returned
@@ -567,7 +590,7 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		parseSrc = []byte(maskYAMLUnsupportedSyntax(content))
 	}
 	if spec.language == "TypeScript" {
-		if strings.EqualFold(filepath.Ext(path), ".tsx") {
+		if tsx {
 			parseSrc = []byte(maskTSXUnsupportedSyntax(content))
 		} else {
 			parseSrc = []byte(maskTypeScriptUnsupportedSyntax(content))
@@ -598,6 +621,12 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		// Share the first parse's deadline. Defer Close only after recovery,
 		// which closes any tree it replaces.
 		tree, _, err = reparseJSXBareAmpersands(parseCtx, parser, tree, parseSrc)
+	}
+	if err == nil && tree != nil && spec.language == "Python" {
+		tree, err = reparsePythonTemplateStrings(parseCtx, parser, tree, parseSrc)
+	}
+	if err == nil && tree != nil && spec.language == "SQL" {
+		tree, err = reparseSQLQualifyAliases(parseCtx, parser, tree, parseSrc)
 	}
 	if tree != nil {
 		defer tree.Close()
@@ -723,6 +752,9 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 			if entities[index].nameLine > 0 {
 				entities[index].nameLine -= entityLineOffset
 			}
+			if entities[index].declarationLine > 0 {
+				entities[index].declarationLine -= entityLineOffset
+			}
 			// prepareProtocolBuffersParseSource prepends one synthetic syntax
 			// declaration to both parser and entity views. Byte metadata must point
 			// back into the authored content just like the adjusted line metadata.
@@ -737,11 +769,15 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 	if stopped(stop) {
 		return nil, spec.language, parseStoppedStatus(ctx, "entity sort")
 	}
+	// Ordered by each declaration's own first line, below any decorator or template head its span
+	// starts at, so a wrapper changes no order-dependent result: signature-suffix ordinals,
+	// lexical parents, the symbol stream.
 	sort.Slice(entities, func(i, j int) bool {
-		if entities[i].StartLine == entities[j].StartLine {
+		left, right := entityRelationStartLine(entities[i]), entityRelationStartLine(entities[j])
+		if left == right {
 			return entities[i].Name < entities[j].Name
 		}
-		return entities[i].StartLine < entities[j].StartLine
+		return left < right
 	})
 	status := ParseStatus{}
 	switch {
@@ -2769,6 +2805,10 @@ func maskKotlinGradleBlocks(content, marker, replacement string) string {
 }
 
 func maskCPlusPlusUnsupportedSyntax(content string) string {
+	libcxx := strings.Contains(content, "_LIBCPP_")
+	if libcxx && strings.Contains(content, "_LIBCPP_REQUIRE_CPP17_OUTPUT_ITERATOR(") {
+		content = maskLibcxxOutputChecks(content)
+	}
 	content = maskCPlusPlusTemplateDecltypeExpressions(content)
 	content = jlAnnotationMacroPattern.ReplaceAllStringFunc(content, func(m string) string { return strings.Repeat(" ", len(m)) })
 	lines := strings.SplitAfter(content, "\n")
@@ -2791,6 +2831,10 @@ func maskCPlusPlusUnsupportedSyntax(content string) string {
 		if cPreprocessorSkipping(preprocessorSkipStack) {
 			lines[i] = maskLineText(text) + newline
 			continue
+		}
+		if libcxx {
+			text = maskLibcxxLine(text)
+			trimmed = strings.TrimSpace(text)
 		}
 		switch trimmed {
 		case "FMT_BEGIN_NAMESPACE":
@@ -3142,7 +3186,9 @@ func maskCPlusPlusUnsupportedSyntax(content string) string {
 				if strings.Contains(text, "->*") {
 					text = paddedReplacement(leadingWhitespace(text), "auto call_result = call();", len(text))
 				}
-				if strings.HasPrefix(strings.TrimSpace(text), "if (auto ") {
+				// Leave multiline init-statements intact. Masking just the
+				// first line strands the condition and its closing parenthesis.
+				if strings.HasPrefix(strings.TrimSpace(text), "if (auto ") && balancedCallEnd(text, strings.IndexByte(text, '(')) >= 0 {
 					replacement := "if (true)"
 					if strings.Contains(text, "{") {
 						replacement = "if (true) {"
@@ -3232,7 +3278,8 @@ func cPlusPlusLikelyFunctionBodyCloseSemi(lines []string, i int) bool {
 		balance += strings.Count(text, "}") - strings.Count(text, "{")
 		if balance == 0 {
 			openBrace := strings.Index(trimmed, "{")
-			if openBrace < 0 || strings.Contains(trimmed[:openBrace], "=") {
+			// A returned lambda is an expression and needs its semicolon.
+			if openBrace < 0 || strings.Contains(trimmed[:openBrace], "=") || strings.HasPrefix(trimmed, "return [") {
 				return false
 			}
 			return strings.Contains(trimmed[:openBrace], ")")
@@ -4117,36 +4164,246 @@ func makeEntities(content string, stop func() bool) []Entity {
 
 var (
 	markdownEntitiesHeadingRe = regexp.MustCompile(`^(#{1,6})\s+(.+)$`)
-	markdownEntitiesFenceRe   = regexp.MustCompile("^```\\s*([A-Za-z0-9_+-]*)")
+	markdownEntitiesFenceRe   = regexp.MustCompile("^(```+|~~~+)\\s*([A-Za-z0-9_+-]*)")
+	// Count the padding separately: it depends on the marker's column.
+	markdownListMarkerRe    = regexp.MustCompile(`^(?:[-*+]|[0-9]{1,9}[.)])`)
+	markdownThematicBreakRe = regexp.MustCompile(`^(?:-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,})[ \t]*$`)
 )
 
+// markdownEntities emits a section per heading and a code_fence per fence. Lines
+// inside a fence are code, not Markdown: a `# comment` in a shell fence is not a
+// heading, and the closing fence is not a second fence.
+//
+// A fence inside a list item, whether on the item's first line ("- ```sh") or
+// on a line indented under it, ends at its closer or with the item, whichever
+// comes first, as CommonMark specifies. Any other fence counts only once a later
+// line closes it: CommonMark runs an unclosed fence to the end of its container,
+// but this scan tracks list items only, not block quotes or HTML blocks, so a
+// delimiter it misjudged would otherwise hide every heading after it. Such an
+// opener is an ordinary line instead.
 func markdownEntities(content string, stop func() bool) []Entity {
 	lines := strings.Split(content, "\n")
+	closers, ok := newMarkdownFenceClosers(lines, stop)
+	if !ok {
+		return nil
+	}
 	var entities []Entity
 	fenceIndex := 0
+	var fence markdownFence
+	var items markdownListItems
 	for i, line := range lines {
 		if i%stopPollStride == 0 && stopped(stop) {
 			return entities
 		}
+		if fence.holds(line) {
+			continue
+		}
+		item, body := items.enter(lines[i:])
 		if match := markdownEntitiesHeadingRe.FindStringSubmatch(line); match != nil {
 			name := strings.TrimSpace(strings.Trim(match[2], "#"))
 			entities = append(entities, simpleFallbackEntity("section", slugName(name), "markdown heading "+name, i+1, i+1, strings.TrimSpace(line)))
 			continue
 		}
-		if match := markdownEntitiesFenceRe.FindStringSubmatch(line); match != nil {
+		if marker, lang, ok := markdownFenceOpens(body); ok && (item > 0 || closers.closeAfter(i, marker)) {
+			fence = markdownFence{marker: marker, item: item}
 			fenceIndex++
-			lang := match[1]
-			if lang == "" {
-				lang = "text"
-			}
-			name := fmt.Sprintf("code_fence_%d_%s", fenceIndex, lang)
-			entities = append(entities, simpleFallbackEntity("code_fence", name, "markdown code fence "+lang, i+1, i+1, strings.TrimSpace(line)))
+			entities = append(entities, markdownFenceEntity(fenceIndex, lang, i+1, line))
 		}
 	}
 	return entities
 }
 
-var htmlEntitiesIdRe = regexp.MustCompile(`\bid\s*=\s*["']([^"']+)["']`)
+// markdownFence is the fence a Markdown scan is inside, if any.
+type markdownFence struct {
+	marker string // the opening run; empty outside a fence
+	item   int    // content column of the list item it is in, 0 outside one
+}
+
+// holds reports whether line belongs to the open fence, closing the fence when
+// line is its closer. A nonblank line that leaves the fence's list item ends
+// the fence without belonging to it, so it is never the fence's closer.
+func (fence *markdownFence) holds(line string) bool {
+	if fence.marker == "" {
+		return false
+	}
+	if fence.item > 0 {
+		indent, body := markdownIndent(line, 0)
+		if indent < fence.item && body != "" && body != "\r" {
+			fence.marker = "" // the list item ended, and its fence with it
+			return false
+		}
+	}
+	if markdownFenceCloses(line, fence.marker, fence.item) {
+		fence.marker = ""
+	}
+	return true
+}
+
+func markdownFenceEntity(index int, lang string, lineNumber int, line string) Entity {
+	if lang == "" {
+		lang = "text"
+	}
+	name := fmt.Sprintf("code_fence_%d_%s", index, lang)
+	return simpleFallbackEntity("code_fence", name, "markdown code fence "+lang, lineNumber, lineNumber, strings.TrimSpace(line))
+}
+
+// markdownListItems holds the content columns of the list items the scan is
+// inside, innermost last.
+type markdownListItems []int
+
+// enter processes lines[0]. It leaves each item that a nonblank line is
+// indented less than, and starts the item a list marker opens. It returns the
+// content column of the innermost item holding line (0 outside a list) and the
+// text where a fence could start: line without that indentation and marker, or
+// "" when line is blank or indented code. CommonMark lets a paragraph's lazy
+// continuation line stay in an item unindented; here it ends the item, so a
+// fence after it reads as one outside the list.
+func (items *markdownListItems) enter(lines []string) (item int, body string) {
+	column, body := markdownIndent(strings.TrimSuffix(lines[0], "\r"), 0)
+	if body == "" {
+		return items.innermost(), ""
+	}
+	for len(*items) > 0 && column < items.innermost() {
+		*items = (*items)[:len(*items)-1]
+	}
+	item = items.innermost()
+	if column > item+3 || markdownThematicBreakRe.MatchString(body) {
+		return item, ""
+	}
+
+	// A nested item can start on its parent's first line.
+	for {
+		marker := markdownListMarkerRe.FindString(body)
+		if marker == "" {
+			return item, body
+		}
+		end := column + len(marker)
+		next, rest := markdownIndent(body[len(marker):], end)
+		if next == end && rest != "" {
+			return item, body // no separator, e.g. "-flag"
+		}
+		// A marker alone already counts as the item's one permitted
+		// initial blank line. A second blank leaves no item to continue.
+		if rest == "" && len(lines) > 1 && strings.Trim(lines[1], " \t\r") == "" {
+			return item, ""
+		}
+		// An empty first line has one implicit column of padding, even
+		// with trailing whitespace. Five or more columns start indented
+		// code, also with just one column of list padding.
+		if rest == "" || next-end > 4 {
+			*items = append(*items, end+1)
+			return end + 1, ""
+		}
+		*items = append(*items, next)
+		item, column, body = next, next, rest
+	}
+}
+
+func (items markdownListItems) innermost() int {
+	if len(items) == 0 {
+		return 0
+	}
+	return items[len(items)-1]
+}
+
+// markdownFenceOpens reports whether body, a line without its list indentation,
+// opens a code fence, returning its marker run and its info-string language. A
+// backtick fence's info string cannot itself hold a backtick, so "```x```" is
+// inline code at the start of a line.
+func markdownFenceOpens(body string) (marker, lang string, ok bool) {
+	match := markdownEntitiesFenceRe.FindStringSubmatch(body)
+	if match == nil || match[1][0] == '`' && strings.Contains(body[len(match[1]):], "`") {
+		return "", "", false
+	}
+	return match[1], match[2], true
+}
+
+// markdownFenceCloses reports whether line closes a fence opened by marker in a
+// list item whose content starts at column item (0 outside one): a run of the
+// same character at least as long, with nothing else on the line.
+func markdownFenceCloses(line, marker string, item int) bool {
+	char, run, ok := markdownFenceDelimiter(line, item)
+	return ok && char == marker[0] && run >= len(marker)
+}
+
+// markdownFenceDelimiter reports whether line holds only a run of three or more
+// backticks or tildes, as a closing fence does, and returns its character and
+// length.
+func markdownFenceDelimiter(line string, item int) (char byte, run int, ok bool) {
+	column, body := markdownIndent(line, 0)
+	if column < item || column > item+3 {
+		return 0, 0, false
+	}
+	body = strings.TrimRight(body, " \t\r")
+	if len(body) < 3 || body[0] != '`' && body[0] != '~' || strings.Trim(body, body[:1]) != "" {
+		return 0, 0, false
+	}
+	return body[0], len(body), true
+}
+
+// markdownIndent consumes horizontal whitespace starting at an absolute
+// column. A tab advances to the next multiple of four, including after a
+// list marker. Only the columns beyond the item's padding indent a fence.
+func markdownIndent(line string, column int) (int, string) {
+	for i, char := range line {
+		switch char {
+		case ' ':
+			column++
+		case '\t':
+			column += 4 - column%4
+		default:
+			return column, line[i:]
+		}
+	}
+	return column, ""
+}
+
+// markdownFenceClosers indexes possible top-level closers. Scanning backwards,
+// keep a delimiter only if it is longer than every later one of the same kind.
+// A later run of equal or greater width would close the same openers. A file
+// full of identical delimiters thus needs only one entry.
+type markdownFenceClosers map[byte][]markdownFenceEnd
+
+type markdownFenceEnd struct {
+	line, width int
+}
+
+func newMarkdownFenceClosers(lines []string, stop func() bool) (markdownFenceClosers, bool) {
+	closers := make(markdownFenceClosers)
+	for offset := range lines {
+		if offset%stopPollStride == 0 && stopped(stop) {
+			return nil, false
+		}
+		i := len(lines) - 1 - offset
+		char, width, ok := markdownFenceDelimiter(lines[i], 0)
+		if !ok {
+			continue
+		}
+		ends := closers[char]
+		if len(ends) == 0 || width > ends[len(ends)-1].width {
+			closers[char] = append(ends, markdownFenceEnd{line: i, width: width})
+		}
+	}
+	return closers, true
+}
+
+// Openers are visited in order. Discard runs we have passed, leaving the
+// longest possible closer for this marker at the end of its slice.
+func (closers markdownFenceClosers) closeAfter(i int, marker string) bool {
+	ends := closers[marker[0]]
+	for len(ends) > 0 && ends[len(ends)-1].line <= i {
+		ends = ends[:len(ends)-1]
+	}
+	closers[marker[0]] = ends
+	return len(ends) > 0 && ends[len(ends)-1].width >= len(marker)
+}
+
+// htmlEntitiesIdRe matches a literal `id` attribute. The attribute name must start
+// the line or follow whitespace: `\b` also matched after `-` and `:`, so
+// `data-id=`, `:task-id="selectedId"` and the Vue bindings `:id="inputId"` and
+// `v-bind:id="rowDomId"` minted elements named after data attributes or bound
+// expressions.
+var htmlEntitiesIdRe = regexp.MustCompile(`(?:^|\s)id\s*=\s*["']([^"']+)["']`)
 
 func htmlEntities(path, content string, stop func() bool) []Entity {
 	lines := strings.Split(content, "\n")
@@ -4194,7 +4451,13 @@ func componentEntities(path, content, language string, stop func() bool) []Entit
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	entities := []Entity{simpleFallbackEntity("component", base, language+" component "+base, 1, maxInt(1, len(lines)), base)}
 	if language == "Vue" {
-		entities = append(entities, htmlEntities(path, content, stop)...)
+		// Only the template contains HTML IDs. Keep the original line numbers
+		// and document range even when the template follows a script.
+		markup := []byte(vueBlankView(content))
+		for _, block := range vueBlocks(content, "template") {
+			copy(markup[block.bodyStart:block.bodyEnd], content[block.bodyStart:block.bodyEnd])
+		}
+		entities = append(entities, htmlEntities(path, string(markup), stop)...)
 	}
 	return entities
 }
@@ -4718,6 +4981,7 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 			entity.Kind = "function"
 		}
 		setEntitySourceRange(&entity, node, language, src)
+		extendEntityToDeclarationWrapper(&entity, node, language, src)
 		entity.cLinkage = declaredWithCLinkage(ctx, language, node, src)
 		if language == "C++" && node.Type() == "function_definition" {
 			entity.cPlusPlusDefinitionName = cPlusPlusDefinitionName(node, src)
@@ -5805,6 +6069,113 @@ func cPlusPlusDeclarationSpan(node *sitter.Node) *sitter.Node {
 		return parent
 	}
 	return node
+}
+
+// declarationWrapper returns the node that holds a declaration together with
+// the syntax written in front of it, or the declaration itself. Two grammars
+// put that syntax OUTSIDE the declaration node. tree-sitter-python nests a
+// decorated function or class under a decorated_definition whose decorator
+// children precede it. tree-sitter-cpp nests a template under one
+// template_declaration per `template<...>` head, so a member template defined
+// outside its class template (`template<class T> template<class U> ...`) has
+// two, and the outermost is where the construct starts. A head counts only
+// when cPlusPlusOwnTemplateHead finds nothing but that head between it and
+// what it holds. Java, C# and Kotlin keep annotations and attributes inside
+// the declaration node, so their range already starts at them.
+func declarationWrapper(node *sitter.Node, language string, src []byte) *sitter.Node {
+	switch language {
+	case "Python":
+		if parent := node.Parent(); validNode(parent) && parent.Type() == "decorated_definition" {
+			return parent
+		}
+	case "C++":
+		for parent := node.Parent(); validNode(parent) && parent.Type() == "template_declaration"; parent = parent.Parent() {
+			if !cPlusPlusOwnTemplateHead(parent, node, src) {
+				break
+			}
+			node = parent
+		}
+	}
+	return node
+}
+
+// cPlusPlusOwnTemplateHead reports whether outer, a template_declaration
+// holding inner (the declaration, or the template_declaration of its next
+// head), is a head written for inner. tree-sitter parses the MASKED source, and
+// the C++ masking blanks a line such as `const _Tp* addressof(const _Tp&&) =
+// delete;` but leaves the `template<typename _Tp>` above it, which then parses
+// as a head of whatever follows. The blanked declaration is still in the
+// unmasked source between that head and what follows, and a declaration ends
+// in `;` or holds a body, so a head counts unless that text has `;`, `{` or
+// `}` outside the head's own parameter list, requires clause and comments.
+// Other masked text there, such as `__attribute__((__always_inline__))`,
+// `#if` lines or `_GLIBCXX_NODISCARD`, belongs to the declaration and keeps the
+// head.
+func cPlusPlusOwnTemplateHead(outer, inner *sitter.Node, src []byte) bool {
+	pos := int(outer.StartByte())
+	for i := 0; i < int(outer.NamedChildCount()); i++ {
+		child := outer.NamedChild(i)
+		if int(child.StartByte()) >= int(inner.StartByte()) {
+			break
+		}
+		switch child.Type() {
+		case "template_parameter_list", "requires_clause", "comment":
+			if !cPlusPlusHeadGap(src, pos, int(child.StartByte())) {
+				return false
+			}
+			pos = int(child.EndByte())
+		}
+		// Any other child, such as an ERROR around an unexpanded macro, stays
+		// in the text the next gap check reads.
+	}
+	return cPlusPlusHeadGap(src, pos, int(inner.StartByte()))
+}
+
+// cPlusPlusHeadGap reports whether src[start:end] holds no end or body of a
+// declaration.
+func cPlusPlusHeadGap(src []byte, start, end int) bool {
+	if start < 0 || end > len(src) || start > end {
+		return false
+	}
+	return !strings.ContainsAny(string(src[start:end]), ";{}")
+}
+
+// extendEntityToDeclarationWrapper starts an entity at its declarationWrapper,
+// so the decorators or template heads in front of it are part of its source:
+// the lines search prints and marks [complete], and the body hash change
+// detection compares. Search tells an agent a [complete] body needs no
+// re-read, and without this a decorated function's body arrived without the
+// decorators that change what it does. The signature, the name line and the
+// end stay as the declaration node gave them, so a symbol keeps its compound
+// key and its signature suffix.
+//
+// The relations stay as the declaration node gave them too. declarationLine
+// and sourceStartByte keep the declaration's own start, and the relation scans
+// read from there (relationStartLine), so a decorator's calls still belong to
+// the module, resolved through the module's imports, and a decorator argument
+// spelled like a parameter is not read as the function forwarding it.
+//
+// The fingerprint combines the wrapper text with the fingerprint the
+// declaration already had, rather than being recomputed over the whole block.
+// Rename detection relies on a fingerprint without the symbol's name, and
+// entityFingerprintSource leaves the name out by dropping the block's first
+// line: over the whole block that line is a decorator or a template head, so
+// the name would stay in and a renamed decorated function would read as one
+// removed and one added.
+func extendEntityToDeclarationWrapper(entity *Entity, node *sitter.Node, language string, src []byte) {
+	wrapper := declarationWrapper(node, language, src)
+	if wrapper == node {
+		return
+	}
+	start, end := int(wrapper.StartByte()), entity.sourceEndByte
+	if start < 0 || start >= entity.sourceStartByte || end <= start || end > len(src) {
+		return
+	}
+	prefix := string(src[start:entity.sourceStartByte])
+	entity.declarationLine = entity.StartLine
+	entity.StartLine = int(wrapper.StartPoint().Row) + 1
+	entity.BodyHash = hash(normalize(string(src[start:end])))
+	entity.Fingerprint = hash(normalize(prefix) + "\x00" + entity.Fingerprint)
 }
 
 // cFamilyNameEndsAtTokenBoundary reports whether a name node's range still ends
@@ -7518,10 +7889,14 @@ func maskPostgresDoBlocks(ctx context.Context, masked []byte) {
 func postgresProjectionParses(ctx context.Context, projected string) bool {
 	parser := sitter.NewParser()
 	defer parser.Close()
-	parser.SetLanguage(pgsql.GetLanguage())
+	parser.SetLanguage(sqlgrammar.GetLanguage())
 	ctx, cancel := context.WithTimeout(ctx, treeSitterParseTimeout)
 	defer cancel()
-	tree, err := parser.ParseCtx(ctx, nil, []byte(maskPostgresUnsupportedSyntax(ctx, projected)))
+	src := []byte(maskPostgresUnsupportedSyntax(ctx, projected))
+	tree, err := parser.ParseCtx(ctx, nil, src)
+	if err == nil && tree != nil {
+		tree, err = reparseSQLQualifyAliases(ctx, parser, tree, src)
+	}
 	if tree == nil {
 		return false
 	}
@@ -9474,7 +9849,8 @@ func collapseFunctionValueBindings(entities []Entity) []Entity {
 // instead of surviving as a phantom symbol.
 func bindingOverlapsFunctionValue(binding Entity, functions []Entity) bool {
 	for _, function := range functions {
-		if binding.StartLine >= function.StartLine-1 && binding.StartLine <= maxInt(function.StartLine, function.EndLine) {
+		start := entityRelationStartLine(function)
+		if binding.StartLine >= start-1 && binding.StartLine <= maxInt(start, function.EndLine) {
 			return true
 		}
 	}

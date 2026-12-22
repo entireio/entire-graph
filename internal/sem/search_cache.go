@@ -68,7 +68,8 @@ import (
 // exclude. The ignore file's own bytes are in the key and they have not
 // changed -- only what they mean has -- so nothing else would stop this build
 // serving one.
-const searchSnapshotCacheVersion = "search-snapshot-v31-" + IdentityRevision
+// v32 retires DATA_FLOWS edges with evidence from only the first producer.
+const searchSnapshotCacheVersion = "search-snapshot-v32-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`
@@ -112,6 +113,11 @@ type cachedSearchSnapshot struct {
 	// token, which search copies to SearchResult.SymbolNameLine. Without it a warm cache would
 	// answer with the text heuristic where a cold run anchors on the parse tree.
 	SymbolNameLines map[string]int `json:"symbol_name_lines,omitempty"`
+	// SymbolDeclarationLines carries SymbolRecord.declarationLine, the declaration's own first
+	// line for a symbol whose StartLine covers a Python decorator or a C++ template head. The type
+	// card renders a declaration from that line; without it a warm cache would render the
+	// decorator instead and drop an entry a cold run shows.
+	SymbolDeclarationLines map[string]int `json:"symbol_declaration_lines,omitempty"`
 	// DerivedFrom is the generation of the complete entry this selective view was
 	// derived from, empty on a complete entry. Removing the derived directory
 	// cannot stop a derivation that read the OUTGOING complete snapshot before
@@ -126,10 +132,6 @@ type cachedSearchSnapshot struct {
 	// loader re-checks it before restamping Header.RepoRoot for another checkout,
 	// so a root is only ever rewritten between two checkouts of the same scope.
 	RepoScope string `json:"repo_scope,omitempty"`
-	// UnmergedDataFlowEdges carries ProviderSnapshot.unmergedDataFlowEdges as
-	// sorted [from, to] pairs, so a view derived from a cached snapshot discloses
-	// the unmerged DATA_FLOWS edges it retains exactly as one derived in memory.
-	UnmergedDataFlowEdges [][2]string `json:"unmerged_data_flow_edges,omitempty"`
 }
 
 type cachedSignatureTypes struct {
@@ -354,6 +356,9 @@ func loadOrBuildSearchSnapshotPersisting(
 	if headErr != nil {
 		return uncached()
 	}
+	// Every uncached route has returned by now, so this query really uses the
+	// cache: record that, and reclaim older version directories nothing uses.
+	noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
 	repositoryKey := repoKey(ctx, absRepo)
 	// A selective snapshot is DERIVED from the complete one for the same tree, so
 	// it is addressed beneath the complete entry rather than beside it. That is
@@ -746,6 +751,9 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if err != nil {
 		return ProviderSnapshot{}, false, fmt.Errorf("resolve committed HEAD for preindex: %w", err)
 	}
+	// A forced rebuild skips the query pipeline, which is where a use is
+	// otherwise noted; noting it here covers both, and the second is a no-op.
+	noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
 	repositoryKey := repoKey(ctx, absRepo)
 	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
 	if err != nil {
@@ -955,14 +963,6 @@ func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom stri
 	cache.Worktree = options.Worktree
 	cache.RepoScope = cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...)
 	cache.Snapshot = snapshot
-	for key := range snapshot.unmergedDataFlowEdges {
-		fromID, toID, _ := strings.Cut(key, "\x00")
-		cache.UnmergedDataFlowEdges = append(cache.UnmergedDataFlowEdges, [2]string{fromID, toID})
-	}
-	sort.Slice(cache.UnmergedDataFlowEdges, func(i, j int) bool {
-		left, right := cache.UnmergedDataFlowEdges[i], cache.UnmergedDataFlowEdges[j]
-		return left[0] < right[0] || (left[0] == right[0] && left[1] < right[1])
-	})
 	for _, file := range snapshot.Files {
 		if file.Lines == 0 {
 			continue
@@ -990,6 +990,12 @@ func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
 			cache.SymbolNameLines = make(map[string]int)
 		}
 		cache.SymbolNameLines[symbol.ID] = symbol.nameLine
+	}
+	if symbol.declarationLine > 0 {
+		if cache.SymbolDeclarationLines == nil {
+			cache.SymbolDeclarationLines = make(map[string]int)
+		}
+		cache.SymbolDeclarationLines[symbol.ID] = symbol.declarationLine
 	}
 	if symbol.sourceEndByte > symbol.sourceStartByte {
 		if cache.SymbolByteRanges == nil {
@@ -1021,12 +1027,6 @@ func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
 }
 
 func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
-	for _, edge := range cache.UnmergedDataFlowEdges {
-		if cache.Snapshot.unmergedDataFlowEdges == nil {
-			cache.Snapshot.unmergedDataFlowEdges = map[string]struct{}{}
-		}
-		cache.Snapshot.unmergedDataFlowEdges[unmergedDataFlowEdgeKey(edge[0], edge[1])] = struct{}{}
-	}
 	for index := range cache.Snapshot.Files {
 		cache.Snapshot.Files[index].Lines = cache.FileLines[cache.Snapshot.Files[index].ID]
 	}
@@ -1047,6 +1047,7 @@ func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 		symbol.Local = localIDs[symbol.ID]
 		symbol.bodyless = bodylessIDs[symbol.ID]
 		symbol.nameLine = cache.SymbolNameLines[symbol.ID]
+		symbol.declarationLine = cache.SymbolDeclarationLines[symbol.ID]
 		if sourceRange, ok := cache.SymbolByteRanges[symbol.ID]; ok && sourceRange.End > sourceRange.Start {
 			symbol.sourceStartByte = sourceRange.Start
 			symbol.sourceEndByte = sourceRange.End
@@ -1243,18 +1244,6 @@ func deriveSelectiveSearchSnapshot(
 			id := &selective.Symbols[i].ID
 			selectedIDs[*id] = id
 		}
-		emitSelected := func(relation RelationRecord) {
-			if relation.Type == "DATA_FLOWS" {
-				key := unmergedDataFlowEdgeKey(relation.FromID, relation.ToID)
-				if _, unmerged := full.unmergedDataFlowEdges[key]; unmerged {
-					if selective.unmergedDataFlowEdges == nil {
-						selective.unmergedDataFlowEdges = map[string]struct{}{}
-					}
-					selective.unmergedDataFlowEdges[key] = struct{}{}
-				}
-			}
-			emitRelation(relation)
-		}
 		if store != nil {
 			for i := range selective.Symbols {
 				if i%stopPollStride == 0 && shouldStop() {
@@ -1267,11 +1256,7 @@ func deriveSelectiveSearchSnapshot(
 					}
 				}
 			}
-			full.unmergedDataFlowEdges, err = store.unmergedEdges(ctx, selectedIDs)
-			if err != nil {
-				return ProviderSnapshot{}, err
-			}
-			if err := store.relations(ctx, paths, selectedIDs, stringsForSelection, emitSelected); err != nil {
+			if err := store.relations(ctx, paths, selectedIDs, stringsForSelection, emitRelation); err != nil {
 				return ProviderSnapshot{}, err
 			}
 		}
@@ -1281,7 +1266,7 @@ func deriveSelectiveSearchSnapshot(
 				break
 			}
 			if bindSelectedRelation(&relation, selectedIDs) {
-				emitSelected(relation)
+				emitRelation(relation)
 			}
 		}
 	}
@@ -1308,12 +1293,6 @@ func deriveSelectiveSearchSnapshot(
 		if warning.Code == GoGrammarGapCode && allowedFiles[filepath.ToSlash(filepath.Clean(warning.FilePath))] {
 			warnings = append(warnings, warning)
 		}
-	}
-	// The complete graph's own W_DATA_FLOW_EVIDENCE_UNMERGED counts the whole
-	// tree; this view recounts the unmerged edges it kept, placed where a build
-	// of the view would place it, after the source warnings.
-	if len(selective.unmergedDataFlowEdges) > 0 {
-		warnings = append(warnings, unmergedDataFlowEvidenceWarning(len(selective.unmergedDataFlowEdges)))
 	}
 	// The co-change edges filtered above came from the complete graph, so the view
 	// is missing them for the same reason it was, and a build of the view would say
@@ -1647,7 +1626,7 @@ func loadCachedSearchSnapshot(
 		}
 		return readIndexSummary(ctx, entry, absRepo, commit, repositoryKey, providerVersion, tree, options)
 	}
-	cached, err := readSearchSnapshotPreferringStore(entry, contexts...)
+	cached, err := readSearchSnapshotPreferringStore(entry, repositoryKey, contexts...)
 	if err != nil {
 		return cachedSearchSnapshot{}, false
 	}
@@ -1870,14 +1849,6 @@ func rebindCachedSearchSnapshot(cache cachedSearchSnapshot, repoRoot, repository
 		relation.FromID = rename(relation.FromID)
 		relation.ToID = rename(relation.ToID)
 	}
-	if len(snapshot.unmergedDataFlowEdges) > 0 {
-		renamed := make(map[string]struct{}, len(snapshot.unmergedDataFlowEdges))
-		for key := range snapshot.unmergedDataFlowEdges {
-			fromID, toID, _ := strings.Cut(key, "\x00")
-			renamed[unmergedDataFlowEdgeKey(rename(fromID), rename(toID))] = struct{}{}
-		}
-		snapshot.unmergedDataFlowEdges = renamed
-	}
 	// External IDs are `external:` and carry no namespace; renaming them is a
 	// no-op kept so the rewrite covers every ID field the snapshot has.
 	for index := range snapshot.Externals {
@@ -1940,12 +1911,20 @@ var ErrTruncatedSnapshotNotCacheable = errors.New("refusing to cache a truncated
 // entry, and otherwise from the gz JSON entry. The sidecar exists because the
 // monolithic JSON decode is the single largest cost of a warm query; the gz
 // entry remains authoritative and every sidecar problem is a silent fallback.
-func readSearchSnapshotPreferringStore(entry cacheEntry, contexts ...context.Context) (cachedSearchSnapshot, error) {
+func readSearchSnapshotPreferringStore(entry cacheEntry, repositoryKey string, contexts ...context.Context) (cachedSearchSnapshot, error) {
 	ctx := context.Background()
 	if len(contexts) > 0 && contexts[0] != nil {
 		ctx = contexts[0]
 	}
-	if cache, ok := loadSearchStoreForEntry(ctx, entry); ok {
+	// Prefer the projection so a warm index validates its rows during the
+	// normal full load. A broken projection still leaves the shared store.
+	if strings.HasPrefix(repositoryKey, "local/") {
+		store := localSearchStoreEntry(entry, repositoryKey)
+		if cache, ok := loadSearchStoreForEntry(ctx, entry, store); ok && cache.Snapshot.Header.RepoKey == repositoryKey {
+			return cache, nil
+		}
+	}
+	if cache, ok := loadSearchStoreForEntry(ctx, entry, searchStoreEntryFor(entry)); ok {
 		return cache, nil
 	}
 	return readSearchSnapshot(entry)

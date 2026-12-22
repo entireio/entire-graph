@@ -136,29 +136,6 @@ func (s *searchSelectionStore) symbols(ctx context.Context, paths string, pool s
 	return symbols, nil
 }
 
-// The unmerged disclosure is a separate sparse set in the store. Retain
-// only possible selected edges; the derivation counts actual DATA_FLOWS.
-func (s *searchSelectionStore) unmergedEdges(ctx context.Context, selected map[string]*string) (map[string]struct{}, error) {
-	var edges map[string]struct{}
-	err := scanSearchStoreRows(ctx, s.db, "SELECT from_id, to_id FROM unmerged_data_flow_edges", func(scan rowScanner) error {
-		var from, to string
-		if err := scan(&from, &to); err != nil {
-			return err
-		}
-		if s.rename != nil {
-			from, to = s.rename(from), s.rename(to)
-		}
-		if selected[from] != nil && selected[to] != nil {
-			if edges == nil {
-				edges = make(map[string]struct{})
-			}
-			edges[unmergedDataFlowEdgeKey(from, to)] = struct{}{}
-		}
-		return nil
-	})
-	return edges, err
-}
-
 // Stream edges directly into the selective builder in snapshot order. A
 // narrow selection can seek via relations_from. For broad selections a
 // sequential pass avoids building and sorting a second graph in SQLite.
