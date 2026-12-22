@@ -1,0 +1,60 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "ae400f21f35e",
+  "strategy": "manual-commit",
+  "branch": "codex/3343-go-dispatch",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/semantic-provider-requirements.md",
+    "internal/sem/cache_engine_test.go",
+    "internal/sem/cache_key.go",
+    "internal/sem/go_dispatch.go",
+    "internal/sem/go_dispatch_test.go",
+    "internal/sem/go_interface_calls_test.go",
+    "internal/sem/go_signature_evidence.go",
+    "internal/sem/provider.go",
+    "internal/sem/provider_test.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/rust_provider_parity_test.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/trail157_remaining_test.go",
+    "internal/sem/types.go",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_go.rs",
+    "rust/graph-core/src/edges/full_go/dispatch.rs",
+    "rust/graph-core/src/edges/full_go/receivers.rs",
+    "rust/graph-core/src/edges/full_go/signatures.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/go_dispatch.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ae/400f21f35e/0/metadata.json",
+      "transcript": "/ae/400f21f35e/0/full.jsonl",
+      "compact_transcript": "/ae/400f21f35e/0/transcript.jsonl",
+      "content_hash": "/ae/400f21f35e/0/content_hash.txt",
+      "prompt": "/ae/400f21f35e/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 11338,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1621114,
+    "output_tokens": 2022,
+    "api_call_count": 13
+  },
+  "redaction": {
+    "replacements": 1313,
+    "layers": {
+      "betterleaks": 20,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 6,
+      "credentialed_uri": 0,
+      "entropy": 1322,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
