@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "f1d4ca4db561",
+  "session_id": "01a29b57-a5c4-7062-82d7-741919555c80",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-22T16:50:13.143548Z",
+  "branch": "codex/3335-vue-template-calls",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/callsite.go",
+    "internal/cli/impact.go",
+    "internal/cli/neighbors.go",
+    "internal/cli/vue_template_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/testdata/fixtures/vue-basic.ndjson.golden",
+    "internal/sem/testdata/vue-template/Mixed.vue",
+    "internal/sem/testdata/vue-template/Overrides.vue",
+    "internal/sem/testdata/vue-template/Panel.vue",
+    "internal/sem/testdata/vue-template/Refs.vue",
+    "internal/sem/vue.go",
+    "internal/sem/vue_template.go",
+    "internal/sem/vue_template_test.go",
+    "internal/sem/vue_test.go",
+    "rust/graph-core/src/edges/vue/templates.rs",
+    "rust/graph-core/src/fallback/vue.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/model.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 13203,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 227246,
+    "output_tokens": 1326,
+    "api_call_count": 6
+  },
+  "redaction": {
+    "replacements": 1796,
+    "layers": {
+      "betterleaks": 26,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 6,
+      "credentialed_uri": 0,
+      "entropy": 1799,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 17
+  }
+}
