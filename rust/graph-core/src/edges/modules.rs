@@ -9,6 +9,21 @@ mod packages;
 mod rust_modules;
 pub(super) use rust_modules::{mask_codegen, rust_bindings};
 
+// Scan masked source at statement boundaries. Re-exports with a following
+// "from" cannot make a same-named private declaration visible.
+pub(super) fn local_export_lists(code: &str) -> impl Iterator<Item = &str> {
+    // Leave '}' available as the next statement's boundary.
+    re!(r"(?m)(?:^|[;}])\s*export\s*\{([^}]+)")
+        .captures_iter(code)
+        .filter_map(|cap| {
+            let tail = code[cap.get(0)?.end()..].strip_prefix('}')?;
+            if re!(r"^\s*from\b").is_match(tail) {
+                return None;
+            }
+            Some(cap.get(1)?.as_str())
+        })
+}
+
 pub struct Modules<'a> {
     local: structure::Index,
     inv: &'a Inventory,
@@ -230,14 +245,8 @@ impl<'a> Modules<'a> {
             }
             // Local lists map a public name to a declaration in the same file.
             if local_lists {
-                for cap in re!(r"(?m)(?:^|;)\s*export\s*\{([^}]+)\}").captures_iter(&code) {
-                    if code[cap.get(0).unwrap().end()..]
-                        .trim_start()
-                        .starts_with("from")
-                    {
-                        continue;
-                    }
-                    for item in cap[1].split(',') {
+                for list in local_export_lists(&code) {
+                    for item in list.split(',') {
                         let mut parts = item.split_whitespace();
                         if let (Some(local), Some("as"), Some(public), None) =
                             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -408,6 +417,11 @@ impl<'a> Modules<'a> {
             return None;
         };
         Some((*target, original))
+    }
+    pub(super) fn js_symbols(&self, path: &str) -> &'a [Symbol] {
+        self.local
+            .file(path)
+            .map_or(&[], |i| self.inv.files[i].symbols.as_slice())
     }
     pub(super) fn js_source(&self, path: &str) -> Option<&str> {
         // This path is already resolved. A stem may name a different sibling.

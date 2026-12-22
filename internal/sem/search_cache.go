@@ -73,7 +73,8 @@ import (
 // v48 retires incomplete TypeScript import and call targets.
 // v49 retires entries predating Go method-set and receiver resolution.
 // v50 retains JS lexical blocks for selective derivation and resolves default re-exports.
-const searchSnapshotCacheVersion = "search-snapshot-v50-" + IdentityRevision
+// v51 includes JSX and TSX component render calls.
+const searchSnapshotCacheVersion = "search-snapshot-v51-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`

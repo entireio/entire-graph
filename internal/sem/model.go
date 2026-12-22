@@ -54,6 +54,9 @@ type Entity struct {
 	// Enclosing lexical block of a nested JS/TS declaration. The symbol
 	// container alone cannot distinguish siblings in different blocks.
 	jsBlock jsBlockScope
+	// Byte offset of a direct JS object method’s variable declarator.
+	// The declaration keyword precedes the binding, so zero means absent.
+	jsObjectOwner uint32
 	// nameLine is the 1-based line of the token that NAMES the declaration in the parse tree (the
 	// grammar's `name` field, or the identifier leaf spelled like the name outside comments,
 	// literals and annotations), 0 when the extractor had no parse node for it. It is what renderers

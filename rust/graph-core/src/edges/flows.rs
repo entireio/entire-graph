@@ -656,13 +656,8 @@ impl<'a> Pending<'a> {
         let key = (r.from_id.clone(), r.to_id.clone());
         if let Some(&pos) = group.positions.get(&key) {
             let edge = &mut group.records[pos];
-            if edge.evidence.len() == 8 {
-                if edge.evidence_dropped == 0 {
-                    edge.warning_codes.push("EVIDENCE_TRUNCATED".into());
-                }
-                edge.evidence_dropped += 1;
-            } else {
-                edge.evidence.append(&mut r.evidence);
+            for item in r.evidence {
+                super::append_evidence(edge, item);
             }
         } else {
             group.positions.insert(key, group.records.len());
