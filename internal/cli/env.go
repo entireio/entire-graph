@@ -56,9 +56,8 @@ const cacheDirName = "entire-graph"
 // inert for anyone who had not exported ENTIRE_PLUGIN_DATA_DIR by hand, so the
 // documented "same tree hits" path never hit and every `--head` query re-parsed
 // the repository from scratch. Only WHERE the cache lands is decided here.
-// Nothing else moves: the working tree is still never cached, the git tree hash
-// is still the only thing that decides a hit, and --no-cache still disables the
-// cache outright — so results are identical with or without a cache directory.
+// The provider verifies working-tree inputs before reusing a committed
+// entry. --no-cache still disables the cache outright.
 // A platform with no resolvable cache root falls back to the previous
 // behaviour of not caching at all.
 func resolveCacheDir(flagValue, pluginDataDir string) string {

@@ -219,7 +219,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 		report.update("Checking committed graph cache", "Cache hit; parsing and linking skipped")
 	}
 	report.update("Collecting impact", "Callers, dependencies, types and coupling")
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, flags.Worktree, opts.Stderr)
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr)
 	if closeSource != nil {
 		defer closeSource()
 	}

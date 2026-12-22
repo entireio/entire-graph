@@ -154,26 +154,25 @@ can load the records into memory to answer the query.
 
 ### Working-tree queries
 
-Interactive queries default to the working tree and always build a fresh
-snapshot. They neither load nor store search-snapshot cache entries, even when
-the checkout is clean. Git's status/diff machinery cannot establish raw
-worktree equality safely here because it may run repository-selected clean or
-process filters.
+Interactive queries default to the working tree. Graph compares the provider's
+file list and hashes the raw bytes of each input against a pinned HEAD tree.
+It also checks ignore policy and manifests used for import resolution. A match
+uses the committed cache and store for the selected engine and options. A
+difference or incomplete verification triggers a fresh working-tree build.
+Graph never persists a snapshot built from working-tree bytes.
 
-Use `--head` when committed-tree semantics are acceptable and repeated queries
-should reuse a cache entry. [ADR 0004](adr/0004-working-tree-cache-security-boundary.md)
-records the security decision; [ADR 0003](adr/0003-working-tree-search-snapshot-cache.md)
-is the superseded clean-tree reuse design.
+Git status can invoke conversion filters and conceal raw edits. Graph avoids
+it and repeats verification on each request. See
+[ADR 0005](adr/0005-verified-working-tree-reuse.md). Use `--head` to read
+committed objects directly and skip verification.
 
 ### Prewarming with `index`
 
-`entire graph index` builds one committed-`HEAD` snapshot entry and verifies
-it was written. It warms exactly one cache variant: later queries reuse it
-only when they run with `--head` and matching profile, cache directory,
-ordered ignore/include inputs, and unchanged `.graphignore`. Two defaults make
-this easy to get wrong: `index` defaults to `--profile full` while `query`
-defaults to `--profile fast`, and `index` cannot warm the default
-working-tree path at all. The installed agent guide explicitly asks
+`entire graph index` builds and verifies one committed snapshot. Both
+`--head` and verified working-tree queries can reuse it with the same engine,
+profile, cache directory, ordered ignore/include inputs and unchanged
+`.graphignore`. The default profile is `full` for `index` and `fast` for
+`query`. The installed agent guide explicitly asks
 for `--profile full --head --format agent --max-context-bytes 4096`, so its
 queries can reuse the default `index` entry. Drop `--head` when the answer
 depends on uncommitted changes.
@@ -238,7 +237,7 @@ require a full snapshot in memory during repair.
 query per repository is cold because cache entries embed the provider version.
 Old entries simply stop matching and can be deleted at leisure.
 
-Working-tree queries always rebuild. If a `--head` query rebuilds when you
+Working-tree queries rebuild when verification fails. If `--head` also rebuilds when you
 expect a hit, check in order: a changed committed tree or `.graphignore`, a
 profile or ignore/include policy mismatch, and a different cache root. For
 `explain`, also check that `--cache-dir` or `ENTIRE_PLUGIN_DATA_DIR` is set.

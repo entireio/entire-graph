@@ -625,6 +625,8 @@ type ProviderSnapshotOptions struct {
 	// default (see defaultMaxSourceFiles and ENTIRE_GRAPH_MAX_FILES); negative
 	// removes the cap. Truncation is reported as W_FILE_LIMIT, never silent.
 	MaxFiles int
+	// afterWorktreeHash is a test seam before the final stability checks.
+	afterWorktreeHash func()
 	// Profile selects the indexing depth: full (all relations), fast (symbol
 	// inventory, imports, shallow local calls, boundaries, IaC, no evidence), or
 	// syntax-only (file/symbol inventory and structure only). Empty means full.
@@ -2240,6 +2242,8 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 	}
 
 	warnings := append([]ProviderWarning(nil), opened.warnings...)
+	// This warning describes actual worktree reads only. Verified cache
+	// reuse and cold committed builds both switch off Worktree before here.
 	if options.Worktree {
 		warnings = append(warnings, ProviderWarning{
 			Code:                 "W_WORKTREE_SNAPSHOT",
@@ -22029,6 +22033,43 @@ var manifestImportFiles = []string{
 	"Cargo.toml",
 	"composer.json",
 	"pom.xml",
+}
+
+// visitManifestInputs enumerates the inputs read outside the source inventory
+// for import resolution. Both the Rust bridge and worktree verification use
+// this list, including negative reads of inferred module manifests. Verification
+// also supplies listed Cargo manifests to check their implicit crate roots.
+// The Rust bridge sends those manifests as source files already.
+func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
+	paths := append([]string{}, manifestImportFiles...)
+	paths = append(paths, "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
+	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
+	paths = append(paths, cargoPaths...)
+	paths = append(paths, inferCargoManifestsFromRustPaths(rustPaths, read)...)
+	seen := map[string]bool{}
+	for path, source := range tsConfigs(read) {
+		seen[path] = true
+		if !selected[path] {
+			if err := send(path, source); err != nil {
+				return err
+			}
+		}
+	}
+	for _, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if selected[path] || seen[path] {
+			continue
+		}
+		seen[path] = true
+		if data, ok := read(path); ok {
+			if err := send(path, data); err != nil {
+				return err
+			}
+		}
+	}
+	return ctx.Err()
 }
 
 // isManifestImportFile reports whether a repo-relative path is one of those manifests.

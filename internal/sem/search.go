@@ -96,7 +96,8 @@ type SearchOptions struct {
 	// standard cold default may widen adaptively; explicit and TopK-adaptive
 	// MaxIndexedFiles values remain exact compatibility limits.
 	progressivePreselection bool
-	eagerGraph              bool // retry after a failed on-demand store read
+	eagerGraph              bool              // retry after a failed on-demand store read
+	verified                *verifiedWorktree // exact policy and limits for the committed path
 	// explicitMaxIndexedFiles is internal: the caller set MaxIndexedFiles. That limit is
 	// an exact one the caller chose, so preselection reports no confidence for its cut.
 	// A TopK-adaptive limit is not explicit.
@@ -114,10 +115,9 @@ type SearchOptions struct {
 	// cold-complete selection the loader refused (errColdCompleteUnavailable): it
 	// selects with the bounded content scan and does not attempt the complete
 	// build again, which is what a cold query did before the warm route existed.
-	// coldCompleteRetryLatency is the refused attempt's wall time, charged to this
-	// attempt's index and total latency.
-	coldCompleteUnavailable  bool
-	coldCompleteRetryLatency time.Duration
+	coldCompleteUnavailable bool
+	// Include prior verification and refused attempts in index and total latency.
+	priorIndexLatency time.Duration
 	// afterCachePolicyCapture is a deterministic test seam for policy-file
 	// mutation between transaction capture and the first cache lookup. It is
 	// deliberately unexported and nil in production.
@@ -1143,6 +1143,29 @@ var sparseSearchStopWords = map[string]bool{
 // emits format_version 0, which a consumer cannot tell from "field absent".
 // This mirrors how AnalyzeGitRangeWithOptions stamps SchemaVersion.
 func SearchRepository(ctx context.Context, repo, providerVersion, query string, options SearchOptions) (SearchResponse, error) {
+	if options.Worktree && !options.DisableCache && options.CacheDir != "" {
+		start := time.Now()
+		verified := verifyWorktree(ctx, repo, ProviderSnapshotOptions{
+			Worktree: true, IgnoreFiles: options.IgnoreFiles, IncludeFiles: options.IncludeFiles,
+			Profile: options.Profile, MaxParseBytes: options.MaxParseBytes,
+		})
+		if verified != nil {
+			committed := options
+			committed.Worktree = false
+			committed.verified = verified
+			committed.priorIndexLatency += time.Since(start)
+			response, err := searchWithStoreFallback(ctx, repo, providerVersion, query, committed)
+			if err == nil && response.Commit == verified.commit && response.Tree == verified.tree {
+				return response, nil
+			}
+		}
+		options.DisableCache = true
+		options.priorIndexLatency += time.Since(start)
+	}
+	return searchWithStoreFallback(ctx, repo, providerVersion, query, options)
+}
+
+func searchWithStoreFallback(ctx context.Context, repo, providerVersion, query string, options SearchOptions) (SearchResponse, error) {
 	response, err := searchRepository(ctx, repo, providerVersion, query, options)
 	if errors.Is(err, errLazySearchGraph) {
 		if ctx.Err() != nil {
@@ -1207,7 +1230,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		options.Profile = ProfileFast
 	}
 	sparseQuery := buildSparseSearchQueryExpanded(query, q)
-	searchStarted := time.Now().Add(-options.coldCompleteRetryLatency)
+	searchStarted := time.Now().Add(-options.priorIndexLatency)
 	baseSnapshotOptions := ProviderSnapshotOptions{
 		NoNetwork:     true,
 		Worktree:      options.Worktree,
@@ -1218,7 +1241,15 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	searchCacheDisabled := options.DisableCache
 	if !options.Worktree && !searchCacheDisabled && options.CacheDir != "" {
-		capturedOptions, captureErr := CaptureProviderCachePolicy(repo, baseSnapshotOptions)
+		if options.verified != nil {
+			// CaptureProviderCachePolicy froze both policy and the resolved
+			// environment file limit. Keep the query's default fast profile.
+			verified := options.verified.options
+			verified.Profile = options.Profile
+			verified.NoNetwork = true
+			baseSnapshotOptions = verified
+		}
+		capturedOptions, captureErr := ensureProviderCachePolicy(repo, baseSnapshotOptions)
 		if captureErr != nil {
 			// Capturing retains every policy input at once and therefore has a
 			// stricter aggregate bound than sequential matcher construction. An
@@ -1268,7 +1299,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	options.coldCompleteEligible = !preindexCacheHit && !options.Worktree && !searchCacheDisabled &&
 		options.CacheDir != "" && !explicitIndexedFileBound && !options.IndexAllFiles &&
 		!options.coldCompleteUnavailable
-	preindexLoadLatency := time.Since(indexStarted) + options.coldCompleteRetryLatency
+	preindexLoadLatency := time.Since(indexStarted) + options.priorIndexLatency
 	preselectStarted := time.Now()
 	selection, err := preselectSearchFiles(
 		ctx, repo, q, sparseQuery, options, baseSnapshotOptions, preindexedSnapshot, preindexCacheHit,
@@ -1329,7 +1360,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	selectedFiles := selection.files
 	var replayProvenancePaths []string
-	if options.Worktree || selection.commit == "" {
+	if options.Worktree || options.verified != nil || selection.commit == "" {
 		replayProvenancePaths = boundedWorktreeSearchReplayProvenance(selection.allFiles)
 	}
 	if len(selectedFiles) == 0 {
@@ -1481,7 +1512,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			// same bounded view a cold query always built.
 			retry := requestedOptions
 			retry.coldCompleteUnavailable = true
-			retry.coldCompleteRetryLatency = time.Since(searchStarted)
+			retry.priorIndexLatency = time.Since(searchStarted)
 			response, retryErr := searchRepository(ctx, repo, providerVersion, query, retry)
 			// A refused build may still have tried, and failed, to write the
 			// store; the retry is the answer that has to say so.

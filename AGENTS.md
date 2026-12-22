@@ -34,7 +34,7 @@ entire graph query --repo . --query "<the task or bug in one plain sentence>" --
 
 - `--format agent` for compact ranked output with latency telemetry; `json`/`ndjson` for the full schema (completeness, partial failures, diagnostics).
 - `--top-k N` result count; `--max-context-bytes N` byte budget (`0` = unbounded).
-- Working tree by default (always rebuilt and never cached); add `--head` for cached committed-tree semantics.
+- Working-tree queries can reuse a committed snapshot after verifying raw inputs. Add `--head` to read the committed tree directly.
 - `--profile syntax-only|fast|full` (default `fast`); `--index-all-files` or `--max-indexed-files N` to widen/bound cold-search parsing.
 
 **When:** every task that requires finding code, including when a task or Brain brief supplies locations.
