@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "1f86392ce1f9",
+  "session_id": "01a29b57-a5c4-7062-82d7-741919555c80",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-22T17:28:16.37975Z",
+  "branch": "codex/3343-go-dispatch",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/go_dispatch.go",
+    "internal/sem/go_dispatch_test.go",
+    "rust/graph-core/src/edges/full_go/dispatch.rs",
+    "rust/graph-core/src/syntax/go_dispatch.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 6478,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 156596,
+    "output_tokens": 453,
+    "api_call_count": 5
+  },
+  "redaction": {
+    "replacements": 2105,
+    "layers": {
+      "betterleaks": 26,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 12,
+      "credentialed_uri": 0,
+      "entropy": 2102,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 17
+  }
+}
