@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "7d1729624465",
+  "strategy": "manual-commit",
+  "branch": "codex/graph-rust-main-parity",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/rust_provider_parity_test.go",
+    "rust/graph-core/src/syntax/js_scopes.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/7d/1729624465/0/metadata.json",
+      "transcript": "/7d/1729624465/0/full.jsonl",
+      "compact_transcript": "/7d/1729624465/0/transcript.jsonl",
+      "content_hash": "/7d/1729624465/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 46119,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1927492,
+    "output_tokens": 5954,
+    "api_call_count": 43
+  },
+  "redaction": {
+    "replacements": 176,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 176,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
