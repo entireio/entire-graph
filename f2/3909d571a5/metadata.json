@@ -1,0 +1,53 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "f23909d571a5",
+  "strategy": "manual-commit",
+  "branch": "codex/graph-rust-core-spike",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/operations.md",
+    "internal/sem/provider.go",
+    "internal/sem/rust_boundary.go",
+    "internal/sem/rust_boundary_test.go",
+    "internal/sem/search_cache.go",
+    "scripts/rust-preview.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/f2/3909d571a5/0/metadata.json",
+      "transcript": "/f2/3909d571a5/0/full.jsonl",
+      "compact_transcript": "/f2/3909d571a5/0/transcript.jsonl",
+      "content_hash": "/f2/3909d571a5/0/content_hash.txt",
+      "prompt": "/f2/3909d571a5/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 69557,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 16181242,
+    "output_tokens": 18396,
+    "api_call_count": 97,
+    "subagent_tokens": {
+      "input_tokens": 106802,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 17561795,
+      "output_tokens": 19533,
+      "api_call_count": 114
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 2890,
+    "layers": {
+      "betterleaks": 17,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2966,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
