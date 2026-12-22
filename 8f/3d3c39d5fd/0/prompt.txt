@@ -1,0 +1,1 @@
+Pull latest head check out `codex/graph-rust-core-spike`. Read `AGENTS.md` and `docs/rust-handover.md`, then execute the handover task. Start by integrating current main on a new branch, preserve all upstream functionality, and restore byte-for-byte Rust parity. Keep Go as the default until validation is complete. Do not resume benchmarking unless explicitly requested.
