@@ -2,8 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "7de3a11fe67c",
   "strategy": "manual-commit",
-  "branch": "codex/3340-impact-paths",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "docs/commands.md",
     "internal/cli/impact_paths.go",
@@ -16,6 +15,13 @@
       "compact_transcript": "/7d/e3a11fe67c/0/transcript.jsonl",
       "content_hash": "/7d/e3a11fe67c/0/content_hash.txt",
       "prompt": "/7d/e3a11fe67c/0/prompt.txt"
+    },
+    {
+      "metadata": "/7d/e3a11fe67c/1/metadata.json",
+      "transcript": "/7d/e3a11fe67c/1/full.jsonl",
+      "compact_transcript": "/7d/e3a11fe67c/1/transcript.jsonl",
+      "content_hash": "/7d/e3a11fe67c/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
@@ -26,14 +32,14 @@
     "api_call_count": 4
   },
   "redaction": {
-    "replacements": 1508,
+    "replacements": 1630,
     "layers": {
       "betterleaks": 24,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 6,
+      "credential_value": 8,
       "credentialed_uri": 0,
-      "entropy": 1513,
+      "entropy": 1633,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
