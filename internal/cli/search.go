@@ -62,6 +62,7 @@ const (
 )
 
 type searchFlags struct {
+	Ranking string
 	// VerifyExplain is appended to the emitted VERIFY line as `... 2>&1 | <cmd>`.
 	VerifyExplain         string
 	Repo                  string
@@ -199,7 +200,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	// ZERO-TOLL DELIVERY. When the caller has already computed this session's payload and handed it
 	// to the agent inside context the session pays for anyway, this call must cost nothing: echo
 	// those bytes and return, before the profile, the repo, the cache and the index are touched.
-	if path := strings.TrimSpace(opts.Env.PresearchPath); path != "" {
+	if path := strings.TrimSpace(opts.Env.PresearchPath); path != "" && flags.Ranking != "graph" {
 		return echoPresearchPayload(opts.Stdout, path)
 	}
 	// The echo is decided before any INDEXING work: a replayed payload must not pay for an index
@@ -214,6 +215,11 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	session, err := newSearchSession(opts.Env, opts.Stderr)
 	if err != nil {
 		return err
+	}
+	// Opaque pre-rendered payloads cannot be reranked. Keep the experiment
+	// independent of the current ranking's replay state in both directions.
+	if flags.Ranking == "graph" {
+		session = nil
 	}
 	profile, err := parseProfile(flags.Profile)
 	if err != nil {
@@ -343,6 +349,8 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		flags.MaxContextBytes = 0
 	}
 	response, err := sem.SearchRepository(ctx, repo, opts.Version, flags.Query, sem.SearchOptions{
+		Ranking:           flags.Ranking,
+		RankingComponents: flags.Format == "json",
 		Worktree:          flags.Worktree,
 		IgnoreFiles:       flags.IgnoreFiles,
 		IncludeFiles:      flags.IncludeFiles,
@@ -385,6 +393,9 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if ranking := response.Stats.Ranking; ranking != nil && ranking.Fallback != "" && (flags.Format == "agent" || flags.Format == "text") {
+		fmt.Fprintf(opts.Stderr, "Graph ranking retained current order (%s)\n", ranking.Fallback)
 	}
 	if err := response.Validate(); err != nil {
 		return err
@@ -3334,6 +3345,15 @@ func parseSearchFlags(args []string) (searchFlags, []string, error) {
 				return flags, nil, err
 			}
 			flags.Format, i = value, next
+		case "--ranking":
+			value, next, err := searchFlagValue(args, i)
+			if err != nil {
+				return flags, nil, err
+			}
+			if value != "current" && value != "graph" {
+				return flags, nil, errors.New("--ranking must be current or graph")
+			}
+			flags.Ranking, i = value, next
 		case "--profile":
 			value, next, err := searchFlagValue(args, i)
 			if err != nil {

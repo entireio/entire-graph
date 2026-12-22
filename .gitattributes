@@ -17,6 +17,9 @@
 # tells a contributor to run, and a blocking CI check, cannot pass there at all.
 *.go text eol=lf
 
+# Compare the CLI default query output byte for byte on Windows, too.
+/internal/cli/testdata/query-current.golden text eol=lf
+
 # A script the kernel starts from its `#!` line cannot have a CR on that line:
 # the CR becomes part of the interpreter's name. Measured here, a CRLF
 # `#!/usr/bin/env python3` file exits 127 with

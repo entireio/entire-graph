@@ -60,6 +60,9 @@ const (
 // SearchOptions controls local issue-to-code retrieval. Search reads the same
 // HEAD/worktree view and ignore rules as provider snapshots.
 type SearchOptions struct {
+	// Ranking is "current" (also the zero value) or experimental "graph".
+	Ranking           string
+	RankingComponents bool // include per-result score diagnostics for JSON
 	overlay           *verifiedWorktree
 	Worktree          bool
 	IgnoreFiles       []string
@@ -295,14 +298,15 @@ type SearchPassage struct {
 
 // SearchResult is a ranked source region suitable for direct agent context.
 type SearchResult struct {
-	Rank             int     `json:"rank"`
-	Score            float64 `json:"score"`
-	FilePath         string  `json:"file_path"`
-	StartLine        int     `json:"start_line"`
-	EndLine          int     `json:"end_line"`
-	FocusLine        int     `json:"focus_line"`
-	SnippetStartLine int     `json:"snippet_start_line"`
-	SnippetEndLine   int     `json:"snippet_end_line"`
+	Ranking          *SearchRankingComponents `json:"ranking,omitempty"`
+	Rank             int                      `json:"rank"`
+	Score            float64                  `json:"score"`
+	FilePath         string                   `json:"file_path"`
+	StartLine        int                      `json:"start_line"`
+	EndLine          int                      `json:"end_line"`
+	FocusLine        int                      `json:"focus_line"`
+	SnippetStartLine int                      `json:"snippet_start_line"`
+	SnippetEndLine   int                      `json:"snippet_end_line"`
 	// SymbolStartLine/SymbolEndLine are the ENCLOSING symbol's true bounds, which differ from the
 	// snippet bounds whenever the body was elided (too long for the enclosure cap, or a bounded
 	// window). Without them a payload can say `main.c:578-583 symbol=umain` while `umain` actually
@@ -381,9 +385,10 @@ type SearchResult struct {
 }
 
 type SearchStats struct {
-	Overlay                   *OverlayStats `json:"worktree_overlay,omitempty"`
-	QueryConstraintsTruncated bool          `json:"query_constraints_truncated,omitempty"`
-	FilesScanned              int           `json:"files_scanned"`
+	Overlay                   *OverlayStats             `json:"worktree_overlay,omitempty"`
+	Ranking                   *SearchRankingDiagnostics `json:"ranking,omitempty"`
+	QueryConstraintsTruncated bool                      `json:"query_constraints_truncated,omitempty"`
+	FilesScanned              int                       `json:"files_scanned"`
 	// RepoIgnoredFiles counts the files Git listed that the REPOSITORY's own
 	// ignore rules removed from this corpus before FilesScanned was taken. It sits
 	// beside FilesScanned deliberately: read alone, "scanned N files" invites the
@@ -1005,6 +1010,8 @@ type searchQuery struct {
 }
 
 type searchCandidate struct {
+	// Only movable semantic hits in a pool with exact matches defer their blend.
+	deferredGraphRank *SearchRankingComponents
 	result            SearchResult
 	aliases           []string
 	termCounts        map[string]int
@@ -1145,6 +1152,9 @@ var sparseSearchStopWords = map[string]bool{
 // emits format_version 0, which a consumer cannot tell from "field absent".
 // This mirrors how AnalyzeGitRangeWithOptions stamps SchemaVersion.
 func SearchRepository(ctx context.Context, repo, providerVersion, query string, options SearchOptions) (SearchResponse, error) {
+	if options.Ranking != "" && options.Ranking != "current" && options.Ranking != "graph" {
+		return SearchResponse{}, errors.New("ranking must be current or graph")
+	}
 	if options.Worktree && !options.DisableCache && options.CacheDir != "" {
 		start := time.Now()
 		verified := compareWorktree(ctx, repo, ProviderSnapshotOptions{
@@ -1182,6 +1192,10 @@ func searchWithStoreFallback(ctx context.Context, repo, providerVersion, query s
 	}
 	if err != nil {
 		return SearchResponse{}, err
+	}
+	if options.Ranking == "graph" && response.Stats.Ranking == nil {
+		// The no-hit path returns without constructing a snapshot.
+		response.Stats.Ranking = &SearchRankingDiagnostics{Fallback: "no_positive_seeds"}
 	}
 	response.FormatVersion = SearchFormatVersion
 	return response, nil
@@ -1759,6 +1773,12 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	applySearchBoilerplatePrior(candidates, q)
 	sortSearchCandidates(candidates)
 	candidates = collapseNearDuplicateCandidates(candidates)
+	if options.Ranking == "graph" {
+		stats.Ranking, err = rerankSearchCandidates(ctx, candidates, q, snapshot, graph, options.RankingComponents)
+		if err != nil {
+			return SearchResponse{}, err
+		}
+	}
 	// The prose unit of retrieval is the SECTION, and which section a region belongs to is decided
 	// from the document's headings — not from whether the region happens to carry a symbol of its
 	// own, which is true only for regions that matched a heading LINE. See attachProseSectionUnits.
@@ -1814,6 +1834,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// enclosure planner and the VERIFY deriver all see one consistent order.
 	// See search_testrank.go.
 	selected = promoteFixSiteOverLeadingTest(selected, q)
+	if options.Ranking == "graph" {
+		applyDeferredGraphRank(selected, q)
+	}
 	// Passage deduplication runs HERE, on the final selection, and not inside selectSearchCandidates
 	// which only produced the semantic half of it: hybrid fusion replaces and reorders rows, so a
 	// plan deduplicated against the pre-fusion selection loses passages whose claimant fusion
