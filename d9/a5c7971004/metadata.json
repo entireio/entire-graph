@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "d9a5c7971004",
+  "strategy": "manual-commit",
+  "branch": "codex/3337-vue-script-owners",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/provider.go",
+    "internal/sem/testdata/vue-script/Plain.vue.js",
+    "internal/sem/testdata/vue-script/Second.vue",
+    "internal/sem/testdata/vue-script/Shadow.vue",
+    "internal/sem/testdata/vue-script/shared.js",
+    "internal/sem/testdata/vue-script/tsconfig.json",
+    "internal/sem/vue.go",
+    "internal/sem/vue_script.go",
+    "internal/sem/vue_script_test.go",
+    "internal/sem/vue_test.go",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/full_calls/direct.rs",
+    "rust/graph-core/src/edges/vue.rs",
+    "rust/graph-core/src/fallback/vue.rs",
+    "rust/graph-core/src/shared/relations.rs",
+    "rust/graph-core/src/syntax.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/d9/a5c7971004/0/metadata.json",
+      "transcript": "/d9/a5c7971004/0/full.jsonl",
+      "compact_transcript": "/d9/a5c7971004/0/transcript.jsonl",
+      "content_hash": "/d9/a5c7971004/0/content_hash.txt",
+      "prompt": "/d9/a5c7971004/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 56801,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7628894,
+    "output_tokens": 12945,
+    "api_call_count": 59
+  },
+  "redaction": {
+    "replacements": 1640,
+    "layers": {
+      "betterleaks": 24,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 6,
+      "credentialed_uri": 0,
+      "entropy": 1645,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
