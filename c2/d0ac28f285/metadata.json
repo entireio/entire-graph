@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "c2d0ac28f285",
+  "strategy": "manual-commit",
+  "branch": "codex/3338-js-vue-resolution",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/provider.go",
+    "internal/sem/testdata/vue-resolution/src/api/index.js",
+    "internal/sem/testdata/vue-resolution/src/consumer.js",
+    "internal/sem/testdata/vue-resolution/src/fetcher.js",
+    "internal/sem/testdata/vue-resolution/src/loader.js",
+    "internal/sem/vue_resolution_test.go",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/edges/modules.rs",
+    "rust/graph-core/src/edges/routes/js.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/c2/d0ac28f285/0/metadata.json",
+      "transcript": "/c2/d0ac28f285/0/full.jsonl",
+      "compact_transcript": "/c2/d0ac28f285/0/transcript.jsonl",
+      "content_hash": "/c2/d0ac28f285/0/content_hash.txt",
+      "prompt": "/c2/d0ac28f285/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 49635,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 10324824,
+    "output_tokens": 12620,
+    "api_call_count": 61
+  },
+  "redaction": {
+    "replacements": 1405,
+    "layers": {
+      "betterleaks": 22,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 6,
+      "credentialed_uri": 0,
+      "entropy": 1412,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
