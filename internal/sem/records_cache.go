@@ -66,7 +66,8 @@ import (
 // v44 retires entries predating Go method-set and receiver resolution.
 // v45 resolves default export lists and re-exported defaults.
 // v46 includes JSX and TSX component render calls.
-const providerRecordsCacheVersion = "provider-records-v46-" + IdentityRevision
+// v47 retires incomplete Vue script ownership, symbols and calls.
+const providerRecordsCacheVersion = "provider-records-v47-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+

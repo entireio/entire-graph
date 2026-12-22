@@ -134,7 +134,7 @@ func (w *jsScopeWalker) addJSXImports(node *sitter.Node) {
 // declarations with an exact source range can supply a local component.
 func (s *jsScanState) jsxBinding(site jsDottedCall) *jsBindingScope {
 	var closest *jsBindingScope
-	for _, bindings := range [][]jsBindingScope{s.bindings, s.jsxMerged} {
+	for _, bindings := range [][]jsBindingScope{s.bindings, s.mergedBindings} {
 		for i := range bindings {
 			b := &bindings[i]
 			if b.Name != site.parts[0] || b.startByte >= site.startByte || b.endByte <= site.startByte {

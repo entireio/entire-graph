@@ -38,13 +38,14 @@ type jsScanState struct {
 	calls           []jsDottedCall
 	renders         []jsDottedCall
 	jsxImports      map[string][]jsImportBinding
-	jsxMerged       []jsBindingScope
+	mergedBindings  []jsBindingScope
 	jsxMethodOwners map[int]int
 	jsxExports      map[string]int
 	jsxSignatures   map[int]bool
 	lineStarts      []int
 	contentLen      int
 	parsed          bool
+	bareCalls       []jsBareCall
 	// depthTruncated reports that a relation-phase walk stopped at
 	// maxParseWalkDepth (parser.go). The scope state stays usable — everything
 	// above the limit was collected — but it is incomplete, so the provider
@@ -64,6 +65,11 @@ type jsNamespaceScope struct {
 	// `namespace B {}` merges; the function name must not shadow the namespace).
 	declScopeStart int
 	declScopeEnd   int
+}
+
+type jsBareCall struct {
+	name string
+	pos  int
 }
 
 type jsBlockScope struct{ start, end uint32 }
@@ -102,6 +108,10 @@ type jsDottedCall struct {
 // non-nil error so the caller can record a partial failure instead of
 // silently degrading (a timeout wraps context.DeadlineExceeded).
 func newJSScanState(ctx context.Context, path, content string) (*jsScanState, error) {
+	return scanJSWithBindings(ctx, path, content, jsCallCollisions{})
+}
+
+func scanJSWithBindings(ctx context.Context, path, content string, collisions jsCallCollisions) (*jsScanState, error) {
 	// jsScanGrammar masks the source before any parse happens, which is the
 	// same "a later stage was reached unbudgeted" shape as the parse itself.
 	// Guard the whole scan on entry, not just the parse inside it.
@@ -111,24 +121,28 @@ func newJSScanState(ctx context.Context, path, content string) (*jsScanState, er
 	if isVuePath(path) {
 		// A component's script view carries no extension of its own and may be
 		// either dialect: try TypeScript, then TSX, as content-only callers do.
-		return newJSScanStateForContent(ctx, content)
+		return scanJSScript(ctx, content, collisions)
 	}
 	grammar, parseSrc := jsScanGrammar(path, content)
-	return buildJSScanState(ctx, grammar, parseSrc, content, path)
+	return buildJSScanState(ctx, grammar, parseSrc, content, path, collisions)
 }
 
 // newJSScanStateForContent serves content-only callers (no path available):
 // it prefers the TypeScript grammar and falls back to TSX when the parse
 // fails outright.
 func newJSScanStateForContent(ctx context.Context, content string) (*jsScanState, error) {
+	return scanJSScript(ctx, content, jsCallCollisions{})
+}
+
+func scanJSScript(ctx context.Context, content string, collisions jsCallCollisions) (*jsScanState, error) {
 	if ctx.Err() != nil {
 		return emptyJSScanState(content), ctx.Err()
 	}
-	state, err := buildJSScanState(ctx, treesitterts.GetLanguage(), []byte(maskTypeScriptUnsupportedSyntax(content)), content, "")
+	state, err := buildJSScanState(ctx, treesitterts.GetLanguage(), []byte(maskTypeScriptUnsupportedSyntax(content)), content, "", collisions)
 	if state.parsed || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 		return state, err
 	}
-	return buildJSScanState(ctx, treesittertsx.GetLanguage(), []byte(content), content, "")
+	return buildJSScanState(ctx, treesittertsx.GetLanguage(), []byte(content), content, "", collisions)
 }
 
 // emptyJSScanState is the "nothing was scanned" state every failure path
@@ -169,7 +183,7 @@ var jsScanParseTimeout = treeSitterParseTimeout
 // context.Background: the relation-phase scan is per file, so a scan rooted at
 // Background let every remaining file spend up to jsScanParseTimeout after the
 // caller's context was already done.
-func buildJSScanState(ctx context.Context, grammar *sitter.Language, parseSrc []byte, content, path string) (*jsScanState, error) {
+func buildJSScanState(ctx context.Context, grammar *sitter.Language, parseSrc []byte, content, path string, collisions jsCallCollisions) (*jsScanState, error) {
 	state := emptyJSScanState(content)
 	if ext := strings.ToLower(filepath.Ext(path)); ext == ".jsx" || ext == ".tsx" {
 		state.jsxImports = map[string][]jsImportBinding{}
@@ -220,7 +234,7 @@ func buildJSScanState(ctx context.Context, grammar *sitter.Language, parseSrc []
 	// context through the walk and through the post-walk passes, and return the
 	// caller's error so the relation phase records the degraded scan the same
 	// way it records a timed-out parse.
-	walker := &jsScopeWalker{src: parseSrc, state: state, budget: ctx}
+	walker := &jsScopeWalker{src: parseSrc, state: state, budget: ctx, collisions: collisions}
 	walker.walk(root, jsScopeContext{
 		lexStart:  -1,
 		lexEnd:    len(content),
@@ -254,10 +268,10 @@ func buildJSScanState(ctx context.Context, grammar *sitter.Language, parseSrc []
 			endByte:          declaration.scopeEnd,
 		}
 		if state.namespaceMergesDeclaration(declaration) {
-			// Merged declarations still supply runtime values for JSX,
+			// Merged declarations supply runtime values for bare calls and JSX,
 			// without shadowing ordinary namespace receivers.
-			if len(state.renders) > 0 {
-				state.jsxMerged = append(state.jsxMerged, binding)
+			if _, collides := collisions.scopes[binding.Name]; len(state.renders) > 0 || collides && len(state.bareCalls) > 0 {
+				state.mergedBindings = append(state.mergedBindings, binding)
 			}
 			continue
 		}
@@ -484,8 +498,9 @@ type jsDeclarationBinding struct {
 }
 
 type jsScopeWalker struct {
-	src   []byte
-	state *jsScanState
+	collisions jsCallCollisions
+	src        []byte
+	state      *jsScanState
 	// declarationBindings holds function/class/enum declaration names pending
 	// the namespace-merge filter, which needs the complete namespace list (a
 	// merging namespace may be declared later in the file).
@@ -590,13 +605,38 @@ func (w *jsScopeWalker) walk(node *sitter.Node, ctx jsScopeContext, depth int) {
 		if w.state.jsxImports != nil {
 			w.addJSXImports(node)
 		}
-	case "call_expression":
-		w.addDottedCall(node.ChildByFieldName("function"), node.ChildByFieldName("arguments"))
-	case "new_expression":
-		w.addDottedCall(node.ChildByFieldName("constructor"), node.ChildByFieldName("arguments"))
+	case "arguments":
+		if len(w.collisions.scopes) == 0 {
+			break
+		}
+		// The callable-argument scanner can contribute a second target for
+		// a name also invoked directly outside this block.
+		for i := 0; i < int(node.NamedChildCount()); i++ {
+			arg := node.NamedChild(i)
+			if arg.Type() == "identifier" {
+				w.addBareCall(arg)
+			}
+		}
+	case "call_expression", "new_expression":
+		field := "function"
+		if node.Type() == "new_expression" {
+			field = "constructor"
+		}
+		fn := node.ChildByFieldName(field)
+		if len(w.collisions.scopes) > 0 && validNode(fn) && fn.Type() == "identifier" {
+			w.addBareCall(fn)
+		}
+		w.addDottedCall(fn, node.ChildByFieldName("arguments"))
 	}
 	for i := 0; i < int(node.NamedChildCount()); i++ {
 		w.walk(node.NamedChild(i), ctx, depth+1)
+	}
+}
+
+func (w *jsScopeWalker) addBareCall(node *sitter.Node) {
+	name := node.Content(w.src)
+	if _, ok := w.collisions.scopes[name]; ok {
+		w.state.bareCalls = append(w.state.bareCalls, jsBareCall{name: name, pos: int(node.StartByte())})
 	}
 }
 
@@ -1077,4 +1117,146 @@ func jsNamespaceAtLine(scopes []jsNamespaceScope, line int) string {
 		}
 	}
 	return name
+}
+
+// A single caller can use both an imported alias and a local declaration
+// with the same spelling, on opposite sides of a block boundary.
+type jsScopedUse struct {
+	imported bool
+	locals   []SymbolRecord
+	// Offsets are relative to the caller's source, matching the async
+	// scanner's byte-preserving mask. A nil target denotes the import.
+	sites map[int]*SymbolRecord
+}
+
+func (u *jsScopedUse) add(target *SymbolRecord) {
+	if target == nil {
+		u.imported = true
+		return
+	}
+	for _, old := range u.locals {
+		if old.ID == target.ID {
+			return
+		}
+	}
+	u.locals = append(u.locals, *target)
+}
+
+// Only bindings reached by an async call should produce ASYNC_CALLS.
+func (u *jsScopedUse) at(offsets []int) *jsScopedUse {
+	if u == nil || len(offsets) == 0 {
+		return u
+	}
+	var selected jsScopedUse
+	for _, pos := range offsets {
+		if target, ok := u.sites[pos]; ok {
+			selected.add(target)
+		}
+	}
+	return &selected
+}
+
+type jsScopedUses map[string]map[string]*jsScopedUse
+
+// Only declarations colliding with an import or a filtered builtin need
+// per-site resolution. Compute this set before the walk so ordinary calls
+// and arguments never enter the scope state.
+type jsCallCollisions struct {
+	scopes  map[string][]jsBindingScope
+	byStart map[int]*SymbolRecord
+}
+
+func newJSCallCollisions(symbols []SymbolRecord, imports map[string][]string) jsCallCollisions {
+	var c jsCallCollisions
+	for i := range symbols {
+		symbol := &symbols[i]
+		if symbol.Kind != "function" && !typeLikeKind(symbol.Kind) {
+			continue
+		}
+		if len(imports[symbol.Name]) > 0 || (symbol.Kind == "function" && !symbol.Local && callNameIgnored("", 0, symbol.Name, symbol.Language)) {
+			if c.scopes == nil {
+				c.scopes = map[string][]jsBindingScope{}
+				c.byStart = map[int]*SymbolRecord{}
+			}
+			c.scopes[symbol.Name] = nil
+			c.byStart[symbol.sourceStartByte] = symbol
+		}
+	}
+	return c
+}
+
+// A parameter with the same name can shadow a function or class at an individual call site.
+func (s *jsScanState) scopedUses(symbols []SymbolRecord, imports map[string][]string, collisions jsCallCollisions) jsScopedUses {
+	if s == nil || len(s.bareCalls) == 0 {
+		return nil
+	}
+	scopes, byStart := collisions.scopes, collisions.byStart
+	for _, bindings := range [][]jsBindingScope{s.bindings, s.mergedBindings} {
+		for _, binding := range bindings {
+			if _, ok := scopes[binding.Name]; ok {
+				scopes[binding.Name] = append(scopes[binding.Name], binding)
+			}
+		}
+	}
+	result := jsScopedUses{}
+	for _, call := range s.bareCalls {
+		bindings, ok := scopes[call.name]
+		if !ok {
+			continue
+		}
+		// Two bindings can cover the call. The innermost one wins.
+		var closest *jsBindingScope
+		for i, b := range bindings {
+			if b.startByte < call.pos && call.pos < b.endByte && (closest == nil || b.startByte > closest.startByte) {
+				closest = &bindings[i]
+			}
+		}
+		var target *SymbolRecord
+		if closest != nil {
+			target = byStart[closest.declarationStart]
+		}
+		add := func(id string, start int) {
+			if result[id] == nil {
+				result[id] = map[string]*jsScopedUse{}
+			}
+			use := result[id][call.name]
+			if use == nil {
+				use = &jsScopedUse{sites: map[int]*SymbolRecord{}}
+				result[id][call.name] = use
+			}
+			if closest == nil {
+				if len(imports[call.name]) == 0 {
+					return
+				}
+			} else if target == nil || target.Name != call.name || target.ID == id {
+				return
+			}
+			use.sites[call.pos-start] = target
+			use.add(target)
+		}
+		top := true
+		for _, symbol := range symbols {
+			start, end := s.symbolByteRange(symbol)
+			if start <= call.pos && call.pos < end {
+				add(symbol.ID, start)
+				top = false
+			}
+		}
+		if top {
+			add("", 0)
+		}
+	}
+	return result
+}
+
+// The generic scanner also sees a nested function's declaration as name().
+// With an imported alias, use the actual bare call sites to tell those apart,
+// even when an entire block fits on one line.
+func jsNestedDeclaration(from SymbolRecord, name string, symbols []SymbolRecord) bool {
+	for _, s := range symbols {
+		if s.Name == name && s.Kind == "function" && from.sourceStartByte < s.sourceStartByte && s.sourceEndByte <= from.sourceEndByte {
+			return true
+		}
+	}
+	return false
 }

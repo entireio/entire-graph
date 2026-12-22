@@ -186,11 +186,11 @@ func TestVueMacroTypeText(t *testing.T) {
 		{"with defaults and nested generics", "withDefaults(defineProps<{ task: Task; tags?: Array<Label> }>(), { tags: () => [] })", "{ task: Task; tags?: Array<Label> }"},
 		{"emits with function types", "const emit = defineEmits<{ (e: 'move', payload: MovePayload): void; (e: 'run', fn: () => void): void }>()", "{ (e: 'move', payload: MovePayload): void; (e: 'run', fn: () => void): void }"},
 		{"several macros", "defineProps<Props>()\nconst model = defineModel<Filter>()", "Props, Filter"},
-		{"no macros", "const count = ref<number>(0)", ""},
+		{"reactivity helpers", "ref<number>(0); shallowRef<Foo>(); computed<Bar>(()=>x)", "number, Foo, Bar"},
 		{"runtime props declare no types", "defineProps(['task'])", ""},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			if got := vueMacroTypeText(testCase.script); got != testCase.want {
+			if got := vueScriptTypeArguments(testCase.script); got != testCase.want {
 				t.Fatalf("got %q, want %q", got, testCase.want)
 			}
 		})
@@ -456,7 +456,7 @@ func TestVueIgnoreNonCodeReferences(t *testing.T) {
 const sample = "defineProps<Example>(); bus.on('example'); store.dispatch('load')"
 defineProps<Props>()
 bus.on('real')`
-	if got := vueMacroTypeText(code); got != "Props" {
+	if got := vueScriptTypeArguments(code); got != "Props" {
 		t.Errorf("macro types %q", got)
 	}
 	if events := vueChannelEvents(code); len(events) != 1 || events[0].Name != "real" {

@@ -17,8 +17,18 @@ pub struct CppMetadata {
     pub definition_name: String,
 }
 
+#[derive(Debug, Clone)]
+pub enum VueDeclaration {
+    Method,
+    Computed,
+    Watch(String),
+    Store,
+}
+
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Entity {
+    #[serde(skip)]
+    pub vue: Option<Box<VueDeclaration>>,
     pub cpp: Option<Box<CppMetadata>>,
     pub kind: String,
     pub name: String,
@@ -148,6 +158,7 @@ impl std::fmt::Display for SharedText {
 
 #[derive(Default, Debug, Clone)]
 pub struct Symbol {
+    pub vue: Option<Box<VueDeclaration>>,
     pub name_line: usize,
     pub declaration_line: usize,
     pub signature_types: Option<Box<(String, String)>>,

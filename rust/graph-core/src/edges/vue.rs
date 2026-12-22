@@ -13,6 +13,9 @@ struct Parent<'a> {
 #[derive(Default)]
 pub(super) struct Vue<'a> {
     parents: HashMap<&'a str, Vec<Parent<'a>>>,
+    owners: HashMap<&'a str, Vec<&'a Symbol>>,
+    external: HashMap<&'a str, Vec<&'a Symbol>>,
+    factories: ByName<'a>,
     store: bool,
     members: HashMap<(&'static str, String), Option<&'a Symbol>>,
     scopes: HashMap<&'a str, String>,
@@ -84,6 +87,11 @@ impl<'a> Vue<'a> {
             if f.skip || !js(&f.language) {
                 continue;
             }
+            for s in &f.symbols {
+                if matches!(s.vue.as_deref(), Some(VueDeclaration::Store)) {
+                    v.factories.entry(&s.name).or_default().push(s);
+                }
+            }
             if f.language == "Vue" {
                 let Some(owner) = component(f) else { continue };
                 let file = if source(f).trim().is_empty() {
@@ -96,6 +104,17 @@ impl<'a> Vue<'a> {
                 } else {
                     f
                 };
+                if file.language == "JavaScript" || file.language == "TypeScript" {
+                    for s in &file.symbols {
+                        if matches!(
+                            s.vue.as_deref(),
+                            Some(VueDeclaration::Method | VueDeclaration::Computed)
+                        ) {
+                            v.external.entry(&owner.id).or_default().push(s);
+                            v.owners.entry(&s.id).or_default().push(owner);
+                        }
+                    }
+                }
                 let code = resolver::masked(source(file));
                 if !code.contains("mixins") && !code.contains("extends") {
                     continue;
@@ -236,7 +255,81 @@ impl<'a> Vue<'a> {
         }
         imported
     }
+    pub fn script_members(&self, inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+        if self.external.is_empty() {
+            return;
+        }
+        for owner in inv
+            .files
+            .iter()
+            .filter(|f| f.language == "Vue")
+            .filter_map(component)
+        {
+            for member in self.external.get(owner.id.as_str()).into_iter().flatten() {
+                emit(script_relation(
+                    owner,
+                    member,
+                    "CONTAINS",
+                    "Vue script src supplies a component option",
+                    "script_src",
+                    &member.file_path,
+                ));
+            }
+        }
+    }
+    pub fn setup(
+        &self,
+        owner: &Symbol,
+        calls: &Calls,
+        block: &str,
+        bindings: &imports::Bindings,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        if self.factories.is_empty() {
+            return;
+        }
+        for (name, callback) in resolver::scan_names(block, false, false, false) {
+            if callback || calls.scoped_use(None, name).is_some_and(|s| !s.imported) {
+                continue;
+            }
+            let Some(binding) = bindings.get(name) else {
+                continue;
+            };
+            let exported = binding.js_member.as_deref().unwrap_or(name);
+            let Some(candidates) = self.factories.get(exported) else {
+                continue;
+            };
+            let mut matching = candidates
+                .iter()
+                .filter(|s| binding.matches(&owner.file_path, &s.file_path));
+            if let Some(to) = matching.next() {
+                if matching.next().is_none() {
+                    emit(script_relation(
+                        owner,
+                        to,
+                        "CALLS",
+                        "Vue setup calls an imported store factory",
+                        "top_level_call_site",
+                        name,
+                    ))
+                }
+            }
+        }
+    }
+
+    pub fn owners(&self, s: &Symbol) -> &[&Symbol] {
+        self.owners
+            .get(s.id.as_str())
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
     pub fn merge(&self, methods: &mut Methods<'a>) {
+        for (id, members) in &self.external {
+            for s in members {
+                methods.entry(id).or_default().insert(&s.name, s);
+            }
+        }
         // Visit parents before children. A later mixin wins over an earlier
         // one, and a component's own declaration always takes precedence.
         let mut ids: Vec<_> = self.parents.keys().copied().collect();
@@ -454,6 +547,81 @@ pub fn channels(s: &Symbol, block: &str, emit: &mut dyn FnMut(Relation)) {
                 r.warning_codes.push("WEAK_PATTERN".into());
                 emit(r);
             }
+        }
+    }
+}
+
+fn script_relation(
+    from: &Symbol,
+    to: &Symbol,
+    kind: &str,
+    reason: &str,
+    evidence: &str,
+    detail: &str,
+) -> Relation {
+    let (scope, resolution) = if from.file_path == to.file_path {
+        ("file", "exact")
+    } else {
+        ("module", "import_resolved")
+    };
+    let mut r = resolved_call(from, to, 0.9, reason, scope, resolution);
+    r.kind = kind.into();
+    r.evidence = vec![Evidence::new(
+        evidence,
+        &from.file_path,
+        from.start_line,
+        from.end_line,
+        detail,
+    )];
+    r
+}
+
+pub(super) fn option_relations(
+    from: &Symbol,
+    block: &str,
+    methods: &Methods,
+    emit: &mut dyn FnMut(Relation),
+) {
+    let Some(members) = methods.get(from.container_id.as_str()) else {
+        return;
+    };
+    match from.vue.as_deref() {
+        Some(VueDeclaration::Watch(handler)) => {
+            if let Some(to) = members.get(handler.as_str()) {
+                emit(script_relation(
+                    from,
+                    to,
+                    "CALLS",
+                    "Vue watcher names its handler",
+                    "watch_handler",
+                    handler,
+                ))
+            }
+            return;
+        }
+        Some(VueDeclaration::Method | VueDeclaration::Computed) => {}
+        _ => return,
+    }
+    let code = resolver::masked(block);
+    let mut seen = HashSet::new();
+    for c in re!(r"\bthis\s*\.\s*([A-Za-z_$][\w$]*)").captures_iter(&code) {
+        let name = c.get(1).unwrap();
+        let Some(to) = members.get(name.as_str()) else {
+            continue;
+        };
+        if matches!(to.vue.as_deref(), Some(VueDeclaration::Computed))
+            && to.id != from.id
+            && !code[name.end()..].trim_start().starts_with('(')
+            && seen.insert(name.as_str())
+        {
+            emit(script_relation(
+                from,
+                to,
+                "ACCESSES",
+                "Vue instance reads a computed property",
+                "computed_property",
+                name.as_str(),
+            ))
         }
     }
 }

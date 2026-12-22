@@ -1,5 +1,5 @@
-//! Resolve only lexical TypeScript namespace receivers. A dotted call
-//! on an ordinary object never becomes a bare workspace name.
+//! Resolve TypeScript namespace receivers and bare calls whose imported
+//! name collides with a local function.
 use super::{tree_sitter_tsx, tree_sitter_typescript, ts_tree_root_node, File, Node, Parser};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -80,8 +80,39 @@ fn scope_truncated(file: &File) -> Option<bool> {
 }
 
 #[derive(Default)]
+pub(crate) struct ScopedUse {
+    pub imported: bool,
+    pub locals: Vec<usize>,
+    // Caller-relative byte offset to declaration, or None for the import.
+    sites: HashMap<usize, Option<usize>>,
+}
+
+impl ScopedUse {
+    fn add(&mut self, target: Option<usize>) {
+        if let Some(start) = target {
+            if !self.locals.contains(&start) {
+                self.locals.push(start);
+            }
+        } else {
+            self.imported = true;
+        }
+    }
+
+    pub(crate) fn at(&self, offsets: &[usize]) -> Self {
+        let mut selected = Self::default();
+        for pos in offsets {
+            if let Some(target) = self.sites.get(pos) {
+                selected.add(*target);
+            }
+        }
+        selected
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Scan {
     pub(crate) renders: Vec<Render>,
+    pub(crate) bare: HashMap<String, HashMap<String, ScopedUse>>,
     pub(crate) namespace: HashMap<String, String>,
     pub(crate) calls: HashMap<String, BTreeSet<String>>,
 }
@@ -294,11 +325,7 @@ fn member(src: &[u8], mut n: Node) -> Option<Vec<&str>> {
 }
 
 impl Scan {
-    pub(crate) fn new(
-        file: &File,
-        budget: Option<&(u64, String)>,
-        failures: &mut Vec<crate::model::Diagnostic>,
-    ) -> Option<Self> {
+    pub(crate) fn needs_namespace_scan(file: &File) -> bool {
         let src = &file.content;
         // A word boundary avoids re-parsing ordinary module identifiers
         // and import specifiers on the hot path through large TS projects.
@@ -306,17 +333,27 @@ impl Scan {
             std::sync::LazyLock::new(|| {
                 regex::bytes::Regex::new(r"(?-u:\b(?:namespace|module)(?:\s|/))").unwrap()
             });
-        let jsx = file.path.rsplit_once('.').is_some_and(|(_, ext)| {
+        Self::is_jsx(file)
+            || matches!(file.language.as_str(), "TypeScript" | "Vue") && DECLARATION.is_match(src)
+    }
+
+    fn is_jsx(file: &File) -> bool {
+        file.path.rsplit_once('.').is_some_and(|(_, ext)| {
             ext.eq_ignore_ascii_case("jsx") || ext.eq_ignore_ascii_case("tsx")
-        });
-        if !jsx
-            && (!matches!(file.language.as_str(), "TypeScript" | "Vue")
-                || !DECLARATION.is_match(src))
-        {
-            return None;
-        }
+        })
+    }
+    pub(crate) fn scan(
+        file: &File,
+        collisions: &HashSet<&str>,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+    ) -> Option<Self> {
+        let src = &file.content;
+        let jsx = Self::is_jsx(file);
         let mut parser = Parser::new(unsafe {
-            if jsx {
+            if file.language == "JavaScript" && !jsx {
+                super::tree_sitter_javascript()
+            } else if jsx {
                 tree_sitter_tsx()
             } else {
                 tree_sitter_typescript()
@@ -362,6 +399,7 @@ impl Scan {
         let mut methods = HashMap::new();
         let mut signatures = HashSet::new();
         let mut renders = Vec::new();
+        let mut bare = vec![];
         while let Some((n, depth, mut ctx)) = stack.pop() {
             if depth >= super::LIMIT {
                 continue;
@@ -490,8 +528,22 @@ impl Scan {
                         }
                     }
                 }
+                // Resolve bare callback arguments in the same lexical scope as direct calls.
+                b"arguments" if !collisions.is_empty() => {
+                    for arg in n.children() {
+                        if arg.ty() == b"identifier" && collisions.contains(text(src, arg)) {
+                            bare.push((text(src, arg), arg.start()));
+                        }
+                    }
+                }
                 b"call_expression" | b"new_expression" => {
                     if let Some(callee) = n.field(b"function").or_else(|| n.field(b"constructor")) {
+                        if !collisions.is_empty()
+                            && callee.ty() == b"identifier"
+                            && collisions.contains(text(src, callee))
+                        {
+                            bare.push((text(src, callee), callee.start()));
+                        }
                         if let Some(parts) = member(src, callee) {
                             calls.push((callee.start(), parts));
                         }
@@ -525,7 +577,7 @@ impl Scan {
                     .map(|child| (child, depth + 1, ctx.clone())),
             );
         }
-        if namespaces.is_empty() && renders.is_empty() {
+        if namespaces.is_empty() && renders.is_empty() && bare.is_empty() {
             return None;
         }
         let mut paths = HashSet::new();
@@ -537,7 +589,7 @@ impl Scan {
         }
         // A declaration in the very same lexical scope as its namespace
         // merges into the namespace, so its name need not shadow the receiver.
-        // A merged declaration still supplies the runtime value for JSX.
+        // A merged declaration still supplies the runtime value for bare calls and JSX.
         let mut merged = Vec::new();
         for (name, path, scope, decl) in declarations {
             if !namespaces.iter().any(|ns| {
@@ -549,7 +601,7 @@ impl Scan {
                             .is_some_and(|s| s.starts_with('.')))
             }) {
                 hidden.push((name, scope, Some(decl)))
-            } else if !renders.is_empty() {
+            } else if !renders.is_empty() || !bare.is_empty() {
                 merged.push((name, scope, Some(decl)))
             }
         }
@@ -595,6 +647,44 @@ impl Scan {
             Some(path)
         };
         let mut result = Self::default();
+        for (name, pos) in bare {
+            // An owner can contain calls on both sides of a block boundary.
+            let binding = hidden
+                .iter()
+                .chain(&merged)
+                .filter(|(local, span, _)| *local == name && span.contains(pos))
+                .max_by_key(|(_, span, _)| span.0);
+            let mut add = |id: &str, start: usize| {
+                let usage = result
+                    .bare
+                    .entry(id.to_owned())
+                    .or_default()
+                    .entry(name.to_owned())
+                    .or_default();
+                let target = match binding {
+                    Some((_, _, None)) => return,
+                    Some((_, _, decl)) => *decl,
+                    None => None,
+                };
+                usage.sites.insert(pos - start, target);
+                usage.add(target);
+            };
+            let mut top = true;
+            for s in &file.symbols {
+                if file.language == "Vue"
+                    && matches!(s.kind.as_str(), "component" | "document" | "element")
+                {
+                    continue;
+                }
+                if (s.source_start_byte..s.source_end_byte).contains(&pos) {
+                    add(&s.id, s.source_start_byte);
+                    top = false;
+                }
+            }
+            if top {
+                add(&file.id, 0)
+            }
+        }
         for (pos, line, parts) in renders {
             let root = parts[0];
             let matches = hidden.iter().chain(&merged).filter(|(name, scope, decl)| {
@@ -726,7 +816,7 @@ mod tests {
             .to_vec(),
             ..Default::default()
         };
-        let scan = Scan::new(&file, None, &mut Vec::new()).unwrap();
+        let scan = Scan::scan(&file, &HashSet::new(), None, &mut Vec::new()).unwrap();
         assert_eq!(
             scan.calls["file"],
             BTreeSet::from(["App.Tools.run".to_owned()])

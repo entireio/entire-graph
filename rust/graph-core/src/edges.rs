@@ -164,6 +164,7 @@ pub fn resolve_masked(
 ) -> Vec<Diagnostic> {
     let modules = modules::Modules::new(inv);
     let vue = vue::Vue::new(inv, &modules);
+    vue.script_members(inv, emit);
     let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
     let go = inv.full.then(|| {
         let mut go = full_go::Index::new(inv);
@@ -172,15 +173,32 @@ pub fn resolve_masked(
     });
     let c = inv.full.then(|| full_c::Index::new(inv));
     let mut failures = Vec::new();
-    let js_scans: js_calls::Scans = inv
-        .files
-        .iter()
-        .filter(|f| !f.skip)
-        .filter_map(|f| {
-            crate::syntax::js_scopes::Scan::new(f, inv.scope_timeout.as_ref(), &mut failures)
-                .map(|scan| (f.path.as_str(), scan))
-        })
-        .collect();
+    // Namespace members can be needed by earlier files. Scan these files
+    // once up front, retaining their import edges for the ordered file pass.
+    let mut namespace_imports = HashMap::new();
+    let mut js_scans = js_calls::Scans::new();
+    for f in &inv.files {
+        if f.skip || !crate::syntax::js_scopes::Scan::needs_namespace_scan(f) {
+            continue;
+        }
+        let mut edges = Vec::new();
+        let bindings = imports::scan(
+            f,
+            &String::from_utf8_lossy(&f.content),
+            &modules,
+            &mut |r| edges.push(r),
+        );
+        let collisions = js_calls::collisions(f, &bindings);
+        if let Some(scan) = crate::syntax::js_scopes::Scan::scan(
+            f,
+            &collisions,
+            inv.scope_timeout.as_ref(),
+            &mut failures,
+        ) {
+            js_scans.insert(f.path.as_str(), scan);
+        }
+        namespace_imports.insert(f.path.as_str(), (bindings, edges));
+    }
 
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
@@ -218,7 +236,26 @@ pub fn resolve_masked(
             continue;
         }
         let source = String::from_utf8_lossy(&f.content);
-        let bindings = imports::scan(f, &source, &modules, emit);
+        let bindings = if let Some((bindings, edges)) = namespace_imports.remove(f.path.as_str()) {
+            for edge in edges {
+                emit(edge)
+            }
+            bindings
+        } else {
+            let bindings = imports::scan(f, &source, &modules, emit);
+            let collisions = js_calls::collisions(f, &bindings);
+            if !collisions.is_empty() {
+                if let Some(scan) = crate::syntax::js_scopes::Scan::scan(
+                    f,
+                    &collisions,
+                    inv.scope_timeout.as_ref(),
+                    &mut failures,
+                ) {
+                    js_scans.insert(f.path.as_str(), scan);
+                }
+            }
+            bindings
+        };
         let store = vue.bindings(f);
         if f.language == "F#" {
             fsharp.scan(f, &source, index_file, &mut pending, emit);
@@ -335,13 +372,16 @@ pub fn resolve_masked(
                     flows::scan(
                         from,
                         block,
-                        |name| {
+                        |name| calls.scoped_use(Some(from), name).is_some(),
+                        |name, offsets| {
                             if let Some(go) = go {
                                 go.targets(from, name)
                             } else if let Some(c) = c {
                                 c.targets(from, name)
                             } else {
-                                calls.targets(Some(from), name, true)
+                                let sites =
+                                    calls.scoped_use(Some(from), name).map(|s| s.at(offsets));
+                                calls.targets_at(Some(from), name, true, sites.as_ref())
                             }
                         },
                         &mut |r| pending.add(index_file, from, r, emit),
@@ -403,7 +443,26 @@ pub fn resolve_masked(
                 if let Some(go) = go {
                     go.receivers(f, from, block, range.start, &bindings, emit);
                 } else if f.language == "C++" || c.is_none() && scans(&f.language) {
-                    calls.receivers(extra, from, block, range.start, emit);
+                    let owners = vue.owners(from);
+                    if owners.is_empty() {
+                        if f.language == "Vue" {
+                            vue::option_relations(from, block, &extra.methods, emit);
+                        }
+                        calls.receivers(extra, from, block, range.start, emit);
+                    } else {
+                        let mut seen = std::collections::HashSet::new();
+                        let mut send = |r: Relation| {
+                            if owners.len() == 1 || seen.insert((r.kind.clone(), r.to_id.clone())) {
+                                emit(r)
+                            }
+                        };
+                        for owner in owners {
+                            let mut instance = from.clone();
+                            instance.container_id = owner.id.as_str().into();
+                            vue::option_relations(&instance, block, &extra.methods, &mut send);
+                            calls.receivers(extra, &instance, block, range.start, &mut send);
+                        }
+                    }
                 }
             }
         }
@@ -440,6 +499,9 @@ pub fn resolve_masked(
                     };
                     vue.calls(component.unwrap_or(&file_symbol), &top, bindings, emit);
                 }
+            }
+            if let Some(owner) = component {
+                vue.setup(owner, &calls, &top, &bindings, emit)
             }
             calls.scan_profile(extra.as_ref(), None, &top, 0, &mut |mut r| {
                 if let Some(owner) = component.filter(|_| r.from_id == f.id) {
@@ -518,6 +580,9 @@ impl Calls<'_> {
             resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
         };
         call_forms::extend(lang, julia_mask.as_deref().unwrap_or(block), &mut names);
+        if let Some(from) = from {
+            self.restore_local_calls(from, &mut names);
+        }
         if ruby.is_some() {
             ruby::suffixes(block, &mut names);
         }
@@ -615,9 +680,24 @@ impl Calls<'_> {
             {
                 continue;
             }
+            let sites = self.scoped_use(from, name);
+            if let Some(sites) = sites {
+                for pos in &sites.locals {
+                    if let Some(local) = self
+                        .local_callable(name, *pos)
+                        .filter(|s| from.is_none_or(|caller| caller.id != s.id))
+                    {
+                        add(local, 0.92, call_forms::local_reason(lang, local), "exact");
+                    }
+                }
+                if !sites.imported {
+                    continue;
+                }
+            }
             let mut local = self
                 .file
                 .get(name)
+                .filter(|_| sites.is_none())
                 .into_iter()
                 .flatten()
                 .copied()
