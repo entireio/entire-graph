@@ -133,13 +133,13 @@ other is installation.
   UNC path. If a pre-marker entry cannot be resolved without such a probe,
   implicit discovery fails closed. All selected-repository subprocesses
   discard it.
-- For `stats` only: local coding-agent session transcripts
-  (`~/.claude/projects/<path-slug>/*.jsonl`, under
-  `$CLAUDE_CONFIG_DIR/projects/` when that is set, or `--sessions-dir`/
-  `--transcript` overrides). This is Claude Code's transcript layout; the
-  report is read-only and local. Only `entire graph statusline` also reads
-  transcripts, the current session's and its subagents', to total the same
-  estimated token figures.
+- `entire graph stats` reads Claude Code transcripts from
+  `~/.claude/projects/<path-slug>/*.jsonl` or, when configured,
+  `$CLAUDE_CONFIG_DIR/projects/<path-slug>/*.jsonl`. Use `--sessions-dir` or
+  `--transcript` to override discovery. The command leaves transcripts
+  unchanged. Pass `--no-cache` to disable local summary caching.
+  `entire graph statusline` reads the current session's transcript and
+  its subagents' transcripts for the same estimates.
 
 ### Credential-store path exclusions
 
@@ -238,6 +238,11 @@ these rules existed misses instead of re-emitting the paths it named.
   directory. `os.Root` intentionally keeps using that directory object after a
   move; portable Go cannot pin its lexical ancestry, and a process with that
   namespace authority can already move existing cache artifacts.
+- `entire graph stats` can cache compressed per-file summaries under
+  `<cache>/stats/` when the input contains at least eight transcript files
+  or totals at least 1 MiB. Summaries can include repository roots and file
+  paths named in lookup results. Use `--cache-dir` to choose the cache root
+  or `--no-cache` to skip both reads and writes of cached summaries.
 - `entire graph statusline` keeps transcript-derived state in its cache, under
   `<cache>/statusline/`: the session's figures, the per-session stats memo, and
   the resume checkpoints (`resume-*.json`), which hold tool-use and message IDs
