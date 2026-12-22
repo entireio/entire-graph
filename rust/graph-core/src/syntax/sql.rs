@@ -85,10 +85,10 @@ fn scan(src: &[u8], literals: bool) -> Vec<u8> {
     masked
 }
 
-pub(super) fn prepare(src: &[u8]) -> (Vec<u8>, Vec<Entity>) {
+pub(super) fn prepare(src: &[u8]) -> (Vec<u8>, Vec<Entity>, Option<usize>) {
     prepared(src, true)
 }
-fn prepared(src: &[u8], project: bool) -> (Vec<u8>, Vec<Entity>) {
+fn prepared(src: &[u8], project: bool) -> (Vec<u8>, Vec<Entity>, Option<usize>) {
     static DDL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?is)\bcreate\s+(?:(?:or\s+replace\s+)?(?:function|procedure)\s+(?:if\s+not\s+exists\s+)?([^;(]+)\([^;]*?\bas\s+(?:\$[a-z0-9_]*\$.*?\$[a-z0-9_]*\$|'[^']+'(?:\s*,\s*'[^']+')?)(?:\s+(?:language|set|immutable|stable|volatile|strict|called|returns|leakproof|not|external|security|parallel|cost|rows|window|support|transform)\b[^;]*)?|policy\s+("[^"]+"|[^\s;]+)(?:[^;']|'(?:[^']|'')*')*);"#).unwrap()
     });
@@ -108,7 +108,7 @@ fn prepared(src: &[u8], project: bool) -> (Vec<u8>, Vec<Entity>) {
     }
     let mut result = Vec::new();
     let Ok(text) = std::str::from_utf8(&masked) else {
-        return (masked, result);
+        return (masked, result, None);
     };
     let mut offset = 0;
     let mut line = 1;
@@ -154,8 +154,8 @@ fn prepared(src: &[u8], project: bool) -> (Vec<u8>, Vec<Entity>) {
     for e in &result {
         blank(&mut masked[e.source_start_byte..e.source_end_byte])
     }
-    clauses(&mut masked);
-    (masked, result)
+    let invalid_hint = clauses(&mut masked);
+    (masked, result, invalid_hint)
 }
 
 fn replacement(span: &mut [u8], text: &[u8]) {
@@ -219,7 +219,7 @@ fn project_do(masked: &mut [u8]) {
             any = true
         }
         if any {
-            let (sql, _) = prepared(projection, false);
+            let (sql, _, _) = prepared(projection, false);
             let mut parser = Parser::new(unsafe { tree_sitter_sql() });
             if !parser
                 .parse(&sql)
@@ -232,7 +232,7 @@ fn project_do(masked: &mut [u8]) {
     }
 }
 
-fn clauses(masked: &mut [u8]) {
+fn clauses(masked: &mut [u8]) -> Option<usize> {
     static RULES: LazyLock<Vec<(regex::bytes::Regex, &'static [u8])>> = LazyLock::new(|| {
         let rules: &[(&str, &[u8])] = &[
             (r"\bvector\s*\([^)]*\)", b"text"),
@@ -258,7 +258,11 @@ fn clauses(masked: &mut [u8]) {
                 b"",
             ),
             (
-                r"\b(?:comment\s+on|grant|revoke|notify|delete\s+from|drop\s+(?:function|trigger|policy))\b[^;]*;",
+                r"\bcomment\s+on\s+(?:(?:access\s+method|operator(?:\s+(?:family|class))?|aggregate|type|domain|collation|text\s+search\s+\w+|transform|extension|cast|function|procedure|language|server|publication|subscription)\b[^;]*|(?:constraint|conversion|policy|rule|statistics|event\s+trigger|foreign\s+(?:data\s+wrapper|table)|large\s+object|procedural\s+language|routine)\s+[^;\s][^;]*?\s+is\s+(?:null|(?:e|u&)?'\s*'|\$[a-z_0-9]*\$\s*\$[a-z_0-9]*\$)\s*);",
+                b"",
+            ),
+            (
+                r"\b(?:grant|revoke|notify|delete\s+from|drop\s+(?:function|trigger|policy))\b[^;]*;",
                 b"",
             ),
             (
@@ -299,7 +303,9 @@ fn clauses(masked: &mut [u8]) {
     for m in KEY.captures_iter(&search) {
         masked[m.get(1).unwrap().range()].copy_from_slice(b"ky_")
     }
+    let invalid_hint = mask_cockroachdb(masked, &search);
     mask_constraints(masked, &search);
+    invalid_hint
 }
 
 fn keyword_char(c: u8) -> bool {
@@ -324,6 +330,218 @@ fn paren_end(search: &[u8], open: usize) -> Option<usize> {
         }
     }
     None
+}
+
+// Only project complete CockroachDB clauses. The grammar still checks the
+// index operation, column list, and query, using the original byte offsets.
+fn mask_cockroachdb(masked: &mut [u8], search: &[u8]) -> Option<usize> {
+    use regex::bytes::Regex;
+    const IDENT: &str = r#"(?:[a-z_\x80-\xff][a-z0-9_$\x80-\xff]*|"\s+")"#;
+    static PATH: LazyLock<String> = LazyLock::new(|| format!(r"{IDENT}(?:\s*\.\s*{IDENT}){{0,2}}"));
+    static INDEX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i-u)(?:^|;)\s*(?:(?:drop|alter)\s+index\s+(?:if\s+exists\s+)?|comment\s+on\s+index\s+)({}\s*@)\s*({IDENT})", *PATH
+        )).unwrap()
+    });
+    static TABLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i-u)(?:^|;)\s*create\s+(?:(?:temporary|temp)\s+)?table\s+(?:if\s+not\s+exists\s+)?{}\s*\(", *PATH
+        )).unwrap()
+    });
+    static LOCALITY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i-u)^\s*(locality\s+(?:global|regional\s+by\s+table\s+in\s+primary\s+region))\s*(?:;|$)").unwrap()
+    });
+    static SELECT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i-u)[();]|\bselect\b|\bis\s+(?:not\s+)?distinct\s+from\b|(?:\b(?:from|join)\s+|,\s*){}\s*(@\s*({IDENT}))|\b(?:from|where|group|order|having|limit|offset|fetch|for|union|except|intersect|window)\b",
+            *PATH
+        ))
+        .unwrap()
+    });
+
+    for table in TABLE.find_iter(search) {
+        let Some(end) = paren_end(search, table.end() - 1) else {
+            continue;
+        };
+        if let Some(locality) = LOCALITY.captures(&search[end..]).and_then(|c| c.get(1)) {
+            blank(&mut masked[end + locality.start()..end + locality.end()]);
+        }
+    }
+    if !search.contains(&b'@') {
+        return None;
+    }
+    let complete_index = |captures: &regex::bytes::Captures| {
+        let Some(index) = captures.get(2) else {
+            return false;
+        };
+        // A clause cannot supply a missing index name. Quoted names
+        // include their delimiters and never match a bare keyword.
+        !matches!(
+            index.as_bytes().to_ascii_lowercase().as_slice(),
+            b"all"
+                | b"and"
+                | b"any"
+                | b"array"
+                | b"asc"
+                | b"asymmetric"
+                | b"both"
+                | b"case"
+                | b"cast"
+                | b"check"
+                | b"collate"
+                | b"column"
+                | b"constraint"
+                | b"create"
+                | b"current_date"
+                | b"current_role"
+                | b"current_time"
+                | b"current_timestamp"
+                | b"current_user"
+                | b"default"
+                | b"deferrable"
+                | b"desc"
+                | b"distinct"
+                | b"do"
+                | b"else"
+                | b"end"
+                | b"false"
+                | b"foreign"
+                | b"from"
+                | b"grant"
+                | b"in"
+                | b"initially"
+                | b"into"
+                | b"lateral"
+                | b"leading"
+                | b"localtime"
+                | b"localtimestamp"
+                | b"not"
+                | b"null"
+                | b"only"
+                | b"or"
+                | b"placing"
+                | b"primary"
+                | b"references"
+                | b"returning"
+                | b"select"
+                | b"session_user"
+                | b"some"
+                | b"symmetric"
+                | b"table"
+                | b"then"
+                | b"to"
+                | b"trailing"
+                | b"true"
+                | b"unique"
+                | b"user"
+                | b"variadic"
+                | b"when"
+                | b"with"
+                | b"as"
+                | b"cascade"
+                | b"restrict"
+                | b"where"
+                | b"join"
+                | b"left"
+                | b"right"
+                | b"inner"
+                | b"outer"
+                | b"full"
+                | b"cross"
+                | b"natural"
+                | b"on"
+                | b"using"
+                | b"group"
+                | b"order"
+                | b"having"
+                | b"limit"
+                | b"offset"
+                | b"fetch"
+                | b"for"
+                | b"union"
+                | b"except"
+                | b"intersect"
+                | b"window"
+                | b"is"
+        ) && !search.get(index.end()).is_some_and(|c| keyword_char(*c))
+            && !matches!(
+                search[index.end()..].trim_ascii_start().first(),
+                Some(b'@' | b'.')
+            )
+    };
+    for captures in INDEX.captures_iter(search) {
+        if complete_index(&captures) {
+            blank(&mut masked[captures.get(1).unwrap().range()]);
+        }
+    }
+
+    // FROM can also introduce a function argument. Require a SELECT at
+    // the same parenthesis depth before treating @ as an index hint.
+    let mut invalid_hint = None;
+    #[derive(Clone, Copy, Default)]
+    struct Clause {
+        selected: bool,
+        tables: bool,
+    }
+    let mut selects = vec![Clause::default()];
+    for captures in SELECT.captures_iter(search) {
+        let m = captures.get(0).unwrap();
+        match m.as_bytes() {
+            b";" => {
+                selects.truncate(1);
+                selects[0] = Clause::default();
+            }
+            b"(" => selects.push(Clause::default()),
+            b")" => {
+                if selects.len() > 1 {
+                    selects.pop();
+                }
+            }
+            _ if m.as_bytes()[0] == b',' && !selects.last().unwrap().tables => continue,
+            _ if m.as_bytes()[0] != b','
+                && m.start() > 0
+                && keyword_char(search[m.start() - 1]) =>
+            {
+                continue
+            }
+            _ if m.as_bytes().eq_ignore_ascii_case(b"select") => {
+                if !search.get(m.end()).is_some_and(|c| keyword_char(*c)) {
+                    *selects.last_mut().unwrap() = Clause {
+                        selected: true,
+                        tables: false,
+                    };
+                }
+            }
+            _ if selects.last().unwrap().selected => {
+                let state = selects.last_mut().unwrap();
+                let Some(hint) = captures.get(1) else {
+                    if !search.get(m.end()).is_some_and(|c| keyword_char(*c))
+                        && !m.as_bytes()[..2].eq_ignore_ascii_case(b"is")
+                    {
+                        state.tables = m.as_bytes().eq_ignore_ascii_case(b"from");
+                    }
+                    continue;
+                };
+                state.tables = true;
+                if !complete_index(&captures) {
+                    invalid_hint.get_or_insert(hint.start());
+                    continue;
+                }
+                if matches!(
+                    search[m.end()..].trim_ascii_start().first(),
+                    None | Some(b';')
+                ) {
+                    // Keep the terminal name as an alias so a view's span
+                    // and signature still include the complete source.
+                    masked[hint.start()] = b' ';
+                } else {
+                    blank(&mut masked[hint.range()]);
+                }
+            }
+            _ => {}
+        }
+    }
+    invalid_hint
 }
 
 fn mask_constraints(masked: &mut [u8], search: &[u8]) {

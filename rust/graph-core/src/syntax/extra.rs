@@ -414,31 +414,48 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
             }
             _ => return None,
         },
-        b"create_table"
-        | b"create_function"
-        | b"create_view"
-        | b"create_materialized_view"
-        | b"create_trigger"
-        | b"create_index"
-            if lang == Language::Sql =>
-        {
-            let kind = match n.ty() {
-                b"create_table" => Table,
-                b"create_function" => Function,
-                b"create_index" => Index,
-                b"create_trigger" => Trigger,
-                _ => View,
-            };
-            let obj = if kind == Index {
-                n.child(b"identifier")
-            } else {
-                n.child(b"object_reference")
-            };
-            return Some((kind, obj.or_else(|| n.find(&[b"identifier"]))?.text(src)));
-        }
         _ => return None,
     };
     Some((kind, n.ident(src)))
+}
+
+// Normalize before metadata looks for the name token. An object reference
+// can contain comments between its parts, and quoted names are literals.
+fn sql_declaration(n: Node, src: &[u8]) -> Option<(Kind, Vec<u8>)> {
+    use Kind::*;
+    let kind = match n.ty() {
+        b"create_table" => Table,
+        b"create_function" => Function,
+        b"create_view" | b"create_materialized_view" => View,
+        b"create_trigger" => Trigger,
+        b"create_index" => Index,
+        _ => return None,
+    };
+    let identifier = |c: Node| {
+        let text = std::str::from_utf8(c.text(src))
+            .ok()?
+            .trim()
+            .trim_matches(['"', 96 as char]);
+        (matches!(c.ty(), b"identifier" | b"literal") && !text.is_empty())
+            .then_some(text.as_bytes())
+    };
+    if kind == Index {
+        // Only unnamed indexes fall back to the table reference.
+        if let Some(name) = n.children().into_iter().find_map(identifier) {
+            return Some((kind, name.to_vec()));
+        }
+    }
+    let name = n
+        .child(b"object_reference")
+        .into_iter()
+        .flat_map(Node::children)
+        .filter_map(identifier)
+        .collect::<Vec<_>>()
+        .join(&b'.');
+    if name.is_empty() {
+        return Some((kind, n.find(&[b"identifier"])?.text(src).to_vec()));
+    }
+    Some((kind, name))
 }
 
 fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
@@ -548,7 +565,11 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             let name = trim(ty.split(|&b| b == b'<').next().unwrap_or_default());
             ctx.owner = Some(out.emit(n, Class, None, name, SCOPE_ONLY));
         }
-        let declared = if lang == Language::R && n.ty() == b"binary_operator" {
+        let sql;
+        let declared = if lang == Language::Sql {
+            sql = sql_declaration(n, src);
+            sql.as_ref().map(|(kind, name)| (*kind, name.as_slice()))
+        } else if lang == Language::R && n.ty() == b"binary_operator" {
             r_declaration(n, src, &mut r_chains)
         } else {
             declaration(n, src, lang, ctx.local || ctx.nested_let)
@@ -723,14 +744,6 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
                 };
                 return e;
             }
-        }
-        Language::Sql => {
-            e.name = e
-                .name
-                .split('.')
-                .map(|s| s.trim().trim_matches(['"', 96 as char]))
-                .collect::<Vec<_>>()
-                .join(".");
         }
         Language::Cue => {
             e.signature = n.signature(src);

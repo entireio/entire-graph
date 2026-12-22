@@ -52,6 +52,9 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 19: the Rust preview now uses the same quoted and unnamed
+	// SQL index IDs as Go. Rebuild snapshots with CockroachDB syntax support.
+	//
 	// Revision 18: drop phantom HTML and Vue elements from bound and data
 	// attributes. Vue snapshots gain script symbols, imports, calls, types,
 	// inheritance, events and Vuex relations.
@@ -133,7 +136,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "18"
+	IdentityRevision     = "19"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
