@@ -29,7 +29,7 @@ default**; `--head` switches to the committed tree.
 | `def` | Declarations, fields, and methods for one or more names. Defaults to text. |
 | `explain` | Resolves symbols named by a failing build or test into definitions and context. |
 | `neighbors` | Direct relations of one symbol (`--relation`, `--direction`, `--depth 1\|2`). Ambiguous names return a definition list; disambiguate with `--file`. |
-| `impact` | One-shot blast radius for a symbol: direct and transitive callers (depth ≤ 2), callees, type consumers, data flows, co-change files, siblings. |
+| `impact` | By default, two hops of callers plus callees, types, data flows, co-change and siblings. Use `--depth N` above two or `--depth all` for [dependency paths and tests](#dependency-paths-and-tests). |
 
 For multi-name `def` requests, `--max-context-bytes` covers the entire invocation,
 including every card and body. A positive budget smaller than the number of names
@@ -71,6 +71,42 @@ to `I:hit`/`I:miss` under a tight byte budget and potentially omitting it under
 an extreme cap. `query --format text` and `explain` report no cache state.
 `explain` alone skips the per-user fallback cache directory. See the
 [operations cache guide](operations.md#cache).
+
+### Dependency paths and tests
+
+```sh
+entire graph impact --repo . --symbol WriteText --depth 5
+entire graph impact --repo . --symbol WriteText --depth all --format json
+```
+
+Depth accepts any positive integer. Depths one and two keep the original
+overview. Larger depths and `all` load the full snapshot and walk incoming
+`CALLS`, `ASYNC_CALLS`, `CONSTRUCTS`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`,
+`EXTENDS`, `INHERITS`, `IMPLEMENTS` and `OVERRIDES` edges. The walk ends at
+`TESTS` sources, including Jest and Vitest spec files, and named test functions
+in conventional test paths.
+In Go these include Test, Fuzz, Example and Benchmark entry points.
+Listing a benchmark does not run it.
+It follows calls through shared helpers and always expands the focus.
+`--exclude-tests` skips test paths and test sources. Containment, co-change and similarity cannot bridge two paths.
+A missing path never proves a change is safe.
+
+Text shows covering tests first, then dependents, with one chain per row.
+`--limit` caps displayed rows per section. JSON adds `traversal.results`
+and `traversal.covering_tests` to the two-hop overview. These lists include
+all retained paths. Steps start at the focus and record the original
+`from_id` and `to_id`, traversal direction, relation, confidence, resolution
+and source evidence. The walk expands each symbol once, keeping alternate
+shortest incoming edges at a join. For `all`, JSON depth is 0.
+
+The deep walk defaults to 5,000 visited nodes including the focus
+(`--max-nodes`), 20,000 examined edges (`--max-edges`), 5,000 retained paths
+(`--max-paths`) and 20,000 steps across all paths (`--max-path-steps`).
+Reaching a requested depth sets `depth_reached` without degrading evidence.
+When a work budget prevents further traversal, `traversal.stop_reasons` identifies
+it and `counts_lower_bounds` is true. Parse failures in the query’s language
+scope set `incomplete_source_graph` and `counts_lower_bounds` without stopping
+the walk. These budgets apply after loading the graph.
 
 ## Read an existing index
 
