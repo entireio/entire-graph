@@ -74,7 +74,7 @@ impl Calls<'_> {
                     });
                 }
             }
-            if !sites.imported {
+            if !sites.imported || self.stores.pinia(name) {
                 return targets;
             }
         }
@@ -114,7 +114,7 @@ impl Calls<'_> {
             (member == name).then_some(name),
         )
     }
-    fn bound_targets(
+    pub(super) fn bound_targets(
         &self,
         from: Option<&Symbol>,
         name: &str,
@@ -194,6 +194,11 @@ impl Calls<'_> {
                 return targets;
             }
             return vec![build(best,0.62,&format!("ambiguous same-file call: nearest candidate among {count} same-name declarations"),"file","name_only")];
+        }
+        if binding.is_none() && self.stores.pinia(name) {
+            // A shadowing parameter may have no declaration record. It still
+            // prevents fallback to a same-named function in another file.
+            return vec![];
         }
         let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
         // Objective-C and Swift may use C definitions directly, including

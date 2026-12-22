@@ -672,7 +672,9 @@ fn parse_masked(
             if inline
                 || src.windows(6).any(|s| s == b"export")
                     && (src.windows(7).any(|s| s == b"default")
-                        || src.windows(11).any(|s| s == b"defineStore"))
+                        || src.windows(11).any(|s| s == b"defineStore")
+                        || src.windows(3).any(|s| s == b"vue")
+                        || src.windows(5).any(|s| s == b"pinia"))
             {
                 vue::declarations(root, src, inline, &mut parsed.entities);
             }

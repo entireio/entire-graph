@@ -103,6 +103,25 @@ fixture in `../vue-script` checks that ownership, mixin resolution and stable
 IDs after line shifts. The `ReportChart.vue` template's use of `onHover` is
 a separate fact from ownership of the declaration in `ReportChart.js`.
 
+## Store and composable bindings
+
+The script resolver follows imported Pinia factories and exported `use…`
+composables through `const` bindings and destructuring, including renamed
+imports and returned properties. Composables require an inline Vue script or
+an import from `vue` or `pinia`. Vuex arrow getters require a `vuex` import or
+a module exported with `namespaced: true`. The resolver records `CALLS` for invocations and
+`ACCESSES` for reads. The evidence uses the local spelling. In Taskboard,
+`signOut` calls `auth.logout()` and `onDragStart` calls the destructured
+`startDrag`. In Helpdesk, the Vuex getters `agentName` and `ticketById`
+are arrow functions.
+
+The shared fixture in `../vue-stores` checks two factories that expose
+`reset` and `ready` in the same module, a computed getter read through
+`storeToRefs`, a renamed composable member and a namespaced Vuex getter.
+A nearer lexical binding shadows the outer one. Dynamic keys and helpers
+absent from the returned object stay unresolved. Template uses are scored
+separately from script uses even when both refer to the same member.
+
 ## Baseline before Vue script support
 
 These observations describe the original baseline. The current provider parses
