@@ -172,6 +172,7 @@ func TestRustMainParity(t *testing.T) {
 		"db.sql":          "SELECT * FROM things qualify LIMIT 1;\n",
 		"Page.vue":        "<template><p id='valid' data-id='no' :id='dynamic'/></template>\n<script setup lang='ts'>\nimport { read, type Item } from './util'\ndefineProps<{data: Item}>()\nread()\nemit('ready')\n</script>\n",
 		"util.ts":         "export interface Item { id: string }\nexport function read(): Item { return {id: 'a'} }\n",
+		"Scope.vue":       "<script lang='ts'>\nnamespace Utils { export function parse() {} }\nexport function run() { Utils.parse(); }\n</script>\n",
 		"unsupported.vue": "<template><span id='kept'/></template><script lang='coffee'>x = 1</script>\n",
 		"broken.vue":      "<script>function broken( {</script>\n",
 		"malformed.py":    "def broken(:\n    return 1\n",

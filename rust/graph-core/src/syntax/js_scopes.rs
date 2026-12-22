@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// facts. On affected files, independently check the scope tree before
 /// merging diagnostics. Keep raw parser results free of relation metadata.
 pub(crate) fn check_truncation(file: &mut File) {
-    if !matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+    if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue")
         || !file.failures.iter().any(|d| {
             matches!(
                 d.code.as_str(),
@@ -47,7 +47,7 @@ fn scope_truncated(file: &File) -> Option<bool> {
     let mut src = Cow::Borrowed(file.content.as_slice());
     let grammar = unsafe {
         match file.path.rsplit('.').next()?.to_ascii_lowercase().as_str() {
-            "ts" => {
+            "ts" | "vue" => {
                 src = Cow::Owned(super::mask::typescript(&src, false));
                 tree_sitter_typescript()
             }
@@ -173,7 +173,7 @@ impl Scan {
             std::sync::LazyLock::new(|| {
                 regex::bytes::Regex::new(r"(?-u:\b(?:namespace|module)(?:\s|/))").unwrap()
             });
-        if file.language != "TypeScript" || !DECLARATION.is_match(src) {
+        if !matches!(file.language.as_str(), "TypeScript" | "Vue") || !DECLARATION.is_match(src) {
             return None;
         }
         let mut parser = Parser::new(unsafe {
@@ -190,7 +190,10 @@ impl Scan {
                 super::ts_parser_set_timeout_micros(parser.0, (*micros).max(1));
             }
         }
-        let Some(tree) = parser.parse(src) else {
+        // The component's position-preserving script view has no extension.
+        // Use the same TypeScript masking as the content-only Go scope scan.
+        let masked = (file.language == "Vue").then(|| super::mask::typescript(src, false));
+        let Some(tree) = parser.parse(masked.as_deref().unwrap_or(src)) else {
             let duration = budget.map_or("5s", |(_, label)| label.as_str());
             let mut d = super::diagnostic(
                 &file.path,
