@@ -89,6 +89,20 @@ analysis did not cover yet.
 | `js-resolution` | | Plain JavaScript and TypeScript resolution gaps that Vue apps hit: multi-line and aliased imports, a call to an imported function with the caller's own name, and calls between sibling functions nested in a composable or setup store |
 | `false-relations` | | False positives from the original provider (see `absent_relations`) |
 
+## Script ownership
+
+A component owns its top-level `defineModel` bindings, setup calls to imported
+`defineStore` factories, and type arguments such as `reactive<Credentials>`.
+String-valued watchers in inline options link to their handlers. Reads of
+computed properties on `this` produce `ACCESSES` edges.
+
+With `<script src>`, the script file defines the methods of its default
+export. Each component links to those declarations with `CONTAINS`. Two
+components can share the same declaration ID and source range. The shared
+fixture in `../vue-script` checks that ownership, mixin resolution and stable
+IDs after line shifts. The `ReportChart.vue` template's use of `onHover` is
+a separate fact from ownership of the declaration in `ReportChart.js`.
+
 ## Baseline before Vue script support
 
 These observations describe the original baseline. The current provider parses

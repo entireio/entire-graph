@@ -400,7 +400,7 @@ fn skip_back(s: &[u8], mut i: usize) -> usize {
     i
 }
 
-fn ignored_call(name: &[u8], dart: bool) -> bool {
+pub(crate) fn ignored_call(name: &[u8], dart: bool) -> bool {
     match name {
         b"if" | b"for" | b"while" | b"switch" | b"catch" | b"function" | b"return" | b"typeof"
         | b"sizeof" | b"append" | b"cap" | b"close" | b"complex" | b"copy" | b"delete"

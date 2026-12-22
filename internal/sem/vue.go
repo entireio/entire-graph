@@ -320,11 +320,11 @@ func parseVueComponent(ctx context.Context, path, content string, view vueScript
 	}
 	fileEntities := componentEntities(path, content, "Vue", ctxStop(ctx))
 	if len(fileEntities) > 0 {
-		// The component's compile-time macros declare what it takes: props,
-		// emits, v-model and slots. Recording their type arguments as the
-		// component's parameter types lets the signature-type pass resolve them
-		// like the props parameter of a function component.
-		if types := vueMacroTypeText(view.content); types != "" {
+		// A component has no JS function signature for its setup block.
+		// The signature pass uses PARAM_TYPE for explicit compiler macro
+		// types and typed setup state, including ref<T> and computed<T>.
+		// These record the component's type dependencies, not just props.
+		if types := vueScriptTypeArguments(view.content); types != "" {
 			fileEntities[0].paramTypeText = types
 			fileEntities[0].signatureTypesKnown = true
 		}
@@ -432,16 +432,16 @@ func jsImporterExtension(ext string) bool {
 	return jsLikeExtension(ext) || strings.EqualFold(ext, ".vue")
 }
 
-// vueMacroTypeText returns the type arguments of a component's
-// defineProps/defineEmits/defineModel/defineSlots macros, joined, or "" when it
+// vueScriptTypeArguments returns the type arguments of a component's
+// compiler macros and typed reactivity helpers, joined, or "" when it
 // declares none. withDefaults(defineProps<T>(), ...) is covered by its inner
 // defineProps.
-func vueMacroTypeText(script string) string {
+func vueScriptTypeArguments(script string) string {
 	var parts []string
 	code := stripCodeLiteralsAndComments(script)
 	// Do not rescan the tail for nested or unmatched type arguments.
 	scanned := 0
-	for _, match := range vueMacroRe.FindAllStringIndex(code, -1) {
+	for _, match := range vueTypedCallRe.FindAllStringIndex(code, -1) {
 		if match[0] < scanned {
 			continue
 		}
@@ -470,7 +470,7 @@ func vueMacroTypeText(script string) string {
 	return strings.Join(parts, ", ")
 }
 
-var vueMacroRe = regexp.MustCompile(`\bdefine(?:Props|Emits|Model|Slots)\s*<`)
+var vueTypedCallRe = regexp.MustCompile(`\b(?:define(?:Props|Emits|Model|Slots)|reactive|ref|shallowRef|shallowReactive|computed)\s*<`)
 
 // vueComponentRecord returns a component's own symbol from its file's records.
 func vueComponentRecord(records []SymbolRecord) (SymbolRecord, bool) {
@@ -505,7 +505,7 @@ var (
 //
 // A component whose script is external (<script src="./x.js">) declares its
 // options in that file, so they are read, and their imports resolved, there.
-func vueComponentParents(files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent, readRaw contentReader, knownFiles map[string]bool, manifestImports manifestImportResolver, stop func() bool) map[string][]vueComponentParent {
+func vueComponentParents(files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent, readRaw contentReader, knownFiles map[string]bool, manifestImports manifestImportResolver, stop func() bool, external func(SymbolRecord, SymbolRecord)) map[string][]vueComponentParent {
 	parents := map[string][]vueComponentParent{}
 	for _, file := range files {
 		if stop != nil && stop() {
@@ -526,12 +526,24 @@ func vueComponentParents(files []FileRecord, recordsByFile map[string][]SymbolRe
 		if strings.TrimSpace(content) == "" && readRaw != nil {
 			if raw, rawOK := readRaw(file.Path); rawOK {
 				for _, src := range vueScriptSources(raw) {
-					if target, found := resolveLocalImport(file.Path, src, knownFiles); found {
+					target, found := resolveLocalImport(file.Path, src, knownFiles)
+					if !found {
+						resolved, ok := manifestImports.resolve(file.Path, src)
+						target, found = resolved.Path, ok
+					}
+					if found && jsLikeExtension(filepath.Ext(target)) {
 						if external, readOK := readContent(target); readOK {
 							optionsPath, content = target, external
 						}
 						break
 					}
+				}
+			}
+		}
+		if optionsPath != file.Path {
+			for _, member := range recordsByFile[optionsPath] {
+				if member.vue != nil && !member.vue.store {
+					external(component, member)
 				}
 			}
 		}

@@ -13,6 +13,7 @@ mod hcl;
 mod js_parameters;
 mod parameters;
 mod reparse;
+mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};
 pub(crate) mod js_scopes;
@@ -471,6 +472,9 @@ pub fn supports(language: &str) -> bool {
 }
 
 pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
+    parse_source(path, language, src, false)
+}
+pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: bool) -> Parsed {
     if language == "Groovy" {
         return groovy::parse(path, src);
     }
@@ -527,7 +531,7 @@ pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
     };
     if lang == Language::Sql {
         let (masked, mut ddl, invalid_hint) = sql::prepare(src);
-        let mut parsed = parse_masked(path, src, masked.into(), lang, grammar, 0);
+        let mut parsed = parse_masked(path, src, masked.into(), lang, grammar, 0, inline_vue);
         if let Some(at) = invalid_hint.filter(|_| parsed.failures.is_empty()) {
             parsed.failures.push(diagnostic(
                 path,
@@ -559,7 +563,7 @@ pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
         Language::ObjectiveC => std::borrow::Cow::Owned(mask::objc(src)),
         _ => std::borrow::Cow::Borrowed(src),
     };
-    parse_masked(path, src, masked, lang, grammar, 0)
+    parse_masked(path, src, masked, lang, grammar, 0, inline_vue)
 }
 
 pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
@@ -570,6 +574,7 @@ pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
         Language::Yaml,
         unsafe { tree_sitter_yaml() },
         0,
+        false,
     )
 }
 
@@ -581,6 +586,7 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
         Language::Proto,
         unsafe { tree_sitter_proto() },
         line_offset,
+        false,
     )
 }
 
@@ -591,6 +597,7 @@ fn parse_masked(
     lang: Language,
     grammar: *const c_void,
     line_offset: usize,
+    inline: bool,
 ) -> Parsed {
     let mut parser = Parser::new(grammar);
     let mut parsed = Parsed::default();
@@ -661,7 +668,14 @@ fn parse_masked(
             }
         }
         if js {
-            recovery::supplement(path, src, &mut parsed.entities)
+            recovery::supplement(path, src, &mut parsed.entities);
+            if inline
+                || src.windows(6).any(|s| s == b"export")
+                    && (src.windows(7).any(|s| s == b"default")
+                        || src.windows(11).any(|s| s == b"defineStore"))
+            {
+                vue::declarations(root, src, inline, &mut parsed.entities);
+            }
         }
         if lang == Language::ObjectiveC {
             recovery::objc_methods(src, &mut parsed.entities)
