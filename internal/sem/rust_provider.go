@@ -311,20 +311,12 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
 	paths = append(paths, inferCargoManifestsFromRustPaths(rustPaths, read)...)
 	seen := map[string]bool{}
-	for path := "tsconfig.json"; !seen[path]; {
+	for path, source := range tsConfigs(read) {
 		seen[path] = true
-		source, ok := read(path)
-		if !ok {
-			break
-		}
 		if !selected[path] {
 			if err := send(path, source); err != nil {
 				return err
 			}
-		}
-		path, ok = resolveTSConfigExtendsPath(path, parseTSConfigExtends(source))
-		if !ok {
-			break
 		}
 	}
 	for _, path := range paths {

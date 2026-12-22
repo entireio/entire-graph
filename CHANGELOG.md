@@ -185,6 +185,11 @@ auto-generated notes on
 
 ### Fixed
 
+- TypeScript imports and calls now follow local `tsconfig.json` `extends`
+  arrays, resolve path aliases against the effective `baseUrl` and find
+  files such as `foo.shared.ts` for `./foo.shared`. For duplicate aliases,
+  the child config wins, followed by later parents in the array.
+
 - SQL migrations can use CockroachDB `table@index` references and table
   locality clauses (`LOCALITY GLOBAL` and `LOCALITY REGIONAL BY TABLE IN
   PRIMARY REGION`) without spurious parse errors. The Rust preview now

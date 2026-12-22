@@ -13,6 +13,7 @@ import (
 	"hash/fnv"
 	"io"
 	"io/fs"
+	"iter"
 	"math"
 	"os"
 	"path"
@@ -4762,6 +4763,9 @@ func resolveImportedCallTargets(name string, from SymbolRecord, candidates []Sym
 
 func jsExportedImportFallbackTargets(name string, from SymbolRecord, candidates []SymbolRecord, modules []string, allowMethodTargets bool) []resolvedCallTarget {
 	if language := scriptAnalysisLanguage(from.Language); len(modules) == 0 || (language != "JavaScript" && language != "TypeScript") {
+		return nil
+	}
+	if slices.Contains(modules, missingTSPathAlias) {
 		return nil
 	}
 	var exported []SymbolRecord
@@ -10827,9 +10831,8 @@ func importedExternalCallRelation(from SymbolRecord, target, detail string) Rela
 }
 
 func importedExternalSymbolName(module, member string) string {
-	// A resolved-path entry names a local repository file; it can never be
-	// the module of an external symbol.
-	if strings.HasPrefix(module, resolvedImportPathPrefix) {
+	// Only authored specifiers name external symbols. Skip internal tags.
+	if module == missingTSPathAlias || strings.HasPrefix(module, resolvedImportPathPrefix) {
 		return ""
 	}
 	module = strings.Trim(strings.TrimSpace(module), `"'`)
@@ -21721,7 +21724,11 @@ func jsLocalImportCandidates(importingPath, spec string) []string {
 		case ".jsx":
 			candidates = append(candidates, stem+".tsx")
 		}
-		return candidates
+		// A suffix such as .shared or .d can be part of a module stem.
+		// Keep exact matches first and preserve explicit script extensions.
+		if jsImporterExtension(ext) || !filepath.IsLocal(base) {
+			return candidates
+		}
 	}
 	for _, ext := range exts {
 		candidates = append(candidates, base+ext)
@@ -21879,6 +21886,7 @@ type manifestImportResolver struct {
 	jsImportMap         map[string]string
 	jsImportMapScopes   []jsImportMapScope
 	jsModuleFiles       map[string]string
+	jsPaths             []string // sorted, for explicit TypeScript filenames
 	tsPathMappings      []tsPathMapping
 	tsBaseURLDirs       []string
 	pythonPackages      []string
@@ -22012,12 +22020,7 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 		}
 		return resolver.jsWorkspacePackages[i].Name < resolver.jsWorkspacePackages[j].Name
 	})
-	if _, ok := readContent("tsconfig.json"); ok {
-		resolver.tsPathMappings = tsConfigPathMappings("tsconfig.json", readContent, nil)
-		if baseURL, ok := tsConfigBaseURL("tsconfig.json", readContent, nil); ok {
-			resolver.tsBaseURLDirs = []string{baseURL}
-		}
-	}
+	resolver.tsPathMappings, resolver.tsBaseURLDirs = tsConfigImports(readContent)
 	for _, importMapPath := range []string{"import-map.json", "importmap.json"} {
 		if content, ok := readContent(importMapPath); ok {
 			resolver.jsImportMap = parseJSImportMapTargets(content)
@@ -22168,6 +22171,7 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 		}
 	}
 	sort.Strings(jsPaths)
+	resolver.jsPaths = jsPaths
 	for i, path := range jsPaths {
 		if i%stopPollStride == 0 && stopped(stop) {
 			return resolver
@@ -22552,83 +22556,112 @@ func jsManifestTarget(value any) string {
 	return ""
 }
 
-func parseTSConfigPaths(content string) []tsPathMapping {
-	return parseTSConfigPathsAt(content, "")
+// tsConfigs walks local configs in decreasing precedence. A stack visits
+// the child first, then the last parent and its ancestors before earlier
+// parents. Visiting a path once handles cycles and shared ancestors. The
+// Rust host uses this same walk to supply manifests outside the selection.
+func tsConfigs(readContent contentReader) iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		seen := map[string]bool{}
+		stack := []string{"tsconfig.json"}
+		for len(stack) > 0 {
+			path := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
+			content, ok := readContent(path)
+			if !ok {
+				// Try the literal path first. A dotted name such as
+				// tsconfig.base can still omit the .json extension.
+				if !strings.HasSuffix(path, ".json") {
+					stack = append(stack, path+".json")
+				}
+				continue
+			}
+			if !yield(path, content) {
+				return
+			}
+			var cfg struct {
+				Extends any `json:"extends"`
+			}
+			if json.Unmarshal([]byte(stripJSONLineComments(content)), &cfg) != nil {
+				continue
+			}
+			parents, ok := cfg.Extends.([]any)
+			if !ok {
+				parents = []any{cfg.Extends}
+			}
+			for _, parent := range parents {
+				spec, _ := parent.(string)
+				if next, ok := resolveTSConfigExtendsPath(path, spec); ok {
+					stack = append(stack, next)
+				}
+			}
+		}
+	}
 }
 
-func tsConfigPathMappings(path string, readContent contentReader, seen map[string]bool) []tsPathMapping {
-	path = filepath.ToSlash(strings.TrimSpace(path))
-	if path == "" {
-		return nil
+func tsConfigImports(readContent contentReader) ([]tsPathMapping, []string) {
+	type mapping struct {
+		dir     string
+		targets []any
 	}
-	if seen == nil {
-		seen = map[string]bool{}
+	byPattern := map[string]mapping{}
+	var baseURLs []string
+	for path, content := range tsConfigs(readContent) {
+		var cfg struct {
+			CompilerOptions struct {
+				BaseURL any `json:"baseUrl"`
+				Paths   any `json:"paths"`
+			} `json:"compilerOptions"`
+		}
+		if json.Unmarshal([]byte(stripJSONLineComments(content)), &cfg) != nil {
+			continue
+		}
+		dir := filepath.Dir(path)
+		if value, ok := cfg.CompilerOptions.BaseURL.(string); ok && baseURLs == nil {
+			// An explicit empty baseUrl means the declaring config's directory.
+			if value == "" {
+				value = "."
+			}
+			baseURLs = []string{normalizeTSConfigRelativePath(value, dir)}
+		}
+		// Ignore malformed entries independently, as the Rust resolver does.
+		paths, _ := cfg.CompilerOptions.Paths.(map[string]any)
+		// Match the Rust resolver's sorted JSON keys when two keys trim to the same pattern.
+		for _, key := range sortedKeysOf(paths) {
+			pattern := strings.TrimSpace(key)
+			targets, _ := paths[key].([]any)
+			if _, exists := byPattern[pattern]; !exists && pattern != "" && len(targets) > 0 {
+				byPattern[pattern] = mapping{dir, targets}
+			}
+		}
 	}
-	if seen[path] {
-		return nil
-	}
-	seen[path] = true
-	content, ok := readContent(path)
-	if !ok {
-		return nil
-	}
+	// The effective baseUrl can come from a different config than paths.
+	// Without baseUrl each pattern stays relative to its declaring config.
 	var mappings []tsPathMapping
-	if extendsPath, ok := resolveTSConfigExtendsPath(path, parseTSConfigExtends(content)); ok {
-		mappings = append(mappings, tsConfigPathMappings(extendsPath, readContent, seen)...)
+	for _, pattern := range sortedKeysOf(byPattern) {
+		m := byPattern[pattern]
+		if baseURLs != nil {
+			m.dir = baseURLs[0]
+		}
+		var targets []string
+		for _, value := range m.targets {
+			raw, ok := value.(string)
+			if !ok {
+				continue
+			}
+			if target := normalizeTSConfigRelativePath(raw, m.dir); target != "" {
+				targets = append(targets, target)
+			}
+		}
+		if len(targets) > 0 {
+			mappings = append(mappings, tsPathMapping{Pattern: pattern, Targets: targets})
+		}
 	}
-	mappings = append(mappings, parseTSConfigPathsAt(content, filepath.Dir(path))...)
-	return mergeTSPathMappings(mappings)
-}
-
-func parseTSConfigExtends(content string) string {
-	var data struct {
-		Extends string `json:"extends"`
-	}
-	if err := json.Unmarshal([]byte(stripJSONLineComments(content)), &data); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(data.Extends)
-}
-
-func tsConfigBaseURL(path string, readContent contentReader, seen map[string]bool) (string, bool) {
-	path = filepath.ToSlash(strings.TrimSpace(path))
-	if path == "" {
-		return "", false
-	}
-	if seen == nil {
-		seen = map[string]bool{}
-	}
-	if seen[path] {
-		return "", false
-	}
-	seen[path] = true
-	content, ok := readContent(path)
-	if !ok {
-		return "", false
-	}
-	baseURL := ""
-	found := false
-	if extendsPath, ok := resolveTSConfigExtendsPath(path, parseTSConfigExtends(content)); ok {
-		baseURL, found = tsConfigBaseURL(extendsPath, readContent, seen)
-	}
-	if current, ok := parseTSConfigBaseURLAt(content, filepath.Dir(path)); ok {
-		baseURL = current
-		found = true
-	}
-	return baseURL, found
-}
-
-func parseTSConfigBaseURLAt(content, configDir string) (string, bool) {
-	var data struct {
-		CompilerOptions struct {
-			BaseURL *string `json:"baseUrl"`
-		} `json:"compilerOptions"`
-	}
-	if err := json.Unmarshal([]byte(stripJSONLineComments(content)), &data); err != nil || data.CompilerOptions.BaseURL == nil {
-		return "", false
-	}
-	baseURL := normalizeTSConfigRelativePath(*data.CompilerOptions.BaseURL, configDir)
-	return baseURL, true
+	return mappings, baseURLs
 }
 
 func resolveTSConfigExtendsPath(currentPath, spec string) (string, bool) {
@@ -22641,64 +22674,10 @@ func resolveTSConfigExtendsPath(currentPath, spec string) (string, bool) {
 		baseDir = ""
 	}
 	resolved := filepath.ToSlash(filepath.Clean(filepath.Join(baseDir, spec)))
-	if filepath.Ext(resolved) == "" {
-		resolved += ".json"
-	}
 	if strings.HasPrefix(resolved, "../") || resolved == ".." {
 		return "", false
 	}
 	return strings.TrimPrefix(resolved, "./"), true
-}
-
-func mergeTSPathMappings(mappings []tsPathMapping) []tsPathMapping {
-	byPattern := map[string]tsPathMapping{}
-	for _, mapping := range mappings {
-		if mapping.Pattern == "" || len(mapping.Targets) == 0 {
-			continue
-		}
-		byPattern[mapping.Pattern] = mapping
-	}
-	out := make([]tsPathMapping, 0, len(byPattern))
-	for _, pattern := range sortedKeysOf(byPattern) {
-		out = append(out, byPattern[pattern])
-	}
-	return out
-}
-
-func parseTSConfigPathsAt(content, configDir string) []tsPathMapping {
-	var data struct {
-		CompilerOptions struct {
-			Paths map[string][]string `json:"paths"`
-		} `json:"compilerOptions"`
-	}
-	if err := json.Unmarshal([]byte(stripJSONLineComments(content)), &data); err != nil {
-		return nil
-	}
-	var mappings []tsPathMapping
-	for pattern, targets := range data.CompilerOptions.Paths {
-		pattern = strings.TrimSpace(pattern)
-		if pattern == "" || len(targets) == 0 {
-			continue
-		}
-		var cleanTargets []string
-		for _, target := range targets {
-			target = normalizeTSConfigPathTarget(target, configDir)
-			if target != "" {
-				cleanTargets = append(cleanTargets, target)
-			}
-		}
-		if len(cleanTargets) > 0 {
-			mappings = append(mappings, tsPathMapping{Pattern: pattern, Targets: cleanTargets})
-		}
-	}
-	sort.Slice(mappings, func(i, j int) bool {
-		return mappings[i].Pattern < mappings[j].Pattern
-	})
-	return mappings
-}
-
-func normalizeTSConfigPathTarget(target, configDir string) string {
-	return normalizeTSConfigRelativePath(target, configDir)
 }
 
 func normalizeTSConfigRelativePath(target, configDir string) string {
@@ -22714,9 +22693,6 @@ func normalizeTSConfigRelativePath(target, configDir string) string {
 		configDir = ""
 	}
 	configDir = strings.Trim(configDir, "/")
-	if configDir == "" {
-		return strings.TrimPrefix(target, "./")
-	}
 	resolved := filepath.ToSlash(filepath.Clean(filepath.Join(configDir, target)))
 	if resolved == "." {
 		return ""
@@ -23306,9 +23282,10 @@ func (resolver manifestImportResolver) resolveJSImport(importingPath, spec strin
 			}, true
 		}
 	}
-	for _, mapping := range resolver.tsPathMappings {
-		if targetModule, ok := applyTSPathMapping(mapping, spec); ok {
-			if path, resolved := resolver.resolveJSModulePath(targetModule); resolved && path != filepath.ToSlash(importingPath) {
+	if mapping, wildcard := resolver.tsPathTargets(spec); mapping.Targets != nil {
+		for _, target := range mapping.Targets {
+			targetModule := strings.Replace(target, "*", wildcard, 1)
+			if path, resolved := resolver.resolveTSModulePath(targetModule); resolved && path != filepath.ToSlash(importingPath) {
 				return manifestImportResolution{
 					Path:         path,
 					Confidence:   0.9,
@@ -23321,7 +23298,7 @@ func (resolver manifestImportResolver) resolveJSImport(importingPath, spec strin
 	}
 	for _, baseURL := range resolver.tsBaseURLDirs {
 		targetModule := filepath.ToSlash(filepath.Join(baseURL, spec))
-		if path, resolved := resolver.resolveJSModulePath(targetModule); resolved && path != filepath.ToSlash(importingPath) {
+		if path, resolved := resolver.resolveTSModulePath(targetModule); resolved && path != filepath.ToSlash(importingPath) {
 			return manifestImportResolution{
 				Path:         path,
 				Confidence:   0.88,
@@ -23332,6 +23309,18 @@ func (resolver manifestImportResolver) resolveJSImport(importingPath, spec strin
 		}
 	}
 	return manifestImportResolution{}, false
+}
+
+// An explicit TypeScript source names a file. A stem lookup could instead
+// return a sibling .js or an index file, or hide a missing target.
+func (resolver manifestImportResolver) resolveTSModulePath(module string) (string, bool) {
+	switch strings.ToLower(filepath.Ext(module)) {
+	case ".ts", ".tsx":
+		_, found := slices.BinarySearch(resolver.jsPaths, module)
+		return module, found
+	default:
+		return resolver.resolveJSModulePath(module)
+	}
 }
 
 func (resolver manifestImportResolver) resolveScopedJSImportMap(importingPath, spec string) (string, bool) {
@@ -23477,38 +23466,30 @@ func (resolver manifestImportResolver) resolveJSModulePath(module string) (strin
 	return "", false
 }
 
-func applyTSPathMapping(mapping tsPathMapping, spec string) (string, bool) {
-	pattern := filepath.ToSlash(strings.TrimSpace(mapping.Pattern))
-	spec = filepath.ToSlash(strings.TrimSpace(spec))
-	star := strings.Index(pattern, "*")
-	if star < 0 {
-		if spec != pattern {
-			return "", false
-		}
-		for _, target := range mapping.Targets {
-			target = filepath.ToSlash(strings.TrimSpace(target))
-			if target != "" {
-				return target, true
+// tsPathTargets picks the exact alias or the wildcard with the longest
+// matching prefix. Only targets of the winning pattern are alternatives.
+func (resolver manifestImportResolver) tsPathTargets(spec string) (tsPathMapping, string) {
+	var best tsPathMapping
+	var wildcard string
+	longest := -1
+	for _, mapping := range resolver.tsPathMappings {
+		prefix, suffix, star := strings.Cut(mapping.Pattern, "*")
+		if !star {
+			if spec == mapping.Pattern {
+				return mapping, ""
 			}
-		}
-		return "", false
-	}
-	prefix, suffix := pattern[:star], pattern[star+1:]
-	if !strings.HasPrefix(spec, prefix) || !strings.HasSuffix(spec, suffix) {
-		return "", false
-	}
-	wildcard := strings.TrimSuffix(strings.TrimPrefix(spec, prefix), suffix)
-	for _, target := range mapping.Targets {
-		target = filepath.ToSlash(strings.TrimSpace(target))
-		if target == "" {
 			continue
 		}
-		if strings.Contains(target, "*") {
-			return strings.Replace(target, "*", wildcard, 1), true
+		if len(prefix) <= longest {
+			continue
 		}
-		return target, true
+		if rest, ok := strings.CutPrefix(spec, prefix); ok {
+			if match, ok := strings.CutSuffix(rest, suffix); ok {
+				longest, best, wildcard = len(prefix), mapping, match
+			}
+		}
 	}
-	return "", false
+	return best, wildcard
 }
 
 func jsLikeExtension(ext string) bool {
@@ -24917,6 +24898,11 @@ func importedKotlinNames(content string) map[string][]string {
 // resolved `src/config/mod.rs` also matched `src/cli/config/mod.rs`.
 const resolvedImportPathPrefix = "\x00resolved\x00"
 
+// missingTSPathAlias marks an explicit alias with no local target. Keep
+// the authored specifier for external evidence, but never guess a local
+// file by suffix or by a matching exported name.
+const missingTSPathAlias = "\x00missing-ts-alias\x00"
+
 func resolvedImportedNameModules(importingPath string, imports map[string][]string, manifestImports manifestImportResolver, knownFiles map[string]bool, readContent contentReader) map[string][]string {
 	if len(imports) == 0 {
 		return imports
@@ -24929,6 +24915,13 @@ func resolvedImportedNameModules(importingPath string, imports map[string][]stri
 		for _, module := range modules {
 			targetPath, _ := resolveImportSpecPath(importingPath, module, manifestImports, knownFiles, readCached)
 			if targetPath == "" {
+				// The catch-all "*" alone says nothing about whether a bare
+				// package import was intended to name a local alias.
+				if jsImporterExtension(filepath.Ext(importingPath)) && !strings.HasPrefix(module, ".") {
+					if mapping, _ := manifestImports.tsPathTargets(module); mapping.Pattern != "" && mapping.Pattern != "*" {
+						resolved[name] = append(resolved[name], missingTSPathAlias)
+					}
+				}
 				continue
 			}
 			resolved[name] = append(resolved[name], resolvedImportPathPrefix+targetPath)
@@ -25505,6 +25498,24 @@ func pythonFromImportModuleSpec(module, imported string) string {
 }
 
 func importedNameMatchesFile(modules []string, importingPath, targetPath string) bool {
+	// A resolved JS/TS import (including its re-exports) takes precedence
+	// over suffix guesses from the authored specifier.
+	if jsImporterExtension(filepath.Ext(importingPath)) {
+		authoritative := false
+		for _, module := range modules {
+			if module == missingTSPathAlias {
+				authoritative = true
+			} else if path, ok := strings.CutPrefix(module, resolvedImportPathPrefix); ok {
+				if path == targetPath {
+					return true
+				}
+				authoritative = true
+			}
+		}
+		if authoritative {
+			return false
+		}
+	}
 	for _, module := range modules {
 		if importModuleMatchesFile(module, importingPath, targetPath) {
 			return true
