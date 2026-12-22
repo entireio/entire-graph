@@ -1,0 +1,59 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "49c7fc3125f0",
+  "strategy": "manual-commit",
+  "branch": "codex/3344-jsx-render-calls",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "internal/cli/callsite.go",
+    "internal/cli/jsx_render_test.go",
+    "internal/sem/data_flow_buffer.go",
+    "internal/sem/js_scopes.go",
+    "internal/sem/jsx_render.go",
+    "internal/sem/jsx_render_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/testdata/jsx-render/App.jsx",
+    "internal/sem/testdata/jsx-render/Card.jsx",
+    "internal/sem/testdata/jsx-render/barrel.js",
+    "internal/sem/testdata/jsx-render/library.jsx",
+    "internal/sem/testdata/jsx-render/other.js",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/flows.rs",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/edges/jsx.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/49/c7fc3125f0/0/metadata.json",
+      "transcript": "/49/c7fc3125f0/0/full.jsonl",
+      "compact_transcript": "/49/c7fc3125f0/0/transcript.jsonl",
+      "content_hash": "/49/c7fc3125f0/0/content_hash.txt",
+      "prompt": "/49/c7fc3125f0/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 40840,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2877905,
+    "output_tokens": 9077,
+    "api_call_count": 44
+  },
+  "redaction": {
+    "replacements": 1551,
+    "layers": {
+      "betterleaks": 24,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 6,
+      "credentialed_uri": 0,
+      "entropy": 1556,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
