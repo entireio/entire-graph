@@ -1,0 +1,18 @@
+{
+  "tool_use_id": "01a29d98-495f-73a3-8e21-7615bf9414c0",
+  "agent_id": "01a29d98-495f-73a3-8e21-7615bf9414c0",
+  "subagent_type": "worker",
+  "files": [
+    "rust/graph-core/src/syntax/extra.rs",
+    "rust/graph-core/src/syntax/sql.rs"
+  ],
+  "token_usage": {
+    "input_tokens": 90523,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7105207,
+    "output_tokens": 10682,
+    "api_call_count": 78
+  },
+  "started_at": "2026-12-22T03:52:14.062379-08:00",
+  "completed_at": "2026-12-22T04:03:28.184689-08:00"
+}
