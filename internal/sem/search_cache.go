@@ -151,14 +151,6 @@ type cachedSignatureTypes struct {
 	Returns string `json:"returns,omitempty"`
 }
 
-// worktreeSnapshotCacheable deliberately rejects every working-tree snapshot.
-// A cleanliness comparison cannot pin Git's listing, info/exclude, nested
-// ignore files, and filesystem content to one atomic view; A→B→A changes can
-// therefore evade any pre/post recheck and poison a persistent entry.
-func worktreeSnapshotCacheable(_ context.Context, _ string, options ProviderSnapshotOptions) bool {
-	return !options.Worktree
-}
-
 // loadOrBuildSearchGraphSnapshot preserves the exact candidate-file scope even
 // when a complete committed-tree snapshot is published concurrently. The
 // shared loader derives an OnlyFiles view from that full snapshot and reports a
@@ -166,7 +158,7 @@ func worktreeSnapshotCacheable(_ context.Context, _ string, options ProviderSnap
 //
 // It used to consult loadCachedCompleteSearchSnapshot here first. That shortcut is
 // gone: the shared loader now performs the same derivation itself, under the same
-// worktree-cleanliness gate, so a second entry point could only reintroduce the
+// committed-reader check, so a second entry point could only reintroduce the
 // divergence between a warm and a cold result set that confinement removed.
 func loadOrBuildSearchGraphSnapshot(
 	ctx context.Context,
@@ -241,7 +233,7 @@ func loadSearchPreindex(
 	if err != nil {
 		return preloadedCompleteSnapshot{}, false, err
 	}
-	if !worktreeSnapshotCacheable(ctx, absRepo, options) {
+	if options.Worktree {
 		return preloadedCompleteSnapshot{}, false, nil
 	}
 	capturedOptions, captureErr := ensureProviderCachePolicy(absRepo, options)
@@ -352,7 +344,7 @@ func loadOrBuildSearchSnapshotPersisting(
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
-	if !worktreeSnapshotCacheable(ctx, absRepo, options) {
+	if options.Worktree {
 		return uncached()
 	}
 	capturedOptions, captureErr := ensureProviderCachePolicy(absRepo, options)
@@ -1410,8 +1402,7 @@ func filterSearchPartialFailures(failures []PartialFailure, allowedFiles map[str
 }
 
 // LoadOrBuildProviderSnapshot reuses the tree-keyed, option-keyed compressed
-// provider snapshot cache shared with search. Worktree snapshots always bypass
-// the cache so dirty edits cannot be hidden by committed-tree state.
+// provider snapshot cache shared with search after verifying worktree inputs.
 func LoadOrBuildProviderSnapshot(
 	ctx context.Context,
 	repo, providerVersion string,
@@ -1419,7 +1410,8 @@ func LoadOrBuildProviderSnapshot(
 	cacheDir string,
 	disableCache bool,
 ) (ProviderSnapshot, bool, error) {
-	return loadOrBuildSearchSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, nil)
+	snapshot, _, hit, err := LoadFocusedProviderSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, SnapshotFocus{})
+	return snapshot, hit, err
 }
 
 // searchSnapshotKey is deliberately tree-only, not commit-keyed: parsing is a

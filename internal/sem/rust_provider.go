@@ -308,32 +308,5 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 			selected[r.path] = true
 		}
 	}
-	paths := append([]string{}, manifestImportFiles...)
-	paths = append(paths, "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
-	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
-	paths = append(paths, inferCargoManifestsFromRustPaths(rustPaths, read)...)
-	seen := map[string]bool{}
-	for path, source := range tsConfigs(read) {
-		seen[path] = true
-		if !selected[path] {
-			if err := send(path, source); err != nil {
-				return err
-			}
-		}
-	}
-	for _, path := range paths {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if selected[path] || seen[path] {
-			continue
-		}
-		seen[path] = true
-		if data, ok := read(path); ok {
-			if err := send(path, data); err != nil {
-				return err
-			}
-		}
-	}
-	return ctx.Err()
+	return visitManifestInputs(ctx, goPaths, rustPaths, nil, selected, read, send)
 }

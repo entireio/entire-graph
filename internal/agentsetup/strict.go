@@ -98,9 +98,9 @@ a relationship question.
 
 ALWAYS use --head for interactive Graph queries by default, including the first
 query. Use the working tree ONLY when the answer depends on uncommitted edits;
-then omit --head. Working-tree queries rebuild the snapshot on every call and
-never cache; --head permits reuse of the committed-tree cache. Never present
-committed-tree results as analysis of edits they do not contain.
+then omit --head. Working-tree queries reuse the committed cache only after
+verifying the file list and raw inputs against HEAD. Otherwise they rebuild.
+Never present committed-tree results as analysis of edits they do not contain.
 Before several --head queries, prewarm the matching cache variant.
 Ask per-symbol commands before bulk streams. Never dump unfiltered whole-repo
 NDJSON into context; redirect it to a file and extract the needed records.

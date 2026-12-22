@@ -237,10 +237,10 @@ or the legacy `scripts/entire-graph-statusline.sh`, remove that key too.
 `--no-claude-hook` and `--no-statusline` skip installation and leave existing
 entries in place. Start a fresh session to load the updated configuration.
 
-## Working-tree queries bypass the cache
+## Working-tree queries
 
-The interactive query family reads the working tree by default and rebuilds its
-snapshot on every query. The installed guide explicitly includes `--head` for
+Interactive queries use the working tree by default. They can reuse a committed
+snapshot after verifying the file list and raw bytes against HEAD. The installed guide explicitly includes `--head` for
 committed-tree queries. Drop it when uncommitted changes affect the answer.
 See the [operations cache guide](operations.md#working-tree-queries).
 

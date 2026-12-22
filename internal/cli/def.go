@@ -192,7 +192,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	var readSource lineReader
 	if flags.Format == "text" || flags.Format == "agent" {
 		var closeSource func() error
-		readSource, closeSource = openSnapshotLineReaderOrDegrade(ctx, snapshot, flags.Worktree, opts.Stderr)
+		readSource, closeSource = openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr)
 		if closeSource != nil {
 			defer closeSource()
 		}

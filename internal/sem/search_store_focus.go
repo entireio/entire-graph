@@ -52,6 +52,9 @@ type SnapshotFocus struct {
 	//     container_id children loaded;
 	//   - last, the container of every loaded symbol is loaded, not expanded.
 	Kinship bool
+	// Accept, when supplied, tests exact resolution before leaving this load.
+	// A miss needs the full graph for fuzzy resolution, under the same proof.
+	Accept func(ProviderSnapshot) bool
 }
 
 // FocusHop is one step of the walk out from the starting set.
@@ -111,18 +114,36 @@ var kinshipSupertypeRelations = map[string]bool{
 // narrows further. A symbol the filters drop is removed from the read too
 // (a later hop may load it again), so if the filters ever disagree with exact
 // resolution, resolution finds nothing and the caller takes the full load. The
-// fuzzy ladder ranks over every symbol, so a verb whose exact resolution comes
-// back empty must reload with LoadOrBuildProviderSnapshot before running it.
+// fuzzy ladder ranks over every symbol, so a verb that supports it supplies
+// focus.Accept to request the full graph on an exact miss.
 func LoadFocusedProviderSnapshot(ctx context.Context, repo, providerVersion string,
 	options ProviderSnapshotOptions, cacheDir string, disableCache bool,
 	focus SnapshotFocus) (ProviderSnapshot, bool, bool, error) {
-	if snapshot, ok := loadFocusedSearchSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, focus); ok {
-		// A focused hit bypasses the full load's cache maintenance.
-		noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
-		return snapshot, true, true, nil
+	if options.Worktree && !disableCache && cacheDir != "" {
+		if verified := verifyWorktree(ctx, repo, options); verified != nil {
+			snapshot, focused, hit, err := loadProviderLookup(ctx, repo, providerVersion, verified.options, cacheDir, false, focus)
+			if err == nil && verified.commit == snapshot.Header.Commit && verified.tree == snapshot.Header.Tree {
+				return snapshot, focused, hit, nil
+			}
+		}
+		disableCache = true
 	}
-	snapshot, cacheHit, err := LoadOrBuildProviderSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache)
-	return snapshot, false, cacheHit, err
+	return loadProviderLookup(ctx, repo, providerVersion, options, cacheDir, disableCache, focus)
+}
+
+func loadProviderLookup(ctx context.Context, repo, providerVersion string,
+	options ProviderSnapshotOptions, cacheDir string, disableCache bool,
+	focus SnapshotFocus) (ProviderSnapshot, bool, bool, error) {
+	if len(focus.Names) > 0 {
+		if snapshot, ok := loadFocusedSearchSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, focus); ok &&
+			(focus.Accept == nil || focus.Accept(snapshot)) {
+			// A focused hit bypasses the full load's cache maintenance.
+			noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
+			return snapshot, true, true, nil
+		}
+	}
+	snapshot, hit, err := loadOrBuildSearchSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, nil)
+	return snapshot, false, hit, err
 }
 
 // WithLookupDigestMemo returns ctx carrying a digest memo for one lookup. A
@@ -154,7 +175,7 @@ func loadFocusedSearchSnapshot(ctx context.Context, repo, providerVersion string
 		options.Profile = ProfileFull
 	}
 	absRepo, err := filepath.Abs(repo)
-	if err != nil || !worktreeSnapshotCacheable(ctx, absRepo, options) {
+	if err != nil || options.Worktree {
 		return ProviderSnapshot{}, false
 	}
 	options, err = ensureProviderCachePolicy(absRepo, options)

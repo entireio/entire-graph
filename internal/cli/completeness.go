@@ -57,6 +57,20 @@ type completenessScope struct {
 // read, not that anything failed to parse, so it is presented as provenance.
 const worktreeProvenanceWarning = "W_WORKTREE_SNAPSHOT"
 
+// A verified default lookup can serve committed records. Choose both source
+// annotations and provenance from the snapshot that actually answered.
+func snapshotUsesWorktree(snapshot sem.ProviderSnapshot) bool {
+	if snapshot.Header.Commit == "" {
+		return true
+	}
+	for _, warning := range snapshot.Header.Warnings {
+		if warning.Code == worktreeProvenanceWarning {
+			return true
+		}
+	}
+	return false
+}
+
 // Neither scope below counts a run warning (sem.IsRunWarning).
 
 // graphWarnings is warnings without the run warnings (sem.IsRunWarning): the

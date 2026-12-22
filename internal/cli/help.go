@@ -233,7 +233,7 @@ var commandDocs = []commandDoc{
 			{name: "--repo", arg: "path", desc: "Repository to search (default: current repo)"},
 			{name: "--top-k", arg: "n", def: "10", desc: "Maximum normal results, including related/covering entries (--callee-hop may add helpers)"},
 			{name: "--format", arg: "text|json|ndjson|agent", def: "json", desc: "Output format; text is tiered for reading, agent is compact"},
-			{name: "--head", desc: "Search the committed tree (cached) instead of the working tree"},
+			{name: "--head", desc: "Search committed objects directly. The default checks working-tree inputs before reusing the committed cache"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "fast", desc: "Parsing depth; use full for bug-fix/locate (call-graph active)"},
 			{name: "--deep", desc: "Also run the exhaustive BM25 pass and fuse it (slower)"},
 			{name: "--callee-hop", desc: "Add called-helper results beyond --top-k, subject to byte-budget and ranked-source protections"},
@@ -545,7 +545,7 @@ var commandDocs = []commandDoc{
 var providerFlagDocs = []flagDoc{
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 	{name: "--format", arg: "ndjson", def: "ndjson", desc: "Required output format"},
-	{name: "--worktree", desc: "Stream the working tree instead of HEAD (never cached)"},
+	{name: "--worktree", desc: "Stream working-tree bytes directly, bypassing the stream cache"},
 	{name: "--progress", desc: "Emit progress events to stderr (not available with scip)"},
 	{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
 	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
@@ -557,7 +557,7 @@ var providerFlagDocs = []flagDoc{
 var snapshotFlagDocs = []flagDoc{
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 	{name: "--format", arg: "ndjson|compact-ndjson|scip", def: "ndjson", desc: "Output format; compact and scip require a complete snapshot"},
-	{name: "--worktree", desc: "Stream the working tree instead of HEAD (never cached)"},
+	{name: "--worktree", desc: "Stream working-tree bytes directly, bypassing the stream cache"},
 	{name: "--progress", desc: "Emit progress events to stderr"},
 	{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
 	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
