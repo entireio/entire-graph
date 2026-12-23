@@ -83,6 +83,28 @@ fn walk<'a, T: Default>(
     finish(walker, root.has_error())
 }
 
+// A local class is not a module. Follow each attribute in that class's
+// own namespace, never by the leaf name in a sibling class or another file.
+fn local_class_line(
+    classes: &HashMap<usize, &Frame<'_>>,
+    line: usize,
+    spelling: &str,
+) -> Option<usize> {
+    spelling.split('.').skip(1).try_fold(line, |owner, member| {
+        let bindings = classes.get(&owner)?.bindings.get(member)?;
+        let (_, Binding::Class(line)) = bindings.iter().rev().find(|(at, _)| *at != usize::MAX)?
+        else {
+            return None;
+        };
+        // A later unconditional definition wins, but the last syntactic
+        // branch of a conditional is not evidence for one particular base.
+        if classes.get(line)?.conditional_class {
+            return None;
+        }
+        Some(*line)
+    })
+}
+
 // Base expressions are evaluated before entering the class body. Keep
 // just the binding for each queried header during hierarchy construction.
 pub(crate) fn base_bindings<'a, 'b>(
@@ -97,17 +119,22 @@ pub(crate) fn base_bindings<'a, 'b>(
         let classes: HashMap<_, _> = walker
             .frames
             .iter()
-            .filter_map(|frame| Some((frame.class_line, (frame.parent?, frame.class_name?))))
+            .filter(|f| f.class_name.is_some())
+            .map(|f| (f.class_line, f))
             .collect();
         queries
-            .map(|(line, name)| {
-                let &(parent, class) = classes.get(&line)?;
-                Some(
-                    walker
-                        .binding(parent, name, class.1, false, Some(class))
-                        .0
-                        .unwrap_or(Binding::Other),
-                )
+            .map(|(line, spelling)| {
+                let frame = classes.get(&line)?;
+                let class = frame.class_name?;
+                let root = spelling.split('.').next()?;
+                let (binding, generic) =
+                    walker.binding(frame.parent?, root, class.1, false, Some(class));
+                Some(match binding {
+                    None if generic => return None,
+                    Some(Binding::Class(line)) => local_class_line(&classes, line, spelling)
+                        .map_or(Binding::Other, Binding::Class),
+                    other => other.unwrap_or(Binding::Other),
+                })
             })
             .collect()
     })
@@ -173,17 +200,7 @@ pub(crate) fn annotations(
                             module: format!("{module}{sep}{name}{}", &prefix[root.len()..]),
                         }
                     }
-                    // Follow only members of the visible class. A sibling
-                    // scope may import an unrelated module under this name.
-                    (Some(Binding::Class(line)), _) => spelling
-                        .split('.')
-                        .skip(1)
-                        .try_fold(line, |owner, name| {
-                            match classes.get(&owner)?.bindings.get(name)?.last()?.1 {
-                                Binding::Class(line) => Some(line),
-                                _ => None,
-                            }
-                        })
+                    (Some(Binding::Class(line)), _) => local_class_line(&classes, line, &spelling)
                         .map_or(Annotation::Blocked, Annotation::Local),
                     _ => Annotation::Blocked,
                 };
@@ -350,6 +367,8 @@ struct Frame<'a> {
     // skips the class frame and sees the new class.
     class_name: Option<(&'a str, usize)>,
     class_line: usize,
+    conditional_class: bool,
+    conditional_end: usize,
 }
 
 impl<'a> Frame<'a> {
@@ -777,6 +796,21 @@ impl<'a> Walker<'a> {
             }
             let owner = self.frames[scope].owner;
             let children = n.children();
+            // In source order, remember the active conditional region of
+            // each class suite. Nested class bodies have their own frames.
+            if self.frames[scope].kind == Kind::Class
+                && matches!(
+                    n.ty(),
+                    b"if_statement"
+                        | b"try_statement"
+                        | b"match_statement"
+                        | b"for_statement"
+                        | b"while_statement"
+                )
+            {
+                self.frames[scope].conditional_end =
+                    self.frames[scope].conditional_end.max(n.end());
+            }
             match n.ty() {
                 b"function_definition" | b"lambda" => {
                     let Some(body) = n.field(b"body") else {
@@ -893,6 +927,8 @@ impl<'a> Walker<'a> {
                     };
                     let child = self.child(scope, Kind::Class, symbol.map_or(owner, |s| &s.id));
                     self.frames[child].class_body = symbol.is_some();
+                    self.frames[child].conditional_class =
+                        n.start() < self.frames[scope].conditional_end;
                     if let Some(name) = n.field(b"name") {
                         let line = unsafe { ts_node_start_point(n).row } as usize + 1;
                         self.bind(scope, self.text(name), n.start(), Binding::Class(line));

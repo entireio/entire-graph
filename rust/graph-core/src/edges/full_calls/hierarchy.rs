@@ -280,18 +280,16 @@ impl<'a> Index<'a> {
             use crate::syntax::python_scopes::{self, Binding};
             let source;
             let scoped = if file.language == "Python"
-                && bindings.is_some_and(|map| {
-                    edges.iter().any(|(_, spelling, _, _)| {
-                        map.contains_key(spelling.split('.').next().unwrap())
-                    })
+                && edges.iter().any(|(_, spelling, _, _)| {
+                    spelling.contains('.') || bindings.is_some_and(|map| map.contains_key(spelling))
                 }) {
                 source = edge_source(file);
                 python_scopes::base_bindings(
                     &source,
                     &file.symbols,
-                    edges.iter().map(|(s, spelling, _, _)| {
-                        (s.relation_start(), spelling.split('.').next().unwrap())
-                    }),
+                    edges
+                        .iter()
+                        .map(|(s, spelling, _, _)| (s.relation_start(), spelling.as_str())),
                 )
             } else {
                 Vec::new()
@@ -303,7 +301,7 @@ impl<'a> Index<'a> {
                 let mut binding = bindings.and_then(|b| b.get(root));
                 let mut local = None;
                 let imported;
-                if file.language == "Python" && binding.is_some() {
+                if file.language == "Python" && (binding.is_some() || root != spelling) {
                     match scoped.get(i).copied().flatten() {
                         Some(Binding::Import((member, module))) => {
                             if root == spelling {
@@ -329,6 +327,9 @@ impl<'a> Index<'a> {
                             binding = None;
                         }
                         Some(_) => continue,
+                        // A clean walk with no visible binding cannot borrow
+                        // an import from a sibling or a later statement.
+                        None if binding.is_some() && !scoped.is_empty() => continue,
                         None => binding = binding.filter(|b| b.python_top_level),
                     }
                 }
