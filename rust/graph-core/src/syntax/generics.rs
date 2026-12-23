@@ -198,6 +198,11 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
         return Vec::new();
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
+    let module_vars = if language == "Python" {
+        python_type_vars(root, src)
+    } else {
+        Vec::new()
+    };
     let mut out = Vec::new();
     let mut stack = vec![(root, 0)];
     while let Some((n, depth)) = stack.pop() {
@@ -207,8 +212,10 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
         let names = bound(n, language, src);
         let barrier = barrier(n, language, src);
         if language == "Python" {
-            if n.ty() == b"class_definition" {
-                python_members(n, src, &mut out);
+            match n.ty() {
+                b"class_definition" => python_members(n, src, &mut out),
+                b"function_definition" => python_locals(n, src, &module_vars, &mut out),
+                _ => {}
             }
         } else if let Some(scope) = local_type(n, src) {
             out.push(scope);
@@ -245,7 +252,7 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
         stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
     }
     if language == "Python" {
-        let names = python_type_vars(root, src);
+        let names = module_vars;
         if !names.is_empty() {
             out.push(Scope {
                 start: 0,
@@ -534,6 +541,57 @@ fn python_members(class: Node, src: &[u8], out: &mut Vec<Scope>) {
             module: false,
         });
     }
+}
+
+// Names a Python function body defines, by a nested class or an assignment,
+// are its locals: functions nested in the body see them before the module
+// TypeVars of those names, the only ones they can hide here.
+// A TypeVar assigned in the body binds there instead. The function's own
+// header is outside the body and keeps the module's names.
+fn python_locals(function: Node, src: &[u8], module_vars: &[String], out: &mut Vec<Scope>) {
+    let Some(body) = function.field(b"body") else {
+        return;
+    };
+    let (mut names, mut hides) = (Vec::new(), Vec::new());
+    for statement in body.children() {
+        if let Some(n) = python_type_var(statement, src) {
+            names.push(n);
+            continue;
+        }
+        let definition = if statement.ty() == b"decorated_definition" {
+            statement.field(b"definition")
+        } else {
+            Some(statement)
+        };
+        let target = match definition.map(|d| d.ty()) {
+            Some(b"class_definition") => definition.and_then(|d| d.field(b"name")),
+            _ if statement.ty() == b"expression_statement" => statement
+                .children()
+                .into_iter()
+                .find(|c| c.ty() == b"assignment")
+                .and_then(|a| a.field(b"left")),
+            _ => None,
+        };
+        hides.extend(
+            target
+                .filter(|t| identifier(*t))
+                .and_then(|t| name(t, src))
+                .filter(|n| module_vars.contains(n)),
+        );
+    }
+    if names.is_empty() && hides.is_empty() {
+        return;
+    }
+    let (start, end) = unsafe { (ts_node_start_point(body), ts_node_end_point(body)) };
+    out.push(Scope {
+        start: body.start(),
+        end: body.end(),
+        row: (start.row as usize, end.row as usize),
+        names,
+        hides,
+        barrier: false,
+        module: false,
+    });
 }
 
 // Module assignments such as `T = TypeVar("T")` bind T for the whole file.

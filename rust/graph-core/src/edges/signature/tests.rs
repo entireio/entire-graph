@@ -583,3 +583,26 @@ fn python_pep695_parameters_beat_module_imports() {
     want.dedup();
     assert_eq!(edges, want);
 }
+
+#[test]
+fn python_function_locals_shadow_module_type_vars() {
+    let edges = type_edges(
+        "Python",
+        &[(
+            "box.py",
+            r#"from typing import TypeVar
+T = TypeVar("T")
+def outer(x: T) -> T:
+    class T: pass
+    def inner(x: T) -> T: ...
+    def own[T](x: T) -> T: ...
+def free(x: T) -> T: ...
+"#,
+        )],
+    );
+    // In outer's body `T` is the local class; outer's own header and `free`
+    // see the TypeVar, and `own` its PEP 695 parameter.
+    let mut want = control("inner", "T", "T");
+    want.dedup();
+    assert_eq!(edges, want);
+}
