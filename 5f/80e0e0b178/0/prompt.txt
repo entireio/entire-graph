@@ -1,0 +1,78 @@
+<task-notification>
+<task-id>bx4n0l5x2</task-id>
+<tool-use-id>toolu_01P7JbYdkQMzuEeC1X6dhnFj</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/be059601-67a3-421b-8c3a-ee6637f0354b/tasks/bx4n0l5x2.output</output-file>
+<status>completed</status>
+<summary>Background command "Poll PR checks until complete" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bekngl8rd</task-id>
+<tool-use-id>toolu_01NdHzDB5PQQiVC6rXDsBGFi</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/be059601-67a3-421b-8c3a-ee6637f0354b/tasks/bekngl8rd.output</output-file>
+<status>killed</status>
+<summary>Background command "Wait for run to finish then rerun failed jobs" was stopped after reaching its background time limit</summary>
+<note>If the work in progress still needs it, start it again with `run_in_background` and a longer `timeout`. If it already had the longest `timeout` allowed, do not restart it. Either way, report that it was stopped.</note>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bzbp9f4o4</task-id>
+<tool-use-id>toolu_014RDpj34TJCLHFSXaGe5XVB</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/be059601-67a3-421b-8c3a-ee6637f0354b/tasks/bzbp9f4o4.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for Windows shard 9 to complete" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>buelbapgq</task-id>
+<tool-use-id>toolu_01L6DULq8GyAuuDTfSNyxuue</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/be059601-67a3-421b-8c3a-ee6637f0354b/tasks/buelbapgq.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for run completion then rerun failed jobs" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bqlybiszj</task-id>
+<tool-use-id>toolu_014SMqUaum6PeGFPbfyageY7</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/be059601-67a3-421b-8c3a-ee6637f0354b/tasks/bqlybiszj.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for rerun attempt to finish" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+The owner changed the process today to make trails land faster; this replaces the instruction not to run `entire trail ready`. Your trail is #3458. Two things, in order. First: the branch now conflicts with `main` (other trails merged; most likely CHANGELOG.md). Merge `origin/main` with `git -c rerere.enabled=false merge origin/main`, keep both sides' entries, check `git diff origin/main HEAD --stat` lists only this trail's files, push, and wait for CI. Then continue:
+
+## Changed by the owner on 2026-12-23: you mark the trail ready yourself (overrides steps 7 and 8 where they differ)
+
+The owner wants trails to land faster. Entire's review agents only run once a trail is "ready for review", so:
+
+1. As soon as CI has passed on your first pushed head (do not wait for anything else), run `entire trail ready <number>`. That starts the review agents. Wait for them to finish (`entire trail finding <number>` lists each agent's status; poll at most once a minute).
+2. Handle every finding in the same session, once, grouped by cause:
+   - real and inside the intent: fix it with a test that fails without the fix, push, `entire trail finding resolve <id> -m "fixed in <sha>"`;
+   - wrong, or asking for something the intent does not ask for: `entire trail finding reply` with the evidence and leave it open. The reviewer who follows you decides whether to dismiss it. Do not dismiss anything yourself.
+3. After a push, run `entire trail rerun-review <number>` once and handle what comes back the same way. **At most two fix rounds after the first agent run.** If findings are still arriving after that, answer the new ones, stop, and say so in your report; do not loop.
+4. Cursor Bugbot comments are handled as step 7 says, within the same rounds.
+5. You are done when CI has passed on your last head and every open finding has either a fix or a reply. Do not return the trail to draft. A separate cold reviewer follows you; you never approve or merge.
+
+Speed rules: get the first push up early (fixtures and the fix first, polish after), no whole-suite local runs, and do not wait idle on CI: read findings and prepare fixes while it runs.
+
+When done, report this round only in under 40 lines: findings by id with what you did, the final head, CI state, Cursor Bugbot comments, any new Graph faults met, your session id and the output of `entire trail sessions 3458`.
+
+---
+
+<task-notification>
+<task-id>bwq4j0iv0</task-id>
+<tool-use-id>toolu_01SDMLx36rDaFRe7Q9NmHFAZ</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/be059601-67a3-421b-8c3a-ee6637f0354b/tasks/bwq4j0iv0.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for review agents to finish" completed (exit code 0)</summary>
+</task-notification>

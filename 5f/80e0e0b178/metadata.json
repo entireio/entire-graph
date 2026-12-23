@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "5f80e0e0b178",
+  "strategy": "manual-commit",
+  "branch": "codex/3458-parse-timeout-cache",
+  "checkpoints_count": 5,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/operations.md",
+    "internal/sem/parse_timeout_cache_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/search_cache.go",
+    "rust/graph-core/src/lib.rs",
+    "scripts/entire-graph-prompt-context_test.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/5f/80e0e0b178/0/metadata.json",
+      "transcript": "/5f/80e0e0b178/0/full.jsonl",
+      "compact_transcript": "/5f/80e0e0b178/0/transcript.jsonl",
+      "content_hash": "/5f/80e0e0b178/0/content_hash.txt",
+      "prompt": "/5f/80e0e0b178/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 148,
+    "cache_creation_tokens": 86878,
+    "cache_read_tokens": 19400585,
+    "output_tokens": 33163,
+    "api_call_count": 73
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "484039822be660a708cb26075b5f1261b5dc0354"
+  ]
+}
