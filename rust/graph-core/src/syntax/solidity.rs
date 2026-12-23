@@ -8,6 +8,8 @@ pub(crate) struct Facts {
     pub imports: Vec<Import>,
     pub sites: Vec<Site>,
     pub fields: HashMap<String, String>,
+    // Per declaration offset, a duplicate member name has no unique type.
+    pub structs: HashMap<usize, HashMap<String, Option<String>>>,
     pub private: HashSet<usize>,
     pub arity: HashMap<usize, usize>,
 }
@@ -130,9 +132,24 @@ fn declaration(node: Node, src: &[u8], owner: &str) -> Option<Entity> {
     Some(entity)
 }
 
-// Resolve only a bare identifier or a dotted path, at most a namespace,
-// receiver and method. In particular, never copy every nested call's
-// complete receiver expression when walking a long dynamic call chain.
+fn struct_members(node: Node, src: &[u8], facts: &mut Facts) {
+    let Some(body) = node.field(b"body") else {
+        return;
+    };
+    let members = facts.structs.entry(node.start()).or_default();
+    for field in body.children() {
+        if let (Some(name), Some(ty)) = (field.field(b"name"), field.field(b"type")) {
+            members
+                .entry(text(name, src))
+                .and_modify(|existing| *existing = None)
+                .or_insert_with(|| Some(text(ty, src)));
+        }
+    }
+}
+
+// Bound the static receiver walk and subsequent type lookups. Never copy
+// each nested call's complete receiver expression in a dynamic chain.
+const MAX_PATH_MEMBERS: usize = 16;
 fn static_path(mut node: Node, src: &[u8]) -> Option<String> {
     let mut parts = Vec::new();
     loop {
@@ -140,7 +157,7 @@ fn static_path(mut node: Node, src: &[u8]) -> Option<String> {
             b"expression" => {
                 node = node.children().into_iter().find(|n| n.ty() != b"comment")?;
             }
-            b"member_expression" if parts.len() < 2 => {
+            b"member_expression" if parts.len() < MAX_PATH_MEMBERS => {
                 parts.push(text(node.field(b"property")?, src));
                 node = node.field(b"object")?;
             }
@@ -253,12 +270,9 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                     continue;
                 };
                 let local_type = match name.split_once('.') {
-                    Some((receiver, rest)) => match locals.get(receiver.as_bytes()) {
-                        // A local cannot be an imported namespace.
-                        Some(_) if rest.contains('.') => continue,
-                        Some(ty) => Some(String::from_utf8_lossy(ty).into_owned()),
-                        None => None,
-                    },
+                    Some((receiver, _)) => locals
+                        .get(receiver.as_bytes())
+                        .map(|ty| String::from_utf8_lossy(ty).into_owned()),
                     // Calling a local function pointer is dynamic. Never
                     // resolve it as a method or a same-named free function.
                     None if locals.contains_key(name.as_bytes()) => continue,
@@ -362,8 +376,10 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         let container = matches!(entity.kind.as_str(), "contract" | "interface" | "library");
         parsed.entities.push(entity);
         if !container {
-            if matches!(node.ty(), b"function_definition" | b"event_definition") {
-                callable(node, src, &mut facts);
+            match node.ty() {
+                b"function_definition" | b"event_definition" => callable(node, src, &mut facts),
+                b"struct_declaration" => struct_members(node, src, &mut facts),
+                _ => {}
             }
             continue;
         }
@@ -410,6 +426,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     }
                 }
                 "method" | "modifier" | "event" => callable(item, src, &mut facts),
+                "struct" => struct_members(item, src, &mut facts),
                 _ => {}
             }
             parsed.entities.push(member);

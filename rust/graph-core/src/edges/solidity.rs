@@ -197,10 +197,15 @@ impl<'a> Scope<'a> {
             .flatten()
             .copied()
             .filter(move |s| {
-                let matches_kind = if kind == "container" {
-                    matches!(s.kind.as_str(), "contract" | "library" | "interface")
-                } else {
-                    s.kind == kind
+                let matches_kind = match kind {
+                    "container" => matches!(s.kind.as_str(), "contract" | "library" | "interface"),
+                    // A struct and an interface imported under the same name
+                    // cannot be disambiguated by the shape of a call.
+                    "receiver_type" => matches!(
+                        s.kind.as_str(),
+                        "contract" | "library" | "interface" | "struct" | "enum" | "type"
+                    ),
+                    _ => s.kind == kind,
                 };
                 matches_kind
                     && args.is_none_or(|arity| {
@@ -310,12 +315,57 @@ impl<'a> Index<'a> {
         (declared, None)
     }
 
+    fn owner(&self, symbol: &Symbol) -> Option<&'a Symbol> {
+        let (name, _) = symbol.qualified_name.split_once('.')?;
+        self.scopes[symbol.file_path.as_str()].symbol(name, "container", None)
+    }
+
+    fn receiver_type(&self, declared_at: &Symbol, ty: &str) -> Option<&'a Symbol> {
+        let path = declared_at.file_path.as_str();
+        if let Some((prefix, name)) = ty.rsplit_once('.') {
+            // A nested struct can be qualified by an imported contract alias.
+            if let Some(container) = self.visible(path, prefix, "container", None) {
+                return self.member(container, name, "receiver_type", None, Access::Qualified);
+            }
+        } else if let Some(owner) = self.owner(declared_at) {
+            let (declared, target) =
+                self.lookup_member(owner, ty, "receiver_type", None, Access::Local);
+            if declared {
+                return target;
+            }
+        }
+        self.visible(path, ty, "receiver_type", None)
+    }
+
+    // Each hop uses the imports of the declaration that introduced its type,
+    // even for an inherited field. Only bounded static paths reach this walk.
+    fn struct_receiver<'b>(
+        &'b self,
+        mut declared_at: &'b Symbol,
+        mut ty: &'b str,
+        members: impl Iterator<Item = &'b str>,
+    ) -> Option<&'a Symbol> {
+        let mut seen = HashSet::new();
+        for member in members {
+            let structure = self.receiver_type(declared_at, ty)?;
+            if !seen.insert(structure.id.as_str()) {
+                return None;
+            }
+            let facts = self.scopes[structure.file_path.as_str()].facts;
+            ty = facts
+                .structs
+                .get(&structure.source_start_byte)?
+                .get(member)?
+                .as_deref()?;
+            declared_at = structure;
+        }
+        self.receiver_type(declared_at, ty)
+            .filter(|s| matches!(s.kind.as_str(), "interface" | "contract" | "library"))
+    }
+
     fn target(&self, from: &Symbol, site: &Site) -> Option<&'a Symbol> {
         let path = from.file_path.as_str();
-        let owner = from
-            .qualified_name
-            .split_once('.')
-            .and_then(|(name, _)| self.scopes[path].symbol(name, "container", None));
+        let owner = self.owner(from);
         let (kind, args, local_type) = match &site.kind {
             Kind::Emit(n) => ("event", Some(*n), None),
             Kind::Modifier => ("modifier", None, None),
@@ -342,26 +392,24 @@ impl<'a> Index<'a> {
             "this" => return self.member(owner?, name, kind, args, Access::Qualified),
             _ => {}
         }
-        let root = receiver.split('.').next()?;
+        let mut parts = receiver.split('.');
+        let root = parts.next()?;
         let typed = if let Some(ty) = local_type {
-            Some((path, ty))
-        } else if let Some(field) =
-            owner.and_then(|owner| self.member(owner, root, "field", None, Access::Local))
-        {
-            // A visible field hides the namespace even when we cannot
-            // follow the next struct member in a call like Lib.Util.save().
-            if root != receiver {
-                return None;
+            Some((from, ty))
+        } else if let Some(owner) = owner {
+            let (declared, field) = self.lookup_member(owner, root, "field", None, Access::Local);
+            if declared {
+                let field = field?;
+                let path = field.file_path.as_str();
+                let ty = self.scopes[path].facts.fields.get(&field.qualified_name)?;
+                Some((field, ty.as_str()))
+            } else {
+                None
             }
-            // An inherited field's type belongs to the declaring file,
-            // which may use a different import alias than the caller.
-            let path = field.file_path.as_str();
-            let ty = self.scopes[path].facts.fields.get(&field.qualified_name)?;
-            Some((path, ty.as_str()))
         } else {
             None
         };
-        let Some((source, ty)) = typed else {
+        let Some((declared_at, ty)) = typed else {
             if let Some(container) = self.visible(path, receiver, "container", None) {
                 let access = if owner.is_some_and(|o| o.id == container.id) {
                     Access::Local
@@ -377,6 +425,16 @@ impl<'a> Index<'a> {
                 args,
             );
         };
+        // A typed root cannot be a namespace. A failed member lookup must
+        // not fall through to import or wildcard extension resolution.
+        if root != receiver {
+            if !matches!(site.kind, Kind::Call { .. }) {
+                return None;
+            }
+            let container = self.struct_receiver(declared_at, ty, parts)?;
+            return self.member(container, name, kind, args, Access::Qualified);
+        }
+        let source = declared_at.file_path.as_str();
         if let Some(container) = self.visible(source, ty, "container", None) {
             if let Some(found) = self.member(container, name, kind, args, Access::Qualified) {
                 return Some(found);
@@ -783,7 +841,7 @@ mod tests {
                 "#,
             ),
         ]);
-        assert_eq!(rows, ["test CALLS Util.save"]);
+        assert_eq!(rows, ["test CALLS Service.save", "test CALLS Util.save"]);
     }
 
     #[test]
@@ -831,12 +889,125 @@ mod tests {
             assert_eq!(
                 calls,
                 [
+                    "Local.run CALLS Service.save",
+                    "Child.run CALLS Service.save",
+                    "Grandchild.x CALLS Service.save",
                     "Visible.run CALLS Util.save",
                     "Direct.run CALLS Service.save",
                     "Sibling.run CALLS Util.save",
                 ]
             );
         }
+    }
+
+    #[test]
+    fn struct_paths_use_each_declarations_own_imports() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "Child.sol",
+                        r#"
+                    import {Base as Parent} from "./Base.sol";
+                    import "./Wrong.sol";
+                    contract Child is Parent {
+                        function run(Pair memory p, Parent.Pair memory q) internal {
+                            field.box.client.save();
+                            p.box.client.save();
+                            q.box.client.save();
+                        }
+                    }
+                "#,
+                    ),
+                    source(
+                        "Base.sol",
+                        r#"
+                    import {Wrapper as Box} from "./Wrapper.sol";
+                    contract Base {
+                        struct Pair { Box box; }
+                        Pair internal field;
+                    }
+                "#,
+                    ),
+                    source(
+                        "Wrapper.sol",
+                        r#"
+                    import "./Api.sol" as Api;
+                    struct Wrapper { Api.Service client; }
+                "#,
+                    ),
+                    source("Api.sol", "interface Service { function save() external; }"),
+                    source(
+                        "Wrong.sol",
+                        r#"
+                    interface Wrong { function save() external; }
+                    struct Box { Wrong client; }
+                    struct Pair { Box box; }
+                "#,
+                    ),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(calls, ["Child.run CALLS Service.save"; 3]);
+        }
+    }
+
+    #[test]
+    fn unresolved_struct_paths_never_fall_back_to_imported_namespaces() {
+        let rows = edges(vec![
+            source("Lib.sol", "library Util { function save() internal {} }"),
+            source("Other.sol", "struct Duplicate { uint Util; } struct Clash { uint n; }"),
+            source("Defs.sol", "struct Duplicate { Service Util; } interface Service { function save() external; } interface Clash { function save() external; }"),
+            source("App.sol", r#"
+                import "./Lib.sol" as Lib;
+                import "./Other.sol";
+                import "./Defs.sol";
+                struct Bad { Service Util; Service Util; }
+                struct Conflict { Clash Util; }
+                struct Loop { Loop next; Service Util; }
+                struct Missing { Service other; }
+                contract Unknown {
+                    function bad(Bad memory Lib) internal { Lib.Util.save(); }
+                    function clash(Conflict memory Lib) internal { Lib.Util.save(); }
+                    function ambiguous(Duplicate memory Lib) internal { Lib.Util.save(); }
+                    function missing(Missing memory Lib) internal { Lib.Util.save(); }
+                    function cycle(Loop memory Lib) internal { Lib.next.Util.save(); }
+                    function unresolved() internal { Lib.Util.save(); }
+                    Missing Lib;
+                }
+            "#),
+        ]);
+        assert!(rows.is_empty(), "{rows:?}");
+    }
+
+    #[test]
+    fn struct_paths_are_bounded_and_require_a_known_terminal_type() {
+        let mut code = String::from(
+            "interface Api { function save() external; }
+             struct S0 { Api client; }
+             struct Unknown { Missing client; }
+             library Fallback { function save(uint x) internal {} }
+             contract App {
+                 using Fallback for *;
+                 function unknown(Unknown memory x) internal { x.client.save(); }
+             }",
+        );
+        for i in 1..=15 {
+            code += &format!("struct S{i} {{ S{} next; }}", i - 1);
+        }
+        for i in [14, 15] {
+            code += &format!(
+                "function run{i}(S{i} memory x) {{ x{}.client.save(); }}",
+                ".next".repeat(i)
+            );
+        }
+        let rows = edges(vec![source("Bounded.sol", &code)]);
+        assert_eq!(rows, ["App USES_TYPE Fallback", "run14 CALLS Api.save"]);
     }
 
     #[test]
