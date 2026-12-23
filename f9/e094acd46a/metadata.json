@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "f9e094acd46a",
+  "strategy": "manual-commit",
+  "branch": "codex/3432-dotnet",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/sem/companion_install_test.go",
+    "internal/sem/language_matrix_test.go",
+    "internal/sem/rust_dotnet_test.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "internal/sem/testdata/rust-provider.ndjson.golden",
+    "internal/sem/testdata/rust-streams.golden",
+    "internal/sem/testdata/rust-vue-helpdesk.ndjson.golden"
+  ],
+  "sessions": [
+    {
+      "metadata": "/f9/e094acd46a/0/metadata.json",
+      "transcript": "/f9/e094acd46a/0/full.jsonl",
+      "compact_transcript": "/f9/e094acd46a/0/transcript.jsonl",
+      "content_hash": "/f9/e094acd46a/0/content_hash.txt",
+      "prompt": "/f9/e094acd46a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1527,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 60482,
+    "output_tokens": 257,
+    "api_call_count": 2
+  },
+  "redaction": {
+    "replacements": 453,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 421,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
