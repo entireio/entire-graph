@@ -279,6 +279,7 @@ mod tests {
                 &file,
                 crate::syntax::js_scopes::ScopeRequest {
                     collisions: &collisions(&file, bindings),
+                    aliases: false,
                     receivers: false,
                     instances: false,
                 },

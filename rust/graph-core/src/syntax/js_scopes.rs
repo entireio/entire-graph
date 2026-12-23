@@ -353,6 +353,7 @@ impl ScopedUse {
 #[derive(Clone, Copy)]
 pub(crate) struct ScopeRequest<'a> {
     pub collisions: &'a HashSet<&'a str>,
+    pub aliases: bool,
     pub receivers: bool,
     pub instances: bool,
 }
@@ -360,6 +361,7 @@ impl<'a> ScopeRequest<'a> {
     fn bare(collisions: &'a HashSet<&'a str>) -> Self {
         Self {
             collisions,
+            aliases: false,
             receivers: false,
             instances: false,
         }
@@ -367,10 +369,22 @@ impl<'a> ScopeRequest<'a> {
 }
 
 #[derive(Default)]
-pub(crate) struct Scan {
-    pub(crate) renders: Vec<Render>,
+pub(crate) struct ExportSummary {
     pub(crate) instances: Vec<(String, String)>,
     pub(crate) commonjs_object: bool,
+}
+
+pub(crate) struct AliasBinding {
+    pub scope: std::ops::Range<usize>,
+    pub initialized: usize,
+    pub ty: String,
+}
+
+#[derive(Default)]
+pub(crate) struct Scan {
+    pub(crate) aliases: HashMap<String, Vec<AliasBinding>>,
+    pub(crate) renders: Vec<Render>,
+    pub(crate) exports: ExportSummary,
     shadows: HashMap<String, Vec<Span>>,
     pub(crate) bare: HashMap<String, HashMap<String, ScopedUse>>,
     pub(crate) namespace: HashMap<String, String>,
@@ -584,7 +598,12 @@ pub(super) fn remove_reassigned(body: Node, src: &[u8], locals: &mut HashMap<Str
 // Collect shadows before resolving any write, including declarations below
 // the assignment. A var belongs to its function, not the nearest block.
 fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
-    let outer = Span::new(body);
+    // A nested function can start at byte zero of the program.
+    let outer = if body.ty() == b"program" {
+        Span(-1, src.len())
+    } else {
+        Span::new(body)
+    };
     let mut stack = vec![(
         body,
         Context {
@@ -833,6 +852,7 @@ impl<'a> InlineBindings<'a> {
 
 struct LexicalScopes<'a> {
     namespaces: Vec<Namespace>,
+    initializers: HashMap<usize, (usize, &'a str)>,
     hidden: Vec<(&'a str, Span, Option<usize>)>,
     declarations: Vec<(&'a str, String, Span, usize)>,
     template_refs: HashMap<(&'a str, Span), (usize, &'a str)>,
@@ -870,6 +890,7 @@ impl<'a> LexicalScopes<'a> {
             },
         )];
         let mut namespaces = Vec::new();
+        let mut initializers = HashMap::new();
         let mut hidden = Vec::new();
         let mut truncated = false;
         let mut template_refs = HashMap::new();
@@ -950,6 +971,23 @@ impl<'a> LexicalScopes<'a> {
                             if let Some(id) = name.filter(|v| v.ty() == b"identifier") {
                                 if jsx {
                                     jsx_methods(*child, child.field(b"value"), &mut methods, src);
+                                }
+                                if request.aliases && scope.0 >= 0 {
+                                    if let Some(value) = child.field(b"value") {
+                                        let ty = match value.ty() {
+                                            b"this" if n.text(src).starts_with(b"const") => {
+                                                Some("this")
+                                            }
+                                            b"new_expression" => value
+                                                .field(b"constructor")
+                                                .filter(|n| n.ty() == b"identifier")
+                                                .map(|n| text(src, n)),
+                                            _ => None,
+                                        };
+                                        if let Some(ty) = ty {
+                                            initializers.insert(child.start(), (child.end(), ty));
+                                        }
+                                    }
                                 }
                                 hidden.push((text(src, id), scope, Some(child.start())));
                             } else {
@@ -1036,6 +1074,7 @@ impl<'a> LexicalScopes<'a> {
         }
         Self {
             namespaces,
+            initializers,
             hidden,
             declarations,
             template_refs,
@@ -1088,7 +1127,7 @@ impl Scan {
     // The same module-level constructor can produce different instances
     // before and after a write. Keep an unknown object after a write so
     // the namespace fallback cannot invent a method on the exporter.
-    fn instances(&mut self, root: Node, src: &[u8]) {
+    fn instances(root: Node, src: &[u8], shadowed: impl Fn(&str, usize) -> bool) -> ExportSummary {
         let mut candidates = HashMap::new();
         let mut exported = HashMap::new();
         let mut common = HashMap::new();
@@ -1101,11 +1140,7 @@ impl Scan {
                 .field(b"constructor")
                 .filter(|n| n.ty() == b"identifier")?;
             let ty = text(src, ctor);
-            Some(if self.shadows_receiver(ty, ctor.start()) {
-                ""
-            } else {
-                ty
-            })
+            Some(if shadowed(ty, ctor.start()) { "" } else { ty })
         };
         let module_exports = |n: Node| {
             n.ty() == b"member_expression"
@@ -1234,17 +1269,62 @@ impl Scan {
                 }
             }
         }
-        self.commonjs_object = object_export;
+        let mut instances = Vec::new();
         for (key, name) in exported {
             if let Some(ty) = candidates.get(name) {
-                self.instances.push((key.to_owned(), (*ty).to_owned()));
+                instances.push((key.to_owned(), (*ty).to_owned()));
             }
         }
-        self.instances.extend(
+        instances.extend(
             common
                 .into_iter()
                 .map(|(key, ty)| (key.to_owned(), ty.to_owned())),
         );
+        ExportSummary {
+            instances,
+            commonjs_object: object_export,
+        }
+    }
+
+    // Most candidate exporters have no top-level instance. Check the root
+    // first, walking the scope tree only if a constructor can be affected by
+    // an earlier write. Never retain file-local scopes in the summary.
+    pub(crate) fn export_summary(
+        file: &File,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+    ) -> Option<ExportSummary> {
+        let tree = Self::scope_tree(file, budget, failures)?;
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        let src = &file.content;
+        let writes = std::cell::OnceCell::new();
+        Some(Self::instances(root, src, |name, at| {
+            let writes = writes.get_or_init(|| {
+                let mut first = HashMap::new();
+                let mut stack = vec![root];
+                let mut names = vec![];
+                let mut shadows = None;
+                while let Some(node) = stack.pop() {
+                    stack.extend(node.children());
+                    let Some(target) = write_target(node) else {
+                        continue;
+                    };
+                    bindings(src, Some(target), Span::new(target), &mut names);
+                    for (key, _, _) in names.drain(..) {
+                        let inner = shadows.get_or_insert_with(|| nested_bindings(root, src));
+                        if !inner
+                            .get(key)
+                            .is_some_and(|ranges| ranges.iter().any(|s| s.contains(target.start())))
+                        {
+                            let pos = first.entry(key).or_insert(target.start());
+                            *pos = (*pos).min(target.start());
+                        }
+                    }
+                }
+                first
+            });
+            writes.get(name).is_some_and(|&pos| pos < at)
+        }))
     }
 
     pub(crate) fn is_jsx(file: &File) -> bool {
@@ -1295,17 +1375,11 @@ impl Scan {
         parser.parse(masked.as_deref().unwrap_or(src))
     }
 
-    pub(crate) fn new(
+    fn scope_tree(
         file: &File,
-        request: ScopeRequest<'_>,
         budget: Option<&(u64, String)>,
         failures: &mut Vec<crate::model::Diagnostic>,
-        mut stores: Option<&mut stores::Stores>,
-        mut specs: Option<&mut specs::Specs>,
-        mut vue: Option<&mut VueScript>,
-    ) -> Option<Self> {
-        let src = &file.content;
-        let jsx = Self::is_jsx(file);
+    ) -> Option<super::Tree> {
         let Some(tree) = Self::parse_tree(file, budget.map(|(micros, _)| *micros)) else {
             let duration = budget.map_or("5s", |(_, label)| label.as_str());
             let mut d = super::diagnostic(
@@ -1317,6 +1391,21 @@ impl Scan {
             failures.push(d);
             return None;
         };
+        Some(tree)
+    }
+
+    pub(crate) fn new(
+        file: &File,
+        request: ScopeRequest<'_>,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+        mut stores: Option<&mut stores::Stores>,
+        mut specs: Option<&mut specs::Specs>,
+        mut vue: Option<&mut VueScript>,
+    ) -> Option<Self> {
+        let src = &file.content;
+        let jsx = Self::is_jsx(file);
+        let tree = Self::scope_tree(file, budget, failures)?;
         let root = unsafe { ts_tree_root_node(tree.0) };
         let mut setup = None;
         if let Some(script) = vue.as_deref_mut() {
@@ -1356,6 +1445,7 @@ impl Scan {
                 .unwrap_or(Span(-1, src.len()))
         });
         let LexicalScopes {
+            initializers,
             namespaces,
             mut hidden,
             declarations,
@@ -1379,10 +1469,45 @@ impl Scan {
         );
         let mut result = Self::default();
         let ScopeRequest {
+            aliases,
             receivers,
             instances,
             collisions,
         } = request;
+        if aliases {
+            let names = hidden
+                .iter()
+                .filter_map(|&(name, _, pos)| {
+                    (initializers.get(&pos?)?.1 == "this").then_some(name)
+                })
+                .collect::<HashSet<_>>();
+            // Include untyped locals and parameters: they hide an alias even
+            // though they cannot supply a replacement receiver type.
+            for (name, scope, pos) in hidden.iter().copied().chain(
+                declarations
+                    .iter()
+                    .map(|&(name, _, scope, start)| (name, scope, Some(start))),
+            ) {
+                if scope.0 < 0 || !names.contains(name) {
+                    continue;
+                }
+                let (initialized, ty) = pos
+                    .and_then(|p| initializers.get(&p).copied())
+                    .unwrap_or_default();
+                result
+                    .aliases
+                    .entry(name.to_owned())
+                    .or_default()
+                    .push(AliasBinding {
+                        scope: scope.0 as usize..scope.1,
+                        initialized,
+                        ty: ty.to_owned(),
+                    });
+            }
+            for entries in result.aliases.values_mut() {
+                entries.sort_by_key(|entry| entry.scope.start);
+            }
+        }
         if receivers {
             // A module-level require itself binds the import. Only inner
             // declarations hide it. Record writes after collecting shadows.
@@ -1412,14 +1537,20 @@ impl Scan {
                 }
             }
             if instances {
-                result.instances(root, src);
+                result.exports =
+                    Self::instances(root, src, |name, at| result.shadows_receiver(name, at));
+                result
+                    .shadows
+                    .retain(|name, _| collisions.contains(name.as_str()));
+                result.shadows.shrink_to_fit();
             }
         }
         if bare.is_empty()
             && (!receivers || collisions.is_empty())
+            && result.aliases.is_empty()
             && result.shadows.is_empty()
-            && result.instances.is_empty()
-            && !result.commonjs_object
+            && result.exports.instances.is_empty()
+            && !result.exports.commonjs_object
             && namespaces.is_empty()
             && renders.is_empty()
             && stores.is_none()
@@ -1737,6 +1868,27 @@ impl Scan {
 mod tests {
     use super::*;
     #[test]
+    fn exporter_summary_omits_nested_receivers_and_preserves_write_order() {
+        let source = format!("function reset(Worker){{ Worker = Other; }}\nexport const before = new Worker();\nWorker = Other;\nexport const after = new Worker();\n{}", "function helper(){ let local = new Other(); }\n".repeat(500));
+        let file = File {
+            path: "demo.js".into(),
+            language: "JavaScript".into(),
+            content: source.into_bytes(),
+            ..Default::default()
+        };
+        let mut summary = Scan::export_summary(&file, None, &mut vec![]).unwrap();
+        summary.instances.sort();
+        assert_eq!(
+            summary.instances,
+            [
+                ("after".to_owned(), String::new()),
+                ("before".to_owned(), "Worker".to_owned()),
+            ]
+        );
+        assert!(!summary.commonjs_object);
+    }
+
+    #[test]
     fn non_full_scans_skip_instances_and_receiver_shadows() {
         let file = File {
             path: "api.js".into(),
@@ -1751,13 +1903,17 @@ mod tests {
         let run =
             |request| Scan::new(&file, request, None, &mut Vec::new(), None, None, None).unwrap();
         let fast = run(ScopeRequest::bare(&collisions));
-        assert!(fast.instances.is_empty() && fast.shadows.is_empty());
+        assert!(fast.exports.instances.is_empty() && fast.shadows.is_empty());
         let full = run(ScopeRequest {
             collisions: &collisions,
+            aliases: false,
             receivers: true,
             instances: true,
         });
-        assert_eq!(full.instances, [("client".to_owned(), "Worker".to_owned())]);
+        assert_eq!(
+            full.exports.instances,
+            [("client".to_owned(), "Worker".to_owned())]
+        );
         assert!(full.shadows.contains_key("Worker"));
     }
 

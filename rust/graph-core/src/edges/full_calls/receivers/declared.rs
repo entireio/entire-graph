@@ -18,6 +18,7 @@ fn rust_variant_prefix(prefix: &str) -> bool {
 
 #[derive(Default)]
 pub(in crate::edges::full_calls) struct Declarations<'a> {
+    commonjs_objects: HashSet<&'a str>,
     js_instances: HashMap<String, Vec<(&'a str, String)>>,
     js_constructors: HashMap<&'a str, imports::Bindings<'a>>,
     python_globals: HashMap<String, Vec<(&'a str, String, String)>>,
@@ -33,19 +34,29 @@ impl<'a> Index<'a> {
         &mut self,
         file: &'a File,
         modules: &modules::Modules<'a>,
-        scan: &crate::syntax::js_scopes::Scan,
+        summary: crate::syntax::js_scopes::ExportSummary,
     ) {
-        if !scan.instances.is_empty() {
-            for (name, ty) in &scan.instances {
+        if summary.commonjs_object {
+            self.declared.commonjs_objects.insert(&file.path);
+        }
+        if summary.instances.is_empty() {
+            return;
+        }
+        let mut bindings =
+            imports::template_bindings(file, &String::from_utf8_lossy(&file.content), modules);
+        for (name, ty) in summary.instances {
+            if let Some((local, binding)) = bindings.remove_entry(&ty) {
                 self.declared
-                    .js_instances
-                    .entry(name.clone())
+                    .js_constructors
+                    .entry(&file.path)
                     .or_default()
-                    .push((&file.path, ty.clone()));
+                    .insert(local, binding);
             }
-            let bindings =
-                imports::template_bindings(file, &String::from_utf8_lossy(&file.content), modules);
-            self.declared.js_constructors.insert(&file.path, bindings);
+            self.declared
+                .js_instances
+                .entry(name)
+                .or_default()
+                .push((&file.path, ty));
         }
     }
 
@@ -157,13 +168,13 @@ impl<'a> Declarations<'a> {
 impl<'a> Calls<'a> {
     // All exporting modules are scanned before call resolution, including
     // those later in the inventory than the importer.
-    pub(super) fn js_namespace(&self, binding: &imports::Binding<'_>) -> bool {
+    pub(super) fn js_namespace(&self, idx: &Index<'_>, binding: &imports::Binding<'_>) -> bool {
         binding.js_namespace
             || binding.js_whole_require
                 && binding
                     .resolved
                     .iter()
-                    .any(|path| self.js.get(*path).is_some_and(|scan| scan.commonjs_object))
+                    .any(|path| idx.declared.commonjs_objects.contains(path))
     }
 
     // The declaration must be unique within the imported module. An alias
@@ -512,12 +523,42 @@ impl<'a> Calls<'a> {
                 }
             }
             "JavaScript" if block.contains("this") => {
-                for c in re!(r"\bconst\s+([\w$]+)\s*=\s*this\s*(?:;|\n|$)").captures_iter(block) {
-                    if let Some((ty, _)) = from.qualified_name.rsplit_once('.') {
-                        vars.methods.insert(
-                            c[1].into(),
-                            (hierarchy::last_segment(ty).into(), Source::Local),
-                        );
+                if let (Some(scan), Some((class, _))) = (
+                    self.js.get(self.source.path.as_str()),
+                    from.qualified_name.rsplit_once('.'),
+                ) {
+                    let start = from.source_start_byte;
+                    let end = start + block.len();
+                    for (name, entries) in &scan.aliases {
+                        let local = entries
+                            .iter()
+                            .filter(|e| start <= e.scope.start && e.scope.end <= end);
+                        if !local.clone().any(|e| e.ty == "this") {
+                            continue;
+                        }
+                        vars.methods.remove(name);
+                        let shadows = vars.shadows.entry(name.clone()).or_default();
+                        for entry in local {
+                            let range = entry.scope.start - start..entry.scope.end - start;
+                            let visible = entry.initialized.saturating_sub(start).max(range.start);
+                            // The lexical binding hides an outer value even before initialization.
+                            if visible > range.start {
+                                shadows.push(variables::Shadow {
+                                    range: range.start..visible,
+                                    ty: String::new(),
+                                    source: Source::Local,
+                                });
+                            }
+                            shadows.push(variables::Shadow {
+                                range: visible..range.end,
+                                ty: if entry.ty == "this" {
+                                    hierarchy::last_segment(class).to_owned()
+                                } else {
+                                    entry.ty.clone()
+                                },
+                                source: Source::Local,
+                            });
+                        }
                     }
                 }
             }
@@ -560,16 +601,17 @@ impl<'a> Calls<'a> {
                     {
                         continue;
                     }
-                    let Some(bindings) = idx.declared.js_constructors.get(path) else {
-                        continue;
-                    };
-                    let imported = bindings.get(ty);
+                    let imported = idx
+                        .declared
+                        .js_constructors
+                        .get(path)
+                        .and_then(|bindings| bindings.get(ty));
                     let name = imported.and_then(|b| b.js_member.as_deref()).unwrap_or(ty);
                     let mut targets = self.named(name).filter(|s| {
                         is_type(s)
                             && !s.local
                             && imported.map_or(s.file_path == path, |b| {
-                                !self.js_namespace(b) && b.matches_call(path, &s.file_path)
+                                !self.js_namespace(idx, b) && b.matches_call(path, &s.file_path)
                             })
                     });
                     if let (Some(target), None) = (targets.next(), targets.next()) {
@@ -604,4 +646,37 @@ impl<'a> Calls<'a> {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn export_summary_retains_only_referenced_constructors() {
+    let mut source =
+        String::from("import {Worker} from './worker';\nexport const client = new Worker();\n");
+    for i in 0..256 {
+        source.push_str(&format!("import {{unused{i}}} from './lib{i}';\nfunction helper{i}(){{ const local{i} = new Other(); }}\n"));
+    }
+    let inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "api.js".into(),
+            language: "JavaScript".into(),
+            content: source.into_bytes(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut idx = Index::default();
+    let file = &inv.files[0];
+    let summary =
+        crate::syntax::js_scopes::Scan::export_summary(file, None, &mut Vec::new()).unwrap();
+    assert_eq!(
+        summary.instances,
+        [("client".to_owned(), "Worker".to_owned())]
+    );
+    idx.prepare_js_constructors(file, &modules::Modules::new(&inv), summary);
+    let bindings = &idx.declared.js_constructors["api.js"];
+    assert_eq!(bindings.len(), 1);
+    assert!(bindings.contains_key("Worker"));
+    assert!(bindings.capacity() < 8);
 }

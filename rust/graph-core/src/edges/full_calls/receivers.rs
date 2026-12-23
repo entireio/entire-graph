@@ -632,7 +632,7 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let namespace = self.js_namespace(binding);
+            let namespace = self.js_namespace(idx, binding);
             let mut found = false;
             let mut single = None;
             let mut count = 0;

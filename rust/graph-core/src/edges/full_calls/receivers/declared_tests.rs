@@ -1144,3 +1144,36 @@ module.exports = { call };
         "import_resolved",
     );
 }
+
+#[test]
+fn javascript_this_alias_tracks_the_binding_at_each_call() {
+    check(
+        "JavaScript",
+        &[(
+            "job.js",
+            r#"
+class Wrong { hit(){} done(){} }
+class Job {
+ hit(){}
+ done(){}
+ run(){ const that = this; { const that = new Wrong(); that.hit(); } that.done(); }
+ inverse(){ const that = new Wrong(); { const that = this; that.hit(); } that.done(); }
+ escape_unknown(){ { const that = this; that.done(); } that.hit(); }
+ shadow_unknown(){ const that = this; { let that = mystery(); that.hit(); } that.done(); }
+ destructured_unknown(other){ const that = this; { const {that} = other; that.hit(); } that.done(); }
+ parameter_unknown(){ const that = this; [1].forEach(that => that.hit()); that.done(); }
+}
+"#,
+        )],
+        &[
+            ("Job.run", "Wrong.hit"),
+            ("Job.run", "Job.done"),
+            ("Job.inverse", "Job.hit"),
+            ("Job.inverse", "Wrong.done"),
+            ("Job.escape_unknown", "Job.done"),
+            ("Job.shadow_unknown", "Job.done"),
+            ("Job.destructured_unknown", "Job.done"),
+            ("Job.parameter_unknown", "Job.done"),
+        ],
+    );
+}
