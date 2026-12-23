@@ -79,12 +79,17 @@ type impactEntry struct {
 // match before the per-section entry cap; Direct/Transitive break down callers
 // and In/Out break down bidirectional sections.
 type impactSection struct {
-	Total      int           `json:"total"`
-	Direct     int           `json:"direct,omitempty"`
-	Transitive int           `json:"transitive,omitempty"`
-	In         int           `json:"in,omitempty"`
-	Out        int           `json:"out,omitempty"`
-	Entries    []impactEntry `json:"entries"`
+	Total      int `json:"total"`
+	Direct     int `json:"direct,omitempty"`
+	Transitive int `json:"transitive,omitempty"`
+	In         int `json:"in,omitempty"`
+	Out        int `json:"out,omitempty"`
+	// Tests and TestsDirect count the caller entries that are test code, before
+	// the entry cap. They are included in Total/Direct/Transitive; subtract
+	// them for production callers.
+	Tests       int           `json:"tests,omitempty"`
+	TestsDirect int           `json:"tests_direct,omitempty"`
+	Entries     []impactEntry `json:"entries"`
 	// EvidenceState rolls every entry in this section up to the single most cautious
 	// verdict, computed over ALL matching relations before the --limit cap (an entry
 	// pushed out of Entries by the cap can still make the section requires_verification).
@@ -441,6 +446,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	for _, external := range snapshot.Externals {
 		endpoints[external.ID] = endpointForExternal(external)
 	}
+	markTestScopedEndpoints(endpoints, snapshot.Relations)
 
 	ref := parseSymbolRef(flags.Symbol, flags.File, flags.Line, flags.Kind, snapshot.Header.RepoRoot, snapshotFilePaths(snapshot))
 	focuses, matchTier, fuzzyMatch := resolveFocusSymbolsOrFuzzy(snapshot.Symbols, ref, symbolFuzzyCandidateLimit)
@@ -547,7 +553,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	}
 
 	allowed := func(endpoint neighborEndpoint) bool {
-		return !flags.ExcludeTests || !isConventionalTestPath(endpoint.FilePath)
+		return !flags.ExcludeTests || !endpointIsTest(endpoint)
 	}
 
 	// One pass over the relation stream: collect the full incoming call
@@ -715,7 +721,17 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	if flags.Format == "text" {
 		response.textLimit, limit = limit, 0
 	}
+	for _, caller := range callers {
+		if endpointIsTest(caller.Endpoint) {
+			response.Callers.Tests++
+			if caller.Depth == 1 {
+				response.Callers.TestsDirect++
+			}
+		}
+	}
+	tests, testsDirect := response.Callers.Tests, response.Callers.TestsDirect
 	response.Callers = impactSectionOf(callers, limit)
+	response.Callers.Tests, response.Callers.TestsDirect = tests, testsDirect
 	response.Callees = impactSectionOf(callees, limit)
 	response.TypeConsumers = impactSectionOf(typeEntries, limit)
 	response.DataFlows = impactSectionOf(flowEntries, limit)
