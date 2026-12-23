@@ -138,9 +138,27 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             lexical = open.last().copied();
             open.push(i);
         }
-        let owner = match parent(&e.name) {
-            Some(p) => names.get(p).copied(),
-            None => lexical,
+        let (owner, name) = if let Some(&owner) = file
+            .powershell
+            .as_ref()
+            .and_then(|script| script.owners.get(i))
+        {
+            // Remove only the enclosing declaration's qualification. Both
+            // the command itself and its parent can contain literal dots.
+            let name = owner
+                .and_then(|j| {
+                    e.name
+                        .strip_prefix(entities[j].name.as_str())?
+                        .strip_prefix('.')
+                })
+                .unwrap_or(&e.name);
+            (owner, name)
+        } else {
+            let owner = match parent(&e.name) {
+                Some(p) => names.get(p).copied(),
+                None => lexical,
+            };
+            (owner, e.name.rsplit('.').next().unwrap())
         };
         let container_id = owner
             .map(|j| {
@@ -150,7 +168,6 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                     .clone()
             })
             .unwrap_or_default();
-        let name = e.name.rsplit('.').next().unwrap();
         let aliases = if !matches!(lang.as_str(), "C" | "C++") {
             Vec::new()
         } else if type_like(&e.kind) {

@@ -695,6 +695,66 @@ Start-Work
     }
 
     #[test]
+    fn dots_in_command_names_do_not_create_scopes_or_suffix_aliases() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                r#"function Test {}
+function Test.Widget {}
+Test.Widget
+Widget
+function Outer {
+    function Inner.Widget {}
+    inner.widget
+    Widget
+}
+Inner.Widget
+Import-Module Tools -Function Get-Data.Item -Prefix Repo
+Get-RepoData.Item
+Tools\Get-RepoData.Item
+Item
+"#,
+            ),
+            (
+                "Tools.psm1",
+                "function Get-Data.Item {}\nExport-ModuleMember -Function Get-Data.Item",
+            ),
+        ]);
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| {
+                (
+                    r.evidence[0].start_line,
+                    r.from_id.as_str(),
+                    r.to_id.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                (3, "main.ps1", ":PowerShell:main.ps1:function:Test.Widget"),
+                (
+                    7,
+                    ":PowerShell:main.ps1:function:Outer",
+                    ":PowerShell:main.ps1:function:Outer.Inner.Widget"
+                ),
+                (
+                    12,
+                    "main.ps1",
+                    ":PowerShell:Tools.psm1:function:Get-Data.Item"
+                ),
+                (
+                    13,
+                    "main.ps1",
+                    ":PowerShell:Tools.psm1:function:Get-Data.Item"
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn enclosing_scopes_shadow_file_and_include_parent_imports() {
         let edges = run(&[
             (

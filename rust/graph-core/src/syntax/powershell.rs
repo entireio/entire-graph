@@ -5,6 +5,9 @@ use super::*;
 #[derive(Debug, Default)]
 pub(crate) struct Script {
     pub commands: Vec<Command>,
+    // One per declaration in entity order. A literal dot in a command
+    // name is indistinguishable from nesting in the qualified name.
+    pub owners: Vec<Option<usize>>,
     pub root_module: Option<String>,
     pub default_prefix: String,
     // None means default exports. An explicit empty list exports nothing.
@@ -273,6 +276,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 } else {
                     0
                 };
+                script.owners.push(owner);
                 owner = Some(declarations.emit(node, kind, owner, name.text(src), flags));
             }
         } else if read_manifest && node.ty() == b"hash_literal_body" && owner.is_none() {
