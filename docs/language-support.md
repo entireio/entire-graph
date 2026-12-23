@@ -90,12 +90,18 @@ do not count as calls.
 - Apex
 
 With `ENTIRE_GRAPH_ENGINE=rust` and a valid companion, Graph recognizes
-Salesforce Apex in `.cls` and `.trigger` files. The structural parser indexes
-classes, interfaces, enums, methods, properties and triggers. The fast and full
+Salesforce Apex in `.cls` and `.trigger` files. A `.cls` file must start with
+an Apex class, interface or enum declaration after comments, annotations
+and modifiers. This skips LaTeX and Visual Basic class files in mixed
+repositories.
+
+The structural parser indexes classes, interfaces, enums, methods,
+properties and triggers. The fast and full
 profiles follow direct calls, static class calls and calls on explicitly typed
 receivers across files. Full analysis also follows inheritance and interface
-implementation. Apex has no import declarations. Ambiguous call targets
-are left unresolved.
+implementation, including qualified nested types. Apex has no import
+declarations. The resolver narrows overloaded calls by argument count and
+leaves ambiguous calls unresolved.
 
 In the full profile, a trigger uses `USES_TYPE` to point to its Salesforce object
 (for example, `external:type:Account`) and `CALLS` for resolved handlers.

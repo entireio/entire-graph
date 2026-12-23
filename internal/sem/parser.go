@@ -417,7 +417,14 @@ func parseStoppedStatus(ctx context.Context, where string) ParseStatus {
 // rawParserLanguage resolves the content-sensitive language of a raw parse.
 // Both change-analysis engines use it, including on an absent side of a diff.
 func rawParserLanguage(path, content string) (languageSpec, bool) {
-	spec, ok := languageForContent(path, content)
+	return rawParserLanguageWithEngine(path, content, RustEngineEnabled)
+}
+
+func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, rustEnabled)
+	if !ok {
+		spec, ok = languageForShebang(content)
+	}
 	if !ok {
 		return languageSpec{}, false
 	}
@@ -3904,7 +3911,20 @@ func looksLikeCPlusPlusHeader(content string) bool {
 		strings.Contains(content, "::")
 }
 
+// The preview overlay supplies candidates. The Rust companion checks .cls
+// content before emitting a file or parsing a change.
+var rustLanguageExtensions = map[string]languageSpec{
+	".cls":     {language: "Apex"},
+	".trigger": {language: "Apex"},
+}
+
 func languageForPath(path string) (languageSpec, bool) {
+	return languageForPathWithEngine(path, RustEngineEnabled)
+}
+
+// Providers reuse their verified selection. Standalone path checks need
+// the companion only when a Rust extension matches.
+func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
 	base := strings.ToLower(filepath.Base(path))
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
 		return languageSpec{language: "Dockerfile"}, true
@@ -3919,8 +3939,8 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	if (ext == ".cls" || ext == ".trigger") && RustEngineEnabled() {
-		return languageSpec{language: "Apex"}, true
+	if spec, ok := rustLanguageExtensions[ext]; ok && rustEnabled() {
+		return spec, true
 	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true

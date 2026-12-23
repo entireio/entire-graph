@@ -4,26 +4,102 @@
 use super::*;
 use crate::syntax::apex::{tokens, Token};
 
+// Parentheses, array indexing and object literals have paired delimiters.
+// Skip nested commas, including type arguments in Map<Key, Value>.
+fn arity(t: &[Token<'_>], open: usize, declaration: bool) -> usize {
+    let end = t[open].pair;
+    let mut i = open + 1;
+    if i == end {
+        return 0;
+    }
+    let mut count = 1;
+    let mut angles = 0;
+    while i < end {
+        match t[i].text {
+            "<" if declaration || angles > 0 || i >= 2 && t[i - 2].is("new") => angles += 1,
+            ">" if angles > 0 => angles -= 1,
+            "," if angles == 0 => count += 1,
+            _ => {}
+        }
+        i = t[i].pair.max(i) + 1;
+    }
+    count
+}
+
+fn declaration_arity(s: &Symbol) -> Option<usize> {
+    let t = tokens(&s.signature).ok()?;
+    let close = t.last()?;
+    close.is(")").then(|| arity(&t, close.pair, true))
+}
+
+// A declaration shadows a field/class even for external and platform types.
+// Only consume type/name pairs in declaration positions, never "return x".
+fn binding<'a>(t: &[Token<'a>], name: usize) -> Option<&'a str> {
+    if name == 0
+        || !t
+            .get(name + 1)
+            .is_some_and(|v| matches!(v.text, "=" | ";" | "," | ")" | ":"))
+    {
+        return None;
+    }
+    let ty = t[name - 1];
+    if ty.is(">") || ty.is("]") {
+        return Some("");
+    }
+    if !ty.ident()
+        || [
+            "return",
+            "throw",
+            "new",
+            "insert",
+            "update",
+            "delete",
+            "upsert",
+            "undelete",
+            "merge",
+            "instanceof",
+        ]
+        .iter()
+        .any(|word| ty.is(word))
+    {
+        return None;
+    }
+    Some(ty.text)
+}
+
 pub(super) struct Index<'a> {
     full: bool,
     names: HashMap<String, Option<&'a Symbol>>,
+    methods: HashMap<(String, usize), Option<&'a Symbol>>,
 }
 
 impl<'a> Index<'a> {
     pub fn new(inv: &'a Inventory) -> Self {
         let mut names = HashMap::new();
+        let mut methods = HashMap::new();
         for s in inv
             .files
             .iter()
             .filter(|f| f.language == "Apex")
             .flat_map(|f| &f.symbols)
         {
+            let name = s.qualified_name.to_ascii_lowercase();
+            if s.kind == "method" {
+                if let Some(n) = declaration_arity(s) {
+                    methods
+                        .entry((name, n))
+                        .and_modify(|v| *v = None)
+                        .or_insert(Some(s));
+                }
+                continue;
+            }
             names
-                .entry(s.qualified_name.to_ascii_lowercase())
+                .entry(name)
                 .and_modify(|v| *v = None)
                 .or_insert(Some(s));
         }
         Self {
+            methods,
             names,
             full: inv.full,
         }
@@ -95,7 +171,10 @@ impl<'a> Index<'a> {
                 "class" | "interface" if self.full => {
                     let mut relation = "";
                     let mut next = false;
-                    for &v in header {
+                    let mut i = 0;
+                    while i < header.len() {
+                        let mut v = header[i];
+                        i += 1;
                         if v.is("extends") || v.is("implements") {
                             relation = if v.is("extends") {
                                 "EXTENDS"
@@ -106,6 +185,14 @@ impl<'a> Index<'a> {
                         } else if v.is(",") && !relation.is_empty() {
                             next = true;
                         } else if next && v.ident() {
+                            let mut qualified = v.text.to_owned();
+                            while i + 1 < header.len() && header[i].is(".") && header[i + 1].ident()
+                            {
+                                qualified.push('.');
+                                qualified.push_str(header[i + 1].text);
+                                i += 2;
+                            }
+                            v.text = &qualified;
                             let to = self.lookup(v.text).filter(|s| is_type(s));
                             add(relation, to, v);
                             if relation == "EXTENDS" {
@@ -168,9 +255,9 @@ impl<'a> Index<'a> {
             if !v.ident() || i >= end {
                 continue;
             }
-            if t[i].ident() && self.lookup(v.text).is_some_and(is_type) {
-                let name = t[i].text.to_ascii_lowercase();
-                let prev = bindings.insert(name.clone(), v.text);
+            if let Some(ty) = binding(t, i - 1) {
+                let name = v.text.to_ascii_lowercase();
+                let prev = bindings.insert(name.clone(), ty);
                 changes.push((name, prev));
             }
             if i <= body || !t[i].is("(") {
@@ -191,6 +278,11 @@ impl<'a> Index<'a> {
                 let obj = t[j];
                 if obj.is(")") && obj.pair >= 2 && t[obj.pair - 2].is("new") {
                     receiver = t[obj.pair - 1].text;
+                } else if j >= 2 && t[j - 1].is(".") && t[j - 2].is("this") {
+                    let Some(ty) = self.member_type(owner, obj.text) else {
+                        continue;
+                    };
+                    receiver = ty;
                 } else if !obj.is("this") {
                     receiver = bindings
                         .get(&obj.text.to_ascii_lowercase())
@@ -199,10 +291,11 @@ impl<'a> Index<'a> {
                         .unwrap_or(obj.text);
                 }
             }
-            if let Some(to) = self
-                .lookup(&format!("{receiver}.{}", v.text))
-                .filter(|s| s.kind == "method")
-            {
+            let key = (
+                format!("{receiver}.{}", v.text).to_ascii_lowercase(),
+                arity(t, i, false),
+            );
+            if let Some(Some(to)) = self.methods.get(&key) {
                 add("CALLS", Some(to), v);
             }
         }
@@ -265,8 +358,17 @@ mod tests {
         Index::new(&inv).resolve(&inv.files[2], &mut |r| {
             if r.kind == "CALLS" {
                 assert!(r.from_id.ends_with(":C.test"));
+                let target = inv
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .find(|s| s.id == r.to_id)
+                    .unwrap();
+                if target.name == "ignore" {
+                    assert_eq!(target.signature, "void ignore()");
+                }
                 calls.push((
-                    r.to_id.rsplit(':').next().unwrap().to_owned(),
+                    target.qualified_name.clone(),
                     r.evidence.iter().map(|e| e.start_line).collect::<Vec<_>>(),
                 ));
             }
@@ -276,7 +378,90 @@ mod tests {
             [
                 ("A.run".into(), vec![4, 6, 6]),
                 ("B.run".into(), vec![5]),
-                ("C.done".into(), vec![6])
+                ("C.done".into(), vec![6]),
+                ("A.ignore".into(), vec![9])
+            ]
+        );
+    }
+
+    #[test]
+    fn qualified_bases_shadowed_receivers_and_overloads() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, text) in [
+            (
+                "Outer.cls",
+                "class Outer { virtual class Base {} interface I {} }",
+            ),
+            (
+                "Worker.cls",
+                "class Worker {
+                void length() {}
+                void work(Map<Id, Account> m, Integer i) {}
+                void work(String s) {}
+                void work(Integer n) {}
+            }",
+            ),
+            (
+                "Child.cls",
+                "class Child extends Outer.Base implements Outer.I, vendor.External {
+                Worker value;
+                void run(String value, Worker w) {
+                    value.length();
+                    this.value.length();
+                    { String w; w.length(); }
+                    w.work(new Map<Id, Account>(), Math.max(1, 2));
+                    w.work('ambiguous');
+                }
+            }",
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                content: text.as_bytes().to_vec(),
+                language: "Apex".into(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = Vec::new();
+        Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+            let target = inv
+                .files
+                .iter()
+                .flat_map(|f| &f.symbols)
+                .find(|s| s.id == r.to_id);
+            let name = match target {
+                Some(s) if s.name == "work" => s.signature.clone(),
+                Some(s) => s.qualified_name.clone(),
+                None => r.to_id,
+            };
+            edges.push((
+                r.kind,
+                name,
+                r.evidence.iter().map(|e| e.start_line).collect::<Vec<_>>(),
+            ));
+        });
+        assert_eq!(
+            edges,
+            [
+                ("EXTENDS".into(), "Outer.Base".into(), vec![1]),
+                ("INHERITS".into(), "Outer.Base".into(), vec![1]),
+                ("IMPLEMENTS".into(), "Outer.I".into(), vec![1]),
+                (
+                    "IMPLEMENTS".into(),
+                    "external:type:vendor.External".into(),
+                    vec![1]
+                ),
+                ("CALLS".into(), "Worker.length".into(), vec![5]),
+                (
+                    "CALLS".into(),
+                    "void work(Map<Id, Account> m, Integer i)".into(),
+                    vec![7]
+                )
             ]
         );
     }

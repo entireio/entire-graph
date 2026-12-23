@@ -105,3 +105,70 @@ func TestRustApexChangeParser(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRustApexSharedClassExtension(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("Apex requires the Rust companion")
+	}
+	repo := t.TempDir()
+	other := map[string]string{
+		"article.cls": "% a class heading\n\\NeedsTeXFormat{LaTeX2e}\n\\ProvidesClass{article}\n",
+		"Module.CLS":  "VERSION 1.0 CLASS\nBEGIN\nEND\nAttribute VB_Name = \"Module\"\n' example",
+		"VBA.cls":     "Attribute VB_Name = \"Foo\"\n' class Foo {}\n",
+	}
+	parser, err := newChangeParser(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parser.abort()
+	for name, source := range other {
+		writeFile(t, repo, name, source)
+		entities, language, status, err := parser.parse(t.Context(), name, source)
+		if err != nil || language != "" || len(entities) != 0 || status != (ParseStatus{}) {
+			t.Fatalf("misclassified %s: %q %+v %+v %v", name, language, entities, status, err)
+		}
+	}
+	writeFile(t, repo, "Valid.cls", "/* header */\n@isTest(SeeAllData=false)\nprivate class Valid { static void example() {} }")
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.Files) != 1 || snap.Files[0].Path != "Valid.cls" || len(snap.Symbols) != 2 || len(snap.Header.PartialFailures) != 0 || snap.Header.Completeness.Health.Status != "ok" {
+			t.Fatalf("%s: got %+v, %+v", profile, snap.Files, snap.Header.Completeness)
+		}
+	}
+	_, language, status, err := parser.parse(t.Context(), "Broken.cls", "public class Broken {")
+	if err != nil || language != "Apex" || status.Code != "E_PARSE_ERROR" {
+		t.Fatalf("missing malformed Apex failure: %q %+v %v", language, status, err)
+	}
+	if err := parser.finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRustApexRelationCapabilities(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("Apex requires the Rust companion")
+	}
+	repo := t.TempDir()
+	if err := os.CopyFS(repo, os.DirFS("testdata/langmatrix/apex")); err != nil {
+		t.Fatal(err)
+	}
+	// Full-profile signature and test relations run after the Apex call pass.
+	writeFile(t, repo, "Usage.cls", "public class Usage { public Ledger echo(Ledger input) { return input; } public void testLedger() {} }")
+	snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, r := range snap.Relations {
+		// Clone detection is a repository-level heuristic.
+		if r.Type != "SIMILAR_TO" {
+			seen[r.Type] = true
+		}
+	}
+	if got, want := matrixSortedKeys(seen), Capabilities().RelationSupportByLanguage["Apex"]; !slices.Equal(got, want) {
+		t.Fatalf("Apex emitted %v but advertises %v", got, want)
+	}
+}

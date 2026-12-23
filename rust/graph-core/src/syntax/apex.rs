@@ -23,11 +23,50 @@ impl Token<'_> {
     }
 }
 
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)\s+|//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|[a-zA-Z_][a-zA-Z0-9_]*|.").unwrap()
+});
+
+// LaTeX class files and VB class modules share .cls. Only claim an Apex
+// declaration after its annotations, comments and modifiers. Stop at the
+// declaration keyword so a malformed body still reports a parser failure.
+pub(crate) fn unrelated_class(path: &str, src: &[u8]) -> bool {
+    if !path
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("cls"))
+    {
+        return false;
+    }
+    let source = String::from_utf8_lossy(src);
+    let mut prefix = TOKEN
+        .find_iter(source.trim_start_matches('\u{feff}'))
+        .map(|m| m.as_str())
+        .filter(|v| {
+            !v.starts_with(char::is_whitespace) && !v.starts_with("//") && !v.starts_with("/*")
+        })
+        .peekable();
+    while let Some(word) = prefix.next() {
+        match word.to_ascii_lowercase().as_str() {
+            "class" | "interface" | "enum" => return false,
+            "public" | "private" | "protected" | "global" | "abstract" | "virtual" | "with"
+            | "without" | "inherited" | "sharing" | "static" | "testmethod" => {}
+            "@" => {
+                prefix.next();
+                if prefix.next_if_eq(&"(").is_some() {
+                    for part in prefix.by_ref() {
+                        if part == ")" {
+                            break;
+                        }
+                    }
+                }
+            }
+            _ => return true,
+        }
+    }
+    true
+}
+
 pub(crate) fn tokens(src: &str) -> Result<Vec<Token<'_>>, &'static str> {
-    static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?s)\s+|//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|[a-zA-Z_][a-zA-Z0-9_]*|.")
-            .unwrap()
-    });
     let mut out = Vec::<Token>::new();
     let mut open = Vec::new();
     let mut line = 1;

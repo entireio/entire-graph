@@ -22,7 +22,7 @@ func TestChangeParseProtocol(t *testing.T) {
 	reply := `{"sequence":1,"language":"Go","entities":[],"warnings":[],"failures":[{"code":"E_PARSE_DEPTH_EXCEEDED","detail":"depth limit"}]}`
 	w := &parsePipe{stdin: &input, out: json.NewDecoder(strings.NewReader(reply + "\n" + reply))}
 	path, src := "odd\n\xff.go", "package p\n// \xff\x00\n"
-	_, status, err := w.request(path, "Go", src)
+	_, _, status, err := w.request(path, "Go", src)
 	if err != nil || !status.ParseError || !status.Partial || !status.DepthExceeded || status.Detail != "depth limit" {
 		t.Fatalf("status = %+v, err = %v", status, err)
 	}
@@ -32,10 +32,10 @@ func TestChangeParseProtocol(t *testing.T) {
 			t.Fatalf("bad framing for %q", want)
 		}
 	}
-	if _, _, err := w.request(path, "Go", src); err == nil {
+	if _, _, _, err := w.request(path, "Go", src); err == nil {
 		t.Fatal("accepted replayed response")
 	}
-	if _, _, err := w.request(path, "Go", src); !errors.Is(err, io.EOF) {
+	if _, _, _, err := w.request(path, "Go", src); !errors.Is(err, io.EOF) {
 		t.Fatalf("expected broken pipe to fail the scan, got %v", err)
 	}
 }

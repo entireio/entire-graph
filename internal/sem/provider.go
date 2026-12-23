@@ -901,7 +901,7 @@ func Capabilities() CapabilityReport {
 		UnsupportedButDetectedLanguages: []string{},
 		ParserVersions:                  parserVersions(),
 		SupportedRelationTypes:          append([]string(nil), relationTypes...),
-		RelationSupportByLanguage:       relationSupportByLanguage(),
+		RelationSupportByLanguage:       relationSupportForSpecs(specs),
 		RelationSupportByProfile:        relationSupportByProfile(),
 		HeuristicRelationTypes:          append([]string(nil), heuristicRelationTypes...),
 		OptionalLocalOnlyFeatures: map[string]bool{
@@ -947,7 +947,7 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	if spec.inventoryOnly {
 		return false
 	}
-	if spec.grammar != nil || (spec.language == "Apex" && RustEngineEnabled()) {
+	if spec.grammar != nil || spec.language == "Apex" {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -989,14 +989,18 @@ func languageTiers(languageSet map[string]struct{}) map[string]string {
 // they are detected by file-path and body patterns rather than per-language
 // grammar, so they are not attributed to individual languages here.
 func relationSupportByLanguage() map[string][]string {
+	return relationSupportForSpecs(supportedLanguageSpecs())
+}
+
+func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string {
 	importCapable := map[string]bool{}
-	for ext, spec := range supportedLanguageSpecs() {
+	for ext, spec := range specs {
 		if importCapableExtension(ext) {
 			importCapable[spec.language] = true
 		}
 	}
 	support := map[string][]string{}
-	for _, spec := range supportedLanguageSpecs() {
+	for _, spec := range specs {
 		mergeLanguageSupport(support, spec.language, spec, importCapable[spec.language])
 	}
 	for _, spec := range inventoryLanguageFilenames {
@@ -1017,8 +1021,9 @@ func supportedLanguageSpecs() map[string]languageSpec {
 		specs[ext] = spec
 	}
 	if RustEngineEnabled() {
-		specs[".cls"] = languageSpec{language: "Apex"}
-		specs[".trigger"] = specs[".cls"]
+		for ext, spec := range rustLanguageExtensions {
+			specs[ext] = spec
+		}
 	}
 	return specs
 }
@@ -1041,7 +1046,8 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		set["CONSTRUCTS"] = true
 	}
 	// Apex has its own Rust resolver, independent of the generic Go call scan.
-	if language == "Apex" && RustEngineEnabled() {
+	// Full-profile PARAM_TYPE, RETURNS_TYPE and TESTS come from edges/signature.rs.
+	if language == "Apex" {
 		for _, relation := range []string{"CALLS", "CONSTRUCTS", "EXTENDS", "IMPLEMENTS", "INHERITS", "PARAM_TYPE", "RETURNS_TYPE", "TESTS", "USES_TYPE"} {
 			set[relation] = true
 		}
