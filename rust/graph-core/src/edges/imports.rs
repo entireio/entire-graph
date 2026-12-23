@@ -804,7 +804,7 @@ pub(super) fn emit_specs(
         } else {
             r.to_id = match (ext == "php").then(|| php_function_path(spec)).flatten() {
                 Some(path) => format!("external:import:function {path}"),
-                None => format!("external:import:{spec}"),
+                None => format!("external:import:{target}"),
             };
             r.confidence = 0.8;
             r.reason = "import declaration matched by language-specific scanner".into();
