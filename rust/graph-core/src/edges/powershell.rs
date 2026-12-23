@@ -6,7 +6,7 @@ use crate::syntax::powershell::Invocation;
 #[derive(Default)]
 pub(super) struct Index<'a> {
     paths: HashMap<String, Option<&'a File>>,
-    modules: HashMap<String, Option<&'a File>>,
+    modules: HashMap<String, Option<String>>,
 }
 
 fn literal(text: &str) -> Option<String> {
@@ -71,13 +71,20 @@ impl<'a> Index<'a> {
             .filter(|f| f.language == "PowerShell" && !f.skip)
         {
             let path = file.path.to_lowercase();
-            if path.ends_with(".psm1") {
-                let name = stem(&path).rsplit('/').next().unwrap();
+            if path.ends_with(".psm1") || path.ends_with(".psd1") {
+                // Count distinct locations, not files. A module's
+                // manifest and its root script can share one stem.
+                let base = stem(&path);
+                let name = base.rsplit('/').next().unwrap();
                 index
                     .modules
                     .entry(name.into())
-                    .and_modify(|v| *v = None)
-                    .or_insert(Some(file));
+                    .and_modify(|current| {
+                        if current.as_deref() != Some(base) {
+                            *current = None;
+                        }
+                    })
+                    .or_insert_with(|| Some(base.to_owned()));
             }
             index
                 .paths
@@ -114,11 +121,21 @@ impl<'a> Index<'a> {
                 }
             }
             if !spec.contains('/') {
-                return self
-                    .modules
-                    .get(spec.strip_suffix(".psm1").unwrap_or(&spec))
-                    .copied()
-                    .flatten();
+                let (name, ext) = if let Some(name) = spec.strip_suffix(".psm1") {
+                    (name, "psm1")
+                } else if let Some(name) = spec.strip_suffix(".psd1") {
+                    (name, "psd1")
+                } else {
+                    (spec.as_str(), "")
+                };
+                let base = self.modules.get(name)?.as_ref()?;
+                if !ext.is_empty() {
+                    return *self.paths.get(&format!("{base}.{ext}"))?;
+                }
+                return *self
+                    .paths
+                    .get(&format!("{base}.psd1"))
+                    .or_else(|| self.paths.get(&format!("{base}.psm1")))?;
             }
         }
         None
@@ -552,6 +569,28 @@ Internal
                 ":PowerShell:scripts/Tools.psm1:function:Second"
             ]
         );
+    }
+
+    #[test]
+    fn bare_module_name_honors_the_manifest_before_its_root() {
+        let edges = run(&[
+            ("main.ps1", "Import-Module Tools\nGet-Thing\nGet-Hidden\n"),
+            (
+                "modules/Tools/Tools.psd1",
+                "@{RootModule='Tools.psm1'; FunctionsToExport='Get-Thing'}",
+            ),
+            (
+                "modules/Tools/Tools.psm1",
+                "function Get-Thing {}\nfunction Get-Hidden {}",
+            ),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        assert!(edges
+            .iter()
+            .any(|e| e.kind == "IMPORTS" && e.to_id == "modules/Tools/Tools.psd1"));
+        assert!(edges
+            .iter()
+            .any(|e| e.kind == "CALLS" && e.to_id.ends_with(":Get-Thing")));
     }
 
     #[test]
