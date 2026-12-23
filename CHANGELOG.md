@@ -238,11 +238,14 @@ auto-generated notes on
   in another file just because no other declaration has that name. Python
   builtins such as `open`, `range` and `str` stay unresolved unless the file
   defines or imports them, including through `from module import *` and
-  the names that module re-exports. A JavaScript or TypeScript call to a
-  name the file does not import still reaches a top-level function of a
-  classic script, but never one in an ES or CommonJS module or a Vue,
-  Svelte or Astro component. Callback parameters and test-runner globals
-  such as `it` and `test` no longer link to same-named functions elsewhere.
+  the names that module re-exports or imports by name. A JavaScript or
+  TypeScript call to a name the file does not import still reaches a
+  top-level function of a classic script and a function declared inside
+  `declare global { ... }`. It no longer reaches any other function of an
+  ES or CommonJS module, or of a Vue, Svelte or Astro component. A file is
+  an ES module only when it has an `import` or `export` statement outside
+  every bracket. So callback parameters and test-runner globals such as
+  `it` and `test` no longer link to same-named functions in modules.
 
 - `diff A B` now compares the two revisions, as `--base A --head B` does.
   It used to read them as path filters that matched nothing, and printed

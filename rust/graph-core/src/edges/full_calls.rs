@@ -949,6 +949,16 @@ async function shadow(work){ work() }"#,
             ("types/legacy.js", "function legacy() { trackEvent(\"x\"); return globalFn(1); }"),
             ("types/ambient.d.ts", "declare function ambientFn(x: number): void;\n"),
             ("types/amb.ts", "export function amb() { ambientFn(1); }"),
+            ("web/obj.js", "var Exporter = {\n  export() { return 1; },\n};\nfunction objHelper() { return 2; }"),
+            ("web/obj2.js", "var Exporter2 = {\n  export: function (data) { return data; },\n};\nfunction obj2Helper() { return 3; }"),
+            ("web/useobj.js", "function useObj() { objHelper(); return obj2Helper(); }"),
+            ("types/globals.d.ts", "declare namespace NodeJS {\n  export interface ProcessEnv { APP: string }\n}\ndeclare function gtag(name: string): void;"),
+            ("types/track.ts", "export function track() { gtag(\"x\"); }"),
+            ("legacy/scanner.ts", "namespace ts {\n  export function createScanner() { return 1; }\n}"),
+            ("legacy/parser.ts", "namespace ts {\n  export function parse() { return createScanner(); }\n}"),
+            ("py/core.py", "def coreHelper():\n    return 1"),
+            ("py/facade.py", "from core import coreHelper"),
+            ("py/caller.py", "from facade import *\n\ndef caller():\n    return coreHelper()"),
             ("spec/named.spec.ts", "export function it() {}"),
             ("spec/a.spec.ts", "import { describe } from \"vitest\";\nit(\"x\", () => {});\nexport function local() { it(\"y\"); }"),
         ];
@@ -1023,6 +1033,16 @@ async function shadow(work){ work() }"#,
                     "global2.d.ts:function:globalFn",
                 ),
                 ("amb.ts:function:amb", "ambient.d.ts:function:ambientFn"),
+                // Only a top-level import or export makes a module.
+                ("useobj.js:function:useObj", "obj.js:function:objHelper"),
+                ("useobj.js:function:useObj", "obj2.js:function:obj2Helper"),
+                ("track.ts:function:track", "globals.d.ts:function:gtag"),
+                (
+                    "parser.ts:function:parse",
+                    "scanner.ts:function:createScanner",
+                ),
+                // A star import exposes what the module imports by name.
+                ("caller.py:function:caller", "core.py:function:coreHelper"),
             ] {
                 assert_eq!(calls(from, to), full, "{from} -> {to} {rows:?}");
             }

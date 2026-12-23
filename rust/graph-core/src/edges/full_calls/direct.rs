@@ -421,6 +421,9 @@ impl Calls<'_> {
             "Python" => {
                 let stars = self.python_stars.get_or_init(|| self.star_imported());
                 stars.modules.contains(python_stem(&s.file_path))
+                    || stars
+                        .named
+                        .contains(&(python_stem(&s.file_path).to_owned(), s.name.to_string()))
                     || stars.imports.iter().any(|(path, module)| {
                         self.modules
                             .python_origin(path, module, &s.name)
@@ -460,8 +463,27 @@ impl Calls<'_> {
                 continue;
             };
             let content = String::from_utf8_lossy(&file.content);
+            let walked = path != self.source.path;
             imports::python_from(&content, |module, items, _| {
                 if items.trim() != "*" {
+                    // A star import also exposes the names a walked module
+                    // imports by name, such as from core import helper.
+                    if !walked {
+                        return;
+                    }
+                    let Some((i, ..)) = self.modules.resolve(&path, module) else {
+                        return;
+                    };
+                    let target = python_stem(self.modules.path(i));
+                    for item in items
+                        .lines()
+                        .flat_map(|line| line.split('#').next().unwrap().split(','))
+                    {
+                        let (name, local) = imports::names(item.trim_matches(['(', ')']));
+                        if !name.is_empty() && name == local {
+                            stars.named.insert((target.to_owned(), name.to_owned()));
+                        }
+                    }
                     return;
                 }
                 stars.imports.push((path.to_string(), module.to_owned()));
@@ -481,6 +503,8 @@ impl Calls<'_> {
 pub(in crate::edges) struct PythonStars {
     modules: HashSet<String>,
     imports: Vec<(String, String)>,
+    // (module stem, name) imported by name into a star-imported module.
+    named: HashSet<(String, String)>,
 }
 
 fn python_stem(path: &str) -> &str {
@@ -532,9 +556,29 @@ impl JsScope {
 /// Report whether JavaScript or TypeScript source is an ES or CommonJS
 /// module rather than a classic script sharing one global scope.
 fn js_module(source: &str) -> bool {
+    let code = js_code(source);
     // A member such as loader.require( or a.exports.b = is not CommonJS.
-    re!(r#"(?m)^[ \t]*(?:import[ \t]*[\w{*'"]|export\b)|(?:^|[^.\w$])(?:require[ \t]*\(|module\.exports\b|exports\.[\w$]+[ \t]*=)"#)
-        .is_match(&js_code(source))
+    if re!(r#"(?m)(?:^|[^.\w$])(?:require[ \t]*\(|module\.exports\b|exports\.[\w$]+[ \t]*=)"#)
+        .is_match(&code)
+    {
+        return true;
+    }
+    // Only a statement outside every bracket makes an ES module. An
+    // export() method, an export: key or a namespace member does not.
+    let mut top = code.into_bytes();
+    let mut depth = 0usize;
+    for b in &mut top {
+        let byte = *b;
+        if depth > 0 && byte != b'\n' {
+            *b = b' ';
+        }
+        match byte {
+            b'{' | b'(' | b'[' => depth += 1,
+            b'}' | b')' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    re!(r#"(?m)^[ \t]*(?:import[ \t]*[\w{*'"]|export\b)"#).is_match(&String::from_utf8_lossy(&top))
 }
 
 /// Blank comments and the contents of string and template literals, so
