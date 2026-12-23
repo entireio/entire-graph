@@ -155,6 +155,24 @@ fn prepared(src: &[u8], project: bool) -> (Vec<u8>, Vec<Entity>, Option<usize>) 
     for e in &result {
         blank(&mut masked[e.source_start_byte..e.source_end_byte])
     }
+    // GO and square brackets also occur in ordinary PostgreSQL. Try
+    // the grammar with the original tokens before rewriting for T-SQL.
+    let ambiguous = masked.contains(&b'[')
+        || masked
+            .split(|&c| c == b'\n')
+            .any(|line| line.trim_ascii().eq_ignore_ascii_case(b"go"));
+    if ambiguous {
+        let mut original = masked.clone();
+        let hint = clauses(&mut original);
+        let mut parser = Parser::new(unsafe { tree_sitter_sql() });
+        if parser
+            .parse(&original)
+            .map(|tree| reparse::recover(&mut parser, tree, &original, Language::Sql))
+            .is_some_and(|tree| !unsafe { ts_tree_root_node(tree.0) }.has_error())
+        {
+            return (original, result, hint);
+        }
+    }
     dialects::prepare(src, &mut masked, &mut result);
     let invalid_hint = clauses(&mut masked);
     (masked, result, invalid_hint)
@@ -649,5 +667,16 @@ fn mask_constraints(masked: &mut [u8], search: &[u8]) {
         }
         last = end;
         replacement(&mut masked[start..end], b"constraint_dummy text");
+    }
+}
+
+#[test]
+fn valid_postgres_tokens_survive_dialect_recovery() {
+    for src in [
+        "CREATE VIEW v AS SELECT\n go\n FROM t;",
+        "CREATE VIEW v AS SELECT items [idx] FROM t;",
+        "CREATE VIEW v AS SELECT cardinality(ARRAY [foo]) FROM t;",
+    ] {
+        assert_eq!(prepare(src.as_bytes()).0, src.as_bytes(), "{src}");
     }
 }

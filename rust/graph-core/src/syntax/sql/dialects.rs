@@ -26,68 +26,18 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
     let code = scan(masked, true);
     if code.contains(&b'[') {
         for m in BRACKET.find_iter(&code) {
-            // PostgreSQL permits whitespace before subscripts and after
-            // ARRAY. Only project a bracketed name in identifier position.
+            // Only reached during error recovery. Keep unambiguous
+            // PostgreSQL array constructors and adjacent subscripts.
             let prefix = &code[..m.start()];
             let previous = prefix.trim_ascii_end();
-            if let Some(&last) = previous.last() {
-                if matches!(last, b')' | b']' | b'"') {
-                    continue;
-                }
-                if keyword_char(last) {
-                    let word = previous.rsplit(|&b| !keyword_char(b)).next().unwrap();
-                    if previous.len() == prefix.len()
-                        || !matches!(
-                            word.to_ascii_lowercase().as_slice(),
-                            b"proc"
-                                | b"procedure"
-                                | b"table"
-                                | b"view"
-                                | b"index"
-                                | b"function"
-                                | b"schema"
-                                | b"select"
-                                | b"distinct"
-                                | b"from"
-                                | b"join"
-                                | b"on"
-                                | b"where"
-                                | b"into"
-                                | b"update"
-                                | b"set"
-                                | b"as"
-                                | b"by"
-                                | b"references"
-                                | b"column"
-                                | b"constraint"
-                                | b"and"
-                                | b"or"
-                                | b"not"
-                                | b"when"
-                                | b"then"
-                                | b"else"
-                                | b"case"
-                                | b"add"
-                                | b"alter"
-                                | b"drop"
-                                | b"insert"
-                                | b"exec"
-                                | b"execute"
-                                | b"merge"
-                                | b"using"
-                                | b"return"
-                                | b"output"
-                                | b"having"
-                                | b"all"
-                                | b"database"
-                                | b"use"
-                                | b"trigger"
-                                | b"to"
-                        )
-                    {
-                        continue;
-                    }
-                }
+            let word = previous.rsplit(|&b| !keyword_char(b)).next().unwrap();
+            if word.eq_ignore_ascii_case(b"array")
+                || (prefix.len() == previous.len()
+                    && previous
+                        .last()
+                        .is_some_and(|&b| keyword_char(b) || matches!(b, b')' | b']' | b'"')))
+            {
+                continue;
             }
             masked[m.start()] = b'"';
             masked[m.end() - 1] = b'"';
@@ -313,6 +263,14 @@ fn bracket_projection_respects_expression_positions() {
         "CASE WHEN [x] = 1 THEN [y] ELSE [z] END",
         "NOT [x]",
         "INSERT [t]",
+        "SELECT TOP (10) [Name]",
+        "SELECT TOP 10 [x]",
+        "COUNT(*) [Total]",
+        "WITH [cte] AS",
+        "DELETE [t]",
+        "x BETWEEN [a] AND [b]",
+        "CROSS APPLY [f]",
+        "IF [x]",
     ] {
         let mut masked = sql.as_bytes().to_vec();
         prepare(sql.as_bytes(), &mut masked, &mut Vec::new());
@@ -320,9 +278,9 @@ fn bracket_projection_respects_expression_positions() {
     }
     for sql in [
         "SELECT ARRAY [foo]",
-        "SELECT items [idx]",
-        "SELECT (items) [idx]",
-        "SELECT items[foo] [idx]",
+        "SELECT items[idx]",
+        "SELECT (items)[idx]",
+        "SELECT items[foo][idx]",
     ] {
         let mut masked = sql.as_bytes().to_vec();
         prepare(sql.as_bytes(), &mut masked, &mut Vec::new());
