@@ -4,11 +4,27 @@
 use super::*;
 
 fn table_key(table: &Symbol) -> String {
+    // Only a quoted identifier in the declaration name preserves case.
+    // A column with the same spelling must not affect the table lookup.
+    let Some(header) = re!(r"(?i)\btable\s+(?:if\s+not\s+exists\s+)?").find(&table.signature)
+    else {
+        return table.qualified_name.to_ascii_lowercase();
+    };
+    let mut spelling = table.signature[header.end()..].trim_start();
     table
         .qualified_name
         .split('.')
         .map(|part| {
-            if table.signature.contains(&format!("\"{part}\"")) {
+            let quote = spelling.chars().next().filter(|c| matches!(c, '"' | '`'));
+            let token = spelling.trim_start_matches(['"', '`']);
+            spelling = token
+                .strip_prefix(part)
+                .unwrap_or_default()
+                .trim_start_matches(['"', '`'])
+                .trim_start()
+                .trim_start_matches('.')
+                .trim_start();
+            if quote.is_some() {
                 part.to_owned()
             } else {
                 part.to_ascii_lowercase()
@@ -334,5 +350,27 @@ CREATE FUNCTION f() RETURNS int AS $$ SELECT id FROM items; $$ LANGUAGE plpython
             )],
         );
         assert!(edges.is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn truncate_is_a_write_and_quoted_column_does_not_change_table_case() {
+        let edges = dependencies(
+            true,
+            &[(
+                "truncate.sql",
+                r#"CREATE TABLE Foo ("Foo" int);
+CREATE VIEW v AS SELECT * FROM foo;
+TRUNCATE TABLE foo;
+CREATE FUNCTION clear_t() RETURNS void AS $$ TRUNCATE foo; $$ LANGUAGE SQL;"#,
+            )],
+        );
+        assert_eq!(edges.len(), 3, "{edges:?}");
+        assert_eq!(
+            edges
+                .iter()
+                .filter(|r| r.evidence[0].kind == "sql_write")
+                .count(),
+            2
+        );
     }
 }

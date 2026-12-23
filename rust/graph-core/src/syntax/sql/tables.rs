@@ -134,6 +134,9 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
                 ));
             }
         }
+        // The grammar inlines _truncate_statement directly under statement.
+        let truncate =
+            node.ty() == b"statement" && children.iter().any(|c| c.ty() == b"keyword_truncate");
         let mut previous = b"".as_slice();
         for child in &children {
             if child.ty() == b"object_reference" {
@@ -141,6 +144,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
                     b"column_definition" | b"constraint" if previous == b"keyword_references" => {
                         "sql_foreign_key"
                     }
+                    _ if truncate => "sql_write",
                     b"insert" | b"from" => "sql_write",
                     b"relation" if parent == b"update" => "sql_write",
                     b"relation" => "sql_read",
