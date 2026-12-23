@@ -136,6 +136,11 @@ fn skip_string(b: &[u8], i: usize) -> usize {
                 b'"' if templates.is_empty() => return j + 1,
                 b'"' => in_string = false,
                 b'\n' if templates.is_empty() => return j,
+                // `$${` and `%%{` are literal text, not template openers.
+                b'$' | b'%' if b.get(j + 1) == Some(&b[j]) => {
+                    j += 2;
+                    continue;
+                }
                 b'$' | b'%' if b.get(j + 1) == Some(&b'{') => {
                     templates.push(1);
                     in_string = false;
@@ -169,9 +174,9 @@ fn skip_heredoc(body: &str, i: usize) -> usize {
     let rest = rest.strip_prefix('-').unwrap_or(rest);
     let len = rest
         .bytes()
-        .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
         .count();
-    if len == 0 {
+    if len == 0 || rest.starts_with('-') {
         return i + 2;
     }
     let marker = &rest[..len];
@@ -716,5 +721,19 @@ mod tests {
         );
         let names: Vec<_> = attributes(&body).into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, ["a", "b"]);
+    }
+
+    #[test]
+    fn heredoc_marker_may_contain_hyphens() {
+        let body = "locals {\n  script = <<-USER-DATA\n    PORT=80\n  USER-DATA\n  name = \"x\"\n}";
+        let names: Vec<_> = attributes(body).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["script", "name"]);
+    }
+
+    #[test]
+    fn escaped_template_introducers_are_literal_text() {
+        let body = "locals {\n  prefix = \"$${\"\n  pct = \"%%{\"\n  name = \"x\"\n}";
+        let names: Vec<_> = attributes(body).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["prefix", "pct", "name"]);
     }
 }
