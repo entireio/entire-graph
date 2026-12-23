@@ -1,5 +1,11 @@
 [
   {
+    "name": "descendant policy reopens a child",
+    "policies": {".graphignore": "hidden/\n", "hidden/sub/.graphignore": "!keep.go\n"},
+    "files": ["hidden/sub/keep.go", "hidden/keep.go", "hidden/sub/drop.go"],
+    "want": ["hidden/sub/keep.go"]
+  },
+  {
     "name": "nested graph vendor opt-in",
     "policies": {"vendor/.graphignore": "!mine.go\n"},
     "files": ["vendor/mine.go", "vendor/theirs.go", "other/vendor/mine.go"],
