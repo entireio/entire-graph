@@ -2,8 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "f9833e81bd98",
   "strategy": "manual-commit",
-  "branch": "codex/3432-dotnet",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "docs/language-support.md",
     "internal/sem/language_matrix_test.go",
@@ -40,24 +39,31 @@
       "compact_transcript": "/f9/833e81bd98/0/transcript.jsonl",
       "content_hash": "/f9/833e81bd98/0/content_hash.txt",
       "prompt": "/f9/833e81bd98/0/prompt.txt"
+    },
+    {
+      "metadata": "/f9/833e81bd98/1/metadata.json",
+      "transcript": "/f9/833e81bd98/1/full.jsonl",
+      "compact_transcript": "/f9/833e81bd98/1/transcript.jsonl",
+      "content_hash": "/f9/833e81bd98/1/content_hash.txt",
+      "prompt": "/f9/833e81bd98/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 9126,
+    "input_tokens": 135837,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 2506300,
-    "output_tokens": 1222,
-    "api_call_count": 11
+    "cache_read_tokens": 11973864,
+    "output_tokens": 27516,
+    "api_call_count": 108
   },
   "redaction": {
-    "replacements": 86,
+    "replacements": 180,
     "layers": {
       "betterleaks": 23,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 63,
+      "entropy": 157,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
