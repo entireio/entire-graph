@@ -397,9 +397,36 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			}
 		}
 
-		// Support is content-aware: extensionless executables can still route to a
-		// parser through their shebang, so each existing side is classified
-		// independently.
+		// Both blob reads are done and the two tree-sitter parses below are the
+		// expensive half of this file, so re-ask before each one. Without this
+		// the worker runs a canceled or already-out-of-budget file to
+		// completion and the pipeline's deferred join waits for it.
+		if out, stop := abandon(); stop {
+			return out
+		}
+		beforeEntities, beforeLanguage, beforeStatus, parseErr := parser.parse(workerCtx, oldPath, before)
+		if parseErr != nil {
+			if out, stop := abandon(); stop {
+				return out
+			}
+			scan.err = parseErr
+			return scan
+		}
+		if out, stop := abandon(); stop {
+			return out
+		}
+		afterEntities, afterLanguage, afterStatus, parseErr := parser.parse(workerCtx, path, after)
+		if parseErr != nil {
+			if out, stop := abandon(); stop {
+				return out
+			}
+			scan.err = parseErr
+			return scan
+		}
+
+		// Use each parser's final language. A shebang can select a parser
+		// for an extensionless executable, and the Rust companion may
+		// reject an ambiguous .inc candidate after inspecting its contents.
 		//
 		// A side with no parser holds nothing in the graph — that is what "the
 		// graph does not index .txt" means — so a rename across the parser
@@ -410,10 +437,8 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		// does take Run out of every snapshot, and suppressing it left a consumer
 		// unable to retire the old compound-v1 IDs while the warning named only
 		// the head path. The marker below still says the comparison is one-sided.
-		_, beforeSupported := languageForContent(oldPath, before)
-		_, afterSupported := languageForContent(path, after)
-		beforeUnsupported := beforeOK && !beforeSupported
-		afterUnsupported := afterOK && !afterSupported
+		beforeUnsupported := beforeOK && beforeLanguage == ""
+		afterUnsupported := afterOK && afterLanguage == ""
 		if beforeUnsupported || afterUnsupported {
 			warningPath := path
 			detail := "head version has no supported parser"
@@ -470,32 +495,6 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			}
 		}
 
-		// Both blob reads are done and the two tree-sitter parses below are the
-		// expensive half of this file, so re-ask before each one. Without this
-		// the worker runs a canceled or already-out-of-budget file to
-		// completion and the pipeline's deferred join waits for it.
-		if out, stop := abandon(); stop {
-			return out
-		}
-		beforeEntities, beforeLanguage, beforeStatus, parseErr := parser.parse(workerCtx, oldPath, before)
-		if parseErr != nil {
-			if out, stop := abandon(); stop {
-				return out
-			}
-			scan.err = parseErr
-			return scan
-		}
-		if out, stop := abandon(); stop {
-			return out
-		}
-		afterEntities, afterLanguage, afterStatus, parseErr := parser.parse(workerCtx, path, after)
-		if parseErr != nil {
-			if out, stop := abandon(); stop {
-				return out
-			}
-			scan.err = parseErr
-			return scan
-		}
 		// The head side names the file as it now is, and a rename can cross
 		// extensions: mod.js -> mod.ts is one file whose language changed with
 		// its path. The graph indexes the head path under the head parser's

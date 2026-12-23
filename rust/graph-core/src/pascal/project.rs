@@ -200,7 +200,7 @@ impl<'a> Project<'a> {
         let mut root = None;
         // Nested routine bodies precede their parent's begin. Keep the span
         // of direct child declarations so each invocation is visited once.
-        let mut children = HashMap::<&str, (usize, usize)>::new();
+        let mut children = HashMap::<&str, Vec<(usize, usize)>>::new();
         let mut last = 0;
         for s in &f.symbols {
             let start = ts.partition_point(|t| t.offset < s.source_start_byte);
@@ -212,8 +212,8 @@ impl<'a> Project<'a> {
             if !s.container_id.is_empty() {
                 children
                     .entry(&s.container_id)
-                    .and_modify(|bounds| bounds.1 = bounds.1.max(end))
-                    .or_insert((start, end));
+                    .or_default()
+                    .push((start, end));
             }
             match s.kind.as_str() {
                 "unit" | "program" | "library" | "package" => {
@@ -259,12 +259,23 @@ impl<'a> Project<'a> {
         if let Some(root) = root {
             bodies.push((root, last, ts.len()));
         }
+        // Bodies are in source order. Keep outer bindings visible until
+        // their enclosing routine ends, with the innermost scope first.
+        let mut scopes = Vec::<(usize, HashMap<String, String>)>::new();
         for (from, start, end) in bodies {
-            let nested = children
-                .get(from.id.as_str())
-                .copied()
-                .filter(|(a, b)| *a > start && *b < end);
-            let body_start = nested.map_or(start, |(_, b)| b);
+            while scopes.last().is_some_and(|(limit, _)| *limit <= start) {
+                scopes.pop();
+            }
+            let mut locals = HashMap::new();
+            let mut body_start = start;
+            for &(first, last) in children.get(from.id.as_str()).into_iter().flatten() {
+                // Local variable declarations can also occur between a
+                // local type and the first nested routine.
+                if first > body_start && last < end {
+                    locals.extend(bindings(&ts[body_start..first]));
+                    body_start = last;
+                }
+            }
             let block = &ts[body_start..end];
             let Some(begin) = block
                 .iter()
@@ -272,10 +283,9 @@ impl<'a> Project<'a> {
             else {
                 continue;
             };
-            let mut locals = bindings(&block[..begin]);
-            if let Some((first, _)) = nested {
-                locals.extend(bindings(&ts[start..first]));
-            }
+            locals.extend(bindings(&block[..begin]));
+            scopes.push((end, locals));
+            let local = |name: &str| scopes.iter().rev().find_map(|(_, vars)| vars.get(name));
             let scope = from.qualified_name.to_lowercase();
             let owner = scope
                 .split('.')
@@ -299,8 +309,7 @@ impl<'a> Project<'a> {
                 }
                 let to = if let Some((receiver, method)) = name.rsplit_once('.') {
                     let recv = receiver.strip_prefix("self.").unwrap_or(receiver);
-                    let ty = locals
-                        .get(recv)
+                    let ty = local(recv)
                         .or_else(|| fields.get(owner)?.get(recv))
                         .or_else(|| globals.get(recv));
                     if receiver == "self" {
@@ -310,7 +319,7 @@ impl<'a> Project<'a> {
                     } else {
                         find(&name)
                     }
-                } else if locals.contains_key(&name) || globals.contains_key(&name) {
+                } else if local(&name).is_some() || globals.contains_key(&name) {
                     None
                 } else {
                     let mut current = scope.as_str();

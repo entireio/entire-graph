@@ -142,3 +142,57 @@ func TestPascalSharedExtensions(t *testing.T) {
 		}
 	}
 }
+
+func TestPascalIncludeDiffUsesCompanionClassification(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" && !RustEngineEnabled() {
+		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to the built companion")
+	}
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	write(t, repo, "php.inc", "<?php echo 1;")
+	write(t, repo, "asm.INC", "SECTION .text")
+	write(t, repo, "enter.inc", "#define VALUE 1")
+	write(t, repo, "leave.inc", "procedure Leave; begin Stop; end;")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "base")
+	base := rev(t, repo, "HEAD")
+
+	write(t, repo, "php.inc", "<?php echo 2;")
+	git(t, repo, "rm", "asm.INC")
+	write(t, repo, "c.inc", "#include <stdio.h>")
+	write(t, repo, "enter.inc", "function Enter: Integer; begin Result := 1; end;")
+	write(t, repo, "leave.inc", "SECTION .data")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "update includes")
+	result, err := AnalyzeGitRange(t.Context(), repo, base, rev(t, repo, "HEAD"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unsupported []string
+	for _, w := range result.Warnings {
+		if w.Code == "W_UNSUPPORTED_FILE" {
+			unsupported = append(unsupported, w.FilePath)
+		}
+	}
+	slices.Sort(unsupported)
+	if !slices.Equal(unsupported, []string{"asm.INC", "c.inc", "enter.inc", "leave.inc", "php.inc"}) {
+		t.Errorf("unsupported includes %v, warnings %+v", unsupported, result.Warnings)
+	}
+	if len(result.Files) != 2 {
+		t.Fatalf("expected only Pascal additions and removals, got %+v", result.Files)
+	}
+	for _, f := range result.Files {
+		status, change := "A", "added"
+		if f.Path == "leave.inc" {
+			status, change = "D", "removed"
+		} else if f.Path != "enter.inc" {
+			t.Fatalf("unexpected include %+v", f)
+		}
+		if f.Status != status || f.Language != "Pascal" || len(changeNamesByType(f, change)) != 1 {
+			t.Errorf("incorrect Pascal change %+v", f)
+		}
+	}
+}

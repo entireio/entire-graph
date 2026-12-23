@@ -2,7 +2,10 @@
 //! declaration syntax. Preserve spelling and byte ranges in public symbols.
 use crate::model::*;
 use regex::Regex;
-use std::{collections::HashSet, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 mod project;
 pub(crate) use project::Project;
 
@@ -247,12 +250,13 @@ fn header_end(ts: &[Token], start: usize) -> Option<usize> {
 // Calling conventions and other directives may precede external or
 // forward. Only consume recognized directives so a local declaration or
 // nested routine cannot determine whether its enclosing routine has a body.
-fn routine_directives(ts: &[Token], header: usize) -> Option<(usize, bool)> {
+fn routine_directives(ts: &[Token], header: usize) -> Option<(usize, Option<usize>)> {
     let mut end = header;
     while let Some(token) = ts.get(end + 1) {
         match token.text.to_ascii_lowercase().as_str() {
-            "external" | "forward" => return Some((header_end(ts, end + 1)?, true)),
+            "external" | "forward" => return Some((header_end(ts, end + 1)?, Some(end + 1))),
             "cdecl" | "stdcall" | "safecall" | "register" | "pascal" | "syscall" | "mwpascal"
+            | "winapi" | "export" | "far" | "near" | "noreturn" | "unsafe" | "local"
             | "cppdecl" | "varargs" | "overload" | "reintroduce" | "inline" | "assembler"
             | "static" | "virtual" | "dynamic" | "abstract" | "override" | "final"
             | "deprecated" | "platform" | "experimental" | "library" | "message" => {
@@ -261,7 +265,52 @@ fn routine_directives(ts: &[Token], header: usize) -> Option<(usize, bool)> {
             _ => break,
         }
     }
-    Some((end, false))
+    Some((end, None))
+}
+
+// Match prototypes to definitions by qualified name and parameter types.
+// Parameter names, defaults, casing and whitespace can differ between them.
+fn parameter_types(ts: &[Token]) -> Vec<(usize, String)> {
+    let mut params = Vec::new();
+    if !ts.first().is_some_and(|t| t.is("(")) {
+        return params;
+    }
+    let mut depth = 0;
+    let mut start = 1;
+    for j in start..ts.len() {
+        match ts[j].text {
+            "(" => depth += 1,
+            ")" if depth > 0 => depth -= 1,
+            ";" | ")" if depth == 0 => {
+                let group = &ts[start..j];
+                if !group.is_empty() {
+                    let colon = group.iter().position(|t| t.is(":")).unwrap_or(group.len());
+                    let count = 1 + group[..colon].iter().filter(|t| t.is(",")).count();
+                    let modifier = group.first().filter(|t| {
+                        t.is("var") || t.is("const") || t.is("out") || t.is("constref")
+                    });
+                    let ty = modifier
+                        .into_iter()
+                        .chain(group.iter().skip(colon + 1).take_while(|t| !t.is("=")))
+                        .map(|t| t.text.to_lowercase())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    // A,B: T and A: T; B: T describe the same overload.
+                    if let Some((n, _)) = params.last_mut().filter(|(_, prev)| *prev == ty) {
+                        *n += count;
+                    } else {
+                        params.push((count, ty));
+                    }
+                }
+                if ts[j].is(")") {
+                    break;
+                }
+                start = j + 1;
+            }
+            _ => {}
+        }
+    }
+    params
 }
 
 fn block_end(ts: &[Token], start: usize) -> Option<usize> {
@@ -351,6 +400,8 @@ impl Parser<'_> {
         }
         let mut interface = false;
         let mut implementation = None;
+        let mut external = HashSet::new();
+        let mut params = HashMap::new();
         // Keep enclosing routines pending while visiting local declarations.
         // Bound name growth and hashing work on malformed nesting.
         let mut pending = Vec::<Routine>::new();
@@ -413,7 +464,8 @@ impl Parser<'_> {
                         && !self.token(i + 1).is("of")
                         && (i == 0 || !matches!(ts[i - 1].text, "=" | ":")) =>
                 {
-                    let mut name = declared_name(ts, &mut (i + 1));
+                    let mut args = i + 1;
+                    let mut name = declared_name(ts, &mut args);
                     let mut kind = keyword;
                     if let Some((parent, _)) = &owner {
                         name = format!("{parent}.{name}");
@@ -423,9 +475,13 @@ impl Parser<'_> {
                     } else if name.contains('.') {
                         kind = "method".into();
                     }
-                    let h = header_end(ts, i)?;
-                    let (directives_end, bodyless) = routine_directives(ts, h)?;
-                    if interface || owner.is_some() || bodyless {
+                    let h = header_end(ts, args)?;
+                    params.insert(t.offset, parameter_types(&ts[args..h]));
+                    let (directives_end, terminal) = routine_directives(ts, h)?;
+                    if terminal.is_some_and(|index| ts[index].is("external")) {
+                        external.insert(t.offset);
+                    }
+                    if interface || owner.is_some() || terminal.is_some() {
                         self.push(&kind, name, i, h, directives_end, true);
                     } else {
                         if pending.len() >= 64 {
@@ -463,31 +519,26 @@ impl Parser<'_> {
             );
         }
         self.out.sort_by_key(|e| e.source_start_byte);
-        if let Some(boundary) = implementation {
-            let public: HashSet<_> = self
-                .out
-                .iter()
-                .take_while(|e| e.source_start_byte < boundary)
-                .map(|e| e.name.to_lowercase())
-                .collect();
-            for e in self
-                .out
-                .iter_mut()
-                .filter(|e| e.source_start_byte > boundary)
-            {
-                e.local = !public.contains(&e.name.to_lowercase());
+        // External declarations are definitions despite having no local
+        // body. Only their own matching prototypes should disappear.
+        let key = |e: &Entity| (e.name.to_lowercase(), params.get(&e.source_start_byte));
+        let mut public = HashSet::new();
+        let mut defs = HashSet::new();
+        for e in &mut self.out {
+            if let Some(boundary) = implementation {
+                if e.source_start_byte < boundary {
+                    public.insert(key(e));
+                } else {
+                    e.local = !public.contains(&key(e));
+                }
+            }
+            if !e.bodyless || external.contains(&e.source_start_byte) {
+                defs.insert(key(e));
             }
         }
-        // Prefer implementations over duplicate interface/class prototypes.
-        // Retain pure interface methods and external declarations.
-        let defs: HashSet<_> = self
-            .out
-            .iter()
-            .filter(|e| !e.bodyless)
-            .map(|e| e.name.to_lowercase())
-            .collect();
-        self.out
-            .retain(|e| !e.bodyless || !defs.contains(&e.name.to_lowercase()));
+        self.out.retain(|e| {
+            !e.bodyless || external.contains(&e.source_start_byte) || !defs.contains(&key(e))
+        });
         Some(())
     }
 }

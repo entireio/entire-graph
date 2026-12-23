@@ -309,3 +309,84 @@ fn separate_implementation_uses_pascal_owner_lookup() {
     assert_eq!(inv.files[1].symbols[0].container_id, class);
     assert_eq!(containers, [class]);
 }
+
+#[test]
+fn nested_routines_inherit_and_shadow_receiver_bindings() {
+    let source = r"program App;
+type
+  TWorker = class procedure Run; end;
+  TOther = class procedure Run; end;
+procedure TWorker.Run; begin end;
+procedure TOther.Run; begin end;
+var worker: TOther;
+procedure Outer(worker: TWorker);
+  type TLocal = record count: Integer; end;
+  var other: TOther;
+  procedure Inner;
+    procedure Deep; begin other.Run; end;
+  begin worker.Run; end;
+  procedure Shadow(worker: TOther); begin worker.Run; end;
+  procedure Sibling; begin worker.Run; end;
+begin end;
+procedure Outside; begin worker.Run; end;
+begin end.";
+    let inv = workspace(&[("app.dpr", source)]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("Outer.Inner".into(), "TWorker.Run".into()),
+            ("Outer.Inner.Deep".into(), "TOther.Run".into()),
+            ("Outer.Shadow".into(), "TOther.Run".into()),
+            ("Outer.Sibling".into(), "TWorker.Run".into()),
+            ("Outside".into(), "TOther.Run".into()),
+        ]
+    );
+}
+
+#[test]
+fn implemented_overload_keeps_external_alternative_ambiguous() {
+    let source = r"unit Tools;
+interface
+procedure Run(x: Integer = 0); overload;
+procedure Run(x,y: String); overload;
+implementation
+procedure Run(X: string; Y: String); overload; external 'lib';
+procedure Run(x: INTEGER); overload; begin end;
+procedure UseIt; begin Run('a', 'b'); end;
+end.";
+    let inv = workspace(&[("tools.pas", source)]);
+    let routines: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .filter(|s| s.name == "Run")
+        .map(|s| (s.start_line, s.bodyless, s.local))
+        .collect();
+    assert_eq!(routines, [(6, true, false), (7, false, false)]);
+    assert!(links(&inv, "CALLS").is_empty());
+}
+
+#[test]
+fn legacy_directives_preserve_external_and_forward_declarations() {
+    for directive in [
+        "winapi", "export", "far", "near", "noreturn", "unsafe", "local",
+    ] {
+        let source = format!(
+            "program App;
+function GetTickCount: DWORD; {directive}; external kernel32;
+procedure Later; {directive}; forward;
+procedure Execute; begin GetTickCount; Later; end;
+procedure Later; begin end;
+begin Execute; end."
+        );
+        let inv = workspace(&[("app.dpr", &source)]);
+        assert_eq!(
+            links(&inv, "CALLS"),
+            [
+                ("Execute".into(), "GetTickCount".into()),
+                ("Execute".into(), "Later".into()),
+                ("App".into(), "Execute".into()),
+            ],
+            "{directive}"
+        );
+    }
+}
