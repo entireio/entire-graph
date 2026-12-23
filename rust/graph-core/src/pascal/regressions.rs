@@ -623,3 +623,94 @@ end.";
         ]
     );
 }
+
+#[test]
+fn recursive_procedures_and_function_result_reads_are_distinct() {
+    let source = r"program App;
+type TJob = class
+  procedure Retry;
+  function Value: Integer;
+end;
+procedure Retry;
+begin if Failed then Retry; Retry(); end;
+function Value: Integer;
+begin Value := 1; WriteLn(Value); Result := Value(); end;
+procedure TJob.Retry;
+begin if Failed then Retry; Self.Retry(); end;
+function TJob.Value: Integer;
+begin Value := 1; WriteLn(Value); Result := Value(); end;
+begin end.";
+    let inv = workspace(&[("app.dpr", source)]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("Retry".into(), "Retry".into()),
+            ("Retry".into(), "Retry".into()),
+            ("Value".into(), "Value".into()),
+            ("TJob.Retry".into(), "TJob.Retry".into()),
+            ("TJob.Retry".into(), "TJob.Retry".into()),
+            ("TJob.Value".into(), "TJob.Value".into()),
+        ]
+    );
+}
+
+#[test]
+fn inherited_methods_follow_receiver_types_across_units_and_stop_at_overrides() {
+    let base = r"unit Base;
+interface
+type TBase = class procedure Run; virtual; end;
+implementation
+procedure TBase.Run; begin end;
+end.";
+    let child = r"unit Children;
+interface
+uses Base;
+type
+  TMiddle = class(TBase) end;
+  TChild = class(TMiddle)
+    Worker: TMiddle;
+    procedure Execute;
+  end;
+  TOverride = class(TChild) procedure Run; override; end;
+implementation
+procedure TChild.Execute;
+var C: TChild;
+begin C.Run(); Worker.Run; Self.Worker.Run; Self.Run; Run; inherited Run; end;
+procedure TOverride.Run; begin inherited Run; end;
+end.";
+    let app = r"program App; uses Children;
+var C: TChild; O: TOverride;
+begin C.Run(); O.Run(); end.";
+    let inv = workspace(&[
+        ("base.pas", base),
+        ("children.pas", child),
+        ("app.dpr", app),
+    ]);
+    let mut expected = vec![("TChild.Execute".into(), "TBase.Run".into()); 6];
+    expected.extend([
+        ("TOverride.Run".into(), "TBase.Run".into()),
+        ("App".into(), "TBase.Run".into()),
+        ("App".into(), "TOverride.Run".into()),
+    ]);
+    assert_eq!(links(&inv, "CALLS"), expected);
+}
+
+#[test]
+fn ambiguous_overrides_and_cycles_never_fall_through_to_a_base_method() {
+    let source = r"program App;
+type
+  TBase = class procedure Run; end;
+  TChild = class(TBase)
+    procedure Run(N: Integer); overload;
+    procedure Run(S: String); overload;
+  end;
+  TOne = class(TTwo) end;
+  TTwo = class(TOne) end;
+procedure TBase.Run; begin end;
+procedure TChild.Run(N: Integer); begin end;
+procedure TChild.Run(S: String); begin end;
+var C: TChild; O: TOne;
+begin C.Run(1); O.Run(); end.";
+    let inv = workspace(&[("app.dpr", source)]);
+    assert!(links(&inv, "CALLS").is_empty());
+}
