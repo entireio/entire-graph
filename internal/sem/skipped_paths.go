@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -145,24 +146,97 @@ func inTreeLinkTarget(link, target string) string {
 // built-in directory rule and unrecognised extensions from the listing, and
 // size and minified skips from the snapshot's own partial failures.
 func CommittedSkipReport(ctx context.Context, repo string, opts ProviderSnapshotOptions, failures []PartialFailure) (SkipReport, error) {
+	report, sc, err := committedSkips(ctx, repo, opts, failures)
+	if sc.close != nil {
+		_ = sc.close()
+	}
+	return report, err
+}
+
+// maxSkippedMentions bounds how many skipped files a lookup miss names.
+const maxSkippedMentions = 5
+
+// SkippedNameMentions names the skipped committed files that contain name as
+// a whole word, for a lookup that found no definition: the name may be
+// defined in a file the graph left out. Submodules, nested repositories and
+// symlinks have no content of their own in the tree and are not searched. At
+// most maxSkippedMentions paths are returned.
+func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshotOptions, name string) ([]SkippedPath, error) {
+	word := mentionWord(name)
+	if word == "" {
+		return nil, nil
+	}
+	report, sc, err := committedSkips(ctx, repo, opts, nil)
+	if sc.close != nil {
+		defer sc.close()
+	}
+	if err != nil {
+		return nil, err
+	}
+	byPath := make(map[string]SkippedPath)
+	var files []string
+	for _, s := range report.Paths {
+		switch s.Reason {
+		case SkipBuiltinDirectoryRule, SkipUnrecognizedExtension:
+			byPath[s.Path] = s
+			files = append(files, s.Path)
+		}
+	}
+	if len(files) == 0 {
+		return nil, nil
+	}
+	candidates, err := gitutil.GrepTreePathsInFiles(ctx, sc.absRepo, sc.commit, []string{word}, files)
+	if err != nil {
+		return nil, err
+	}
+	pattern := regexp.MustCompile(`(^|[^A-Za-z0-9_$])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_$])`)
+	var mentions []SkippedPath
+	for _, path := range candidates {
+		if content, ok := sc.read(path); !ok || !pattern.MatchString(content) {
+			continue
+		}
+		mentions = append(mentions, byPath[path])
+		if len(mentions) == maxSkippedMentions {
+			break
+		}
+	}
+	return mentions, nil
+}
+
+// mentionWord is the identifier a lookup names: the last identifier in a
+// qualified name such as pkg.Type.Method or a::b.
+func mentionWord(name string) string {
+	end := len(name)
+	for end > 0 && !mentionByte(name[end-1]) {
+		end--
+	}
+	start := end
+	for start > 0 && mentionByte(name[start-1]) {
+		start--
+	}
+	return name[start:end]
+}
+
+func mentionByte(b byte) bool {
+	return b == '_' || b == '$' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
+}
+
+func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptions, failures []PartialFailure) (SkipReport, sourceContext, error) {
 	opts.Worktree = false
 	opts.OnlyFiles = nil
 	sc, err := prepareSource(ctx, repo, opts)
 	if err != nil {
-		return SkipReport{}, err
-	}
-	if sc.close != nil {
-		defer sc.close()
+		return SkipReport{}, sourceContext{}, err
 	}
 	if sc.commit == "" {
-		return SkipReport{}, errors.New("skip report needs a committed HEAD")
+		return SkipReport{}, sc, errors.New("skip report needs a committed HEAD")
 	}
 	skipped := append([]SkippedPath(nil), sc.skipped...)
 	// An untracked listing too large to read is not a reason to withhold the
 	// rest of the report; nested repositories are then not named.
 	nested, err := gitutil.ListUntrackedNestedRepositories(ctx, sc.absRepo)
 	if err != nil && !errors.Is(err, gitutil.ErrWorktreeListingTruncated) {
-		return SkipReport{}, err
+		return SkipReport{}, sc, err
 	}
 	for _, dir := range nested {
 		if sc.ignores.Ignored(dir, true) {
@@ -196,7 +270,7 @@ func CommittedSkipReport(ctx context.Context, repo string, opts ProviderSnapshot
 			skipped = append(skipped, SkippedPath{Path: failure.FilePath, Reason: SkipMinified, Detail: failure.Detail})
 		}
 	}
-	return newSkipReport(skipped), nil
+	return newSkipReport(skipped), sc, nil
 }
 
 func newSkipReport(skipped []SkippedPath) SkipReport {

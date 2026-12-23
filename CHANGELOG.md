@@ -26,6 +26,9 @@ auto-generated notes on
   `--ignore-file`, `.graphignore` or `.gitignore`, brings back a committed
   directory the built-in vendored-directory rule skips.
 
+- When `def`, `neighbors` or a one-word `query` finds nothing, it names the
+  skipped files that contain the name (`skipped_mentions` in JSON).
+
 - `impact --depth N` for N above two and `impact --depth all` trace incoming
   dependencies and show paths to covering tests. Depths one and two keep
   the existing overview. Use `--max-nodes`, `--max-edges`, `--max-paths` and

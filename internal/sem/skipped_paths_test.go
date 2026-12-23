@@ -19,3 +19,11 @@ func TestInTreeLinkTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestMentionWord(t *testing.T) {
+	for in, want := range map[string]string{"Vend": "Vend", "pkg.Type.Method": "Method", "a::b": "b", "Foo()": "Foo", "": "", "...": ""} {
+		if got := mentionWord(in); got != want {
+			t.Errorf("mentionWord(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -170,3 +170,29 @@ func writeSkippedPath(out io.Writer, skipped sem.SkippedPath) {
 	}
 	fmt.Fprintln(out)
 }
+
+// skippedMentions is the best-effort hint for a lookup that matched nothing:
+// the skipped committed files that contain name. A failure to compute it
+// leaves the answer as it was.
+func skippedMentions(ctx context.Context, repo string, ignoreFiles, includeFiles []string, profile sem.Profile, name string) []sem.SkippedPath {
+	mentions, err := sem.SkippedNameMentions(ctx, repo, sem.ProviderSnapshotOptions{
+		NoNetwork:    true,
+		IgnoreFiles:  ignoreFiles,
+		IncludeFiles: includeFiles,
+		Profile:      profile,
+	}, name)
+	if err != nil {
+		return nil
+	}
+	return mentions
+}
+
+func writeSkippedMentions(out io.Writer, name string, mentions []sem.SkippedPath) {
+	if len(mentions) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "%q appears in %d file(s) the graph skips, so it may be defined there:\n", termsafe.Line(name), len(mentions))
+	for _, m := range mentions {
+		fmt.Fprintf(out, "  %s (%s)\n", termsafe.Line(m.Path), termsafe.Line(m.Reason))
+	}
+}

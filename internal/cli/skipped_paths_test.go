@@ -206,3 +206,29 @@ func TestCommittedSymlinkImportResolvesToTarget(t *testing.T) {
 		t.Fatal("a symlink was indexed as a file")
 	}
 }
+
+func TestLookupMissNamesSkippedFiles(t *testing.T) {
+	repo := skipFixture(t)
+	for _, args := range [][]string{
+		{"def", "--repo", repo, "--head"},
+		{"neighbors", "--repo", repo, "--head", "--format", "agent", "--symbol"},
+		{"query", "--repo", repo, "--head", "--format", "agent", "--query"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			text := runGraph(t, repo, append(args, "Vend")...)
+			for _, want := range []string{`"Vend" appears in 3 file(s) the graph skips`, "  vendor/x/v.go (builtin_directory_rule)"} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("miss output missing %q:\n%s", want, text)
+				}
+			}
+			// A name defined nowhere gets no mention.
+			if text := runGraph(t, repo, append(args, "Nowhere")...); strings.Contains(text, "the graph skips") {
+				t.Fatalf("unrelated miss named skipped files:\n%s", text)
+			}
+		})
+	}
+	// Control: a name that is indexed is answered without the note.
+	if text := runGraph(t, repo, "def", "--repo", repo, "--head", "Main"); strings.Contains(text, "the graph skips") {
+		t.Fatalf("hit carried a skipped-file note:\n%s", text)
+	}
+}

@@ -419,6 +419,11 @@ The built-in directory rule yields to a rule that names the directory: an
 `--ignore-file`, `.graphignore` or a committed `.gitignore`. In an include file
 `!` excludes, so `!vendor/` there keeps the directory out.
 
+When `def`, `neighbors` or a one-word `query` finds nothing, it names up to five
+skipped committed files (built-in directory rule or unrecognised extension) that
+contain the name as a whole word, since it may be defined there. `def` and
+`neighbors` JSON carry the same list as `skipped_mentions`.
+
 `cache_freshness` is `matching_index`, `built`, or `rebuilt`; `index_cache_hit`,
 `commit`, `tree`, `profile` and `index_latency_ms` provide the underlying evidence.
 Freshness means a matching committed tree, provider, profile and indexing policy,
