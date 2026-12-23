@@ -1,0 +1,16 @@
+<task-notification>
+<task-id>bql9s1hfy</task-id>
+<tool-use-id>toolu_01LEJrwbAiYssFNj3Cs2HTH5</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/bql9s1hfy.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+A second cold reviewer confirmed your `declare global` fix and left three findings open on trail #3459, each with a reproduction as a reply (read all three with `entire trail finding show`): `01MAJHGXHHJ4`, `01MAJHF9T0FD`, `01MAJHGXH692`. In each, the branch drops a correct edge `main` emits. The reviewer names the fix as two changes; do exactly these, in one commit:
+
+1. `js_module` in `rust/graph-core/src/edges/full_calls/direct.rs`: count an `import` or `export` statement only at bracket depth 0 (outside any `{`, `(` or `[`) in the comment- and string-blanked code. Positive controls to add to the test: a classic script whose object has an `export() {}` method or an `export:` key next to a plain function; a global typings file with `declare namespace NodeJS { export interface ProcessEnv ... }` plus `declare function gtag()`; two files using `namespace ts { export function createScanner() }` across files. Each must keep `main`'s edge.
+2. The Python branch of `unbound_visible`: also accept a target when a module that `star_imported` already walks has a named `from m import name [as alias]` binding that resolves to that target. Positive control: `core.py` defines `coreHelper`; `facade.py` does `from core import coreHelper`; `caller.py` does `from facade import *` and calls `coreHelper()`.
+
+Also tighten the two CHANGELOG sentences the reviewer mentions (callback parameters; the `declare global` exception) so they claim only what is true. Every existing negative case must still pass, and each new control must fail without its change. Merge `origin/main` only if the branch conflicts (rerere off, no rebase, no force-push). Push, wait for CI (poll at most once a minute), resolve the three findings with the commit. Do not run `rerun-review`; do not start another round. Reply in under 25 lines: the commit, the controls, head, CI, open findings, `entire trail sessions 3459`.
