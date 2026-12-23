@@ -475,3 +475,29 @@ class Box<T> {
     want.dedup();
     assert_eq!(edges, want);
 }
+
+#[test]
+fn typescript_type_queries_name_the_value() {
+    let edges = type_edges(
+        "TypeScript",
+        &[(
+            "box.ts",
+            r#"export class T {}
+export class Box<T> {
+  get(): typeof T { return T }
+  mixed(x: T): typeof T { return T }
+  bare(x: T): T { return x }
+}
+"#,
+        )],
+    );
+    // `typeof T` reads the class T from the value namespace, never the parameter.
+    let mut want = vec![
+        "Box.get RETURNS_TYPE T".to_string(),
+        "Box.get USES_TYPE T".to_string(),
+        "Box.mixed RETURNS_TYPE T".to_string(),
+        "Box.mixed USES_TYPE T".to_string(),
+    ];
+    want.sort();
+    assert_eq!(edges, want);
+}

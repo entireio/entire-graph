@@ -160,6 +160,19 @@ fn qualified<'a, 'b>(
     }
     result
 }
+// Whether `text` holds the TypeScript type query `typeof name`.
+fn type_query(text: &str, name: &str) -> bool {
+    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
+    let bytes = text.as_bytes();
+    text.match_indices("typeof").any(|(i, kw)| {
+        let rest = &text[i + kw.len()..];
+        let operand = rest.trim_start();
+        !bytes.get(i.wrapping_sub(1)).is_some_and(word)
+            && operand.len() < rest.len()
+            && operand.starts_with(name)
+            && !operand.as_bytes().get(name.len()).is_some_and(word)
+    })
+}
 fn select<'a>(
     s: &Symbol,
     name: &str,
@@ -303,7 +316,8 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 };
                 let mut visit = |text: &str, name: &str, kind: &'static str, reason: &str| {
                     // A bound name is the parameter, but `module.Name` beside it
-                    // still names the imported type.
+                    // still names the imported type, and a TypeScript `typeof
+                    // Name` reads the value of that name.
                     let mut bound = None;
                     if !test && !apex && type_parameter(f, s, name, scopes) {
                         let modules: Vec<_> = qualifiers(text, bindings)
@@ -311,10 +325,11 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             .filter(|(n, _)| *n == name)
                             .map(|(_, m)| m)
                             .collect();
-                        if modules.is_empty() {
+                        if !modules.is_empty() {
+                            bound = Some(modules);
+                        } else if !(s.language == "TypeScript" && type_query(text, name)) {
                             return;
                         }
-                        bound = Some(modules);
                     }
                     let target = if apex {
                         let owner = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
