@@ -439,3 +439,28 @@ class Callers { String call(C c) { return c.f(); } }
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(calls[0].0, "J.f");
 }
+
+#[test]
+fn interface_fanout_stops_collecting_past_the_cap() {
+    let implementers = 5 * INTERFACE_FANOUT_CAP;
+    let mut source = String::from("interface Pet { String owner(); }\n");
+    for i in 0..implementers {
+        source.push_str(&format!(
+            "class Pet{i} implements Pet {{ public String owner() {{ return \"{i}\"; }} }}\n"
+        ));
+    }
+    source.push_str("class Callers { String callPet(Pet p) { return p.owner(); } }\n");
+    DESCENDANT_LOOKUPS.with(|n| n.set(0));
+    let all = relations("Java", &[("App.java", &source)]);
+    let lookups = DESCENDANT_LOOKUPS.with(|n| n.get());
+    assert_eq!(
+        edges(&all, "CALLS", "Callers.callPet"),
+        [("Pet.owner", 0.83)]
+    );
+    // One interface call: the walk stops at the ninth implementation instead
+    // of visiting all forty.
+    assert!(
+        (1..=INTERFACE_FANOUT_CAP + 1).contains(&lookups),
+        "{lookups} subtypes examined for {implementers} implementers"
+    );
+}

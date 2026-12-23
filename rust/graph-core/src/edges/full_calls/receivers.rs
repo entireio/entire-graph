@@ -89,7 +89,7 @@ impl<'a> Index<'a> {
         None
     }
     fn implementation(&self, owner: &str, name: &str) -> Option<&'a Symbol> {
-        match self.descendant_methods(owner, name)[..] {
+        match self.descendant_methods(owner, name, 1, |_| true)[..] {
             [only] => Some(only),
             _ => None,
         }
@@ -107,11 +107,9 @@ impl<'a> Index<'a> {
         if declared.is_some_and(is_static) {
             return Vec::new();
         }
-        let mut result: Vec<&Symbol> = self
-            .descendant_methods(owner, name)
-            .into_iter()
-            .filter(|m| declared.is_none_or(|d| d.id != m.id) && !m.bodyless && !is_static(m))
-            .collect();
+        let mut result = self.descendant_methods(owner, name, INTERFACE_FANOUT_CAP, |m| {
+            declared.is_none_or(|d| d.id != m.id) && !m.bodyless && !is_static(m)
+        });
         if result.len() > INTERFACE_FANOUT_CAP {
             return Vec::new();
         }
@@ -119,19 +117,33 @@ impl<'a> Index<'a> {
         result
     }
     /// The distinct methods named `name` that the subtypes of `owner`
-    /// declare or inherit.
-    fn descendant_methods(&self, owner: &str, name: &str) -> Vec<&'a Symbol> {
+    /// declare or inherit and `keep` accepts. The walk stops at the first
+    /// one past `limit`, so a caller that rejects more than `limit` targets
+    /// pays for `limit + 1` of them, however many subtypes there are.
+    fn descendant_methods(
+        &self,
+        owner: &str,
+        name: &str,
+        limit: usize,
+        keep: impl Fn(&Symbol) -> bool,
+    ) -> Vec<&'a Symbol> {
         let mut stack = vec![(owner, 0)];
         let mut seen = HashSet::new();
+        let mut ids = HashSet::new();
         let mut result: Vec<&Symbol> = Vec::new();
         while let Some((o, depth)) = stack.pop() {
             if depth > 16 || !seen.insert(o) {
                 continue;
             }
             for &child in self.children.get(o).into_iter().flatten() {
+                #[cfg(test)]
+                DESCENDANT_LOOKUPS.with(|n| n.set(n.get() + 1));
                 if let Some((m, _)) = self.lookup(child, name) {
-                    if result.iter().all(|s| s.id != m.id) {
+                    if keep(m) && ids.insert(m.id.as_str()) {
                         result.push(m);
+                        if result.len() > limit {
+                            return result;
+                        }
                     }
                 }
                 stack.push((child, depth + 1));
@@ -205,6 +217,11 @@ impl<'a> Index<'a> {
 // Past this many implementations an interface call is left at the
 // interface method, as the Go resolver does.
 const INTERFACE_FANOUT_CAP: usize = 8;
+#[cfg(test)]
+thread_local! {
+    // Subtypes examined by descendant_methods, so tests can bound its work.
+    pub(super) static DESCENDANT_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 fn is_static(method: &Symbol) -> bool {
     re!(r"(?:^|\s)static\s").is_match(&method.signature)
 }

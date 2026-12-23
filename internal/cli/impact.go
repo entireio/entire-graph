@@ -647,17 +647,16 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	// through it (impact_through.go): a method the focus overrides, or a member
 	// of a focus type. Those callers are labelled with the symbol they go
 	// through. An entry is never more certain than the weakest hop that reached
-	// it, so a caller of a partial caller is at best partial.
+	// it, so a caller of a partial caller is at best partial. Those symbols are
+	// not callers of one another: a super call or a call between members never
+	// dispatches to the focus. One that calls the focus itself, or a caller of
+	// it, is still listed.
 	type callerNode struct {
 		id     string
 		name   string
 		detail string
 		state  sem.EvidenceState
 	}
-	//
-	// Those symbols are not callers of one another: a super call or a call
-	// between members never dispatches to the focus. One that calls the focus
-	// itself, or a caller of it, is still listed.
 	callers := make([]impactEntry, 0)
 	seenCaller := map[string]bool{focus.ID: true}
 	frontier := []callerNode{{id: focus.ID, state: sem.EvidenceConfirmed}}
