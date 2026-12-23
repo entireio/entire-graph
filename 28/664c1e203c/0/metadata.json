@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "28664c1e203c",
+  "session_id": "01a2a111-5553-7ac2-8d9b-9d36dea59f5c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T12:18:46.695646Z",
+  "branch": "codex/3424-declarations",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/rust-engine.md",
+    "internal/sem/golden_test.go",
+    "internal/sem/rust_provider_test.go",
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "internal/sem/testdata/rust-provider.ndjson.golden",
+    "internal/sem/testdata/rust-streams.golden",
+    "internal/sem/testdata/rust-vue-helpdesk.ndjson.golden"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 10712,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2126815,
+    "output_tokens": 3254,
+    "api_call_count": 10,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 420,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 388,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 2
+  }
+}
