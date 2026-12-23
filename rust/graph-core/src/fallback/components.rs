@@ -129,11 +129,34 @@ fn template_end<'a>(
     // JSX text is not JS. Remember the delimiter depth for each open tag
     // so a child expression can temporarily re-enter JS and nest more tags.
     let mut children = Vec::new();
+    // Each ${...} re-enters the JS scanner until its matching brace.
+    // Track depths explicitly so nested templates never recurse.
+    let mut interpolations = Vec::new();
+    let mut literal = false;
     let bytes = src.as_bytes();
     let (mut i, mut depth, mut operand) = (0, 0usize, true);
     let word = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$') || !b.is_ascii();
     while i < bytes.len() {
         let b = bytes[i];
+        if literal {
+            match b {
+                b'\\' => i += 1,
+                b'`' => {
+                    literal = false;
+                    operand = false;
+                }
+                b'$' if bytes.get(i + 1) == Some(&b'{') => {
+                    i += 1;
+                    depth += 1;
+                    interpolations.push(depth);
+                    literal = false;
+                    operand = true;
+                }
+                _ => (),
+            }
+            i += 1;
+            continue;
+        }
         let js = separator == b'}' || depth > 0;
         let child = children.last() == Some(&depth);
         if b == b'<' && (child || operand) {
@@ -206,7 +229,8 @@ fn template_end<'a>(
                 }
                 operand = false;
             }
-            b'\'' | b'"' | 96 => {
+            b'`' => literal = true,
+            b'\'' | b'"' => {
                 i += 1;
                 while *bytes.get(i)? != b {
                     if bytes[i] == b'\\' {
@@ -221,6 +245,13 @@ fn template_end<'a>(
                 operand = true;
             }
             b'}' | b')' | b']' => {
+                if interpolations.last() == Some(&depth) {
+                    if b != b'}' {
+                        return None;
+                    }
+                    interpolations.pop();
+                    literal = true;
+                }
                 depth = depth.saturating_sub(1);
                 operand = false;
             }
@@ -757,13 +788,21 @@ mod tests {
 
     #[test]
     fn markup_truncation_before_script_is_a_partial_failure() {
-        for malformed in ["<div title='open>", "{unclosed"] {
+        for malformed in [
+            "<div title='open>",
+            "{unclosed",
+            r#"{`outer ${`inner`} }"#,
+            r#"{`outer ${`inner` `}"#,
+            r#"{`outer ${`inner ${foo}`}"#,
+            r#"{`outer ${`inner`)`}"#,
+        ] {
             let page = file(
                 "Page.svelte",
                 "Svelte",
                 &format!("{malformed}\n<script>function lost() {{}}</script>"),
             );
             let (result, _) = parse(&page);
+            assert!(!result.entities.iter().any(|s| s.name == "lost"));
             assert!(result
                 .failures
                 .iter()
@@ -827,8 +866,68 @@ mod tests {
     }
 
     #[test]
-    fn regex_literals_and_optional_end_tags_do_not_hide_component_scripts() {
+    fn nested_templates_keep_script_calls_and_render_locations() {
+        let source = concat!(
+            "<script>\nimport Card from './Card.svelte'\n",
+            "import { run } from './api'\nfunction save() { run() }\n</script>\n",
+            r#"<p>{`outer ${`{`}`}</p>"#,
+            "\n",
+            r#"<div title={`é ${`<Card/> ${run()}`}`}></div>"#,
+            "\n",
+            "<Card/>",
+        );
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![
+                    file("Page.svelte", "Svelte", source),
+                    file("Card.svelte", "Svelte", "<p/>"),
+                    file("api.ts", "TypeScript", "export function run() {}"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let page = &inv.files[0];
+            assert!(page
+                .symbols
+                .iter()
+                .any(|s| s.name == "save" && s.start_line == 4));
+            assert_eq!(
+                page.template_tags,
+                [(source.rfind('<').unwrap(), 8, "Card".into())]
+            );
+            let mut calls = vec![];
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r)
+                }
+            });
+            assert_eq!(calls.len(), 2, "{calls:?}");
+            for (from, to, line) in [
+                (":function:save", ":function:run", 4),
+                (":component:Page", ":component:Card", 8),
+            ] {
+                let call = calls
+                    .iter()
+                    .find(|r| r.from_id.ends_with(from) && r.to_id.ends_with(to))
+                    .unwrap();
+                if full {
+                    assert_eq!(call.evidence.len(), 1);
+                    assert_eq!(call.evidence[0].start_line, line);
+                    assert_eq!(call.evidence[0].file_path, "Page.svelte");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn literals_and_optional_end_tags_do_not_hide_component_scripts() {
         for markup in [
+            r#"{`a ${`b ${`{`}`}`}"#,
+            r#"{`a ${`b ${/[}`]/.test(x) ? "}" : '{'}`}`}"#,
+            r#"{`a ${`b ${({ value: 1 /* ` } */ }).value}`}`}"#,
+            r#"{`escaped \${ and \` ${`}`}`}"#,
             r#"<p>{/"/.test(value)}</p>"#,
             r#"<p>{typeof /"/}</p>"#,
             r#"<p>{void /["}]/.test(value)}</p>"#,
@@ -863,6 +962,15 @@ mod tests {
                 "{markup}"
             );
         }
+    }
+
+    #[test]
+    fn astro_template_literal_text_is_not_a_render_site() {
+        let src = r#"{`outer ${`<Fake/> { ${value // } `
+        }`}`}
+<Card/>"#;
+        let result = view(&file("Page.astro", "Astro", src));
+        assert_eq!(result.tags, [(src.rfind('<').unwrap(), 3, "Card".into())]);
     }
 
     #[test]
