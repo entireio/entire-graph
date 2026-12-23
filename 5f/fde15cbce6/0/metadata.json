@@ -1,0 +1,59 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "5ffde15cbce6",
+  "session_id": "01a2a111-5553-7ac2-8d9b-9d36dea59f5c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T05:53:20.912998Z",
+  "branch": "codex/3437-verilog",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/cli/verilog_test.go",
+    "internal/sem/change_parser.go",
+    "internal/sem/change_parser_test.go",
+    "internal/sem/golden_test.go",
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/language_matrix_test.go",
+    "internal/sem/parser.go",
+    "internal/sem/provider.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/testdata/langmatrix/systemverilog/client.sv",
+    "internal/sem/testdata/langmatrix/systemverilog/protocol.svh",
+    "internal/sem/testdata/langmatrix/verilog/core.v",
+    "internal/sem/testdata/langmatrix/verilog/ops.vh",
+    "internal/sem/verilog_test.go",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/verilog.rs",
+    "rust/graph-core/src/inventory.rs",
+    "rust/graph-core/src/inventory/languages.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/raw.rs",
+    "rust/graph-core/src/stream.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/verilog.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 3387,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 920214,
+    "output_tokens": 1523,
+    "api_call_count": 4
+  },
+  "redaction": {
+    "replacements": 120,
+    "layers": {
+      "betterleaks": 30,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 90,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
