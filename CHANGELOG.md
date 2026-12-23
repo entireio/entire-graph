@@ -234,6 +234,16 @@ auto-generated notes on
 
 ### Fixed
 
+- TypeScript and JavaScript path aliases now come from the nearest
+  `tsconfig.json` or `jsconfig.json` above each source file, so a config in a
+  package folder applies to that package and two packages can share an alias
+  without calls crossing between them. Configs may contain comments and
+  trailing commas. A leading `${configDir}` in an extended config names the
+  extending config's folder. A solution config with `"files": []` defers to
+  the project it lists under `references` that contains the file. A config a
+  source depends on that cannot be parsed is reported as an
+  `E_TSCONFIG_PARSE` partial failure naming it, and its aliases are not used.
+
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls
   to functions that share a method’s name and constructors captured by

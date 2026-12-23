@@ -92,6 +92,16 @@ including files that omit the syntax declaration, proto2 field labels, and
 groups. Compatibility parsing preserves original source locations, signatures,
 and hashes; genuinely malformed files still surface as partial failures.
 
+JavaScript, TypeScript and Vue imports resolve path aliases and `baseUrl`
+from the nearest `tsconfig.json` above each source file, or `jsconfig.json`
+when that folder has no `tsconfig.json`. Configs are read as JSON with
+comments and trailing commas, follow relative `extends` chains, and expand a
+leading `${configDir}`. A solution config (`"files": []` with no `include`)
+defers to the deepest project in its `references` that contains the file. A
+config a source depends on that cannot be parsed produces an
+`E_TSCONFIG_PARSE` partial failure naming it. `extends` from a package in
+`node_modules` is not followed.
+
 Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original
 `.vue` file. An unsupported inline script language produces a partial failure

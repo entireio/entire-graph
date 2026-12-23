@@ -277,6 +277,11 @@ func mergeRustWarnings(cached, companion []ProviderWarning) []ProviderWarning {
 	return append(merged, cached...)
 }
 
+// TSConfigParseCode is the partial failure the Rust engine reports for a
+// tsconfig or jsconfig that a source depends on but that is not valid JSON
+// with comments. Its aliases are lost for every source the config governs.
+const TSConfigParseCode = "E_TSCONFIG_PARSE"
+
 type rustDiagnostics struct {
 	Failures []PartialFailure
 	Warnings []ProviderWarning

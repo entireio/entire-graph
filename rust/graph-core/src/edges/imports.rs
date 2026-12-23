@@ -411,7 +411,7 @@ fn scan_with_options<'a>(
                     && !spec.starts_with('.')
                     && modules
                         .js_maps
-                        .ts_targets(spec)
+                        .ts_targets(&f.path, spec)
                         .is_some_and(|(pattern, _, _)| pattern != "*")
                 {
                     binding.missing_alias = true;

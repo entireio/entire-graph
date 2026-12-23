@@ -1,35 +1,104 @@
 //! Package-private imports, import maps and tsconfig aliases, in production
 //! precedence order. Only admitted repository files may supply configuration.
 use super::{directory, extension, modules::clean, stem, Inventory};
+use crate::model::Diagnostic;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+// A tsconfig or jsconfig as it applies to the sources it governs, after
+// its extends chain.
+#[derive(Default)]
+struct Config {
+    jsconfig: bool,
+    paths: BTreeMap<String, Vec<String>>,
+    base: Option<String>,
+    conditions: Option<Vec<String>>,
+    // A solution-style config owns no sources and defers to these.
+    references: Option<Vec<String>>,
+    // Configs in the extends chain whose content is not valid JSONC.
+    unreadable: Vec<String>,
+}
 
 #[derive(Default)]
 pub(super) struct Maps {
     private: Value,
+    // customConditions of the repository-root config.
     pub(super) conditions: Option<Vec<String>>,
-    jsconfig: bool,
     imports: Value,
     scopes: Vec<(String, Value)>,
-    paths: BTreeMap<String, Vec<String>>,
-    base: Option<String>,
+    configs: HashMap<String, Config>,
+    // The tsconfig.json, else jsconfig.json, found in each directory.
+    nearest: HashMap<String, String>,
+    pub(super) failures: Vec<Diagnostic>,
 }
 
 fn read(inv: &Inventory, path: &str) -> Option<Value> {
     let (_, content) = super::modules::manifest_sources(inv).find(|(p, _)| *p == path)?;
-    // Ignore line comments outside JSON strings, preserving URI literals.
-    serde_json::from_slice(content).ok().or_else(|| {
-        let input = std::str::from_utf8(content).ok()?;
-        let source =
-            re!(r#""(?:[^"\\]|\\.)*"|//[^\n]*"#).replace_all(input, |cap: &regex::Captures| {
-                if cap[0].starts_with("//") {
-                    String::new()
-                } else {
-                    cap[0].to_owned()
-                }
-            });
-        serde_json::from_str(&source).ok()
+    parse(content).ok()
+}
+
+fn parse(content: &[u8]) -> Result<Value, String> {
+    serde_json::from_slice(content).or_else(|err| {
+        let input = std::str::from_utf8(content).map_err(|_| err.to_string())?;
+        serde_json::from_str(&jsonc(input)).map_err(|err| err.to_string())
     })
+}
+
+// TypeScript reads its configs as JSON with comments and trailing commas.
+// Strip both outside strings, keeping line breaks so errors keep their line.
+fn jsonc(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.trim_start_matches('\u{feff}').chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                out.push(c);
+                while let Some(c) = chars.next() {
+                    out.push(c);
+                    if c == '\\' {
+                        out.extend(chars.next());
+                    } else if c == '"' {
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'/') => while chars.next_if(|&c| c != '\n').is_some() {},
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut prev = ' ';
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        out.push(c);
+                    }
+                    if prev == '*' && c == '/' {
+                        break;
+                    }
+                    prev = c;
+                }
+            }
+            '}' | ']' => {
+                let end = out.trim_end().len();
+                if out[..end].ends_with(',') {
+                    out.replace_range(end - 1..end, " ");
+                }
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+// Whether a config at dir governs path, which it does for its whole subtree.
+fn governs(dir: &str, path: &str) -> bool {
+    dir.is_empty()
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 pub(super) fn mapped(map: &Value, spec: &str, conditions: &[String]) -> Option<String> {
@@ -65,19 +134,160 @@ fn normalize(dir: &str, s: &str) -> String {
     if s.is_empty() || s.starts_with('/') {
         return s.trim_start_matches('/').to_owned();
     }
-    // The effective config is rooted at the repository even for paths
-    // inherited from a shared config. This prefix supersedes baseUrl.
-    let path = if s == "${configDir}" {
-        String::new()
-    } else if let Some(rest) = s.strip_prefix("${configDir}/") {
-        clean("", rest)
-    } else {
-        clean(dir, s)
-    };
+    let path = clean(dir, s);
     if path == ".." || path.starts_with("../") {
         String::new()
     } else {
         path
+    }
+}
+
+// A leading ${configDir} names the directory of the config being resolved,
+// even when the setting comes from a config it extends. It supersedes baseUrl.
+fn setting(dir: &str, leaf: &str, s: &str) -> String {
+    match s.trim().strip_prefix("${configDir}") {
+        Some(rest) => {
+            let rest = rest.trim_start_matches('/');
+            normalize(leaf, if rest.is_empty() { "." } else { rest })
+        }
+        None => normalize(dir, s),
+    }
+}
+
+struct Loader<'a> {
+    sources: HashMap<&'a str, &'a [u8]>,
+    parsed: HashMap<String, Option<Result<Value, String>>>,
+}
+
+impl Loader<'_> {
+    fn exists(&self, path: &str) -> bool {
+        self.sources.contains_key(path)
+    }
+
+    fn value(&mut self, path: &str) -> Option<Result<Value, String>> {
+        if let Some(value) = self.parsed.get(path) {
+            return value.clone();
+        }
+        let value = self.sources.get(path).map(|content| parse(content));
+        self.parsed.insert(path.to_owned(), value.clone());
+        value
+    }
+
+    fn config(&mut self, leaf: &str) -> Option<Config> {
+        // Visit higher-precedence configs first: child, then parents from
+        // right to left. Shared ancestors and cycles need only one visit.
+        let root = match self.value(leaf)? {
+            Ok(value) => value,
+            Err(_) => {
+                return Some(Config {
+                    unreadable: vec![leaf.to_owned()],
+                    ..Default::default()
+                })
+            }
+        };
+        let leaf_dir = directory(leaf);
+        let mut config = Config {
+            jsconfig: file_name(leaf).starts_with("jsconfig"),
+            ..Default::default()
+        };
+        // A solution-style config lists no files of its own.
+        if root["files"].as_array().is_some_and(Vec::is_empty) && root.get("include").is_none() {
+            let references = root["references"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            config.references = Some(
+                references
+                    .iter()
+                    .filter_map(|r| r["path"].as_str())
+                    .filter_map(|r| {
+                        let path = normalize(leaf_dir, r);
+                        if path.is_empty() {
+                            None
+                        } else if path.ends_with(".json") || self.exists(&path) {
+                            Some(path)
+                        } else {
+                            Some(clean(&path, "tsconfig.json"))
+                        }
+                    })
+                    .collect(),
+            );
+        }
+        let mut stack = vec![leaf.to_owned()];
+        let mut seen = HashSet::new();
+        let mut aliases = BTreeMap::new();
+        while let Some(path) = stack.pop() {
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let cfg = match self.value(&path) {
+                Some(Ok(cfg)) => cfg,
+                Some(Err(_)) => {
+                    config.unreadable.push(path);
+                    continue;
+                }
+                None => continue,
+            };
+            let dir = directory(&path);
+            let opts = &cfg["compilerOptions"];
+            if config.conditions.is_none() {
+                config.conditions = opts["customConditions"].as_array().map(|values| {
+                    values
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                });
+            }
+            if config.base.is_none() {
+                config.base = opts["baseUrl"]
+                    .as_str()
+                    .map(|s| setting(dir, leaf_dir, if s.is_empty() { "." } else { s }));
+            }
+            if let Some(paths) = opts["paths"].as_object() {
+                for (pat, targets) in paths {
+                    if let Some(values) = targets.as_array().filter(|v| !v.is_empty()) {
+                        aliases
+                            .entry(pat.trim().to_owned())
+                            .or_insert_with(|| (dir.to_owned(), values.clone()));
+                    }
+                }
+            }
+            let extends = &cfg["extends"];
+            let parents = extends
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_else(|| std::slice::from_ref(extends));
+            for parent in parents.iter().filter_map(Value::as_str) {
+                let parent = parent.trim().trim_matches(['\'', '"']);
+                if !parent.starts_with("./") && !parent.starts_with("../") {
+                    continue;
+                }
+                let mut path = clean(dir, parent);
+                if path.starts_with("../") || path == ".." {
+                    continue;
+                }
+                // A literal file wins even when the name has a dotted stem.
+                if !path.ends_with(".json") && !self.exists(&path) {
+                    path.push_str(".json")
+                }
+                stack.push(path);
+            }
+        }
+        // Resolve aliases only after the effective baseUrl is known.
+        for (pat, (dir, targets)) in aliases {
+            let root = config.base.as_deref().unwrap_or(&dir);
+            let targets: Vec<_> = targets
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| setting(root, leaf_dir, s))
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !targets.is_empty() && !pat.is_empty() {
+                config.paths.insert(pat, targets);
+            }
+        }
+        Some(config)
     }
 }
 
@@ -104,94 +314,127 @@ impl Maps {
     }
 
     fn load_tsconfig(&mut self, inv: &Inventory) {
-        // Visit higher-precedence configs first: child, then parents from
-        // right to left. Shared ancestors and cycles need only one visit.
-        self.jsconfig =
-            !super::modules::manifest_sources(inv).any(|(path, _)| path == "tsconfig.json");
-        let root = if self.jsconfig {
-            "jsconfig.json"
-        } else {
-            "tsconfig.json"
+        let mut loader = Loader {
+            sources: HashMap::new(),
+            parsed: HashMap::new(),
         };
-        let mut stack = vec![root.to_owned()];
-        let mut seen = HashSet::new();
-        let mut aliases = BTreeMap::new();
-        while let Some(path) = stack.pop() {
-            if !seen.insert(path.clone()) {
-                continue;
-            }
-            let Some(cfg) = read(inv, &path) else {
-                continue;
-            };
-            let dir = directory(&path);
-            let opts = &cfg["compilerOptions"];
-            if self.conditions.is_none() {
-                self.conditions = opts["customConditions"].as_array().map(|values| {
-                    values
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                });
-            }
-            if self.base.is_none() {
-                self.base = opts["baseUrl"]
-                    .as_str()
-                    .map(|s| normalize(dir, if s.is_empty() { "." } else { s }));
-            }
-            if let Some(paths) = opts["paths"].as_object() {
-                for (pat, targets) in paths {
-                    if let Some(values) = targets.as_array().filter(|v| !v.is_empty()) {
-                        aliases
-                            .entry(pat.trim().to_owned())
-                            .or_insert_with(|| (dir.to_owned(), values.clone()));
-                    }
-                }
-            }
-            let extends = &cfg["extends"];
-            let parents = extends
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_else(|| std::slice::from_ref(extends));
-            for parent in parents.iter().filter_map(Value::as_str) {
-                let parent = parent.trim().trim_matches(['\'', '"']);
-                if !parent.starts_with("./") && !parent.starts_with("../") {
-                    continue;
-                }
-                let mut path = clean(dir, parent);
-                if path.starts_with("../") || path == ".." {
-                    continue;
-                }
-                // A literal file wins even when the name has a dotted stem.
-                if !path.ends_with(".json")
-                    && !super::modules::manifest_sources(inv).any(|(p, _)| p == path)
-                {
-                    path.push_str(".json")
-                }
-                stack.push(path);
+        for (path, content) in super::modules::manifest_sources(inv) {
+            loader.sources.entry(path).or_insert(content);
+        }
+        let mut pending: Vec<String> = loader
+            .sources
+            .keys()
+            .filter(|p| matches!(file_name(p), "tsconfig.json" | "jsconfig.json"))
+            .map(|p| p.to_string())
+            .collect();
+        pending.sort();
+        for path in &pending {
+            // TypeScript wins over JavaScript in the same directory.
+            let dir = directory(path).to_owned();
+            if file_name(path) == "tsconfig.json" || !self.nearest.contains_key(&dir) {
+                self.nearest.insert(dir, path.clone());
             }
         }
-        // Resolve aliases only after the effective baseUrl is known.
-        for (pat, (dir, targets)) in aliases {
-            let root = self.base.as_deref().unwrap_or(&dir);
-            let targets: Vec<_> = targets
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|s| normalize(root, s))
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !targets.is_empty() && !pat.is_empty() {
-                self.paths.insert(pat, targets);
+        while let Some(path) = pending.pop() {
+            if self.configs.contains_key(&path) {
+                continue;
             }
+            if let Some(config) = loader.config(&path) {
+                pending.extend(config.references.iter().flatten().cloned());
+                self.configs.insert(path, config);
+            }
+        }
+        // Package conditions still come from the repository-root config.
+        self.conditions = self
+            .nearest
+            .get("")
+            .and_then(|root| self.configs.get_mut(root)?.conditions.take());
+        // Report an unreadable config once, and only when a source uses it.
+        let mut unreadable = BTreeSet::new();
+        for f in inv.files.iter().filter(|f| super::js_importer(&f.path)) {
+            for config in self.chain(&f.path) {
+                unreadable.extend(config.unreadable.iter());
+            }
+        }
+        self.failures = unreadable
+            .into_iter()
+            .map(|path| Diagnostic {
+                code: "E_TSCONFIG_PARSE".into(),
+                severity: "warning".into(),
+                file_path: path.clone(),
+                effect_on_semantic_completeness: "path aliases and baseUrl from this TypeScript or JavaScript config were not applied; imports through them are unresolved".into(),
+                effect_scope: "snapshot".into(),
+                detail: match loader.parsed.get(path.as_str()) {
+                    Some(Some(Err(err))) => format!("config is not valid JSON with comments: {err}"),
+                    _ => "config is not valid JSON with comments".into(),
+                },
+                ..Default::default()
+            })
+            .collect();
+    }
+
+    // The config in the nearest directory above path.
+    fn leaf(&self, path: &str) -> Option<(&str, &Config)> {
+        let mut dir = directory(path);
+        loop {
+            if let Some(leaf) = self.nearest.get(dir) {
+                return Some((leaf, self.configs.get(leaf)?));
+            }
+            if dir.is_empty() {
+                return None;
+            }
+            dir = directory(dir);
         }
     }
 
+    // The deepest project a solution-style config references that contains
+    // path; the first listed wins a tie.
+    fn referenced<'a>(&'a self, config: &'a Config, path: &str) -> Option<(&'a str, &'a Config)> {
+        let mut best: Option<(&'a str, &'a Config)> = None;
+        for reference in config.references.iter().flatten() {
+            let dir = directory(reference);
+            if !governs(dir, path) || best.is_some_and(|(b, _)| directory(b).len() >= dir.len()) {
+                continue;
+            }
+            if let Some(next) = self.configs.get(reference) {
+                best = Some((reference, next));
+            }
+        }
+        best
+    }
+
+    // The configs consulted for the source at path, the applicable one last.
+    fn chain(&self, path: &str) -> Vec<&Config> {
+        let Some((leaf, mut config)) = self.leaf(path) else {
+            return Vec::new();
+        };
+        let mut seen = HashSet::from([leaf]);
+        let mut chain = vec![config];
+        while let Some((next, cfg)) = self.referenced(config, path) {
+            if !seen.insert(next) {
+                break;
+            }
+            config = cfg;
+            chain.push(config);
+        }
+        chain
+    }
+
+    fn config(&self, path: &str) -> Option<&Config> {
+        self.chain(path).pop()
+    }
+
     // Exact aliases win, otherwise use the longest matching prefix.
-    pub(super) fn ts_targets<'a>(&self, spec: &'a str) -> Option<(&str, &[String], &'a str)> {
-        if let Some((pattern, targets)) = self.paths.get_key_value(spec) {
+    pub(super) fn ts_targets<'a>(
+        &self,
+        path: &str,
+        spec: &'a str,
+    ) -> Option<(&str, &[String], &'a str)> {
+        let paths = &self.config(path)?.paths;
+        if let Some((pattern, targets)) = paths.get_key_value(spec) {
             return Some((pattern, targets, ""));
         }
-        self.paths
+        paths
             .iter()
             .filter_map(|(pat, targets)| {
                 let (pre, suf) = pat.split_once('*')?;
@@ -264,13 +507,14 @@ impl Maps {
                 lookup(target)
             }
         };
-        if let Some((_, targets, wildcard)) = self.ts_targets(spec) {
+        let config = self.config(path)?;
+        if let Some((_, targets, wildcard)) = self.ts_targets(path, spec) {
             for target in targets {
                 if let Some(i) = lookup_ts(&target.replacen('*', wildcard, 1)) {
                     return Some((
                         i,
                         0.9,
-                        if self.jsconfig {
+                        if config.jsconfig {
                             "JS/TS path alias resolved through jsconfig.json"
                         } else {
                             "JS/TS path alias resolved through tsconfig.json"
@@ -279,11 +523,11 @@ impl Maps {
                 }
             }
         }
-        let i = lookup_ts(&clean(self.base.as_ref()?, spec))?;
+        let i = lookup_ts(&clean(config.base.as_ref()?, spec))?;
         Some((
             i,
             0.88,
-            if self.jsconfig {
+            if config.jsconfig {
                 "JS/TS bare module import resolved through jsconfig.json baseUrl"
             } else {
                 "JS/TS bare module import resolved through tsconfig.json baseUrl"
@@ -386,7 +630,7 @@ mod tests {
             ("@/shared/page.view", "src/local/*", "page.view"),
             ("@/bar", "src/wide/*", "bar"),
         ] {
-            let (_, targets, wildcard) = maps.ts_targets(spec).unwrap();
+            let (_, targets, wildcard) = maps.ts_targets("app.ts", spec).unwrap();
             assert_eq!(targets, &[expected]);
             assert_eq!(wildcard, rest);
         }
@@ -430,5 +674,204 @@ mod tests {
         assert!(maps
             .resolve("src/app.ts", "#invalid", locate, |_| None)
             .is_none());
+    }
+    fn inventory(files: &[(&str, &str)]) -> Inventory {
+        Inventory {
+            files: files
+                .iter()
+                .map(|(path, content)| File {
+                    path: (*path).into(),
+                    content: content.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    // The alias target each importer sees for spec, or None.
+    fn alias_target(maps: &Maps, path: &str, spec: &str) -> Option<String> {
+        let (_, targets, rest) = maps.ts_targets(path, spec)?;
+        Some(targets[0].replacen('*', rest, 1))
+    }
+
+    #[test]
+    fn configs_accept_comments_and_trailing_commas_outside_strings() {
+        let source = "\u{feff}{\n  /* block\n  comment */ \"a\": \"http://x/*y*/,}\", // line\n  \"b\": [1, 2,],\n}";
+        let value = parse(source.as_bytes()).unwrap();
+        assert_eq!(value["a"], "http://x/*y*/,}");
+        assert_eq!(value["b"], serde_json::json!([1, 2]));
+        for config in [
+            "{ /* c */ \"compilerOptions\": { \"paths\": { \"@/*\": [\"src/*\"] } } }",
+            "{\n // c\n \"compilerOptions\": { \"paths\": { \"@/*\": [\"src/*\",], }, },\n}",
+        ] {
+            let maps = Maps::new(&inventory(&[("tsconfig.json", config)]));
+            assert_eq!(
+                alias_target(&maps, "src/app.ts", "@/lib").as_deref(),
+                Some("src/lib"),
+                "{config}"
+            );
+            assert!(maps.failures.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_nearest_config_governs_each_source() {
+        let package = r#"{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#;
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["root/*"],"@root":["root/index.ts"]}}}"#,
+            ),
+            ("packages/web/tsconfig.json", package),
+            ("packages/admin/tsconfig.json", package),
+            // A config without aliases inherits nothing from the root.
+            ("packages/plain/tsconfig.json", "{}"),
+            // TypeScript wins over JavaScript in one directory.
+            (
+                "packages/web/jsconfig.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["js/*"]}}}"#,
+            ),
+            (
+                "apps/js/jsconfig.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["./lib/*"]}}}"#,
+            ),
+        ]));
+        for (path, spec, want) in [
+            (
+                "packages/web/src/app/page.ts",
+                "@/lib/format",
+                Some("packages/web/src/lib/format"),
+            ),
+            (
+                "packages/admin/src/app/page.ts",
+                "@/lib/format",
+                Some("packages/admin/src/lib/format"),
+            ),
+            ("packages/plain/src/app.ts", "@/lib/format", None),
+            ("packages/web/src/app/page.ts", "@root", None),
+            ("tools/run.ts", "@root", Some("root/index.ts")),
+            ("apps/js/main.js", "@/x", Some("apps/js/lib/x")),
+            // A sibling with a shared prefix is not inside the package.
+            ("packages/web2/main.ts", "@/x", Some("root/x")),
+        ] {
+            assert_eq!(
+                alias_target(&maps, path, spec).as_deref(),
+                want,
+                "{path} {spec}"
+            );
+        }
+        let locate = |file: &str| (file == "apps/js/lib/x").then_some(7);
+        assert_eq!(
+            maps.resolve("apps/js/main.js", "@/x", locate, |_| None),
+            Some((7, 0.9, "JS/TS path alias resolved through jsconfig.json"))
+        );
+    }
+
+    #[test]
+    fn config_dir_names_the_extending_config() {
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.base.json",
+                r#"{"compilerOptions":{"baseUrl":"${configDir}","paths":{"@/*":["${configDir}/src/*"],"@shared":["shared/index.ts"]}}}"#,
+            ),
+            (
+                "packages/web/tsconfig.json",
+                r#"{"extends":"../../tsconfig.base.json"}"#,
+            ),
+            (
+                "packages/admin/tsconfig.json",
+                r#"{"extends":"../../tsconfig.base"}"#,
+            ),
+        ]));
+        for package in ["web", "admin"] {
+            let path = format!("packages/{package}/src/app.ts");
+            assert_eq!(
+                alias_target(&maps, &path, "@/lib"),
+                Some(format!("packages/{package}/src/lib"))
+            );
+            // baseUrl expands too, and targets resolve against it.
+            assert_eq!(
+                alias_target(&maps, &path, "@shared"),
+                Some(format!("packages/{package}/shared/index.ts"))
+            );
+        }
+    }
+
+    #[test]
+    fn solution_configs_defer_to_the_referenced_project() {
+        let project = r#"{"compilerOptions":{"composite":true,"paths":{"@/*":["./src/*"]}}}"#;
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"files":[],"references":[{"path":"./packages/web"},{"path":"./packages/admin/tsconfig.app.json"},{"path":"../outside"}]}"#,
+            ),
+            ("packages/web/tsconfig.json", project),
+            ("packages/admin/tsconfig.app.json", project),
+            (
+                "packages/admin/tsconfig.spec.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["./spec/*"]}}}"#,
+            ),
+        ]));
+        assert_eq!(
+            alias_target(&maps, "packages/web/src/a.ts", "@/x").as_deref(),
+            Some("packages/web/src/x")
+        );
+        assert_eq!(
+            alias_target(&maps, "packages/admin/src/a.ts", "@/x").as_deref(),
+            Some("packages/admin/src/x")
+        );
+        assert_eq!(alias_target(&maps, "other/a.ts", "@/x"), None);
+        // A config that includes sources keeps them even with references.
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"references":[{"path":"./lib"}],"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#,
+            ),
+            ("lib/tsconfig.json", "{"),
+        ]));
+        assert_eq!(
+            alias_target(&maps, "src/a.ts", "@/x").as_deref(),
+            Some("src/x")
+        );
+        // Reference cycles end.
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"files":[],"references":[{"path":"./a.json"}]}"#,
+            ),
+            (
+                "a.json",
+                r#"{"files":[],"references":[{"path":"./tsconfig.json"}]}"#,
+            ),
+        ]));
+        assert_eq!(alias_target(&maps, "src/a.ts", "@/x"), None);
+    }
+
+    #[test]
+    fn unreadable_configs_are_named_once_when_a_source_uses_them() {
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"extends":"./base.json","compilerOptions":{"paths":{"@/*":["src/*"]}}}"#,
+            ),
+            ("base.json", "{ \"compilerOptions\": "),
+            ("fixtures/broken/tsconfig.json", "{"),
+            ("packages/web/tsconfig.json", "not json"),
+            ("packages/web/src/a.ts", ""),
+            ("packages/web/src/b.ts", ""),
+            ("src/main.ts", ""),
+        ]));
+        let named: Vec<_> = maps.failures.iter().map(|f| f.file_path.as_str()).collect();
+        assert_eq!(named, ["base.json", "packages/web/tsconfig.json"]);
+        assert!(maps.failures.iter().all(|f| f.code == "E_TSCONFIG_PARSE"
+            && f.effect_scope == "snapshot"
+            && f.detail.contains("line 1")));
+        // The readable child keeps its own aliases; the broken one has none.
+        assert_eq!(
+            alias_target(&maps, "src/main.ts", "@/x").as_deref(),
+            Some("src/x")
+        );
+        assert_eq!(alias_target(&maps, "packages/web/src/a.ts", "@/x"), None);
     }
 }
