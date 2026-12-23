@@ -107,15 +107,39 @@ fn header(tokens: &[Token<'_>], i: usize, kind: &str) -> Option<(usize, usize)> 
     }
 }
 
+pub(crate) const MAX_BLOCK_DEPTH: usize = 64;
+
+// Keep the parser and lexical import resolver in agreement. The fork in
+// wait/disable statements refers to an existing group of processes.
+pub(crate) fn block_boundary(prev: &str, name: &str) -> Option<(&'static str, bool)> {
+    match name {
+        "begin" => Some(("begin", true)),
+        "end" => Some(("begin", false)),
+        "fork" if !matches!(prev, "disable" | "wait") => Some(("fork", true)),
+        "join" | "join_any" | "join_none" => Some(("fork", false)),
+        _ => None,
+    }
+}
+
 pub(crate) fn parse(file: &File) -> Parsed {
     let src = &file.content;
     let (tokens, mut error) = tokens(src);
     let mut parsed = Parsed::default();
     let mut stack = Vec::<usize>::new();
+    let mut block_depth = 0usize;
+    let mut depth_exceeded = false;
     let mut i = 0;
     while i < tokens.len() {
         let start = tokens[i];
         let prev = if i > 0 { tokens[i - 1].text } else { "" };
+        if let Some((_, opening)) = block_boundary(prev, start.text) {
+            if opening {
+                block_depth += 1;
+                depth_exceeded |= block_depth > MAX_BLOCK_DEPTH;
+            } else {
+                block_depth = block_depth.saturating_sub(1);
+            }
+        }
         let kind = match start.text {
             "macromodule" => "module",
             "class" if prev == "typedef" => {
@@ -159,11 +183,12 @@ pub(crate) fn parse(file: &File) -> Parsed {
             break;
         };
         // Extern, DPI and pure virtual prototypes have no matching end keyword.
-        let qualifier = tokens[..i]
-            .iter()
-            .rev()
-            .map(|t| t.text)
-            .find(|word| !matches!(*word, "virtual" | "static" | "protected" | "local"));
+        let qualifier = tokens[..i].iter().rev().map(|t| t.text).find(|word| {
+            !matches!(
+                *word,
+                "virtual" | "static" | "protected" | "local" | "forkjoin"
+            )
+        });
         // A DPI declaration may rename its C entry point before
         // 'function' or 'task'. A covergroup's with-function sample
         // clause also declares a signature without a definition.
@@ -225,7 +250,15 @@ pub(crate) fn parse(file: &File) -> Parsed {
             ..Default::default()
         });
     }
-    if error || !stack.is_empty() {
+    // Raw parsing accepts at most one diagnostic. Keep the enclosing
+    // symbols available when only deeply nested references were skipped.
+    if depth_exceeded {
+        parsed.failures.push(diagnostic(
+            &file.path,
+            "E_PARSE_DEPTH_EXCEEDED",
+            format!("HDL block nesting exceeded {MAX_BLOCK_DEPTH} levels"),
+        ));
+    } else if error || !stack.is_empty() {
         parsed.failures.push(diagnostic(
             &file.path,
             "E_PARSE_ERROR",
@@ -313,6 +346,32 @@ module Board; endmodule"#
         assert_eq!(
             spans,
             [("Driver", 1, 9), ("Driver.value", 8, 8), ("Board", 11, 11)]
+        );
+    }
+
+    #[test]
+    fn extern_forkjoin_task_does_not_open_an_interface_member_scope() {
+        let file = File {
+            path: "bus.sv".into(),
+            language: "SystemVerilog".into(),
+            content: b"interface Bus;
+  extern forkjoin task drive();
+  task sample(); endtask
+endinterface
+module Board; endmodule"
+                .to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let spans: Vec<_> = parsed
+            .entities
+            .iter()
+            .map(|e| (e.name.as_str(), e.start_line, e.end_line))
+            .collect();
+        assert_eq!(
+            spans,
+            [("Bus", 1, 4), ("Bus.sample", 3, 3), ("Board", 5, 5)]
         );
     }
 
