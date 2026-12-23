@@ -29,7 +29,7 @@ func TestTemplateSelectionWithoutCompanion(t *testing.T) {
 	}
 }
 
-func TestTemplateSelectionRefresh(t *testing.T) {
+func TestTemplateRoutingIsIndependentOfCompanionPath(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "test-companion")
 	if err := os.WriteFile(binary, []byte("validation only"), 0o700); err != nil {
 		t.Fatal(err)
@@ -37,13 +37,13 @@ func TestTemplateSelectionRefresh(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", binary)
 	if !Supported("file.cshtml") || InventoryOnlyLanguage("Blade") {
-		t.Fatal("valid companion was not selected")
+		t.Fatal("Rust template routing unavailable with a configured binary")
 	}
 	if err := os.Remove(binary); err != nil {
 		t.Fatal(err)
 	}
 	if !Supported("file.cshtml") || InventoryOnlyLanguage("Blade") {
-		t.Fatal("per-file routing changed within one selection")
+		t.Fatal("removing the binary changed template routing")
 	}
 	if !slices.Contains(Capabilities().SemanticLanguages, "Blade") || !Supported("file.cshtml") || InventoryOnlyLanguage("Blade") {
 		t.Fatal("capabilities or routing changed after losing the companion")
@@ -57,7 +57,7 @@ func TestTemplateSelectionRefresh(t *testing.T) {
 	}
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", exe)
 	if path, err := rustEnginePath(); err != nil || path != exe {
-		t.Fatalf("new companion was not selected: path=%q err=%v", path, err)
+		t.Fatalf("execution did not use the new binary path: path=%q err=%v", path, err)
 	}
 	if !Supported("file.cshtml") || InventoryOnlyLanguage("Blade") {
 		t.Fatal("changing the binary changed template routing")
