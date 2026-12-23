@@ -497,9 +497,24 @@ fn parameter_bindings(ts: &[Token]) -> Option<HashMap<String, String>> {
 
 fn bindings(ts: &[Token]) -> HashMap<String, String> {
     let mut vars = HashMap::new();
+    let mut constants = false;
     let mut i = 0;
     while i + 1 < ts.len() {
         let t = ts[i];
+        // Untyped constants still hide outer routine names. A const
+        // parameter uses the normal colon-based binding below.
+        if t.is("const") || t.is("resourcestring") {
+            constants = true;
+        } else if t.is("type") || t.is("var") || t.is("threadvar") || t.is("label") {
+            constants = false;
+        } else if constants
+            && t.ident()
+            && ts[i + 1].is("=")
+            && i > 0
+            && (ts[i - 1].is("const") || ts[i - 1].is("resourcestring") || ts[i - 1].is(";"))
+        {
+            vars.insert(t.text.to_lowercase(), String::new());
+        }
         // Method headers, procedural types and indexer parameters declare
         // names in their own scope, never in the surrounding declaration list.
         if t.is("procedure") || t.is("function") || t.is("constructor") || t.is("destructor") {

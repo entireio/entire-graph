@@ -714,3 +714,31 @@ begin C.Run(1); O.Run(); end.";
     let inv = workspace(&[("app.dpr", source)]);
     assert!(links(&inv, "CALLS").is_empty());
 }
+
+#[test]
+fn local_constants_hide_imported_functions_only_in_their_scope() {
+    let unit = r"unit Helpers;
+interface
+function Count: Integer;
+function Size: Integer;
+implementation
+function Count: Integer; begin Result := 1; end;
+function Size: Integer; begin Result := 2; end;
+end.";
+    let app = r"program App;
+uses Helpers;
+procedure View;
+const Count = 3; SIZE = 4;
+  procedure Nested; begin WriteLn(Count, Size); end;
+begin WriteLn(Count, Size); end;
+procedure Other; begin WriteLn(Count, Size); end;
+begin end.";
+    let inv = workspace(&[("Helpers.pas", unit), ("app.dpr", app)]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("Other".into(), "Count".into()),
+            ("Other".into(), "Size".into())
+        ]
+    );
+}
