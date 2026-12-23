@@ -8,12 +8,18 @@ fn unique<'a>(mut candidates: impl Iterator<Item = &'a Symbol>) -> Option<&'a Sy
     candidates.next().is_none().then_some(first)
 }
 
-#[derive(Default)]
-struct Imports<'a> {
-    // Even an unresolved or conflicting explicit import shadows outer names.
-    explicit: HashMap<&'a str, Option<&'a str>>,
-    wildcards: HashSet<&'a str>,
-    includes: HashSet<&'a str>,
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum Import<'a> {
+    Explicit(&'a str),
+    Wildcard(&'a str),
+    Include(&'a str),
+}
+
+#[derive(Clone, Copy)]
+struct Binding<'a> {
+    depth: usize,
+    // Missing or conflicting explicit imports still shadow outer names.
+    package: Option<&'a str>,
 }
 
 #[derive(PartialEq)]
@@ -24,38 +30,43 @@ enum Block {
 
 #[derive(Default)]
 struct Scope<'a> {
-    imports: Imports<'a>,
-    // Each declaration owns its block stack. Only blocks that introduce
-    // imports need a table or take part in name lookup.
-    blocks: Vec<Block>,
-    block_imports: Vec<(usize, Imports<'a>)>,
+    // Keep only the innermost binding for each key. Lookups probe the name
+    // and the candidate owners directly, independent of block nesting.
+    imports: HashMap<Import<'a>, Binding<'a>>,
+    undo: Vec<(Import<'a>, Option<Binding<'a>>)>,
+    blocks: Vec<(Block, usize)>,
+    cases: usize,
+    conditionals: usize,
     instances: HashMap<&'a str, &'a str>,
     instance_names: HashSet<usize>,
     constructs: HashMap<usize, &'a Symbol>,
 }
 
 impl<'a> Scope<'a> {
-    fn active_imports(&mut self) -> &mut Imports<'a> {
+    fn bind(&mut self, key: Import<'a>, package: Option<&'a str>) {
         let depth = self.blocks.len();
-        if depth == 0 {
-            return &mut self.imports;
+        if let Some(previous) = self.imports.get_mut(&key).filter(|b| b.depth == depth) {
+            if previous.package != package {
+                previous.package = None;
+            }
+            return;
         }
-        if self.block_imports.last().is_none_or(|(d, _)| *d != depth) {
-            self.block_imports.push((depth, Imports::default()));
+        let previous = self.imports.insert(key, Binding { depth, package });
+        if depth != 0 {
+            self.undo.push((key, previous));
         }
-        &mut self.block_imports.last_mut().unwrap().1
     }
 
     fn close_block(&mut self, kind: Block) {
-        if self.blocks.last() == Some(&kind) {
-            if self
-                .block_imports
-                .last()
-                .is_some_and(|(depth, _)| *depth == self.blocks.len())
-            {
-                self.block_imports.pop();
+        let Some((_, mark)) = self.blocks.pop_if(|(top, _)| *top == kind) else {
+            return;
+        };
+        for (key, previous) in self.undo.drain(mark..) {
+            if let Some(binding) = previous {
+                self.imports.insert(key, binding);
+            } else {
+                self.imports.remove(&key);
             }
-            self.blocks.pop();
         }
     }
 
@@ -102,55 +113,52 @@ impl<'a> Index<'a> {
         owners: &[&Symbol],
         allow_global: bool,
     ) -> Option<&'a Symbol> {
-        // None falls through to the enclosing scope. A matching but
-        // unresolved or ambiguous import stops the search with Some(None).
-        let imported = |imports: &Imports| {
-            if let Some(package) = imports.explicit.get(name) {
-                return Some(
-                    package
-                        .and_then(|id| unique(candidates.clone().filter(|s| self.parent(s) == id))),
-                );
-            }
-            if imports.includes.is_empty() && imports.wildcards.is_empty() {
-                return None;
-            }
-            for wildcard in [false, true] {
-                let mut matching = candidates
-                    .clone()
-                    .filter(|s| {
-                        if wildcard {
-                            imports.wildcards.contains(self.parent(s))
-                        } else {
-                            self.parent(s).is_empty()
-                                && imports.includes.contains(s.file_path.as_str())
-                        }
-                    })
-                    .peekable();
-                if matching.peek().is_some() {
-                    return Some(unique(matching));
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+        enum Priority {
+            Wildcard,
+            Include,
+            Explicit,
+            Local,
+        }
+        for (level, scope) in scopes.iter().enumerate().rev() {
+            let container = level.checked_sub(1).map_or("", |n| owners[n].id.as_str());
+            let explicit = scope.imports.get(&Import::Explicit(name));
+            let mut best = None;
+            let mut target = None;
+            for candidate in candidates.clone() {
+                let parent = self.parent(candidate);
+                // Local definitions in this declaration beat its own imports.
+                // Nested imports beat both. Includes win wildcard ties.
+                let rank = if parent == container && (level > 0 || candidate.file_path == file.path)
+                {
+                    (0, Priority::Local)
+                } else if parent.is_empty() {
+                    let Some(binding) = scope.imports.get(&Import::Include(&candidate.file_path))
+                    else {
+                        continue;
+                    };
+                    (binding.depth, Priority::Include)
+                } else {
+                    let Some(binding) = scope.imports.get(&Import::Wildcard(parent)) else {
+                        continue;
+                    };
+                    (binding.depth, Priority::Wildcard)
+                };
+                if Some(rank) > best {
+                    best = Some(rank);
+                    target = Some(candidate);
+                } else if Some(rank) == best {
+                    target = None;
                 }
             }
-            None
-        };
-        for (level, scope) in scopes.iter().enumerate().rev() {
-            if let Some(result) = scope
-                .block_imports
-                .iter()
-                .rev()
-                .find_map(|(_, block)| imported(block))
-            {
-                return result;
+            if let Some(binding) = explicit {
+                if Some((binding.depth, Priority::Explicit)) > best {
+                    let package = binding.package?;
+                    return unique(candidates.clone().filter(|s| self.parent(s) == package));
+                }
             }
-            let container = level.checked_sub(1).map_or("", |n| owners[n].id.as_str());
-            let mut local = candidates
-                .clone()
-                .filter(|s| self.parent(s) == container && (level > 0 || s.file_path == file.path))
-                .peekable();
-            if local.peek().is_some() {
-                return unique(local);
-            }
-            if let Some(result) = imported(&scope.imports) {
-                return result;
+            if best.is_some() {
+                return target;
             }
             // An out-of-class definition has a semantic parent that is
             // absent from the lexical stack. Consult it before file scope.
@@ -303,6 +311,7 @@ impl<'a> Index<'a> {
         let mut owners = Vec::<&Symbol>::new();
         let mut declarations = file.symbols.iter().peekable();
         let mut header = false;
+        let mut case_label = false;
         let mut i = 0;
         while i < ts.len() {
             let token = ts[i];
@@ -355,18 +364,31 @@ impl<'a> Index<'a> {
             };
             i += 1;
             let scope = scopes.last_mut().unwrap();
+            let after_case_label = case_label;
+            case_label = false;
             match name {
-                "begin" => scope.blocks.push(Block::Begin),
+                "case" | "casez" | "casex" | "randcase" => scope.cases += 1,
+                "endcase" => scope.cases = scope.cases.saturating_sub(1),
+                // A conditional expression also uses a colon. Its false
+                // operand is a value, not a bare task statement.
+                "?" if scope.cases > 0 => scope.conditionals += 1,
+                ":" if scope.conditionals > 0 => scope.conditionals -= 1,
+                ":" if scope.cases > 0 => case_label = true,
+                "default" if scope.cases > 0 => case_label = true,
+                "begin" => scope.blocks.push((Block::Begin, scope.undo.len())),
                 "fork" if matches!(prev, "disable" | "wait") => continue,
-                "fork" => scope.blocks.push(Block::Fork),
+                "fork" => scope.blocks.push((Block::Fork, scope.undo.len())),
                 "end" => scope.close_block(Block::Begin),
                 "join" | "join_any" | "join_none" => scope.close_block(Block::Fork),
-                ";" => header = false,
+                ";" => {
+                    header = false;
+                    scope.conditionals = 0;
+                }
                 _ => {}
             }
             if name == "`include" {
                 if let Some(f) = self.include(file, next) {
-                    scope.active_imports().includes.insert(&f.path);
+                    scope.bind(Import::Include(&f.path), None);
                     edge("IMPORTS", &f.id, "file", "Verilog include resolved by path");
                 }
                 continue;
@@ -375,24 +397,15 @@ impl<'a> Index<'a> {
                 while identifier(word(i)) && word(i + 1) == "::" {
                     let package = self.top(word(i), &["package"]);
                     let item = word(i + 2);
-                    let imports = scope.active_imports();
                     if let Some(pkg) = package {
                         edge("IMPORTS", &pkg.id, "symbol", "SystemVerilog package import");
                         if item == "*" {
-                            imports.wildcards.insert(&pkg.id);
+                            scope.bind(Import::Wildcard(&pkg.id), None);
                         }
                     }
                     if identifier(item) {
                         let id = package.map(|pkg| pkg.id.as_str());
-                        imports
-                            .explicit
-                            .entry(item)
-                            .and_modify(|previous| {
-                                if *previous != id {
-                                    *previous = None;
-                                }
-                            })
-                            .or_insert(id);
+                        scope.bind(Import::Explicit(item), id);
                     }
                     i += 3;
                     if word(i) != "," {
@@ -437,6 +450,7 @@ impl<'a> Index<'a> {
             let bare = next == ";"
                 && (timed
                     || named_block
+                    || after_case_label
                     || matches!(
                         prev,
                         ";" | "begin"
@@ -623,6 +637,52 @@ mod tests {
                 "{control}"
             );
         }
+    }
+
+    #[test]
+    fn case_items_call_bare_tasks_but_conditional_values_do_not() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: "control.sv".into(),
+                id: "control.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"module board;
+                    task tick; endtask
+                    task fallback; endtask
+                    task other; endtask
+                    initial case (1)
+                        1: tick;
+                        2: result = cond ? x : other;
+                        default: fallback;
+                    endcase
+                    initial casez (bits)
+                        default tick;
+                    endcase
+                endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols = &inv.files[0].symbols;
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                assert_eq!(r.from_id, symbols[0].id);
+                calls.push(r.to_id);
+            }
+        });
+        assert_eq!(
+            calls,
+            [
+                symbols[1].id.clone(),
+                symbols[2].id.clone(),
+                symbols[1].id.clone()
+            ]
+        );
     }
 
     #[test]
@@ -1074,6 +1134,26 @@ module top; initial begin C::f(); C::g(); end endmodule"#
                 ]
             );
         }
+    }
+
+    #[test]
+    fn repeated_nested_imports_share_one_lookup_entry() {
+        let mut scope = Scope::default();
+        let key = Import::Explicit("tick");
+        scope.bind(key, Some("outer"));
+        for depth in 1..=4096 {
+            scope.blocks.push((Block::Begin, scope.undo.len()));
+            scope.bind(key, Some("inner"));
+            scope.bind(key, Some("inner"));
+            assert_eq!(scope.imports.len(), 1);
+            assert_eq!(scope.undo.len(), depth);
+        }
+        assert_eq!(scope.imports[&key].package, Some("inner"));
+        for _ in 0..4096 {
+            scope.close_block(Block::Begin);
+        }
+        assert!(scope.undo.is_empty());
+        assert_eq!(scope.imports[&key].package, Some("outer"));
     }
 
     #[test]
