@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "cea7d11130c6",
+  "strategy": "manual-commit",
+  "branch": "codex/3437-verilog",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/verilog.rs",
+    "rust/graph-core/src/syntax/verilog.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ce/a7d11130c6/0/metadata.json",
+      "transcript": "/ce/a7d11130c6/0/full.jsonl",
+      "compact_transcript": "/ce/a7d11130c6/0/transcript.jsonl",
+      "content_hash": "/ce/a7d11130c6/0/content_hash.txt",
+      "prompt": "/ce/a7d11130c6/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 13093,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2544275,
+    "output_tokens": 3301,
+    "api_call_count": 14,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 236,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 204,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
