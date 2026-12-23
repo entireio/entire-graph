@@ -10,7 +10,7 @@ mod nominal;
 mod python_calls;
 mod receivers;
 pub(super) mod sql;
-pub(in crate::edges) use direct::PythonStars;
+pub(in crate::edges) use direct::{JsScope, PythonStars};
 pub(in crate::edges) use receivers::{php_mask, rank};
 pub(super) mod variables;
 
@@ -942,6 +942,13 @@ async function shadow(work){ work() }"#,
             ("web/e.js", "function useMentioned() { return mentioned(); }"),
             ("web/f.js", "function loaderGlobal(loader) { loader.require(\"x\"); a.exports.b = 1; }"),
             ("web/g.js", "function useLoader() { return loaderGlobal(); }"),
+            ("types/global2.d.ts", "export {};\ndeclare global {\n  function globalFn(x: number): number;\n}\n"),
+            ("types/use.ts", "export function useGlobalFn() { return globalFn(2); }"),
+            ("types/analytics.ts", "export function setup() {}\ndeclare global {\n  function trackEvent(name: string): void;\n}\nfunction moduleOnly() {}\n"),
+            ("types/button.ts", "import \"./analytics\";\nexport function click() { trackEvent(\"c\"); moduleOnly(); }"),
+            ("types/legacy.js", "function legacy() { trackEvent(\"x\"); return globalFn(1); }"),
+            ("types/ambient.d.ts", "declare function ambientFn(x: number): void;\n"),
+            ("types/amb.ts", "export function amb() { ambientFn(1); }"),
             ("spec/named.spec.ts", "export function it() {}"),
             ("spec/a.spec.ts", "import { describe } from \"vitest\";\nit(\"x\", () => {});\nexport function local() { it(\"y\"); }"),
         ];
@@ -962,6 +969,14 @@ async function shadow(work){ work() }"#,
             );
             assert!(
                 !calls("main2.js:function:runjs", "arr.ts:function:validate"),
+                "{full} {rows:?}"
+            );
+            // The rest of a module with a declare global block stays local.
+            assert!(
+                !calls(
+                    "button.ts:function:click",
+                    "analytics.ts:function:moduleOnly"
+                ),
                 "{full} {rows:?}"
             );
             // A star import reaches only the names a package re-exports.
@@ -990,6 +1005,24 @@ async function shadow(work){ work() }"#,
                 ("b.js:function:useGlobal", "a.js:function:helperGlobal"),
                 ("e.js:function:useMentioned", "d.js:function:mentioned"),
                 ("g.js:function:useLoader", "f.js:function:loaderGlobal"),
+                // A declare global block is global even inside a module.
+                (
+                    "use.ts:function:useGlobalFn",
+                    "global2.d.ts:function:globalFn",
+                ),
+                (
+                    "button.ts:function:click",
+                    "analytics.ts:function:trackEvent",
+                ),
+                (
+                    "legacy.js:function:legacy",
+                    "analytics.ts:function:trackEvent",
+                ),
+                (
+                    "legacy.js:function:legacy",
+                    "global2.d.ts:function:globalFn",
+                ),
+                ("amb.ts:function:amb", "ambient.d.ts:function:ambientFn"),
             ] {
                 assert_eq!(calls(from, to), full, "{from} -> {to} {rows:?}");
             }

@@ -405,7 +405,7 @@ pub fn resolve_masked(
         .filter(|s| s.kind == "function" || is_type(s) || inv.full && s.kind == "macro")
         .collect();
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-    // Whether each JavaScript or TypeScript file is a classic script.
+    // Where each JavaScript or TypeScript file declares global names.
     let js_scripts = std::cell::RefCell::new(HashMap::new());
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
@@ -914,7 +914,7 @@ struct Calls<'a> {
     foreign: &'a [&'a Symbol],
     bindings: &'a imports::Bindings<'a>,
     python_stars: std::cell::OnceCell<full_calls::PythonStars>,
-    js_scripts: &'a std::cell::RefCell<HashMap<String, bool>>,
+    js_scripts: &'a std::cell::RefCell<HashMap<String, full_calls::JsScope>>,
 }
 
 impl Calls<'_> {

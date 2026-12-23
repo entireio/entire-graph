@@ -412,7 +412,7 @@ impl Calls<'_> {
     /// see `s`. Python reaches another file only through an import, and a
     /// star import is the only one that leaves no binding. A JavaScript or
     /// TypeScript module or component never exposes its top-level names
-    /// globally, but a classic script does. Builtins and undeclared names stay unresolved.
+    /// globally, but a classic script and a `declare global` block do. Builtins and undeclared names stay unresolved.
     fn unbound_visible(&self, s: &Symbol) -> bool {
         if s.file_path == self.source.path {
             return true;
@@ -432,15 +432,16 @@ impl Calls<'_> {
             "JavaScript" | "TypeScript" => match s.language.as_str() {
                 // A component's script is always module scoped.
                 "Vue" | "Svelte" | "Astro" => false,
-                "JavaScript" | "TypeScript" => *self
+                "JavaScript" | "TypeScript" => self
                     .js_scripts
                     .borrow_mut()
                     .entry(s.file_path.to_string())
                     .or_insert_with(|| {
                         self.modules
                             .js_source(&s.file_path)
-                            .is_some_and(|source| !js_module(source))
-                    }),
+                            .map_or_else(JsScope::default, JsScope::new)
+                    })
+                    .visible(s.source_start_byte),
                 _ => true,
             },
             _ => true,
@@ -486,6 +487,46 @@ fn python_stem(path: &str) -> &str {
     path.strip_suffix(".pyi")
         .or_else(|| path.strip_suffix(".py"))
         .unwrap_or(path)
+}
+
+/// Where a JavaScript or TypeScript file declares global names: everywhere
+/// in a classic script, and inside `declare global { ... }` in a module.
+#[derive(Default)]
+pub(in crate::edges) struct JsScope {
+    script: bool,
+    globals: Vec<std::ops::Range<usize>>,
+}
+
+impl JsScope {
+    fn new(source: &str) -> Self {
+        let code = js_code(source);
+        let bytes = code.as_bytes();
+        let mut globals = Vec::new();
+        for m in re!(r"\bdeclare[ \t\r\n]+global[ \t\r\n]*\{").find_iter(&code) {
+            let mut depth = 0usize;
+            for (i, &b) in bytes.iter().enumerate().skip(m.end() - 1) {
+                match b {
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            globals.push(m.end()..i);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        JsScope {
+            script: !js_module(source),
+            globals,
+        }
+    }
+
+    fn visible(&self, at: usize) -> bool {
+        self.script || self.globals.iter().any(|r| r.contains(&at))
+    }
 }
 
 /// Report whether JavaScript or TypeScript source is an ES or CommonJS
