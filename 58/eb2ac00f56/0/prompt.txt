@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bhn8fokz3</task-id>
+<tool-use-id>toolu_01YcESrYscUkiQuQBdsTi7BC</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/f2ea6778-a380-4906-a8ff-a4fcb7065c99/tasks/bhn8fokz3.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for review agents and CI on new head" completed (exit code 0)</summary>
+</task-notification>
