@@ -516,7 +516,8 @@ mod tests {
     #[test]
     fn go_module_is_both_a_symbol_and_import_context() {
         let mut inv = Inventory::default();
-        let data = b"// example\nmodule \"example.org/a.b\"\nrequire example.org/dep v1.0.0\n";
+        let data =
+            b"// example\nmodule \"example.org/~user/a.b\"\nrequire example.org/dep v1.0.0\n";
         let path = "sub/go.mod";
         include(
             &mut inv,
@@ -533,7 +534,7 @@ mod tests {
         let symbols = crate::symbols::records("test", file, crate::parse(file).entities);
         assert_eq!(symbols.len(), 1);
         assert_eq!(symbols[0].kind, "module");
-        assert_eq!(symbols[0].name, "example.org/a.b");
+        assert_eq!(symbols[0].name, "example.org/~user/a.b");
         assert_eq!(symbols[0].start_line, 2);
     }
 

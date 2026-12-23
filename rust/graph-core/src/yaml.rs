@@ -10,7 +10,9 @@ mod workflows;
 pub use resources::resolve;
 
 fn workflow(path: &str) -> bool {
-    path.starts_with(".github/workflows/") && (path.ends_with(".yaml") || path.ends_with(".yml"))
+    path.strip_prefix(".github/workflows/").is_some_and(|name| {
+        !name.contains('/') && (name.ends_with(".yaml") || name.ends_with(".yml"))
+    })
 }
 fn compose(path: &str) -> bool {
     matches!(
@@ -517,6 +519,20 @@ mod tests {
             resolve(&inv, &mut |e| targets.push(e.to_id));
             assert_eq!(targets, [runs]);
         }
+    }
+
+    #[test]
+    fn nested_workflow_files_do_not_declare_workflows_or_dependencies() {
+        let file = fixture(".github/workflows/subdir/main.yml", "jobs:\n  build:\n    runs-on: ubuntu-latest\n  publish:\n    needs: build\n    steps:\n      - uses: ./\n");
+        assert!(!file.symbols.iter().any(|s| s.kind == "workflow"));
+        let inv = Inventory {
+            files: vec![
+                file,
+                fixture("action.yaml", "name: Root\nruns:\n  using: composite\n"),
+            ],
+            ..Default::default()
+        };
+        resolve(&inv, &mut |e| panic!("unexpected dependency {e:?}"));
     }
 
     #[test]
