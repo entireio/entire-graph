@@ -111,6 +111,24 @@ end
 }
 
 #[test]
+fn fortran_array_selectors_and_initializers_do_not_create_calls() {
+    for decl in [
+        "character(len=10) :: values(4)",
+        "real(kind=8) :: x = 0, values(4)",
+        "integer(kind=4), dimension(2,2) :: values",
+        "character(len=10) values(4)",
+    ] {
+        let source = format!("program main\n{decl}\nprint *, values(1)\nend");
+        let (inv, edges) = graph(&[
+            ("Fortran", "main.f90", &source),
+            ("Fortran", "unrelated.f90", "function values(x)\nend"),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert!(edges.is_empty(), "{decl}: {edges:?}");
+    }
+}
+
+#[test]
 fn fixed_form_comments_continuation_and_arrays() {
     let (inv, edges) = graph(&[
         ("Fortran", "main.F", "      PROGRAM P\n      INTEGER VALUES(4)\nC     CALL DOIT\n  100 CALL\n     + DOIT(VALUES(1))\n  ! indented comment\n      END\n"),

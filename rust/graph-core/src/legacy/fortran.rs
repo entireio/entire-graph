@@ -173,19 +173,30 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
     }
     // An array reference has the same spelling as a function call.
     let data_decl = re!(
-        r"^(?:(?:integer|logical|real|double\s+precision|complex|character|dimension)\b|type\s*\(|class\s*\()[^=]*"
+        r"^(?:integer|logical|real|double\s+precision|complex|character|dimension|type|class)\b"
     );
     if let Some(decl) = data_decl.find(&lower) {
-        let (attr, vars) = decl
-            .as_str()
+        // A kind/length selector can contain '='. Only inspect the
+        // declarator names, outside all selectors and initializers.
+        let (attr, vars) = lower
             .split_once("::")
-            .unwrap_or(("", decl.as_str()));
-        for token in re!(r"\b([a-z]\w*)\s*\(").captures_iter(vars) {
-            src.refs.arrays.insert((owner, token[1].into()));
-        }
-        if attr.contains("dimension") {
-            for name in vars.split(',') {
-                src.refs.arrays.insert((owner, name.trim().into()));
+            .unwrap_or((&lower[..decl.end()], &lower[decl.end()..]));
+        let dimension = re!(r"\bdimension\b").is_match(attr);
+        let mut depth = 0usize;
+        for field in vars.split(|c| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            c == ',' && depth == 0
+        }) {
+            if let Some(name) =
+                re!(r"^\s*(?:\([^)]*\)|\*\d+)?\s*([a-z]\w*)\s*(\()?").captures(field)
+            {
+                if dimension || name.get(2).is_some() {
+                    src.refs.arrays.insert((owner, name[1].into()));
+                }
             }
         }
         return;
