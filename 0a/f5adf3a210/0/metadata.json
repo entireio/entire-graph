@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "0af5adf3a210",
+  "session_id": "dc3eb2fd-ce3f-4f35-82c2-6f78ba611a98",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T21:30:42.206732Z",
+  "branch": "codex/3461-terraform-module-scope",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "rust/graph-core/src/hcl.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "bc80fd38bab6",
+  "previous_checkpoint_id": "cb7c7307f4a3",
+  "checkpoint_transcript_start": 683,
+  "transcript_lines_at_start": 683,
+  "compact_transcript_start": 83,
+  "token_usage": {
+    "input_tokens": 18,
+    "cache_creation_tokens": 17482,
+    "cache_read_tokens": 1535912,
+    "output_tokens": 7381,
+    "api_call_count": 9
+  },
+  "session_token_usage": {
+    "input_tokens": 175,
+    "cache_creation_tokens": 167433,
+    "cache_read_tokens": 9307193,
+    "output_tokens": 55291,
+    "api_call_count": 87
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}
