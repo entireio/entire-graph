@@ -1,0 +1,34 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "3a1df920a56c",
+  "strategy": "manual-commit",
+  "branch": "codex/3428-markdown-links",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/sem/golden_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/3a/1df920a56c/0/metadata.json",
+      "transcript": "/3a/1df920a56c/0/full.jsonl",
+      "compact_transcript": "/3a/1df920a56c/0/transcript.jsonl",
+      "content_hash": "/3a/1df920a56c/0/content_hash.txt",
+      "prompt": "/3a/1df920a56c/0/prompt.txt"
+    }
+  ],
+  "redaction": {
+    "replacements": 67,
+    "layers": {
+      "betterleaks": 16,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 51,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
