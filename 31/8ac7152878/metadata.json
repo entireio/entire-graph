@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "318ac7152878",
+  "strategy": "manual-commit",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/fallback/components.rs",
+    "rust/graph-core/src/raw.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/31/8ac7152878/0/metadata.json",
+      "transcript": "/31/8ac7152878/0/full.jsonl",
+      "compact_transcript": "/31/8ac7152878/0/transcript.jsonl",
+      "content_hash": "/31/8ac7152878/0/content_hash.txt",
+      "prompt": "/31/8ac7152878/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 7425,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1462528,
+    "output_tokens": 1994,
+    "api_call_count": 8
+  },
+  "redaction": {
+    "replacements": 2046,
+    "layers": {
+      "betterleaks": 36,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2010,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "745f533c51844c06cba6a475b1d7be5fbb6db389"
+  ]
+}
