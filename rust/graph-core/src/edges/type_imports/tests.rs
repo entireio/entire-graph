@@ -116,6 +116,18 @@ fn imported_bases_and_overrides() {
         python,
         &expected,
     );
+    for prefix in [
+        "if TYPE_CHECKING:\n    from TARGET import Base\n",
+        "try:\n    from TARGET import Base\nexcept ImportError:\n    pass\n",
+    ] {
+        check(
+            "Python",
+            &format!("{prefix}class Child(Base):\n    def ping(self): pass\n"),
+            python,
+            python,
+            &expected,
+        );
+    }
     let ts = "export class Base { ping() {} }";
     check(
         "TypeScript",

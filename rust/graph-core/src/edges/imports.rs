@@ -178,6 +178,37 @@ fn python<'a>(
                 }
             }
         };
+    // Control-flow suites such as TYPE_CHECKING and try/except are
+    // module scope unless a function or class encloses the import.
+    // Build the owner ranges lazily for indented imports only.
+    let owners = std::cell::OnceCell::new();
+    let module_scope = |at: usize| {
+        if !matches!(content.as_bytes().get(at), Some(b' ' | b'\t')) {
+            return true;
+        }
+        let (lines, ranges) = owners.get_or_init(|| {
+            let lines = content
+                .match_indices('\n')
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>();
+            let mut ranges = f
+                .symbols
+                .iter()
+                .filter(|s| matches!(s.kind.as_str(), "class" | "method" | "function"))
+                .map(|s| (s.start_line, s.end_line))
+                .collect::<Vec<_>>();
+            ranges.sort_unstable();
+            let mut last = 0;
+            for (_, end) in &mut ranges {
+                last = last.max(*end);
+                *end = last;
+            }
+            (lines, ranges)
+        });
+        let line = lines.partition_point(|&i| i < at) + 1;
+        let i = ranges.partition_point(|&(start, _)| start <= line);
+        i == 0 || ranges[i - 1].1 < line
+    };
     let mut importlib = HashSet::from(["importlib".to_owned()]);
     let mut functions = HashSet::from(["__import__".to_owned()]);
     for c in re!(r"(?m)^[ \t]*import\s+([^\n#]+)").captures_iter(content) {
@@ -204,11 +235,12 @@ fn python<'a>(
                 name,
                 Some(if alias.is_some() { name } else { first }),
                 "",
-                c[0].starts_with("import"),
+                module_scope(c.get(0).unwrap().start()),
             );
         }
     }
-    let joined = re!(r"\\\r?\n").replace_all(content, " ");
+    let joined =
+        re!(r"\\\r?\n").replace_all(content, |c: &regex::Captures<'_>| " ".repeat(c[0].len()));
     for c in
         re!(r"(?m)^[ \t]*from[ \t]+([A-Za-z0-9_.]+)[ \t]+import\b[ \t]*").captures_iter(&joined)
     {
@@ -262,7 +294,7 @@ fn python<'a>(
                 if relative { &child } else { module },
                 submodule,
                 name,
-                c[0].starts_with("from"),
+                module_scope(c.get(0).unwrap().start()),
             );
         }
     }
