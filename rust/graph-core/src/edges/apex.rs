@@ -240,10 +240,23 @@ impl<'a> Index<'a> {
                 i = v.pair + 1;
                 continue;
             }
-            if v.is("{") {
-                scopes.push(changes.len());
-            } else if v.is("}") {
-                let base = scopes.pop().unwrap_or_default();
+            // The for/catch binding precedes its block. Save the scope
+            // before reading the header, also for a single-statement loop.
+            if (v.is("for") || v.is("catch")) && i < end && t[i].is("(") {
+                let stmt = t[i].pair.saturating_add(1);
+                if stmt < end {
+                    let close = if t[stmt].is("{") {
+                        t[stmt].pair
+                    } else {
+                        (stmt..end).find(|&n| t[n].is(";")).unwrap_or(end)
+                    };
+                    scopes.push((close, changes.len()));
+                }
+            } else if v.is("{") {
+                scopes.push((v.pair, changes.len()));
+            }
+            while scopes.last().is_some_and(|&(close, _)| close < i) {
+                let (_, base) = scopes.pop().unwrap();
                 for (name, prev) in changes.drain(base..).rev() {
                     if let Some(ty) = prev {
                         bindings.insert(name, ty);
@@ -283,6 +296,9 @@ impl<'a> Index<'a> {
                         continue;
                     };
                     receiver = ty;
+                } else if j > 0 && t[j - 1].is(".") {
+                    // A field in a longer chain is not a standalone type.
+                    continue;
                 } else if !obj.is("this") {
                     receiver = bindings
                         .get(&obj.text.to_ascii_lowercase())
@@ -340,6 +356,10 @@ mod tests {
         String s = 'B.run()'; // B.run()
         List<Account> l = [SELECT Id FROM Account WHERE Name = :B.run()];
         arg.ignore(); unknown.run(); run();
+        for (B arg : items) { arg.run(); }
+        arg.run(); holder.b.run();
+        for (B arg : items) arg.run();
+        arg.run();
     }
     void done() {}
 }"#,
@@ -376,8 +396,8 @@ mod tests {
         assert_eq!(
             calls,
             [
-                ("A.run".into(), vec![4, 6, 6]),
-                ("B.run".into(), vec![5]),
+                ("A.run".into(), vec![4, 6, 6, 11, 13]),
+                ("B.run".into(), vec![5, 10, 12]),
                 ("C.done".into(), vec![6]),
                 ("A.ignore".into(), vec![9])
             ]
