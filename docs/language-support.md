@@ -13,11 +13,11 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts for the Go engine:
+Current generated counts for the default Rust engine:
 
 - Supported language/filetype names: 185
-- Semantic languages: 37
-- Inventory-only languages: 148
+- Semantic languages: 38
+- Inventory-only languages: 147
 
 ## Semantic Languages
 
@@ -52,6 +52,7 @@ Current generated counts for the Go engine:
 - Rust
 - SQL
 - Scala
+- Solidity
 - Swift
 - TypeScript
 - Vue
@@ -85,13 +86,10 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
 
-## Additional Semantic Languages in the Rust Preview
+## Solidity
 
-- Solidity
-
-With the Rust companion selected, Solidity moves from inventory to semantic
-extraction (38 semantic languages and 147 inventory-only languages). The
-bundled grammar recognizes contracts, interfaces, libraries, structs, enums,
+The Go fallback keeps Solidity in inventory (37 semantic languages and 148
+inventory-only languages). The default Rust engine recognizes contracts, interfaces, libraries, structs, enums,
 events, custom errors, modifiers, functions, methods and state fields.
 
 The fast and full profiles resolve file imports, including named and aliased
@@ -225,7 +223,6 @@ ABI analysis are outside its scope.
 - Scheme
 - ShaderLab
 - Slim
-- Solidity
 - Stan
 - Starlark
 - Stylus

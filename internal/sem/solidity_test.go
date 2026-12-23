@@ -16,12 +16,12 @@ func TestSolidityEngineProfiles(t *testing.T) {
 		}
 		writeFile(t, repo, file, string(data))
 	}
-	for _, engine := range overlayEngines() {
+	for _, engine := range []string{"", "go", "rust"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			tier := "inventory-only"
 			wantRelations := []string{"CONTAINS", "DEFINES"}
-			if engine == "rust" {
+			if engine != "go" {
 				tier = "semantic"
 				wantRelations = []string{"CALLS", "CONTAINS", "DEFINES", "EMITS", "IMPORTS", "INHERITS", "USES_TYPE"}
 			}
