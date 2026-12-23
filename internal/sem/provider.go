@@ -988,31 +988,37 @@ func sortedSetKeys(set map[string]struct{}) []string {
 	return out
 }
 
+var rustComponentLanguages = []string{"Svelte", "Astro"}
+
 // RustComponentLanguage reports whether a component's script coverage
 // depends on the engine that produced the snapshot. Vue supports both.
 func RustComponentLanguage(language string) bool {
-	return language == "Svelte" || language == "Astro"
+	return slices.Contains(rustComponentLanguages, language)
 }
 
 // rustSemanticSupport lists languages that gain semantic extraction and
 // additional relations when the Rust engine is selected.
-var rustSemanticSupport = map[string][]string{
-	"Pascal":            {"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"},
-	"COBOL":             {"CALLS", "IMPORTS"},
-	"Fortran":           {"CALLS", "IMPORTS"},
-	"Visual Basic .NET": {"CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE"},
-	"XAML":              {"CALLS", "USES_TYPE"},
-	"MSBuild Project":   {"IMPORTS"},
-	"Common Lisp":       {"CALLS", "IMPORTS"},
-	"DreamMaker":        {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
-	"GDScript":          {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
-	"Robot Framework":   {"CALLS", "IMPORTS"},
-	"Svelte":            {"IMPORTS", "CALLS", "CONSTRUCTS"},
-	"Astro":             {"IMPORTS", "CALLS", "CONSTRUCTS"},
-	"Verilog":           {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
-	"SystemVerilog":     {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
-	"Solidity":          {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
-}
+var rustSemanticSupport = func() map[string][]string {
+	support := map[string][]string{
+		"Pascal":            {"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"},
+		"COBOL":             {"CALLS", "IMPORTS"},
+		"Fortran":           {"CALLS", "IMPORTS"},
+		"Visual Basic .NET": {"CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE"},
+		"XAML":              {"CALLS", "USES_TYPE"},
+		"MSBuild Project":   {"IMPORTS"},
+		"Common Lisp":       {"CALLS", "IMPORTS"},
+		"DreamMaker":        {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		"GDScript":          {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		"Robot Framework":   {"CALLS", "IMPORTS"},
+		"Verilog":           {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
+		"SystemVerilog":     {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
+		"Solidity":          {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
+	}
+	for _, language := range rustComponentLanguages {
+		support[language] = []string{"IMPORTS", "CALLS", "CONSTRUCTS"}
+	}
+	return support
+}()
 
 func supportsSemanticExtraction(spec languageSpec) bool {
 	return supportsSemanticExtractionForEngine(spec, RustEngineEnabled())
