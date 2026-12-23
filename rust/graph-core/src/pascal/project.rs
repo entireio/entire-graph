@@ -195,6 +195,7 @@ impl<'a> Project<'a> {
         // A class field belongs only to that class. Parameter and local
         // declarations shadow fields and file globals in their own routine.
         let mut fields = HashMap::new();
+        let mut bases = HashMap::new();
         let mut globals = HashMap::new();
         let mut bodies = vec![];
         let mut root = None;
@@ -236,6 +237,9 @@ impl<'a> Project<'a> {
                                 if s.kind == "class" && to.kind == "interface" {
                                     emit(link(s, to, "IMPLEMENTS", site, "Pascal class interface"));
                                 } else {
+                                    if s.kind == "class" && to.kind == "class" {
+                                        bases.insert(s.name.to_lowercase(), to);
+                                    }
                                     for kind in ["EXTENDS", "INHERITS"] {
                                         emit(link(s, to, kind, site, "Pascal base type"));
                                     }
@@ -267,6 +271,16 @@ impl<'a> Project<'a> {
                 scopes.pop();
             }
             let mut locals = HashMap::new();
+            // A shortened definition receives its parameters from the
+            // prototype. Local declarations below can shadow these bindings.
+            if from.signature.contains('(')
+                && ts[start..end]
+                    .iter()
+                    .take_while(|t| !t.is(";"))
+                    .all(|t| !t.is("("))
+            {
+                locals.extend(bindings(&tokens(&from.signature).collect::<Vec<_>>()));
+            }
             let mut body_start = start;
             for &(first, last) in children.get(from.id.as_str()).into_iter().flatten() {
                 // Local variable declarations can also occur between a
@@ -302,12 +316,27 @@ impl<'a> Project<'a> {
                 }
                 // Pascal allows parameterless invocation without parentheses.
                 // Taking an address or assigning to the name is not a call.
-                let name = dotted(block, &mut i).to_lowercase();
+                let inherited = site.is("inherited");
+                if inherited {
+                    i += 1;
+                }
+                let mut name = dotted(block, &mut i).to_lowercase();
+                if inherited && name.is_empty() {
+                    name = from.name.to_lowercase();
+                }
                 let next = block.get(i).copied().unwrap_or_default();
                 if address || next.is(":=") || next.is(":") {
                     continue;
                 }
-                let to = if let Some((receiver, method)) = name.rsplit_once('.') {
+                let to = if inherited {
+                    // An unresolved ancestor must never fall through to the
+                    // overriding method and create a false recursive call.
+                    bases.get(owner).and_then(|base| {
+                        let method = format!("{}.{}", base.qualified_name.to_lowercase(), name);
+                        self.lookup(&base.file_path, &method)
+                            .filter(|s| s.file_path == from.file_path || !s.local)
+                    })
+                } else if let Some((receiver, method)) = name.rsplit_once('.') {
                     let recv = receiver.strip_prefix("self.").unwrap_or(receiver);
                     let ty = local(recv)
                         .or_else(|| fields.get(owner)?.get(recv))

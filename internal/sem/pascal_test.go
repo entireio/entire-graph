@@ -196,3 +196,45 @@ func TestPascalIncludeDiffUsesCompanionClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestPascalFormDiffSkipsOnlyAbsentSides(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" && !RustEngineEnabled() {
+		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to the built companion")
+	}
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	write(t, repo, "README", "forms")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "base")
+	base := rev(t, repo, "HEAD")
+	write(t, repo, "Main.dfm", "object MainForm: TMain\nend")
+	write(t, repo, "Other.lfm", "object OtherForm: TOther\nend")
+	write(t, repo, "Empty.dfm", "")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "forms")
+	head := rev(t, repo, "HEAD")
+	for _, tc := range []struct{ from, to, status, change string }{
+		{base, head, "A", "added"},
+		{head, base, "D", "removed"},
+	} {
+		result, err := AnalyzeGitRange(t.Context(), repo, tc.from, tc.to, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Warnings) != 1 || result.Warnings[0].Code != "E_PARSE_ERROR" || result.Warnings[0].FilePath != "Empty.dfm" {
+			t.Errorf("%s: only the actual empty form should fail, got %+v", tc.status, result.Warnings)
+		}
+		if len(result.Files) != 2 {
+			t.Fatalf("expected two valid forms, got %+v", result.Files)
+		}
+		for _, f := range result.Files {
+			if f.Language != "Pascal" || f.Status != tc.status || len(f.Changes) != 1 ||
+				f.Changes[0].Kind != "form" || f.Changes[0].Type != tc.change {
+				t.Errorf("expected %s form, got %+v", tc.change, f)
+			}
+		}
+	}
+}

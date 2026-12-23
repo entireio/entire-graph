@@ -402,6 +402,7 @@ impl Parser<'_> {
         let mut implementation = None;
         let mut external = HashSet::new();
         let mut params = HashMap::new();
+        let mut overloaded = HashSet::new();
         // Keep enclosing routines pending while visiting local declarations.
         // Bound name growth and hashing work on malformed nesting.
         let mut pending = Vec::<Routine>::new();
@@ -478,6 +479,9 @@ impl Parser<'_> {
                     let h = header_end(ts, args)?;
                     params.insert(t.offset, parameter_types(&ts[args..h]));
                     let (directives_end, terminal) = routine_directives(ts, h)?;
+                    if ts[h + 1..=directives_end].iter().any(|t| t.is("overload")) {
+                        overloaded.insert(name.to_lowercase());
+                    }
                     if terminal.is_some_and(|index| ts[index].is("external")) {
                         external.insert(t.offset);
                     }
@@ -519,6 +523,36 @@ impl Parser<'_> {
             );
         }
         self.out.sort_by_key(|e| e.source_start_byte);
+        // A non-overloaded Delphi body can omit the entire parameter list.
+        // Reuse the sole preceding prototype's signature and bindings while
+        // retaining the implementation's location, body and identity.
+        let mut routines = HashMap::<String, Vec<usize>>::new();
+        for (i, e) in self.out.iter().enumerate() {
+            if params.contains_key(&e.source_start_byte) {
+                routines.entry(e.name.to_lowercase()).or_default().push(i);
+            }
+        }
+        for (name, indices) in routines {
+            let [first, second] = indices[..] else {
+                continue;
+            };
+            let (earlier, later) = self.out.split_at_mut(second);
+            let prototype = &earlier[first];
+            let body = &mut later[0];
+            if prototype.bodyless
+                && !external.contains(&prototype.source_start_byte)
+                && !body.bodyless
+                && !overloaded.contains(&name)
+                && !params[&prototype.source_start_byte].is_empty()
+                && params[&body.source_start_byte].is_empty()
+            {
+                params.insert(
+                    body.source_start_byte,
+                    params[&prototype.source_start_byte].clone(),
+                );
+                body.signature.clone_from(&prototype.signature);
+            }
+        }
         // External declarations are definitions despite having no local
         // body. Only their own matching prototypes should disappear.
         let key = |e: &Entity| (e.name.to_lowercase(), params.get(&e.source_start_byte));

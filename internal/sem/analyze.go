@@ -397,6 +397,15 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			}
 		}
 
+		// An absent side contributes no entities. A present but empty file
+		// still needs parsing because e.g. an empty Delphi form is invalid.
+		parseSide := func(path, content string, present bool) ([]Entity, string, ParseStatus, error) {
+			if !present {
+				return nil, "", ParseStatus{}, nil
+			}
+			return parser.parse(workerCtx, path, content)
+		}
+
 		// Both blob reads are done and the two tree-sitter parses below are the
 		// expensive half of this file, so re-ask before each one. Without this
 		// the worker runs a canceled or already-out-of-budget file to
@@ -404,7 +413,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if out, stop := abandon(); stop {
 			return out
 		}
-		beforeEntities, beforeLanguage, beforeStatus, parseErr := parser.parse(workerCtx, oldPath, before)
+		beforeEntities, beforeLanguage, beforeStatus, parseErr := parseSide(oldPath, before, beforeOK)
 		if parseErr != nil {
 			if out, stop := abandon(); stop {
 				return out
@@ -415,7 +424,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if out, stop := abandon(); stop {
 			return out
 		}
-		afterEntities, afterLanguage, afterStatus, parseErr := parser.parse(workerCtx, path, after)
+		afterEntities, afterLanguage, afterStatus, parseErr := parseSide(path, after, afterOK)
 		if parseErr != nil {
 			if out, stop := abandon(); stop {
 				return out

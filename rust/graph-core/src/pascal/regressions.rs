@@ -390,3 +390,109 @@ begin Execute; end."
         );
     }
 }
+
+#[test]
+fn abbreviated_bodies_reuse_unique_class_interface_and_forward_declarations() {
+    let source = r"unit Widgets;
+interface
+type TWorker = class
+  procedure Run;
+  procedure Click(Sender: TWorker);
+end;
+procedure Execute(worker: TWorker);
+implementation
+procedure TWorker.Run; begin end;
+procedure TWorker.Click; begin Sender.Run; end;
+procedure Later(arg: Integer); forward;
+procedure Execute;
+  procedure Inner; begin worker.Run; end;
+begin Later(1); Inner; end;
+procedure Later; begin end;
+end.";
+    let inv = workspace(&[
+        ("Widgets.pas", source),
+        ("app.dpr", "program App; uses Widgets; var w: TWorker; begin w.Click(w); Execute(w); Later(1); end."),
+    ]);
+    let routines: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .filter(|s| s.kind == "procedure" || s.kind == "method")
+        .map(|s| (s.qualified_name.as_str(), s.start_line, s.bodyless, s.local))
+        .collect();
+    assert_eq!(
+        routines,
+        [
+            ("TWorker.Run", 9, false, false),
+            ("TWorker.Click", 10, false, false),
+            ("Execute", 12, false, false),
+            ("Execute.Inner", 13, false, true),
+            ("Later", 15, false, true),
+        ]
+    );
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("TWorker.Click".into(), "TWorker.Run".into()),
+            ("Execute".into(), "Later".into()),
+            ("Execute".into(), "Execute.Inner".into()),
+            ("Execute.Inner".into(), "TWorker.Run".into()),
+            ("App".into(), "TWorker.Click".into()),
+            ("App".into(), "Execute".into()),
+        ]
+    );
+}
+
+#[test]
+fn zero_argument_overload_does_not_replace_a_parameterized_prototype() {
+    let source = r"unit Tools;
+interface
+procedure Run(x: Integer); overload;
+procedure Run; overload;
+implementation
+procedure Run; overload; begin end;
+procedure Run(x: Integer); overload; external 'lib';
+procedure Caller; begin Run; end;
+end.";
+    let inv = workspace(&[("tools.pas", source)]);
+    let routines: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .filter(|s| s.name == "Run")
+        .map(|s| (s.start_line, s.bodyless, s.local))
+        .collect();
+    assert_eq!(routines, [(6, false, false), (7, true, false)]);
+    assert!(links(&inv, "CALLS").is_empty());
+}
+
+#[test]
+fn inherited_calls_target_the_base_instead_of_recursing() {
+    let source = r"unit Actions;
+interface
+type
+  TBase = class
+    procedure Run; virtual;
+    procedure Reset; virtual;
+  end;
+  TChild = class(TBase)
+    procedure Run; override;
+    procedure Reset; override;
+  end;
+  TUnknown = class(TMissing)
+    procedure Run; override;
+  end;
+implementation
+procedure TBase.Run; begin end;
+procedure TBase.Reset; begin end;
+procedure TChild.Run; begin inherited Run(); end;
+procedure TChild.Reset; begin inherited; end;
+procedure TUnknown.Run; begin inherited Run(); end;
+end.";
+    let inv = workspace(&[("actions.pas", source)]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("TChild.Run".into(), "TBase.Run".into()),
+            ("TChild.Reset".into(), "TBase.Reset".into()),
+        ]
+    );
+}
