@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bxeoq1jgk</task-id>
+<tool-use-id>toolu_01FNuRjgwfu6SAeb2Mc9nE8i</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/83737844-a08d-4eac-8f19-3dbcd060f973/tasks/bxeoq1jgk.output</output-file>
+<status>completed</status>
+<summary>Background command "Poll PR checks until complete" completed (exit code 0)</summary>
+</task-notification>
