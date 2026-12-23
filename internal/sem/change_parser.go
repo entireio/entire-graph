@@ -46,6 +46,7 @@ func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entit
 		entities, language, status := (TreeSitterParser{}).ParseWithStatus(path, content)
 		return entities, language, status, nil
 	}
+	// The companion is already selected for this pipeline.
 	spec, ok := rawParserLanguageWithEngine(path, content, func() bool { return true })
 	if !ok {
 		return nil, "", ParseStatus{}, nil
@@ -177,12 +178,15 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		return nil, "", ParseStatus{}, err
 	}
 	w.sequence++
-	if reply.Sequence != w.sequence || reply.Language != language || reply.Entities == nil ||
+	// Rust can refine V to Verilog after reading a .v file. Shared suffixes
+	// may instead be reported as unclassified.
+	validLanguage := reply.Language == language || (language == "V" && strings.HasSuffix(strings.ToLower(path), ".v") && reply.Language == "Verilog")
+	if reply.Sequence != w.sequence || !validLanguage || reply.Entities == nil ||
 		reply.Failures == nil || reply.Warnings == nil || len(reply.Failures)+len(reply.Warnings) > 1 {
 		return nil, "", ParseStatus{}, errors.New("invalid --parse-v2 response")
 	}
 	if reply.Unclassified {
-		if !sharedScriptExtension(path, language) || len(reply.Entities)+len(reply.Failures)+len(reply.Warnings) != 0 {
+		if !rustMayDeclineSource(path, language) || len(reply.Entities)+len(reply.Failures)+len(reply.Warnings) != 0 {
 			return nil, "", ParseStatus{}, errors.New("unexpected unclassified Rust change source")
 		}
 		return nil, "", ParseStatus{}, nil

@@ -79,7 +79,7 @@ fn target<'a>(
             let mut paths = HashSet::new();
             let mut alias = None;
             let mut forwarders = Vec::new();
-            let i = imports::follow_js_member(
+            let (i, _) = imports::follow_js_member(
                 modules,
                 i,
                 member,
@@ -93,6 +93,15 @@ fn target<'a>(
                 && (name == "default" || modules.local_export(i, "default") == Some(name));
             for path in forwarders {
                 paths.remove(path);
+            }
+            if name == "default" && imported_member.is_none() {
+                if let Some(component) = modules
+                    .js_symbols(modules.path(i))
+                    .iter()
+                    .find(|s| s.kind == "component")
+                {
+                    return Some(component);
+                }
             }
             let name = if name == "default" {
                 let path = modules.path(i);
@@ -184,6 +193,9 @@ impl Renders {
                 .symbols
                 .iter()
                 .filter(|s| {
+                    if !file.template_tags.is_empty() {
+                        return s.kind == "component";
+                    }
                     if s.source_end_byte > s.source_start_byte {
                         (s.source_start_byte..s.source_end_byte).contains(&site.pos)
                     } else {
@@ -222,7 +234,11 @@ impl Renders {
                         from,
                         to,
                         0.95,
-                        "JSX opening tag resolved to component declaration",
+                        if file.template_tags.is_empty() {
+                            "JSX opening tag resolved to component declaration"
+                        } else {
+                            "Template opening tag resolved to component declaration"
+                        },
                         scope,
                         resolution,
                     ));

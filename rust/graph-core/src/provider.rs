@@ -138,7 +138,9 @@ pub(crate) fn run() -> io::Result<()> {
             // ambiguous extension has no public file or resolver entry.
             let unclassified = !src.skip
                 && src.cached.is_none()
-                && crate::fallback::scripts::unclassified(&src.path, &src.language, &content);
+                && ((src.language == "Apex"
+                    && crate::syntax::apex::unrelated_class(&src.path, &content))
+                    || crate::fallback::scripts::unclassified(&src.path, &src.language, &content));
             inv.files.push(File {
                 symbols,
                 id: src.id,
@@ -153,7 +155,8 @@ pub(crate) fn run() -> io::Result<()> {
                 record_type: "file",
                 bytes: src.size,
                 content,
-                skip: unclassified || src.skip || src.cached.is_some(),
+                skip: unclassified || (src.skip && src.cached.is_none()),
+                cached: src.cached.is_some(),
                 ..Default::default()
             });
         }
@@ -163,13 +166,27 @@ pub(crate) fn run() -> io::Result<()> {
     // parser was skipped. Diagnostics for cached parses stay with the host.
     for &index in &cached {
         let f = &mut inv.files[index];
-        f.skip = false;
+        // The host caches declarations, but command nodes belong to the source view.
+        if !syntax_only && f.language == "PowerShell" {
+            f.powershell = crate::parse(f).powershell;
+        }
         if f.language == "Vue" {
             let view = crate::fallback::vue::view(&f.content);
             f.content = view.script;
             f.script_sources = view.sources;
+        } else if !syntax_only && matches!(f.language.as_str(), "Svelte" | "Astro") {
+            crate::fallback::components::view(f).apply(f);
         }
         if !syntax_only {
+            if f.language == "Solidity" {
+                // Import bindings and call sites are private to the AST walk,
+                // outside the provider's cached declaration metadata.
+                let parsed = crate::syntax::solidity::parse(&f.path, &f.content);
+                f.solidity = parsed.solidity;
+                if f.solidity.is_none() {
+                    f.failures.extend(parsed.failures);
+                }
+            }
             crate::syntax::js_scopes::check_truncation(f);
             inv.failures.append(&mut f.failures);
         }

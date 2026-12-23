@@ -557,11 +557,7 @@ func runCapabilities(opts Options, args []string) error {
 	if len(args) != 1 || args[0] != "--json" {
 		return errors.New("capabilities requires --json")
 	}
-	report, err := sem.SelectedCapabilities()
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(report)
+	return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(sem.Capabilities())
 }
 
 func runProviderRecords(ctx context.Context, opts Options, args []string, mode string) (err error) {

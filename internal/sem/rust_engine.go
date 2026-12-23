@@ -46,18 +46,22 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
-// RustEngineEnabled reports whether Rust is available for file routing.
-// Release metadata is sufficient until an operation needs the worker.
-func RustEngineEnabled() bool {
-	if pinnedCompanionDigest() != nil {
-		return true
+// Keep filename routing and capabilities independent of locating or
+// extracting a binary. Only execution needs to resolve the companion.
+func selectedGraphEngine() string {
+	if engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine != "" {
+		return engine
 	}
-	path, err := rustEnginePath()
-	return err == nil && path != ""
+	return "rust"
 }
 
-// A scan can visit thousands of paths concurrently. Verify the executable only
-// on the first Rust candidate and never reuse that choice across scans.
+// RustEngineEnabled reports the selected engine for routing and capabilities.
+// Binary validation belongs to execution and cache identity checks.
+func RustEngineEnabled() bool {
+	return selectedGraphEngine() == "rust"
+}
+
+// Each scan reuses the selected engine for all routing decisions.
 type languageRouter func() bool
 
 func newLanguageRouter() languageRouter { return sync.OnceValue(RustEngineEnabled) }
@@ -67,23 +71,18 @@ func (r languageRouter) supports(path string) bool {
 	return ok
 }
 
-// Rust replaces some inventory extensions and recognizes new ones.
-// Keep the Go language tables intact when the companion is unavailable.
-var rustScriptExtensions = map[string]string{
-	".lisp": "Common Lisp", ".cl": "Common Lisp", ".lsp": "Common Lisp", ".asd": "Common Lisp",
-	".dm": "DreamMaker", ".dme": "DreamMaker",
-	".robot": "Robot Framework", ".resource": "Robot Framework",
-	".gd": "GDScript",
+// The Rust companion may decline ambiguous extensions after inspecting the source.
+func rustMayDeclineSource(path, language string) bool {
+	return (language == "Apex" && strings.EqualFold(filepath.Ext(path), ".cls")) || sharedScriptExtension(path, language)
 }
 
-// The companion checks the contents of ambiguous paths. Only these paths
-// may be declined after the host sends the source.
+// Shared script suffixes also require markers on oversized or skipped inputs.
 func sharedScriptExtension(path, language string) bool {
 	if language != "Common Lisp" && language != "Robot Framework" {
 		return false
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	return (ext == ".cl" || ext == ".resource") && rustScriptExtensions[ext] == language
+	return (ext == ".cl" || ext == ".resource") && rustLanguageExtensions[ext].language == language
 }
 
 // Keep the shared-extension markers aligned with fallback::scripts::unclassified.
@@ -130,20 +129,13 @@ func scriptPrefixMatches(path, language, prefix string, size int64) bool {
 	return true
 }
 
-var rustScriptRelations = map[string][]string{
-	"Common Lisp":     {"CALLS", "IMPORTS"},
-	"DreamMaker":      {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
-	"GDScript":        {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
-	"Robot Framework": {"CALLS", "IMPORTS"},
-}
-
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {
-	switch engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine {
+	switch engine := selectedGraphEngine(); engine {
 	case "go":
 		return "", nil
-	case "", "rust":
+	case "rust":
 	default:
 		return "", fmt.Errorf("unknown ENTIRE_GRAPH_ENGINE %q (want go or rust)", engine)
 	}

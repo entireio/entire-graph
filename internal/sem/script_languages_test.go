@@ -3,6 +3,7 @@ package sem
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,19 +109,19 @@ func TestScriptLanguageEngines(t *testing.T) {
 	}
 }
 
-func TestScriptLanguagesRequireValidCompanion(t *testing.T) {
+func TestScriptCapabilitiesDoNotRequireCompanion(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
-	if _, err := SelectedCapabilities(); err == nil {
-		t.Fatal("missing companion must fail explicit capabilities check")
+	if _, err := rustEnginePath(); err == nil {
+		t.Fatal("missing companion must fail binary resolution")
 	}
-	if _, ok := languageForPath("suite.robot"); ok {
-		t.Fatal("missing companion claimed Robot Framework")
+	if spec, ok := languageForPath("suite.robot"); !ok || spec.language != "Robot Framework" {
+		t.Fatal("missing companion changed Robot Framework routing")
 	}
-	for _, lang := range Capabilities().SemanticLanguages {
-		switch lang {
-		case "Common Lisp", "Robot Framework", "GDScript", "DreamMaker":
-			t.Errorf("missing companion claimed %s", lang)
+	caps := Capabilities()
+	for _, lang := range []string{"Common Lisp", "Robot Framework", "GDScript", "DreamMaker"} {
+		if !slices.Contains(caps.SemanticLanguages, lang) || slices.Contains(caps.InventoryOnlyLanguages, lang) {
+			t.Errorf("missing companion changed the tier for %s", lang)
 		}
 	}
 }
@@ -206,17 +207,12 @@ func TestScriptNativePaths(t *testing.T) {
 }
 
 func TestScriptEngineSelectionIsScopedToOneScan(t *testing.T) {
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", self)
 	route := newLanguageRouter()
 	if !route.supports("suite.robot") {
-		t.Fatal("valid executable was not selected")
+		t.Fatal("Rust did not route the Robot Framework script")
 	}
-	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	if !route.supports("other.robot") || newLanguageRouter().supports("other.robot") {
 		t.Fatal("the engine must be selected once per scan")
 	}

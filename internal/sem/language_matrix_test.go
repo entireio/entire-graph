@@ -3,6 +3,7 @@ package sem
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -108,12 +109,13 @@ var languageMatrix = []languageFixture{
 	{
 		dir:     "objc",
 		symbols: []string{"class:Ledger", "method:add", "function:LedgerDouble"},
-		// A message send to `self` resolves, but a send to any other receiver
-		// does not: the local's declared type (`Ledger *ledger = ...`) is never
-		// inferred, so `[ledger add:amount]` — the only way to call a method on
-		// another object — binds to nothing.
+		// The Rust full profile uses the declared local type to resolve
+		// [ledger add:amount]. Go still lacks that receiver inference.
 		relations: []string{"DEFINES", "CONTAINS"},
-		callsGap:  "an Objective-C local's declared type is not inferred, so a message send to anything but `self` resolves to nothing",
+		callsGap:  "the Go engine does not infer the Objective-C local's declared type",
+		callsGapHolds: func(languageMatrixResult) bool {
+			return os.Getenv("ENTIRE_GRAPH_ENGINE") == "go"
+		},
 	},
 	{dir: "ocaml", symbols: []string{"type:ledger", "module:Ledgers", "function:add", "function:double"}, relations: []string{"DEFINES", "CONTAINS", "CALLS", "USES_TYPE"}},
 	{dir: "perl", symbols: []string{"module:Ledger", "function:new", "function:add", "function:ledger_double"}, relations: []string{"DEFINES", "CALLS"}},
@@ -138,28 +140,63 @@ var languageMatrix = []languageFixture{
 // language (or to inventory) would otherwise pass its symbol assertions while
 // the language under test is not exercised at all.
 var languageMatrixLanguages = map[string]string{
+	"apex": "Apex", "astro": "Astro", "svelte": "Svelte",
 	"bash": "Bash", "c": "C", "clojure": "Clojure", "clojurescript": "ClojureScript",
 	"cpp": "C++", "csharp": "C#", "cue": "CUE", "dart": "Dart", "elixir": "Elixir",
 	"erlang": "Erlang", "fsharp": "F#", "go": "Go", "groovy": "Groovy", "haskell": "Haskell",
 	"hcl": "HCL", "java": "Java", "javascript": "JavaScript", "julia": "Julia",
-	"kotlin": "Kotlin", "lua": "Lua", "objc": "Objective-C", "ocaml": "OCaml",
-	"perl": "Perl", "php": "PHP", "protobuf": "Protocol Buffers", "python": "Python",
-	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "sql": "SQL",
+	"kotlin": "Kotlin", "lua": "Lua", "markdown": "Markdown", "objc": "Objective-C", "ocaml": "OCaml",
+	"perl": "Perl", "php": "PHP", "powershell": "PowerShell", "protobuf": "Protocol Buffers", "python": "Python",
+	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "solidity": "Solidity", "sql": "SQL",
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
-	"zsh":         "Zsh",
+	"zsh": "Zsh", "verilog": "Verilog", "systemverilog": "SystemVerilog",
+	"blade": "Blade", "liquid": "Liquid", "razor": "Razor",
 	"common-lisp": "Common Lisp", "dreammaker": "DreamMaker", "robot": "Robot Framework", "gdscript": "GDScript",
 }
 
 func engineLanguageMatrix() []languageFixture {
-	if !RustEngineEnabled() {
-		return languageMatrix
+	if RustEngineEnabled() {
+		return append(languageMatrix, languageFixture{
+			dir: "common-lisp", symbols: []string{"package:ledger", "function:add", "macro:twice", "generic:total", "method:total", "class:account", "struct:entry", "system:ledger", "function:double", "function:report"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
+		}, languageFixture{
+			dir: "dreammaker", symbols: []string{"type:/datum/ledger", "proc:add", "verb:show", "proc:double"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		}, languageFixture{
+			dir: "robot", symbols: []string{"test:Ledger Balance", "keyword:Double Value"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
+		}, languageFixture{
+			dir: "gdscript", symbols: []string{"class:Ledger", "class:Balance", "function:double", "signal:changed"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		}, languageFixture{
+			dir: "svelte", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},
+		}, languageFixture{
+			dir: "astro", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},
+		}, languageFixture{
+			dir: "verilog", symbols: []string{"module:core", "module:top", "function:increment"},
+			relations: []string{"DEFINES", "CALLS", "CONSTRUCTS", "IMPORTS"},
+		}, languageFixture{
+			dir: "systemverilog", symbols: []string{"package:protocol", "task:send", "interface:bus", "class:Base", "class:Client", "function:encode", "task:drive"},
+			relations: []string{"DEFINES", "CONTAINS", "CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS"},
+		}, languageFixture{
+			dir: "blade", symbols: []string{"document:home", "document:card"}, relations: []string{"DEFINES", "CALLS"},
+		}, languageFixture{
+			dir: "liquid", symbols: []string{"document:home", "document:card"}, relations: []string{"DEFINES", "CALLS"},
+		}, languageFixture{
+			dir: "razor", symbols: []string{"document:Home", "method:Refresh", "method:Load"}, relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
+		}, languageFixture{
+			dir: "apex", symbols: []string{"class:Ledger", "interface:Book", "enum:State", "property:Total", "method:add", "trigger:AccountChange"},
+			relations: []string{"DEFINES", "CONTAINS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE", "CALLS", "CONSTRUCTS"},
+		}, languageFixture{
+			dir: "markdown", symbols: []string{"section:Ledger", "section:Débits"},
+			relations: []string{"DEFINES", "X-ENTIRE:REFERENCES"},
+		}, languageFixture{
+			dir: "powershell", symbols: []string{"function:Invoke-Deploy", "function:Select-Ready", "function:Get-State", "function:Send-Job", "class:Runner", "method:Run", "enum:Stage"},
+			relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
+		}, languageFixture{
+			dir: "solidity", symbols: []string{
+				"contract:Vault", "interface:Sink", "library:Numbers", "struct:Entry", "enum:Status", "event:Saved", "error:Empty", "modifier:active", "field:sink", "method:deposit", "function:check",
+			},
+			relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
+		})
 	}
-	return append(languageMatrix,
-		languageFixture{dir: "common-lisp", symbols: []string{"package:ledger", "function:add", "macro:twice", "generic:total", "method:total", "class:account", "struct:entry", "system:ledger", "function:double", "function:report"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"}},
-		languageFixture{dir: "dreammaker", symbols: []string{"type:/datum/ledger", "proc:add", "verb:show", "proc:double"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"}},
-		languageFixture{dir: "robot", symbols: []string{"test:Ledger Balance", "keyword:Double Value"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"}},
-		languageFixture{dir: "gdscript", symbols: []string{"class:Ledger", "class:Balance", "function:double", "signal:changed"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"}},
-	)
+	return languageMatrix
 }
 
 type languageMatrixResult struct {
@@ -323,6 +360,29 @@ func TestLanguageMatrixCoversEverySemanticLanguage(t *testing.T) {
 	}
 }
 
+func TestGoModuleRoutingAndCapabilities(t *testing.T) {
+	for _, engine := range []string{"", "go", "rust"} {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		if engine == "" {
+			engine = "rust"
+		}
+		want := engine == "rust"
+		if spec, ok := languageForPath("sub/go.mod"); ok != want || ok && spec.language != "Go Module" {
+			t.Fatalf("%s go.mod routing = %q, %t", engine, spec.language, ok)
+		}
+		if _, ok := languageForPath("other.mod"); ok {
+			t.Fatalf("%s treated unrelated .mod file as a manifest", engine)
+		}
+		if _, eligible := sourceFileLanguage("sub/go.mod", ""); eligible {
+			t.Fatalf("%s counted go.mod as source in graph health", engine)
+		}
+		report := Capabilities()
+		if report.Engine != engine || slices.Contains(report.InventoryOnlyLanguages, "Go Module") != want {
+			t.Fatalf("%s Go Module capability disagrees with routing", engine)
+		}
+	}
+}
+
 // TestDocumentedLanguageListsMatchTheRegistry reconciles both lists in
 // docs/language-support.md with the parser registry. The two drifted apart in
 // peregrine — Kotlin stayed documented as tier-1 support long after its
@@ -341,14 +401,33 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		{"## Inventory-Only Languages", capabilities.InventoryOnlyLanguages},
 	} {
 		documented := documentedLanguages(t, tier.heading)
+		if capabilities.Engine != "rust" && tier.heading == "## Inventory-Only Languages" {
+			documented["Arduino"] = true
+			documented["Metal"] = true
+			delete(documented, "Go Module") // Rust-only filename support.
+		}
 		if !RustEngineEnabled() {
-			for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework"} {
-				delete(documented, language)
-			}
-			if tier.heading == "## Inventory-Only Languages" {
-				for _, language := range []string{"Common Lisp", "GDScript", "DM"} {
-					documented[language] = true
+			if tier.heading == "## Semantic Languages" {
+				delete(documented, "Astro")
+				delete(documented, "Svelte")
+				delete(documented, "Markdown")
+				delete(documented, "Verilog")
+				delete(documented, "SystemVerilog")
+				delete(documented, "Apex")
+				delete(documented, "PowerShell")
+				delete(documented, "Razor")
+				delete(documented, "Blade")
+				delete(documented, "Liquid")
+				delete(documented, "Solidity")
+				for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework"} {
+					delete(documented, language)
 				}
+			} else {
+				documented["Astro"], documented["Svelte"] = true, true
+				documented["Markdown"] = true
+				documented["Solidity"] = true
+				documented["Common Lisp"], documented["GDScript"], documented["DM"] = true, true, true
+				documented["Blade"], documented["Razor"] = true, true
 			}
 		}
 		if len(documented) == 0 {
