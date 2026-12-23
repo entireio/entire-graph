@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "5b7e1b00a712",
+  "strategy": "manual-commit",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/provider.go",
+    "internal/sem/rust_components_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/5b/7e1b00a712/0/metadata.json",
+      "transcript": "/5b/7e1b00a712/0/full.jsonl",
+      "compact_transcript": "/5b/7e1b00a712/0/transcript.jsonl",
+      "content_hash": "/5b/7e1b00a712/0/content_hash.txt",
+      "prompt": "/5b/7e1b00a712/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1048,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 159598,
+    "output_tokens": 217,
+    "api_call_count": 1
+  },
+  "redaction": {
+    "replacements": 2004,
+    "layers": {
+      "betterleaks": 36,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1968,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "058865968a95589cb80ba63e2e606b75421c4225"
+  ]
+}
