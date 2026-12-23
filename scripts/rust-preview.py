@@ -132,11 +132,14 @@ def main():
     run("go", "build", "-o", pair / HOST, "./cmd/entire-graph", env=env)
     smoke(pair)
     print(f"Preview smoke passed: {pair}", flush=True)
+    env.update(ENTIRE_GRAPH_ENGINE="rust", ENTIRE_GRAPH_RUST_BINARY=str(pair / CORE),
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
     if args.action == "test":
-        env.update(ENTIRE_GRAPH_ENGINE="rust", ENTIRE_GRAPH_RUST_BINARY=str(pair / CORE),
-                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
         run("go", "test", "-count=1", "-timeout", "90m", "./...", env=env)
     if args.action == "package":
+        # Exercise native grammars and both transports on every archive target.
+        run("go", "test", "-count=1", "-run", "^TestRust(Provider|ChangeParser)Parity$",
+            "./internal/sem", env=env)
         package(pair, config["packages"])
 
 

@@ -16,17 +16,43 @@ const LIMIT: usize = 4 * 1024 * 1024;
 fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
+        if name
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("GIT_")
+        {
             cmd.env_remove(name);
         }
     }
+    // Match gitutil.gitSubprocessEnvironment. Repository-local config still
+    // applies even when global/system config and inherited overrides are gone.
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     cmd.current_dir(root)
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_SYSTEM", null)
+        .env("GIT_CONFIG_GLOBAL", null)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ALLOW_PROTOCOL", "");
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "log.showSignature=false",
+            "-c",
+            "core.excludesFile=",
+            "-c",
+            "core.attributesFile=",
+            "-c",
+            "submodule.recurse=false",
+            "-c",
+            "log.mailmap=false",
+            "-c",
+            &format!("diff.orderFile={null}"),
+        ]);
     cmd
 }
 
@@ -456,6 +482,19 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn git_disables_repository_helpers() {
+        for key in [
+            "log.showSignature",
+            "core.fsmonitor",
+            "submodule.recurse",
+            "log.mailmap",
+        ] {
+            let value = read_git(Path::new("."), &["config", "--get", key]).unwrap();
+            assert_eq!(value.trim(), "false", "{key}");
+        }
+    }
+
     #[test]
     fn credential_exclusions() {
         for path in [

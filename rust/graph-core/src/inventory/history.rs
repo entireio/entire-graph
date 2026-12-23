@@ -46,6 +46,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> io::Re
             "-c",
             "i18n.logOutputEncoding=UTF-8",
             "log",
+            "--no-show-signature",
             "--no-relative",
             "--ignore-submodules=none",
             "-z",

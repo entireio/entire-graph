@@ -50,7 +50,7 @@ jobs:
       - name: Test native Rust and run the complete Go suite against the companion
         if: matrix.runner == 'ubuntu-24.04'
         run: python scripts/rust-preview.py test
-      - name: Build a native preview archive and compare both engines
+      - name: Verify provider and change parser parity and build the native preview archive
         run: python scripts/rust-preview.py package
       - name: Verify archive checksum
         shell: bash
