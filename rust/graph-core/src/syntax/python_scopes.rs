@@ -26,32 +26,77 @@ pub(crate) struct Scopes {
     generic: HashMap<String, HashMap<String, bool>>,
 }
 
+// Do not let tree-sitter nodes escape the lifetime of the parsed tree.
+fn walk<'a, T: Default>(
+    source: &'a str,
+    symbols: &'a [Symbol],
+    finish: impl FnOnce(Walker<'a>) -> T,
+) -> Option<T> {
+    let mut parser = Parser::new(unsafe { tree_sitter_python() });
+    let Some(tree) = parser.parse(source.as_bytes()) else {
+        return Some(T::default());
+    };
+    let tree = super::reparse::recover(
+        &mut parser,
+        tree,
+        source.as_bytes(),
+        super::Language::Python,
+    );
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        return None;
+    }
+    let mut walker = Walker {
+        source,
+        symbols,
+        frames: vec![Frame::default()],
+        calls: Vec::new(),
+    };
+    walker.collect(root);
+    Some(finish(walker))
+}
+
+// Base expressions are evaluated before entering the class body. Keep
+// just the binding for each queried header during hierarchy construction.
+pub(crate) fn base_bindings<'a, 'b>(
+    source: &'a str,
+    symbols: &'a [Symbol],
+    queries: impl Iterator<Item = (usize, &'b str)>,
+) -> Vec<Option<Binding<'a>>> {
+    walk(source, symbols, |walker| {
+        let classes: HashMap<_, _> = walker
+            .frames
+            .iter()
+            .filter_map(|frame| Some((frame.class_line, (frame.parent?, frame.class_name?))))
+            .collect();
+        queries
+            .map(|(line, name)| {
+                let &(parent, class) = classes.get(&line)?;
+                Some(
+                    walker
+                        .binding(parent, name, class.1, Some(class))
+                        .0
+                        .unwrap_or(Binding::Other),
+                )
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 impl Scopes {
     pub(crate) fn new(source: &str, symbols: &[Symbol]) -> Self {
-        let mut state = Self::default();
-        let mut parser = Parser::new(unsafe { tree_sitter_python() });
-        let Some(tree) = parser.parse(source.as_bytes()) else {
-            return state;
+        walk(source, symbols, Self::from_walker).unwrap_or_else(|| Self {
+            malformed: true,
+            ..Self::default()
+        })
+    }
+
+    fn from_walker(walker: Walker<'_>) -> Self {
+        let mut state = Self {
+            attribute_calls: walker.attribute_calls(),
+            ..Self::default()
         };
-        let tree = super::reparse::recover(
-            &mut parser,
-            tree,
-            source.as_bytes(),
-            super::Language::Python,
-        );
-        let root = unsafe { ts_tree_root_node(tree.0) };
-        if root.has_error() {
-            state.malformed = true;
-            return state;
-        }
-        let mut walker = Walker {
-            source,
-            symbols,
-            frames: vec![Frame::default()],
-            calls: Vec::new(),
-        };
-        walker.collect(root);
-        state.attribute_calls = walker.attribute_calls();
         // A method annotation is evaluated in the definition scope. An
         // import in the method body cannot retroactively bind its header.
         for (from, definition, header) in walker.frames.iter().filter_map(|f| f.method) {
@@ -151,8 +196,9 @@ enum Kind {
 
 type Imported<'a> = (&'a str, &'a str);
 #[derive(Clone, Copy)]
-enum Binding<'a> {
-    Class,
+pub(crate) enum Binding<'a> {
+    Class(usize),
+    Module(&'a str),
     Import(Imported<'a>),
     Other,
 }
@@ -171,6 +217,7 @@ struct Frame<'a> {
     // The class body sees the old outer binding. Deferred code in a method
     // skips the class frame and sees the new class.
     class_name: Option<(&'a str, usize)>,
+    class_line: usize,
 }
 
 struct Walker<'a> {
@@ -184,8 +231,21 @@ impl<'a> Walker<'a> {
     fn text(&self, n: Node) -> &'a str {
         &self.source[n.start()..n.end()]
     }
-    fn lookup(&self, mut i: usize, name: &str, pos: usize) -> (Option<Imported<'a>>, bool) {
-        let mut hidden = None;
+    fn lookup(&self, i: usize, name: &str, pos: usize) -> (Option<Imported<'a>>, bool) {
+        let (binding, generic) = self.binding(i, name, pos, None);
+        match binding {
+            Some(Binding::Import(member)) => (Some(member), generic),
+            _ => (None, generic),
+        }
+    }
+    fn binding(
+        &self,
+        mut i: usize,
+        name: &str,
+        pos: usize,
+        mut hidden: Option<(&'a str, usize)>,
+    ) -> (Option<Binding<'a>>, bool) {
+        let base = hidden.is_some();
         loop {
             let frame = &self.frames[i];
             if let Some(bindings) = frame.bindings.get(name) {
@@ -193,11 +253,12 @@ impl<'a> Walker<'a> {
                     if at <= pos && hidden != Some((name, at)) {
                         // A visible local class is a constructor target even inside a
                         // closure. A later assignment or parameter hides it again.
-                        return match binding {
-                            Binding::Class => (None, true),
-                            Binding::Import(member) => (Some(member), member.0 == name),
-                            Binding::Other => (None, frame.owner.is_empty()),
+                        let generic = match binding {
+                            Binding::Class(_) => true,
+                            Binding::Import(member) => member.0 == name,
+                            Binding::Module(_) | Binding::Other => frame.owner.is_empty(),
                         };
+                        return (Some(binding), generic);
                     }
                 }
                 if matches!(frame.kind, Kind::Function | Kind::Comprehension)
@@ -214,7 +275,13 @@ impl<'a> Walker<'a> {
                 let Some(parent) = frame.parent else {
                     return (None, true);
                 };
-                parent
+                // A class header sees its immediate enclosing class, but
+                // that class cannot capture another class's namespace.
+                if base && frame.kind == Kind::Class {
+                    self.parent(parent)
+                } else {
+                    parent
+                }
             };
         }
     }
@@ -310,8 +377,10 @@ impl<'a> Walker<'a> {
                 frame,
                 local,
                 node.start(),
-                node.field(b"module_name")
-                    .map_or(Binding::Other, |m| Binding::Import((name, self.text(m)))),
+                node.field(b"module_name").map_or(
+                    Binding::Module(if alias.is_some() { name } else { local }),
+                    |m| Binding::Import((name, self.text(m))),
+                ),
             );
         }
     }
@@ -504,7 +573,9 @@ impl<'a> Walker<'a> {
                 b"class_definition" => {
                     let child = self.child(scope, Kind::Class, owner);
                     if let Some(name) = n.field(b"name") {
-                        self.bind(scope, self.text(name), n.start(), Binding::Class);
+                        let line = unsafe { ts_node_start_point(n).row } as usize + 1;
+                        self.bind(scope, self.text(name), n.start(), Binding::Class(line));
+                        self.frames[child].class_line = line;
                         self.frames[child].class_name = Some((self.text(name), n.start()));
                     }
                     todo.extend(children.into_iter().rev().map(|n| (n, child)));

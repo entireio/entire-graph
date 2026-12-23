@@ -633,6 +633,123 @@ fn commonjs_require_can_return_the_exported_class() {
 }
 
 #[test]
+fn python_bases_use_the_import_visible_at_the_class_header() {
+    let base = "class Base:\n    def run(self): pass";
+    for (left, right) in [("a", "z"), ("z", "a")] {
+        let source = format!(
+            r#"from {right} import Base
+def first():
+    class Early(Base): pass
+    from {left} import Base
+    class Child(Base):
+        def run(self): pass
+    from {right} import Base
+    class Later(Base): pass
+def second():
+    from {left} import Base as Parent
+    class Alias(Parent): pass
+    import {left} as lib
+    class Qualified(lib.Base): pass
+    class Sibling(Base): pass
+def hidden(Base):
+    class Parameter(Base): pass
+def replaced():
+    from {left} import Base
+    Base = choose()
+    class Rebound(Base): pass
+class Outside(Base): pass
+"#
+        );
+        let files = [
+            ("a.py", "Python", base),
+            ("caller.py", "Python", source.as_str()),
+            ("z.py", "Python", base),
+        ];
+        let edges = fixture(true, &files);
+        for kind in ["EXTENDS", "INHERITS"] {
+            for child in ["Child", "Alias", "Qualified"] {
+                targets(&edges, child, kind, &format!("{left}.py:class:Base"));
+            }
+            for child in ["Later", "Sibling", "Outside"] {
+                targets(&edges, child, kind, &format!("{right}.py:class:Base"));
+            }
+            for child in ["Early", "Parameter", "Rebound"] {
+                assert!(
+                    !edges
+                        .iter()
+                        .any(|r| r.from_id.ends_with(child) && r.kind == kind),
+                    "{edges:?}"
+                );
+            }
+        }
+        targets(
+            &edges,
+            "Child.run",
+            "OVERRIDES",
+            &format!("{left}.py:method:Base.run"),
+        );
+    }
+}
+
+#[test]
+fn python_local_base_imports_are_isolated_between_scopes() {
+    let base = "class Base:\n    def run(self): pass";
+    for (left, right) in [("a", "z"), ("z", "a")] {
+        let source = format!(
+            r#"def first():
+    from {left} import Base
+    class Child(Base):
+        from {right} import Base
+        def run(self): pass
+    def inner():
+        class Captured(Base): pass
+def other():
+    from {right} import Base
+    @decorate
+    class Other(Base):
+        def run(self): pass
+class Unrelated(Base): pass
+class Host:
+    from {left} import Base
+    class Nested(Base): pass
+    class Container:
+        class Invisible(Base): pass
+    def method(self):
+        class Hidden(Base): pass
+"#
+        );
+        let files = [
+            ("a.py", "Python", base),
+            ("client.py", "Python", source.as_str()),
+            ("z.py", "Python", base),
+        ];
+        let edges = fixture(true, &files);
+        for kind in ["EXTENDS", "INHERITS"] {
+            for child in ["Child", "Captured", "Nested"] {
+                targets(&edges, child, kind, &format!("{left}.py:class:Base"));
+            }
+            targets(&edges, "Other", kind, &format!("{right}.py:class:Base"));
+            for child in ["Unrelated", "Hidden", "Invisible"] {
+                assert!(
+                    !edges
+                        .iter()
+                        .any(|r| r.from_id.ends_with(child) && r.kind == kind),
+                    "{edges:?}"
+                );
+            }
+        }
+        for (child, module) in [("Child.run", left), ("Other.run", right)] {
+            targets(
+                &edges,
+                child,
+                "OVERRIDES",
+                &format!("{module}.py:method:Base.run"),
+            );
+        }
+    }
+}
+
+#[test]
 fn python_local_import_does_not_change_unrelated_headers() {
     let edges=fixture(true,&[
         ("backup.py","Python","class Base: pass"),
