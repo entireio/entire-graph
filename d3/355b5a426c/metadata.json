@@ -2,8 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "d3355b5a426c",
   "strategy": "manual-commit",
-  "branch": "codex/3457-tsconfig-resolution",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "CHANGELOG.md",
     "docs/language-support.md",
@@ -20,24 +19,31 @@
       "compact_transcript": "/d3/355b5a426c/0/transcript.jsonl",
       "content_hash": "/d3/355b5a426c/0/content_hash.txt",
       "prompt": "/d3/355b5a426c/0/prompt.txt"
+    },
+    {
+      "metadata": "/d3/355b5a426c/1/metadata.json",
+      "transcript": "/d3/355b5a426c/1/full.jsonl",
+      "compact_transcript": "/d3/355b5a426c/1/transcript.jsonl",
+      "content_hash": "/d3/355b5a426c/1/content_hash.txt",
+      "prompt": "/d3/355b5a426c/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 42,
-    "cache_creation_tokens": 42482,
-    "cache_read_tokens": 5022494,
-    "output_tokens": 24371,
-    "api_call_count": 21
+    "input_tokens": 114,
+    "cache_creation_tokens": 143938,
+    "cache_read_tokens": 7851586,
+    "output_tokens": 42352,
+    "api_call_count": 57
   },
   "redaction": {
-    "replacements": 2,
+    "replacements": 20,
     "layers": {
       "betterleaks": 2,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 0,
+      "entropy": 18,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
@@ -45,5 +51,6 @@
   },
   "written_by_commits": [
     "ed284ceab66a64e2261890937fd1c63cabf37ff4"
-  ]
+  ],
+  "has_review": true
 }
