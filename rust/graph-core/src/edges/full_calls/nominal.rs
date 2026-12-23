@@ -7,10 +7,14 @@ fn header(text: &str, preserve_calls: bool) -> String {
     let text = resolver::masked(text);
     let mut closers = Vec::new();
     let mut out = String::new();
+    // Inside parentheses or brackets, < may be a comparison or Scala
+    // type bound. The outer delimiter already protects nested commas.
     for ch in text.chars() {
         if closers.last() == Some(&ch) {
             closers.pop();
-        } else if matches!(ch, '(' | '[' | '<') {
+        } else if matches!(ch, '(' | '[')
+            || (ch == '<' && matches!(closers.last(), None | Some('>')))
+        {
             if preserve_calls && ch == '(' && closers.is_empty() {
                 out.push_str("()");
             }

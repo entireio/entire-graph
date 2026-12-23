@@ -116,6 +116,8 @@ fn nominal_bases_match_java_control() {
     let cases = [
         ("Java", "Types.java", "class Base {}\ninterface Face {}\nclass Worker extends Base implements Face {}"),
         ("Kotlin", "Types.kt", "open class Base<T>\ninterface Face\nclass Worker(val x: Int): Base<Int>(), Face\n"),
+        ("Kotlin", "Types.kt", "open class Base<T>\ninterface Face\nclass Worker(val ok: Boolean = 1 < 2): Base<Int>(), Face\n"),
+        ("Scala", "Types.scala", "class Base[A]\ntrait Face\nclass Worker[A <: Any](ok: Boolean = 1 < 2) extends Base[Int] with Face\n"),
         ("Scala", "Types.scala", "class Base[A]\ntrait Face\nclass Worker(x: Int) extends Base[Int] with Face\n"),
         ("Dart", "types.dart", "class Base {}\nabstract class Face {}\nclass Worker extends Base implements Face {}\n"),
         ("Swift", "Types.swift", "class Base {}\nprotocol Face {}\nclass Worker: Base, Face {}\n"),
@@ -318,10 +320,25 @@ fn python_decorator_survives_unrecoverable_parse_error() {
     let inv = parse_fixture("Python", "worker.py", "def register(): pass\n@register()\nclass Worker:\n    pass\n\ndef broken(:\n    return 1\n");
     assert!(!inv.failures.is_empty());
     assert!(inv.files[0].symbols.iter().any(|s| s.name == "Worker"));
-    assert_eq!(
-        relations(&inv, &["CALLS"]),
-        ["repo:file:worker.py:CALLS:register"]
-    );
+    assert_eq!(relations(&inv, &["CALLS"]), ["Worker:CALLS:register"]);
+}
+
+#[test]
+fn python_recovers_class_calls_around_unrelated_errors() {
+    let mut inv = parse_fixture("Python", "worker.py", "def register(cls): pass\ndef base(): pass\ndef build(): pass\ndef inside(): pass\n@register\nclass Worker(base()):\n    field = build()\n    def run(self):\n        return inside()\n\ndef broken(:\n    return 1\n");
+    assert!(inv.failures.iter().any(|f| f.code == "E_PARSE_ERROR"));
+    for full in [false, true] {
+        inv.full = full;
+        assert_eq!(
+            relations(&inv, &["CALLS"]),
+            [
+                "Worker.run:CALLS:inside",
+                "Worker:CALLS:base",
+                "Worker:CALLS:build",
+                "Worker:CALLS:register",
+            ]
+        );
+    }
 }
 
 #[test]

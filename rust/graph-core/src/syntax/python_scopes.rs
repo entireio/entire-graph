@@ -35,8 +35,8 @@ impl Scopes {
             super::Language::Python,
         );
         let root = unsafe { ts_tree_root_node(tree.0) };
-        if root.has_error() {
-            state.malformed = true;
+        state.malformed = root.has_error();
+        if state.malformed && !symbols.iter().any(|s| s.kind == "class") {
             return state;
         }
         let mut walker = Walker {
@@ -47,6 +47,12 @@ impl Scopes {
             class_bodies: &mut state.class_bodies,
         };
         walker.collect(root);
+        // A broken sibling does not invalidate the calls collected from
+        // intact classes. Keep the existing malformed-file fallback for
+        // import and receiver resolution.
+        if state.malformed {
+            return state;
+        }
         state.attribute_calls = walker.attribute_calls();
         for (frame, name, pos) in &walker.calls {
             let (binding, generic) = walker.lookup(*frame, name, *pos);
@@ -408,6 +414,9 @@ impl<'a> Walker<'a, '_> {
     fn collect(&mut self, root: Node) {
         let mut todo = vec![(root, 0)];
         while let Some((n, scope)) = todo.pop() {
+            if n.ty() == b"ERROR" {
+                continue;
+            }
             let owner = self.frames[scope].owner;
             let children = n.children();
             match n.ty() {
