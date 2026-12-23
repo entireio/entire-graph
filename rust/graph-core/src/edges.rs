@@ -261,7 +261,11 @@ pub fn resolve_masked(
                     collisions: &collisions,
                     aliases,
                     receivers: instances
-                        || (inv.full && f.language == "JavaScript" && !collisions.is_empty()),
+                        || inv.full
+                            && !collisions.is_empty()
+                            && (f.language == "JavaScript"
+                                || f.language == "TypeScript"
+                                    && bindings.values().any(|b| b.js_whole_require)),
                     instances,
                 },
                 inv.scope_timeout.as_ref(),

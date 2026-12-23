@@ -1001,7 +1001,11 @@ impl<'a> LexicalScopes<'a> {
                                 if jsx {
                                     jsx_methods(*child, child.field(b"value"), &mut methods, src);
                                 }
-                                if request.aliases && scope.0 >= 0 {
+                                let local = text(src, id);
+                                if scope.0 >= 0
+                                    && (request.aliases
+                                        || request.receivers && collisions.contains(local))
+                                {
                                     if let Some(value) = child.field(b"value") {
                                         let ty = match value.ty() {
                                             b"this" if n.text(src).starts_with(b"const") => {
@@ -1021,7 +1025,6 @@ impl<'a> LexicalScopes<'a> {
                                         }
                                     }
                                 }
-                                let local = text(src, id);
                                 if request.receivers
                                     && collisions.contains(local)
                                     && child.field(b"value").is_some_and(|value| {
@@ -1595,12 +1598,13 @@ impl Scan {
             instances,
             collisions,
         } = request;
-        if aliases {
+        if aliases || !result.requires.is_empty() {
             result.dynamic_this = dynamic_this;
             let names = hidden
                 .iter()
                 .filter_map(|&(name, _, pos)| {
-                    (initializers.get(&pos?)?.1 == "this").then_some(name)
+                    let ty = initializers.get(&pos?)?.1;
+                    (ty == "this" || result.requires.contains_key(name)).then_some(name)
                 })
                 .collect::<HashSet<_>>();
             // Include untyped locals and parameters: they hide an alias even

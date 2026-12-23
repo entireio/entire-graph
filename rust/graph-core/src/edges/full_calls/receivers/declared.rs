@@ -704,18 +704,19 @@ impl<'a> Calls<'a> {
                     send(owner, &c[1], c[0].trim_end_matches('('));
                 }
             }
-            "JavaScript" | "TypeScript" if block.contains("this") => {
-                if let (Some(scan), Some((class, _))) = (
-                    self.js.get(self.source.path.as_str()),
-                    from.qualified_name.rsplit_once('.'),
-                ) {
-                    let start = from.source_start_byte;
+            "JavaScript" | "TypeScript" if block.contains("this") || block.contains("new") => {
+                if let Some(scan) = self.js.get(self.source.path.as_str()) {
+                    let class = from.qualified_name.rsplit_once('.').map(|(class, _)| class);
+                    let start = offset;
                     let end = start + block.len();
                     for (name, entries) in &scan.aliases {
                         let local = entries
                             .iter()
                             .filter(|e| start <= e.scope.start && e.scope.end <= end);
-                        if !local.clone().any(|e| e.ty == "this") {
+                        let commonjs = self.commonjs_object(idx, name).is_some();
+                        if !local.clone().any(|e| {
+                            e.ty == "this" && class.is_some() || commonjs && !e.ty.is_empty()
+                        }) {
                             continue;
                         }
                         vars.methods.remove(name);
@@ -734,8 +735,11 @@ impl<'a> Calls<'a> {
                             shadows.push(variables::Shadow {
                                 range: visible..range.end,
                                 ty: match entry.ty.as_str() {
-                                    "this" if entry.this_owner == Some(start) => {
-                                        hierarchy::last_segment(class).to_owned()
+                                    "this" if entry.this_owner == Some(from.source_start_byte) => {
+                                        class
+                                            .map(hierarchy::last_segment)
+                                            .unwrap_or_default()
+                                            .to_owned()
                                     }
                                     "this" => String::new(),
                                     _ => entry.ty.clone(),
