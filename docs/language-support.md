@@ -93,6 +93,9 @@ With `ENTIRE_GRAPH_ENGINE=rust` and a valid companion, Markdown moves from
 inventory-only to semantic coverage. Check
 `optional_local_only_features.rust_markdown_section_identities` in
 `capabilities --json` before comparing section IDs across engines.
+Store this flag with the snapshot identity revision. Rebuild stored section
+references when either value changes. The revision is shared by both engines
+and cannot by itself detect a switch between their heading rules.
 The Go inventory emits ASCII heading names with one-line spans. The Rust
 preview retains Unicode and dots, follows CommonMark fence boundaries,
 and includes the full section and nested headings in each span. These
