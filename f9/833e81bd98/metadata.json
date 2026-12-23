@@ -1,0 +1,66 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "f9833e81bd98",
+  "strategy": "manual-commit",
+  "branch": "codex/3432-dotnet",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/sem/language_matrix_test.go",
+    "internal/sem/parser.go",
+    "internal/sem/provider.go",
+    "internal/sem/rust_dotnet_test.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/testdata/langmatrix/msbuild/App.csproj",
+    "internal/sem/testdata/langmatrix/msbuild/App.sln",
+    "internal/sem/testdata/langmatrix/msbuild/Helpers.fsproj",
+    "internal/sem/testdata/langmatrix/msbuild/Library.vbproj",
+    "internal/sem/testdata/langmatrix/msbuild/Modern.slnx",
+    "internal/sem/testdata/langmatrix/vbnet/Logger.cs",
+    "internal/sem/testdata/langmatrix/vbnet/Runner.vb",
+    "internal/sem/testdata/langmatrix/vbnet/Worker.vb",
+    "internal/sem/testdata/langmatrix/xaml/View.cs",
+    "internal/sem/testdata/langmatrix/xaml/View.xaml",
+    "rust/graph-core/Cargo.lock",
+    "rust/graph-core/Cargo.toml",
+    "rust/graph-core/src/dotnet.rs",
+    "rust/graph-core/src/dotnet/markup.rs",
+    "rust/graph-core/src/dotnet/tests.rs",
+    "rust/graph-core/src/dotnet/vb.rs",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/fallback.rs",
+    "rust/graph-core/src/inventory/languages.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/stream.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/f9/833e81bd98/0/metadata.json",
+      "transcript": "/f9/833e81bd98/0/full.jsonl",
+      "compact_transcript": "/f9/833e81bd98/0/transcript.jsonl",
+      "content_hash": "/f9/833e81bd98/0/content_hash.txt",
+      "prompt": "/f9/833e81bd98/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 9126,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2506300,
+    "output_tokens": 1222,
+    "api_call_count": 11
+  },
+  "redaction": {
+    "replacements": 86,
+    "layers": {
+      "betterleaks": 23,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 63,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
