@@ -1,0 +1,60 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "267191f072e4",
+  "strategy": "manual-commit",
+  "branch": "codex/3439-language-support",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "docs/rust-preview.md",
+    "internal/cli/root.go",
+    "internal/cli/rust_engine_test.go",
+    "internal/sem/change_parser.go",
+    "internal/sem/change_parser_test.go",
+    "internal/sem/golden_test.go",
+    "internal/sem/parser.go",
+    "internal/sem/provider.go",
+    "internal/sem/provider_parallel.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/rust_provider.go",
+    "internal/sem/script_languages_test.go",
+    "rust/graph-core/src/fallback/scripts.rs",
+    "rust/graph-core/src/fallback/scripts/game.rs",
+    "rust/graph-core/src/fallback/scripts/lisp.rs",
+    "rust/graph-core/src/inventory.rs",
+    "rust/graph-core/src/provider.rs",
+    "rust/graph-core/src/raw.rs",
+    "scripts/rust-preview.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/26/7191f072e4/0/metadata.json",
+      "transcript": "/26/7191f072e4/0/full.jsonl",
+      "compact_transcript": "/26/7191f072e4/0/transcript.jsonl",
+      "content_hash": "/26/7191f072e4/0/content_hash.txt",
+      "prompt": "/26/7191f072e4/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 4121,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1176417,
+    "output_tokens": 667,
+    "api_call_count": 6,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 142,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 110,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
