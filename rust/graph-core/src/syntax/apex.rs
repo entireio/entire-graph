@@ -237,6 +237,9 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
         // Ignore annotations when classifying a declaration, but retain them
         // in its signature, hash and source range.
         while t.get(i).is_some_and(|v| v.is("@")) {
+            if !t.get(i + 1).is_some_and(|v| v.ident()) {
+                return Err("missing annotation name");
+            }
             i += 2;
             if t.get(i).is_some_and(|v| v.is("(")) {
                 i = i.max(t[i].pair) + 1;
@@ -245,7 +248,9 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
         let head = i;
         let (boundary, mut commas) = declaration_end(&t, head);
         i = boundary;
-        if i >= t.len() || t[i].is("}") {
+        // Only these boundaries have a pair at or ahead of the cursor.
+        // A closing delimiter would send the next iteration backwards.
+        if i >= t.len() || !matches!(t[i].text, ";" | "{") {
             return Err("incomplete declaration");
         }
         let body = t[i].is("{");
@@ -456,6 +461,11 @@ mod tests {
             "/* unclosed",
             "class C { void f(] {} }",
             "class C { Worker a, ; }",
+            "class C { @(x) }",
+            "class C { @[] Integer x; }",
+            "class C { @{} }",
+            "class C { @Valid(value=true) @() void f() {} }",
+            "class C { @ }",
             "garbage",
         ] {
             let result = parse("Broken.cls", source.as_bytes());
