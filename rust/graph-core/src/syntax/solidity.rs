@@ -81,12 +81,54 @@ fn type_ref(mut node: Node, src: &[u8]) -> TypeRef {
         parts.push(text(key, src));
         node = value;
     }
+    let value = type_spelling(node, src);
     if parts.is_empty() {
-        TypeRef::Single(text(node, src))
+        TypeRef::Single(value)
     } else {
-        parts.push(text(node, src));
+        parts.push(value);
         TypeRef::Mapping(parts)
     }
+}
+
+// Array dimensions are compared in declarations, using-for targets and
+// receivers, including imported aliases. Build their keys from syntax tokens
+// once, leaving the original declaration text intact for signatures and IDs.
+fn type_spelling(node: Node, src: &[u8]) -> String {
+    if !node.text(src).contains(&b'[') {
+        return text(node, src);
+    }
+    let mut key = String::new();
+    let mut append = |piece: &[u8]| {
+        if !piece.is_empty() {
+            if !key.is_empty() && !key.ends_with('.') && piece != b"." {
+                key.push(' ');
+            }
+            key.push_str(&String::from_utf8_lossy(piece));
+        }
+    };
+    let mut stack = vec![node];
+    let mut end = node.start();
+    while let Some(token) = stack.pop() {
+        if !matches!(
+            token.ty(),
+            b"string" | b"unicode_string_literal" | b"hex_string_literal"
+        ) {
+            let children = token.all_children();
+            if !children.is_empty() {
+                stack.extend(children.into_iter().rev());
+                continue;
+            }
+        }
+        // Some tokens are hidden by the grammar, e.g. the number before
+        // a unit. Retain them even when a comment separates the two.
+        append(trim(&src[end..token.start()]));
+        if token.ty() != b"comment" {
+            append(token.text(src));
+        }
+        end = token.end();
+    }
+    append(trim(&src[end..node.end()]));
+    key
 }
 
 fn line(node: Node) -> usize {

@@ -1633,7 +1633,7 @@ mod tests {
                     import {Token} from "./Other.sol";
                     import {Base} from "./Base.sol";
                     library Good { function save(Asset x) internal {} }
-                    library Many { function all(Asset[] storage xs) internal {} }
+                    library Many { function all(Asset[ ] storage xs) internal {} }
                     using Many for Asset[];
                     library Wrong { function save(Token x) internal {} }
                     contract Child is Base {
@@ -2059,6 +2059,56 @@ mod tests {
     }
 
     #[test]
+    fn array_extension_keys_ignore_trivia_but_preserve_shape() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![source(
+                    "App.sol",
+                    r#"
+                    library L {
+                        function save(uint[] storage xs) internal {}
+                        function batch(uint256[2][] storage ys) internal {}
+                        function sum(uint[1 + 2] storage zs) internal {}
+                        function tick(uint[1 hours] storage ts) internal {}
+                    }
+                    contract App {
+                        using L for uint[];
+                        using L for uint[ 2 ] [ ];
+                        using L for uint[1+2];
+                        using L for uint[1 hours];
+                        uint[ ] xs;
+                        uint /* [ */ [2] [ /* items */ ] ys;
+                        uint[ 1 /* plus */ + 2 ] zs;
+                        uint[1 /* unit */ hours] ts;
+                        uint[2 hours] later;
+                        uint[][2] reversed;
+                        uint[3][] longer;
+                        uint[1 * 2] different;
+                        function run() internal { xs.save(); ys.batch(); zs.sum(); ts.tick(); }
+                        function invalid() internal { reversed.batch(); longer.batch(); different.sum(); later.tick(); }
+                    }
+                    "#,
+                )],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "App.run CALLS L.save",
+                    "App.run CALLS L.batch",
+                    "App.run CALLS L.sum",
+                    "App.run CALLS L.tick",
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn external_array_aliases_preserve_origins_and_dimensions() {
         for full in [false, true] {
             let rows = profile_edges(
@@ -2072,9 +2122,9 @@ mod tests {
                         import {Lib, Base} from "./Lib.sol";
                         contract App is Base {
                             using Lib for *;
-                            mapping(uint => Asset[]) entries;
-                            function update(Asset[] memory xs) internal override {}
-                            function run(Asset[] memory xs, Asset[2][] memory ys) internal {
+                            mapping(uint => Asset[ ]) entries;
+                            function update(Asset[ /* items */ ] memory xs) internal override {}
+                            function run(Asset[] memory xs, Asset[ 2 ] [ ] memory ys) internal {
                                 xs.save(); ys.batch(); entries.put(); update(xs);
                             }
                             function invalid(Other[] memory xs, Coin[] memory coins,
@@ -2084,8 +2134,8 @@ mod tests {
                             }
                         }
                         contract Explicit {
-                            using Lib for Asset[];
-                            function run(Asset[] memory xs) internal { xs.save(); }
+                            using Lib for Asset[ /* items */ ];
+                            function run(Asset[ ] memory xs) internal { xs.save(); }
                         }
                         "#,
                     ),
