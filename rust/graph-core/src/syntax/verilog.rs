@@ -114,21 +114,21 @@ pub(crate) fn tokens(src: &[u8]) -> (Vec<Token<'_>>, bool) {
     (out, error || !stack.is_empty())
 }
 
-fn header<'a>(tokens: &[Token<'a>], i: usize, kind: &str) -> Option<(Token<'a>, usize)> {
+fn header(tokens: &[Token<'_>], i: usize, kind: &str) -> Option<(usize, usize)> {
     let mut j = i + 1;
     if matches!(tokens.get(j)?.text, "automatic" | "static") {
         j += 1;
     }
-    let mut name = *tokens.get(j)?;
+    let mut name = j;
     // A return type may include package qualification and packed dimensions.
     // Skip balanced groups to find the last identifier before the ports.
     let mut ports = false;
     loop {
         let t = tokens.get(j)?;
         match t.text {
-            ";" => return identifier(name.text).then_some((name, j)),
+            ";" => return identifier(tokens[name].text).then_some((name, j)),
             "(" => ports = true,
-            word if !ports && matches!(kind, "function" | "task") && identifier(word) => name = *t,
+            word if !ports && matches!(kind, "function" | "task") && identifier(word) => name = j,
             _ => {}
         }
         j = t.after;
@@ -182,7 +182,7 @@ pub(crate) fn parse(file: &File) -> Parsed {
                 continue;
             }
         };
-        let Some((name, end)) = header(&tokens, i, kind) else {
+        let Some((name_index, end)) = header(&tokens, i, kind) else {
             error = true;
             break;
         };
@@ -208,10 +208,24 @@ pub(crate) fn parse(file: &File) -> Parsed {
             ));
             return parsed;
         }
-        let qualified = match stack.last() {
-            Some(&owner) => format!("{}.{}", parsed.entities[owner].name, name.text),
-            None => name.text.to_owned(),
-        };
+        let name = tokens[name_index];
+        // Scope qualifiers immediately preceding the method belong to
+        // the definition, unlike a package-qualified return type.
+        let mut first = name_index;
+        if matches!(kind, "function" | "task") {
+            while first >= 2 && tokens[first - 1].text == "::" && identifier(tokens[first - 2].text)
+            {
+                first -= 2;
+            }
+        }
+        let mut qualified = stack.last().map_or_else(String::new, |&owner| {
+            format!("{}.", parsed.entities[owner].name)
+        });
+        for index in (first..name_index).step_by(2) {
+            qualified.push_str(tokens[index].text);
+            qualified.push('.');
+        }
+        qualified.push_str(name.text);
         stack.push(parsed.entities.len());
         parsed.entities.push(Entity {
             kind: kind.into(),

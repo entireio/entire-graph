@@ -54,7 +54,10 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 28: Rust hardware declarations replace inventory records for Verilog sources.
+	// Revision 28: Rust hardware declarations replace Verilog inventory
+	// records. The shared cache epoch matches the standalone writer.
+	// Values 20–27 identify other independently distributed parser changes,
+	// so reusing one would permit stale snapshots across builds.
 	//
 	// Revision 19: the Rust preview now uses the same quoted and unnamed
 	// SQL index IDs as Go. Rebuild snapshots with CockroachDB syntax support.

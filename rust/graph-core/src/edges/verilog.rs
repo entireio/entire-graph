@@ -369,6 +369,42 @@ module unrelated; initial u.\tick.now (); endmodule"
     }
 
     #[test]
+    fn out_of_class_definitions_have_a_class_owner() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: "defs.sv".into(),
+                id: "defs.sv".into(),
+                language: "SystemVerilog".into(),
+                content: br#"class C;
+  extern static function int f();
+  extern static task g();
+endclass
+function int C::f(); return 1; endfunction
+task C::g(); endtask
+module top; initial begin C::f(); C::g(); end endmodule"#
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty());
+        let symbols = &inv.files[0].symbols;
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push(r.to_id)
+            }
+        });
+        for method in ["C.f", "C.g"] {
+            let s = symbols.iter().find(|s| s.qualified_name == method).unwrap();
+            assert_eq!(s.container_id, symbols[0].id);
+            assert!(calls.contains(&s.id), "{calls:?}");
+        }
+    }
+
+    #[test]
     fn package_visibility_and_shadowing() {
         let mut inv = Inventory {
             key: "fixture".into(),

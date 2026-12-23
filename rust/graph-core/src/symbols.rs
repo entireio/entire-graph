@@ -153,6 +153,15 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         }
         let owner = match parent(&e.name) {
             Some(p) if !hdl => names.get(p).copied(),
+            // SystemVerilog permits definitions outside their class.
+            // Escaped identifiers may contain literal dots.
+            Some(p) if matches!(e.kind.as_str(), "function" | "task") && !e.name.contains('\\') => {
+                names
+                    .get(p)
+                    .copied()
+                    .filter(|&j| entities[j].kind == "class")
+                    .or(lexical)
+            }
             _ => lexical,
         };
         let container_id = owner
