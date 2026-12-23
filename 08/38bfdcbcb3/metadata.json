@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "0838bfdcbcb3",
+  "strategy": "manual-commit",
+  "branch": "codex/3431-dialect-extensions",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/provider_identity_test.go",
+    "internal/cli/root.go",
+    "internal/cli/rust_engine_test.go",
+    "internal/sem/analyze.go",
+    "internal/sem/cache_engine_test.go",
+    "internal/sem/cache_key.go",
+    "internal/sem/change_parser.go",
+    "internal/sem/change_parser_test.go",
+    "internal/sem/golden_test.go",
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/rust_provider_parity_test.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/search_overlay.go",
+    "rust/graph-core/src/raw.rs",
+    "rust/graph-core/src/stream.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/08/38bfdcbcb3/0/metadata.json",
+      "transcript": "/08/38bfdcbcb3/0/full.jsonl",
+      "compact_transcript": "/08/38bfdcbcb3/0/transcript.jsonl",
+      "content_hash": "/08/38bfdcbcb3/0/content_hash.txt",
+      "prompt": "/08/38bfdcbcb3/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 4235,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 851778,
+    "output_tokens": 701,
+    "api_call_count": 4
+  },
+  "redaction": {
+    "replacements": 61,
+    "layers": {
+      "betterleaks": 16,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 45,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
