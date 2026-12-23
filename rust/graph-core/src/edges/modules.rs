@@ -85,14 +85,6 @@ pub fn clean(root: &str, module: &str) -> String {
     }
     parts.join("/")
 }
-fn go_module(content: &[u8]) -> Option<&str> {
-    std::str::from_utf8(content).ok()?.lines().find_map(|s| {
-        s.trim()
-            .strip_prefix("module ")
-            .map(|s| s.trim().trim_matches('"'))
-    })
-}
-
 // A selective inventory may omit a manifest while retaining sources whose
 // imports depend on it. The host supplies these as validated side inputs.
 // Iterate them only for configuration lookups, never as graph endpoints.
@@ -138,7 +130,11 @@ impl<'a> Modules<'a> {
             named_exports: HashMap::new(),
             local_exports: HashMap::new(),
         };
-        let module = inv.manifests.get("go.mod").and_then(|s| go_module(s));
+        let module = inv
+            .manifests
+            .get("go.mod")
+            .and_then(|s| crate::inventory::go_module(s))
+            .map(|(_, name)| name);
         for (i, f) in inv.files.iter().enumerate() {
             this.local.push_file(&f.path, i);
             // Strict dotted Python calls accept any source root. Index
@@ -309,7 +305,7 @@ impl<'a> Modules<'a> {
 
     fn javascript_target(&self, pkg: &Package, module: &str) -> Option<usize> {
         let module = module.trim().strip_prefix("./").unwrap_or(module);
-        let module = if matches!(extension(module), "js" | "jsx" | "ts" | "tsx") {
+        let module = if matches!(extension(module), "js" | "jsx" | "ts" | "tsx" | "ets") {
             stem(module)
         } else {
             module

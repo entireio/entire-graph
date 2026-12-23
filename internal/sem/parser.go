@@ -3911,21 +3911,32 @@ func looksLikeCPlusPlusHeader(content string) bool {
 		strings.Contains(content, "::")
 }
 
-// The host supplies extension candidates. The Rust companion checks .cls
-// content before emitting a file or parsing a change.
+// The host filters paths before dispatch. Reuse the host language's tier
+// for Rust dialects without changing the Go engine's extension tables.
 var rustLanguageExtensions = map[string]languageSpec{
+	// Rust inspects .cls content before emitting a file or parsing a change.
 	".cls":     {language: "Apex"},
 	".trigger": {language: "Apex"},
+	".luau":    treeSitterLanguages[".lua"],
+	".ets":     treeSitterLanguages[".ts"],
+	".cu":      treeSitterLanguages[".cpp"],
+	".cuh":     treeSitterLanguages[".cpp"],
+	".ino":     treeSitterLanguages[".cpp"],
+	".metal":   treeSitterLanguages[".cpp"],
+	".vh":      {language: "Verilog", inventoryOnly: true},
 }
 
 func languageForPath(path string) (languageSpec, bool) {
 	return languageForPathWithEngine(path, RustEngineEnabled)
 }
 
-// Providers reuse their verified selection. Standalone path checks need
-// the companion only when a Rust extension matches.
+// Providers reuse the engine selected for this snapshot.
 func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
-	base := strings.ToLower(filepath.Base(path))
+	base := filepath.Base(path)
+	if base == "go.mod" && rustEnabled() {
+		return languageSpec{language: "Go Module"}, true
+	}
+	base = strings.ToLower(base)
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
 		return languageSpec{language: "Dockerfile"}, true
 	}
@@ -3941,6 +3952,9 @@ func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSp
 	ext := strings.ToLower(filepath.Ext(path))
 	if spec, ok := rustLanguageExtensions[ext]; ok && rustEnabled() {
 		return spec, true
+	}
+	if ext == ".mdx" && rustEnabled() {
+		return treeSitterLanguages[".md"], true
 	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true

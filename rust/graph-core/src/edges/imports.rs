@@ -70,7 +70,7 @@ impl Binding<'_> {
                 let key = modules::clean(dir, &module.replace('.', "/"));
                 return base == key || base.strip_suffix("/__init__") == Some(key.as_str());
             }
-            if !s.starts_with('.') && matches!(extension(s), "js" | "ts" | "jsx" | "tsx") {
+            if !s.starts_with('.') && matches!(extension(s), "js" | "ts" | "jsx" | "tsx" | "ets") {
                 return s == target;
             }
             if s.contains('.') && !s.contains('/') {
@@ -439,7 +439,7 @@ fn scan_with_options<'a>(
                 }
             }
         }
-        "js" | "ts" | "jsx" | "tsx" | "vue" => {
+        "js" | "ts" | "jsx" | "tsx" | "ets" | "vue" => {
             for line in lines.filter(|line| line.contains("import") || line.contains("require")) {
                 if let Some(c)=re!(r#"^\s*import\s+.*?\s+from\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]|(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)"#).captures(line){
                     for m in c.iter().skip(1).flatten(){specs.insert(m.as_str().trim().to_owned());}
@@ -552,7 +552,8 @@ fn scan_with_options<'a>(
         ext => {
             let re = match ext {
                 "sh" | "bash" | "zsh" => re!(r#"^\s*(?:source|\.)\s+["']?([^"'\s]+)"#),
-                "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => {
+                "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" | "cu" | "cuh" | "ino"
+                | "metal" => {
                     re!(r#"^\s*#\s*include\s+[<"]([^>"]+)[>"]"#)
                 }
                 "cs" => re!(r"^\s*using\s+([A-Za-z0-9_.]+)\s*;"),
@@ -562,7 +563,7 @@ fn scan_with_options<'a>(
                 "java" | "scala" | "sc" | "sbt" => {
                     re!(r"^\s*import\s+(?:static\s+)?([A-Za-z0-9_.*]+)")
                 }
-                "lua" => re!(r#"require\s*(?:\(|\s)\s*["']([^"']+)["']"#),
+                "lua" | "luau" => re!(r#"require\s*(?:\(|\s)\s*["']([^"']+)["']"#),
                 "ml" | "mli" => re!(r"^\s*open\s+([A-Za-z0-9_.]+)"),
                 "php" => {
                     re!(r#"^\s*(?:use|include|require|include_once|require_once)\s+['"]?([^'";]+)"#)

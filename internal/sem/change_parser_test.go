@@ -111,3 +111,21 @@ func TestRustChangeParserGolden(t *testing.T) {
 		t.Fatalf("Rust change parser differs from %s (inspect before regenerating with -update)\n%s", path, golden.Bytes())
 	}
 }
+
+func TestRustChangeParserVerilog(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	p, err := newChangeParser(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.abort()
+	for _, tc := range []struct{ src, want string }{{"module chip; endmodule", "Verilog"}, {"module main\nfn main() {}", "V"}} {
+		_, language, _, err := p.parse(t.Context(), "chip.v", tc.src)
+		if err != nil || language != tc.want {
+			t.Fatalf("got %q err=%v want %q", language, err, tc.want)
+		}
+	}
+	if err := p.finish(); err != nil {
+		t.Fatal(err)
+	}
+}

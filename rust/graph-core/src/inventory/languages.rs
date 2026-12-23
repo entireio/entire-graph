@@ -2,7 +2,11 @@
 //! binary has no dependency on either file at build time or runtime.
 
 pub(super) fn for_path(path: &str) -> Option<&'static str> {
-    let base = path.rsplit('/').next()?.to_ascii_lowercase();
+    let base = path.rsplit('/').next()?;
+    if base == "go.mod" {
+        return Some("Go Module");
+    }
+    let base = base.to_ascii_lowercase();
     if base == "dockerfile" || base.starts_with("dockerfile.") {
         return Some("Dockerfile");
     }
@@ -27,7 +31,6 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".as" => Some("ActionScript"),
         ".agda" => Some("Agda"),
         ".applescript" => Some("AppleScript"),
-        ".ino" => Some("Arduino"),
         ".asm" => Some("Assembly"),
         ".astro" => Some("Astro"),
         ".aug" => Some("Augeas"),
@@ -44,6 +47,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".c" | ".h" => Some("C"),
         ".cs" => Some("C#"),
         ".cc" | ".cpp" | ".cxx" | ".hh" | ".hpp" | ".hxx" => Some("C++"),
+        ".cu" | ".cuh" | ".ino" | ".metal" => Some("C++"),
         ".cmake" => Some("CMake"),
         ".cob" => Some("COBOL"),
         ".css" => Some("CSS"),
@@ -106,15 +110,14 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".less" => Some("Less"),
         ".jlisp" => Some("Lisp"),
         ".ls" => Some("LiveScript"),
-        ".lua" => Some("Lua"),
+        ".lua" | ".luau" => Some("Lua"),
         ".m4" => Some("M4"),
         ".matlab" => Some("MATLAB"),
         ".mcfunction" => Some("MCFunction"),
         ".csproj" => Some("MSBuild Project"),
         ".mk" => Some("Make"),
-        ".markdown" | ".md" => Some("Markdown"),
+        ".markdown" | ".md" | ".mdx" => Some("Markdown"),
         ".mermaid" => Some("Mermaid"),
-        ".metal" => Some("Metal"),
         ".mint" => Some("Mint"),
         ".moon" => Some("MoonScript"),
         ".mustache" => Some("Mustache"),
@@ -172,8 +175,9 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".textile" => Some("Textile"),
         ".thrift" => Some("Thrift"),
         ".twig" => Some("Twig"),
-        ".ts" | ".tsx" => Some("TypeScript"),
+        ".ets" | ".ts" | ".tsx" => Some("TypeScript"),
         ".v" => Some("V"),
+        ".vh" => Some("Verilog"),
         ".vcl" => Some("VCL"),
         ".vhdl" => Some("VHDL"),
         ".vala" => Some("Vala"),

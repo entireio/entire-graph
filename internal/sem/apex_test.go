@@ -32,8 +32,11 @@ func TestApexEngineRouting(t *testing.T) {
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
-	if _, ok := languageForPath("Example.cls"); ok || slices.Contains(Capabilities().SemanticLanguages, "Apex") {
-		t.Fatal("missing companion advertised Apex")
+	if _, ok := languageForPath("Example.cls"); !ok || !slices.Contains(Capabilities().SemanticLanguages, "Apex") {
+		t.Fatal("missing override changed Apex routing")
+	}
+	if _, err := rustEnginePath(); err == nil {
+		t.Fatal("missing explicit Rust binary should prevent execution")
 	}
 }
 
