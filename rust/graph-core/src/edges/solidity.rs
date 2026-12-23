@@ -1,7 +1,7 @@
 //! Resolve only explicit Solidity visibility paths. A unique short name
 //! elsewhere in the repository is not sufficient evidence for a call.
 use super::*;
-use crate::syntax::solidity::{Facts, Import, Kind, Site, TypeRef};
+use crate::syntax::solidity::{Facts, Import, Kind, RestrictedVisibility, Site, TypeRef};
 
 struct Scope<'a> {
     file_id: &'a str,
@@ -17,6 +17,7 @@ enum Access {
     Local,
     Super,
     Qualified,
+    Instance,
 }
 
 struct Extension<'a> {
@@ -311,9 +312,12 @@ impl<'a> Index<'a> {
             let qualified = format!("{}.{name}", container.name);
             let scope = &self.scopes[container.file_path.as_str()];
             let local = access == Access::Local && container.id == owner.id;
-            let visible = |symbol: &&Symbol| {
-                local || !scope.facts.private.contains(&symbol.source_start_byte)
-            };
+            let visible =
+                |symbol: &&Symbol| match scope.facts.restricted.get(&symbol.source_start_byte) {
+                    Some(RestrictedVisibility::Private) => local,
+                    Some(RestrictedVisibility::Internal) => access != Access::Instance,
+                    None => true,
+                };
             // Bare names hide free functions regardless of arity. For a
             // qualified receiver, only applicable members block extensions.
             if access == Access::Local {
@@ -552,14 +556,19 @@ impl<'a> Index<'a> {
                 args,
             );
         };
-        match receiver {
-            "super" => return self.member(owner?, name, kind, args, Access::Super),
-            "this" => return self.member(owner?, name, kind, args, Access::Qualified),
-            _ => {}
+        if receiver == "super" {
+            return self.member(owner?, name, kind, args, Access::Super);
         }
         let mut parts = receiver.split('.');
         let root = parts.next()?;
-        let typed = if let Some(ty) = local_type {
+        // Explicit this uses the same external interface and extensions
+        // as any other value of the enclosing contract's type.
+        let this_type;
+        let typed = if receiver == "this" {
+            let contract = owner?;
+            this_type = TypeRef::Single(contract.name.clone());
+            Some((contract, &this_type))
+        } else if let Some(ty) = local_type {
             Some((from, ty))
         } else if let Some(owner) = owner {
             let (declared, field) = self.lookup_member(owner, root, "field", None, Access::Local);
@@ -608,10 +617,13 @@ impl<'a> Index<'a> {
             .filter(|s| matches!(s.kind.as_str(), "interface" | "contract" | "library"))
         {
             let (matched, target) =
-                self.lookup_member(container, name, kind, args, Access::Qualified);
+                self.lookup_member(container, name, kind, args, Access::Instance);
             if matched {
                 return target;
             }
+        }
+        if ty.plain() == Some("") {
+            return None;
         }
         let arity = args? + 1;
         unique(
@@ -627,13 +639,20 @@ impl<'a> Index<'a> {
                     if !wildcard && extension.target.parts().len() != parts.len() {
                         return None;
                     }
-                    for (i, part) in parts.iter().enumerate() {
-                        let receiver = self.type_key(source, self.owner(declared_at), part)?;
-                        if !wildcard
-                            && self.type_key(path, extension.owner, &extension.target.parts()[i])?
-                                != receiver
-                        {
-                            return None;
+                    // A direct receiver can name an external dependency. Only
+                    // struct paths need a known terminal type for a wildcard.
+                    if !wildcard || root != receiver {
+                        for (i, part) in parts.iter().enumerate() {
+                            let receiver = self.type_key(source, self.owner(declared_at), part)?;
+                            if !wildcard
+                                && self.type_key(
+                                    path,
+                                    extension.owner,
+                                    &extension.target.parts()[i],
+                                )? != receiver
+                            {
+                                return None;
+                            }
                         }
                     }
                     self.member(
@@ -1285,6 +1304,63 @@ mod tests {
     }
 
     #[test]
+    fn instance_calls_skip_internal_methods_before_trying_extensions() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![source(
+                    "Calls.sol",
+                    r#"
+                    contract Base {
+                        function f() internal {}
+                        function g() public {}
+                        function hidden() internal {}
+                    }
+                    library Lib {
+                        function f(T t) internal {}
+                        function g(T t) internal {}
+                    }
+                    contract T is Base {
+                        using Lib for T;
+                        function direct(T t) internal {
+                            t.f(); t.g(); t.hidden();
+                            this.f(); this.g(); this.hidden();
+                        }
+                        function qualified() internal { f(); super.f(); Base.f(); Lib.f(this); }
+                    }
+                    struct Wrapper { T value; }
+                    contract Client {
+                        using Lib for T;
+                        T target;
+                        function run(Wrapper memory w) internal { target.f(); w.value.f(); }
+                    }
+                    "#,
+                )],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "T.direct CALLS Lib.f",
+                    "T.direct CALLS Base.g",
+                    "T.direct CALLS Lib.f",
+                    "T.direct CALLS Base.g",
+                    "T.qualified CALLS Base.f",
+                    "T.qualified CALLS Base.f",
+                    "T.qualified CALLS Base.f",
+                    "T.qualified CALLS Lib.f",
+                    "Client.run CALLS Lib.f",
+                    "Client.run CALLS Lib.f",
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn private_overloads_do_not_block_visible_ancestors_or_siblings() {
         for full in [false, true] {
             let rows = profile_edges(
@@ -1720,6 +1796,50 @@ mod tests {
             actual,
             ["C INHERITS A", "E INHERITS A", "C.run CALLS A.ping"]
         );
+    }
+
+    #[test]
+    fn wildcard_extensions_distinguish_direct_and_nested_external_receivers() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![source(
+                    "Client.sol",
+                    r#"
+                import {Token as Asset} from "vendor/Token.sol";
+                library Lib {
+                    function save(Asset token) internal {}
+                    function twice(uint n) internal {}
+                }
+                struct State { Asset token; uint count; }
+                contract Client {
+                    using Lib for *;
+                    Asset token;
+                    State state;
+                    function field() internal { token.save(); }
+                    function param(Asset x) internal { x.save(); }
+                    function local() internal { Asset x = token; x.save(); }
+                    function nested() internal { state.token.save(); }
+                    function known() internal { state.count.twice(); }
+                }
+            "#,
+                )],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Client.field CALLS Lib.save",
+                    "Client.param CALLS Lib.save",
+                    "Client.local CALLS Lib.save",
+                    "Client.known CALLS Lib.twice",
+                ]
+            );
+        }
     }
 
     #[test]

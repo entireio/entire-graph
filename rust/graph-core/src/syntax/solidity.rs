@@ -1,7 +1,13 @@
 //! Solidity declarations and file-local bindings. Keep byte offsets until the
 //! symbol table has assigned compound IDs, including overload disambiguators.
 use super::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+
+#[derive(Debug)]
+pub(crate) enum RestrictedVisibility {
+    Private,
+    Internal,
+}
 
 #[derive(Default, Debug)]
 pub(crate) struct Facts {
@@ -10,7 +16,7 @@ pub(crate) struct Facts {
     pub fields: HashMap<String, TypeRef>,
     // Per declaration offset, a duplicate member name has no unique type.
     pub structs: HashMap<usize, HashMap<String, Option<TypeRef>>>,
-    pub private: HashSet<usize>,
+    pub restricted: HashMap<usize, RestrictedVisibility>,
     pub parameters: HashMap<usize, Vec<TypeRef>>,
 }
 
@@ -453,13 +459,19 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 continue;
             };
             // Visibility belongs to a declaration, not to the whole overload set.
-            if matches!(member.kind.as_str(), "field" | "method")
-                && item
+            if matches!(member.kind.as_str(), "field" | "method") {
+                if let Some(visibility) = item
                     .children()
                     .iter()
-                    .any(|n| n.ty() == b"visibility" && n.text(src) == b"private")
-            {
-                facts.private.insert(item.start());
+                    .find(|n| n.ty() == b"visibility")
+                    .and_then(|n| match n.text(src) {
+                        b"private" => Some(RestrictedVisibility::Private),
+                        b"internal" => Some(RestrictedVisibility::Internal),
+                        _ => None,
+                    })
+                {
+                    facts.restricted.insert(item.start(), visibility);
+                }
             }
             match member.kind.as_str() {
                 "field" => {
