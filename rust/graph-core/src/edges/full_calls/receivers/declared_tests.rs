@@ -140,6 +140,152 @@ class Job {
     );
 }
 
+// The worker classes have identical qualified names in the symbol stream.
+// Check file paths as well, so linking a namesake cannot satisfy the test.
+fn check_field_owners(language: &str, sources: &[(&str, &str)], expected: &[(&str, &str)]) {
+    for reverse in [false, true] {
+        let mut inv = Inventory {
+            files: sources
+                .iter()
+                .map(|&(path, text)| File {
+                    id: format!("file:{path}"),
+                    path: path.into(),
+                    language: language.into(),
+                    content: text.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        if reverse {
+            inv.files.reverse();
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (s.id.as_str(), s))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut actual = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" && r.to_id.ends_with(".hit") {
+                    assert_eq!(r.resolution, "type_inferred");
+                    actual.push((
+                        symbols[r.from_id.as_str()].name.as_str(),
+                        symbols[r.to_id.as_str()].file_path.as_str(),
+                    ));
+                }
+            });
+            actual.sort_unstable();
+            assert_eq!(
+                actual,
+                if full { expected } else { &[] },
+                "{language} full={full} reverse={reverse}"
+            );
+        }
+    }
+}
+
+#[test]
+fn java_field_types_follow_their_declaration_not_the_caller() {
+    check_field_owners(
+        "Java",
+        &[
+            (
+                "a/Worker.java",
+                "package a; public class Worker { public void hit() {} }",
+            ),
+            (
+                "b/Worker.java",
+                "package b; public class Worker { public void hit() {} }",
+            ),
+            (
+                "x/Worker.java",
+                "package x; public class Worker { public void hit() {} }",
+            ),
+            (
+                "a/Box.java",
+                r#"package a;
+public class Box {
+    public a.Worker client;
+    public Worker local;
+    public x.Worker qualified;
+    public missing.Worker missing;
+}"#,
+            ),
+            (
+                "a/Imported.java",
+                "package a; import x.Worker; public class Imported { public Worker client; }",
+            ),
+            (
+                "b/Use.java",
+                r#"package b;
+import a.Box;
+import a.Imported;
+public class Use extends Box {
+    void run(Box box) { box.client.hit(); }
+    void inherited() { this.client.hit(); }
+    void same(Box box) { box.local.hit(); }
+    void other(Box box) { box.qualified.hit(); }
+    void imported(Imported box) { box.client.hit(); }
+    void unknown(Box box) { box.missing.hit(); }
+    void caller(Worker worker) { worker.hit(); }
+}"#,
+            ),
+        ],
+        &[
+            ("caller", "b/Worker.java"),
+            ("imported", "x/Worker.java"),
+            ("inherited", "a/Worker.java"),
+            ("other", "x/Worker.java"),
+            ("run", "a/Worker.java"),
+            ("same", "a/Worker.java"),
+        ],
+    );
+}
+
+#[test]
+fn csharp_field_chains_and_inherited_receivers_use_the_declaring_namespace() {
+    check_field_owners(
+        "C#",
+        &[
+            (
+                "a/Worker.cs",
+                "namespace a { public class Worker { public void hit() {} } }",
+            ),
+            (
+                "b/Worker.cs",
+                "namespace b { public class Worker { public void hit() {} } }",
+            ),
+            (
+                "a/Box.cs",
+                r#"namespace a {
+    public class Box {
+        public Worker client;
+        public missing.Worker missing;
+    }
+}"#,
+            ),
+            (
+                "b/Use.cs",
+                r#"using a;
+namespace b {
+    public class Use : Box {
+        void run(Box box) { box.client.hit(); }
+        void inherited() { client.hit(); }
+        void unknown(Box box) { box.missing.hit(); }
+    }
+}"#,
+            ),
+        ],
+        &[("inherited", "a/Worker.cs"), ("run", "a/Worker.cs")],
+    );
+}
+
 #[test]
 fn rust_fields_and_constructors() {
     check(

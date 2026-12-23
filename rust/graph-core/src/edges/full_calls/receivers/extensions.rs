@@ -25,8 +25,6 @@ pub(super) fn field_type(s: &Symbol) -> Option<&str> {
         .trim()
         .trim_start_matches(['&', '*', ' '])
         .split(['?', '<', ' ', '['])
-        .next()?
-        .rsplit('.')
         .next()?;
     (!ty.is_empty()).then_some(ty)
 }
@@ -34,6 +32,7 @@ impl<'a> Calls<'a> {
     fn kotlin_extension(&self, from: &Symbol, name: &str, ty: Option<&str>) -> Option<&'a Symbol> {
         let mut types = HashSet::new();
         if let Some(ty) = ty {
+            let ty = hierarchy::last_segment(ty);
             types.insert(ty);
             for s in self.named(ty).filter(|s| is_type(s)) {
                 if let Some((_, bases)) = s.signature.rsplit_once(':') {
@@ -224,16 +223,14 @@ impl<'a> Calls<'a> {
                 };
                 &owner.id
             };
-            let Some(ty) = idx
-                .fields
-                .get(owner)
-                .and_then(|f| f.get(&c[2]))
-                .and_then(|s| field_type(s))
-            else {
+            let Some(field) = idx.field_declaration(owner, &c[2]) else {
+                continue;
+            };
+            let Some(ty) = field_type(field) else {
                 continue;
             };
             let Some(to) = self
-                .nearest(idx, from, ty, Some(&c[3]))
+                .nearest(idx, field, ty, Some(&c[3]))
                 .and_then(|o| idx.lookup(&o.id, &c[3]))
                 .map(|p| p.0)
                 .or_else(|| {

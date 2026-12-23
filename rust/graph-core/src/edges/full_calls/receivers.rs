@@ -75,6 +75,18 @@ impl<'a> Index<'a> {
         }
         None
     }
+    // Follow the same order and bound as typed_members when recovering
+    // the declaration of an inherited property.
+    fn field_declaration(&self, owner: &str, name: &str) -> Option<&'a Symbol> {
+        let mut owner = owner;
+        for _ in 0..32 {
+            if let Some(field) = self.fields.get(owner).and_then(|fields| fields.get(name)) {
+                return Some(*field);
+            }
+            owner = self.parent.get(owner)?;
+        }
+        None
+    }
     fn implementation(&self, owner: &str, name: &str) -> Option<&'a Symbol> {
         let mut stack = vec![(owner, 0)];
         let mut seen = HashSet::new();
@@ -198,6 +210,7 @@ impl<'a> Calls<'a> {
     }
     fn receiver_types<'s>(
         &'s self,
+        source: &File,
         from: &Symbol,
         name: &str,
     ) -> (
@@ -206,16 +219,20 @@ impl<'a> Calls<'a> {
     ) {
         let candidates = self
             .named(hierarchy::last_segment(self.type_imports.lookup_name(
-                self.source,
+                source,
                 Some(from),
                 name,
             )))
             .filter(|s| is_type(s));
         let choice = self.type_imports.choose(
-            self.source,
+            source,
             Some(from),
             name,
-            self.bindings.get(name.split('.').next().unwrap()),
+            if source.path == self.source.path {
+                self.bindings.get(name.split('.').next().unwrap())
+            } else {
+                None
+            },
             candidates.clone(),
         );
         (choice, candidates)
@@ -227,12 +244,20 @@ impl<'a> Calls<'a> {
         name: &str,
         method: Option<&str>,
     ) -> Option<&'a Symbol> {
-        let (choice, candidates) = self.receiver_types(from, name);
+        // A field's spelling belongs to its declaration, which can be in a
+        // different file from the call. Never apply the caller's imports
+        // or proximity ranking to that type.
+        let source = if from.file_path == self.source.path {
+            self.source
+        } else {
+            self.modules.file(&from.file_path)?
+        };
+        let (choice, candidates) = self.receiver_types(source, from, name);
         let owner = choice.or_else(|| {
             candidates.clone().min_by_key(|s| {
                 (
                     method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
-                    rank(&s.file_path, &self.source.path),
+                    rank(&s.file_path, &source.path),
                 )
             })
         })?;
@@ -574,7 +599,7 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let (choice, mut types) = self.receiver_types(from, call.receiver);
+            let (choice, mut types) = self.receiver_types(self.source, from, call.receiver);
             if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained) {
                 // The typed pass below must choose the owner before looking up a method.
                 continue;
@@ -688,7 +713,15 @@ impl<'a> Calls<'a> {
                 .and_then(|pos| vars.shadow_at(name, pos))
                 .or_else(|| variable(name, call.arg_open))
             {
-                let Some(owner) = self.nearest(idx, from, ty, Some(call.method)) else {
+                let origin = if matches!(source, Source::Property)
+                    && matches!(from.language.as_str(), "C#" | "Kotlin")
+                {
+                    idx.field_declaration(&from.container_id, name)
+                        .unwrap_or(from)
+                } else {
+                    from
+                };
+                let Some(owner) = self.nearest(idx, origin, ty, Some(call.method)) else {
                     continue;
                 };
                 protocol = owner.kind == "protocol";

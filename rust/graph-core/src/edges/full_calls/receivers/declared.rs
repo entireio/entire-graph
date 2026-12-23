@@ -571,13 +571,9 @@ impl<'a> Calls<'a> {
                     .is_some_and(|values| values.contains(&c[2]))
                 {
                     send(parent, &c[3], c[0].trim_end_matches('('));
-                } else if let Some(ty) = idx
-                    .fields
-                    .get(parent)
-                    .and_then(|m| m.get(&c[2]))
-                    .and_then(|field| extensions::field_type(field))
-                    .and_then(|t| self.nearest(idx, from, t, None))
-                {
+                } else if let Some(ty) = idx.field_declaration(parent, &c[2]).and_then(|field| {
+                    self.nearest(idx, field, extensions::field_type(field)?, None)
+                }) {
                     send(&ty.id, &c[3], c[0].trim_end_matches('('));
                 }
             }
