@@ -18,7 +18,7 @@ func TestRustSourceExtensions(t *testing.T) {
 		engine, binary string
 		enabled        bool
 	}{
-		{"go", exe, false}, {"rust", exe, true}, {"rust", filepath.Join(t.TempDir(), "missing"), false}, {"rust", "./standalone-graph", false},
+		{"", exe, true}, {"go", exe, false}, {"rust", exe, true}, {"rust", filepath.Join(t.TempDir(), "missing"), false}, {"rust", "./standalone-graph", false},
 	} {
 		engine := tc.engine
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", tc.binary)
