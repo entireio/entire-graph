@@ -79,7 +79,7 @@ fn target<'a>(
             let mut paths = HashSet::new();
             let mut alias = None;
             let mut forwarders = Vec::new();
-            let i = imports::follow_js_member(
+            let (i, _) = imports::follow_js_member(
                 modules,
                 i,
                 member,

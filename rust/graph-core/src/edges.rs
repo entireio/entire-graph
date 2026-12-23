@@ -32,9 +32,11 @@ mod powershell;
 pub(crate) mod rust_tests;
 pub(crate) mod services;
 pub(crate) mod signature;
+mod solidity;
 mod sql_tables;
 mod swift_exposure;
 mod templates;
+mod type_imports;
 mod vue;
 
 fn resolved_call(
@@ -147,6 +149,24 @@ fn scans(language: &str) -> bool {
             | "Zsh"
     )
 }
+// PHP symbol and namespace spans use raw byte offsets. In legacy files
+// a replacement character can expand a single byte, shifting every later
+// block. Mask only malformed bytes and preserve the rest of the source.
+fn edge_source(file: &File) -> std::borrow::Cow<'_, str> {
+    if file.language != "PHP" {
+        return String::from_utf8_lossy(&file.content);
+    }
+    if let Ok(text) = std::str::from_utf8(&file.content) {
+        return text.into();
+    }
+    let mut text = String::with_capacity(file.content.len());
+    for chunk in file.content.utf8_chunks() {
+        text.push_str(chunk.valid());
+        text.extend(chunk.invalid().iter().map(|_| ' '));
+    }
+    text.into()
+}
+
 fn is_type(s: &Symbol) -> bool {
     resolver::type_like(s.kind.as_bytes())
 }
@@ -171,10 +191,12 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    solidity::resolve(inv, emit);
     if inv.full {
         markdown::resolve(inv, emit);
     }
     let modules = modules::Modules::new(inv);
+    let type_imports = &modules.type_imports;
     let mut initializers = modules.python_initializers();
     let templates = templates::Index::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
@@ -195,17 +217,18 @@ pub fn resolve_masked(
             }
         }
     }
-    use crate::syntax::js_scopes::Scan;
-    // Reopened namespaces need a workspace-wide index before the first
-    // file emits calls. Keep their imports until that file's turn so its
-    // namespace and store bindings share one scope walk, even on timeout.
-    let mut prepare = |f: &File,
-                       source: &str,
-                       namespace: bool,
-                       refs: Option<&mut crate::syntax::js_scopes::VueScript>,
-                       output: &mut dyn FnMut(Relation)| {
-        let bindings = imports::scan(f, source, &modules, output);
-        let mut stores = vue.store_imports(f, &bindings);
+    use crate::syntax::js_scopes::{Scan, ScopeRequest};
+    let mut exports = Vec::new();
+    let mut timed_out = HashSet::new();
+    let prepare = |f: &File,
+                   source: &str,
+                   namespace: bool,
+                   instances: bool,
+                   failures: &mut Vec<Diagnostic>,
+                   skip_scope: bool,
+                   refs: Option<&mut crate::syntax::js_scopes::VueScript>,
+                   bindings: &imports::Bindings<'_>| {
+        let mut stores = vue.store_imports(f, bindings);
         let mut tests = (inv.full
             && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
             && specs::spec_path(&f.path))
@@ -218,18 +241,36 @@ pub fn resolve_masked(
                 )
             }))
         });
-        let collisions = js_calls::collisions(f, &bindings);
-        let scan = if namespace
-            || !collisions.is_empty()
-            || !stores.factories.is_empty()
-            || tests.is_some()
+        let collisions = js_calls::collisions(f, bindings);
+        let aliases = inv.full
+            && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
+            && source.contains("this")
+            && (re!(r"\bconst\s+[\w$]+\s*(?::\s*[\w$]+\s*)?=\s*this\s*(?:[;,}/\n]|$)")
+                .is_match(source)
+                || source.contains("class") && source.contains("function"));
+        let scan = if !skip_scope
+            && (namespace
+                || aliases
+                || !collisions.is_empty()
+                || !stores.factories.is_empty()
+                || tests.is_some())
         {
             let track = (!stores.factories.is_empty()).then_some(&mut stores);
             Scan::new(
                 f,
-                &collisions,
+                ScopeRequest {
+                    collisions: &collisions,
+                    aliases,
+                    receivers: instances
+                        || inv.full
+                            && !collisions.is_empty()
+                            && (f.language == "JavaScript"
+                                || f.language == "TypeScript"
+                                    && bindings.values().any(|b| b.js_whole_require)),
+                    instances,
+                },
                 inv.scope_timeout.as_ref(),
-                &mut failures,
+                failures,
                 track,
                 tests.as_mut(),
                 refs,
@@ -237,37 +278,90 @@ pub fn resolve_masked(
         } else {
             None
         };
-        (bindings, stores, tests, scan)
+        (stores, tests, scan)
     };
     let mut js_scans = js_calls::Scans::new();
+    // Reopened namespaces, JSX and Vue need a workspace-wide index.
+    // Buffer their imports to share one walk even on timeout.
     let mut prepared = HashMap::new();
+    // Classes with a base need only import declarations before the main
+    // pass. Build stores, lexical scans and relation evidence at emission.
+    let mut deferred = HashMap::new();
     for f in &inv.files {
-        if f.skip
-            || !(Scan::needs_namespace(f)
-                || Scan::is_jsx(f)
-                || vue_scripts.contains_key(f.path.as_str()))
+        if f.skip {
+            continue;
+        }
+        let instances = inv.full && Scan::needs_instances(f);
+        if !(Scan::needs_namespace(f)
+            || Scan::is_jsx(f)
+            || vue_scripts.contains_key(f.path.as_str()))
         {
+            // Ordinary exporters need only cross-file facts now. Stream their
+            // imports and build local scopes on demand at their own turn.
+            if instances {
+                if let Some(summary) =
+                    Scan::export_summary(f, inv.scope_timeout.as_ref(), &mut failures)
+                {
+                    exports.push((f, summary));
+                } else {
+                    timed_out.insert(f.path.as_str());
+                }
+            }
+            if inv.full && full_calls::has_bases(f) {
+                let declarations = imports::declarations(f, &edge_source(f), &modules, true);
+                if !declarations.0.is_empty() {
+                    deferred.insert(f.path.as_str(), declarations);
+                }
+            }
             continue;
         }
         let mut imports = Vec::new();
-        let (bindings, stores, tests, scan) = prepare(
+        let source = edge_source(f);
+        let bindings = imports::scan(f, &source, &modules, &mut |r| imports.push(r));
+        let (stores, tests, scan) = prepare(
             f,
-            &String::from_utf8_lossy(&f.content),
+            &source,
             true,
+            instances,
+            &mut failures,
+            false,
             vue_scripts.get_mut(f.path.as_str()),
-            &mut |r| imports.push(r),
+            &bindings,
         );
-        if let Some(scan) = scan {
+        if let Some(mut scan) = scan {
+            if instances {
+                exports.push((f, std::mem::take(&mut scan.exports)));
+            }
             js_scans.insert(f.path.as_str(), scan);
         }
         prepared.insert(f.path.as_str(), (bindings, stores, tests, imports));
     }
 
-    let extra = inv
-        .full
-        .then(|| full_calls::Index::new(inv, &vue, &modules));
+    let mut extra = inv.full.then(|| {
+        full_calls::Index::new(inv, &vue, &modules, &mut failures, |path| {
+            prepared
+                .get(path)
+                .map(|p| &p.0)
+                .or_else(|| deferred.get(path).map(|p| &p.0))
+        })
+    });
     let apex = apex::Index::new(inv);
     let powershell = powershell::Index::new(inv);
+    if let Some(index) = extra.as_mut() {
+        for (f, summary) in exports {
+            index.prepare_js_constructors(f, &modules, summary);
+        }
+        for (i, f) in inv
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| !f.skip && f.language == "Python")
+        {
+            if let Some(scopes) = index.prepare_python(f, initializers.remove(&i)) {
+                initializers.insert(i, scopes);
+            }
+        }
+    }
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -311,7 +405,7 @@ pub fn resolve_masked(
             powershell.resolve(f, emit);
             continue;
         }
-        let source = String::from_utf8_lossy(&f.content);
+        let source = edge_source(f);
         if matches!(f.language.as_str(), "Blade" | "Liquid" | "Razor") {
             if f.language == "Razor" {
                 imports::scan(f, &source, &modules, emit);
@@ -324,7 +418,22 @@ pub fn resolve_masked(
                 imports.into_iter().for_each(&mut *emit);
                 (bindings, stores, tests)
             } else {
-                let (bindings, stores, tests, scan) = prepare(f, &source, false, None, emit);
+                let bindings = if let Some((bindings, specs)) = deferred.remove(f.path.as_str()) {
+                    imports::emit_specs(f, &modules, specs, emit);
+                    bindings
+                } else {
+                    imports::scan(f, &source, &modules, emit)
+                };
+                let (stores, tests, scan) = prepare(
+                    f,
+                    &source,
+                    false,
+                    false,
+                    &mut failures,
+                    timed_out.contains(f.path.as_str()),
+                    None,
+                    &bindings,
+                );
                 if let Some(scan) = scan {
                     js_scans.insert(f.path.as_str(), scan);
                 }
@@ -370,7 +479,12 @@ pub fn resolve_masked(
         if f.language == "Vue" {
             vue_renders = vue.templates(inv, &modules, f, &bindings, &stores, &vue_scripts, emit);
         }
+        let offsets = std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+            .collect::<Vec<usize>>();
         let calls = Calls {
+            line_starts: &offsets,
+            type_imports,
             modules: &modules,
             stores: &stores,
             js: &js_scans,
@@ -406,9 +520,6 @@ pub fn resolve_masked(
             renders.merge(&mut relation);
             downstream(relation)
         };
-        let offsets = std::iter::once(0)
-            .chain(source.match_indices('\n').map(|(i, _)| i + 1))
-            .collect::<Vec<usize>>();
         let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
         let opens = (f.language == "OCaml").then(|| ocaml::opened(&source));
         let mut top = direct.as_bytes().to_vec();
@@ -534,7 +645,10 @@ pub fn resolve_masked(
                         from,
                         executable,
                         |name| calls.scoped_use(Some(from), name).is_some(),
-                        |name, offsets| {
+                        |name, offsets, masked| {
+                            if from.language == "PHP" {
+                                return calls.php_flow_targets(from, name, offsets, masked);
+                            }
                             if let Some(go) = go {
                                 go.targets(from, name)
                             } else if let Some(c) = c {
@@ -690,6 +804,14 @@ pub fn resolve_masked(
             signature::extensions(f, &global, emit);
         }
         renders.flush(downstream);
+        // Only reopened namespaces are consulted after a file's turn.
+        if js(&f.language)
+            && js_scans
+                .get(f.path.as_str())
+                .is_some_and(|scan| scan.namespace.is_empty())
+        {
+            js_scans.remove(f.path.as_str());
+        }
     }
     if let Some(last) = inv.files.len().checked_sub(1) {
         pending.flush(last, emit);
@@ -704,6 +826,8 @@ pub fn resolve_masked(
 }
 
 struct Calls<'a> {
+    line_starts: &'a [usize],
+    type_imports: &'a type_imports::Index<'a>,
     modules: &'a modules::Modules<'a>,
     stores: &'a crate::syntax::js_scopes::stores::Stores<'a>,
     js: &'a js_calls::Scans<'a>,
@@ -762,6 +886,7 @@ impl Calls<'_> {
         let eligible = |s: &&Symbol| {
             self.direct_candidate(s)
                 && (methods || s.kind != "method")
+                && (lang != "PHP" || !is_type(s))
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
         };
@@ -775,6 +900,8 @@ impl Calls<'_> {
         let block = ruby.as_deref().unwrap_or(block);
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
+        } else if lang == "PHP" {
+            self.php_names(from, block, false, emit)
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
         };
@@ -901,6 +1028,16 @@ impl Calls<'_> {
                     continue;
                 }
             }
+            if targets.is_none() {
+                let binding = self.bindings.get(name);
+                let member = binding.and_then(|b| b.member.as_deref()).unwrap_or(name);
+                if self
+                    .constructor(from, member, binding, eligible)
+                    .emit_constructor(&mut add)
+                {
+                    continue;
+                }
+            }
             let mut local = self
                 .file
                 .get(name)
@@ -961,6 +1098,14 @@ impl Calls<'_> {
                     } else {
                         bound
                     };
+                    if targets.is_some() {
+                        if self
+                            .constructor(from, name, Some(bound), eligible)
+                            .emit_constructor(&mut add)
+                        {
+                            continue;
+                        }
+                    }
                     let mut imported = candidates
                         .clone()
                         .filter(|s| bound.matches_call(&self.source.path, &s.file_path));
@@ -1078,6 +1223,72 @@ mod tests {
             ..Default::default()
         })
     }
+    #[test]
+    fn receiver_scope_timeout_is_reported_once_per_file() {
+        let php = format!(
+            "<?php\n/** @param Worker $item */ function run($item) {{ {} }}",
+            "$item->hit();\n".repeat(2000)
+        );
+        let java = format!(
+            "class Job {{ Worker client; void run() {{ items.forEach(client -> {{ {} }}); }} }}",
+            "client.hit();\n".repeat(2000)
+        );
+        let mut inv = Inventory {
+            full: true,
+            files: vec![
+                file("job.php", "PHP", &php),
+                file("Job.java", "Java", &java),
+            ],
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let failures = resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new());
+        assert_eq!(failures.len(), 2, "{failures:?}");
+        for path in ["job.php", "Job.java"] {
+            let diagnostic = failures.iter().find(|d| d.file_path == path).unwrap();
+            assert_eq!(diagnostic.code, "E_PARSE_TIMEOUT");
+            assert!(diagnostic.detail.contains("1µs"));
+            assert!(diagnostic
+                .effect_on_semantic_completeness
+                .contains("receiver"));
+        }
+        inv.full = false;
+        assert!(resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn exporter_timeout_is_not_retried_during_local_resolution() {
+        let source = format!(
+            "import {{Worker}} from './worker';\nexport const client = new Worker();\n{}",
+            "client.run();\n".repeat(2000)
+        );
+        let inv = Inventory {
+            full: true,
+            files: vec![
+                file("api.js", "JavaScript", &source),
+                file("worker.js", "JavaScript", "export class Worker {}"),
+            ],
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        let mut imports = 0;
+        let failures = resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "IMPORTS" {
+                    imports += 1;
+                }
+            },
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert_eq!(failures[0].code, "E_PARSE_TIMEOUT");
+        assert_eq!(failures[0].file_path, "api.js");
+        assert_eq!(imports, 1);
+    }
+
     #[test]
     fn namespace_with_store_import_reports_one_scope_timeout() {
         let mut factory = file(

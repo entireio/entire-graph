@@ -94,6 +94,13 @@ def smoke(pair, *, probe_core=True):
                    "--profile", profile, "--worktree"]
             result = output(*cmd, cwd=repo, env=env)
             rows = [json.loads(row) for row in result.splitlines()]
+            if profile == "fast" and probe_core and (pair / CORE).is_file():
+                # The standalone writer emits its own header. The host's
+                # provider-v2 header alone cannot detect a stale revision.
+                direct = output(pair / CORE, ".", cwd=repo, env=env)
+                header = json.loads(direct.splitlines()[0])
+                if header["identity_revision"] != rows[0]["identity_revision"]:
+                    sys.exit("Standalone Rust identity revision differs from host")
             if (rows[-1]["record_type"] != "summary" or rows[-1]["partial_failures"]
                     or not any(r.get("name") == "Start" for r in rows)
                     or not any(r.get("type") == "DEFINES" for r in rows)):

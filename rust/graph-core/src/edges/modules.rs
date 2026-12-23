@@ -30,6 +30,7 @@ pub(super) fn local_export_lists(code: &str) -> impl Iterator<Item = &str> {
 type PythonExports = HashMap<String, Option<(usize, String)>>;
 
 pub struct Modules<'a> {
+    pub(super) type_imports: type_imports::Index<'a>,
     local: structure::Index,
     declared: HashMap<(&'a str, &'a str), Option<usize>>,
     pubspecs: HashMap<&'a str, &'a str>,
@@ -195,17 +196,19 @@ impl<'a> Modules<'a> {
     }
 
     pub fn new(inv: &'a Inventory) -> Self {
+        let type_imports = type_imports::Index::new(inv);
         let mut this = Self {
             local: Default::default(),
             declared: HashMap::new(),
             pubspecs: HashMap::new(),
             inv,
             go: HashMap::new(),
-            packages_by_name: packages::Packages::new(inv),
+            packages_by_name: packages::Packages::new(inv, &type_imports),
             python: python_modules::Registry::new(inv),
             python_exports: HashMap::new(),
             python_suffixes: HashSet::new(),
-            csharp: csharp::Registry::new(inv),
+            csharp: csharp::Registry::new(inv, &type_imports),
+            type_imports,
             rust: rust_modules::Registry::new(inv),
             js_maps: js_maps::Maps::new(inv),
             javascript: HashMap::new(),
@@ -464,13 +467,14 @@ impl<'a> Modules<'a> {
                 .filter(|(i, _, _)| different(i)),
             "py" | "pyi" if !spec.starts_with('.') => self
                 .python
-                .resolve(spec)
+                .resolve(self.inv, path, spec)
                 .or_else(|| {
                     if self.in_python_package(path) {
                         return None;
                     }
                     let sibling = clean(directory(path), &spec.replace('.', "/"));
-                    self.python.resolve(&sibling.replace('/', "."))
+                    self.python
+                        .resolve(self.inv, path, &sibling.replace('/', "."))
                 })
                 .filter(|(i, _, _)| different(i)),
             "cs" => self.csharp.resolve(spec).filter(|(i, _, _)| different(i)),
@@ -661,6 +665,10 @@ impl<'a> Modules<'a> {
     }
     pub(super) fn source(&self, i: usize) -> &str {
         std::str::from_utf8(&self.inv.files[i].content).unwrap_or_default()
+    }
+    pub(super) fn php_function(&self, spec: &str) -> Option<&'a Symbol> {
+        let (file, symbol) = self.packages_by_name.php_function(spec)?;
+        Some(&self.inv.files[file].symbols[symbol])
     }
     pub fn path(&self, i: usize) -> &'a str {
         &self.inv.files[i].path

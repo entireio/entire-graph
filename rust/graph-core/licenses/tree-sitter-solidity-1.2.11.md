@@ -1,0 +1,1 @@
+The tree-sitter-solidity 1.2.11 crate omits its license file. The adjacent copy comes from the [upstream commit recorded in Cargo’s .cargo_vcs_info.json](https://github.com/JoranHonig/tree-sitter-solidity/blob/e45a52ce8091b82863c54c449001fc77a3154461/LICENSE).

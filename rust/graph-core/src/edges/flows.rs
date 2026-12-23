@@ -471,13 +471,17 @@ pub(super) fn scan(
     from: &Symbol,
     block: &str,
     scoped: impl Fn(&str) -> bool,
-    mut targets: impl FnMut(&str, &[usize]) -> Vec<Relation>,
+    mut targets: impl FnMut(&str, &[usize], &str) -> Vec<Relation>,
     emit: &mut dyn FnMut(Relation),
 ) {
     if !block.contains('(') {
         return;
     }
-    let text = resolver::masked(block);
+    let text = if from.language == "PHP" {
+        full_calls::php_mask(block)
+    } else {
+        resolver::masked(block)
+    };
     let mut facts = Facts::new();
     return_flows(&text, &from.language, &mut facts);
     forwarding(&text, from, &mut facts);
@@ -488,9 +492,10 @@ pub(super) fn scan(
         if name == from.name {
             continue;
         }
-        // Only scoped names can resolve to different targets at each call site.
-        if name != previous || (js(&from.language) && scoped(&name)) {
-            current = targets(&name, &offsets);
+        // PHP constructors and bare calls can share a name, so resolve each
+        // fact at its own offsets before combining evidence by target.
+        if name != previous || from.language == "PHP" || (js(&from.language) && scoped(&name)) {
+            current = targets(&name, &offsets, &text);
             previous = name
         }
         let forward = kind.ends_with("_forward_flow");
@@ -584,7 +589,7 @@ mod tests {
             &s,
             block,
             |_| false,
-            |name, _| {
+            |name, _, _| {
                 vec![Relation {
                     to_id: name.into(),
                     confidence: 0.9,
@@ -611,7 +616,7 @@ mod tests {
             &caller,
             block,
             |name| name == "run",
-            |_, offsets| {
+            |_, offsets, _| {
                 lookups.push(offsets.to_vec());
                 vec![]
             },

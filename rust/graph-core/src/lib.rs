@@ -86,6 +86,7 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                     }
                     f.call_exclusions = parsed.call_exclusions;
                     f.powershell = parsed.powershell;
+                    f.solidity = parsed.solidity;
                     f.failures.extend(parsed.failures);
                     if !syntax_only {
                         f.module_sites = parsed.module_sites;
