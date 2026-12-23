@@ -1,0 +1,107 @@
+package sem
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+)
+
+func TestApexEngineRouting(t *testing.T) {
+	for _, engine := range overlayEngines() {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			caps := Capabilities()
+			want := engine == "rust"
+			if slices.Contains(caps.SemanticLanguages, "Apex") != want || slices.Contains(caps.SupportedLanguages, "Apex") != want {
+				t.Fatalf("%s: unexpected Apex capability", engine)
+			}
+			for _, relation := range []string{"CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"} {
+				if slices.Contains(caps.RelationSupportByLanguage["Apex"], relation) != want {
+					t.Errorf("%s: unexpected Apex relation support for %s", engine, relation)
+				}
+			}
+			for _, ext := range []string{".cls", ".trigger"} {
+				spec, ok := languageForPath("Example" + ext)
+				if ok != want || ok && spec.language != "Apex" || slices.Contains(caps.SupportedFileExtensions, ext) != want {
+					t.Errorf("%s: unexpected routing for %s", engine, ext)
+				}
+			}
+		})
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
+	if _, ok := languageForPath("Example.cls"); ok || slices.Contains(Capabilities().SemanticLanguages, "Apex") {
+		t.Fatal("missing companion advertised Apex")
+	}
+}
+
+func TestRustApexFixture(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("Apex requires the Rust companion")
+	}
+	repo := t.TempDir()
+	if err := os.CopyFS(repo, os.DirFS("testdata/langmatrix/apex")); err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := snap.Header.Completeness.Health
+		if snap.Header.LanguageTiers["Apex"] != "semantic" || h.Status != "ok" || h.Languages["Apex"].SourceFiles != 5 || len(snap.Header.PartialFailures) != 0 {
+			t.Fatalf("%s: health %+v failures %+v", profile, h, snap.Header.PartialFailures)
+		}
+		names := map[string]string{}
+		for _, s := range snap.Symbols {
+			names[s.ID] = s.QualifiedName
+		}
+		names["external:type:Account"] = "Account"
+		var got, want []string
+		for _, r := range snap.Relations {
+			if r.Type == "DEFINES" || r.Type == "CONTAINS" {
+				continue
+			}
+			got = append(got, names[r.FromID]+" "+r.Type+" "+names[r.ToID])
+			if (profile == ProfileFull) != (len(r.Evidence) > 0) {
+				t.Errorf("%s: incorrect evidence: %+v", profile, r)
+			}
+		}
+		if profile != ProfileSyntaxOnly {
+			want = append(want, "AccountChange CALLS Handler.applyChanges", "Handler.applyChanges CALLS Ledger.add", "Handler.applyChanges CONSTRUCTS Ledger")
+		}
+		if profile == ProfileFull {
+			want = append(want, "Ledger EXTENDS LedgerBase", "Ledger INHERITS LedgerBase", "Ledger IMPLEMENTS Book", "AccountChange USES_TYPE Account")
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %v want %v", profile, got, want)
+		}
+	}
+}
+
+func TestRustApexChangeParser(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("Apex requires the Rust companion")
+	}
+	parser, err := newChangeParser(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parser.abort()
+	source := "public class Handler {\n public void run() {}\n}"
+	entities, language, status, err := parser.parse(t.Context(), "Handler.CLS", source)
+	if err != nil || language != "Apex" || status.ParseError || len(entities) != 2 || entities[1].Name != "Handler.run" || entities[1].nameLine != 2 {
+		t.Fatalf("got %s %+v %+v, err=%v", language, entities, status, err)
+	}
+	_, language, status, err = parser.parse(t.Context(), "Broken.trigger", "trigger Broken on Account (before insert) {")
+	if err != nil || language != "Apex" || !status.ParseError || status.Code != "E_PARSE_ERROR" {
+		t.Fatalf("missing trigger diagnostic: %s %+v, err=%v", language, status, err)
+	}
+	if err := parser.finish(); err != nil {
+		t.Fatal(err)
+	}
+}

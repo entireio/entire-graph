@@ -2,6 +2,7 @@
 //! grammars are external. The AST walk is shared with the overlay experiment.
 include!("shared/syntax.rs");
 use crate::model::*;
+pub(crate) mod apex;
 pub(crate) mod c_family;
 mod extra;
 mod flow;
@@ -445,7 +446,8 @@ enum Language {
 pub fn supports(language: &str) -> bool {
     matches!(
         language,
-        "ClojureScript"
+        "Apex"
+            | "ClojureScript"
             | "Groovy"
             | "Clojure"
             | "C#"
@@ -475,6 +477,9 @@ pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
     parse_source(path, language, src, false)
 }
 pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: bool) -> Parsed {
+    if language == "Apex" {
+        return apex::parse(path, src);
+    }
     if language == "Groovy" {
         return groovy::parse(path, src);
     }

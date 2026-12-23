@@ -947,7 +947,7 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	if spec.inventoryOnly {
 		return false
 	}
-	if spec.grammar != nil {
+	if spec.grammar != nil || (spec.language == "Apex" && RustEngineEnabled()) {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -1016,6 +1016,10 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
+	if RustEngineEnabled() {
+		specs[".cls"] = languageSpec{language: "Apex"}
+		specs[".trigger"] = specs[".cls"]
+	}
 	return specs
 }
 
@@ -1035,6 +1039,12 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	// Apex has its own Rust resolver, independent of the generic Go call scan.
+	if language == "Apex" && RustEngineEnabled() {
+		for _, relation := range []string{"CALLS", "CONSTRUCTS", "EXTENDS", "IMPLEMENTS", "INHERITS", "PARAM_TYPE", "RETURNS_TYPE", "TESTS", "USES_TYPE"} {
+			set[relation] = true
+		}
 	}
 	if importCapable {
 		set["IMPORTS"] = true

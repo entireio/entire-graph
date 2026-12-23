@@ -13,7 +13,7 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts:
+Default Go engine counts:
 
 - Supported language/filetype names: 185
 - Semantic languages: 37
@@ -84,6 +84,22 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
+
+## Additional Semantic Languages in the Rust Preview
+
+- Apex
+
+With `ENTIRE_GRAPH_ENGINE=rust` and a valid companion, Graph recognizes
+Salesforce Apex in `.cls` and `.trigger` files. The structural parser indexes
+classes, interfaces, enums, methods, properties and triggers. The fast and full
+profiles follow direct calls, static class calls and calls on explicitly typed
+receivers across files. Full analysis also follows inheritance and interface
+implementation. Apex has no import declarations. Ambiguous call targets
+are left unresolved.
+
+In the full profile, a trigger uses `USES_TYPE` to point to its Salesforce object
+(for example, `external:type:Account`) and `CALLS` for resolved handlers.
+SOQL and metadata XML are outside the Apex analysis.
 
 ## Inventory-Only Languages
 

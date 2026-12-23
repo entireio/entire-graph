@@ -15,6 +15,7 @@ macro_rules! re {
         &*RE
     }};
 }
+mod apex;
 mod call_forms;
 mod dart;
 mod erlang;
@@ -243,6 +244,7 @@ pub fn resolve_masked(
     }
 
     let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
+    let apex = apex::Index::new(inv);
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -276,6 +278,10 @@ pub fn resolve_masked(
             pending.flush(index_file - 1, emit);
         }
         if f.skip {
+            continue;
+        }
+        if f.language == "Apex" {
+            apex.resolve(f, emit);
             continue;
         }
         let source = String::from_utf8_lossy(&f.content);

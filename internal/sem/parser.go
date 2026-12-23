@@ -3919,6 +3919,9 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
+	if (ext == ".cls" || ext == ".trigger") && RustEngineEnabled() {
+		return languageSpec{language: "Apex"}, true
+	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true
 	}
