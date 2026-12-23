@@ -263,8 +263,14 @@ impl<'a> Index<'a> {
                     "HDL module or interface instantiation",
                 );
             }
+            // Parenthesized controls end at ')'. Simple delay and event
+            // controls put one value token between the marker and task.
+            let timed = matches!(before, "#" | "@")
+                && (identifier(prev)
+                    || prev.starts_with(|c: char| c.is_ascii_digit())
+                    || prev == "*");
             let bare = next == ";"
-                && matches!(prev, ";" | "begin" | "initial" | "else" | ")" | "::" | ".");
+                && (timed || matches!(prev, ";" | "begin" | "initial" | "else" | ")" | "::" | "."));
             if !extends && next != "(" && !bare {
                 continue;
             }
@@ -346,6 +352,39 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bare_task_after_timing_control() {
+        for control in ["#5", "#(5)", "#DELAY", "@changed", "@(posedge clock)", "@*"] {
+            let src = format!("module board; task tick; endtask initial {control} tick; endmodule");
+            let mut inv = Inventory {
+                key: "fixture".into(),
+                full: true,
+                files: vec![File {
+                    id: "board.sv".into(),
+                    path: "board.sv".into(),
+                    language: "SystemVerilog".into(),
+                    content: src.into_bytes(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let symbols = &inv.files[0].symbols;
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((r.from_id, r.to_id))
+                }
+            });
+            assert_eq!(
+                calls,
+                [(symbols[0].id.clone(), symbols[1].id.clone())],
+                "{control}"
+            );
+        }
+    }
+
     #[test]
     fn escaped_names_and_forward_instance_calls() {
         for body in [
