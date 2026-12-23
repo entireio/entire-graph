@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "d42b16a1d4bb",
+  "strategy": "manual-commit",
+  "branch": "codex/3418-type-imports",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "internal/sem/testdata/rust-streams.golden"
+  ],
+  "sessions": [
+    {
+      "metadata": "/d4/2b16a1d4bb/0/metadata.json",
+      "transcript": "/d4/2b16a1d4bb/0/full.jsonl",
+      "compact_transcript": "/d4/2b16a1d4bb/0/transcript.jsonl",
+      "content_hash": "/d4/2b16a1d4bb/0/content_hash.txt",
+      "prompt": "/d4/2b16a1d4bb/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1432,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 146999,
+    "output_tokens": 74,
+    "api_call_count": 1
+  },
+  "redaction": {
+    "replacements": 340,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 308,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
