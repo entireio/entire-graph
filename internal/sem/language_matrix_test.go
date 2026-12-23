@@ -146,7 +146,7 @@ var languageMatrixLanguages = map[string]string{
 	"hcl": "HCL", "java": "Java", "javascript": "JavaScript", "julia": "Julia",
 	"kotlin": "Kotlin", "lua": "Lua", "markdown": "Markdown", "objc": "Objective-C", "ocaml": "OCaml",
 	"perl": "Perl", "php": "PHP", "powershell": "PowerShell", "protobuf": "Protocol Buffers", "python": "Python",
-	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "sql": "SQL",
+	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "solidity": "Solidity", "sql": "SQL",
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
 	"zsh":   "Zsh",
 	"blade": "Blade", "liquid": "Liquid", "razor": "Razor",
@@ -169,6 +169,11 @@ func engineLanguageMatrix() []languageFixture {
 		}, languageFixture{
 			dir: "powershell", symbols: []string{"function:Invoke-Deploy", "function:Select-Ready", "function:Get-State", "function:Send-Job", "class:Runner", "method:Run", "enum:Stage"},
 			relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
+		}, languageFixture{
+			dir: "solidity", symbols: []string{
+				"contract:Vault", "interface:Sink", "library:Numbers", "struct:Entry", "enum:Status", "event:Saved", "error:Empty", "modifier:active", "field:sink", "method:deposit", "function:check",
+			},
+			relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
 		})
 	}
 	return languageMatrix
@@ -390,8 +395,10 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				delete(documented, "Razor")
 				delete(documented, "Blade")
 				delete(documented, "Liquid")
+				delete(documented, "Solidity")
 			} else {
 				documented["Markdown"] = true
+				documented["Solidity"] = true
 				documented["Blade"], documented["Razor"] = true, true
 			}
 		}

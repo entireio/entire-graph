@@ -54,6 +54,8 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 26: Rust Solidity declarations replace generic inventory symbols.
+	//
 	// Revision 24: Qualify Rust Perl subs by their package and Dart methods by their owner.
 	//
 	// Revision 23: Rust now scopes methods under Kotlin objects, JavaScript objects and TypeScript mixins.
@@ -150,7 +152,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "24"
+	IdentityRevision     = "26"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -960,7 +962,16 @@ func sortedSetKeys(set map[string]struct{}) []string {
 	return out
 }
 
+// rustSemanticSupport lists languages that gain semantic extraction and
+// additional relations when the Rust engine is selected.
+var rustSemanticSupport = map[string][]string{
+	"Solidity": {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
+}
+
 func supportsSemanticExtraction(spec languageSpec) bool {
+	if _, ok := rustSemanticSupport[spec.language]; ok && RustEngineEnabled() {
+		return true
+	}
 	if spec.inventoryOnly {
 		return false
 	}
@@ -1086,6 +1097,11 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	if extra, ok := rustSemanticSupport[language]; ok && RustEngineEnabled() {
+		for _, relation := range extra {
+			set[relation] = true
+		}
 	}
 	// Templates have a dedicated resolver, independent of the generic Go
 	// call scanner and its constructor pass.

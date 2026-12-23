@@ -32,6 +32,7 @@ pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
 mod secondary;
+pub(crate) mod solidity;
 mod sql;
 pub(crate) use sql::tables as sql_tables;
 
@@ -495,6 +496,7 @@ pub fn supports(language: &str) -> bool {
             | "R"
             | "Scala"
             | "SQL"
+            | "Solidity"
             | "Swift"
             | "Zig"
             | "Zsh"
@@ -584,6 +586,9 @@ fn grammar_for(
 fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed {
     if language == "Apex" {
         return apex::parse(path, src);
+    }
+    if language == "Solidity" {
+        return solidity::parse(path, src);
     }
     if language == "Groovy" {
         return groovy::parse(path, src);

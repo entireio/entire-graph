@@ -175,6 +175,15 @@ pub(crate) fn run() -> io::Result<()> {
             f.script_sources = view.sources;
         }
         if !syntax_only {
+            if f.language == "Solidity" {
+                // Import bindings and call sites are private to the AST walk,
+                // outside the provider's cached declaration metadata.
+                let parsed = crate::syntax::solidity::parse(&f.path, &f.content);
+                f.solidity = parsed.solidity;
+                if f.solidity.is_none() {
+                    f.failures.extend(parsed.failures);
+                }
+            }
             crate::syntax::js_scopes::check_truncation(f);
             inv.failures.append(&mut f.failures);
         }

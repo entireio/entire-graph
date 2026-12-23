@@ -31,6 +31,7 @@ mod ocaml;
 mod powershell;
 pub(crate) mod services;
 pub(crate) mod signature;
+mod solidity;
 mod sql_tables;
 mod swift_exposure;
 mod templates;
@@ -189,6 +190,7 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    solidity::resolve(inv, emit);
     if inv.full {
         markdown::resolve(inv, emit);
     }

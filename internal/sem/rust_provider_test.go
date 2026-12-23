@@ -298,6 +298,12 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	if err := json.Unmarshal(header, &h); err != nil {
 		t.Fatal(err)
 	}
+	// Require the live revision even when regenerating streams.
+	const key = `"identity_revision":"`
+	const live = key + IdentityRevision + `"`
+	if bytes.Count(header, []byte(key)) != 1 || !bytes.Contains(header, []byte(live)) {
+		t.Fatalf("expected identity revision %s in %s", IdentityRevision, header)
+	}
 	stream := normalizeSnapshotRoot(string(raw), repo)
 	if strings.HasPrefix(h.Key, "local/") {
 		stream = strings.ReplaceAll(stream, h.Key, "local/fixture")
