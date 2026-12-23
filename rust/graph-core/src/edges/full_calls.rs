@@ -452,6 +452,50 @@ async function shadow(work){ work() }"#,
     }
 
     #[test]
+    fn class_attributes_are_not_package_exports() {
+        for full in [false, true] {
+            let rows=snapshot(&[
+                ("pkg/__init__.py","from .impl import Client, send\n"),
+                ("pkg/impl.py","class Client:\n    @staticmethod\n    def send(): pass\ndef send(): pass\n"),
+                ("app.py","from pkg import Client\nimport pkg as api\ndef run(): Client.send()\ndef control(): api.send()\n"),
+            ],full);
+            assert!(
+                !has_edge(&rows, "CALLS", ":function:run", "impl.py:function:send"),
+                "{rows:?}"
+            );
+            assert!(
+                has_edge(&rows, "CALLS", ":function:control", "impl.py:function:send"),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ambiguous_php_use_does_not_guess_a_class() {
+        let rows = snapshot(
+            &[
+                (
+                    "App.php",
+                    "<?php\nuse Lib\\Foo;\nfunction app(){ Foo::bar(); }",
+                ),
+                (
+                    "a/Foo.php",
+                    "<?php\nnamespace Lib;\nclass Foo { public static function bar(){} }",
+                ),
+                (
+                    "b/Foo.php",
+                    "<?php\nnamespace Lib;\nclass Foo { public static function bar(){} }",
+                ),
+            ],
+            true,
+        );
+        assert!(
+            !has_edge(&rows, "CALLS", ":function:app", "Foo.php:method:Foo.bar"),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
     fn python_submodules_reexports_stubs_and_siblings() {
         let files=[
             ("pkg/__init__.py","from .helpers import target as api\n"),

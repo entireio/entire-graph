@@ -66,7 +66,9 @@ impl Calls<'_> {
         bound: &imports::Binding<'_>,
         name: &str,
     ) -> Option<&'a Symbol> {
-        let [module] = bound.raw.as_slice() else {
+        // "from pkg import Client" can expose an ordinary class. Only
+        // imports bound to a module can forward a selector through it.
+        let [module] = bound.python_modules.as_slice() else {
             return None;
         };
         let (path, original) = self
