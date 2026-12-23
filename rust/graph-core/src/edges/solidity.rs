@@ -262,20 +262,35 @@ impl<'a> Index<'a> {
         args: Option<usize>,
         skip_self: bool,
     ) -> Option<&'a Symbol> {
+        self.lookup_member(owner, name, kind, args, skip_self).1
+    }
+
+    // A declaration anywhere in the contract hierarchy hides a free name,
+    // even when no overload can be selected by kind and arity.
+    fn lookup_member(
+        &self,
+        owner: &'a Symbol,
+        name: &str,
+        kind: &str,
+        args: Option<usize>,
+        skip_self: bool,
+    ) -> (bool, Option<&'a Symbol>) {
+        let mut declared = false;
         for container in lineage(&self.bases, owner)
             .into_iter()
             .skip(usize::from(skip_self))
         {
             let qualified = format!("{}.{name}", container.name);
-            let scope = self.scopes.get(container.file_path.as_str())?;
+            let scope = &self.scopes[container.file_path.as_str()];
+            declared |= scope.names.contains_key(qualified.as_str());
             // A same-arity overload set shadows ancestors even when we
             // cannot choose a single target without argument type info.
             let mut matches = scope.candidates(&qualified, kind, args).peekable();
             if matches.peek().is_some() {
-                return unique(matches);
+                return (true, unique(matches));
             }
         }
-        None
+        (declared, None)
     }
 
     fn target(&self, from: &Symbol, site: &Site) -> Option<&'a Symbol> {
@@ -291,16 +306,18 @@ impl<'a> Index<'a> {
             _ => return None,
         };
         let Some((receiver, name)) = site.name.rsplit_once('.') else {
-            return owner
-                .and_then(|s| self.member(s, &site.name, kind, args, false))
-                .or_else(|| {
-                    self.visible(
-                        path,
-                        &site.name,
-                        if kind == "method" { "function" } else { kind },
-                        args,
-                    )
-                });
+            if let Some(owner) = owner {
+                let (declared, target) = self.lookup_member(owner, &site.name, kind, args, false);
+                if declared {
+                    return target;
+                }
+            }
+            return self.visible(
+                path,
+                &site.name,
+                if kind == "method" { "function" } else { kind },
+                args,
+            );
         };
         if matches!(receiver, "this" | "super") {
             return self.member(owner?, name, kind, args, receiver == "super");
@@ -622,6 +639,31 @@ mod tests {
                 "E.run CALLS A.g"
             ]
         );
+    }
+
+    #[test]
+    fn unmatched_members_shadow_free_functions_without_blocking_other_names() {
+        let rows = edges(vec![
+            source(
+                "Free.sol",
+                "function inherited() pure {} function available() pure {}",
+            ),
+            source(
+                "Contract.sol",
+                r#"
+                import "./Free.sol";
+                function local() pure {}
+                function ambiguous(uint x) pure {}
+                contract Base { function inherited(uint n) internal {} }
+                contract Child is Base {
+                    function local(uint n) internal {}
+                    function ambiguous(uint x) internal {}
+                    function ambiguous(string memory x) internal {}
+                    function run() public { local(); inherited(); ambiguous(1); available(); }
+                }"#,
+            ),
+        ]);
+        assert_eq!(rows, ["Child INHERITS Base", "Child.run CALLS available"]);
     }
 
     #[test]
