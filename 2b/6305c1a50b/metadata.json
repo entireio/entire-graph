@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "2b6305c1a50b",
+  "strategy": "manual-commit",
+  "branch": "codex/3457-tsconfig-resolution",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/js_maps.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/2b/6305c1a50b/0/metadata.json",
+      "transcript": "/2b/6305c1a50b/0/full.jsonl",
+      "compact_transcript": "/2b/6305c1a50b/0/transcript.jsonl",
+      "content_hash": "/2b/6305c1a50b/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 32,
+    "cache_creation_tokens": 28209,
+    "cache_read_tokens": 1867546,
+    "output_tokens": 11812,
+    "api_call_count": 16
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "019baf528fafd4f9b75c2db9bed87c64b5cd1506"
+  ]
+}
