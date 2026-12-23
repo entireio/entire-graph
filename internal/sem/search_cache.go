@@ -82,7 +82,7 @@ import (
 // v55 retires snapshots with missing or incorrect Jest and Vitest TESTS edges.
 // v56 retires false calls to shadowed JavaScript and TypeScript imports.
 // v57 includes corrected Go dispatch paths and the TESTS feature in the header.
-const searchSnapshotCacheVersion = "search-snapshot-v57-" + goIdentityRevision
+const searchSnapshotCacheVersion = "search-snapshot-v57-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`
