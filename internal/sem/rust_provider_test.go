@@ -148,17 +148,16 @@ func TestRustProviderStopsEarly(t *testing.T) {
 	}
 }
 
-// The preview deliberately differs on Markdown. Keep the original fence
-// fixture, but assert the two contracts separately from byte-for-byte parity.
+// Pin the different Markdown section boundaries for Rust and the Go fallback.
 func TestMarkdownEngineSections(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Guide.md", "# First\n~~~~go\n# hidden\n~~~\n~~~~\n- ~~~js\n  # hidden\n# Visible\n~~~\n# Last\n")
-	for _, engine := range overlayEngines() {
+	for _, engine := range []string{"", "rust", "go"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			want := []string{"First:1-1", "Visible:8-8", "Last:10-10"}
 			tier := "inventory-only"
-			if engine == "rust" {
+			if engine != "go" {
 				want = []string{"First:1-7", "Visible:8-10"}
 				tier = "semantic"
 			}
@@ -193,6 +192,7 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 		"Json.fs":            "module Json\nlet serialize (x: int) = x + 1\n",
 		"Use.fs":             "module Use\nopen Json\nlet run (x: int) = Json.serialize(x)\n",
 
+		"Guide.md":        "# First\n~~~~go\n# hidden\n~~~\n~~~~\n- ~~~js\n  # hidden\n# Visible\n~~~\n# Last\n",
 		"client.go":       "package api\nfunc first() {}; func query() { graphql.NewRequest(\"query Read { item }\") }\n",
 		"a.go":            "package api\nfunc Left(n int) int { return Right(n) }\n",
 		"b.go":            "package api\nfunc Right(n int) int { return Left(n) }\n",
@@ -251,7 +251,8 @@ var rustGoldenMu sync.Mutex
 
 // Pin all records, including evidence, warnings and the summary. Store
 // representative streams verbatim for review and digest the rest.
-// Only the temporary checkout and Git object IDs vary between runs.
+// Check the live identity revision separately so unrelated parser revisions
+// do not change every fixture's header and digest.
 func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	t.Helper()
 	header, _, _ := bytes.Cut(raw, []byte("\n"))
@@ -262,7 +263,13 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	if err := json.Unmarshal(header, &h); err != nil {
 		t.Fatal(err)
 	}
+	const key = `"identity_revision":"`
+	live := key + IdentityRevision + `"`
+	if bytes.Count(header, []byte(key)) != 1 || !bytes.Contains(header, []byte(live)) {
+		t.Fatalf("expected identity revision %s in Rust stream header, got %s", IdentityRevision, header)
+	}
 	stream := normalizeSnapshotRoot(string(raw), repo)
+	stream = strings.Replace(stream, live, key+`19"`, 1)
 	if strings.HasPrefix(h.Key, "local/") {
 		stream = strings.ReplaceAll(stream, h.Key, "local/fixture")
 	}

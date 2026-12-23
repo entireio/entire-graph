@@ -13,11 +13,9 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts for the default Go engine:
-
-- Supported language/filetype names: 185
-- Semantic languages: 37
-- Inventory-only languages: 148
+The default Rust engine supports 185 languages and filetypes, including
+38 semantic and 147 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Markdown moves to inventory-only coverage.
 
 ## Semantic Languages
 
@@ -41,6 +39,7 @@ Current generated counts for the default Go engine:
 - Julia
 - Kotlin
 - Lua
+- Markdown
 - OCaml
 - Objective-C
 - PHP
@@ -85,19 +84,16 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
 
-## Additional Semantic Languages in the Rust Preview
+## Markdown sections
 
-- Markdown
-
-With `ENTIRE_GRAPH_ENGINE=rust` and a valid companion, Markdown moves from
-inventory-only to semantic coverage. Check
+The default Rust engine provides semantic Markdown coverage. Check
 `optional_local_only_features.rust_markdown_section_identities` in
 `capabilities --json` before comparing section IDs across engines.
 Store this flag with the snapshot identity revision. Rebuild stored section
 references when either value changes. The revision is shared by both engines
 and cannot by itself detect a switch between their heading rules.
 The Go inventory emits ASCII heading names with one-line spans. The Rust
-preview retains Unicode and dots, follows CommonMark fence boundaries,
+engine retains Unicode and dots, follows CommonMark fence boundaries,
 and includes the full section and nested headings in each span. These
 differences can change Markdown `compound-v1` IDs, body hashes and `def`
 output for the same source. Rust also accepts `.mdx` alongside `.md` and
@@ -194,7 +190,6 @@ Use `entire graph def --repo . --file guide.md Ledger` to read a section.
 - MCFunction
 - MSBuild Project
 - Make
-- Markdown
 - Mermaid
 - Metal
 - Mint
