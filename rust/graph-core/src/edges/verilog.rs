@@ -373,6 +373,11 @@ impl<'a> Index<'a> {
                 })
             };
             let target = if matches!(prev, "::" | ".") {
+                // Instance bindings are local to the lexical scope. The b
+                // in a.b.tick is a member of a, never the caller's local b.
+                if matches!(word(i.wrapping_sub(4)), "." | "::") {
+                    continue;
+                }
                 let receiver = match (prev, before) {
                     ("::", _) => self
                         .top(before, &["package", "class"])
@@ -519,6 +524,39 @@ mod tests {
             }
         });
         assert_eq!(calls, [3, 5, 6]);
+    }
+
+    #[test]
+    fn hierarchical_calls_do_not_use_a_local_suffix() {
+        let src = "module local_unit; task tick(); endtask endmodule
+module child; task tick(); endtask endmodule
+module container; child b(); endmodule
+module board; local_unit b(); container a(); initial a.b.tick(); initial a.b.tick; endmodule
+module direct; local_unit b(); initial b.tick(); endmodule";
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "instances.sv".into(),
+                path: "instances.sv".into(),
+                language: "SystemVerilog".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push((r.from_id, r.to_id));
+            }
+        });
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(
+            calls[0].0.ends_with(":direct") && calls[0].1.contains("local_unit"),
+            "{calls:?}"
+        );
     }
 
     #[test]
