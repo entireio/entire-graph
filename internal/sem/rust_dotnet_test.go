@@ -44,6 +44,9 @@ func TestDotNetCapabilitiesFollowSelectedEngine(t *testing.T) {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", tc.engine)
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", tc.path)
 		report := Capabilities()
+		if slices.Contains(report.RelationSupportByLanguage["Visual Basic .NET"], "RETURNS_TYPE") != tc.semantic {
+			t.Errorf("%q unexpected VB.NET return type support", tc.engine)
+		}
 		for ext, language := range map[string]string{
 			".vb": "Visual Basic .NET", ".xaml": "XAML", ".csproj": "MSBuild Project",
 			".vbproj": "MSBuild Project", ".fsproj": "MSBuild Project",
@@ -149,8 +152,7 @@ func TestDotNetEngineContracts(t *testing.T) {
 					"solution:Modern IMPORTS project:Library":               true,
 					"solution:Modern IMPORTS project:Helpers":               true,
 				}
-				// The shared full-profile signature pass contributes these VB
-				// edges in addition to the .NET-specific resolver.
+				// VB signatures are resolved in declaration scope only in full mode.
 				if profile == ProfileFull {
 					for _, relation := range []string{"USES_TYPE", "PARAM_TYPE"} {
 						if !slices.Contains(Capabilities().RelationSupportByLanguage["Visual Basic .NET"], relation) {
@@ -170,7 +172,7 @@ func TestDotNetEngineContracts(t *testing.T) {
 					if edge.Type == "CONTAINS" && strings.HasPrefix(names[edge.FromID], "solution:") {
 						t.Errorf("solution membership cannot be a lexical parent: %+v", edge)
 					}
-					if profile == ProfileFast && (len(edge.Evidence) != 0 || slices.Contains([]string{"EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE"}, edge.Type)) {
+					if profile == ProfileFast && (len(edge.Evidence) != 0 || slices.Contains([]string{"EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"}, edge.Type)) {
 						t.Errorf("unexpected fast edge %+v", edge)
 					}
 					key := names[edge.FromID] + " " + edge.Type + " " + names[edge.ToID]
@@ -219,5 +221,60 @@ func TestDotNetAndApexSharedClassExtension(t *testing.T) {
 	}
 	if len(got) != 2 || got["Sales.cls"] != "Apex" || got["Worker.VB"] != "Visual Basic .NET" || len(snap.Header.PartialFailures) != 0 {
 		t.Fatalf("unexpected .cls and .vb snapshot: %v %+v", got, snap.Header.PartialFailures)
+	}
+}
+
+func TestDotNetVBSignatureScope(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	repo := t.TempDir()
+	writeFile(t, repo, "Types.vb", `Imports A, B
+Namespace A
+    Class Item
+    End Class
+End Namespace
+Namespace B
+    Class Item
+    End Class
+    Class Worker
+        Sub Handle(value As Item)
+        End Sub
+        Function Convert(value As A.Item) As iTeM
+        End Function
+    End Class
+End Namespace
+Class Handler
+    Function Ambiguous(value As Item) As Missing.Item
+    End Function
+End Class`)
+	for _, profile := range []Profile{ProfileFast, ProfileFull} {
+		snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := map[string]string{}
+		for _, s := range snapshot.Symbols {
+			names[s.ID] = s.QualifiedName
+		}
+		var got, want []string
+		for _, edge := range snapshot.Relations {
+			switch edge.Type {
+			case "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE":
+				got = append(got, names[edge.FromID]+" "+edge.Type+" "+names[edge.ToID])
+			}
+		}
+		if profile == ProfileFull {
+			want = []string{
+				"B.Worker.Convert PARAM_TYPE A.Item",
+				"B.Worker.Convert RETURNS_TYPE B.Item",
+				"B.Worker.Convert USES_TYPE A.Item",
+				"B.Worker.Convert USES_TYPE B.Item",
+				"B.Worker.Handle PARAM_TYPE B.Item",
+				"B.Worker.Handle USES_TYPE B.Item",
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s signature edges %v, want %v", profile, got, want)
+		}
 	}
 }

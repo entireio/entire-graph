@@ -994,7 +994,7 @@ func RustComponentLanguage(language string) bool {
 // additional relations when the Rust engine is selected.
 var rustSemanticSupport = func() map[string][]string {
 	support := map[string][]string{
-		"Visual Basic .NET": {"CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE"},
+		"Visual Basic .NET": {"CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},
 		"XAML":              {"CALLS", "USES_TYPE"},
 		"MSBuild Project":   {"IMPORTS"},
 		"Common Lisp":       {"CALLS", "IMPORTS"},

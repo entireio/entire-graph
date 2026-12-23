@@ -877,3 +877,162 @@ fn vb_implicit_continuation_preserves_overload_identity() {
         assert_eq!(reordered.get(&signature), Some(&id));
     }
 }
+
+#[test]
+fn vb_signature_names_follow_project_imports_and_lexical_scope() {
+    let src = r#"Imports A, B, Pick = B.Item, Other = Global.External
+Namespace A
+    Class Item
+    End Class
+End Namespace
+Namespace B
+    Class Item
+    End Class
+    Class Worker
+        Function Convert(<Attr> ByRef x As A.Item, y As List(Of itEM())) As ITEM
+        End Function
+        Function Explicit(y As Global.APP.A.Item) As Other . Token
+        End Function
+        Function Item(value As Item) As Item
+        End Function
+        Property Current As Pick
+        Property Initial As New Missing(0, Pick)
+        Function Hide(Of Item)(y As Item) As Item
+        End Function
+    End Class
+    Class Container(Of Item)
+        Sub Hidden(y As Item)
+        End Sub
+    End Class
+End Namespace
+Class Unrelated
+    Function Unknown(x As Item) As Missing.Item
+    End Function
+    Sub Ignore(Optional Pick As String = "As Pick")
+    End Sub
+    Sub ByAlias(values(,) As pIck)
+    End Sub
+End Class"#;
+    let mut files = [
+        ("app/Types.vb", VB, src),
+        (
+            "app/Test.vbproj",
+            MSBUILD,
+            "<Project><PropertyGroup><RootNamespace>App</RootNamespace></PropertyGroup></Project>",
+        ),
+        (
+            "lib/Token.cs",
+            "C#",
+            "namespace External { public class Token {} }",
+        ),
+    ];
+    for _ in 0..2 {
+        let (inv, edges) = scan(&files);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let types: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind.ends_with("_TYPE"))
+            .map(|r| {
+                (
+                    r.from_id.rsplit(':').next().unwrap(),
+                    r.kind.as_str(),
+                    r.to_id.rsplit(':').next().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            types,
+            [
+                ("B.Worker.Convert", "USES_TYPE", "A.Item"),
+                ("B.Worker.Convert", "PARAM_TYPE", "A.Item"),
+                ("B.Worker.Convert", "USES_TYPE", "B.Item"),
+                ("B.Worker.Convert", "PARAM_TYPE", "B.Item"),
+                ("B.Worker.Convert", "RETURNS_TYPE", "B.Item"),
+                ("B.Worker.Explicit", "USES_TYPE", "A.Item"),
+                ("B.Worker.Explicit", "PARAM_TYPE", "A.Item"),
+                ("B.Worker.Explicit", "USES_TYPE", "Token"),
+                ("B.Worker.Explicit", "RETURNS_TYPE", "Token"),
+                ("B.Worker.Item", "USES_TYPE", "B.Item"),
+                ("B.Worker.Item", "PARAM_TYPE", "B.Item"),
+                ("B.Worker.Item", "RETURNS_TYPE", "B.Item"),
+                ("B.Worker.Current", "USES_TYPE", "B.Item"),
+                ("B.Worker.Current", "RETURNS_TYPE", "B.Item"),
+                ("Unrelated.ByAlias", "USES_TYPE", "B.Item"),
+                ("Unrelated.ByAlias", "PARAM_TYPE", "B.Item"),
+            ]
+        );
+        files.reverse();
+    }
+}
+
+#[test]
+fn vb_array_receivers_do_not_dispatch_to_the_element_type() {
+    let (inv, edges) = scan(&[(
+        "Array.vb",
+        VB,
+        r#"Class Worker
+    Sub Clone()
+    End Sub
+End Class
+Class Host
+    Sub Clone()
+    End Sub
+    Function GetValues() As Worker()
+    End Function
+    Sub Run(values As Worker(), matrix As Worker(,), byName() As Worker)
+        values.Clone()
+        matrix.Clone()
+        byName.Clone()
+        Dim copy = values, another As Worker()()
+        copy.Clone()
+        another.Clone()
+        Dim local(5) As Worker, inferred = New Worker(3) {}
+        local.Clone()
+        inferred.Clone()
+        Dim assigned As Object
+        assigned = New Worker() {}
+        assigned.Clone()
+        GetValues().Clone()
+    End Sub
+    Sub Single(value As Worker)
+        value.Clone()
+    End Sub
+    Sub Nested()
+        Dim initialized = New Worker() {New Worker()}
+        initialized.Clone()
+    End Sub
+    Sub Created()
+        Dim fresh = New Worker()
+        fresh.Clone()
+    End Sub
+End Class"#,
+    )]);
+    assert!(inv.failures.is_empty());
+    let constructors: Vec<_> = edges
+        .iter()
+        .filter(|r| r.kind == "CONSTRUCTS")
+        .map(|r| r.from_id.rsplit(':').next().unwrap())
+        .collect();
+    assert_eq!(constructors, ["Host.Nested", "Host.Created"]);
+    let calls: Vec<_> = edges
+        .iter()
+        .filter(|r| r.kind == "CALLS")
+        .map(|r| {
+            (
+                r.from_id.rsplit(':').next().unwrap(),
+                r.to_id.rsplit(':').next().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("Host.Run", "Host.GetValues"),
+            ("Host.Single", "Worker.Clone"),
+            ("Host.Created", "Worker.Clone")
+        ]
+    );
+    assert!(edges.iter().any(|r| r.kind == "RETURNS_TYPE"
+        && r.from_id.ends_with("Host.GetValues")
+        && r.to_id.ends_with(":Worker")));
+}
