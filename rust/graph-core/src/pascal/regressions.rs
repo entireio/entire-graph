@@ -647,8 +647,10 @@ begin end.";
             ("Retry".into(), "Retry".into()),
             ("Retry".into(), "Retry".into()),
             ("Value".into(), "Value".into()),
+            ("Value".into(), "Value".into()),
             ("TJob.Retry".into(), "TJob.Retry".into()),
             ("TJob.Retry".into(), "TJob.Retry".into()),
+            ("TJob.Value".into(), "TJob.Value".into()),
             ("TJob.Value".into(), "TJob.Value".into()),
         ]
     );
@@ -1499,7 +1501,7 @@ begin end.";
 
 #[test]
 fn nested_procedures_capture_result_variables_but_can_call_enclosing_functions() {
-    let source = r"program App;
+    let source = r"{$mode objfpc} program App;
 type TJob = class
   function Total: Integer;
   procedure Report;
@@ -1553,7 +1555,7 @@ function Make(I: Integer): TWorker;
   procedure Apply; begin Result.Run; Make.Run; end;
 begin Result.Run; end;
 begin end.";
-    let inv = workspace(&[("app.dpr", source)]);
+    let inv = workspace(&[("app.pas", source)]);
     assert_eq!(
         links(&inv, "CALLS"),
         [
@@ -1562,6 +1564,176 @@ begin end.";
             ("Make.Inner.Apply".into(), "TWorker.Run".into()),
             ("Make.Apply".into(), "TWorker.Run".into()),
             ("Make.Apply".into(), "TWorker.Run".into()),
+        ]
+    );
+}
+
+#[test]
+fn bare_function_reads_follow_the_active_pascal_mode() {
+    let body = r"
+function Result: Integer; begin Result := 0; end;
+function Total: Integer;
+  procedure Add;
+    procedure Deep; begin Total := tOtal + 1; Result := Result + 1; end;
+  begin Total := Total(); Deep; end;
+begin
+  Total := Total + 1;
+  Result := Total();
+  WriteLn('not a directive: {$mode Delphi}', '(*$mode fpc*)');
+  Add;
+end;
+begin end.";
+    for (path, mode, recursive) in [
+        ("app.pas", "", false),
+        ("app.pp", "", false),
+        ("app.lpr", "", false),
+        ("app.DPR", "", true),
+        ("app.dpk", "", true),
+        ("app.pas", "{$MoDe   DeLpHi}", true),
+        ("app.pas", "(*$mode TP*)", true),
+        ("app.pp", "{$mode delphiunicode}", true),
+        ("app.dpr", "{$mode objfpc}", false),
+        ("app.dpk", "(*$MODE FPC*)", false),
+        ("app.pas", "{$mode DelphiX} {$modeswitch delphi}", false),
+        ("app.pas", "(* {$mode delphi} *) // {$mode tp}", false),
+        ("app.dpr", "{ (*$mode fpc*) } // {$mode objfpc}", true),
+        ("app.pas", "{$ifdef IGNORE}{$mode tp}{$endif}", false),
+        ("app.dpr", "{$ifdef IGNORE}{$mode objfpc}{$endif}", true),
+        (
+            "app.pas",
+            "{$ifdef IGNORE}{$mode fpc}{$else}{$mode tp}{$endif}",
+            true,
+        ),
+    ] {
+        let source = format!("program App;\n{mode}\n{body}");
+        let mut inv = workspace(&[(path, &source)]);
+        let mut expected = vec![
+            ("Total".into(), "Total".into()),
+            ("Total".into(), "Total.Add".into()),
+            ("Total.Add".into(), "Total".into()),
+            ("Total.Add".into(), "Total.Add.Deep".into()),
+        ];
+        if recursive {
+            expected.insert(0, ("Total".into(), "Total".into()));
+            expected.push(("Total.Add.Deep".into(), "Total".into()));
+        }
+        for full in [false, true] {
+            inv.full = full;
+            assert_eq!(links(&inv, "CALLS"), expected, "{path} {mode} full={full}");
+        }
+    }
+}
+
+#[test]
+fn exported_variables_keep_their_declaring_units_types() {
+    let workers = r"unit Workers; interface
+type TWorker = class procedure Run; end;
+implementation end.";
+    let forms = r"unit UI.Forms; interface uses Workers;
+type TCollection<Constraint: TWorker> = class end;
+TForm = class
+  Child: TWorker;
+  procedure Show;
+end;
+var Worker, Other: TWorker;
+    MainForm: TForm;
+    Unknown: TMissing;
+    Duplicate: TWorker;
+    DUPLICATE: TWorker;
+procedure Visit(var Arg: TWorker);
+implementation
+type TMissing = class procedure Run; end;
+var Hidden: TWorker;
+end.";
+    let app = r"program App;
+uses UI.Forms;
+type TWorker = class procedure Run; end;
+  TMissing = class procedure Run; end;
+procedure Use;
+begin
+  worker.Run;
+  Other.Run;
+  UI.Forms.Worker.Run;
+  MainForm.Show;
+  MainForm.Child.Run;
+  with Worker do Run;
+  with UI.Forms.MainForm do Child.Run;
+  Hidden.Run;
+  UI.Forms.Hidden.Run;
+  Child.Run;
+  Arg.Run;
+  Duplicate.Run;
+  Constraint.Run;
+  Unknown.Run;
+end;
+procedure Local(Worker: TWorker);
+begin Worker.Run; UI.Forms.Worker.Run; end;
+begin end.";
+    let mut inv = workspace(&[
+        ("app.dpr", app),
+        ("forms.pas", forms),
+        ("workers.pas", workers),
+    ]);
+    for full in [false, true] {
+        inv.full = full;
+        let mut calls = Vec::new();
+        Project::new(&inv).scan(&inv.files[0], &mut |edge| {
+            if edge.kind == "CALLS" {
+                calls.push(edge.to_id);
+            }
+        });
+        let imported = ":Pascal:workers.pas:method:TWorker.Run";
+        assert_eq!(
+            calls,
+            [
+                imported,
+                imported,
+                imported,
+                ":Pascal:forms.pas:method:TForm.Show",
+                imported,
+                imported,
+                imported,
+                ":Pascal:app.dpr:method:TWorker.Run",
+                imported,
+            ],
+            "full={full}"
+        );
+    }
+}
+
+#[test]
+fn exported_variables_require_a_unique_import_or_an_explicit_unit() {
+    let first = r"unit First; interface
+type TA = class procedure Run; end;
+var Worker: TA;
+implementation end.";
+    let second = r"unit Second; interface
+type TB = class procedure Run; end;
+var Worker: TB;
+implementation end.";
+    let consumer = r"program App; uses First, Second;
+procedure Use;
+begin Worker.Run; with Worker do Run; First.Worker.Run; Second.Worker.Run; end;
+begin end.";
+    let global = r"program Local; uses First;
+type TLocal = class procedure Run; end;
+var Worker: TLocal;
+procedure Use;
+begin Worker.Run; First.Worker.Run; end;
+begin end.";
+    let inv = workspace(&[
+        ("app.dpr", consumer),
+        ("first.pas", first),
+        ("second.pas", second),
+        ("local.dpr", global),
+    ]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("Use".into(), "TA.Run".into()),
+            ("Use".into(), "TB.Run".into()),
+            ("Use".into(), "TLocal.Run".into()),
+            ("Use".into(), "TA.Run".into()),
         ]
     );
 }

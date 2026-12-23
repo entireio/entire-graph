@@ -32,6 +32,15 @@ impl Token<'_> {
 // Strings and comments cannot contribute declarations or call sites. Assume
 // no defined compiler symbols. Nested directives in inactive arms still count.
 fn tokens(source: &str) -> impl Iterator<Item = Token<'_>> {
+    tokens_with_mode(source, |_| {})
+}
+
+// Report active MODE directives during the normal lexical pass. Quoted
+// strings, ordinary comments and disabled branches cannot switch dialects.
+fn tokens_with_mode(
+    source: &str,
+    mut on_mode: impl FnMut(&str),
+) -> impl Iterator<Item = Token<'_>> {
     static LEX: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"(?s)//[^\n]*|\{[^}]*(?:\}|$)|\(\*.*?(?:\*\)|$)|",
@@ -56,6 +65,19 @@ fn tokens(source: &str) -> impl Iterator<Item = Token<'_>> {
                 .next()
                 .unwrap();
             match directive.to_ascii_lowercase().as_str() {
+                "$mode" if enabled => {
+                    let close = if text.starts_with('{') { "}" } else { "*)" };
+                    if let Some(body) = comment.strip_suffix(close) {
+                        let mut words = body.split_ascii_whitespace();
+                        if let (Some(key), Some(mode), None) =
+                            (words.next(), words.next(), words.next())
+                        {
+                            if key.eq_ignore_ascii_case("$mode") {
+                                on_mode(mode);
+                            }
+                        }
+                    }
+                }
                 "$ifndef" | "$ifdef" | "$if" | "$ifopt" => {
                     conditions.push(enabled);
                     enabled &= directive.eq_ignore_ascii_case("$ifndef");

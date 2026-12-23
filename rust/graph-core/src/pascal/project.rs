@@ -9,6 +9,7 @@ pub(crate) struct Project<'a> {
     units: HashMap<String, Option<&'a File>>,
     classes: HashMap<String, Vec<&'a File>>,
     field_types: HashMap<&'a str, HashMap<String, Option<&'a Symbol>>>,
+    exported_vars: HashMap<&'a str, HashMap<String, Option<&'a Symbol>>>,
     bases: HashMap<&'a str, &'a Symbol>,
     names: HashMap<&'a str, HashMap<String, Option<&'a Symbol>>>,
 }
@@ -178,12 +179,77 @@ impl<'a> Project<'a> {
             }
             self.field_types.insert(&class.id, fields);
         }
+        if f.symbols.iter().any(|s| s.kind == "unit") {
+            let ts = file_tokens.get_or_insert_with(|| tokens(&text).collect::<Vec<_>>());
+            self.index_exports(f, ts);
+        }
+    }
+
+    // The interface may import types the consumer never imports. Exclude
+    // implementation-only declarations and uses from the exported bindings.
+    fn index_exports(&mut self, f: &'a File, ts: &[Token]) {
+        let Some(interface) = ts.iter().position(|t| t.is("interface")) else {
+            return;
+        };
+        let public = &ts[interface + 1..];
+        let end = public
+            .iter()
+            .position(|t| t.is("implementation"))
+            .unwrap_or(public.len());
+        let public = &public[..end];
+        let imports = self.imports(public);
+        let mut exports = HashMap::new();
+        for (name, ty) in declaration_bindings(public, true) {
+            let target = match self.names[f.path.as_str()].get(&ty) {
+                Some(Some(s)) if !s.local => Some(*s),
+                Some(None) => None,
+                _ => self.imported_symbol(&imports, &ty),
+            }
+            .filter(|s| matches!(s.kind.as_str(), "class" | "interface" | "record"));
+            exports.insert(name, target);
+        }
+        if !exports.is_empty() {
+            self.exported_vars.insert(&f.path, exports);
+        }
+    }
+
+    // Consume the optional qualified unit and the variable, leaving the
+    // remaining fields for the normal receiver walk. Ambiguity blocks fallback.
+    fn imported_receiver<'s>(
+        &self,
+        imports: &[(String, &'a File)],
+        path: &'s str,
+    ) -> Option<(&'s str, Option<&'a Symbol>)> {
+        let mut found = None;
+        let mut origin = None;
+        for (unit, file) in imports {
+            let Some(exports) = self.exported_vars.get(file.path.as_str()) else {
+                continue;
+            };
+            let key = path
+                .strip_prefix(unit)
+                .and_then(|s| s.strip_prefix('.'))
+                .unwrap_or(path);
+            let (name, rest) = key.split_once('.').unwrap_or((key, ""));
+            if let Some(ty) = exports.get(name) {
+                if origin.is_some_and(|p| p != file.path.as_str()) {
+                    return Some(("", None));
+                }
+                origin = Some(file.path.as_str());
+                found = Some((rest, *ty));
+            }
+        }
+        found
     }
 
     fn unit_imports(&self, f: &'a File) -> Vec<(String, &'a File)> {
         let text = String::from_utf8_lossy(&f.content);
         let ts: Vec<_> = tokens(&text).collect();
-        uses(&ts)
+        self.imports(&ts)
+    }
+
+    fn imports(&self, ts: &[Token]) -> Vec<(String, &'a File)> {
+        uses(ts)
             .into_iter()
             .filter_map(|(_, name)| {
                 let key = name.to_lowercase();
@@ -260,6 +326,10 @@ impl<'a> Project<'a> {
         if let Some(s) = self.names.get(path)?.get(name) {
             return *s;
         }
+        self.imported_symbol(imports, name)
+    }
+
+    fn imported_symbol(&self, imports: &[(String, &'a File)], name: &str) -> Option<&'a Symbol> {
         let mut found = None;
         for (unit, file) in imports {
             let key = name
@@ -325,7 +395,17 @@ impl<'a> Project<'a> {
         // Rebuild lexical context from the immutable source even when the
         // provider restored the file's symbols from an overlay.
         let text = String::from_utf8_lossy(&f.content);
-        let ts: Vec<_> = tokens(&text).collect();
+        // Delphi and TP interpret a bare function name on the RHS as
+        // recursion. Keep the Free Pascal default for unmarked shared files.
+        let mut bare_calls = f.path.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.eq_ignore_ascii_case("dpr") || ext.eq_ignore_ascii_case("dpk")
+        });
+        let ts: Vec<_> = tokens_with_mode(&text, |mode| match mode.to_ascii_lowercase().as_str() {
+            "delphi" | "delphiunicode" | "tp" => bare_calls = true,
+            "fpc" | "objfpc" => bare_calls = false,
+            _ => {}
+        })
+        .collect();
         if let Some(form) = f
             .symbols
             .first()
@@ -493,8 +573,8 @@ impl<'a> Project<'a> {
                     {
                         return Some(Local::Declaration(*s));
                     }
-                    // Nested procedures capture both spellings of a function
-                    // result. An explicit call still looks up the routine.
+                    // Nested procedures capture the result. For a bare read
+                    // of the function name, the dialect decides if it is a call.
                     let ty = scope.result.as_deref()?;
                     let own_name = scope.name.rsplit('.').next() == Some(name);
                     if (own_name && !invoked) || (!own_name && name == "result") {
@@ -540,7 +620,7 @@ impl<'a> Project<'a> {
                 Receiver::Declared(ty) => ty,
             };
             let receiver = |path: &str, scopes: &[(usize, Option<&'a Symbol>)]| {
-                let mut parts = path.split('.');
+                let mut parts = path.split_terminator('.');
                 let name = parts.next()?;
                 let mut ty = if name == "self" {
                     Receiver::Declared(enclosing)
@@ -558,7 +638,23 @@ impl<'a> Project<'a> {
                         .and_then(|s| self.member(&f.path, s, name))
                         .map(qualifier)
                         .or_else(|| globals.get(name).cloned().map(Receiver::Named))
-                        .or_else(|| class(name).map(|s| Receiver::Declared(Some(s))))?
+                        .or_else(|| {
+                            let ty = class(name);
+                            if ty.is_some_and(|s| s.file_path == f.path)
+                                || self.names[f.path.as_str()].contains_key(name)
+                            {
+                                return Some(Receiver::Declared(ty));
+                            }
+                            if let Some((rest, var)) = self.imported_receiver(&imports, path) {
+                                parts = rest.split_terminator('.');
+                                return Some(Receiver::Declared(if ty.is_none() {
+                                    var
+                                } else {
+                                    None
+                                }));
+                            }
+                            ty.map(|s| Receiver::Declared(Some(s)))
+                        })?
                 };
                 // Once bound, every remaining segment must belong to the
                 // previous type. Never restart a missing path in caller scope.
@@ -651,12 +747,13 @@ impl<'a> Project<'a> {
                     name = from.name.to_lowercase();
                 }
                 let next = block.get(i).copied().unwrap_or_default();
+                let invoked = next.is("(") || bare_calls;
                 if address
                     || next.is(":=")
                     || next.is(":")
                     || (pending_with.is_some()
                         && !next.is("(")
-                        && matches!(local(&name, false), Some(Local::Variable(_))))
+                        && matches!(local(&name, invoked), Some(Local::Variable(_))))
                 {
                     continue;
                 }
@@ -675,7 +772,7 @@ impl<'a> Project<'a> {
                         Member::Method(s) => Some(s),
                         _ => None,
                     }
-                } else if let Some(binding) = local(&name, next.is("(")) {
+                } else if let Some(binding) = local(&name, invoked) {
                     match binding {
                         Local::Variable(_) => None,
                         Local::Declaration(s) => s,
@@ -848,7 +945,12 @@ fn member_bindings(block: &[Token]) -> HashMap<String, String> {
 }
 
 fn bindings(ts: &[Token]) -> HashMap<String, String> {
+    declaration_bindings(ts, false)
+}
+
+fn declaration_bindings(ts: &[Token], exports: bool) -> HashMap<String, String> {
     let mut vars = HashMap::new();
+    let mut in_var_section = false;
     let mut constants = false;
     let mut i = 0;
     while i + 1 < ts.len() {
@@ -861,9 +963,12 @@ fn bindings(ts: &[Token]) -> HashMap<String, String> {
         // parameter uses the normal colon-based binding below.
         if t.is("const") || t.is("resourcestring") {
             constants = true;
+            in_var_section = false;
         } else if t.is("type") || t.is("var") || t.is("threadvar") || t.is("label") {
             constants = false;
-        } else if constants
+            in_var_section = t.is("var") || t.is("threadvar");
+        } else if !exports
+            && constants
             && t.ident()
             && ts[i + 1].is("=")
             && i > 0
@@ -881,11 +986,21 @@ fn bindings(ts: &[Token]) -> HashMap<String, String> {
             i = balanced(ts, i, "[", "]").map_or(ts.len(), |end| end + 1);
             continue;
         }
-        if i > 0 && t.is(":") && ts[i + 1].ident() {
+        // Only unit VAR and THREADVAR sections introduce exported variables.
+        // In particular generic constraints and typed constants are not variables.
+        if (!exports || in_var_section) && i > 0 && t.is(":") && ts[i + 1].ident() {
             let ty = dotted(ts, &mut (i + 1)).to_lowercase();
             let mut j = i - 1;
             while ts[j].ident() {
-                vars.insert(ts[j].text.to_lowercase(), ty.clone());
+                let name = ts[j].text.to_lowercase();
+                if exports {
+                    // A duplicate exported declaration has no unique target.
+                    vars.entry(name)
+                        .and_modify(String::clear)
+                        .or_insert_with(|| ty.clone());
+                } else {
+                    vars.insert(name, ty.clone());
+                }
                 if j < 2 || !ts[j - 1].is(",") {
                     break;
                 }
