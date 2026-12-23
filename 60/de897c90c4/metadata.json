@@ -2,8 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "60de897c90c4",
   "strategy": "manual-commit",
-  "branch": "codex/3454-risk-not-assessed",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "rust/graph-core/src/edges/rust_tests.rs"
   ],
@@ -14,14 +13,21 @@
       "compact_transcript": "/60/de897c90c4/0/transcript.jsonl",
       "content_hash": "/60/de897c90c4/0/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/60/de897c90c4/1/metadata.json",
+      "transcript": "/60/de897c90c4/1/full.jsonl",
+      "compact_transcript": "/60/de897c90c4/1/transcript.jsonl",
+      "content_hash": "/60/de897c90c4/1/content_hash.txt",
+      "prompt": "/60/de897c90c4/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 56,
-    "cache_creation_tokens": 37811,
-    "cache_read_tokens": 3039687,
-    "output_tokens": 12346,
-    "api_call_count": 28
+    "input_tokens": 146,
+    "cache_creation_tokens": 127362,
+    "cache_read_tokens": 6208171,
+    "output_tokens": 30685,
+    "api_call_count": 73
   },
   "redaction": {
     "replacements": 0,
@@ -39,5 +45,6 @@
   },
   "written_by_commits": [
     "8f5d3c6944603fe54c155267ef3660e3339c42f9"
-  ]
+  ],
+  "has_review": true
 }
