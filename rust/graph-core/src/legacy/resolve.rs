@@ -200,9 +200,13 @@ fn procedure<'a>(
         .get(&scope)
         .and_then(|names| names.bindings.get(name))
     {
-        Some(Binding::Array | Binding::Intrinsic | Binding::Dummy | Binding::ProcedurePointer) => {
-            Some(None)
-        }
+        Some(
+            Binding::Array
+            | Binding::Intrinsic
+            | Binding::Dummy
+            | Binding::ProcedurePointer
+            | Binding::StatementFunction,
+        ) => Some(None),
         Some(Binding::External) => Some(external(name)),
         None => members.get(&(id, scope.block))?.get(name).copied(),
     };

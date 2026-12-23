@@ -1658,6 +1658,108 @@ end",
 }
 
 #[test]
+fn fortran_statement_functions_bind_locally_and_keep_rhs_calls() {
+    let (mut inv, _) = graph(&[
+        (
+            "Fortran",
+            "main.f90",
+            "program main
+implicit none
+real :: f, x, y, g, h, transform
+external :: transform
+F(x) = x*x
+g(x, y) = transform(f(x)) + y
+h() = g(1.0, 2.0)
+print *, f(2.0), g(1.0, 3.0), h()
+contains
+subroutine other()
+real, external :: f
+print *, f(3.0)
+end subroutine
+end program
+subroutine sibling()
+print *, f(4.0)
+end",
+        ),
+        (
+            "Fortran",
+            "external.f90",
+            "function f(x)\nend\nfunction g(x,y)\nend\nfunction h()\nend\nfunction transform(x)\nend",
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    for cached in [false, true] {
+        if cached {
+            for file in &mut inv.files {
+                file.legacy = Some(cached_references(file).unwrap());
+            }
+        }
+        for full in [false, true] {
+            let calls = profile_calls(&mut inv, full);
+            assert_eq!(calls.len(), 3, "{cached} {full}: {calls:?}");
+            for (call, (owner, target, line)) in
+                calls.iter().zip([(0, 3, 6), (1, 0, 12), (2, 0, 16)])
+            {
+                assert_eq!(call.from_id, inv.files[0].symbols[owner].id);
+                assert_eq!(call.to_id, inv.files[1].symbols[target].id);
+                assert_eq!(call.evidence[0].start_line, line);
+            }
+        }
+    }
+}
+
+#[test]
+fn fortran_statement_function_syntax_stops_at_executable_assignments() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "main.f90",
+            "subroutine run(i)
+integer i
+real, target :: values(10)
+values(i) = compute()
+ptr(i) = compute()
+values(index_of()) = compute()
+print *, ptr(i)
+contains
+function ptr(j) result(p)
+integer j
+real, pointer :: p
+p => values(j)
+end function
+end",
+        ),
+        (
+            "Fortran",
+            "other.f90",
+            "function values(i)\nend\nfunction compute()\nend\ninteger function index_of()\nend",
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let calls: Vec<_> = edges
+        .iter()
+        .filter(|edge| edge.kind == "CALLS")
+        .map(|edge| {
+            (
+                edge.evidence[0].detail.as_str(),
+                edge.evidence[0].start_line,
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("compute", 4),
+            ("ptr", 5),
+            ("compute", 5),
+            ("index_of", 6),
+            ("compute", 6),
+            ("ptr", 7)
+        ]
+    );
+}
+
+#[test]
 fn fortran_procedure_pointer_shadows_unrelated_external() {
     let (inv, edges) = graph(&[
         ("Fortran", "main.f90", "program main\nprocedure(), pointer :: send, copy\nexternal :: actual\nsend => actual\ncopy => send\ncall send()\ncall copy()\ncall actual()\nend program"),

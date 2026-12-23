@@ -56,6 +56,7 @@ struct Names {
 enum Binding {
     Dummy,
     ProcedurePointer,
+    StatementFunction,
     Array,
     Intrinsic,
     External,

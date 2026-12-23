@@ -1,4 +1,5 @@
 use super::{Binding, Scope, Source, Use};
+use std::collections::HashSet;
 
 pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     let legacy = path.to_ascii_lowercase().ends_with(".f");
@@ -22,9 +23,10 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     let mut continued = false;
     let mut quote = None;
     let mut last = 0;
-    let flush = |s: &mut String, start, end, src: &mut Source| {
+    let mut executing = HashSet::new();
+    let mut flush = |s: &mut String, start, end, src: &mut Source| {
         for part in s.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-            parse_statement(part, start, end, src);
+            parse_statement(part, start, end, src, &mut executing);
         }
         s.clear();
     };
@@ -153,7 +155,13 @@ fn after_selector(rest: &str) -> &str {
     rest
 }
 
-fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
+fn parse_statement(
+    text: &str,
+    line: usize,
+    end: usize,
+    src: &mut Source,
+    executing: &mut HashSet<usize>,
+) {
     let text = re!(r"^\d+\s+").replace(text, "");
     let text = text.as_ref();
     if let Some(c) = re!(r"(?i)^end\s*block(?:\s+([a-z]\w*))?$").captures(text) {
@@ -281,6 +289,7 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         return;
     };
     if let Some(c) = block {
+        executing.insert(scope.symbol);
         let block = Some(src.refs.block_parents.len());
         src.refs.block_parents.push(scope);
         src.blocks.push((
@@ -291,6 +300,15 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
     }
     let owner = scope.symbol;
     let lower = text.to_ascii_lowercase();
+    if !executing.contains(&owner)
+        && matches!(
+            src.entities[owner].kind.as_str(),
+            "program" | "subroutine" | "function" | "procedure"
+        )
+        && statement_function(&lower, line, scope, src)
+    {
+        return;
+    }
     if src.entities[owner].kind == "module" {
         if let Some(access) = re!(r"^(public|private)\b\s*(?:::\s*)?(.*)$").captures(&lower) {
             let public = &access[1] == "public";
@@ -411,6 +429,7 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         // Keywords may also be variable names. An assignment or component
         // selection after the name or subscripts makes this an expression.
         if tail.trim_start().starts_with(['=', '%']) {
+            executing.insert(owner);
             expression_calls(rest, line, src);
             return;
         }
@@ -445,7 +464,49 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         declare_objects(vars, line, scope, binding, visibility, src);
         return;
     }
+    // Specification statements without a binding handler above can precede
+    // a statement function. Executable statements end that part of this unit.
+    if !re!(
+        r"(?x)^(?:implicit|parameter|intent|optional|save|equivalence|namelist|data|
+        procedure|include|bind|value|asynchronous|codimension|contiguous|volatile|format|entry)
+        \b\s*(?:$|[^=%\s])"
+    )
+    .is_match(&lower)
+    {
+        executing.insert(owner);
+    }
     statement_calls(&lower, line, src);
+}
+
+// A statement function's dummy arguments are bare names. A known array,
+// dummy or explicitly imported name on the left instead denotes an assignment.
+fn statement_function(text: &str, line: usize, scope: Scope, src: &mut Source) -> bool {
+    let Some((head, rhs)) = text.split_once('=') else {
+        return false;
+    };
+    if rhs.starts_with(['=', '>']) {
+        return false;
+    }
+    let Some(c) =
+        re!(r"^([a-z]\w*)\s*\(\s*(?:[a-z]\w*(?:\s*,\s*[a-z]\w*)*)?\s*\)\s*$").captures(head)
+    else {
+        return false;
+    };
+    let names = src.refs.names.entry(scope).or_default();
+    let name = &c[1];
+    if names.bindings.contains_key(name)
+        || names
+            .uses
+            .iter()
+            .any(|&i| src.refs.uses[i].names.contains_key(name))
+    {
+        return false;
+    }
+    names
+        .bindings
+        .insert(name.into(), Binding::StatementFunction);
+    expression_calls(rhs, line, src);
+    true
 }
 
 fn declare_objects(
