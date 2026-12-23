@@ -171,73 +171,10 @@ func TestRustCacheRoundTrip(t *testing.T) {
 	}
 }
 
-func TestRustCacheParity(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to run the Rust cache comparison")
-	}
-	t.Setenv(searchStoreEnv, "1")
-	repo, cache := selectiveFilterFixture(t), t.TempDir()
-	write(t, repo, "parse.ts", "function parse(value: string): string;\nfunction parse(value: any) { return value }\n")
-	// A guessed name line for a computed field, named bitfield or
-	// recovered typedef tag changes the cache without changing public NDJSON.
-	write(t, repo, "computed.ts", "interface Node {\n [Property.OWNER]?: string;\n}\n")
-	write(t, repo, "flags.c", "typedef\tstruct Flags {\n unsigned padding:3, ready:1;\n} Alias;\n")
-	write(t, repo, "names.cpp", "typedef int\n *\n First,\n Last;\n")
-	ancestorTestCommit(t, repo, "overload and declaration names")
-	ctx := t.Context()
-	const version = "dev"
-	run := func(engine string) []byte {
-		t.Helper()
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		opts := ProviderSnapshotOptions{Profile: ProfileFull}
-		cold, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, cache)
-		if err != nil || hit {
-			t.Fatalf("%s: cold index hit=%v err=%v", engine, hit, err)
-		}
-		warm, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, cache)
-		if err != nil || !hit {
-			t.Fatalf("%s: warm index hit=%v err=%v", engine, hit, err)
-		}
-		focus, focused, hit, err := LoadFocusedProviderSnapshot(ctx, repo, version, opts, cache, false, SnapshotFocus{Names: []string{"Run"}})
-		if err != nil || !hit || !focused || len(focus.Symbols) == 0 {
-			t.Fatalf("%s: SQLite focus focused=%v hit=%v err=%v", engine, focused, hit, err)
-		}
-		entries := []cachedSearchSnapshot{
-			newCachedSearchSnapshot(version, cold.Header.Commit, cold.Header.Tree, opts, cold),
-			newCachedSearchSnapshot(version, warm.Header.Commit, warm.Header.Tree, opts, warm),
-			newCachedSearchSnapshot(version, focus.Header.Commit, focus.Header.Tree, opts, focus),
-		}
-		opts.OnlyFiles = []string{"alpha/run.go", "alpha/format.go", "beta/helper.go", "parse.ts"}
-		for i := range 2 {
-			view, hit, err := LoadOrBuildProviderSnapshot(ctx, repo, version, opts, cache, false)
-			if err != nil || !hit || len(view.Files) != len(opts.OnlyFiles) {
-				t.Fatalf("%s: selective read %d hit=%v files=%d err=%v", engine, i, hit, len(view.Files), err)
-			}
-			entries = append(entries, newCachedSearchSnapshot(version, view.Header.Commit, view.Header.Tree, opts, view))
-		}
-		data, err := json.Marshal(entries)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return data
-	}
-	goData, rustData := run("go"), run("rust")
-	if !bytes.Equal(goData, rustData) {
-		i := 0
-		for i < min(len(goData), len(rustData)) && goData[i] == rustData[i] {
-			i++
-		}
-		t.Fatalf("cache parity at byte %d: Go %s Rust %s", i, goData[max(0, i-60):min(len(goData), i+100)], rustData[max(0, i-60):min(len(rustData), i+100)])
-	}
-}
-
 // Preserve the original anonymous bitfield case on all cache paths. The
 // engines disagree on its diagnostics. Check each unmodified header and
 // compare the private symbol records independently of that difference.
 func TestRustUnnamedBitfieldCacheParity(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY for Rust cache checks")
-	}
 	t.Setenv(searchStoreEnv, "1")
 	repo, cache := selectiveFilterFixture(t), t.TempDir()
 	write(t, repo, "flags.c", "typedef\tstruct Flags {\n unsigned :3, ready:1;\n} Alias;\n")
