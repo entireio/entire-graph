@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "0d67ba043b2d",
+  "strategy": "manual-commit",
+  "branch": "codex/3458-parse-timeout-cache",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/operations.md",
+    "internal/cli/index.go",
+    "internal/cli/index_run_warning_test.go",
+    "internal/sem/diagnostic_scope.go",
+    "internal/sem/index_projection.go",
+    "internal/sem/parse_timeout_cache_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/search_store.go",
+    "rust/graph-core/src/lib.rs",
+    "scripts/entire-graph-prompt-context.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0d/67ba043b2d/0/metadata.json",
+      "transcript": "/0d/67ba043b2d/0/full.jsonl",
+      "compact_transcript": "/0d/67ba043b2d/0/transcript.jsonl",
+      "content_hash": "/0d/67ba043b2d/0/content_hash.txt",
+      "prompt": "/0d/67ba043b2d/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 215,
+    "cache_creation_tokens": 211609,
+    "cache_read_tokens": 15214604,
+    "output_tokens": 70873,
+    "api_call_count": 108
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "014d035f72ecbb909a152e4c48d07fbe9c6fbc80"
+  ]
+}
