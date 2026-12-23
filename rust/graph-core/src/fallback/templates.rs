@@ -270,7 +270,7 @@ fn block_markup<'a>(
         }
         if markup > 0 {
             if tail.starts_with("@{") {
-                saved.push(markup);
+                saved.push((markup, false));
                 markup = 0;
                 boundary = true;
                 pos += 2;
@@ -280,7 +280,7 @@ fn block_markup<'a>(
                 pos = (block_end(text, pos + header) + 1).min(text.len());
                 let rest = text[pos..].trim_start();
                 if rest.starts_with('{') {
-                    saved.push(markup);
+                    saved.push((markup, tail.starts_with("@if")));
                     markup = 0;
                     boundary = true;
                     pos = text.len() - rest.len() + 1;
@@ -293,11 +293,19 @@ fn block_markup<'a>(
             continue;
         }
         if tail.starts_with('{') {
-            saved.push(0);
+            saved.push((0, false));
         } else if tail.starts_with('}') {
-            let Some(previous) = saved.pop() else {
+            let Some((previous, conditional)) = saved.pop() else {
                 return pos + 1;
             };
+            if conditional {
+                if let Some((start, more)) = else_body(text, pos + 1) {
+                    saved.push((previous, more));
+                    pos = start;
+                    boundary = true;
+                    continue;
+                }
+            }
             markup = previous;
         }
         boundary = tail.starts_with([';', '{', '}']);
@@ -332,23 +340,40 @@ pub(crate) fn foreach_scopes(code: &str) -> impl Iterator<Item = (&str, Range<us
         })
 }
 
-// Control-flow headers introduce C# blocks which may switch back to
-// markup. Apply the same literal and comment rules as explicit blocks.
-fn control<'a>(text: &'a str, mut pos: usize, visit: &mut impl FnMut(usize, Site<'a>)) -> usize {
+// The same transition applies inside an element and at document scope.
+// Return the body start and whether another branch may follow it.
+fn else_body(text: &str, mut pos: usize) -> Option<(usize, bool)> {
+    let next = re!(r"^\s*else\b(?:\s+if\s*\()?").find(&text[pos..])?;
+    pos += next.end();
+    let conditional = next.as_str().ends_with('(');
+    if conditional {
+        pos = (block_end(text, pos) + 1).min(text.len());
+    }
+    let rest = text[pos..].trim_start();
+    rest.starts_with('{')
+        .then(|| (text.len() - rest.len() + 1, conditional))
+}
+
+fn control<'a>(
+    text: &'a str,
+    pos: usize,
+    mut conditional: bool,
+    visit: &mut impl FnMut(usize, Site<'a>),
+) -> usize {
+    let rest = text[pos..].trim_start();
+    if !rest.starts_with('{') {
+        return pos;
+    }
+    let mut start = text.len() - rest.len() + 1;
     loop {
-        let rest = text[pos..].trim_start();
-        if !rest.starts_with('{') {
-            return pos;
+        let end = block_markup(text, start, visit);
+        if !conditional {
+            return end;
         }
-        let start = text.len() - rest.len() + 1;
-        pos = block_markup(text, start, visit);
-        let Some(next) = re!(r"^\s*else\b(?:\s+if\s*\()?").find(&text[pos..]) else {
-            return pos;
+        let Some(next) = else_body(text, end) else {
+            return end;
         };
-        pos += next.end();
-        if next.as_str().ends_with('(') {
-            pos = (block_end(text, pos) + 1).min(text.len());
-        }
+        (start, conditional) = next;
     }
 }
 
@@ -373,7 +398,12 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
             pos += 2 + after(rest, "*@");
         } else if let Some(header) = control_header(s) {
             let end = block_end(text, pos + header);
-            pos = control(text, (end + 1).min(text.len()), &mut visit);
+            pos = control(
+                text,
+                (end + 1).min(text.len()),
+                s.starts_with("@if"),
+                &mut visit,
+            );
         } else if s.starts_with("@{") {
             pos = block_markup(text, pos + 2, &mut visit);
         } else if s.starts_with("@(") {

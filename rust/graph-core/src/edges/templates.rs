@@ -484,17 +484,21 @@ mod tests {
                 "Page.razor",
                 "Razor",
                 r#"@if (show) { <p>See http://x.io</p> <Card /> }
-@{ <div>"unmatched quote /* } <Other /> @if (show) { var x="<Ghost />"; <Nested /> }</div> }
+@{ <div>"unmatched quote /* } <Other /> @if (show) { var x="<Ghost />"; <Nested /> }
+else if (ready) { var sample = "<Ghost />"; <Branch /> }
+else { var sample = "<Ghost />"; <Default /> }</div> }
 <After />"#,
             ),
             ("Card.razor", "Razor", ""),
             ("Other.razor", "Razor", ""),
             ("Nested.razor", "Razor", ""),
+            ("Branch.razor", "Razor", ""),
+            ("Default.razor", "Razor", ""),
             ("After.razor", "Razor", ""),
             ("Ghost.razor", "Razor", ""),
         ]);
         assert!(inv.failures.is_empty());
-        assert_eq!(edges.len(), 4, "{edges:?}");
+        assert_eq!(edges.len(), 6, "{edges:?}");
         for (edge, file) in edges.iter().zip(&inv.files[1..]) {
             assert_eq!(edge.to_id, file.symbols[0].id);
         }
