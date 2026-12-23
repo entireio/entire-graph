@@ -10,22 +10,39 @@ struct Statement {
     last: usize,
 }
 
+// Strings span physical lines. Keep their delimiters so a lambda returning
+// a string still has a body. A doubled quote toggles twice without exposing
+// any text between the two quotes.
+fn mask_line(line: &str, quoted: &mut bool) -> String {
+    let mut masked = line.as_bytes().to_vec();
+    let mut start = !*quoted;
+    for (i, c) in line.char_indices() {
+        if c == '"' {
+            *quoted = !*quoted;
+            start = false;
+        } else if *quoted {
+            masked[i..i + c.len_utf8()].fill(b' ');
+        } else if c == '\''
+            || (start && matches!(c, 'r' | 'R') && re!(r"(?i)^rem(?:\s|$)").is_match(&line[i..]))
+        {
+            masked[i..].fill(b' ');
+            break;
+        } else if !c.is_whitespace() && c != '\u{feff}' {
+            start = c == ':';
+        }
+    }
+    String::from_utf8(masked).expect("only whole characters are masked")
+}
+
 fn statements(text: &str) -> Vec<Statement> {
     let mut out = Vec::new();
     let mut offset = 0;
     let mut pending: Option<Statement> = None;
     let mut declaration_depth = 0usize;
+    let mut quoted = false;
     for (i, raw) in text.split_inclusive('\n').enumerate() {
         let line = raw.trim_end_matches(['\r', '\n']);
-        let masked = re!(r#""(?:""|[^"])*"|'[^\n]*"#).replace_all(line, |m: &regex::Captures| {
-            // Keep an empty literal token so a one-line lambda returning
-            // a string still has a body. Preserve byte offsets.
-            if m[0].starts_with('"') {
-                format!("\"\"{}", " ".repeat(m[0].len() - 2))
-            } else {
-                " ".repeat(m[0].len())
-            }
-        });
+        let masked = mask_line(line, &mut quoted);
         let mut start = 0;
         // A named argument uses :=, not a statement separator.
         let ends = masked
@@ -37,13 +54,6 @@ fn statements(text: &str) -> Vec<Statement> {
                 .trim()
                 .trim_start_matches('\u{feff}')
                 .trim();
-            if code.eq_ignore_ascii_case("rem")
-                || code
-                    .get(..4)
-                    .is_some_and(|s| s.eq_ignore_ascii_case("rem "))
-            {
-                break;
-            }
             if !code.is_empty() {
                 let mut stmt = pending.take().unwrap_or_else(|| Statement {
                     code: String::new(),
@@ -74,7 +84,7 @@ fn statements(text: &str) -> Vec<Statement> {
                         }
                     }
                 }
-                if next.is_some() || declaration_depth > 0 {
+                if next.is_some() || declaration_depth > 0 || (end == masked.len() && quoted) {
                     pending = Some(stmt);
                 } else {
                     out.push(stmt);

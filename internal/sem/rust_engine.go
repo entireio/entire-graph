@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 )
 
 // Only release builds carry an embedded copy for single-file plugin installers.
@@ -51,6 +52,17 @@ func RustEngineEnabled() bool {
 	}
 	path, err := rustEnginePath()
 	return err == nil && path != ""
+}
+
+// A scan can visit thousands of paths concurrently. Verify the executable only
+// on the first Rust candidate and never reuse that choice across scans.
+type languageRouter func() bool
+
+func newLanguageRouter() languageRouter { return sync.OnceValue(RustEngineEnabled) }
+
+func (r languageRouter) supports(path string) bool {
+	_, ok := languageForPathWithEngine(path, r)
+	return ok
 }
 
 // The companion owns these parsers. Keep the Go inventory and grammar

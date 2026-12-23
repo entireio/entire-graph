@@ -187,6 +187,47 @@ fn xaml_selects_the_handler_in_the_nested_csharp_namespace() {
 }
 
 #[test]
+fn vb_multiline_strings_mask_declarations_and_calls() {
+    let source = r#"Module Host
+    Sub Run()
+        ' Ignore a " in a comment.
+        Rem " : Ghost()
+        Dim body = Function() "café ""quoted"" :
+End Sub
+Ghost()
+Sub Imaginary()
+'still ""within"" this literal" : Afterward() : REM "
+    End Sub
+    Sub Afterward()
+    End Sub
+    Sub Ghost()
+    End Sub
+End Module"#;
+    for newline in ["\n", "\r\n"] {
+        let text = source.replace('\n', newline);
+        let (inv, edges) = scan(&[("Host.vb", VB, &text)]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let methods: Vec<_> = inv.files[0]
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "method")
+            .collect();
+        assert_eq!(
+            methods
+                .iter()
+                .map(|s| (s.name.as_str(), s.start_line, s.end_line))
+                .collect::<Vec<_>>(),
+            [("Run", 2, 10), ("Afterward", 11, 12), ("Ghost", 13, 14)]
+        );
+        let calls: Vec<_> = edges.iter().filter(|r| r.kind == "CALLS").collect();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0].from_id, methods[0].id);
+        assert_eq!(calls[0].to_id, methods[1].id);
+        assert_eq!(calls[0].evidence[0].start_line, 9);
+    }
+}
+
+#[test]
 fn vb_lambda_ends_are_not_named_declaration_ends() {
     let source = r#"Module Host
     <DllImport("lib", SetLastError:=True)> Public Function Native() As Integer

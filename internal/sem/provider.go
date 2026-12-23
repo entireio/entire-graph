@@ -14241,9 +14241,6 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			return openedSource{}, err
 		}
 		batch.SetMaxBytes(maxReadBytes)
-		batch.SetOversizePrefixSelector(func(path string) bool {
-			return !Supported(path)
-		})
 		limited := gitutil.NewLimitedFileReader(ctx, repo, committedRevision, maxReadBytes)
 		// The oversize registry for the paths the batch reader cannot carry.
 		// batch.OversizeBlob only knows blobs that streamed past IT, so a
@@ -14251,6 +14248,10 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// file has no record at all and the snapshot drops it for being NAMED
 		// with a newline.
 		fallback := newFallbackOversizeRegistry(repo, committedRevision, maxReadBytes)
+		batch.SetOversizePrefixSelector(func(path string) bool {
+			_, known := fallback.route.forPath(path)
+			return !known
+		})
 		read := func(path string) (string, bool) {
 			if !batch.IsPathSafe(path) {
 				// The batch protocol is line based, so a newline-bearing Git
@@ -14869,6 +14870,7 @@ func openManuallyConfinedWorktreeSource(repo string, paths []string, ignores ign
 // cannot re-establish as oversized resolves to no record rather than being
 // misreported.
 type fallbackOversizeRegistry struct {
+	route    languageRouter
 	repo     string
 	rev      string
 	maxBytes int64
@@ -14880,6 +14882,7 @@ type fallbackOversizeRegistry struct {
 
 func newFallbackOversizeRegistry(repo, rev string, maxBytes int64) *fallbackOversizeRegistry {
 	return &fallbackOversizeRegistry{
+		route:    newLanguageRouter(),
 		repo:     repo,
 		rev:      rev,
 		maxBytes: maxBytes,
@@ -14915,7 +14918,7 @@ func (r *fallbackOversizeRegistry) lookup(ctx context.Context, path string) (ove
 		blob, over, err := gitutil.OversizeBlobAtRev(ctx, r.repo, r.rev, path, r.maxBytes)
 		if err == nil && over {
 			prefix := blob.Prefix
-			if Supported(path) {
+			if _, known := r.route.forPath(path); known {
 				prefix = ""
 			}
 			record = &oversizeFile{Bytes: blob.Bytes, Hash: blob.Hash, Lines: blob.Lines, Prefix: prefix}

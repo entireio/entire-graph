@@ -165,6 +165,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		return Result{}, err
 	}
 	defer parser.abort()
+	route := languageRouter(func() bool { return parser.binary != "" })
 	baseReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedBase, maxDiffFileBytes)
 	headReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedHead, maxDiffFileBytes)
 	baseReader.SetDeadline(deadline)
@@ -292,7 +293,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		// Fast-path: a file WITH a recognized-unsupported extension classifies without reading
 		// its blobs — shebang sniffing only matters for extensionless files. Avoids loading a
 		// large binary twice just to conclude "unsupported"; the marker below needs no content.
-		if extensionUnsupported(oldPath) && extensionUnsupported(path) {
+		if route.extensionUnsupported(oldPath) && route.extensionUnsupported(path) {
 			beforeOK = file.Status != "A"
 			afterOK = file.Status != "D"
 		} else {
@@ -410,8 +411,8 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		// does take Run out of every snapshot, and suppressing it left a consumer
 		// unable to retire the old compound-v1 IDs while the warning named only
 		// the head path. The marker below still says the comparison is one-sided.
-		_, beforeSupported := languageForContent(oldPath, before)
-		_, afterSupported := languageForContent(path, after)
+		_, beforeSupported := route.forContent(oldPath, before)
+		_, afterSupported := route.forContent(path, after)
 		beforeUnsupported := beforeOK && !beforeSupported
 		afterUnsupported := afterOK && !afterSupported
 		if beforeUnsupported || afterUnsupported {
@@ -697,7 +698,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			if oldCandidatePath == "" {
 				oldCandidatePath = candidate.Path
 			}
-			if extensionUnsupported(oldCandidatePath) && extensionUnsupported(candidate.Path) {
+			if route.extensionUnsupported(oldCandidatePath) && route.extensionUnsupported(candidate.Path) {
 				continue
 			}
 			if candidate.Status != "A" && gitutil.IsCanonicalGitTreePath(oldCandidatePath) {
@@ -2080,10 +2081,9 @@ func tokenSet(value string) map[string]bool {
 // extensionUnsupported reports whether the path carries an extension and that extension has
 // no supported parser. Extensionless files return false — they may still route to a parser
 // via shebang, which requires reading content.
-func extensionUnsupported(path string) bool {
+func (route languageRouter) extensionUnsupported(path string) bool {
 	if filepath.Ext(path) == "" {
 		return false
 	}
-	_, ok := languageForContent(path, "")
-	return !ok
+	return !route.supports(path)
 }

@@ -8,6 +8,32 @@ import (
 	"testing"
 )
 
+func TestRustLanguageRouterDotNetPerScan(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	binary := filepath.Join(t.TempDir(), "standalone-graph")
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", binary)
+	first := newLanguageRouter()
+	if first.supports("example.xaml") {
+		t.Fatal("missing companion enabled Rust routing")
+	}
+	if err := os.WriteFile(binary, []byte("test"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if first.supports("example.sln") || !newLanguageRouter().supports("example.sln") {
+		t.Fatal("install should take effect on the next scan")
+	}
+	second := newLanguageRouter()
+	if !second.supports("example.xaml") {
+		t.Fatal("installed companion was ignored")
+	}
+	if err := os.Remove(binary); err != nil {
+		t.Fatal(err)
+	}
+	if !second.supports("example.sln") || newLanguageRouter().supports("example.sln") || Supported("example.sln") {
+		t.Fatal("removal should affect new scans and standalone lookups")
+	}
+}
+
 func TestDotNetCapabilitiesRequireCompanion(t *testing.T) {
 	binary, err := os.Executable()
 	if err != nil {
