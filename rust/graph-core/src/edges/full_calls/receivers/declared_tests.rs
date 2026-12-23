@@ -343,6 +343,7 @@ fn javascript_imported_singleton_and_this_alias() {
 export class Worker { hit(){} }
 export class Wrong { hit(){} }
 export const singleton = new Worker();
+
 "#,
             ),
             (
@@ -651,12 +652,16 @@ fn exported_instance_uses_its_defining_import_alias() {
             ("worker.js", "export class Worker { hit(){} }"),
             (
                 "api.js",
-                "import {Worker as Client} from './worker';\nexport const client = new Client();",
+                "import {Worker as Client} from './worker';\nexport const client = new Client();\nexport let mutable = new Client();\nmutable = new Other();",
             ),
             ("unrelated.js", "export class Client { hit(){} }"),
             (
                 "use.js",
-                "import {client} from './api';\nfunction run(){client.hit()}",
+                "import {client, mutable} from './api';\nfunction run(){client.hit()}
+function reassigned_unknown(){ mutable.hit(); }
+function object_unknown({client}){ client.hit(); }
+function array_unknown([client]){ client.hit(); }
+function alias_unknown({other: client}){ client.hit(); }",
             ),
         ],
         &[("run", "Worker.hit")],

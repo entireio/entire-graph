@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Default)]
 pub(in crate::edges::full_calls) struct Declarations<'a> {
+    js_instances: HashSet<&'a str>,
     js_constructors: HashMap<&'a str, imports::Bindings<'a>>,
     python_globals: HashMap<String, Vec<(&'a str, String)>>,
     pub(super) properties: HashMap<&'a str, HashMap<String, String>>,
@@ -21,9 +22,27 @@ impl<'a> Index<'a> {
     ) {
         // Resolve constructor names in the exporting module. Only retain
         // bindings for modules with a possible exported object instance.
-        if file.symbols.iter().any(|s| {
+        let mut found = false;
+        for s in file.symbols.iter().filter(|s| {
             s.kind == "variable" && s.container_id.is_empty() && s.signature.contains("new")
         }) {
+            // The declarator signature starts after the keyword. Only
+            // immutable bindings retain a constructor across modules.
+            let Some(prefix) = file.content.get(..s.source_start_byte) else {
+                continue;
+            };
+            let prefix = prefix.trim_ascii_end();
+            if let Some(before) = prefix.strip_suffix(b"const") {
+                if !before
+                    .last()
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+                {
+                    self.declared.js_instances.insert(&s.id);
+                    found = true;
+                }
+            }
+        }
+        if found {
             let bindings =
                 imports::template_bindings(file, &String::from_utf8_lossy(&file.content), modules);
             self.declared.js_constructors.insert(&file.path, bindings);
@@ -173,6 +192,9 @@ impl<'a> Calls<'a> {
         let (Some(s), None) = (declarations.next(), declarations.next()) else {
             return None;
         };
+        if !idx.declared.js_instances.contains(s.id.as_str()) {
+            return None;
+        }
         let ctor = re!(r"=\s*new\s+([A-Z]\w*)\s*(?:<[^>]*>)?\s*\(").captures(&s.signature)?;
         Some((ctor.get(1)?.as_str(), s.file_path.as_str()))
     }
@@ -408,7 +430,9 @@ impl<'a> Calls<'a> {
             // Untyped parameters and local bindings have no inferred type,
             // but still take precedence over an imported singleton.
             let mut shadowed = HashSet::new();
-            if let Some((_, rest)) = from.signature.split_once('(') {
+            if let Some(names) = from.parameter_names.as_deref().filter(|_| js(lang)) {
+                shadowed.extend(names.iter().map(String::as_str));
+            } else if let Some((_, rest)) = from.signature.split_once('(') {
                 let args = rest.split_once(')').map_or(rest, |(args, _)| args);
                 for c in re!(r"(?:^|,)\s*(?:\.\.\.|\*{1,2})?([\w$]+)").captures_iter(args) {
                     shadowed.insert(c.get(1).unwrap().as_str());
