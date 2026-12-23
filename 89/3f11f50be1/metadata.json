@@ -1,0 +1,63 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "893f11f50be1",
+  "strategy": "manual-commit",
+  "branch": "codex/3435-solidity",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/cli/solidity_test.go",
+    "internal/sem/golden_test.go",
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/language_matrix_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/provider_test.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/solidity_test.go",
+    "internal/sem/testdata/langmatrix/solidity/Base.sol",
+    "internal/sem/testdata/langmatrix/solidity/Check.sol",
+    "internal/sem/testdata/langmatrix/solidity/Numbers.sol",
+    "internal/sem/testdata/langmatrix/solidity/Vault.sol",
+    "rust/graph-core/Cargo.lock",
+    "rust/graph-core/Cargo.toml",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/solidity.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/provider.rs",
+    "rust/graph-core/src/stream.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/solidity.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/89/3f11f50be1/0/metadata.json",
+      "transcript": "/89/3f11f50be1/0/full.jsonl",
+      "compact_transcript": "/89/3f11f50be1/0/transcript.jsonl",
+      "content_hash": "/89/3f11f50be1/0/content_hash.txt",
+      "prompt": "/89/3f11f50be1/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 15236,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2177739,
+    "output_tokens": 2748,
+    "api_call_count": 17,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 112,
+    "layers": {
+      "betterleaks": 27,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 85,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
