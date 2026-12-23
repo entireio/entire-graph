@@ -1035,3 +1035,127 @@ end",
     assert_eq!(calls[0].to_id, inv.files[2].symbols[2].id);
     assert_eq!(calls[1].to_id, inv.files[1].symbols[4].id);
 }
+
+#[test]
+fn fortran_scans_specification_expressions_without_calling_declarators() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "width.f90",
+            "module widths
+contains
+pure integer function width()
+end function
+subroutine run()
+real :: work(width())
+real, dimension(1:width(),2) :: buffer
+character(len=width()) :: message
+integer indexes(width()), more(2*width())
+character*(width()) legacy
+type(box(width())) :: packet
+print *, work(1), buffer(1,1), indexes(1), more(1)
+end subroutine
+character(len=width()) function title()
+end function
+end module",
+        ),
+        (
+            "Fortran",
+            "other.f90",
+            "function work(i)
+end
+function buffer(i,j)
+end
+function indexes(i)
+end
+function more(i)
+end
+function dimension(i)
+end
+function character(i)
+end
+function box(i)
+end",
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(edges.len(), 8, "{edges:?}");
+    for (edge, line) in edges.iter().zip([6, 7, 8, 9, 9, 10, 11, 14]) {
+        assert_eq!(edge.from_id, symbols[if line == 14 { 3 } else { 2 }].id);
+        assert_eq!(edge.to_id, symbols[1].id);
+        assert_eq!(edge.evidence[0].start_line, line);
+    }
+}
+
+#[test]
+fn fortran_statement_heads_do_not_hide_real_keyword_named_functions() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "main.f90",
+            "program main
+write(*,*) 1
+write(unit=channel(),fmt=*) write(1)
+read(unit=channel(),fmt=*) x
+if (ready()) write(*,*) read(2)
+call consume(open(3))
+print *, close(4)
+named: do while (ready())
+exit
+end do named
+end",
+        ),
+        (
+            "Fortran",
+            "helpers.f90",
+            "function channel()
+end
+function write(i)
+end
+function read(i)
+end
+function ready()
+end
+subroutine consume(x)
+end
+function open(i)
+end
+function close(i)
+end
+function if(i)
+end
+function while(i)
+end",
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(edges.len(), 9, "{edges:?}");
+    for (edge, index) in edges.iter().zip([0, 1, 0, 3, 2, 4, 5, 6, 3]) {
+        assert_eq!(edge.to_id, inv.files[1].symbols[index].id);
+    }
+}
+
+#[test]
+fn fortran_io_control_lists_scan_nested_expressions() {
+    for keyword in [
+        "open",
+        "close",
+        "inquire",
+        "wait",
+        "rewind",
+        "flush",
+        "backspace",
+        "endfile",
+    ] {
+        let main = format!("program main\n{keyword} (unit=channel())\nend");
+        let other = format!("function {keyword}(x)\nend\nfunction channel()\nend");
+        let (inv, edges) = graph(&[
+            ("Fortran", "io.f90", &main),
+            ("Fortran", "other.f90", &other),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert_eq!(edges.len(), 1, "{keyword}: {edges:?}");
+        assert_eq!(edges[0].to_id, inv.files[1].symbols[1].id);
+    }
+}

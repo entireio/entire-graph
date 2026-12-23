@@ -107,6 +107,12 @@ fn mask_literals(code: &str, quote: &mut Option<char>) -> String {
 // Consume one type selector, including nested calls such as kind(1.0d0).
 fn after_selector(rest: &str) -> &str {
     let text = rest.trim_start();
+    // Legacy CHARACTER*(expr) uses the same balanced selector.
+    let text = text
+        .strip_prefix('*')
+        .map(str::trim_start)
+        .filter(|s| s.starts_with('('))
+        .unwrap_or(text);
     if text.starts_with('(') {
         let mut depth = 0usize;
         for (i, byte) in text.bytes().enumerate() {
@@ -121,7 +127,7 @@ fn after_selector(rest: &str) -> &str {
                 _ => {}
             }
         }
-    } else if let Some(length) = re!(r"^\*\s*(?:\d+|\(\s*\*\s*\))").find(text) {
+    } else if let Some(length) = re!(r"^\*\s*\d+").find(text) {
         return &text[length.end()..];
     }
     rest
@@ -219,6 +225,13 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         } else {
             src.open(kind, name, text, line);
         }
+        if kind == "function" {
+            // The result length can itself be a specification expression.
+            let header = text.to_ascii_lowercase();
+            if let Some(prefix) = re!(r"\bcharacter\s*(?:\*\s*)?\(").find(&header) {
+                selector_calls(&header[prefix.end() - 1..], line, src);
+            }
+        }
         return;
     }
     let Some(&owner) = src.stack.last() else {
@@ -287,7 +300,18 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
     if let Some(decl) = data_decl.find(&lower) {
         // A kind/length selector can contain '='. Only inspect the
         // declarator names, outside all selectors and initializers.
-        let tail = after_selector(&lower[decl.end()..]);
+        let rest = &lower[decl.end()..];
+        let tail = if matches!(decl.as_str(), "type" | "class") {
+            // TYPE(t(expr)) names the type t, not a call to t.
+            let tail = after_selector(rest);
+            let selector = &rest[..rest.len() - tail.len()];
+            if let Some(prefix) = re!(r"^\s*\(\s*[a-z]\w*").find(selector) {
+                expression_calls(&selector[prefix.end()..], line, src);
+            }
+            tail
+        } else {
+            selector_calls(rest, line, src)
+        };
         let (attr, vars) = tail.split_once("::").unwrap_or(("", tail));
         let mut binding = (decl.as_str() == "dimension").then_some(Binding::Array);
         let mut visibility = None;
@@ -297,7 +321,13 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
                 "private" => visibility = Some(false),
                 "intrinsic" => binding = Some(Binding::Intrinsic),
                 "external" => binding = Some(Binding::External),
-                item if re!(r"^dimension\b").is_match(item) => binding = Some(Binding::Array),
+                item if re!(r"^dimension\b").is_match(item) => {
+                    binding = Some(Binding::Array);
+                    expression_calls(&item["dimension".len()..], line, src);
+                }
+                item if re!(r"^codimension\b").is_match(item) => {
+                    expression_calls(&item["codimension".len()..], line, src);
+                }
                 _ => {}
             }
         }
@@ -311,6 +341,9 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
                         .entry(name[1].into())
                         .or_insert(binding);
                 }
+                // Scan bounds, lengths and initializers, excluding the
+                // declared name itself (work(width()) only calls width).
+                expression_calls(&field[name.get(1).unwrap().end()..], line, src);
                 if let Some(public) = visibility {
                     src.refs
                         .access
@@ -323,20 +356,48 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         }
         return;
     }
-    let sub = re!(r"\bcall\s+([a-z]\w*)")
-        .captures(&lower)
-        .and_then(|c| c.get(1));
-    if let Some(name) = sub {
-        if !lower[name.end()..].trim_start().starts_with('%') {
+    statement_calls(&lower, line, src);
+}
+
+fn selector_calls<'a>(rest: &'a str, line: usize, src: &mut Source) -> &'a str {
+    let tail = after_selector(rest);
+    expression_calls(&rest[..rest.len() - tail.len()], line, src);
+    tail
+}
+
+fn statement_calls(text: &str, line: usize, src: &mut Source) {
+    // A named construct or a logical IF can precede the action statement.
+    let mut text = re!(r"^[a-z]\w*\s*:\s*")
+        .find(text)
+        .map_or(text, |m| &text[m.end()..]);
+    if let Some(prefix) = re!(r"^if\s*\(").find(text) {
+        text = selector_calls(&text[prefix.end() - 1..], line, src).trim_start();
+    }
+    if let Some(c) = re!(r"^call\s+([a-z]\w*)").captures(text) {
+        let name = c.get(1).unwrap();
+        text = &text[name.end()..];
+        if !text.trim_start().starts_with('%') {
             src.call("subroutine", name.as_str(), line);
         }
+    } else if let Some(prefix) = re!(
+        r"^(?:write|read|print|open|close|inquire|wait|rewind|flush|backspace|end\s*file|format|allocate|deallocate|nullify|associate|where|else\s*where|else\s*if|forall|do\s*(?:\d+\s+)?(?:while|concurrent)|select\s*(?:case|type|rank)|case|rank|sync\s*(?:images|all|memory|team)|event\s*(?:post|wait)|(?:form|change)\s*team|lock|unlock|critical)\s*\("
+    ).find(text) {
+        // Only the statement head is special. A control list or output
+        // item can contain a real function named READ, WRITE, etc.
+        text = &text[prefix.end() - 1..];
     }
-    let sections = section_selectors(&lower);
-    for c in re!(r"\b([a-z]\w*)\s*(\()").captures_iter(&lower) {
+    expression_calls(text, line, src);
+}
+
+fn expression_calls(text: &str, line: usize, src: &mut Source) {
+    if !text.contains('(') {
+        return;
+    }
+    let sections = section_selectors(text);
+    for c in re!(r"\b([a-z]\w*)\s*(\()").captures_iter(text) {
         let name = c.get(1).unwrap();
         if sections.contains(&c.get(2).unwrap().start())
-            || sub.is_some_and(|s| s.start() == name.start())
-            || lower[..name.start()].trim_end().ends_with('%')
+            || text[..name.start()].trim_end().ends_with('%')
         {
             continue;
         }
