@@ -644,6 +644,55 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_conditional_bindings_end_before_the_next_branch() {
+        let src = r#"local tools = require 'a'
+if condition then
+    local tools = require 'b'
+    tools.ping()
+elseif tools.ping() then
+    local tools = {}
+    tools.ping()
+else
+    tools.ping()
+end
+tools.ping()"#;
+        for full in [false, true] {
+            let (_, rows) = fixture(
+                "Lua",
+                full,
+                &[
+                    ("main.lua", src),
+                    ("a.lua", "function M.ping() end\nreturn M"),
+                    ("b.lua", "function M.ping() end\nreturn M"),
+                ],
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS")
+                .map(|r| (r.evidence[0].start_line, r.to_id.split(':').nth(2).unwrap()))
+                .collect();
+            assert_eq!(
+                calls,
+                [(4, "b.lua"), (5, "a.lua"), (9, "a.lua"), (11, "a.lua")]
+            );
+        }
+    }
+
+    #[test]
+    fn lua_concurrent_cold_and_cached_parses_keep_independent_quote_state() {
+        let a = "local tool = require('one')\n".repeat(96);
+        let b = "local tool = require(\"two\")\n".repeat(96);
+        let (inv, _) = fixture("Lua", true, &[("a.lua", &a), ("b.lua", &b)]);
+        for file in inv.files {
+            assert_eq!(file.module_sites.unwrap().imports.len(), 96);
+        }
+        let broken = crate::syntax::parse("broken.lua", "Lua", b"x = 'unterminated\n");
+        assert!(!broken.failures.is_empty());
+        let clean = crate::syntax::parse("clean.lua", "Lua", b"local x = [[hello world]]\n");
+        assert!(clean.failures.is_empty(), "{:?}", clean.failures);
+    }
+
+    #[test]
     fn lua_import_shadow_is_lexical() {
         for full in [false, true] {
             let (_, rows) = fixture(

@@ -53,6 +53,11 @@ extern "C" {
     fn tree_sitter_julia() -> *const c_void;
     fn tree_sitter_kotlin() -> *const c_void;
     fn tree_sitter_lua() -> *const c_void;
+    fn tree_sitter_lua_external_scanner_deserialize(
+        payload: *mut c_void,
+        data: *const std::ffi::c_char,
+        length: u32,
+    );
     fn tree_sitter_ocaml() -> *const c_void;
     fn tree_sitter_php() -> *const c_void;
     fn tree_sitter_r() -> *const c_void;
@@ -74,6 +79,7 @@ extern "C" {
     fn tree_sitter_typescript() -> *const c_void;
     fn tree_sitter_tsx() -> *const c_void;
     fn ts_parser_new() -> *mut c_void;
+    fn ts_parser_language(parser: *const c_void) -> *const c_void;
     fn ts_parser_delete(parser: *mut c_void);
     fn ts_parser_set_language(parser: *mut c_void, language: *const c_void) -> bool;
     fn ts_parser_set_timeout_micros(parser: *mut c_void, micros: u64);
@@ -119,6 +125,23 @@ impl Parser {
     }
 
     fn parse(&mut self, src: &[u8]) -> Option<Tree> {
+        // The pinned Lua scanner stores its quote delimiter and bracket
+        // level in process globals. Protect cold and cached parses alike.
+        // Its empty-state deserialize is a no-op, so a malformed previous
+        // file also needs an explicit reset to the two zero bytes.
+        static LUA_SCANNER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lua = unsafe { ts_parser_language(self.0) == tree_sitter_lua() }.then(|| {
+            let guard = LUA_SCANNER.lock().unwrap_or_else(|e| e.into_inner());
+            // The scanner creates a null payload and reads exactly two bytes.
+            unsafe {
+                tree_sitter_lua_external_scanner_deserialize(
+                    std::ptr::null_mut(),
+                    b"\0\0".as_ptr().cast(),
+                    2,
+                )
+            };
+            guard
+        });
         let tree = unsafe {
             ts_parser_parse_string(
                 self.0,

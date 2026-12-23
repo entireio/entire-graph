@@ -115,12 +115,19 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             (_, b"do_block" | b"function_body" | b"function_definition") => n.end(),
             _ => end,
         };
-        stack.extend(
-            n.children()
-                .into_iter()
-                .rev()
-                .map(|child| (child, n, scope_end, depth + 1)),
-        );
+        // Lua flattens the branches of an if statement. In reverse order,
+        // each else/elseif token ends the preceding branch, including its
+        // aliases and any locals that shadow outer imports.
+        let mut branch_end = scope_end;
+        for child in n.children().into_iter().rev() {
+            if lang == Lua
+                && n.ty() == b"if_statement"
+                && matches!(child.ty(), b"if_else" | b"if_elseif")
+            {
+                branch_end = child.start();
+            }
+            stack.push((child, n, branch_end, depth + 1));
+        }
         let mut import = |spec: &str, alias: &str| {
             sites.imports.push(Import {
                 spec: spec.to_owned(),
@@ -134,10 +141,16 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             });
         };
         let mut call = |name: String, span: Range<usize>, script: bool| {
+            let mut line = unsafe { ts_node_start_point(n).row as usize + 1 };
+            // The Lua grammar can include a preceding newline in the
+            // callee identifier immediately after an end keyword.
+            if lang == Lua {
+                line += src[n.start()..span.start].matches('\n').count();
+            }
             sites.calls.push(Call {
                 name,
                 span,
-                line: unsafe { ts_node_start_point(n).row as usize + 1 },
+                line,
                 script,
                 awaited: lang == Dart && parent.ty() == b"await_expression",
                 arity: (lang == Elixir).then(|| {
@@ -341,7 +354,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 let Some(first) = n.field(b"prefix").filter(|c| c.ty() == b"identifier") else {
                     continue;
                 };
-                let name = text(first);
+                let name = text(first).trim_start();
                 if name == "require"
                     && first.sibling(true).is_some_and(|c| {
                         matches!(c.ty(), b"function_call_paren" | b"string_argument")
@@ -371,8 +384,8 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     .filter(|s| s.ty() == b"identifier")
                 {
                     call(
-                        format!("{name}.{}", text(member)),
-                        first.start()..member.end(),
+                        format!("{name}.{}", text(member).trim()),
+                        first.end() - name.len()..member.end(),
                         false,
                     );
                 }
