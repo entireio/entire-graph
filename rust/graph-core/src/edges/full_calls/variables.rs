@@ -185,6 +185,40 @@ impl Variables {
                 }
             }
         }
+        // Preserve the owner in nested and namespace-qualified type names.
+        if matches!(from.language.as_str(), "Java" | "Swift" | "TypeScript") {
+            let typed = if from.language == "Java" {
+                re!(r"\b([A-Za-z_]\w*(?:\.\w+)+)\s+([a-zA-Z_]\w*)\s*[,)]")
+            } else {
+                re!(r"\b([a-zA-Z_]\w*)\s*\??:\s*([A-Za-z_]\w*(?:\.\w+)+)")
+            };
+            for c in typed.captures_iter(&from.signature) {
+                let (name, ty) = if from.language == "Java" {
+                    (&c[2], &c[1])
+                } else {
+                    (&c[1], &c[2])
+                };
+                methods.insert(name.into(), (ty.into(), Source::Parameter));
+            }
+            let declared = if from.language == "Java" {
+                re!(r"\b([A-Z]\w*(?:\.\w+)+)\s+(\w+)\s*[=;]")
+            } else {
+                re!(r"\b(?:const|let|var)\s+(\w+)\s*:\s*([A-Za-z_]\w*(?:\.\w+)+)")
+            };
+            for c in declared.captures_iter(block) {
+                let (name, ty) = if from.language == "Java" {
+                    (&c[2], &c[1])
+                } else {
+                    (&c[1], &c[2])
+                };
+                methods.insert(name.into(), (ty.into(), Source::Local));
+            }
+            for c in re!(r"\b(\w+)\s*=\s*(?:new\s+)?([A-Za-z_]\w*(?:\.\w+)*\.[A-Z]\w*)\s*\(")
+                .captures_iter(block)
+            {
+                methods.insert(c[1].into(), (c[2].into(), Source::Local));
+            }
+        }
         if let Some(returns) = index.returns.get(from.file_path.as_str()) {
             for c in re!(r"([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(").captures_iter(block){
                 let name=c[1].trim_start_matches('$');

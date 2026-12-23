@@ -46,7 +46,8 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
                 let interface = lang == "C#"
                     && name.starts_with('I')
                     && name.as_bytes().get(1).is_some_and(u8::is_ascii_uppercase);
-                out.push((name.to_owned(), extends && !interface));
+                let spelling = item.trim().trim_end_matches('{').trim();
+                out.push((spelling.to_owned(), extends && !interface));
             }
         }
     };
@@ -121,7 +122,12 @@ fn php_returns(source: &str) -> HashMap<&str, String> {
     out
 }
 impl<'a> Index<'a> {
-    pub(in crate::edges) fn new(inv: &'a Inventory, vue: &vue::Vue<'a>) -> Self {
+    pub(in crate::edges) fn new(
+        inv: &'a Inventory,
+        vue: &vue::Vue<'a>,
+        modules: &modules::Modules<'a>,
+        type_imports: &type_imports::Index<'a>,
+    ) -> Self {
         let mut index = Self::default();
         let mut ambiguous = HashSet::new();
         let mut types: ByName<'a> = HashMap::new();
@@ -234,19 +240,38 @@ impl<'a> Index<'a> {
                         .map(|(name, extends)| (from, name, extends, confidence)),
                 );
             }
-            for (from, name, extends, confidence) in edges {
+            if edges.is_empty() {
+                continue;
+            }
+            let bindings = if matches!(file.language.as_str(), "Python" | "TypeScript") {
+                imports::scan(
+                    file,
+                    &String::from_utf8_lossy(&file.content),
+                    modules,
+                    &mut |_| {},
+                )
+            } else {
+                Default::default()
+            };
+            for (from, spelling, extends, confidence) in edges {
+                let name = last_segment(&spelling).to_owned();
                 let pool = types.get(name.as_str()).map_or(&[][..], Vec::as_slice);
-                let to = pool
+                let candidates = pool
                     .iter()
                     .copied()
-                    .find(|s| s.file_path == from.file_path)
-                    .filter(|s| s.id != from.id)
-                    .or_else(|| {
-                        pool.iter()
-                            .copied()
-                            .find(|s| compatible(&from.language, &s.language))
-                            .filter(|s| s.id != from.id)
-                    });
+                    .filter(|s| s.id != from.id && compatible(&from.language, &s.language));
+                let choice = type_imports.choose(file, &spelling, &bindings, candidates.clone());
+                if matches!(choice, type_imports::Choice::Blocked)
+                    && candidates.clone().next().is_some()
+                {
+                    continue;
+                }
+                let to = choice.or_else(|| {
+                    candidates
+                        .clone()
+                        .find(|s| s.file_path == from.file_path)
+                        .or_else(|| candidates.into_iter().next())
+                });
                 if let Some(to) = to {
                     if from.language != "Rust" {
                         if extends {

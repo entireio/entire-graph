@@ -29,6 +29,7 @@ mod ocaml;
 pub(crate) mod services;
 pub(crate) mod signature;
 mod swift_exposure;
+mod type_imports;
 mod vue;
 
 fn resolved_call(
@@ -164,6 +165,7 @@ pub fn resolve_masked(
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
     let modules = modules::Modules::new(inv);
+    let type_imports = type_imports::Index::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
     let mut vue_scripts = std::mem::take(&mut vue.scripts);
@@ -242,7 +244,9 @@ pub fn resolve_masked(
         prepared.insert(f.path.as_str(), (bindings, stores, tests, imports));
     }
 
-    let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
+    let extra = inv
+        .full
+        .then(|| full_calls::Index::new(inv, &vue, &modules, &type_imports));
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -330,6 +334,7 @@ pub fn resolve_masked(
             vue_renders = vue.templates(inv, &modules, f, &bindings, &stores, &vue_scripts, emit);
         }
         let calls = Calls {
+            type_imports: &type_imports,
             stores: &stores,
             js: &js_scans,
             file,
@@ -589,6 +594,7 @@ pub fn resolve_masked(
 }
 
 struct Calls<'a> {
+    type_imports: &'a type_imports::Index<'a>,
     stores: &'a crate::syntax::js_scopes::stores::Stores<'a>,
     js: &'a js_calls::Scans<'a>,
     py: Option<crate::syntax::python_scopes::Scopes>,
@@ -750,6 +756,19 @@ impl Calls<'_> {
                 if !sites.imported {
                     continue;
                 }
+            }
+            match self.constructor(name, eligible) {
+                type_imports::Choice::Bound(to) => {
+                    add(
+                        to,
+                        0.86,
+                        "direct call expression resolved through import path",
+                        "import_resolved",
+                    );
+                    continue;
+                }
+                type_imports::Choice::Blocked => continue,
+                type_imports::Choice::Unconstrained => {}
             }
             let mut local = self
                 .file

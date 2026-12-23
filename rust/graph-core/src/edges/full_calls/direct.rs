@@ -157,6 +157,19 @@ impl Calls<'_> {
                 target_kind: "symbol".into(),
                 ..Default::default()
             };
+        match self.constructor(name, eligible) {
+            type_imports::Choice::Bound(to) => {
+                return vec![build(
+                    to,
+                    0.86,
+                    "direct call expression resolved through import path",
+                    "module",
+                    "import_resolved",
+                )]
+            }
+            type_imports::Choice::Blocked => return vec![],
+            type_imports::Choice::Unconstrained => {}
+        }
         let mut local = local_name
             .and_then(|local| self.file.get(local))
             .into_iter()

@@ -127,27 +127,33 @@ fn compatible(from: &Symbol, to: &Symbol) -> bool {
 }
 fn qualified<'a, 'b>(
     sig: &'a str,
+    nested: bool,
     bindings: &'b imports::Bindings<'_>,
 ) -> HashMap<&'a str, Vec<&'a str>> {
     let mut result = HashMap::<_, Vec<_>>::new();
-    if bindings.is_empty() || !(sig.contains('.') || sig.contains("::")) {
+    if (!nested && bindings.is_empty()) || !(sig.contains('.') || sig.contains("::")) {
         return result;
     }
     for caps in re!(r"(?-u:\b)([A-Za-z_][A-Za-z0-9_]*)((?:[ \n\t\r\x0c]*(?:\.|::)[ \n\t\r\x0c]*[A-Za-z_][A-Za-z0-9_]*)+)").captures_iter(sig){
         let module=caps.get(1).unwrap().as_str();
-        if !bindings.contains_key(module){continue}
+        if !nested && !bindings.contains_key(module){continue}
         let name=caps.get(2).unwrap().as_str().rsplit(['.',':']).next().unwrap().trim();
         let word=|c:&u8|c.is_ascii_alphanumeric()||*c==b'_';
         let bare=sig.match_indices(name).any(|(i,_)|{
             let prev=sig.as_bytes().get(i.wrapping_sub(1));
             !prev.is_some_and(|c|word(c)||matches!(*c,b'.'|b':')) && !sig.as_bytes().get(i+name.len()).is_some_and(word)
         });
-        if !bare{result.entry(name).or_default().push(module)}
+        if !bare {
+            let spelling = if nested { caps.get(0).unwrap().as_str() } else { module };
+            result.entry(name).or_default().push(spelling);
+        }
     }
     result
 }
 fn select<'a>(
     s: &Symbol,
+    file: &File,
+    type_imports: &type_imports::Index<'_>,
     name: &str,
     all: &ByName<'a>,
     bindings: &imports::Bindings<'_>,
@@ -162,6 +168,14 @@ fn select<'a>(
             is_type(to) && compatible(s, to) && to.id != s.id
         }
     });
+    if !test {
+        let spelling = qualified.map_or(name, |q| q[0]);
+        match type_imports.choose(file, spelling, bindings, candidates.clone()) {
+            type_imports::Choice::Bound(to) => return Some((to, "import_resolved")),
+            type_imports::Choice::Blocked => return None,
+            type_imports::Choice::Unconstrained => {}
+        }
+    }
     let imported = |module: &str, to: &Symbol| {
         bindings
             .get(module)
@@ -203,6 +217,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     files.sort_unstable_by_key(|f| &f.path);
     let all = index(inv.files.iter().flat_map(|f| &f.symbols));
     let modules = modules::Modules::new(inv);
+    let type_imports = type_imports::Index::new(inv);
     let imports: Vec<_> = files
         .iter()
         .map(|f| {
@@ -227,10 +242,16 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 let q = if test {
                     HashMap::new()
                 } else {
-                    qualified(&s.signature, bindings)
+                    qualified(
+                        &s.signature,
+                        matches!(f.language.as_str(), "Java" | "Swift"),
+                        bindings,
+                    )
                 };
                 let mut visit = |name: &str, kind: &str, reason: &str| {
-                    let Some((to, res)) = select(s, name, &all, bindings, q.get(name), test) else {
+                    let Some((to, res)) =
+                        select(s, f, &type_imports, name, &all, bindings, q.get(name), test)
+                    else {
                         return;
                     };
                     let confidence = if test {

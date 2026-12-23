@@ -142,6 +142,29 @@ impl Site<'_> {
     }
 }
 impl<'a> Calls<'a> {
+    fn qualified_receiver<'s>(&self, block: &'s str, token: regex::Match<'s>) -> &'s str {
+        let short = token.as_str().trim_start_matches('$');
+        let before = &block[..token.start()];
+        if matches!(
+            self.source.language.as_str(),
+            "Java" | "Swift" | "TypeScript"
+        ) && short.starts_with(char::is_uppercase)
+            && before.ends_with('.')
+        {
+            let prefix = before
+                .rsplit(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '_' | '.'))
+                .next()
+                .unwrap();
+            if prefix.starts_with(char::is_uppercase)
+                || self
+                    .bindings
+                    .contains_key(prefix.split('.').next().unwrap())
+            {
+                return &block[before.len() - prefix.len()..token.end()];
+            }
+        }
+        short
+    }
     fn named<'s>(&'s self, name: &str) -> impl Iterator<Item = &'a Symbol> + Clone + 's {
         self.global
             .get(name)
@@ -151,12 +174,19 @@ impl<'a> Calls<'a> {
             .filter(|s| compatible(&self.source.language, &s.language))
     }
     fn nearest(&self, idx: &Index<'_>, name: &str, method: Option<&str>) -> Option<&'a Symbol> {
-        self.named(name).filter(|s| is_type(s)).min_by_key(|s| {
-            (
-                method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
-                rank(&s.file_path, &self.source.path),
-            )
-        })
+        let candidates = self
+            .named(hierarchy::last_segment(name))
+            .filter(|s| is_type(s));
+        self.type_imports
+            .choose(self.source, name, self.bindings, candidates.clone())
+            .or_else(|| {
+                candidates.min_by_key(|s| {
+                    (
+                        method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
+                        rank(&s.file_path, &self.source.path),
+                    )
+                })
+            })
     }
     pub(in crate::edges) fn receivers(
         &self,
@@ -217,8 +247,7 @@ impl<'a> Calls<'a> {
                 continue;
             }
             if from.language=="C#"&&stripped[..c.get(1).unwrap().start()].trim_end().ends_with(['.','?',')',']']) {continue}
-            let raw=c.get(1).unwrap().as_str();
-            let receiver=raw.strip_prefix('$').unwrap_or(raw);
+            let receiver = self.qualified_receiver(&stripped, c.get(1).unwrap());
             let method=c.get(2).unwrap().as_str();
             if !receiver.is_empty() && seen.insert((receiver,method)) {
                 calls.push(Site { receiver, method, arg_open: Some(c.get(0).unwrap().end()-1), resolved: false });
@@ -228,7 +257,7 @@ impl<'a> Calls<'a> {
             for c in
                 re!(r"\b([A-Za-z_]\w*)\s*[!?]?\.\s*([A-Za-z_]\w*)\s*\(").captures_iter(&stripped)
             {
-                let receiver = c.get(1).unwrap().as_str();
+                let receiver = self.qualified_receiver(&stripped, c.get(1).unwrap());
                 let method = c.get(2).unwrap().as_str();
                 if seen.insert((receiver, method)) {
                     calls.push(Site {
@@ -314,6 +343,17 @@ impl<'a> Calls<'a> {
         // Qualified calls take precedence over inferred types, including for
         // static methods whose receiver also names a type.
         for call in &mut calls {
+            let types = self
+                .named(hierarchy::last_segment(call.receiver))
+                .filter(|s| is_type(s));
+            if !matches!(
+                self.type_imports
+                    .choose(self.source, call.receiver, self.bindings, types),
+                type_imports::Choice::Unconstrained
+            ) {
+                // The typed pass below must choose the owner before looking up a method.
+                continue;
+            }
             let qualified = call.detail();
             let candidates = self.named(call.method).filter(|s| {
                 s.kind == "method"
@@ -568,6 +608,25 @@ impl<'a> Calls<'a> {
             let Some(binding) = self.bindings.get(call.receiver) else {
                 continue;
             };
+            if matches!(from.language.as_str(), "TypeScript" | "Python") {
+                let types = self.named(call.receiver).filter(|s| is_type(s));
+                if types.clone().next().is_some()
+                    && matches!(
+                        self.type_imports
+                            .choose(self.source, call.receiver, self.bindings, types),
+                        type_imports::Choice::Bound(_)
+                    )
+                {
+                    // The typed receiver pass owns methods of imported classes.
+                    continue;
+                }
+            }
+            if from.language == "TypeScript" && binding.resolved.is_empty() {
+                for module in &binding.raw {
+                    external(from, module, call.method, &call.detail(), emit);
+                }
+                continue;
+            }
             let mut found = false;
             let mut single = None;
             let mut count = 0;
@@ -637,7 +696,7 @@ impl<'a> Calls<'a> {
                 None => {}
             }
         }
-        if self.bindings.contains_key(name) {
+        if self.bindings.contains_key(name.split('.').next().unwrap()) {
             return true;
         }
         self.file
@@ -725,7 +784,7 @@ impl<'a> Calls<'a> {
                 continue;
             }
             for c in pattern.captures_iter(block) {
-                let receiver = c.get(1).unwrap().as_str().trim_start_matches('$');
+                let receiver = self.qualified_receiver(block, c.get(1).unwrap());
                 if receiver == "new"
                     || receiver.is_empty()
                     || (!ctor && receiver.as_bytes()[0].is_ascii_uppercase())
@@ -743,7 +802,13 @@ impl<'a> Calls<'a> {
             }
         }
         let method = |name: &str, member: &str| {
-            let ty = self.named(name).find(|s| is_type(s))?;
+            let candidates = self
+                .named(hierarchy::last_segment(name))
+                .filter(|s| is_type(s));
+            let ty = self
+                .type_imports
+                .choose(self.source, name, self.bindings, candidates.clone())
+                .or_else(|| candidates.into_iter().next())?;
             idx.methods.get(ty.id.as_str())?.get(member).copied()
         };
         let returns = |file: &str, name: &str| {

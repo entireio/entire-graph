@@ -1,0 +1,185 @@
+use super::*;
+
+// Exercise the parser and all edge producers together: an independent call
+// pass must not reintroduce a second, incorrect target.
+fn check(language: &str, source: &str, chosen: &str, other: &str, expected: &[(&str, &str)]) {
+    let ext = match language {
+        "Java" => "java",
+        "C#" => "cs",
+        "PHP" => "php",
+        "Swift" => "swift",
+        "Python" => "py",
+        "TypeScript" => "ts",
+        _ => unreachable!(),
+    };
+    for (right, wrong) in [("a", "z"), ("z", "a")] {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        let source = source.replace("TARGET", right);
+        for (path, code) in [
+            (right, chosen),
+            (wrong, other),
+            ("consumer", source.as_str()),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: format!("{path}.{ext}"),
+                language: language.to_owned(),
+                content: code.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        inv.files.sort_by(|a, b| a.path.cmp(&b.path));
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s))
+            .collect();
+        let mut actual = HashSet::new();
+        let mut inspect = |r: Relation| {
+            let (Some(from), Some(to)) = (symbols.get(&r.from_id), symbols.get(&r.to_id)) else {
+                return;
+            };
+            if !from.file_path.starts_with("consumer.") || from.file_path == to.file_path {
+                return;
+            }
+            assert_eq!(to.file_path.as_str(), format!("{right}.{ext}"), "{r:?}");
+            actual.insert((r.kind, to.name.clone()));
+        };
+        super::super::resolve(&inv, &mut inspect);
+        signature::resolve(&inv, &mut inspect);
+        if expected.is_empty() {
+            assert!(actual.is_empty(), "{language}: {actual:?}");
+        }
+        for &(kind, name) in expected {
+            assert!(
+                actual.contains(&(kind.into(), name.into())),
+                "{language}: missing {kind} {name} in {actual:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn imported_receivers_and_signatures() {
+    let expected = [
+        ("CALLS", "ping"),
+        ("CALLS", "load"),
+        ("CONSTRUCTS", "Item"),
+        ("PARAM_TYPE", "Item"),
+        ("USES_TYPE", "Item"),
+        ("RETURNS_TYPE", "Item"),
+    ];
+    check("C#", "using Good;\nclass Client { Item run(Item it) { it.ping(); Item.load(); return new Item(); } }",
+          "namespace Good { class Item { public void ping() {} public static void load() {} } }",
+          "namespace Bad { class Item { public void ping() {} public static void load() {} } }", &expected);
+    check("PHP", "<?php\nnamespace User;\nuse Good\\Item;\nfunction run(Item $it): Item { $it->ping(); Item::load(); return new Item(); }",
+          "<?php namespace Good; class Item { public function ping() {} public static function load() {} }",
+          "<?php namespace Bad; class Item { public function ping() {} public static function load() {} }", &expected);
+    check("Java", "import good.Outer.Item;\nclass Client { Item run(Item it) { it.ping(); Item.load(); new Item().ping(); return new Item(); } }",
+          "package good; class Outer { static class Item { void ping() {} static void load() {} } }",
+          "package bad; class Outer { static class Item { void ping() {} static void load() {} } }", &expected);
+}
+
+#[test]
+fn nested_owners() {
+    check(
+        "Swift",
+        "func run(_ it: Good.Item) { it.ping(); Good.Item.load() }",
+        "struct Good { struct Item { func ping() {}; static func load() {} } }",
+        "struct Bad { struct Item { func ping() {}; static func load() {} } }",
+        &[("CALLS", "ping"), ("CALLS", "load"), ("PARAM_TYPE", "Item")],
+    );
+    check("Java", "import good.Outer;\nclass Client { void run(Outer.Item it) { it.ping(); new Outer.Item().ping(); } }",
+          "package good; class Outer { static class Item { void ping() {} } }",
+          "package bad; class Outer { static class Item { void ping() {} } }",
+          &[("CALLS","ping"), ("PARAM_TYPE","Item")]);
+}
+
+#[test]
+fn imported_bases_and_overrides() {
+    let expected = [
+        ("EXTENDS", "Base"),
+        ("INHERITS", "Base"),
+        ("OVERRIDES", "ping"),
+    ];
+    let python = "class Base:\n    def ping(self): pass\n";
+    check(
+        "Python",
+        "from TARGET import Base\nclass Child(Base):\n    def ping(self): pass\n",
+        python,
+        python,
+        &expected,
+    );
+    let ts = "export class Base { ping() {} }";
+    check(
+        "TypeScript",
+        "import { Base } from './TARGET';\nclass Child extends Base { ping() {} }",
+        ts,
+        ts,
+        &expected,
+    );
+}
+
+#[test]
+fn external_and_ambiguous_names_do_not_bind_locally() {
+    check(
+        "Java",
+        "import java.util.UUID;\nclass Client { void run(UUID id) { UUID.randomUUID(); } }",
+        "package local; class UUID { static UUID randomUUID() { return null; } }",
+        "class Other {}",
+        &[],
+    );
+    check("TypeScript", "import * as lib from 'external';\nclass Child extends lib.Item {}\nfunction run(it: lib.Item) { it.ping(); lib.Item.load(); new lib.Item().ping(); const x: lib.Item = it; x.ping(); }",
+          "export class Item { ping() {} static load() {} }", "export class Other {}", &[]);
+    check(
+        "C#",
+        "using Good;\nusing Bad;\nclass Client { void run(Item it) { it.ping(); Item.load(); } }",
+        "namespace Good { class Item { public void ping() {} public static void load() {} } }",
+        "namespace Bad { class Item { public void ping() {} public static void load() {} } }",
+        &[],
+    );
+}
+
+#[test]
+fn repeated_python_module_uses_importing_tree() {
+    for project in ["a", "z"] {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, code) in [
+            ("a/pkg/base.py".into(), "class Base: pass"),
+            ("z/pkg/base.py".into(), "class Base: pass"),
+            (
+                format!("{project}/app/main.py"),
+                "from pkg.base import Base\nclass Child(Base): pass",
+            ),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path,
+                language: "Python".into(),
+                content: code.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut edges = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "EXTENDS" {
+                edges.push(r.to_id);
+            }
+        });
+        assert_eq!(edges.len(), 1);
+        assert!(
+            edges[0].contains(&format!(":{project}/pkg/base.py:")),
+            "{edges:?}"
+        );
+    }
+}
