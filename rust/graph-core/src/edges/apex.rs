@@ -118,7 +118,20 @@ impl<'a> Index<'a> {
         for from in &file.symbols {
             let start = t.partition_point(|v| v.start < from.source_start_byte);
             let end = t.partition_point(|v| v.start < from.source_end_byte);
-            let Some(body) = (start..end).find(|&i| t[i].is("{")) else {
+            let body = if from.kind == "field" {
+                // Skip paired annotation arguments, which can contain '='.
+                // A collection literal's opening brace is part of the RHS.
+                let mut i = start;
+                while i < end && !t[i].is("=") {
+                    i = i.max(t[i].pair) + 1;
+                }
+                if i >= end {
+                    continue;
+                }
+                i
+            } else if let Some(open) = (start..end).find(|&i| t[i].is("{")) {
+                open
+            } else {
                 continue;
             };
             let mut edges = Vec::<Relation>::new();
@@ -210,6 +223,7 @@ impl<'a> Index<'a> {
                         }
                     }
                 }
+                "field" => self.calls(from, &t, body + 1, body, end, &mut add),
                 "trigger" | "constructor" | "method" | "property" => {
                     if self.full && from.kind == "trigger" {
                         if let Some(pair) = header.windows(2).find(|w| w[0].is("on")) {
@@ -470,6 +484,74 @@ mod tests {
                 ("A.ignore".into(), vec![9])
             ]
         );
+    }
+
+    #[test]
+    fn field_initializers_resolve_calls_in_both_profiles() {
+        let mut inv = Inventory::default();
+        for (path, text) in [
+            (
+                "Worker.cls",
+                "class Worker { Integer value() { return 2; } }",
+            ),
+            (
+                "Factory.cls",
+                "class Factory { static Worker create() { return new Worker(); } }",
+            ),
+            (
+                "Consumer.cls",
+                r#"class Consumer {
+                static Worker globalWorker = Factory.create();
+                Worker worker = new Worker();
+                Integer count = worker.value();
+                List<Worker> workers = new List<Worker>{ Factory.create() };
+                String literal = 'Factory.create()';
+                @InvocableVariable(label='Factory.create()') String label;
+                Worker missing;
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+                let target = inv
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .find(|s| s.id == r.to_id)
+                    .unwrap();
+                let from = inv.files[2]
+                    .symbols
+                    .iter()
+                    .find(|s| s.id == r.from_id)
+                    .unwrap();
+                calls.push((
+                    from.name.as_str(),
+                    r.kind,
+                    target.qualified_name.as_str(),
+                    r.evidence[0].start_line,
+                ));
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("globalWorker", "CALLS".into(), "Factory.create", 2),
+                    ("worker", "CONSTRUCTS".into(), "Worker", 3),
+                    ("count", "CALLS".into(), "Worker.value", 4),
+                    ("workers", "CALLS".into(), "Factory.create", 5),
+                ]
+            );
+        }
     }
 
     #[test]
