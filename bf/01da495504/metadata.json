@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "bf01da495504",
+  "strategy": "manual-commit",
+  "branch": "codex/3429-components",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/impact.go",
+    "internal/cli/impact_default_golden_test.go",
+    "internal/cli/impact_doc_mention_test.go",
+    "internal/cli/impact_evidence_test.go",
+    "internal/cli/impact_paths.go",
+    "internal/cli/neighbors.go",
+    "internal/sem/evidence.go",
+    "internal/sem/evidence_test.go",
+    "internal/sem/search_section.go",
+    "rust/graph-core/src/edges/imports.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/bf/01da495504/0/metadata.json",
+      "transcript": "/bf/01da495504/0/full.jsonl",
+      "compact_transcript": "/bf/01da495504/0/transcript.jsonl",
+      "content_hash": "/bf/01da495504/0/content_hash.txt",
+      "prompt": "/bf/01da495504/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 16833,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1044755,
+    "output_tokens": 1968,
+    "api_call_count": 10
+  },
+  "redaction": {
+    "replacements": 515,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 483,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
