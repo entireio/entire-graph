@@ -16,6 +16,37 @@ fn relative<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
     })
 }
 
+// Hide balanced type arguments only at an invocation. Keep byte offsets
+// stable for the lexical scopes and leave comparisons in the method body
+// alone. Member strings and comments have already been masked.
+fn invocation_code(code: String) -> String {
+    if !code.contains('<') {
+        return code;
+    }
+    let mut opens = Vec::new();
+    let mut ranges = Vec::new();
+    for (pos, c) in code.char_indices() {
+        match c {
+            '<' => opens.push(pos),
+            '>' => {
+                if let Some(start) = opens.pop() {
+                    if code[pos + 1..].trim_start().starts_with('(') {
+                        ranges.push(start..pos + 1);
+                    }
+                }
+            }
+            '_' | '.' | ',' | '?' | '[' | ']' | '@' | ':' => {}
+            _ if c.is_alphanumeric() || c.is_whitespace() => {}
+            _ => opens.clear(),
+        }
+    }
+    let mut bytes = code.into_bytes();
+    for range in ranges {
+        bytes[range].fill(b' ');
+    }
+    String::from_utf8(bytes).unwrap()
+}
+
 impl<'a> Index<'a> {
     pub(super) fn new(inv: &'a Inventory) -> Self {
         let mut index = Self::default();
@@ -189,7 +220,7 @@ impl<'a> Index<'a> {
             let Some(body) = text.get(from.source_start_byte..from.source_end_byte) else {
                 continue;
             };
-            let masked = member_code(body);
+            let masked = invocation_code(member_code(body));
             // An unqualified method or receiver can be shadowed by a local
             // until its block closes. Explicit this.Method() bypasses locals.
             let mut bindings =
@@ -221,7 +252,7 @@ impl<'a> Index<'a> {
             let mut locals = Vec::new();
             let mut scopes = Vec::new();
             for call in
-                re!(r"\b(?:([A-Za-z_]\w*)\s*\.\s*)?([A-Za-z_]\w*)\s*\(").captures_iter(&masked)
+                re!(r"\b(?:([A-Za-z_]\w*)\s*\??\.\s*@?)?([A-Za-z_]\w*)\s*\(").captures_iter(&masked)
             {
                 let pos = call.get(0).unwrap().start();
                 if masked[..pos].trim_end().ends_with(['.', '?']) {
@@ -532,6 +563,58 @@ else { var text = @"<Ghost />"; }
         assert_eq!(calls[1].to_id, inv.files[2].symbols[0].id);
         for call in &calls[2..] {
             assert!(call.to_id.ends_with(":Ledger.Add"));
+        }
+    }
+
+    #[test]
+    fn razor_generic_calls_keep_receivers_and_profile_boundaries() {
+        let (mut inv, full) = snapshot(&[
+            (
+                "Page.razor",
+                "Razor",
+                r#"@inject Ledger Store
+@code {
+    void Load<T>() {}
+    void Local() => Load<int>();
+    void Qualified() => this.Load<System.Collections.Generic.List<string>>();
+    void Simple() => Store.Add<int>();
+    void Nested() => Store.Add<Dictionary<string, List<int?[]>>>();
+    void Conditional() => Store?.Add<string>();
+    void Hidden(Ledger Store) => Store.Add<int>();
+    bool Compare(int Load, int a, int b) => Load < a && a > (b);
+    void String() { var s = "Store.Add<int>()"; }
+}"#,
+            ),
+            (
+                "Ledger.cs",
+                "C#",
+                "class Ledger { public void Add<T>() {} }",
+            ),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv.full = false;
+        let mut fast = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| fast.push(r));
+        for (edges, cross_file) in [(fast, false), (full, true)] {
+            let calls: Vec<_> = edges
+                .iter()
+                .filter(|e| e.kind == "CALLS")
+                .map(|e| {
+                    (
+                        e.from_id.rsplit('.').next().unwrap(),
+                        e.to_id.rsplit(':').next().unwrap(),
+                    )
+                })
+                .collect();
+            let mut expected = vec![("Local", "Page.Load"), ("Qualified", "Page.Load")];
+            if cross_file {
+                expected.extend([
+                    ("Simple", "Ledger.Add"),
+                    ("Nested", "Ledger.Add"),
+                    ("Conditional", "Ledger.Add"),
+                ]);
+            }
+            assert_eq!(calls, expected);
         }
     }
 
