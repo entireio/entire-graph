@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +18,39 @@ func TestTemplateSelectionRequiresCompanion(t *testing.T) {
 		if slices.Contains(Capabilities().SemanticLanguages, language) {
 			t.Fatalf("invalid companion advertised %s", language)
 		}
+	}
+}
+
+func TestTemplateSelectionRefresh(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "test-companion")
+	if err := os.WriteFile(binary, []byte("validation only"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", binary)
+	if !Supported("file.cshtml") || InventoryOnlyLanguage("Blade") {
+		t.Fatal("valid companion was not selected")
+	}
+	if err := os.Remove(binary); err != nil {
+		t.Fatal(err)
+	}
+	if !Supported("file.cshtml") || InventoryOnlyLanguage("Blade") {
+		t.Fatal("per-file routing changed within one selection")
+	}
+	if slices.Contains(Capabilities().SemanticLanguages, "Blade") || Supported("file.cshtml") || !InventoryOnlyLanguage("Blade") {
+		t.Fatal("capability check did not refresh routing for missing companion")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", exe)
+	if !Supported("file.cshtml") || InventoryOnlyLanguage("Blade") {
+		t.Fatal("new binary did not refresh template routing")
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	if Supported("file.cshtml") || !InventoryOnlyLanguage("Blade") {
+		t.Fatal("Go inherited template routing from Rust")
 	}
 }
 

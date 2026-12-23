@@ -17,8 +17,51 @@ fn after(text: &str, end: &str) -> usize {
     text.find(end).map_or(text.len(), |i| i + end.len())
 }
 
+// A Razor inline template is a C# expression, but its body is markup.
+// Consume nested elements with the same name before resuming C# scanning.
+fn fragment(text: &str) -> Option<usize> {
+    let markup = text.strip_prefix('@')?;
+    let (name, attrs, mut pos) = vue::tag(markup, 0)?;
+    if attrs.trim_end().ends_with('/') {
+        return Some(pos + 1);
+    }
+    let close = format!("</{name}>");
+    let mut depth = 1;
+    while let Some(next) = markup[pos..].find('<') {
+        pos += next;
+        let rest = &markup[pos..];
+        if rest.starts_with("<!--") {
+            pos = vue::comment(markup, pos);
+        } else if rest.starts_with(&close) {
+            depth -= 1;
+            pos += close.len();
+            if depth == 0 {
+                return Some(pos + 1);
+            }
+        } else if let Some((child, attrs, end)) = vue::tag(markup, pos) {
+            if name == child && !attrs.trim_end().ends_with('/') {
+                depth += 1;
+            }
+            pos = end;
+        } else {
+            pos += 1;
+        }
+    }
+    None
+}
+
 // Braces inside C# strings and comments are not block boundaries.
 fn trivia(text: &str) -> Option<usize> {
+    if text.starts_with("@<") {
+        return fragment(text);
+    }
+    if text.starts_with('\'') {
+        // Only consume complete character literals. An apostrophe in
+        // Razor markup (e.g. Don't) must not swallow a closing brace.
+        return re!(r"^'(?:[^'\\\r\n]|\\(?:u[\da-fA-F]{4}|U[\da-fA-F]{8}|x[\da-fA-F]{1,4}|.))'")
+            .find(text)
+            .map(|m| m.end());
+    }
     if text.starts_with("//") {
         return Some(after(text, "\n"));
     }
@@ -32,13 +75,16 @@ fn trivia(text: &str) -> Option<usize> {
     let verbatim = text.starts_with("@\"") || text.starts_with("@$\"");
     let start = if verbatim { text.find('"')? } else { 0 };
     let quote = text.as_bytes()[start];
-    if !matches!(quote, b'\'' | b'"') {
+    if quote != b'"' {
         return None;
     }
     let mut i = start + 1;
     while i < text.len() {
         let b = text.as_bytes()[i];
         i += 1;
+        if !verbatim && b == b'\n' {
+            return None;
+        }
         if b == quote {
             if !verbatim || text.as_bytes().get(i) != Some(&quote) {
                 return Some(i);
@@ -51,9 +97,43 @@ fn trivia(text: &str) -> Option<usize> {
     Some(text.len())
 }
 
+// Keep line and byte positions. For the C# parser, only replace Razor
+// fragments with a placeholder expression. For resolution, hide literals
+// and comments as well, including verbatim and raw multiline strings.
+fn mask_csharp(text: &str, calls: bool) -> Vec<u8> {
+    let mut bytes = text.as_bytes().to_vec();
+    let mut i = 0;
+    while let Some(next) = text[i..].find(['\'', '"', '/', '@']) {
+        i += next;
+        let Some(n) = trivia(&text[i..]) else {
+            i += 1;
+            continue;
+        };
+        let markup = text[i..].starts_with("@<");
+        if calls || markup {
+            for b in &mut bytes[i..i + n] {
+                if *b != b'\n' {
+                    *b = b' ';
+                }
+            }
+            if markup {
+                bytes[i] = b'0';
+            }
+        }
+        i += n;
+    }
+    bytes
+}
+
+pub(crate) fn member_code(text: &str) -> String {
+    String::from_utf8(mask_csharp(text, true)).unwrap()
+}
+
 fn block_end(text: &str, mut i: usize) -> usize {
     let (open, close) = if text.as_bytes()[i - 1] == b'(' {
         ('(', ')')
+    } else if text.as_bytes()[i - 1] == b'[' {
+        ('[', ']')
     } else {
         ('{', '}')
     };
@@ -73,6 +153,28 @@ fn block_end(text: &str, mut i: usize) -> usize {
         i += 1;
     }
     text.len()
+}
+
+// Skip only the expression. In particular a control-flow header can be
+// followed by a block of real component markup that still needs scanning.
+fn implicit_expression(s: &str) -> usize {
+    if let Some(line) = re!(r"^@(?:inherits|implements|typeparam)\b[^\n]*").find(s) {
+        return line.end();
+    }
+    let Some(first) = re!(r"^@(?:await[ \t]+)?\w+").find(s) else {
+        return 1;
+    };
+    let mut i = first.end();
+    loop {
+        let tail = &s[i..];
+        if let Some(member) = re!(r"^\??\.\w+").find(tail) {
+            i += member.end();
+        } else if let Some(open) = re!(r"^[ \t]*(?:<[\w.?,<>\[\] \t]+>[ \t]*)?[(\[]").find(tail) {
+            i = (block_end(s, i + open.end()) + 1).min(s.len());
+        } else {
+            return i;
+        }
+    }
 }
 
 pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
@@ -135,7 +237,7 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
                 }
                 pos += d.get(0).unwrap().end();
             } else {
-                pos += 1;
+                pos += implicit_expression(s);
             }
         } else if let Some(rest) = s.strip_prefix("{{--") {
             pos += 4 + after(rest, "--}}");
@@ -202,7 +304,13 @@ pub(super) fn razor(path: &str, text: &str, document: Entity) -> Parsed {
         let mut source = prefix.to_vec();
         source.extend(text.bytes().map(|b| if b == b'\n' { b } else { b' ' }));
         for range in blocks {
-            source[prefix.len()..][range.clone()].copy_from_slice(&text.as_bytes()[range.clone()]);
+            let block = &text[range.clone()];
+            let dest = &mut source[prefix.len()..][range.clone()];
+            if block.contains("@<") {
+                dest.copy_from_slice(&mask_csharp(block, false));
+            } else {
+                dest.copy_from_slice(block.as_bytes());
+            }
             // Leave an unmatched outer brace visible to tree-sitter.
             if range.end == text.len() {
                 source[prefix.len() + range.start - 1] = b'{';

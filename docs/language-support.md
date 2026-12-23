@@ -91,6 +91,12 @@ do not count as calls.
 - Liquid
 - Razor
 
+These three languages require `ENTIRE_GRAPH_ENGINE=rust` and an executable
+`standalone-graph` companion next to the host or at the absolute path in
+`ENTIRE_GRAPH_RUST_BINARY`. The host checks the companion before advertising
+template support and reuses the selection for file classification. With Go,
+Blade and `.razor` remain inventory-only. Go skips `.cshtml` and `.liquid`.
+
 With the Rust companion selected, Graph supports 186 languages and filetypes.
 Of these, 40 have semantic extraction and 146 have inventory coverage.
 The inventory list below reflects Go. Rust keeps the existing document IDs

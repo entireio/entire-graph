@@ -3917,12 +3917,12 @@ func languageForPath(path string) (languageSpec, bool) {
 	}
 	ext := filepath.Ext(base)
 	if spec, ok := inventoryLanguageForSuffix(base); ok {
-		if rustTemplateLanguage(spec.language) && RustEngineEnabled() {
+		if rustTemplateLanguage(spec.language) && rustTemplatesEnabled() {
 			spec.inventoryOnly = false
 		}
 		return spec, true
 	}
-	if language, ok := rustTemplateExtensions[ext]; ok && RustEngineEnabled() {
+	if language, ok := rustTemplateExtensions[ext]; ok && rustTemplatesEnabled() {
 		return languageSpec{language: language}, true
 	}
 	if spec, ok := treeSitterLanguages[ext]; ok {

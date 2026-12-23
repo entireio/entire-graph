@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 )
 
 // Only release builds carry an embedded copy for single-file plugin installers.
@@ -43,11 +44,34 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
+// Keep one validation result for file classification and ranking. Checking
+// capabilities refreshes it, and worker launches always validate independently.
+type templateSelection struct {
+	engine  string
+	binary  string
+	enabled bool
+}
+
+var templateEngine atomic.Pointer[templateSelection]
+
+func rustTemplatesEnabled() bool {
+	if selected := templateEngine.Load(); selected != nil &&
+		selected.engine == os.Getenv("ENTIRE_GRAPH_ENGINE") &&
+		selected.binary == os.Getenv("ENTIRE_GRAPH_RUST_BINARY") {
+		return selected.enabled
+	}
+	return RustEngineEnabled()
+}
+
 // RustEngineEnabled reports whether the selected Rust companion passes the
 // host's executable checks. Analysis still reports selection errors directly.
 func RustEngineEnabled() bool {
+	engine := os.Getenv("ENTIRE_GRAPH_ENGINE")
+	binary := os.Getenv("ENTIRE_GRAPH_RUST_BINARY")
 	path, err := rustEnginePath()
-	return err == nil && path != ""
+	enabled := err == nil && path != ""
+	templateEngine.Store(&templateSelection{engine: engine, binary: binary, enabled: enabled})
+	return enabled
 }
 
 // Only the Rust companion analyzes these templates. The Go registry keeps

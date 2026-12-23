@@ -1,7 +1,7 @@
 //! Resolve template references within their language and target kind.
 //! An ambiguous path, component, type or overload stays unresolved.
 use super::*;
-use crate::fallback::templates::{scan, Site};
+use crate::fallback::templates::{member_code, scan, Site};
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
@@ -27,7 +27,10 @@ impl<'a> Index<'a> {
                     let source = String::from_utf8_lossy(&file.content);
                     let namespace = (file.language == "C#")
                         .then(|| modules::csharp_namespace(&source))
-                        .flatten();
+                        .flatten()
+                        // The C# import registry supplies only the first declaration.
+                        // Never reuse it as the owner for a multi-namespace file.
+                        .filter(|_| re!(r"\bnamespace\b").find_iter(&source).nth(1).is_none());
                     for s in &file.symbols {
                         if s.kind == "document"
                             && extension(&file.path).eq_ignore_ascii_case("razor")
@@ -189,7 +192,15 @@ impl<'a> Index<'a> {
             let Some(body) = text.get(from.source_start_byte..from.source_end_byte) else {
                 continue;
             };
-            let masked = resolver::masked(body);
+            let masked = member_code(body);
+            // Walk lexical scopes in lockstep with calls. A shadowing local
+            // suppresses the injected receiver until its block closes.
+            let mut bindings =
+                re!(r"[{}]|\b[\w.]+(?:<[^;{}()<>]*>)?(?:\[\])?\??\s+@?(\w+)\s*(?:=|;|,|\bin\b)")
+                    .captures_iter(&masked)
+                    .peekable();
+            let mut locals = Vec::new();
+            let mut scopes = Vec::new();
             for call in
                 re!(r"\b(?:([A-Za-z_]\w*)\s*\.\s*)?([A-Za-z_]\w*)\s*\(").captures_iter(&masked)
             {
@@ -203,10 +214,21 @@ impl<'a> Index<'a> {
                 let owner = match receiver {
                     None | Some("this") => page,
                     Some(name) if full => {
-                        if from
-                            .parameter_names
-                            .as_deref()
-                            .is_some_and(|args| args.iter().any(|arg| arg == name))
+                        while bindings.peek().is_some_and(|binding| {
+                            binding.get(0).unwrap().start() < call.get(0).unwrap().start()
+                        }) {
+                            let binding = bindings.next().unwrap();
+                            match &binding[0] {
+                                "{" => scopes.push(locals.len()),
+                                "}" => locals.truncate(scopes.pop().unwrap_or(0)),
+                                _ => locals.push(binding.get(1).unwrap().as_str()),
+                            }
+                        }
+                        if locals.contains(&name)
+                            || from
+                                .parameter_names
+                                .as_deref()
+                                .is_some_and(|args| args.iter().any(|arg| arg == name))
                         {
                             continue;
                         }
@@ -406,6 +428,100 @@ mod tests {
         assert_eq!(edges[0].to_id, inv.files[1].symbols[0].id);
         assert_eq!(edges[1].to_id, inv.files[4].symbols[0].id);
         assert_eq!(edges[2].to_id, inv.files[4].symbols[1].id);
+    }
+
+    #[test]
+    fn razor_shadowing_and_multiline_strings_do_not_create_calls() {
+        let (inv, edges) = snapshot(&[
+            (
+                "Page.razor",
+                "Razor",
+                r#"@inject Ledger Store
+@code {
+    void Load() { }
+    void Local() { var Store = new Other(); Store.Add(); }
+    void Explicit() { Other Store = new Other(); Store.Add(); }
+    void Nested() { { var Store = new Other(); Store.Add(); } Store.Add(); }
+    void String() {
+        var s = @"text ""quoted""
+            Load();
+            Store.Add();
+        ";
+    }
+}"#,
+            ),
+            ("Ledger.cs", "C#", "class Ledger { public void Add() {} }"),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let calls: Vec<_> = edges.iter().filter(|e| e.kind == "CALLS").collect();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(calls[0].from_id.ends_with(":Page.Nested"));
+        assert!(calls[0].to_id.ends_with(":Ledger.Add"));
+    }
+
+    #[test]
+    fn razor_markup_and_generics_preserve_real_component_and_method_calls() {
+        let (inv, edges) = snapshot(&[
+            (
+                "Page.razor",
+                "Razor",
+                r#"@inherits Base<Card>
+@implements IService<Card>
+@typeparam T where T : Base<Card>
+@foreach (var c in Model.OfType<Card>()) { <Real /> }
+@Model.OfType<Card>()
+@{ <p>Don't</p> }
+@code {
+    RenderFragment F => @<p>Don't</p>;
+    void Load() { var close = '}'; }
+}
+@functions { void Run() { Load(); } }"#,
+            ),
+            ("Card.razor", "Razor", ""),
+            ("Real.razor", "Razor", ""),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        assert_eq!(edges[0].to_id, inv.files[2].symbols[0].id);
+        assert!(edges[1].from_id.ends_with(":Page.Run"));
+        assert!(edges[1].to_id.ends_with(":Page.Load"));
+    }
+
+    #[test]
+    fn razor_qualified_types_do_not_leak_across_namespaces() {
+        let (inv, edges) = snapshot(&[
+            (
+                "One.cs",
+                "C#",
+                "namespace A { class Item {} } namespace B { class Cart {} }",
+            ),
+            ("Page.cshtml", "Razor", "@model A.Cart"),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert!(edges.is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn fast_profile_keeps_imports_and_bound_views_but_skips_inferred_calls() {
+        let (mut inv, full) = snapshot(&[
+            ("Page.razor","Razor","@using App\n@inject Ledger Store\n<Card />\n@code { void Load() { Save(); Store.Add(); } void Save() {} }"),
+            ("Card.razor","Razor",""),
+            ("Ledger.cs","C#","namespace App { class Ledger { public void Add() {} } }"),
+            ("home.blade.php","Blade","@include('card')"),
+            ("card.blade.php","Blade",""),
+            ("home.liquid","Liquid","{% render 'card' %}"),
+            ("snippets/card.liquid","Liquid",""),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert_eq!(full.len(), 7, "{full:?}");
+        inv.full = false;
+        let mut fast = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| fast.push(r));
+        assert_eq!(fast.len(), 4, "{fast:?}");
+        assert_eq!(fast[0].kind, "IMPORTS");
+        assert!(fast[1].to_id.ends_with(":Page.Save"));
+        assert_eq!(fast[2].to_id, inv.files[4].symbols[0].id);
+        assert_eq!(fast[3].to_id, inv.files[6].symbols[0].id);
     }
 
     #[test]
