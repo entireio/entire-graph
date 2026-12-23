@@ -3,6 +3,7 @@ package sem
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -130,6 +131,54 @@ func TestPascalSharedExtensions(t *testing.T) {
 			snap.Header.LanguageTiers["Puppet"] != "inventory-only" || len(snap.Symbols) != 2 || snap.Symbols[0].Kind != "document" || snap.Symbols[0].Language != "Puppet" {
 			t.Fatalf("%s: unexpected snapshot %+v", profile, snap)
 		}
+	}
+}
+
+func TestPascalSkippedIncludes(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	for path, prefix := range map[string]string{
+		"asm.INC": "SECTION .data",
+		"php.inc": "<?php function foo() {}",
+		"c.inc":   "#define TABLE",
+		"pas.Inc": "type TCount = Integer; procedure Extra;",
+	} {
+		writeFile(t, dir, path, prefix+"\n"+strings.Repeat("x", 8000))
+	}
+	git(t, dir, "add", "-A")
+	git(t, dir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "includes")
+	for _, worktree := range []bool{false, true} {
+		for limit, code := range map[int]string{64: "E_FILE_TOO_LARGE", 0: "E_MINIFIED"} {
+			snap, err := BuildProviderSnapshotWithOptions(t.Context(), dir, "test", ProviderSnapshotOptions{
+				Worktree: worktree, Profile: ProfileFull, MaxParseBytes: limit,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			failures := snap.Header.PartialFailures
+			if len(snap.Files) != 1 || snap.Files[0].Path != "pas.Inc" || snap.Files[0].Language != "Pascal" ||
+				snap.Header.Completeness.Health.Languages["Pascal"].SourceFiles != 1 ||
+				len(failures) != 1 || failures[0].Code != code || failures[0].FilePath != "pas.Inc" {
+				t.Errorf("worktree=%v limit=%d: files=%v failures=%v health=%v", worktree, limit, snap.Files, failures, snap.Header.Completeness.Health)
+			}
+		}
+	}
+}
+
+func TestPascalIncludeNeedsSourceEvidence(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	const path = "unknown.inc"
+	if _, ok := languageForPath(path); ok {
+		t.Fatal("a filename alone must not identify Pascal")
+	}
+	sc := sourceContext{
+		read:     func(string) (string, bool) { return "", false },
+		oversize: func(string) (oversizeFile, bool) { return oversizeFile{Bytes: 2048}, true },
+	}
+	got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, path, true)
+	if got.file != nil || len(got.failures) != 1 || got.failures[0].Code != "E_FILE_READ" {
+		t.Fatalf("unavailable prefix: file=%v failures=%v", got.file, got.failures)
 	}
 }
 

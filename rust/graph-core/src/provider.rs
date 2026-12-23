@@ -136,13 +136,22 @@ pub(crate) fn run() -> io::Result<()> {
             }
             // Preserve frame order through the file response. An unclassified
             // ambiguous extension has no public file or resolver entry.
-            let unclassified = !src.skip
-                && src.cached.is_none()
-                && ((src.language == "Apex"
-                    && crate::syntax::apex::unrelated_class(&src.path, &content))
-                    || (src.language == "Pascal"
-                        && crate::pascal::unrelated_include(&src.path, &content))
-                    || crate::fallback::scripts::unclassified(&src.path, &src.language, &content));
+            // For skipped .inc files the host sends the minified source or
+            // the bounded prefix retained when streaming an oversized blob.
+            let unclassified = if src.cached.is_some() {
+                false
+            } else if src.language == "Pascal" {
+                crate::pascal::unrelated_include(&src.path, &content)
+            } else {
+                !src.skip
+                    && ((src.language == "Apex"
+                        && crate::syntax::apex::unrelated_class(&src.path, &content))
+                        || crate::fallback::scripts::unclassified(
+                            &src.path,
+                            &src.language,
+                            &content,
+                        ))
+            };
             inv.files.push(File {
                 symbols,
                 id: src.id,

@@ -581,7 +581,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         }
         return;
     };
-    if size <= LIMIT && language == "Pascal" && crate::pascal::unrelated_include(path, &data) {
+    if language == "Pascal" && crate::pascal::unrelated_include(path, &data) {
         return;
     }
     if crate::fallback::scripts::unclassified_input(path, language, &data, size) {
@@ -883,6 +883,31 @@ mod tests {
         assert!(
             matches!(load(&repo.0),Err(e) if e.to_string().contains("too many nested ignore files"))
         );
+    }
+
+    #[test]
+    fn oversized_includes_require_pascal_evidence_in_the_prefix() {
+        let mut inv = Inventory::default();
+        for (path, prefix) in [
+            ("table.inc", "#define TABLE"),
+            ("index.INC", "<?php function foo() {}"),
+            ("extra.Inc", "procedure Extra;"),
+        ] {
+            include(
+                &mut inv,
+                path,
+                Contents {
+                    data: prefix.as_bytes().to_vec(),
+                    size: LIMIT + 1,
+                    digest: Some("digest".into()),
+                },
+            );
+        }
+        assert_eq!(inv.files.len(), 1);
+        let file = &inv.files[0];
+        assert_eq!(file.path, "extra.Inc");
+        assert!(file.skip && file.content.is_empty());
+        assert_eq!(file.failures[0].code, "E_FILE_TOO_LARGE");
     }
 
     #[test]

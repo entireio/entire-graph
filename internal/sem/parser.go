@@ -3985,7 +3985,7 @@ func languageForPath(path string) (languageSpec, bool) {
 // language for diagnostics or health when there is no source to inspect.
 func (r languageRouter) forPath(path string) (languageSpec, bool) {
 	spec, ok := languageForPathWithEngine(path, r)
-	if sharedScriptExtension(path, spec.language) {
+	if pascalInclude(path, spec.language) || sharedScriptExtension(path, spec.language) {
 		return languageSpec{}, false
 	}
 	return spec, ok
