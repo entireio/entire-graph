@@ -342,6 +342,13 @@ pub fn resolve_masked(
                     .as_ref()
                     .and_then(|s| s.get(range.clone()))
                     .unwrap_or(block);
+                let filtered;
+                let masked = if js(&f.language) {
+                    filtered = routes::js::mask_clients(masked, &bindings, from);
+                    filtered.as_deref().unwrap_or(masked)
+                } else {
+                    masked
+                };
                 routes::scan(
                     &source,
                     masked,
@@ -471,11 +478,7 @@ impl Calls<'_> {
         let eligible = |s: &&Symbol| {
             (methods || s.kind != "method")
                 && &s.id != id
-                && (!s.local
-                    || from.is_some_and(|p| {
-                        s.file_path == p.file_path
-                            && (p.start_line..=p.end_line).contains(&s.start_line)
-                    }))
+                && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
         };
         let python = (lang == "Python").then(|| python::mask(block));
         let template = (lang == "Rust")
@@ -530,14 +533,7 @@ impl Calls<'_> {
                 self.namespace_call(from, name, emit);
                 continue;
             }
-            if from.is_some_and(|s| {
-                (s.name == name
-                    && !self
-                        .py
-                        .as_ref()
-                        .is_some_and(|py| py.method_calls_name(s, name, &self.source.symbols)))
-                    || self.children.contains(&(s.id.as_str(), name))
-            }) {
+            if self.skip_name(from, name, block) {
                 continue;
             }
             let mut add = |to: &Symbol, confidence: f64, reason: &str, resolution: &str| {
@@ -620,6 +616,8 @@ impl Calls<'_> {
                 continue;
             }
             let local_name = name;
+            let member = self.bindings.get(name).and_then(|b| b.js_member.as_deref());
+            let name = member.unwrap_or(name);
             let bound_targets = targets
                 .into_iter()
                 .flatten()
@@ -647,7 +645,7 @@ impl Calls<'_> {
                     };
                     let mut imported = candidates
                         .clone()
-                        .filter(|s| bound.matches(&self.source.path, &s.file_path));
+                        .filter(|s| bound.matches_call(&self.source.path, &s.file_path));
                     if let Some(to) = imported.next() {
                         let mut implementation = (!to.bodyless).then_some(to);
                         let mut single = true;
@@ -679,7 +677,7 @@ impl Calls<'_> {
                         }
                         continue;
                     }
-                    if js(lang) && !bound.missing_alias {
+                    if member.is_none() && js(lang) && !bound.missing_alias {
                         let mut exported = candidates.filter(|s| {
                             resolver::exported(s.signature.trim().as_bytes(), name.as_bytes())
                         });
@@ -699,7 +697,7 @@ impl Calls<'_> {
                         .chain(self.foreign[first..].iter().take_while(|s| s.name == name))
                         .copied()
                         .filter(eligible)
-                        .filter(|s| bound.matches(&self.source.path, &s.file_path));
+                        .filter(|s| bound.matches_call(&self.source.path, &s.file_path));
                     if let (Some(s), None) = (foreign.next(), foreign.next()) {
                         add(
                             s,

@@ -187,6 +187,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             bodyless: e.bodyless,
             source_start_byte: e.source_start_byte,
             source_end_byte: e.source_end_byte,
+            js_block: e.js_block.clone(),
             parameter_names: e.parameter_names.clone().map(Vec::into_boxed_slice),
             signature_types: e.signature_types.clone(),
         });

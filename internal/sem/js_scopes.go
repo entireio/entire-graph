@@ -60,6 +60,22 @@ type jsNamespaceScope struct {
 	declScopeEnd   int
 }
 
+type jsBlockScope struct{ start, end uint32 }
+
+// Only the nearest lexical block matters for sibling visibility. A var
+// declarator belongs to the enclosing function even inside a nested block.
+func enclosingJSBlock(node *sitter.Node) jsBlockScope {
+	for parent := node.Parent(); validNode(parent); parent = parent.Parent() {
+		switch parent.Type() {
+		case "variable_declaration":
+			return jsBlockScope{}
+		case "statement_block", "switch_body", "for_statement", "for_in_statement":
+			return jsBlockScope{parent.StartByte(), parent.EndByte()}
+		}
+	}
+	return jsBlockScope{}
+}
+
 type jsBindingScope struct {
 	Name      string
 	startByte int

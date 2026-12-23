@@ -45,7 +45,8 @@ import (
 // v6 adds the symbol column declaration_line (SymbolDeclarationLines), read by
 // the type card; v5 stores lack it and are rebuilt.
 // v7 removes the redundant table of edges with one-sided flow evidence.
-const searchStoreVersion = "search-store-sqlite-v7"
+// v8 adds the JS lexical block bounds used by selective call resolution.
+const searchStoreVersion = "search-store-sqlite-v8"
 
 // searchStoreEnv gates automatic sidecar writes and reads. It is ON
 // unless the operator opts out: the focused lookup reads depend on the store
@@ -87,6 +88,8 @@ CREATE TABLE symbols (
 	declaration_line INTEGER NOT NULL,
 	byte_start INTEGER,
 	byte_end INTEGER,
+	js_block_start INTEGER NOT NULL DEFAULT 0,
+	js_block_end INTEGER NOT NULL DEFAULT 0,
 	param_names TEXT,
 	param_names_known INTEGER NOT NULL,
 	sig_param_types TEXT,
@@ -284,10 +287,10 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	putSymbol, err := tx.PrepareContext(ctx, `INSERT INTO symbols(
 		id, name, qualified_name, file_path, kind, local, bodyless, name_line,
-		declaration_line, byte_start, byte_end, param_names, param_names_known,
+		declaration_line, byte_start, byte_end, js_block_start, js_block_end, param_names, param_names_known,
 		sig_param_types, sig_return_types, has_signature_types, record,
 		name_fold, qname_fold, container_id
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -301,6 +304,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		if byteRange, ok := cache.SymbolByteRanges[symbol.ID]; ok {
 			byteStart, byteEnd = byteRange.Start, byteRange.End
 		}
+		block := cache.SymbolJSBlocks[symbol.ID]
 		var paramNames any
 		if names, ok := cache.SymbolParameterNames[symbol.ID]; ok {
 			encoded, err := json.Marshal(names)
@@ -318,7 +322,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		_, err = putSymbol.ExecContext(ctx,
 			symbol.ID, symbol.Name, symbol.QualifiedName, symbol.FilePath, symbol.Kind,
 			boolToInt(local[symbol.ID]), boolToInt(bodyless[symbol.ID]), cache.SymbolNameLines[symbol.ID],
-			cache.SymbolDeclarationLines[symbol.ID], byteStart, byteEnd, paramNames, boolToInt(paramKnown[symbol.ID]),
+			cache.SymbolDeclarationLines[symbol.ID], byteStart, byteEnd, block[0], block[1], paramNames, boolToInt(paramKnown[symbol.ID]),
 			sigParams, sigReturns, boolToInt(hasSignatureTypes), string(record),
 			foldSymbolName(symbol.Name), foldSymbolName(symbol.QualifiedName), symbol.ContainerID,
 		)
@@ -607,7 +611,7 @@ func scanSearchStoreExternal(scan rowScanner) (ExternalRecord, error) {
 	return external, err
 }
 
-const searchStoreSymbolColumns = `record, local, bodyless, name_line, declaration_line, byte_start, byte_end,
+const searchStoreSymbolColumns = `record, local, bodyless, name_line, declaration_line, byte_start, byte_end, js_block_start, js_block_end,
 	param_names, param_names_known, sig_param_types, sig_return_types, has_signature_types`
 
 // searchStoreSymbolRow is one symbol row before its record is decoded: the
@@ -619,6 +623,7 @@ type searchStoreSymbolRow struct {
 	declarationLine   int
 	byteStart         sql.NullInt64
 	byteEnd           sql.NullInt64
+	jsBlock           [2]uint32
 	paramNames        sql.NullString
 	paramKnown        bool
 	sigParams         sql.NullString
@@ -628,7 +633,7 @@ type searchStoreSymbolRow struct {
 
 func scanSearchStoreSymbolRow(scan rowScanner) (searchStoreSymbolRow, error) {
 	var row searchStoreSymbolRow
-	err := scan(&row.record, &row.local, &row.bodyless, &row.nameLine, &row.declarationLine, &row.byteStart, &row.byteEnd,
+	err := scan(&row.record, &row.local, &row.bodyless, &row.nameLine, &row.declarationLine, &row.byteStart, &row.byteEnd, &row.jsBlock[0], &row.jsBlock[1],
 		&row.paramNames, &row.paramKnown, &row.sigParams, &row.sigReturns, &row.hasSignatureTypes)
 	return row, err
 }
@@ -672,6 +677,12 @@ func decodeSearchStoreSymbols(cache *cachedSearchSnapshot, symbolRows []searchSt
 				cache.SymbolByteRanges = make(map[string]cachedSymbolByteRange)
 			}
 			cache.SymbolByteRanges[id] = cachedSymbolByteRange{Start: int(row.byteStart.Int64), End: int(row.byteEnd.Int64)}
+		}
+		if row.jsBlock[1] > row.jsBlock[0] {
+			if cache.SymbolJSBlocks == nil {
+				cache.SymbolJSBlocks = make(map[string][2]uint32)
+			}
+			cache.SymbolJSBlocks[id] = row.jsBlock
 		}
 		if row.paramNames.Valid {
 			var names []string

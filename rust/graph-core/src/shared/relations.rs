@@ -547,7 +547,7 @@ fn js_args(s: &[u8], out: &mut Vec<Text>) {
                         while next < s.len() && space(s[next]) {
                             next += 1
                         }
-                        if s[next..].starts_with(b"=>") {
+                        if s[next..].starts_with(b"=>") || s.get(next) == Some(&b'{') {
                             break;
                         }
                         valid &= brace == 0 && bracket == 0 && js_arg(s, part, j, out);

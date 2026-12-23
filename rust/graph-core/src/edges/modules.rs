@@ -22,6 +22,8 @@ pub struct Modules<'a> {
     javascript: HashMap<&'a str, usize>,
     packages: Vec<Package>,
     exports: HashMap<usize, HashMap<String, Vec<usize>>>,
+    local_exports: HashMap<usize, HashMap<String, String>>,
+    named_exports: HashMap<usize, HashMap<String, Vec<(usize, String)>>>,
 }
 
 struct Package {
@@ -114,6 +116,8 @@ impl<'a> Modules<'a> {
             javascript: HashMap::new(),
             packages: Vec::new(),
             exports: HashMap::new(),
+            named_exports: HashMap::new(),
+            local_exports: HashMap::new(),
         };
         let module = inv.manifests.get("go.mod").and_then(|s| go_module(s));
         for (i, f) in inv.files.iter().enumerate() {
@@ -190,18 +194,92 @@ impl<'a> Modules<'a> {
             if !source.contains("export") {
                 continue;
             }
+            let defaults = source.contains("default") || source.contains("module");
+            let local_lists = defaults || source.contains(" as");
+            if !local_lists && !source.contains("from") {
+                continue;
+            }
+            // Use one byte-preserving mask for declarations, CommonJS
+            // assignments and export lists. Quoted module paths still come
+            // from the original source at the same offsets.
+            let code = resolver::masked(&source);
+            if let Some((name, _)) = crate::syntax::anonymous_default(&file.path, code.as_bytes()) {
+                this.local_exports
+                    .entry(i)
+                    .or_default()
+                    .insert("default".into(), name.to_owned());
+            } else if defaults {
+                let name = re!(
+                    r"(?m)(?:^|[;}])\s*(?:export\s+default\s+|(?:module\s*\.\s*exports(?:\s*\.\s*default)?|exports\s*\.\s*default)\s*=\s*)(?:async\s+)?(?:function\s*\*?|class)\s+([A-Za-z_$][\w$]*)"
+                ).captures(&code).and_then(|m| m.get(1)).or_else(|| {
+                    // Only balanced parentheses around a single identifier are transparent.
+                    let m = re!(
+                        r"(?m)(?:^|[;}])\s*(?:export\s+default\b\s*|(?:module\s*\.\s*exports(?:\s*\.\s*default)?|exports\s*\.\s*default)\s*=\s*)((?:\(\s*)*)([A-Za-z_$][\w$]*)((?:\s*\))*)[ \t\r]*(?:;|$)"
+                    ).captures(&code)?;
+                    if m[1].matches('(').count() != m[3].matches(')').count() {
+                        return None;
+                    }
+                    m.get(2)
+                });
+                if let Some(name) = name {
+                    this.local_exports
+                        .entry(i)
+                        .or_default()
+                        .insert("default".into(), name.as_str().to_owned());
+                }
+            }
+            // Local lists map a public name to a declaration in the same file.
+            if local_lists {
+                for cap in re!(r"(?m)(?:^|;)\s*export\s*\{([^}]+)\}").captures_iter(&code) {
+                    if code[cap.get(0).unwrap().end()..]
+                        .trim_start()
+                        .starts_with("from")
+                    {
+                        continue;
+                    }
+                    for item in cap[1].split(',') {
+                        let mut parts = item.split_whitespace();
+                        if let (Some(local), Some("as"), Some(public), None) =
+                            (parts.next(), parts.next(), parts.next(), parts.next())
+                        {
+                            if local != "type" {
+                                this.local_exports
+                                    .entry(i)
+                                    .or_default()
+                                    .entry(public.to_owned())
+                                    .and_modify(String::clear)
+                                    .or_insert_with(|| local.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
             for cap in
                 re!(r#"(?m)^\s*export\s+(?:type\s+)?(?:\{([^}]+)\}|\*)\s+from\s+['"]([^'"]+)['"]"#)
                     .captures_iter(&source)
             {
+                if !code
+                    .get(cap.get(0).unwrap().range())
+                    .is_some_and(|text| text.trim_start().starts_with("export"))
+                {
+                    continue;
+                }
                 let Some((to, ..)) = this.resolve(&file.path, &cap[2]) else {
                     continue;
                 };
                 let entries = this.exports.entry(i).or_default();
                 if let Some(names) = cap.get(1) {
-                    let names = re!(r"//[^\n]*").replace_all(names.as_str(), "");
+                    let Some(names) = code.get(names.range()) else {
+                        continue;
+                    };
                     for item in names.split(',') {
                         let (original, local) = imports::names(item);
+                        this.named_exports
+                            .entry(i)
+                            .or_default()
+                            .entry(local.to_owned())
+                            .or_default()
+                            .push((to, original.to_owned()));
                         for name in [original, local] {
                             if !name.is_empty() {
                                 entries.entry(name.to_owned()).or_default().push(to);
@@ -317,6 +395,27 @@ impl<'a> Modules<'a> {
         }
     }
 
+    pub(super) fn local_export(&self, i: usize, name: &str) -> Option<&str> {
+        self.local_exports
+            .get(&i)?
+            .get(name)
+            .filter(|s| !s.is_empty())
+            .map(String::as_str)
+    }
+
+    pub(super) fn named_export(&self, i: usize, name: &str) -> Option<(usize, &str)> {
+        let [(target, original)] = self.named_exports.get(&i)?.get(name)?.as_slice() else {
+            return None;
+        };
+        Some((*target, original))
+    }
+    pub(super) fn js_source(&self, path: &str) -> Option<&str> {
+        // This path is already resolved. A stem may name a different sibling.
+        self.local.file(path).map(|i| self.source(i))
+    }
+    pub(super) fn source(&self, i: usize) -> &str {
+        std::str::from_utf8(&self.inv.files[i].content).unwrap_or_default()
+    }
     pub fn path(&self, i: usize) -> &'a str {
         &self.inv.files[i].path
     }

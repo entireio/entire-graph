@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"iter"
+	"maps"
 	"math"
 	"os"
 	"path"
@@ -507,6 +508,7 @@ type SymbolRecord struct {
 	// frozen provider schema and symbol IDs do not change.
 	sourceStartByte int
 	sourceEndByte   int
+	jsBlock         jsBlockScope
 	// nameLine is Entity.nameLine: the parser's line for the declaration's name token, 0 when
 	// unknown. Private for the same reason as the byte range; search carries it to results as
 	// SearchResult.SymbolNameLine. Where it travels: the search snapshot cache keeps it in a side
@@ -2436,6 +2438,7 @@ func entitySymbols(repoKey, path, language string, entities []Entity) []SymbolRe
 			Local:                   entity.Local,
 			sourceStartByte:         entity.sourceStartByte,
 			sourceEndByte:           entity.sourceEndByte,
+			jsBlock:                 entity.jsBlock,
 			nameLine:                entityNameLineWithin(entity),
 			declarationLine:         entityDeclarationLineWithin(entity),
 			bodyless:                entity.bodyless,
@@ -2580,13 +2583,20 @@ func routeBoundarySource(path, language string, fileSymbols []SymbolRecord) rout
 
 // localReachable enforces lexical nesting in name-match call resolution: a
 // function-local (nested/closure) callable is only reachable from within its
-// enclosing function — i.e. when `from` lexically contains it in the same file.
+// enclosing function. JS/TS also admits calls by siblings in that closure.
 // Non-local callables are always reachable. This kills the dominant cross-scope
 // false edges (e.g. every decorator factory's nested `decorator`/`new_func`
 // name-matching each other) without a full scope resolver.
 func localReachable(from, to SymbolRecord) bool {
 	if !to.Local {
 		return true
+	}
+	// JS function declarations are visible to siblings in the same
+	// composable or setup-store closure, even before the declaration.
+	if to.Kind == "function" && from.ContainerID != "" && to.ContainerID == from.ContainerID && jsImporterExtension(filepath.Ext(from.FilePath)) {
+		block := to.jsBlock
+		return to.FilePath == from.FilePath && (block.end == 0 ||
+			int(block.start) <= from.sourceStartByte && from.sourceStartByte < int(block.end))
 	}
 	return to.FilePath == from.FilePath && relationStartLine(from) <= relationStartLine(to) && relationStartLine(to) <= from.EndLine
 }
@@ -5808,8 +5818,33 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				WarningCodes: warningCodes,
 			})
 		}
-		importsByName := importedNamesFor(file.Path, content)
-		importsByName = resolvedImportedNameModules(file.Path, importsByName, manifestImports, knownFiles, readContent)
+		var importsByName map[string][]string
+		var jsAliases map[string]string
+		if jsImporterExtension(filepath.Ext(file.Path)) {
+			importsByName, jsAliases = jsNamesAndAliases(content)
+		} else {
+			importsByName = importedNamesFor(file.Path, content)
+		}
+		importsByName, callImports := resolvedImportedNameModulesWithAliases(file.Path, importsByName, manifestImports, knownFiles, readContent, jsAliases)
+		var clientVerbs map[string]bool
+		if jsAliases != nil {
+			clientVerbs = jsClientVerbs(callImports, jsAliases, readContent)
+		}
+		// Keep evidence and module lookup keyed by the local spelling.
+		// Renamed imports may only bind the exported name in that module.
+		callCandidates := func(from SymbolRecord, name string) []SymbolRecord {
+			original := jsAliases[name]
+			if original == "" {
+				return sharedTypeCandidates(from, symbolsByShortName[name])
+			}
+			var matches []SymbolRecord
+			for _, to := range sharedTypeCandidates(from, symbolsByShortName[original]) {
+				if importedNameMatchesFile(callImports[name], file.Path, to.FilePath) {
+					matches = append(matches, to)
+				}
+			}
+			return matches
+		}
 		if needsSignatureTypeImports && len(importsByName) > 0 {
 			result.resolvedImports = importsByName
 		}
@@ -5839,6 +5874,15 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			goValueRelations(file, content, currentFileSymbols, symbolsByShortName, importsByName, manifestImports.goModules, emit)
 		}
 		var pythonBareScopes *pythonBareImportScopes
+		callInputs := func(name string, from SymbolRecord, modules map[string][]string) pythonCallImportInputs {
+			inputs := pythonCallImportBinding(name, from, file.Language, pythonBareScopes, symbolsByShortName, modules, file.Path, manifestImports, knownFiles, readContent)
+			// An unresolved export cannot bind an unrelated declaration with
+			// the spelling chosen by the importing file.
+			if jsAliases[name] != "" {
+				inputs.rawCandidates = nil
+			}
+			return inputs
+		}
 		var pythonIncompleteAliases map[string][]pythonImportContext
 		if fileNeedsCallScan && file.Language == "Python" {
 			pythonBareScopes = newPythonBareImportScopes(ctx, content, currentFileSymbols)
@@ -6271,7 +6315,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 						callNames[name] = struct{}{}
 					}
 				}
-				callImportsByName := importsByName
+				callImportsByName := callImports
 				// Python module-qualified dotted calls (`pkg.mod.fn()`) are resolved
 				// by a dedicated, strictly module-scoped path (emitted after the
 				// generic loop below): the generic resolver ignores the module
@@ -6284,10 +6328,10 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					}
 				}
 				for _, name := range sortedKeysOf(callNames) {
-					if name == from.Name && !pythonBareScopes.methodCallsName(from, name, symbolsByShortName[name]) {
+					if name == from.Name && !pythonBareScopes.methodCallsName(from, name, symbolsByShortName[name]) && !jsMethodCallsImport(from, callBlock, importsByName) {
 						continue
 					}
-					inputs := pythonCallImportBinding(name, from, file.Language, pythonBareScopes, symbolsByShortName, callImportsByName, file.Path, manifestImports, knownFiles, readContent)
+					inputs := callInputs(name, from, callImportsByName)
 					rawCandidates := inputs.rawCandidates
 					rawImportModuleSets := inputs.rawImportModuleSets
 					importsForCall := inputs.imports
@@ -6358,7 +6402,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 							}
 						}
 					} else {
-						targets = resolveCallTargetsWithRawImport(name, from, sharedTypeCandidates(from, symbolsByShortName[name]), rawCandidates, rawImportModuleSets, currentFileSymbols, importsForCall, false)
+						targets = resolveCallTargetsWithRawImport(name, from, callCandidates(from, name), rawCandidates, rawImportModuleSets, currentFileSymbols, importsForCall, false)
 						juliaTargets, found, blocked := resolveJuliaSameContainerMethodCallTargets(name, from, currentFileSymbols, juliaLocalBindings)
 						genericSameContainerType := len(targets) == 1 && typeLikeKind(targets[0].Kind) &&
 							targets[0].FilePath == from.FilePath && targets[0].ContainerID == from.ContainerID
@@ -6477,10 +6521,10 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					if name == from.Name {
 						continue
 					}
-					inputs := pythonCallImportBinding(name, from, file.Language, pythonBareScopes, symbolsByShortName, importsByName, file.Path, manifestImports, knownFiles, readContent)
+					inputs := callInputs(name, from, callImports)
 					var targets []resolvedCallTarget
 					if file.Language != "Python" || inputs.genericAllowed {
-						targets = resolveCallTargetsWithRawImport(name, from, sharedTypeCandidates(from, symbolsByShortName[name]), inputs.rawCandidates, inputs.rawImportModuleSets, currentFileSymbols, inputs.imports, false)
+						targets = resolveCallTargetsWithRawImport(name, from, callCandidates(from, name), inputs.rawCandidates, inputs.rawImportModuleSets, currentFileSymbols, inputs.imports, false)
 					}
 					if file.Language == "Python" && pythonBareScopes != nil && pythonBareScopes.complete {
 						aliasTargets, _, _ := resolvePythonAliasImportTargets(name, from, pythonBareScopes.importContexts(from, name), symbolsByShortName, file.Path, manifestImports, knownFiles, readContent)
@@ -6530,9 +6574,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					}
 					targets, cached := flowTargets[flow.Name]
 					if !cached {
-						inputs := pythonCallImportBinding(flow.Name, from, file.Language, pythonBareScopes, symbolsByShortName, importsByName, file.Path, manifestImports, knownFiles, readContent)
+						inputs := callInputs(flow.Name, from, callImports)
 						if file.Language != "Python" || inputs.genericAllowed {
-							targets = resolveCallTargetsWithRawImport(flow.Name, from, sharedTypeCandidates(from, symbolsByShortName[flow.Name]), inputs.rawCandidates, inputs.rawImportModuleSets, currentFileSymbols, inputs.imports, true)
+							targets = resolveCallTargetsWithRawImport(flow.Name, from, callCandidates(from, flow.Name), inputs.rawCandidates, inputs.rawImportModuleSets, currentFileSymbols, inputs.imports, true)
 						}
 						if file.Language == "Python" && pythonBareScopes != nil && pythonBareScopes.complete {
 							aliasTargets, _, _ := resolvePythonAliasImportTargets(flow.Name, from, pythonBareScopes.importContexts(from, flow.Name), symbolsByShortName, file.Path, manifestImports, knownFiles, readContent)
@@ -6613,6 +6657,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				routeBlock := block
 				if maskedLines != nil {
 					routeBlock = relationBlockFromLines(maskedLines, from)
+				}
+				if file.Language == "JavaScript" || file.Language == "TypeScript" {
+					routeBlock = maskJSClientCalls(routeBlock, clientVerbs, from)
 				}
 				for _, route := range routeLiteralsForSymbol(file.Path, content, routeBlock, from, routeSymbolsByID, fileStringConstants) {
 					if _, ok := handledRoutes[route]; ok {
@@ -6870,7 +6917,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					}
 				}
 				for _, name := range sortedKeysOf(topLevelNames) {
-					inputs := pythonCallImportBinding(name, fileSource, file.Language, pythonBareScopes, symbolsByShortName, importsByName, file.Path, manifestImports, knownFiles, readContent)
+					inputs := callInputs(name, fileSource, callImports)
 					rawCandidates := inputs.rawCandidates
 					rawImportModuleSets := inputs.rawImportModuleSets
 					importsForCall := inputs.imports
@@ -6915,7 +6962,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 							}
 						}
 					} else {
-						targets = resolveCallTargetsWithRawImport(name, fileSource, sharedTypeCandidates(fileSource, symbolsByShortName[name]), rawCandidates, rawImportModuleSets, currentFileSymbols, importsForCall, false)
+						targets = resolveCallTargetsWithRawImport(name, fileSource, callCandidates(fileSource, name), rawCandidates, rawImportModuleSets, currentFileSymbols, importsForCall, false)
 					}
 					if file.Language == "Python" {
 						targets = unionResolvedCallTargets(targets, pythonAliasTargets)
@@ -21754,6 +21801,7 @@ type manifestImportResolver struct {
 	jsPaths             []string // sorted, for explicit TypeScript filenames
 	tsPathMappings      []tsPathMapping
 	tsBaseURLDirs       []string
+	tsConfigName        string
 	pythonPackages      []string
 	pythonSourceRoots   []string
 	pythonPackageDirs   []pythonPackageDirMapping
@@ -21826,6 +21874,7 @@ var manifestImportFiles = []string{
 	"go.mod",
 	"package.json",
 	"tsconfig.json",
+	"jsconfig.json",
 	"pyproject.toml",
 	"setup.cfg",
 	"Cargo.toml",
@@ -21885,7 +21934,7 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 		}
 		return resolver.jsWorkspacePackages[i].Name < resolver.jsWorkspacePackages[j].Name
 	})
-	resolver.tsPathMappings, resolver.tsBaseURLDirs = tsConfigImports(readContent)
+	resolver.tsPathMappings, resolver.tsBaseURLDirs, resolver.tsConfigName = tsConfigImports(readContent)
 	for _, importMapPath := range []string{"import-map.json", "importmap.json"} {
 		if content, ok := readContent(importMapPath); ok {
 			resolver.jsImportMap = parseJSImportMapTargets(content)
@@ -22438,6 +22487,11 @@ func tsConfigs(readContent contentReader) iter.Seq2[string, string] {
 			seen[path] = true
 			content, ok := readContent(path)
 			if !ok {
+				// JS projects use the same paths and extends rules. Prefer
+				// the TypeScript project when both root configs exist.
+				if path == "tsconfig.json" {
+					stack = append(stack, "jsconfig.json")
+				}
 				// Try the literal path first. A dotted name such as
 				// tsconfig.base can still omit the .json extension.
 				if !strings.HasSuffix(path, ".json") {
@@ -22468,7 +22522,8 @@ func tsConfigs(readContent contentReader) iter.Seq2[string, string] {
 	}
 }
 
-func tsConfigImports(readContent contentReader) ([]tsPathMapping, []string) {
+func tsConfigImports(readContent contentReader) ([]tsPathMapping, []string, string) {
+	var root string
 	type mapping struct {
 		dir     string
 		targets []any
@@ -22476,6 +22531,9 @@ func tsConfigImports(readContent contentReader) ([]tsPathMapping, []string) {
 	byPattern := map[string]mapping{}
 	var baseURLs []string
 	for path, content := range tsConfigs(readContent) {
+		if root == "" {
+			root = path
+		}
 		var cfg struct {
 			CompilerOptions struct {
 				BaseURL any `json:"baseUrl"`
@@ -22526,7 +22584,7 @@ func tsConfigImports(readContent contentReader) ([]tsPathMapping, []string) {
 			mappings = append(mappings, tsPathMapping{Pattern: pattern, Targets: targets})
 		}
 	}
-	return mappings, baseURLs
+	return mappings, baseURLs, root
 }
 
 func resolveTSConfigExtendsPath(currentPath, spec string) (string, bool) {
@@ -23155,7 +23213,7 @@ func (resolver manifestImportResolver) resolveJSImport(importingPath, spec strin
 					Path:         path,
 					Confidence:   0.9,
 					Scope:        "module",
-					Reason:       "JS/TS path alias resolved through tsconfig.json",
+					Reason:       "JS/TS path alias resolved through " + resolver.tsConfigName,
 					EvidenceKind: "tsconfig_paths_import",
 				}, true
 			}
@@ -23168,7 +23226,7 @@ func (resolver manifestImportResolver) resolveJSImport(importingPath, spec strin
 				Path:         path,
 				Confidence:   0.88,
 				Scope:        "module",
-				Reason:       "JS/TS bare module import resolved through tsconfig.json baseUrl",
+				Reason:       "JS/TS bare module import resolved through " + resolver.tsConfigName + " baseUrl",
 				EvidenceKind: "tsconfig_baseurl_import",
 			}, true
 		}
@@ -24478,6 +24536,9 @@ func scanJSImports(content string) []string {
 			seen[module] = struct{}{}
 		}
 	}
+	for _, match := range importedJavaScriptNamesNamedImport.FindAllStringSubmatch(content, -1) {
+		add(match[2])
+	}
 	for _, module := range scanImports(content, scanJSImportsRe) {
 		add(module)
 	}
@@ -24489,6 +24550,10 @@ func scanJSImports(content string) []string {
 	}
 	return sortedKeys(seen)
 }
+
+const jsImportComments = `(?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))+`
+
+var jsImportHint = regexp.MustCompile(`^` + jsImportComments)
 
 var scanJSDynamicImportExpressionsCallRe = regexp.MustCompile(`\b(?:require|import)\s*\(`)
 
@@ -24509,7 +24574,12 @@ func scanJSDynamicImportExpressions(content string) []string {
 			continue
 		}
 		open += loc[0]
-		close := findMatchingStaticDelimiter(content, open, '(', ')')
+		// Bundler hints can contain commas, quotes and unmatched parentheses.
+		// Skip them before splitting arguments or looking for the closing ')'.
+		if hint := jsImportHint.FindStringIndex(content[open+1:]); hint != nil {
+			open += hint[1]
+		}
+		close := matchingStaticDelimiterAfterOpen(content, open+1, '(', ')')
 		if close < 0 {
 			continue
 		}
@@ -24681,7 +24751,35 @@ var (
 	importedJavaScriptNamesRequireDefaultExpr = regexp.MustCompile(`(?m)\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*([^\n)]+)\s*\)`)
 )
 
+// A method name is a property key, not a lexical binding. Ignore the
+// declaration itself when checking for a call with that same spelling.
+func jsMethodCallsImport(from SymbolRecord, block string, imports map[string][]string) bool {
+	if from.Kind != "method" || len(imports[from.Name]) == 0 || !jsImporterExtension(filepath.Ext(from.FilePath)) || symbolFlowParameterNames(from)[from.Name] {
+		return false
+	}
+	_, body, ok := strings.Cut(block, ")")
+	if !ok {
+		return false
+	}
+	_, called := callLikeIdentifiers(body, from.Language)[from.Name]
+	return called
+}
+
+// Expose static async loaders under their local component spelling.
+// The template pass decides whether the component is actually rendered.
+const jsAsyncLoader = `\(\s*\)\s*=>\s*import\s*\((?:` + jsImportComments + `)?\s*['"]([^'"]+)['"]\s*\)`
+
+var jsAsyncComponent = regexp.MustCompile(`\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*defineAsyncComponent\s*\(\s*` + jsAsyncLoader)
+var jsComponentsOption = regexp.MustCompile(`\bcomponents\s*:\s*\{([^{}]*)\}`)
+var jsAsyncOption = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\s*:\s*` + jsAsyncLoader)
+
 func importedJavaScriptNames(content string) map[string][]string {
+	imports, _ := jsNamesAndAliases(content)
+	return imports
+}
+
+func jsNamesAndAliases(content string) (map[string][]string, map[string]string) {
+	aliases := map[string]string{}
 	imports := map[string][]string{}
 	constants := staticJSStringConstants(content)
 	add := func(local, module string) {
@@ -24691,13 +24789,29 @@ func importedJavaScriptNames(content string) map[string][]string {
 			imports[local] = append(imports[local], module)
 		}
 	}
+	if strings.Contains(content, "import") {
+		for _, m := range jsAsyncComponent.FindAllStringSubmatch(content, -1) {
+			add(m[1], m[2])
+		}
+		for _, option := range jsComponentsOption.FindAllStringSubmatch(content, -1) {
+			for _, m := range jsAsyncOption.FindAllStringSubmatch(option[1], -1) {
+				add(m[1], m[2])
+			}
+		}
+	}
 	for _, match := range importedJavaScriptNamesNamedImport.FindAllStringSubmatch(content, -1) {
 		for _, item := range strings.Split(match[1], ",") {
-			add(javascriptImportedLocalName(item), match[2])
+			original, local := javascriptImportNames(item)
+			add(local, match[2])
+			if original != local {
+				aliases[local] = original
+			}
 		}
 	}
 	for _, match := range importedJavaScriptNamesDefaultImport.FindAllStringSubmatch(content, -1) {
 		add(match[1], match[2])
+		// The local spelling is not a request for a named export.
+		aliases[match[1]] = "default"
 	}
 	for _, match := range importedJavaScriptNamesNamespaceImport.FindAllStringSubmatch(content, -1) {
 		add(match[1], match[2])
@@ -24730,7 +24844,7 @@ func importedJavaScriptNames(content string) map[string][]string {
 			add(match[1], module)
 		}
 	}
-	return imports
+	return imports, aliases
 }
 
 var importedKotlinNamesImportRe = regexp.MustCompile(`(?m)^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?`)
@@ -24769,12 +24883,22 @@ const resolvedImportPathPrefix = "\x00resolved\x00"
 const missingTSPathAlias = "\x00missing-ts-alias\x00"
 
 func resolvedImportedNameModules(importingPath string, imports map[string][]string, manifestImports manifestImportResolver, knownFiles map[string]bool, readContent contentReader) map[string][]string {
+	resolved, _ := resolvedImportedNameModulesWithAliases(importingPath, imports, manifestImports, knownFiles, readContent, nil)
+	return resolved
+}
+
+// Keep the complete module graph for imports and types. A call can use
+// the final member spelling only after its explicit re-export chain, never
+// to select a private declaration in one of the forwarding modules.
+func resolvedImportedNameModulesWithAliases(importingPath string, imports map[string][]string, manifestImports manifestImportResolver, knownFiles map[string]bool, readContent contentReader, aliases map[string]string) (resolved, calls map[string][]string) {
 	if len(imports) == 0 {
-		return imports
+		return imports, imports
 	}
+	forwarders := map[string][]string{}
 	readCached := cachingContentReader(readContent)
 	reexportCache := map[string][]string{}
-	resolved := make(map[string][]string, len(imports))
+	localExports := map[string]map[string]string{}
+	resolved = make(map[string][]string, len(imports))
 	for name, modules := range imports {
 		resolved[name] = append(resolved[name], modules...)
 		for _, module := range modules {
@@ -24790,13 +24914,66 @@ func resolvedImportedNameModules(importingPath string, imports map[string][]stri
 				continue
 			}
 			resolved[name] = append(resolved[name], resolvedImportPathPrefix+targetPath)
-			for _, reexport := range resolvedJavaScriptReexportTargets(targetPath, name, manifestImports, knownFiles, readCached, map[string]bool{}, reexportCache, 0) {
+			member := name
+			if aliases[name] != "" {
+				member = aliases[name]
+			}
+			// Follow an unambiguous named barrel chain using the spelling
+			// visible in each module, retaining the local name at the call site.
+			if aliases != nil && javaScriptReexportCandidate(targetPath) {
+				for depth := 0; depth < 8; depth++ {
+					source, ok := readCached(targetPath)
+					if !ok {
+						break
+					}
+					original, spec := jsNamedReexport(source, member)
+					if original == "" {
+						if _, seen := localExports[targetPath]; !seen {
+							localExports[targetPath] = jsLocalExportAliases(targetPath, source)
+						}
+						if local := localExports[targetPath][member]; local != "" {
+							member, aliases[name] = local, local
+						}
+						break
+					}
+					forwarders[name] = append(forwarders[name], resolvedImportPathPrefix+targetPath)
+					aliases[name] = original
+					next, ok := resolveImportSpecPath(targetPath, spec, manifestImports, knownFiles, readCached)
+					if !ok || next == "" || slices.Contains(resolved[name], resolvedImportPathPrefix+next) {
+						break
+					}
+					resolved[name] = append(resolved[name], resolvedImportPathPrefix+next)
+					targetPath = next
+					member = original
+				}
+			}
+			for _, reexport := range resolvedJavaScriptReexportTargets(targetPath, member, manifestImports, knownFiles, readCached, map[string]bool{}, reexportCache, 0) {
 				resolved[name] = append(resolved[name], resolvedImportPathPrefix+reexport)
 			}
 		}
 		resolved[name] = uniqueStrings(resolved[name])
 	}
-	return resolved
+	if len(forwarders) == 0 {
+		return resolved, resolved
+	}
+	calls = maps.Clone(resolved)
+	for name, paths := range forwarders {
+		// Keep terminal wildcard targets and authored specifiers for
+		// external evidence. Never fall back to a barrel on a broken chain.
+		var targets []string
+		var found bool
+		for _, module := range resolved[name] {
+			if !slices.Contains(paths, module) {
+				targets = append(targets, module)
+				found = found || strings.HasPrefix(module, resolvedImportPathPrefix)
+			}
+		}
+		if !found {
+			targets = append(targets, missingTSPathAlias)
+		}
+		calls[name] = targets
+	}
+	return resolved, calls
 }
 
 func cachingContentReader(readContent contentReader) contentReader {
@@ -24912,19 +25089,98 @@ func resolvedJavaScriptStarReexportClosure(path string, manifestImports manifest
 	return out
 }
 
+var jsDefaultDeclaration = regexp.MustCompile(`(?m)(?:^|[;}])\s*(?:export\s+default\s+|(?:module\s*\.\s*exports(?:\s*\.\s*default)?|exports\s*\.\s*default)\s*=\s*)(?:async\s+)?(?:function\s*\*?|class)\s+([A-Za-z_$][\w$]*)`)
+var jsDefaultBinding = regexp.MustCompile(`(?m)(?:^|[;}])\s*(?:export\s+default\b\s*|(?:module\s*\.\s*exports(?:\s*\.\s*default)?|exports\s*\.\s*default)\s*=\s*)((?:\(\s*)*)([A-Za-z_$][\w$]*)((?:\s*\))*)[ \t\r]*(?:;|$)`)
+var jsLocalExportPattern = regexp.MustCompile(`(?m)(?:^|;)\s*export\s*\{([^}]+)\}`)
 var jsNamedReexportPattern = regexp.MustCompile(`(?ms)^\s*export\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]`)
-var jsStarReexportPattern = regexp.MustCompile(`(?m)^\s*export\s+(?:type\s+)?\*\s+from\s+['"]([^'"]+)['"]`)
+var jsStarReexportPattern = regexp.MustCompile(`(?m)^\s*export\s+(?:type\s+)?(\*)\s+from\s+['"]([^'"]+)['"]`)
+
+// Local exports include named declarations, default bindings and CommonJS
+// assignments. A following "from" belongs to a re-export instead.
+func jsLocalExportAliases(path, source string) map[string]string {
+	if !strings.Contains(source, "export") {
+		return nil
+	}
+	defaults := strings.Contains(source, "default") || strings.Contains(source, "module")
+	if !defaults && !strings.Contains(source, " as") {
+		return nil
+	}
+	code := stripCodeLiteralsAndComments(source)
+	out := map[string]string{}
+	if name, _ := jsAnonymousDefault(path, code); name != "" {
+		out["default"] = name
+	} else if defaults {
+		if match := jsDefaultDeclaration.FindStringSubmatch(code); match != nil {
+			out["default"] = match[1]
+		} else if match := jsDefaultBinding.FindStringSubmatch(code); match != nil && strings.Count(match[1], "(") == strings.Count(match[3], ")") {
+			// Only balanced parentheses around a single identifier are transparent.
+			out["default"] = match[2]
+		}
+	}
+	for _, match := range jsLocalExportPattern.FindAllStringSubmatchIndex(code, -1) {
+		if strings.HasPrefix(strings.TrimSpace(code[match[1]:]), "from") {
+			continue
+		}
+		for _, item := range strings.Split(code[match[2]:match[3]], ",") {
+			fields := strings.Fields(item)
+			if len(fields) == 3 && fields[1] == "as" && fields[0] != "type" {
+				local, name := fields[0], fields[2]
+				if _, duplicate := out[name]; duplicate {
+					local = ""
+				}
+				out[name] = local
+			}
+		}
+	}
+	return out
+}
+
+type jsReexport struct{ names, spec string }
+
+// Match the quoted path on the original source, but require a live export
+// statement and read the binding list from its byte-preserving code mask.
+func jsReexports(content string, pattern *regexp.Regexp) []jsReexport {
+	matches := pattern.FindAllStringSubmatchIndex(content, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	code := stripCodeLiteralsAndComments(content)
+	var exports []jsReexport
+	for _, match := range matches {
+		if !strings.HasPrefix(strings.TrimSpace(code[match[0]:match[1]]), "export") {
+			continue
+		}
+		exports = append(exports, jsReexport{
+			names: code[match[2]:match[3]],
+			spec:  content[match[4]:match[5]],
+		})
+	}
+	return exports
+}
+
+func jsNamedReexport(content, name string) (string, string) {
+	var member, spec string
+	for _, match := range jsReexports(content, jsNamedReexportPattern) {
+		for _, item := range strings.Split(match.names, ",") {
+			original, exported := javascriptImportNames(item)
+			if exported == name {
+				if member != "" {
+					return "", ""
+				}
+				member, spec = original, match.spec
+			}
+		}
+	}
+	return member, spec
+}
 
 func javascriptNamedReexportModulesForName(content, name string) []string {
 	var modules []string
-	for _, match := range jsNamedReexportPattern.FindAllStringSubmatch(content, -1) {
-		if len(match) != 3 {
-			continue
-		}
-		for _, item := range strings.Split(stripJSLineComments(match[1]), ",") {
+	for _, match := range jsReexports(content, jsNamedReexportPattern) {
+		for _, item := range strings.Split(match.names, ",") {
 			imported, local := javascriptImportNames(item)
 			if imported == name || local == name {
-				modules = append(modules, match[2])
+				modules = append(modules, match.spec)
 				break
 			}
 		}
@@ -24934,23 +25190,10 @@ func javascriptNamedReexportModulesForName(content, name string) []string {
 
 func javascriptStarReexportModules(content string) []string {
 	var modules []string
-	for _, match := range jsStarReexportPattern.FindAllStringSubmatch(content, -1) {
-		if len(match) == 2 {
-			modules = append(modules, match[1])
-		}
+	for _, match := range jsReexports(content, jsStarReexportPattern) {
+		modules = append(modules, match.spec)
 	}
 	return uniqueStrings(modules)
-}
-
-func stripJSLineComments(content string) string {
-	var lines []string
-	for _, line := range strings.Split(content, "\n") {
-		if i := strings.Index(line, "//"); i >= 0 {
-			line = line[:i]
-		}
-		lines = append(lines, line)
-	}
-	return strings.Join(lines, "\n")
 }
 
 func uniqueStrings(values []string) []string {
@@ -26075,6 +26318,89 @@ func routeLiteralsWithConstants(content string, constants map[string]string) []s
 		}
 	}
 	return sortedKeys(seen)
+}
+
+var jsHTTPVerbCall = regexp.MustCompile(`\b(get|post|put|patch|delete|head|options)\s*\(`)
+var jsHTTPWrapper = regexp.MustCompile(`(?m)^\s*export\s+(?:(?:async\s+)?function\s+|(?:const|let|var)\s+)(get|post|put|patch|delete|head|options)\s*(?:=\s*(?:async\s+)?)?(?:<[^>\n]+>\s*)?(?:\([^)]*\)|[\w$]+)\s*(?::\s*[^={;\n]+)?\s*(?:=>\s*)?(?:\{\s*return\s+)?(?:await\s+)?([\w$]+)(?:\.(\w+))?\s*(?:<[^>\n]+>\s*)?\(`)
+var jsAxiosInstance = regexp.MustCompile(`(?m)^\s*(?:const|let|var)\s+([\w$]+)\s*=\s*axios\.create\s*\(`)
+
+// Use the resolved module, never a filename heuristic. A file named
+// http.js can export server registrations alongside request helpers.
+func jsClientVerbs(imports map[string][]string, aliases map[string]string, read contentReader) map[string]bool {
+	var clients map[string]bool
+	for name, modules := range imports {
+		switch name {
+		case "get", "post", "put", "patch", "delete", "head", "options":
+		default:
+			continue
+		}
+		member := name
+		if aliases[name] != "" {
+			member = aliases[name]
+		}
+		for _, m := range modules {
+			path, ok := strings.CutPrefix(m, resolvedImportPathPrefix)
+			if !ok {
+				continue
+			}
+			source, ok := read(path)
+			if !ok {
+				continue
+			}
+			// A comment or literal cannot declare a client wrapper or
+			// establish that the wrapper receiver is an Axios instance.
+			code := stripCodeLiteralsAndComments(source)
+			for _, match := range jsHTTPWrapper.FindAllStringSubmatch(code, -1) {
+				if match[1] != member {
+					continue
+				}
+				client := match[2] == "fetch" && match[3] == "" || match[2] == "axios"
+				if match[3] == member {
+					for _, instance := range jsAxiosInstance.FindAllStringSubmatch(code, -1) {
+						client = client || instance[1] == match[2]
+					}
+				}
+				if client {
+					if clients == nil {
+						clients = map[string]bool{}
+					}
+					clients[name] = true
+				}
+			}
+		}
+	}
+	return clients
+}
+
+// Ignore bare verbs imported from HTTP helpers in the route-literal
+// fallback. Keep receiver registrations and other calls on the same line.
+func maskJSClientCalls(block string, clients map[string]bool, from SymbolRecord) string {
+	if len(clients) == 0 {
+		return block
+	}
+	params := symbolFlowParameterNames(from)
+	var masked []byte
+	for _, m := range jsHTTPVerbCall.FindAllStringSubmatchIndex(block, -1) {
+		if strings.HasSuffix(strings.TrimRight(block[:m[0]], " \t\r\n"), ".") {
+			continue
+		}
+		if name := block[m[2]:m[3]]; clients[name] && !params[name] {
+			if end := findMatchingStaticDelimiter(block, m[1]-1, '(', ')'); end >= 0 {
+				if masked == nil {
+					masked = []byte(block)
+				}
+				for i := m[0]; i <= end; i++ {
+					if masked[i] != '\n' {
+						masked[i] = ' '
+					}
+				}
+			}
+		}
+	}
+	if masked == nil {
+		return block
+	}
+	return string(masked)
 }
 
 func routeLiteralsForSymbol(path, content, block string, symbol SymbolRecord, symbolsByID map[string]SymbolRecord, constants map[string]string) []string {
@@ -28275,7 +28601,11 @@ func findMatchingStaticDelimiter(expr string, start int, open, close rune) int {
 	if start < 0 || start >= len(expr) || rune(expr[start]) != open {
 		return -1
 	}
-	depth := 0
+	return matchingStaticDelimiterAfterOpen(expr, start+1, open, close)
+}
+
+func matchingStaticDelimiterAfterOpen(expr string, start int, open, close rune) int {
+	depth := 1
 	quote := rune(0)
 	escaped := false
 	templateDepth := 0

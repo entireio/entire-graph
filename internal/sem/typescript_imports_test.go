@@ -17,6 +17,24 @@ func TestTypeScriptImportTargets(t *testing.T) {
 		decoys  map[string]string
 	}{
 		{
+			"jsconfig-local-parent",
+			map[string]string{
+				"jsconfig.json":      `{"extends":"./config/shared"}`,
+				"config/shared.json": `{"compilerOptions":{"baseUrl":"../src","paths":{"@/*":["*"]}}}`,
+			},
+			[]binding{{"@/math", "sum", "src/math.ts"}, {"util", "helper", "src/util.ts"}},
+			map[string]string{"app/math.ts": "sum"},
+		},
+		{
+			"tsconfig-precedes-jsconfig",
+			map[string]string{
+				"tsconfig.json": `{"compilerOptions":{"paths":{"@/*":["src/*"]}}}`,
+				"jsconfig.json": `{"compilerOptions":{"paths":{"@/*":["other/*"]}}}`,
+			},
+			[]binding{{"@/math", "sum", "src/math.ts"}},
+			map[string]string{"other/math.ts": "sum"},
+		},
+		{
 			"extends-array",
 			map[string]string{
 				"tsconfig.json":     `{"extends":["./config/first", "./missing", "./config/last.json"], "compilerOptions":{"paths":{"@child":["app/child"]}}}`,
@@ -266,6 +284,45 @@ export function run() { get(); widget(); absent() }
 	slices.Sort(got)
 	if want := []string{"external:symbol:@/missing.absent", "other/widget-api.ts", "src/implementation.ts"}; !slices.Equal(got, want) {
 		t.Errorf("call targets %q, want %q", got, want)
+	}
+	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
+		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+			t.Run(string(profile), func(t *testing.T) {
+				opts.Profile = profile
+				assertRustSnapshotParity(t, repo, opts)
+			})
+		}
+	}
+}
+
+func TestTypeScriptParenthesizedDefaultBindings(t *testing.T) {
+	repo := t.TempDir()
+	for path, source := range map[string]string{
+		"app.ts": `import load from './loader'
+import read from './reader'
+import legacy from './legacy'
+export function run() { load(); read(); legacy() }
+`,
+		"loader.js": "function load() {}; export default (load)\n",
+		"reader.ts": "function readValue() {}\nexport default(\n (/* binding */ readValue)\n);\n",
+		"legacy.js": "function openFile() {}\nmodule.exports = ((openFile));\n",
+	} {
+		writeFile(t, repo, path, source)
+	}
+	opts := ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"load", "readValue", "openFile"} {
+		if !hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "run", target, "import_resolved") {
+			t.Errorf("missing default import call from run to %s", target)
+		}
+	}
+	for _, expr := range []string{"(load()", "(load())", "(load).member", "(load", "(load))", "(load || other)"} {
+		if got := jsLocalExportAliases("loader.js", "export default "+expr+";")["default"]; got != "" {
+			t.Errorf("export default %s resolved to %q", expr, got)
+		}
 	}
 	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
 		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {

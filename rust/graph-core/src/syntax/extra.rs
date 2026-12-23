@@ -663,10 +663,30 @@ fn extended(e: &mut Entity, last: Node, src: &[u8]) {
     )));
 }
 
+// A symbol container spans all its nested blocks. Capture the lexical
+// extent while the tree is alive, except for function-scoped var bindings.
+fn enclosing_js_block(mut node: Node) -> std::ops::Range<u32> {
+    loop {
+        node = unsafe { ts_node_parent(node) };
+        if node.id.is_null() || node.ty() == b"variable_declaration" {
+            return 0..0;
+        }
+        if matches!(
+            node.ty(),
+            b"statement_block" | b"switch_body" | b"for_statement" | b"for_in_statement"
+        ) {
+            return node.start() as u32..node.end() as u32;
+        }
+    }
+}
+
 pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> Entity {
     let n = row.node;
     let header = |end: usize| normalize(&String::from_utf8_lossy(&src[n.start()..end]));
     match lang {
+        Language::JavaScript | Language::TypeScript if e.local && row.kind == Kind::Function => {
+            e.js_block = enclosing_js_block(n);
+        }
         Language::Clojure => {
             let values = clojure_values(n);
             e.signature = header(

@@ -99,7 +99,7 @@ func jsCallableArgumentIdentifiers(content string) map[string]struct{} {
 			continue
 		}
 		close := findMatchingStaticDelimiter(stripped, i, '(', ')')
-		if close < 0 || jsParenFollowedByArrow(stripped, close) {
+		if close < 0 || jsParenStartsBody(stripped, close) {
 			continue
 		}
 		for _, arg := range splitTopLevelStaticComma(stripped[i+1 : close]) {
@@ -124,11 +124,13 @@ func jsOpenParenStartsDeclarationOrControl(content string, open int) bool {
 	return previous == "function"
 }
 
-func jsParenFollowedByArrow(content string, close int) bool {
+func jsParenStartsBody(content string, close int) bool {
 	for i := close + 1; i < len(content); i++ {
 		switch content[i] {
 		case ' ', '\t', '\r', '\n':
 			continue
+		case '{': // object and class method parameters are not callback arguments
+			return true
 		case '=':
 			return i+1 < len(content) && content[i+1] == '>'
 		default:
