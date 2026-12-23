@@ -292,14 +292,20 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     && f.language == "C#"
                     && (s.signature.contains('.') || s.signature.contains("::"));
                 let php = !test && f.language == "PHP" && s.signature.contains('\\');
+                // Match both the qualified path and bare-name boundaries
+                // against the same spelling, including "Outer . Item".
+                let normalized;
                 let q = if test || csharp || php {
                     HashMap::new()
                 } else {
-                    qualified(
-                        &s.signature,
-                        matches!(f.language.as_str(), "Java" | "Swift"),
-                        bindings,
-                    )
+                    let nested = matches!(f.language.as_str(), "Java" | "Swift");
+                    let sig = if nested && s.signature.contains('.') {
+                        normalized = re!(r"\s*\.\s*").replace_all(&s.signature, ".");
+                        normalized.as_ref()
+                    } else {
+                        &s.signature
+                    };
+                    qualified(sig, nested, bindings)
                 };
                 let mut seen = HashSet::new();
                 let mut visit = |raw: &str, kind: &'static str, reason: &str| {

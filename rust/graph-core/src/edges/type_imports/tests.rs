@@ -1770,3 +1770,47 @@ fn unconstrained_chain_prefers_the_owner_with_the_member_in_both_orders() {
         },
     );
 }
+
+#[test]
+fn java_nested_signature_types_ignore_spacing_around_dots() {
+    for spelling in ["Outer .Item", "Outer. Item", "Outer . Item"] {
+        let source = format!("class Outer {{ static class Item {{}} }} class Client {{ void run({spelling} x) {{}} }}");
+        let edges = fixture(true, &[("Local.java", "Java", &source)]);
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            assert!(
+                edges.iter().any(|r| r.from_id.ends_with("Client.run")
+                    && r.kind == kind
+                    && r.to_id.ends_with(":class:Item")),
+                "{source}: {edges:?}"
+            );
+        }
+        let caller = format!("import good.Outer; class Client {{ void run({spelling} x) {{}} }}");
+        both_orders(
+            &[
+                (
+                    "Right.java",
+                    "Java",
+                    "package good; class Outer { static class Item {} }",
+                ),
+                (
+                    "Wrong.java",
+                    "Java",
+                    "package bad; class Outer { static class Item {} }",
+                ),
+                ("Client.java", "Java", &caller),
+            ],
+            |files| {
+                let edges = fixture(true, files);
+                for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                    targets(&edges, "Client.run", kind, "Right.java");
+                    assert!(
+                        edges
+                            .iter()
+                            .any(|r| r.kind == kind && r.to_id.ends_with(":class:Item")),
+                        "{caller}: {edges:?}"
+                    );
+                }
+            },
+        );
+    }
+}
