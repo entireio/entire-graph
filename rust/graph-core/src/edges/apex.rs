@@ -270,6 +270,11 @@ impl<'a> Index<'a> {
             }
             if let Some(ty) = binding(t, i - 1) {
                 let name = v.text.to_ascii_lowercase();
+                let ty = if ty.is_empty() {
+                    ty
+                } else {
+                    self.type_at(t, i - 2)
+                };
                 let prev = bindings.insert(name.clone(), ty);
                 changes.push((name, prev));
             }
@@ -317,6 +322,25 @@ impl<'a> Index<'a> {
         }
     }
 
+    // A qualified type must resolve as a whole. Keep an unknown binding
+    // when its namespace is unavailable so the short name cannot leak in.
+    fn type_at<'s>(&self, tokens: &[Token<'s>], last: usize) -> &'s str
+    where
+        'a: 's,
+    {
+        let mut start = last;
+        while start >= 2 && tokens[start - 1].is(".") && tokens[start - 2].ident() {
+            start -= 2;
+        }
+        if start == last {
+            return tokens[last].text;
+        }
+        let name: String = tokens[start..=last].iter().map(|t| t.text).collect();
+        self.lookup(&name)
+            .filter(|s| is_type(s))
+            .map_or("", |s| s.qualified_name.as_str())
+    }
+
     fn member_type(&self, owner: &str, name: &str) -> Option<&'a str> {
         let s = self.lookup(&format!("{owner}.{name}"))?;
         if !matches!(s.kind.as_str(), "field" | "property") {
@@ -324,8 +348,8 @@ impl<'a> Index<'a> {
         }
         let decl = tokens(&s.signature).ok()?;
         decl.windows(2)
-            .find(|w| w[0].ident() && w[1].is(name))
-            .map(|w| w[0].text)
+            .position(|w| w[0].ident() && w[1].is(name))
+            .map(|i| self.type_at(&decl, i))
     }
 }
 
@@ -413,7 +437,7 @@ mod tests {
         for (path, text) in [
             (
                 "Outer.cls",
-                "class Outer { virtual class Base {} interface I {} }",
+                "class Outer { virtual class Base {} interface I {} class Worker { void length() {} } }",
             ),
             (
                 "Worker.cls",
@@ -428,12 +452,13 @@ mod tests {
                 "Child.cls",
                 "class Child extends Outer.Base implements Outer.I, vendor.External {
                 Worker value;
-                void run(String value, Worker w) {
+                void run(String value, Worker w, Outer.Worker nested, Missing.Worker missing) {
                     value.length();
                     this.value.length();
                     { String w; w.length(); }
                     w.work(new Map<Id, Account>(), Math.max(1, 2));
                     w.work('ambiguous');
+                    nested.length(); missing.length();
                 }
             }",
             ),
@@ -481,7 +506,8 @@ mod tests {
                     "CALLS".into(),
                     "void work(Map<Id, Account> m, Integer i)".into(),
                     vec![7]
-                )
+                ),
+                ("CALLS".into(), "Outer.Worker.length".into(), vec![9])
             ]
         );
     }
