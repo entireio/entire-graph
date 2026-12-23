@@ -558,7 +558,7 @@ mod tests {
                 r#"<script>@include('scripts') const x = "<x-no />";</script>
 <!-- @include('part') <x-no/> -->
 <style>@@include('no') {{-- @include('no') --}} @verbatim @include('no') @endverbatim </style>
-<x-real />"#,
+@php $s = "@include('no') <x-no />"; @endphp <x-real />"#,
             ),
             ("views/scripts.blade.php", "Blade", ""),
             ("views/part.blade.php", "Blade", ""),

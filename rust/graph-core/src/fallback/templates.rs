@@ -252,6 +252,11 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
             }
         } else if let Some(rest) = s.strip_prefix("{{--") {
             pos += 4 + after(rest, "--}}");
+        } else if let Some(rest) = s
+            .strip_prefix("@php")
+            .filter(|r| r.starts_with(char::is_whitespace) && !r.trim_start().starts_with('('))
+        {
+            pos += 4 + after(rest, "@endphp");
         } else if let Some(rest) = s.strip_prefix("@verbatim") {
             pos += 9 + after(rest, "@endverbatim");
         } else if let Some(rest) = s.strip_prefix("{{") {
