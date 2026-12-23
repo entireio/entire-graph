@@ -153,6 +153,7 @@ fn python_nested_owner() {
 
 #[test]
 fn python_parameter_shadows_module() {
+    only_real_calls_target("Python",&[("lib.py","def target(): pass\n"), ("use.py","import lib as mod\ndef real(mod=mod.target()): pass\ndef fake(mod=None): mod.target()\n")]);
     let code = r#"import lib
 import lib as mod
 def fake(lib, mod):

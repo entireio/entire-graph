@@ -332,8 +332,17 @@ impl<'a> Walker<'a> {
             return None;
         }
         let alias = self.text(object);
-        let sites = self.frames[scope].bindings.get(alias)?;
-        if sites.len() < 2 {
+        // A parameter's default is evaluated in the definition scope.
+        // Its own parameter binding becomes visible only in the body.
+        let header = self.frames[scope].kind == Kind::Header;
+        let mut frame = scope;
+        if header {
+            while !self.frames[frame].bindings.contains_key(alias) {
+                frame = self.frames[frame].parent?;
+            }
+        }
+        let sites = self.frames[frame].bindings.get(alias)?;
+        if !header && sites.len() < 2 {
             return None;
         }
         let (_, binding) = sites.iter().rev().find(|(pos, _)| *pos <= object.start())?;
