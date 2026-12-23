@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "5b67b7cd2818",
+  "session_id": "01a2a111-5553-7ac2-8d9b-9d36dea59f5c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T15:36:16.117475Z",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/powershell.rs",
+    "rust/graph-core/src/syntax/powershell.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "previous_checkpoint_id": "1fc13755679d",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 14220,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2184810,
+    "output_tokens": 4710,
+    "api_call_count": 24
+  },
+  "redaction": {
+    "replacements": 1152,
+    "layers": {
+      "betterleaks": 34,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1118,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  }
+}
