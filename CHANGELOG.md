@@ -242,10 +242,13 @@ auto-generated notes on
   TypeScript call to a name the file does not import still reaches a
   top-level function of a classic script and a function declared inside
   `declare global { ... }`. It no longer reaches any other function of an
-  ES or CommonJS module, or of a Vue, Svelte or Astro component. A file is
-  an ES module only when it has an `import` or `export` statement outside
-  every bracket. So callback parameters and test-runner globals such as
-  `it` and `test` no longer link to same-named functions in modules.
+  ES or CommonJS module, a `declare module "name"` block or a namespace the
+  caller is not inside, or of a Vue, Svelte or Astro component. The syntax
+  tree decides: a file is an ES module when a top-level statement imports
+  or exports, and CommonJS when it calls a `require` or assigns
+  `module.exports` or `exports.name` that it does not declare itself. So
+  callback parameters and test-runner globals such as `it` and `test` no
+  longer link to same-named functions in modules.
 
 - `diff A B` now compares the two revisions, as `--base A --head B` does.
   It used to read them as path filters that matched nothing, and printed

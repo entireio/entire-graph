@@ -377,7 +377,7 @@ impl Calls<'_> {
         // candidates have already been considered in the active script's
         // lexical scope. Do not reintroduce hidden names via the workspace.
         let mut it = candidates.filter(|s| {
-            (lang != "Svelte" || s.file_path != self.source.path) && self.unbound_visible(s)
+            (lang != "Svelte" || s.file_path != self.source.path) && self.unbound_visible(from, s)
         });
         let Some(first) = it.next() else {
             return vec![];
@@ -413,7 +413,7 @@ impl Calls<'_> {
     /// star import is the only one that leaves no binding. A JavaScript or
     /// TypeScript module or component never exposes its top-level names
     /// globally, but a classic script and a `declare global` block do. Builtins and undeclared names stay unresolved.
-    fn unbound_visible(&self, s: &Symbol) -> bool {
+    fn unbound_visible(&self, from: Option<&Symbol>, s: &Symbol) -> bool {
         if s.file_path == self.source.path {
             return true;
         }
@@ -435,20 +435,65 @@ impl Calls<'_> {
             "JavaScript" | "TypeScript" => match s.language.as_str() {
                 // A component's script is always module scoped.
                 "Vue" | "Svelte" | "Astro" => false,
-                "JavaScript" | "TypeScript" => self
-                    .js_scripts
-                    .borrow_mut()
-                    .entry(s.file_path.to_string())
-                    .or_insert_with(|| {
-                        self.modules
-                            .js_source(&s.file_path)
-                            .map_or_else(JsScope::default, JsScope::new)
-                    })
-                    .visible(s.source_start_byte),
+                "JavaScript" | "TypeScript" => self.js_visible(from, s),
                 _ => true,
             },
             _ => true,
         }
+    }
+
+    /// Report whether a JavaScript or TypeScript declaration is global: it
+    /// sits inside declare global, or at the top level of a classic script
+    /// outside any declare module "name" block. A namespace member is seen
+    /// only from inside the same namespace path or one nested in it. A file
+    /// whose tree is unavailable (parse failure or timeout) is treated as a
+    /// module, so it contributes no unbound edges.
+    fn js_visible(&self, from: Option<&Symbol>, s: &Symbol) -> bool {
+        let at = s.source_start_byte;
+        let path = {
+            let mut cache = self.js_scripts.borrow_mut();
+            let Some(facts) = self.module_facts(&mut cache, &s.file_path) else {
+                return false;
+            };
+            if facts.globals.iter().any(|r| r.contains(&at)) {
+                return true;
+            }
+            if facts.module || facts.hidden.iter().any(|r| r.contains(&at)) {
+                return false;
+            }
+            facts.namespace_at(at).to_owned()
+        };
+        if path.is_empty() {
+            return true;
+        }
+        let Some(caller) = from else {
+            return false;
+        };
+        let mut cache = self.js_scripts.borrow_mut();
+        let Some(own) = self.module_facts(&mut cache, &self.source.path) else {
+            return false;
+        };
+        let enclosing = own.namespace_at(caller.source_start_byte);
+        enclosing == path
+            || enclosing
+                .strip_prefix(path.as_str())
+                .is_some_and(|rest| rest.starts_with('.'))
+    }
+
+    fn module_facts<'c>(
+        &self,
+        cache: &'c mut HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>,
+        path: &str,
+    ) -> Option<&'c crate::syntax::js_scopes::ModuleFacts> {
+        cache
+            .entry(path.to_owned())
+            .or_insert_with(|| {
+                let file = self.modules.file(path)?;
+                matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+                    .then(|| crate::syntax::js_scopes::Scan::module_facts(file, self.scope_timeout))
+                    .flatten()
+            })
+            .as_ref()
     }
 
     /// Modules whose names reach this Python file through `from m import *`,
@@ -511,115 +556,4 @@ fn python_stem(path: &str) -> &str {
     path.strip_suffix(".pyi")
         .or_else(|| path.strip_suffix(".py"))
         .unwrap_or(path)
-}
-
-/// Where a JavaScript or TypeScript file declares global names: everywhere
-/// in a classic script, and inside `declare global { ... }` in a module.
-#[derive(Default)]
-pub(in crate::edges) struct JsScope {
-    script: bool,
-    globals: Vec<std::ops::Range<usize>>,
-}
-
-impl JsScope {
-    fn new(source: &str) -> Self {
-        let code = js_code(source);
-        let bytes = code.as_bytes();
-        let mut globals = Vec::new();
-        for m in re!(r"\bdeclare[ \t\r\n]+global[ \t\r\n]*\{").find_iter(&code) {
-            let mut depth = 0usize;
-            for (i, &b) in bytes.iter().enumerate().skip(m.end() - 1) {
-                match b {
-                    b'{' => depth += 1,
-                    b'}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            globals.push(m.end()..i);
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        JsScope {
-            script: !js_module(source),
-            globals,
-        }
-    }
-
-    fn visible(&self, at: usize) -> bool {
-        self.script || self.globals.iter().any(|r| r.contains(&at))
-    }
-}
-
-/// Report whether JavaScript or TypeScript source is an ES or CommonJS
-/// module rather than a classic script sharing one global scope.
-fn js_module(source: &str) -> bool {
-    let code = js_code(source);
-    // A member such as loader.require( or a.exports.b = is not CommonJS.
-    if re!(r#"(?m)(?:^|[^.\w$])(?:require[ \t]*\(|module\.exports\b|exports\.[\w$]+[ \t]*=)"#)
-        .is_match(&code)
-    {
-        return true;
-    }
-    // Only a statement outside every bracket makes an ES module. An
-    // export() method, an export: key or a namespace member does not.
-    let mut top = code.into_bytes();
-    let mut depth = 0usize;
-    for b in &mut top {
-        let byte = *b;
-        if depth > 0 && byte != b'\n' {
-            *b = b' ';
-        }
-        match byte {
-            b'{' | b'(' | b'[' => depth += 1,
-            b'}' | b')' | b']' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    re!(r#"(?m)^[ \t]*(?:import[ \t]*[\w{*'"]|export\b)"#).is_match(&String::from_utf8_lossy(&top))
-}
-
-/// Blank comments and the contents of string and template literals, so
-/// that only code can mark a file as a module. Delimiters stay in place.
-fn js_code(source: &str) -> String {
-    let mut out = source.as_bytes().to_vec();
-    let mut i = 0;
-    while i < out.len() {
-        let rest = &out[i..];
-        let end = if rest.starts_with(b"//") {
-            rest.iter()
-                .position(|&b| b == b'\n')
-                .map_or(out.len(), |n| i + n)
-        } else if rest.starts_with(b"/*") {
-            rest[2..]
-                .windows(2)
-                .position(|w| w == b"*/")
-                .map_or(out.len(), |n| i + n + 4)
-        } else if let Some(&quote @ (b'\'' | b'"' | b'`')) = rest.first() {
-            let mut j = i + 1;
-            while j < out.len() && out[j] != quote && (quote == b'`' || out[j] != b'\n') {
-                j += if out[j] == b'\\' { 2 } else { 1 };
-            }
-            let close = j.min(out.len());
-            for b in &mut out[i + 1..close] {
-                if *b != b'\n' {
-                    *b = b' ';
-                }
-            }
-            i = close + 1;
-            continue;
-        } else {
-            i += 1;
-            continue;
-        };
-        for b in &mut out[i..end] {
-            if *b != b'\n' {
-                *b = b' ';
-            }
-        }
-        i = end;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }

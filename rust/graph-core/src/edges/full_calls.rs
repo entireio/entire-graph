@@ -10,7 +10,7 @@ mod nominal;
 mod python_calls;
 mod receivers;
 pub(super) mod sql;
-pub(in crate::edges) use direct::{JsScope, PythonStars};
+pub(in crate::edges) use direct::PythonStars;
 pub(in crate::edges) use receivers::{php_mask, rank};
 pub(super) mod variables;
 
@@ -956,6 +956,16 @@ async function shadow(work){ work() }"#,
             ("types/track.ts", "export function track() { gtag(\"x\"); }"),
             ("legacy/scanner.ts", "namespace ts {\n  export function createScanner() { return 1; }\n}"),
             ("legacy/parser.ts", "namespace ts {\n  export function parse() { return createScanner(); }\n}"),
+            ("web/req.js", "function require(id) { return id; }\nfunction reqSibling() { return require(\"x\"); }"),
+            ("web/usereq.js", "function useReq() { return reqSibling(); }"),
+            ("web/umd.js", "function umdHelper() { return 1; }\nif (typeof module !== \"undefined\") module.exports = umdHelper;"),
+            ("web/useumd.js", "function useUmd() { return umdHelper(); }"),
+            ("web/re.ts", "const RE = /\\(/;\nexport function reHelper() { return RE; }"),
+            ("web/view.tsx", "export function View() { return <p>(optional</p>; }\nexport function jsxHelper() { return 1; }"),
+            ("web/usere.js", "function useRe() { reHelper(); return jsxHelper(); }"),
+            ("types/pkg.d.ts", "declare module \"pkg\" {\n  export function pkgOnly(): void;\n}"),
+            ("types/ns.ts", "namespace N {\n  export function nsOnly() { return 1; }\n}"),
+            ("types/usepkg.ts", "export function usePkg() { pkgOnly(); return nsOnly(); }"),
             ("py/core.py", "def coreHelper():\n    return 1"),
             ("py/facade.py", "from core import coreHelper"),
             ("py/caller.py", "from facade import *\n\ndef caller():\n    return coreHelper()"),
@@ -989,6 +999,18 @@ async function shadow(work){ work() }"#,
                 ),
                 "{full} {rows:?}"
             );
+            // An export after an unbalanced bracket in a regex or JSX text
+            // still makes a module; a guarded UMD export is CommonJS.
+            for (from, to) in [
+                ("usere.js:function:useRe", "re.ts:function:reHelper"),
+                ("usere.js:function:useRe", "view.tsx:function:jsxHelper"),
+                ("useumd.js:function:useUmd", "umd.js:function:umdHelper"),
+                // declare module "pkg" and namespace members are not globals.
+                ("usepkg.ts:function:usePkg", "pkg.d.ts:function:pkgOnly"),
+                ("usepkg.ts:function:usePkg", "ns.ts:function:nsOnly"),
+            ] {
+                assert!(!calls(from, to), "{full} {from} -> {to} {rows:?}");
+            }
             // A star import reaches only the names a package re-exports.
             assert!(
                 !calls("reexp.py:function:via", "core.py:function:private_core"),
@@ -1041,6 +1063,8 @@ async function shadow(work){ work() }"#,
                     "parser.ts:function:parse",
                     "scanner.ts:function:createScanner",
                 ),
+                // A file that declares its own require is not CommonJS.
+                ("usereq.js:function:useReq", "req.js:function:reqSibling"),
                 // A star import exposes what the module imports by name.
                 ("caller.py:function:caller", "core.py:function:coreHelper"),
             ] {

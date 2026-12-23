@@ -563,6 +563,7 @@ pub fn resolve_masked(
             bindings: &bindings,
             python_stars: Default::default(),
             js_scripts: &js_scripts,
+            scope_timeout: inv.scope_timeout.as_ref().map(|(micros, _)| *micros),
             source: f,
             py: (f.language == "Python"
                 && (inv.full
@@ -914,7 +915,9 @@ struct Calls<'a> {
     foreign: &'a [&'a Symbol],
     bindings: &'a imports::Bindings<'a>,
     python_stars: std::cell::OnceCell<full_calls::PythonStars>,
-    js_scripts: &'a std::cell::RefCell<HashMap<String, full_calls::JsScope>>,
+    js_scripts:
+        &'a std::cell::RefCell<HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>>,
+    scope_timeout: Option<u64>,
 }
 
 impl Calls<'_> {

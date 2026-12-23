@@ -377,6 +377,32 @@ impl<'a> ScopeRequest<'a> {
     }
 }
 
+/// Where a JavaScript or TypeScript file declares names visible to other
+/// files without an import. Ranges are byte spans of declaration bodies.
+#[derive(Default)]
+pub(crate) struct ModuleFacts {
+    /// An ES module (a top-level import or export statement) or CommonJS
+    /// (a free require call or a module.exports or exports.x assignment).
+    pub module: bool,
+    /// Bodies of declare global blocks.
+    pub globals: Vec<std::ops::Range<usize>>,
+    /// Bodies of declare module "name" blocks.
+    pub hidden: Vec<std::ops::Range<usize>>,
+    /// Bodies of namespaces with their dotted path.
+    pub namespaces: Vec<(String, std::ops::Range<usize>)>,
+}
+
+impl ModuleFacts {
+    /// The dotted namespace path that encloses a byte offset.
+    pub fn namespace_at(&self, at: usize) -> &str {
+        self.namespaces
+            .iter()
+            .filter(|(_, r)| r.contains(&at))
+            .max_by_key(|(path, _)| path.len())
+            .map_or("", |(path, _)| path.as_str())
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ExportSummary {
     pub(crate) instances: Vec<(String, String)>,
@@ -1502,6 +1528,124 @@ impl Scan {
             file.language.as_str(),
             "TypeScript" | "Vue" | "Svelte" | "Astro"
         ) && DECLARATION.is_match(&file.content)
+    }
+
+    /// Classify a JavaScript or TypeScript file from its syntax tree, with
+    /// the same grammar and masking as the scope walk. None means the parse
+    /// failed or timed out.
+    pub(crate) fn module_facts(file: &File, timeout_us: Option<u64>) -> Option<ModuleFacts> {
+        let tree = Self::parse_tree(file, timeout_us)?;
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        let src = &file.content;
+        let mut facts = ModuleFacts {
+            module: root
+                .children()
+                .iter()
+                .any(|n| matches!(n.ty(), b"import_statement" | b"export_statement")),
+            ..Default::default()
+        };
+        // Names the file declares itself are not CommonJS free variables.
+        let mut declared = HashSet::new();
+        let mut commonjs = (false, false, false);
+        let mut stack = vec![(root, String::new())];
+        while let Some((node, path)) = stack.pop() {
+            let mut inner = path.clone();
+            match node.ty() {
+                b"ambient_declaration" => {
+                    for child in node.children() {
+                        if child.ty() == b"statement_block" {
+                            facts.globals.push(child.start()..child.end());
+                        }
+                    }
+                }
+                b"module" | b"internal_module" => {
+                    let name = node.field(b"name");
+                    let body = node.field(b"body");
+                    if let (Some(name), Some(body)) = (name, body) {
+                        if matches!(name.ty(), b"string" | b"template_string") {
+                            facts.hidden.push(body.start()..body.end());
+                        } else {
+                            if !inner.is_empty() {
+                                inner.push('.');
+                            }
+                            inner.push_str(text(src, name));
+                            facts
+                                .namespaces
+                                .push((inner.clone(), body.start()..body.end()));
+                        }
+                    }
+                }
+                b"function_declaration"
+                | b"generator_function_declaration"
+                | b"variable_declarator"
+                | b"class_declaration" => {
+                    if let Some(name) = node.field(b"name").filter(|n| n.ty() == b"identifier") {
+                        declared.insert(text(src, name).to_owned());
+                    }
+                }
+                b"formal_parameters" => {
+                    for param in node.children() {
+                        let id = if param.ty() == b"identifier" {
+                            Some(param)
+                        } else {
+                            param.field(b"pattern").filter(|n| n.ty() == b"identifier")
+                        };
+                        if let Some(id) = id {
+                            declared.insert(text(src, id).to_owned());
+                        }
+                    }
+                }
+                b"call_expression" => {
+                    if node
+                        .field(b"function")
+                        .is_some_and(|f| f.ty() == b"identifier" && f.text(src) == b"require")
+                    {
+                        commonjs.0 = true;
+                    }
+                }
+                b"assignment_expression" | b"augmented_assignment_expression" => {
+                    // Find the root of module.exports.x or exports.x.
+                    let mut target = node.field(b"left");
+                    let mut last = None;
+                    while let Some(member) = target.filter(|t| t.ty() == b"member_expression") {
+                        last = member.field(b"property");
+                        target = member.field(b"object");
+                    }
+                    match target
+                        .filter(|t| t.ty() == b"identifier")
+                        .map(|t| t.text(src))
+                    {
+                        Some(b"exports") if last.is_some() => commonjs.2 = true,
+                        Some(b"module") => {
+                            // module.exports itself or a member below it.
+                            let mut probe = node.field(b"left");
+                            while let Some(member) =
+                                probe.filter(|t| t.ty() == b"member_expression")
+                            {
+                                let object = member.field(b"object");
+                                if object.is_some_and(|o| o.ty() == b"identifier")
+                                    && member.field(b"property").map(|p| p.text(src))
+                                        == Some(b"exports")
+                                {
+                                    commonjs.1 = true;
+                                }
+                                probe = object;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            stack.extend(node.children().into_iter().map(|c| (c, inner.clone())));
+        }
+        facts.module |= commonjs.0 && !declared.contains("require")
+            || commonjs.1 && !declared.contains("module")
+            || commonjs.2 && !declared.contains("exports");
+        facts.globals.sort_unstable_by_key(|r| r.start);
+        facts.hidden.sort_unstable_by_key(|r| r.start);
+        facts.namespaces.sort_unstable_by_key(|(_, r)| r.start);
+        Some(facts)
     }
 
     // The scope walk and lazily resolved spec exports must see the same
