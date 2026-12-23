@@ -245,6 +245,9 @@ pub fn resolve_masked(
     let mut extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
     let mut python_scopes = HashMap::new();
     if let Some(index) = extra.as_mut() {
+        for f in inv.files.iter().filter(|f| !f.skip && js(&f.language)) {
+            index.prepare_js_constructors(f, &modules);
+        }
         for f in inv
             .files
             .iter()

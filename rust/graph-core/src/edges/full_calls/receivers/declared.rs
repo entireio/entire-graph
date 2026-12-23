@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Default)]
 pub(in crate::edges::full_calls) struct Declarations<'a> {
+    js_constructors: HashMap<&'a str, imports::Bindings<'a>>,
     python_globals: HashMap<String, Vec<(&'a str, String)>>,
     pub(super) properties: HashMap<&'a str, HashMap<String, String>>,
     constants: HashMap<&'a str, HashSet<String>>,
@@ -13,6 +14,22 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
 }
 
 impl<'a> Index<'a> {
+    pub(in crate::edges) fn prepare_js_constructors(
+        &mut self,
+        file: &'a File,
+        modules: &modules::Modules<'a>,
+    ) {
+        // Resolve constructor names in the exporting module. Only retain
+        // bindings for modules with a possible exported object instance.
+        if file.symbols.iter().any(|s| {
+            s.kind == "variable" && s.container_id.is_empty() && s.signature.contains("new")
+        }) {
+            let bindings =
+                imports::template_bindings(file, &String::from_utf8_lossy(&file.content), modules);
+            self.declared.js_constructors.insert(&file.path, bindings);
+        }
+    }
+
     pub(in crate::edges) fn prepare_python(
         &mut self,
         file: &'a File,
@@ -418,6 +435,24 @@ impl<'a> Calls<'a> {
                 let Some((ty, path)) = self.singleton(idx, &c[1]) else {
                     continue;
                 };
+                if lang == "JavaScript" {
+                    let Some(bindings) = idx.declared.js_constructors.get(path) else {
+                        continue;
+                    };
+                    let imported = bindings.get(ty);
+                    let name = imported.and_then(|b| b.js_member.as_deref()).unwrap_or(ty);
+                    let mut targets = self.named(name).filter(|s| {
+                        is_type(s)
+                            && !s.local
+                            && imported.map_or(s.file_path == path, |b| {
+                                !b.js_namespace && b.matches_call(path, &s.file_path)
+                            })
+                    });
+                    if let (Some(target), None) = (targets.next(), targets.next()) {
+                        send(&target.id, &c[2], c[0].trim_end_matches('('));
+                    }
+                    continue;
+                }
                 let mut classes = self.named(ty).filter(|s| is_type(s));
                 let mut local = classes.clone().filter(|s| s.file_path == path);
                 let target = match (local.next(), local.next()) {

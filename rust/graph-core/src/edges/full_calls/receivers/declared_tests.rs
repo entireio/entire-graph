@@ -642,3 +642,23 @@ fn run() { let obj = Factory::new(); obj.worker.hit(); }
         &[("run", "Worker.hit")],
     );
 }
+
+#[test]
+fn exported_instance_uses_its_defining_import_alias() {
+    check(
+        "JavaScript",
+        &[
+            ("worker.js", "export class Worker { hit(){} }"),
+            (
+                "api.js",
+                "import {Worker as Client} from './worker';\nexport const client = new Client();",
+            ),
+            ("unrelated.js", "export class Client { hit(){} }"),
+            (
+                "use.js",
+                "import {client} from './api';\nfunction run(){client.hit()}",
+            ),
+        ],
+        &[("run", "Worker.hit")],
+    );
+}
