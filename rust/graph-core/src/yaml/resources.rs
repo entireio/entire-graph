@@ -4,7 +4,7 @@ use super::*;
 use std::collections::{BTreeMap, HashMap};
 type Labels<'a> = HashMap<&'a str, &'a str>;
 
-fn map_at<'a>(content: &'a str, path: &[&str]) -> Labels<'a> {
+pub(super) fn map_at<'a>(content: &'a str, path: &[&str]) -> Labels<'a> {
     let mut stack = Vec::<(usize, &str)>::new();
     let mut values = Labels::new();
     for line in content.lines().filter(|l| !ignored(l)) {
@@ -18,6 +18,15 @@ fn map_at<'a>(content: &'a str, path: &[&str]) -> Labels<'a> {
                 values.insert(key, value);
             }
             stack.push((depth, key));
+            // Small manifests often use a flat flow mapping for metadata
+            // or selectors. Nested maps need their own path, never flatten them.
+            if let Some(fields) = value.strip_prefix('{').and_then(|v| v.strip_suffix('}')) {
+                if !fields.contains(['{', '}', '[', ']'])
+                    && stack.iter().map(|(_, k)| *k).eq(path.iter().copied())
+                {
+                    values.extend(fields.split(',').filter_map(pair));
+                }
+            }
         }
     }
     values
@@ -421,14 +430,14 @@ fn references(content: &str) -> References {
     scan(&OWNER_AND_SERVICE_RULES, &mut add);
     refs
 }
-fn first<'a>(file: &'a File, names: &[&str]) -> Option<&'a Symbol> {
+fn first<'a>(symbols: &'a [Symbol], names: &[&str]) -> Option<&'a Symbol> {
     names
         .iter()
-        .find_map(|n| file.symbols.iter().find(|s| s.name.eq_ignore_ascii_case(n)))
-        .or_else(|| file.symbols.first())
+        .find_map(|n| symbols.iter().find(|s| s.name.eq_ignore_ascii_case(n)))
+        .or_else(|| symbols.first())
 }
 fn kustomize(file: &File, emit: &mut dyn FnMut(Relation)) {
-    let Some(source) = first(file, &["resources", "patches", "components"]) else {
+    let Some(source) = first(&file.symbols, &["resources", "patches", "components"]) else {
         return;
     };
     let text = String::from_utf8_lossy(&file.content);
@@ -615,95 +624,101 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     for file in files.iter().filter(|f| f.language == "Dockerfile") {
         dockerfile(file, emit);
     }
+    workflows::resolve(&files, emit);
     let docs = files
         .iter()
         .filter(|f| f.language == "YAML")
         .map(|f| (*f, String::from_utf8_lossy(&f.content)))
-        .filter(|(f, s)| manifest(&f.path, s))
         .collect::<Vec<_>>();
     let mut resources = HashMap::new();
     let mut named = Vec::new();
     let mut workloads = Vec::new();
     let mut selectors = Vec::new();
     let mut expressions = Vec::new();
-    for (file, src) in &docs {
-        let metadata = map_at(src, &["metadata"]);
-        let namespace = metadata.get("namespace").copied().unwrap_or("");
-        let mut deps = references(src);
-        if !namespace.is_empty() {
-            deps.insert(
-                ("namespace".into(), namespace.into()),
-                (0.84, "kubernetes_metadata_namespace"),
-            );
-        }
-        if let Some(source) = first(file, &["spec", "template", "metadata"]) {
-            for ((kind, name), &(confidence, evidence)) in &deps {
-                for prefix in
-                    ["", namespace]
-                        .into_iter()
-                        .take(if !namespace.is_empty() && namespaced(kind) {
+    for (file, text) in &docs {
+        for (symbols, src) in
+            scoped_documents(file, text).filter(|(_, doc)| manifest(&file.path, doc))
+        {
+            let metadata = map_at(src, &["metadata"]);
+            let namespace = metadata.get("namespace").copied().unwrap_or("");
+            let mut deps = references(src);
+            if !namespace.is_empty() {
+                deps.insert(
+                    ("namespace".into(), namespace.into()),
+                    (0.84, "kubernetes_metadata_namespace"),
+                );
+            }
+            if let Some(source) = first(symbols, &["spec", "template", "metadata"]) {
+                for ((kind, name), &(confidence, evidence)) in &deps {
+                    for prefix in ["", namespace].into_iter().take(
+                        if !namespace.is_empty() && namespaced(kind) {
                             2
                         } else {
                             1
-                        })
-                {
-                    let path = if prefix.is_empty() {
-                        format!("kubernetes/{kind}/{name}")
-                    } else {
-                        format!("kubernetes/{kind}/{prefix}/{name}")
-                    };
-                    emit(external(
-                        source,
-                        &path,
-                        confidence,
-                        "Kubernetes manifest references another resource",
-                        evidence,
-                        true,
-                    ));
+                        },
+                    ) {
+                        let path = if prefix.is_empty() {
+                            format!("kubernetes/{kind}/{name}")
+                        } else {
+                            format!("kubernetes/{kind}/{prefix}/{name}")
+                        };
+                        emit(external(
+                            source,
+                            &path,
+                            confidence,
+                            "Kubernetes manifest references another resource",
+                            evidence,
+                            true,
+                        ));
+                    }
                 }
             }
-        }
-        for symbol in file.symbols.iter().filter(|s| s.kind == "resource") {
-            let Some((kind, name)) = symbol.qualified_name.split_once('.') else {
-                continue;
-            };
-            let kind = kind.trim().to_lowercase();
-            resources.insert((kind.clone(), clean(name).to_owned()), symbol);
-            if let Some(sel) = controllers::Selector::parse(&kind, src) {
-                expressions.push((symbol, kind == "servicemonitor", sel));
-            }
-            if let Some(sel) = selector(&kind, src) {
-                selectors.push((symbol, kind == "servicemonitor", sel));
-            }
-            if matches!(
-                kind.as_str(),
-                "pod"
-                    | "deployment"
-                    | "statefulset"
-                    | "daemonset"
-                    | "replicaset"
-                    | "replicationcontroller"
-                    | "job"
-                    | "cronjob"
-                    | "rollout"
-                    | "service"
-            ) {
-                let map = labels(&kind, src);
-                if !map.is_empty() {
-                    workloads.push((symbol, kind == "service", map));
+            for symbol in symbols.iter().filter(|s| s.kind == "resource") {
+                let Some((kind, name)) = symbol.qualified_name.split_once('.') else {
+                    continue;
+                };
+                let kind = kind.trim().to_lowercase();
+                let scope = if namespaced(&kind) { namespace } else { "" };
+                resources.insert((scope, kind.clone(), clean(name)), symbol);
+                if let Some(sel) = controllers::Selector::parse(&kind, src) {
+                    expressions.push((symbol, namespace, kind == "servicemonitor", sel));
+                }
+                if let Some(sel) = selector(&kind, src) {
+                    selectors.push((symbol, namespace, kind == "servicemonitor", sel));
+                }
+                if matches!(
+                    kind.as_str(),
+                    "pod"
+                        | "deployment"
+                        | "statefulset"
+                        | "daemonset"
+                        | "replicaset"
+                        | "replicationcontroller"
+                        | "job"
+                        | "cronjob"
+                        | "rollout"
+                        | "service"
+                ) {
+                    let map = labels(&kind, src);
+                    if !map.is_empty() {
+                        workloads.push((symbol, namespace, kind == "service", map));
+                    }
                 }
             }
+            named.push((symbols, namespace, deps));
         }
-        named.push((*file, deps));
     }
-    for (file, deps) in named {
-        for source in file
-            .symbols
+    for (symbols, namespace, deps) in named {
+        for source in symbols
             .iter()
             .filter(|s| s.kind == "resource" && s.qualified_name.contains('.'))
         {
             for (key, (confidence, evidence)) in &deps {
-                if let Some(target) = resources.get(key).filter(|t| t.id != source.id) {
+                let scope = if namespaced(&key.0) { namespace } else { "" };
+                if let Some(target) = resources
+                    .get(&(scope, key.0.clone(), key.1.as_str()))
+                    .filter(|t| t.id != source.id)
+                {
                     emit(local(
                         source,
                         target,
@@ -716,9 +731,10 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
-    for (source, service, (sel, confidence, reason)) in selectors {
-        for (target, is_service, labels) in &workloads {
-            if service == *is_service
+    for (source, namespace, service, (sel, confidence, reason)) in selectors {
+        for (target, target_namespace, is_service, labels) in &workloads {
+            if namespace == *target_namespace
+                && service == *is_service
                 && target.id != source.id
                 && sel.iter().all(|(k, v)| labels.get(k) == Some(v))
             {
@@ -733,9 +749,13 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
-    for (source, service, selector) in expressions {
-        for (target, is_service, labels) in &workloads {
-            if service == *is_service && target.id != source.id && selector.matches(labels) {
+    for (source, namespace, service, selector) in expressions {
+        for (target, target_namespace, is_service, labels) in &workloads {
+            if namespace == *target_namespace
+                && service == *is_service
+                && target.id != source.id
+                && selector.matches(labels)
+            {
                 emit(local(
                     source,
                     target,

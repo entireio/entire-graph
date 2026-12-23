@@ -3,6 +3,7 @@ package sem
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -310,6 +311,22 @@ func TestLanguageMatrixCoversEverySemanticLanguage(t *testing.T) {
 	}
 }
 
+func TestGoModuleRoutingAndCapabilities(t *testing.T) {
+	for _, engine := range []string{"go", "rust"} {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		want := engine == "rust"
+		if spec, ok := languageForPath("sub/go.mod"); ok != want || ok && spec.language != "Go Module" {
+			t.Fatalf("%s go.mod routing = %q, %t", engine, spec.language, ok)
+		}
+		if _, ok := languageForPath("other.mod"); ok {
+			t.Fatalf("%s treated unrelated .mod file as a manifest", engine)
+		}
+		if slices.Contains(Capabilities().InventoryOnlyLanguages, "Go Module") != want {
+			t.Fatalf("%s Go Module capability disagrees with routing", engine)
+		}
+	}
+}
+
 // TestDocumentedLanguageListsMatchTheRegistry reconciles both lists in
 // docs/language-support.md with the parser registry. The two drifted apart in
 // peregrine — Kotlin stayed documented as tier-1 support long after its
@@ -328,6 +345,9 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		{"## Inventory-Only Languages", capabilities.InventoryOnlyLanguages},
 	} {
 		documented := documentedLanguages(t, tier.heading)
+		if selectedGraphEngine() != "rust" {
+			delete(documented, "Go Module") // Rust-only filename support.
+		}
 		if len(documented) == 0 {
 			t.Fatalf("docs/language-support.md has no %q list", tier.heading)
 		}

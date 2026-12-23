@@ -195,6 +195,24 @@ fn graphql_resolvers_include_refs_and_ignore_constants() {
 }
 
 #[test]
+fn graphql_constants_do_not_become_resolver_maps() {
+    let parsed = parse(
+        "user.resolvers.ts",
+        "TypeScript",
+        b"export const Settings = { url: API_URL, now: Date.now };
+          export const User = { id: userResolvers.id };
+          const resolvers = { Post: { author: getAuthor } };",
+    );
+    let names = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "graphql_resolver")
+        .map(|e| e.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["User.id", "Post.author"]);
+}
+
+#[test]
 fn sql_ddl_between_policies_and_copy_rows() {
     let parsed=parse("schema.sql","SQL",b"CREATE POLICY read ON x USING (v = 'a;b');\nCOPY data FROM stdin;\n1\t'unterminated\n\\.\nCREATE TABLE tail (id integer);\n");
     assert!(parsed.failures.is_empty(), "{parsed:?}");

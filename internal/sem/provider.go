@@ -1020,7 +1020,11 @@ func supportedLanguageSpecs() map[string]languageSpec {
 }
 
 func specialFilenameLanguages() []string {
-	return []string{"Dockerfile", "Kustomize", "Make"}
+	languages := []string{"Dockerfile", "Kustomize", "Make"}
+	if selectedGraphEngine() == "rust" {
+		languages = append(languages, "Go Module")
+	}
+	return languages
 }
 
 func mergeLanguageSupport(support map[string][]string, language string, spec languageSpec, importCapable bool) {

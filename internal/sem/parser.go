@@ -3905,7 +3905,11 @@ func looksLikeCPlusPlusHeader(content string) bool {
 }
 
 func languageForPath(path string) (languageSpec, bool) {
-	base := strings.ToLower(filepath.Base(path))
+	base := filepath.Base(path)
+	if base == "go.mod" && selectedGraphEngine() == "rust" {
+		return languageSpec{language: "Go Module"}, true
+	}
+	base = strings.ToLower(base)
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
 		return languageSpec{language: "Dockerfile"}, true
 	}

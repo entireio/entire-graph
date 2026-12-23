@@ -307,7 +307,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         if size <= LIMIT
             && matches!(
                 path.rsplit('/').next(),
-                Some("go.mod" | "go.work" | "Cargo.toml" | "go.sum" | "setup.cfg")
+                Some("go.work" | "Cargo.toml" | "go.sum" | "setup.cfg")
             )
         {
             inv.manifests.insert(path.to_owned(), data);
@@ -315,6 +315,10 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         return;
     };
     let language = classify_content(language, &data);
+    if language == "Go Module" && size <= LIMIT {
+        // Full Go import resolution reads the manifests independently of symbols.
+        inv.manifests.insert(path.to_owned(), data.clone());
+    }
     if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
         return;
     }
@@ -482,6 +486,30 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn go_module_is_both_a_symbol_and_import_context() {
+        let mut inv = Inventory::default();
+        let data = b"// example\nmodule \"example.org/a.b\"\nrequire example.org/dep v1.0.0\n";
+        let path = "sub/go.mod";
+        include(
+            &mut inv,
+            path,
+            Contents {
+                data: data.to_vec(),
+                size: data.len(),
+                digest: None,
+            },
+        );
+        assert_eq!(inv.manifests[path], data);
+        assert!(languages::for_path("other.mod").is_none());
+        let file = &inv.files[0];
+        let symbols = crate::symbols::records("test", file, crate::parse(file).entities);
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0].kind, "module");
+        assert_eq!(symbols[0].name, "example.org/a.b");
+        assert_eq!(symbols[0].start_line, 2);
+    }
+
     #[test]
     fn git_disables_repository_helpers() {
         for key in [

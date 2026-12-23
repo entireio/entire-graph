@@ -347,7 +347,17 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         return;
     }
     let mut seen = HashSet::new();
-    for root in ROOT.captures_iter(src).chain(EXPORTED.captures_iter(src)) {
+    let modular = EXPORTED.captures_iter(src).filter(|root| {
+        // A capitalized binding in a resolver file can also be an ordinary
+        // constant. Require a root operation or a matching type module
+        // (e.g. User in user.resolvers.ts) for stand-alone declarations.
+        matches!(&root[1], b"Query" | b"Mutation" | b"Subscription")
+            || base
+                .split('.')
+                .next()
+                .is_some_and(|stem| stem.as_bytes().eq_ignore_ascii_case(&root[1]))
+    });
+    for root in ROOT.captures_iter(src).chain(modular) {
         let m = root.get(0).unwrap();
         let Some(end) = delimiter(src, m.end() - 1, b'{', b'}') else {
             continue;

@@ -52,6 +52,28 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
         return result;
     }
     match lang {
+        "Go Module" => {
+            for (i, line) in lines.iter().enumerate() {
+                let mut fields = line.split_whitespace();
+                if fields.next() == Some("module") {
+                    if let Some(name) = fields.next().filter(|name| !name.starts_with("//")) {
+                        let name = name.trim_matches(['"', '`']);
+                        if !name.is_empty() {
+                            out.push(simple(
+                                "module",
+                                name,
+                                &format!("module {name}"),
+                                i + 1,
+                                i + 1,
+                                line,
+                            ));
+                            break;
+                        }
+                    }
+                }
+            }
+            return result;
+        }
         "Dockerfile" => {
             let mut stages = lines
                 .iter()

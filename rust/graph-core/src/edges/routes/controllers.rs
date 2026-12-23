@@ -449,6 +449,8 @@ mod tests {
     #[test]
     fn class_and_method_annotations_compose() {
         for (path,lang,source,want) in [
+            ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet]\n[Route(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task/{id}"]),
+            ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet]\npublic void read() {}\n}",vec!["/api/task"]),
             ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task/{id}"]),
             ("Task.java","Java","@RequestMapping(\"/api\")\nclass TaskController {\n@GetMapping({\n\"/v1\",\n\"/v2\"\n})\nvoid read() {}\n}",vec!["/api/v1","/api/v2"]),
             ("Task.php","PHP","<?php\n#[Route('/api')]\nclass TaskController {\n#[Route('/read')]\npublic function read() {}\n}",vec!["/api/read"]),

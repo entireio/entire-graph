@@ -15,9 +15,9 @@ and honest unsupported/degraded coverage reporting.
 
 Current generated counts:
 
-- Supported language/filetype names: 185
+- Supported language/filetype names: 186 with Rust, 185 with Go
 - Semantic languages: 37
-- Inventory-only languages: 148
+- Inventory-only languages: 149 with Rust, 148 with Go
 
 ## Semantic Languages
 
@@ -87,6 +87,10 @@ do not count as calls.
 
 ## Inventory-Only Languages
 
+The Rust engine records the module declaration in each `go.mod` file as
+a Go Module symbol. It does not extract dependencies from the manifest.
+The Go engine uses these files only to resolve imports.
+
 - ABAP
 - ANTLR
 - ActionScript
@@ -141,6 +145,7 @@ do not count as calls.
 - GameMaker Language
 - Git Ignore
 - Gnuplot
+- Go Module
 - GraphQL
 - HTML
 - Hack

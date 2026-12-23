@@ -150,7 +150,12 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                     .clone()
             })
             .unwrap_or_default();
-        let name = e.name.rsplit('.').next().unwrap();
+        // Dots in a Go module path are part of the domain, not member access.
+        let name = if lang == "Go Module" {
+            e.name.as_str()
+        } else {
+            e.name.rsplit('.').next().unwrap()
+        };
         let aliases = if !matches!(lang.as_str(), "C" | "C++") {
             Vec::new()
         } else if type_like(&e.kind) {
