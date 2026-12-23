@@ -81,7 +81,11 @@ impl Calls<'_> {
             self.python_attributes(from, emit);
         }
         if let Some(from) = from.filter(|_| {
-            !self.bindings.is_empty() && extension(&self.source.path).eq_ignore_ascii_case("py")
+            !self.bindings.is_empty()
+                && matches!(
+                    extension(&self.source.path).to_ascii_lowercase().as_str(),
+                    "py" | "pyi"
+                )
         }) {
             self.python_selectors(index, from, &block, emit);
         }

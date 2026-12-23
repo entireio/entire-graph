@@ -696,34 +696,33 @@ async function shadow(work){ work() }"#,
 
     #[test]
     fn python_dotted_calls_prefer_implementation_over_stub() {
-        let files = [
-            ("mod.pyi", "def f() -> None: ...\nclass Box: ..."),
-            ("mod.py", "def f(): pass\nclass Box: pass"),
-            (
-                "app.py",
-                "import mod as m\nm.f()\ndef run(): m.f(); m.Box()",
-            ),
-        ];
-        for full in [false, true] {
-            let rows = snapshot(&files, full);
-            assert!(
-                !rows
-                    .iter()
-                    .any(|r| r.from_id.contains("app.py") && r.to_id.contains("mod.pyi")),
-                "{rows:?}"
-            );
-            assert!(has_edge(
-                &rows,
-                "CALLS",
-                "app.py:function:run",
-                "mod.py:function:f"
-            ));
-            assert!(has_edge(
-                &rows,
-                "CONSTRUCTS",
-                "app.py:function:run",
-                "mod.py:class:Box"
-            ));
+        for app in ["app.py", "app.pyi"] {
+            let files = [
+                ("mod.pyi", "def f() -> None: ...\nclass Box: ..."),
+                ("mod.py", "def f(): pass\nclass Box: pass"),
+                (app, "import mod as m\nm.f()\ndef run(): m.f(); m.Box()"),
+            ];
+            for full in [false, true] {
+                let rows = snapshot(&files, full);
+                assert!(
+                    !rows
+                        .iter()
+                        .any(|r| r.from_id.contains(app) && r.to_id.contains("mod.pyi")),
+                    "{rows:?}"
+                );
+                assert!(has_edge(
+                    &rows,
+                    "CALLS",
+                    &format!("{app}:function:run"),
+                    "mod.py:function:f"
+                ));
+                assert!(has_edge(
+                    &rows,
+                    "CONSTRUCTS",
+                    &format!("{app}:function:run"),
+                    "mod.py:class:Box"
+                ));
+            }
         }
     }
 

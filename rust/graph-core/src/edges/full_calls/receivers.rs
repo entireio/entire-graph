@@ -570,8 +570,11 @@ impl<'a> Calls<'a> {
         self.chains(idx, from, &stripped, emit);
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
-        let imports_enabled =
-            from.language != "Python" || extension(&from.file_path).eq_ignore_ascii_case("py");
+        let imports_enabled = from.language != "Python"
+            || matches!(
+                extension(&from.file_path).to_ascii_lowercase().as_str(),
+                "py" | "pyi"
+            );
         for call in calls.iter().filter(|_| imports_enabled) {
             let Some(binding) = self.bindings.get(call.receiver) else {
                 continue;
