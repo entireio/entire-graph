@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>bjmuf2lta</task-id>
+<tool-use-id>toolu_018pEgzCsUKzC4GF3ZQFsPAE</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/bjmuf2lta.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for review agents to finish" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b8nqj31o1</task-id>
+<tool-use-id>toolu_01FgXgnMEWezsn9dZAEzxPXB</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/b8nqj31o1.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait until CI checks finish on new head" completed (exit code 0)</summary>
+</task-notification>
