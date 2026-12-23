@@ -102,6 +102,31 @@ fn nested_owners() {
 }
 
 #[test]
+fn java_nested_bases_ignore_spacing_around_dots() {
+    let edges = fixture(
+        true,
+        &[(
+            "Client.java",
+            "Java",
+            "class Outer { static class Base { void ping() {} } }
+         class Child extends Outer . Base { void ping() {} }",
+        )],
+    );
+    for kind in ["EXTENDS", "INHERITS"] {
+        targets(&edges, "Child", kind, "Client.java:class:Base");
+    }
+    targets(&edges, "Child.ping", "OVERRIDES", "Base.ping");
+
+    check(
+        "Java",
+        "import good.Outer; class Child extends Outer . Base implements good . Outer . Task { public void ping() {} }",
+        "package good; class Outer { static class Base {} interface Task { void ping(); } }",
+        "package bad; class Outer { static class Base {} interface Task { void ping(); } }",
+        &[("EXTENDS", "Base"), ("IMPLEMENTS", "Task"), ("OVERRIDES", "ping")],
+    );
+}
+
+#[test]
 fn imported_bases_and_overrides() {
     let expected = [
         ("EXTENDS", "Base"),

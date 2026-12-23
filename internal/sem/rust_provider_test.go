@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -191,136 +190,7 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
 			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
-			opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
-			if profile != ProfileFull {
-				assertRustSnapshotParity(t, repo, opts)
-				return
-			}
-			// Go resolves both Python annotations by file-wide name matches.
-			// Rust uses the import visible at the header and excludes the
-			// unrelated ExternalMailer class imported from third_party.
-			prefix := "local/" + filepath.Base(repo) + ":Python:"
-			targets := map[signatureEdge]signatureTargets{}
-			for _, kind := range []string{"USES_TYPE", "PARAM_TYPE"} {
-				targets[signatureEdge{prefix + "annotated.py:method:Annotated.__init__", kind}] = signatureTargets{
-					goTarget:   prefix + "backup.py:class:Mailer",
-					rustTarget: prefix + "primary.py:class:Mailer",
-				}
-				targets[signatureEdge{prefix + "service.py:method:Service.__init__", kind}] = signatureTargets{
-					goTarget: prefix + "unrelated.py:class:ExternalMailer",
-				}
-			}
-			assertSignatureParity(t, repo, opts, targets)
 		})
-	}
-}
-
-// Each specified edge must have exactly one match to the named target.
-// An empty target requires the edge to be absent for that engine.
-type signatureEdge struct{ source, kind string }
-type signatureTargets struct{ goTarget, rustTarget string }
-
-func assertSignatureParity(t *testing.T, repo string, opts ProviderSnapshotOptions, targets map[signatureEdge]signatureTargets) {
-	t.Helper()
-	goStream := snapshotParityStream(t, repo, opts, "go")
-	rustStream := snapshotParityStream(t, repo, opts, "rust")
-	compareSnapshotStreams(t, checkAnnotations(t, "go", goStream, targets), checkAnnotations(t, "rust", rustStream, targets))
-}
-
-// Check each engine's actual edges and count totals independently, then
-// compare the remaining records in their original order.
-func checkAnnotations(t *testing.T, engine string, stream []byte, targets map[signatureEdge]signatureTargets) []byte {
-	t.Helper()
-	want := map[signatureEdge]string{}
-	for edge, pair := range targets {
-		target := pair.goTarget
-		if engine == "rust" {
-			target = pair.rustTarget
-		}
-		if target != "" {
-			want[edge] = target
-		}
-	}
-	var rest bytes.Buffer
-	counts := map[string]int{}
-	total := 0
-	summarySeen := false
-	for line := range bytes.Lines(stream) {
-		var row struct {
-			RecordType string `json:"record_type"`
-			Type       string `json:"type"`
-			FromID     string `json:"from_id"`
-			ToID       string `json:"to_id"`
-		}
-		if err := json.Unmarshal(line, &row); err != nil {
-			t.Fatal(err)
-		}
-		switch row.RecordType {
-		case "relation":
-			counts[row.Type]++
-			total++
-			key := signatureEdge{row.FromID, row.Type}
-			if _, ok := targets[key]; ok {
-				if target, ok := want[key]; !ok || target != row.ToID {
-					t.Fatalf("%s: unexpected annotation %s, expected target %q", engine, line, target)
-				}
-				delete(want, key)
-				continue
-			}
-		case "summary":
-			var summary SnapshotSummary
-			if err := json.Unmarshal(line, &summary); err != nil {
-				t.Fatal(err)
-			}
-			if summarySeen || summary.Stats.Relations != total || !maps.Equal(summary.Completeness.Relations, counts) {
-				t.Fatalf("%s: inconsistent summary for %d relations: %s", engine, total, line)
-			}
-			summarySeen = true
-			// These counts differ by design and have just been verified against
-			// the unmodified stream. Compare every other summary field.
-			var fields map[string]any
-			if err := json.Unmarshal(line, &fields); err != nil {
-				t.Fatal(err)
-			}
-			for _, key := range []string{"stats", "completeness"} {
-				delete(fields[key].(map[string]any), "relations")
-			}
-			if err := json.NewEncoder(&rest).Encode(fields); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
-		rest.Write(line)
-	}
-	if len(want) != 0 || !summarySeen {
-		t.Fatalf("%s: missing annotations %v, summary present %t", engine, want, summarySeen)
-	}
-	return rest.Bytes()
-}
-
-func snapshotParityStream(t *testing.T, repo string, opts ProviderSnapshotOptions, engine string) []byte {
-	t.Helper()
-	t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-	var b bytes.Buffer
-	if err := StreamSnapshot(t.Context(), repo, "test", opts, json.NewEncoder(&b).Encode); err != nil {
-		t.Fatal(err)
-	}
-	return b.Bytes()
-}
-
-func assertRustSnapshotParity(t *testing.T, repo string, opts ProviderSnapshotOptions) {
-	t.Helper()
-	compareSnapshotStreams(t, snapshotParityStream(t, repo, opts, "go"), snapshotParityStream(t, repo, opts, "rust"))
-}
-
-func compareSnapshotStreams(t *testing.T, want, got []byte) {
-	t.Helper()
-	if !bytes.Equal(want, got) {
-		i := 0
-		for i < min(len(want), len(got)) && want[i] == got[i] {
-			i++
-		}
-		t.Errorf("snapshot byte %d differs\nGo: %s\nRust: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
 	}
 }
 

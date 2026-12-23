@@ -55,7 +55,10 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
                     && name.starts_with('I')
                     && name.as_bytes().get(1).is_some_and(u8::is_ascii_uppercase);
                 let spelling = item.trim().trim_end_matches('{').trim();
-                out.push((spelling.to_owned(), extends && !interface));
+                // Compare qualified names by component even when the source
+                // leaves whitespace around a dot, as in Java's Outer . Base.
+                let spelling = re!(r"\s*\.\s*").replace_all(spelling, ".").into_owned();
+                out.push((spelling, extends && !interface));
             }
         }
     };

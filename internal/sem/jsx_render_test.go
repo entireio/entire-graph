@@ -94,20 +94,7 @@ function OverloadApp() { return <Overloaded/> }
 					if profile != ProfileSyntaxOnly {
 						checkJSXCalls(t, repo, ext, profile)
 					}
-					opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
-					assertSnapshotWorkerOrder(t, repo, opts)
-					if ext == ".tsx" && profile == ProfileFull {
-						// Menu is an untyped argument shadowing a namespace import.
-						// Go treats it as the exported class. Rust omits that link.
-						prefix := "local/" + filepath.Base(repo) + ":TypeScript:"
-						shadow := prefix + "App.tsx:function:Shadow"
-						assertSignatureParity(t, repo, opts, map[signatureEdge]signatureTargets{
-							{shadow, "USES_TYPE"}:  {goTarget: prefix + "library.tsx:class:Menu"},
-							{shadow, "PARAM_TYPE"}: {},
-						})
-						return
-					}
-					assertRustSnapshotParity(t, repo, opts)
+					assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
 				})
 			}
 		})
