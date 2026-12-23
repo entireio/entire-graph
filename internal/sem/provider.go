@@ -54,9 +54,9 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 33: fixed-form COBOL declarations exclude sequence and tail
-	// columns from signatures. This changes duplicate-name IDs emitted by
-	// the earlier Rust preview, which hashed those columns in unwrapped lines.
+	// Revision 33 invalidates cached Rust snapshots that list .cob files
+	// as inventory only or report Fortran as unsupported. The Rust preview
+	// extracts COBOL and Fortran symbols and relations from unchanged source.
 	//
 	// Revision 19: the Rust preview now uses the same quoted and unnamed
 	// SQL index IDs as Go. Rebuild snapshots with CockroachDB syntax support.
