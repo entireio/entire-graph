@@ -273,7 +273,7 @@ impl<'a> Index<'a> {
                 let ty = if ty.is_empty() {
                     ty
                 } else {
-                    self.type_at(t, i - 2)
+                    self.type_at(owner, t, i - 2)
                 };
                 let prev = bindings.insert(name.clone(), ty);
                 changes.push((name, prev));
@@ -281,8 +281,8 @@ impl<'a> Index<'a> {
             if i <= body || !t[i].is("(") {
                 continue;
             }
-            if t[i - 2].is("new") {
-                if let Some(to) = self.lookup(v.text).filter(|s| is_type(s)) {
+            if let Some(name) = self.constructed_type(owner, t, i) {
+                if let Some(to) = self.lookup(name).filter(|s| is_type(s)) {
                     add("CONSTRUCTS", Some(to), v);
                 }
                 continue;
@@ -294,8 +294,11 @@ impl<'a> Index<'a> {
                     j -= 1;
                 }
                 let obj = t[j];
-                if obj.is(")") && obj.pair >= 2 && t[obj.pair - 2].is("new") {
-                    receiver = t[obj.pair - 1].text;
+                if obj.is(")") {
+                    let Some(ty) = self.constructed_type(owner, t, obj.pair) else {
+                        continue;
+                    };
+                    receiver = ty;
                 } else if j >= 2 && t[j - 1].is(".") && t[j - 2].is("this") {
                     let Some(ty) = self.member_type(owner, obj.text) else {
                         continue;
@@ -309,7 +312,7 @@ impl<'a> Index<'a> {
                         .get(&obj.text.to_ascii_lowercase())
                         .copied()
                         .or_else(|| self.member_type(owner, obj.text))
-                        .unwrap_or(obj.text);
+                        .unwrap_or_else(|| self.type_at(owner, t, j));
                 }
             }
             let key = (
@@ -322,17 +325,43 @@ impl<'a> Index<'a> {
         }
     }
 
-    // A qualified type must resolve as a whole. Keep an unknown binding
-    // when its namespace is unavailable so the short name cannot leak in.
-    fn type_at<'s>(&self, tokens: &[Token<'s>], last: usize) -> &'s str
-    where
-        'a: 's,
-    {
-        let mut start = last;
+    fn type_start(tokens: &[Token<'_>], mut start: usize) -> usize {
         while start >= 2 && tokens[start - 1].is(".") && tokens[start - 2].ident() {
             start -= 2;
         }
+        start
+    }
+
+    fn constructed_type<'s>(&self, owner: &str, t: &[Token<'s>], open: usize) -> Option<&'s str>
+    where
+        'a: 's,
+    {
+        let last = open.checked_sub(1)?;
+        if !t[last].ident() {
+            return None;
+        }
+        let keyword = Self::type_start(t, last).checked_sub(1)?;
+        t[keyword].is("new").then(|| self.type_at(owner, t, last))
+    }
+
+    // A qualified type must resolve as a whole. Keep an unknown binding
+    // when its namespace is unavailable so the short name cannot leak in.
+    fn type_at<'s>(&self, owner: &str, tokens: &[Token<'s>], last: usize) -> &'s str
+    where
+        'a: 's,
+    {
+        let start = Self::type_start(tokens, last);
         if start == last {
+            let mut scope = owner;
+            while !scope.is_empty() {
+                let key = format!("{scope}.{}", tokens[last].text).to_ascii_lowercase();
+                match self.names.get(&key) {
+                    Some(Some(s)) if is_type(s) => return &s.qualified_name,
+                    Some(None) => return "",
+                    _ => {}
+                }
+                scope = scope.rsplit_once('.').map_or("", |(outer, _)| outer);
+            }
             return tokens[last].text;
         }
         let name: String = tokens[start..=last].iter().map(|t| t.text).collect();
@@ -355,7 +384,7 @@ impl<'a> Index<'a> {
             decl.windows(2)
                 .position(|w| w[1].is(name) && (w[0].ident() || w[0].is(">") || w[0].is("]")))
                 .filter(|&i| decl[i].ident())
-                .map_or("", |i| self.type_at(&decl, i)),
+                .map_or("", |i| self.type_at(owner, &decl, i)),
         )
     }
 }
@@ -431,6 +460,61 @@ mod tests {
                 ("B.run".into(), vec![5, 10, 12]),
                 ("C.done".into(), vec![6]),
                 ("A.ignore".into(), vec![9])
+            ]
+        );
+    }
+
+    #[test]
+    fn nested_types_take_precedence_in_declarations_and_constructors() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, text) in [
+            ("Worker.cls", "class Worker { void work() {} }"),
+            (
+                "Outer.cls",
+                r#"class Outer {
+                class Worker { void work() {} }
+                Worker stored;
+                void run(Worker arg) {
+                    arg.work();
+                    stored.work();
+                    new Worker().work();
+                    Outer.Worker w=new Outer.Worker();
+                    w.work();
+                    new Outer.Worker().work();
+                    new Missing.Worker().work();
+                }
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                content: text.as_bytes().to_vec(),
+                language: "Apex".into(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = Vec::new();
+        Index::new(&inv).resolve(&inv.files[1], &mut |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                let to = inv
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .find(|s| s.id == r.to_id)
+                    .unwrap();
+                edges.push((r.kind, to.qualified_name.clone(), r.evidence.len()));
+            }
+        });
+        assert_eq!(
+            edges,
+            [
+                ("CALLS".into(), "Outer.Worker.work".into(), 5),
+                ("CONSTRUCTS".into(), "Outer.Worker".into(), 3)
             ]
         );
     }
