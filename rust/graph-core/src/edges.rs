@@ -28,6 +28,7 @@ mod haskell;
 mod julia;
 mod markdown;
 mod ocaml;
+mod powershell;
 pub(crate) mod services;
 pub(crate) mod signature;
 mod sql_tables;
@@ -258,6 +259,7 @@ pub fn resolve_masked(
 
     let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
     let apex = apex::Index::new(inv);
+    let powershell = powershell::Index::new(inv);
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -295,6 +297,10 @@ pub fn resolve_masked(
         }
         if f.language == "Apex" {
             apex.resolve(f, emit);
+            continue;
+        }
+        if f.language == "PowerShell" {
+            powershell.resolve(f, emit);
             continue;
         }
         let source = String::from_utf8_lossy(&f.content);

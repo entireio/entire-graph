@@ -14,10 +14,10 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 186 languages and filetypes, including
-39 semantic and 147 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+The default Rust engine supports 187 languages and filetypes, including
+40 semantic and 147 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
 Markdown moves to inventory-only coverage, Arduino and Metal are listed
-separately, and Apex, Go Module and Verilog are omitted. This leaves
+separately, and Apex, Go Module, PowerShell and Verilog are omitted. This leaves
 37 semantic and 148 inventory-only languages for the Go engine.
 
 ## Semantic Languages
@@ -48,6 +48,7 @@ separately, and Apex, Go Module and Verilog are omitted. This leaves
 - Objective-C
 - PHP
 - Perl
+- PowerShell
 - Protocol Buffers
 - Python
 - R
@@ -138,6 +139,29 @@ and ambiguous names produce no edge. MDX support covers Markdown syntax only.
 To find sections that mention a function, run
 `entire graph neighbors --repo . --profile full --symbol LedgerAdd --direction in --relation X-ENTIRE:REFERENCES`.
 Use `entire graph def --repo . --file guide.md Ledger` to read a section.
+
+## PowerShell
+
+The [Rust engine](rust-engine.md) recognizes `.ps1`, `.psm1` and `.psd1`
+files by default. The Go fallback skips these files.
+
+The Rust engine indexes functions (including filters), classes, methods
+and enums. Fast and full profiles resolve static dot-sourcing and
+`Import-Module` within the repository, including `$PSScriptRoot` paths.
+Graph assumes the working directory is the repository root throughout
+execution. Relative paths such as `./helpers.ps1` use this directory even
+inside a dot-sourced script. `$PSScriptRoot` uses the directory of the
+script containing the reference. Runtime directory changes are not modeled.
+For a manifest import, the import edge targets the `.psd1` file. Graph
+follows a literal `RootModule` or `ModuleToProcess` to find functions.
+Without either key, Graph records the import without inferring a script.
+It follows top-level dot-sources transitively and applies static
+`Export-ModuleMember -Function` and `FunctionsToExport` restrictions to
+module imports. Dot-sourced scripts share their caller's scope. Lookup
+walks enclosing functions before file scope and compares command names
+case-insensitively. Graph skips external
+cmdlets, dynamic invocations and ambiguous targets. It never runs
+PowerShell or loads installed modules.
 
 ## Inventory-Only Languages
 

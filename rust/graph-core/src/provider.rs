@@ -165,6 +165,10 @@ pub(crate) fn run() -> io::Result<()> {
     for &index in &cached {
         let f = &mut inv.files[index];
         f.skip = false;
+        // The host caches declarations, but command nodes belong to the source view.
+        if !syntax_only && f.language == "PowerShell" {
+            f.powershell = crate::parse(f).powershell;
+        }
         if f.language == "Vue" {
             let view = crate::fallback::vue::view(&f.content);
             f.content = view.script;

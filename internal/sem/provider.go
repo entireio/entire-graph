@@ -962,7 +962,8 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	if spec.inventoryOnly {
 		return false
 	}
-	if spec.grammar != nil || spec.language == "Apex" || (spec.language == "Markdown" && RustEngineEnabled()) {
+	if spec.grammar != nil || spec.language == "Apex" || spec.language == "PowerShell" ||
+		(spec.language == "Markdown" && RustEngineEnabled()) {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -1083,6 +1084,12 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	// PowerShell resolves command nodes in the Rust companion independently
+	// of the generic call and import scans. It emits no CONSTRUCTS.
+	if language == "PowerShell" {
+		set["CALLS"] = true
+		set["IMPORTS"] = true
 	}
 	// Apex has its own Rust resolver, independent of the generic Go call scan.
 	// Full-profile PARAM_TYPE, RETURNS_TYPE and TESTS come from edges/signature.rs.

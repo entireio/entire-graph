@@ -425,6 +425,7 @@ fn tier(l: &str) -> &'static str {
             | "Markdown"
             | "Rust"
             | "Python"
+            | "PowerShell"
             | "Protocol Buffers"
             | "Bash"
             | "Perl"

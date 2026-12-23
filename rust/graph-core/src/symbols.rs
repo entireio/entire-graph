@@ -146,10 +146,31 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             lexical = open.last().copied();
             open.push(i);
         }
-        // Markdown headings use lexical nesting even when their text has dots.
-        let owner = match parent(&e.name) {
-            Some(p) if lang != "Markdown" => names.get(p).copied(),
-            _ => lexical,
+        let (owner, name) = if let Some(&owner) = file
+            .powershell
+            .as_ref()
+            .and_then(|script| script.owners.get(i))
+        {
+            // Remove only the enclosing declaration's qualification. Both
+            // the command itself and its parent can contain literal dots.
+            let name = owner
+                .and_then(|j| {
+                    e.name
+                        .strip_prefix(entities[j].name.as_str())?
+                        .strip_prefix('.')
+                })
+                .unwrap_or(&e.name);
+            (owner, name)
+        } else if matches!(lang.as_str(), "Go Module" | "Markdown") {
+            // Dots are literal in module paths and headings. Markdown
+            // sections follow their lexical nesting.
+            (lexical, e.name.as_str())
+        } else {
+            let owner = match parent(&e.name) {
+                Some(p) => names.get(p).copied(),
+                None => lexical,
+            };
+            (owner, e.name.rsplit('.').next().unwrap())
         };
         let container_id = owner
             .map(|j| {
@@ -159,12 +180,6 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                     .clone()
             })
             .unwrap_or_default();
-        // Dots are part of Markdown headings and Go module paths.
-        let name = if matches!(lang.as_str(), "Go Module" | "Markdown") {
-            e.name.as_str()
-        } else {
-            e.name.rsplit('.').next().unwrap()
-        };
         let aliases = if !matches!(lang.as_str(), "C" | "C++") {
             Vec::new()
         } else if type_like(&e.kind) {

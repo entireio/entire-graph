@@ -80,6 +80,17 @@ func TestEngineSelection(t *testing.T) {
 			caps.OptionalLocalOnlyFeatures["rust_markdown_section_identities"] != wantRust {
 			t.Errorf("engine %q companion %q: expected Rust routing enabled=%t", test.engine, test.binary, wantRust)
 		}
+		for _, ext := range []string{".ps1", ".psm1", ".psd1"} {
+			if Supported("deploy"+strings.ToUpper(ext)) != wantRust || slices.Contains(caps.SupportedFileExtensions, ext) != wantRust {
+				t.Errorf("engine %q companion %q: expected %s enabled=%t", test.engine, test.binary, ext, wantRust)
+			}
+		}
+		if slices.Contains(caps.SemanticLanguages, "PowerShell") != wantRust ||
+			slices.Contains(caps.InventoryOnlyLanguages, "PowerShell") ||
+			slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "CALLS") != wantRust ||
+			slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "IMPORTS") != wantRust {
+			t.Errorf("engine %q companion %q: expected PowerShell enabled=%t", test.engine, test.binary, wantRust)
+		}
 		got, err := rustEnginePath()
 		if got != test.want || (err != nil) != test.invalid {
 			t.Errorf("engine %q companion %q resolved to %q, err=%v", test.engine, test.binary, got, err)

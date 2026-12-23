@@ -145,7 +145,7 @@ var languageMatrixLanguages = map[string]string{
 	"erlang": "Erlang", "fsharp": "F#", "go": "Go", "groovy": "Groovy", "haskell": "Haskell",
 	"hcl": "HCL", "java": "Java", "javascript": "JavaScript", "julia": "Julia",
 	"kotlin": "Kotlin", "lua": "Lua", "markdown": "Markdown", "objc": "Objective-C", "ocaml": "OCaml",
-	"perl": "Perl", "php": "PHP", "protobuf": "Protocol Buffers", "python": "Python",
+	"perl": "Perl", "php": "PHP", "powershell": "PowerShell", "protobuf": "Protocol Buffers", "python": "Python",
 	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "sql": "SQL",
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
 	"zsh": "Zsh",
@@ -159,6 +159,9 @@ func engineLanguageMatrix() []languageFixture {
 		}, languageFixture{
 			dir: "markdown", symbols: []string{"section:Ledger", "section:Débits"},
 			relations: []string{"DEFINES", "X-ENTIRE:REFERENCES"},
+		}, languageFixture{
+			dir: "powershell", symbols: []string{"function:Invoke-Deploy", "function:Select-Ready", "function:Get-State", "function:Send-Job", "class:Runner", "method:Run", "enum:Stage"},
+			relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
 		})
 	}
 	return languageMatrix
@@ -376,6 +379,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 			if tier.heading == "## Semantic Languages" {
 				delete(documented, "Markdown")
 				delete(documented, "Apex")
+				delete(documented, "PowerShell")
 			} else {
 				documented["Markdown"] = true
 			}

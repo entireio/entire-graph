@@ -3917,6 +3917,9 @@ var rustLanguageExtensions = map[string]languageSpec{
 	// Rust inspects .cls content before emitting a file or parsing a change.
 	".cls":     {language: "Apex"},
 	".trigger": {language: "Apex"},
+	".ps1":     {language: "PowerShell"},
+	".psm1":    {language: "PowerShell"},
+	".psd1":    {language: "PowerShell"},
 	".luau":    treeSitterLanguages[".lua"],
 	".ets":     treeSitterLanguages[".ts"],
 	".cu":      treeSitterLanguages[".cpp"],
