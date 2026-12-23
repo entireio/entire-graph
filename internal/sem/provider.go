@@ -54,6 +54,8 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 34 adds symbols for Pascal and Delphi files.
+	//
 	// Revision 33 invalidates cached Rust snapshots that list .cob files
 	// as inventory only or report Fortran as unsupported. The Rust engine
 	// extracts COBOL and Fortran symbols and relations from unchanged source.
@@ -172,7 +174,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "33"
+	IdentityRevision     = "34"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -998,6 +1000,7 @@ func RustComponentLanguage(language string) bool {
 // additional relations when the Rust engine is selected.
 var rustSemanticSupport = func() map[string][]string {
 	support := map[string][]string{
+		"Pascal":            {"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"},
 		"COBOL":             {"CALLS", "IMPORTS"},
 		"Fortran":           {"CALLS", "IMPORTS"},
 		"Visual Basic .NET": {"CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},

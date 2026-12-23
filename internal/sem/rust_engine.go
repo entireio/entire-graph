@@ -73,7 +73,13 @@ func (r languageRouter) supports(path string) bool {
 
 // The Rust companion may decline ambiguous extensions after inspecting the source.
 func rustMayDeclineSource(path, language string) bool {
-	return (language == "Apex" && strings.EqualFold(filepath.Ext(path), ".cls")) || sharedScriptExtension(path, language)
+	return (language == "Apex" && strings.EqualFold(filepath.Ext(path), ".cls")) ||
+		pascalInclude(path, language) ||
+		sharedScriptExtension(path, language)
+}
+
+func pascalInclude(path, language string) bool {
+	return language == "Pascal" && strings.EqualFold(filepath.Ext(path), ".inc")
 }
 
 // Shared script suffixes also require markers on oversized or skipped inputs.

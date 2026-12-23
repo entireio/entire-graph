@@ -83,7 +83,9 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         let language = String::from_utf8(field(&mut input, 64)?)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let content = field(&mut input, 4 << 20)?;
-        let language = if language == "V" && path.to_ascii_lowercase().ends_with(".v") {
+        let language = if (language == "V" && path.to_ascii_lowercase().ends_with(".v"))
+            || (language == "Puppet" && path.to_ascii_lowercase().ends_with(".pp"))
+        {
             crate::inventory::classify_content(&language, &content).to_owned()
         } else {
             language
@@ -96,6 +98,8 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         };
         let unclassified = (file.language == "Apex"
             && crate::syntax::apex::unrelated_class(&file.path, &file.content))
+            || (file.language == "Pascal"
+                && crate::pascal::unrelated_include(&file.path, &file.content))
             || crate::fallback::scripts::unclassified(&file.path, &file.language, &file.content);
         // Raw changes always need the full grammar, including C/C++.
         let mut parsed = match file.language.as_str() {

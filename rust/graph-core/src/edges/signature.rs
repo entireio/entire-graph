@@ -263,6 +263,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut files: Vec<_> = inv
         .files
         .iter()
+        // Pascal uses a language-specific resolver. The generic signature
+        // pass guesses return types before the name and ignores unit scope.
+        .filter(|f| f.language != "Pascal")
         .filter(|f| {
             f.symbols.iter().any(|s| {
                 matches!(s.kind.as_str(), "function" | "method")

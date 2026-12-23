@@ -378,6 +378,7 @@ pub fn resolve_masked(
         }
     }
     let fsharp = fsharp::Project::new(inv);
+    let pascal = crate::pascal::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
         .iter()
@@ -420,6 +421,10 @@ pub fn resolve_masked(
             pending.flush(index_file - 1, emit);
         }
         if original.skip || matches!(original.language.as_str(), "Verilog" | "SystemVerilog") {
+            continue;
+        }
+        if original.language == "Pascal" {
+            pascal.scan(original, emit);
             continue;
         }
         if original.language == "Apex" {

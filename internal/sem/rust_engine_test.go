@@ -129,6 +129,13 @@ func TestEngineSelection(t *testing.T) {
 			slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "IMPORTS") != wantRust {
 			t.Errorf("engine %q companion %q: expected PowerShell enabled=%t", test.engine, test.binary, wantRust)
 		}
+		if Supported("Main.DFM") != wantRust ||
+			slices.Contains(caps.SemanticLanguages, "Pascal") != wantRust ||
+			slices.Contains(caps.InventoryOnlyLanguages, "Pascal") == wantRust ||
+			InventoryOnlyLanguage("Pascal") == wantRust ||
+			slices.Contains(caps.RelationSupportByLanguage["Pascal"], "CALLS") != wantRust {
+			t.Errorf("engine %q companion %q: expected Pascal enabled=%t", test.engine, test.binary, wantRust)
+		}
 		for ext, lang := range map[string]string{
 			".cbl": "COBOL", ".cob": "COBOL", ".cobol": "COBOL", ".cpy": "COBOL",
 			".f": "Fortran", ".f90": "Fortran", ".f95": "Fortran", ".f03": "Fortran", ".f08": "Fortran",

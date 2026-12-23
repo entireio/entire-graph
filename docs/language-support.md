@@ -15,9 +15,9 @@ competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
 The default Rust engine supports 192 languages and filetypes, including
-57 semantic and 135 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, COBOL, Common Lisp, GDScript, Markdown, MSBuild Project, Razor,
-Solidity, Svelte and Visual Basic .NET move to inventory-only coverage.
+58 semantic and 134 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, COBOL, Common Lisp, GDScript, Markdown, MSBuild Project, Pascal,
+Razor, Solidity, Svelte and Visual Basic .NET move to inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
 and omits Apex, Fortran, Go Module, Liquid, PowerShell, Robot Framework,
 SystemVerilog, Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
@@ -59,6 +59,7 @@ for the Go engine.
 - OCaml
 - Objective-C
 - PHP
+- Pascal
 - Perl
 - PowerShell
 - Protocol Buffers
@@ -325,6 +326,24 @@ so that `CONTAINS` remains scoped to a single file.
 Only literal paths in the indexed repository resolve. The parser does
 not execute builds, evaluate MSBuild expressions or resolve NuGet packages.
 
+## Pascal
+
+The default Rust engine extracts units, programs, packages, classes, records,
+interfaces, procedures, functions and methods from `.pas`, `.dpr`, `.dpk`,
+`.lpr` and `.inc`. It uses declaration syntax to distinguish Free Pascal
+`.pp` files from Puppet manifests and leaves unrelated `.inc` files
+unclassified. The legacy Go engine inventories `.pas` as Pascal and `.pp`
+as Puppet.
+
+Rust follows `uses` in both sections, including qualified unit names, and
+resolves calls by scope and receiver type. Implementation-only routines stay
+local to their unit. Nested routines and generic methods keep their qualified
+names. The full profile also links classes to bases and interfaces. Text
+Delphi and Lazarus forms (`.dfm`, `.lfm`) reference their class via
+`USES_TYPE` and name their event handlers via `CALLS`. Binary forms are
+reported as partial failures. The scanner assumes no conditional symbols
+are defined and does not expand include files or evaluate compiler expressions.
+
 ## Inventory-Only Languages
 
 The Rust engine records the module declaration in each `go.mod` file as
@@ -413,7 +432,6 @@ The Go engine uses these files only to resolve imports.
 - Nu
 - Objective-C++
 - OpenSCAD
-- Pascal
 - Patch
 - Pico-8
 - Pip Requirements

@@ -3943,6 +3943,14 @@ var rustLanguageExtensions = map[string]languageSpec{
 	".mts":      treeSitterLanguages[".ts"],
 	".cts":      treeSitterLanguages[".ts"],
 	".pyi":      treeSitterLanguages[".py"],
+	// The companion checks .inc content and may refine a Puppet .pp file to Pascal.
+	".pas": {language: "Pascal"},
+	".dpr": {language: "Pascal"},
+	".dpk": {language: "Pascal"},
+	".lpr": {language: "Pascal"},
+	".inc": {language: "Pascal"},
+	".dfm": {language: "Pascal"},
+	".lfm": {language: "Pascal"},
 	// Rust inspects .cls content before emitting a file or parsing a change.
 	".cls":       {language: "Apex"},
 	".trigger":   {language: "Apex"},
@@ -3977,7 +3985,7 @@ func languageForPath(path string) (languageSpec, bool) {
 // language for diagnostics or health when there is no source to inspect.
 func (r languageRouter) forPath(path string) (languageSpec, bool) {
 	spec, ok := languageForPathWithEngine(path, r)
-	if sharedScriptExtension(path, spec.language) {
+	if pascalInclude(path, spec.language) || sharedScriptExtension(path, spec.language) {
 		return languageSpec{}, false
 	}
 	return spec, ok

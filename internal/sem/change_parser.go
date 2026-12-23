@@ -178,9 +178,9 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		return nil, "", ParseStatus{}, err
 	}
 	w.sequence++
-	// Rust can refine V to Verilog after reading a .v file. Shared suffixes
-	// may instead be reported as unclassified.
-	validLanguage := reply.Language == language || (language == "V" && strings.HasSuffix(strings.ToLower(path), ".v") && reply.Language == "Verilog")
+	// The companion can refine shared .v and .pp suffixes after reading the source.
+	validLanguage := reply.Language == language || (language == "V" && strings.HasSuffix(strings.ToLower(path), ".v") && reply.Language == "Verilog") ||
+		(language == "Puppet" && strings.HasSuffix(strings.ToLower(path), ".pp") && reply.Language == "Pascal")
 	if reply.Sequence != w.sequence || !validLanguage || reply.Entities == nil ||
 		reply.Failures == nil || reply.Warnings == nil || len(reply.Failures)+len(reply.Warnings) > 1 {
 		return nil, "", ParseStatus{}, errors.New("invalid --parse-v2 response")

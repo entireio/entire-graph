@@ -155,7 +155,8 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		// Shared extensions require evidence even when we cannot parse the
 		// file. An unavailable prefix is a read failure, not a negative match.
 		prefixOK := true
-		if isOversize && sharedScriptExtension(path, pathSpec.language) {
+		include := pascalInclude(path, pathSpec.language)
+		if isOversize && (include || sharedScriptExtension(path, pathSpec.language)) {
 			prefix := over.Prefix
 			prefixOK = prefix != ""
 			if !prefixOK && sc.readPrefix != nil {
@@ -165,7 +166,10 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 				}
 				prefixOK = prefixOK && prefix != ""
 			}
-			if prefixOK && !scriptPrefixMatches(path, pathSpec.language, prefix, over.Bytes) {
+			if include && prefixOK {
+				// The companion classifies .inc even when parsing is skipped.
+				result.source = prefix[:min(len(prefix), shebangSniffLimit)]
+			} else if prefixOK && !scriptPrefixMatches(path, pathSpec.language, prefix, over.Bytes) {
 				return result
 			}
 		}
@@ -263,7 +267,9 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		result.hasPrecomputedImports = true
 	}
 	if maxParseBytes > 0 && len(contentBytes) > maxParseBytes {
-		if !scriptContentMatches(path, language, content) {
+		if pascalInclude(path, language) {
+			result.source = content[:min(len(content), shebangSniffLimit)]
+		} else if !scriptContentMatches(path, language, content) {
 			return result
 		}
 		result.language = language
@@ -284,7 +290,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		result.source = content
 	}
 	if looksMinified(content) {
-		// Skipped files bypass content classification in the Rust companion.
+		// The host checks shared script extensions. The companion checks .inc.
 		if forRust && !scriptContentMatches(path, language, content) {
 			return providerFileResult{index: index, path: path}
 		}

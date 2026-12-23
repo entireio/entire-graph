@@ -147,7 +147,7 @@ var languageMatrixLanguages = map[string]string{
 	"erlang": "Erlang", "fsharp": "F#", "go": "Go", "groovy": "Groovy", "haskell": "Haskell",
 	"hcl": "HCL", "java": "Java", "javascript": "JavaScript", "julia": "Julia",
 	"kotlin": "Kotlin", "lua": "Lua", "markdown": "Markdown", "objc": "Objective-C", "ocaml": "OCaml",
-	"perl": "Perl", "php": "PHP", "powershell": "PowerShell", "protobuf": "Protocol Buffers", "python": "Python",
+	"pascal": "Pascal", "perl": "Perl", "php": "PHP", "powershell": "PowerShell", "protobuf": "Protocol Buffers", "python": "Python",
 	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "solidity": "Solidity", "sql": "SQL",
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
 	"zsh": "Zsh", "verilog": "Verilog", "systemverilog": "SystemVerilog",
@@ -169,6 +169,9 @@ func engineLanguageMatrix() []languageFixture {
 			dir: "cobol", symbols: []string{"program:LEDGER", "section:MAIN", "paragraph:POST-ENTRY", "program:CHECKER", "copybook:ENTRY"}, relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
 		}, languageFixture{
 			dir: "fortran", symbols: []string{"module:ledger", "program:main", "subroutine:post", "function:amount", "type:entry", "interface:check", "subroutine:audit"}, relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
+		}, languageFixture{
+			dir: "pascal", symbols: []string{"unit:Main", "program:Desk", "package:Widgets", "class:TMain", "record:TPoint", "interface:IView", "procedure:Refresh", "function:Value", "method:Click", "form:MainForm"},
+			relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS", "EXTENDS", "IMPLEMENTS", "USES_TYPE"},
 		}, languageFixture{
 			dir: "common-lisp", symbols: []string{"package:ledger", "function:add", "macro:twice", "generic:total", "method:total", "class:account", "struct:entry", "system:ledger", "function:double", "function:report"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
 		}, languageFixture{
@@ -437,6 +440,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				delete(documented, "Blade")
 				delete(documented, "Liquid")
 				delete(documented, "Solidity")
+				delete(documented, "Pascal")
 				for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework"} {
 					delete(documented, language)
 				}
@@ -446,6 +450,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				documented["COBOL"] = true
 				documented["Markdown"] = true
 				documented["Solidity"] = true
+				documented["Pascal"] = true
 				documented["Common Lisp"], documented["GDScript"], documented["DM"] = true, true, true
 				documented["Blade"], documented["Razor"] = true, true
 			}
