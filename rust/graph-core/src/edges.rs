@@ -29,6 +29,7 @@ mod ocaml;
 pub(crate) mod services;
 pub(crate) mod signature;
 mod swift_exposure;
+mod templates;
 mod vue;
 
 fn resolved_call(
@@ -164,6 +165,7 @@ pub fn resolve_masked(
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
     let modules = modules::Modules::new(inv);
+    let templates = templates::Index::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
     let mut vue_scripts = std::mem::take(&mut vue.scripts);
@@ -279,6 +281,13 @@ pub fn resolve_masked(
             continue;
         }
         let source = String::from_utf8_lossy(&f.content);
+        if matches!(f.language.as_str(), "Blade" | "Liquid" | "Razor") {
+            if f.language == "Razor" {
+                imports::scan(f, &source, &modules, emit);
+            }
+            templates.resolve(f, &source, inv.full, emit);
+            continue;
+        }
         let (bindings, mut stores, tests) =
             if let Some((bindings, stores, tests, imports)) = prepared.remove(f.path.as_str()) {
                 imports.into_iter().for_each(&mut *emit);

@@ -1,0 +1,96 @@
+package sem
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestTemplateSelectionRequiresCompanion(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
+	if RustEngineEnabled() || Supported("view.cshtml") || Supported("home.liquid") || !InventoryOnlyLanguage("Razor") || !InventoryOnlyLanguage("Blade") {
+		t.Fatal("invalid companion enabled Rust template support")
+	}
+	for _, language := range []string{"Razor", "Blade", "Liquid"} {
+		if slices.Contains(Capabilities().SemanticLanguages, language) {
+			t.Fatalf("invalid companion advertised %s", language)
+		}
+	}
+}
+
+// Pin the Go inventory contract separately from the Rust graph. The retained
+// document IDs let existing references survive promotion to semantic support.
+func TestTemplateEngineContracts(t *testing.T) {
+	repo := t.TempDir()
+	for path, src := range map[string]string{
+		"Home.razor":            "@inject Store Cart\n<Card />\n@code { void Save() { Cart.Update(); } }\n",
+		"Card.razor":            "<div>Card</div>",
+		"Page.cshtml":           "@using App\n@model App.Customer\n@functions { void Show() {} }\n",
+		"Store.cs":              "namespace App { class Store { public void Update() {} } class Customer {} }\n",
+		"views/home.blade.php":  "@include('part')",
+		"views/part.blade.php":  "<div>Part</div>",
+		"templates/home.liquid": "{% render 'card' %}",
+		"snippets/card.liquid":  "Card",
+	} {
+		writeFile(t, repo, path, src)
+	}
+	for _, engine := range overlayEngines() {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			rust := engine == "rust"
+			caps := Capabilities()
+			for _, language := range []string{"Razor", "Blade", "Liquid"} {
+				if slices.Contains(caps.SemanticLanguages, language) != rust ||
+					slices.Contains(caps.InventoryOnlyLanguages, language) != (!rust && language != "Liquid") ||
+					slices.Contains(caps.RelationSupportByLanguage[language], "CALLS") != rust {
+					t.Fatalf("%s template tier mismatch for %s", engine, language)
+				}
+			}
+			for _, ext := range []string{".liquid", ".cshtml"} {
+				if Supported("file"+ext) != rust || slices.Contains(caps.SupportedFileExtensions, ext) != rust {
+					t.Fatalf("wrong support for %s", ext)
+				}
+			}
+			snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
+			if err != nil {
+				t.Fatal(err)
+			}
+			header := snap.Header
+			if len(header.PartialFailures) != 0 || header.Completeness.Health.Status != "ok" {
+				t.Fatalf("health %+v failures %+v", header.Completeness.Health, header.PartialFailures)
+			}
+			var ids []string
+			for _, s := range snap.Symbols {
+				ids = append(ids, strings.TrimPrefix(s.ID, header.RepoKey+":"))
+			}
+			for _, id := range []string{"Razor:Home.razor:document:Home", "Blade:views/home.blade.php:document:home.blade"} {
+				if !slices.Contains(ids, id) {
+					t.Errorf("missing %s in %v", id, ids)
+				}
+			}
+			for _, id := range []string{"Razor:Home.razor:method:Home.Save", "Razor:Page.cshtml:method:Page.Show", "Liquid:templates/home.liquid:document:home"} {
+				if slices.Contains(ids, id) != rust {
+					t.Errorf("unexpected %s support for %s in %v", engine, id, ids)
+				}
+			}
+			for _, edge := range []struct{ kind, from, to string }{
+				{"CALLS", ":document:Home", ":document:Card"},
+				{"CALLS", ":method:Home.Save", ":method:Store.Update"},
+				{"IMPORTS", ":file:Page.cshtml", ":file:Store.cs"},
+				{"USES_TYPE", ":document:Page", ":class:Customer"},
+				{"USES_TYPE", ":document:Home", ":class:Store"},
+				{"CALLS", ":document:home.blade", ":document:part.blade"},
+				{"CALLS", ":document:home", ":document:card"},
+			} {
+				found := slices.ContainsFunc(snap.Relations, func(r RelationRecord) bool {
+					return r.Type == edge.kind && strings.HasSuffix(r.FromID, edge.from) && strings.HasSuffix(r.ToID, edge.to)
+				})
+				if found != rust {
+					t.Errorf("edge %+v present=%v in %s: %v", edge, found, engine, snap.Relations)
+				}
+			}
+		})
+	}
+}

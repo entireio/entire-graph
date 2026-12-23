@@ -13,7 +13,7 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts:
+The Go engine reports the following counts.
 
 - Supported language/filetype names: 185
 - Semantic languages: 37
@@ -84,6 +84,30 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
+
+## Additional Semantic Languages in the Rust Preview
+
+- Blade
+- Liquid
+- Razor
+
+With the Rust companion selected, Graph supports 186 languages and filetypes.
+Of these, 40 have semantic extraction and 146 have inventory coverage.
+The inventory list below reflects Go. Rust keeps the existing document IDs
+for Blade and Razor. The short name of a Blade view excludes `.blade.php`.
+
+Razor (`.razor`, `.cshtml`) parses `@code` and `@functions` declarations
+as C# with original source positions. The full profile resolves
+`@inject` and `@model` types, calls on those receivers, and uniquely named
+Razor component tags. Namespace imports from `@using` follow C# rules.
+
+Blade resolves literal `@extends`, `@include` and `@component` view names,
+including dot-separated directories. An `<x-name>` tag looks for a class
+under `View/Components` and then a view under `views/components`.
+
+Liquid (`.liquid`) resolves literal `render` and `include` tags to
+snippets and `section` tags to sections. Dynamic template
+names, ambiguous targets and expressions inside markup are outside this scope.
 
 ## Inventory-Only Languages
 

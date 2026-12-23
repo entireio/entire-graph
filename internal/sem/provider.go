@@ -947,7 +947,7 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	if spec.inventoryOnly {
 		return false
 	}
-	if spec.grammar != nil {
+	if spec.grammar != nil || rustTemplateLanguage(spec.language) {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -1016,6 +1016,11 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
+	if RustEngineEnabled() {
+		for ext, language := range rustTemplateExtensions {
+			specs[ext] = languageSpec{language: language}
+		}
+	}
 	return specs
 }
 
@@ -1035,6 +1040,15 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	// Templates have a dedicated resolver, independent of the generic Go
+	// call scanner and its constructor pass.
+	if !spec.inventoryOnly && rustTemplateLanguage(language) {
+		set["CALLS"] = true
+		if language == "Razor" {
+			set["USES_TYPE"] = true
+			set["IMPORTS"] = true
+		}
 	}
 	if importCapable {
 		set["IMPORTS"] = true

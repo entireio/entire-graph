@@ -35,6 +35,15 @@ fn project_prefixes(file: &File, prefixes: &mut HashSet<String>) {
     }
 }
 
+pub(crate) fn namespace(source: &str) -> Option<&str> {
+    Some(
+        re!(r"(?m)^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\s*(?:[;{]|$)")
+            .captures(source)?
+            .get(1)?
+            .as_str(),
+    )
+}
+
 impl Registry {
     pub fn new(inv: &Inventory) -> Self {
         let mut registry = Self::default();
@@ -58,12 +67,10 @@ impl Registry {
                 continue;
             }
             let source = String::from_utf8_lossy(&f.content);
-            let Some(cap) = re!(r"(?m)^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\s*(?:[;{]|$)")
-                .captures(&source)
-            else {
+            let Some(name) = namespace(&source) else {
                 continue;
             };
-            let name = normalize(&cap[1]);
+            let name = normalize(name);
             add(name.clone(), i, false);
             for prefix in &prefixes {
                 if prefix.is_empty()

@@ -3915,10 +3915,16 @@ func languageForPath(path string) (languageSpec, bool) {
 	if base == "kustomization.yaml" || base == "kustomization.yml" || base == "kustomization" {
 		return languageSpec{language: "Kustomize"}, true
 	}
+	ext := filepath.Ext(base)
 	if spec, ok := inventoryLanguageForSuffix(base); ok {
+		if rustTemplateLanguage(spec.language) && RustEngineEnabled() {
+			spec.inventoryOnly = false
+		}
 		return spec, true
 	}
-	ext := strings.ToLower(filepath.Ext(path))
+	if language, ok := rustTemplateExtensions[ext]; ok && RustEngineEnabled() {
+		return languageSpec{language: language}, true
+	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true
 	}

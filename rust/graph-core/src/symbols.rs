@@ -150,7 +150,13 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                     .clone()
             })
             .unwrap_or_default();
-        let name = e.name.rsplit('.').next().unwrap();
+        // Keep the inventory compound ID, but present the view's actual
+        // name instead of the second half of its compound extension.
+        let name = if lang == "Blade" && e.kind == "document" {
+            e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view)
+        } else {
+            e.name.rsplit('.').next().unwrap()
+        };
         let aliases = if !matches!(lang.as_str(), "C" | "C++") {
             Vec::new()
         } else if type_like(&e.kind) {

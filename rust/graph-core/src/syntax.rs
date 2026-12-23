@@ -566,6 +566,20 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
     parse_masked(path, src, masked, lang, grammar, 0, inline_vue)
 }
 
+// The synthetic class occupies exactly one line, so the same offset
+// correction as protobuf maps declarations and diagnostics back to Razor.
+pub(crate) fn razor_members(path: &str, src: &[u8]) -> Parsed {
+    parse_masked(
+        path,
+        src,
+        mask::csharp(src).into(),
+        Language::CSharp,
+        unsafe { tree_sitter_c_sharp() },
+        1,
+        false,
+    )
+}
+
 pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
     parse_masked(
         path,
