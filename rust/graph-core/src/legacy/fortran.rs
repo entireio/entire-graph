@@ -9,9 +9,13 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
             line.trim().is_empty()
                 || line.trim_start().starts_with('!')
                 || line.starts_with(['c', 'C', '*'])
-                || line
-                    .get(..5)
-                    .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit() || b == b' '))
+                || line.get(..5).is_some_and(|label| {
+                    // A fixed-form continuation cannot also have a label.
+                    // In "10   call foo" column 6 starts the statement.
+                    label.bytes().all(|b| b.is_ascii_digit() || b == b' ')
+                        && (label.trim().is_empty()
+                            || matches!(line.as_bytes().get(5), None | Some(b' ' | b'0')))
+                })
         });
     let mut statement = String::new();
     let mut start = 0;
@@ -293,6 +297,14 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         }
         return;
     }
+    if re!(r"^common(?:\s+[a-z]|\s*/)").is_match(&lower) {
+        // COMMON may start with unnamed objects and contain several
+        // /block/ groups, with or without a comma between groups.
+        for objects in split_top_level(&lower["common".len()..], '/').step_by(2) {
+            declare_objects(objects, line, owner, None, None, src);
+        }
+        return;
+    }
     // An array reference has the same spelling as a function call.
     let data_decl = re!(
         r"^(?:integer|logical|real|double\s+precision|complex|character|dimension|type|class)\b"
@@ -331,32 +343,43 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
                 _ => {}
             }
         }
-        for field in declaration_fields(vars) {
-            if let Some(name) = re!(r"^\s*([a-z]\w*)\s*(\()?").captures(field) {
-                if let Some(binding) = binding.or(name.get(2).map(|_| Binding::Array)) {
-                    src.refs
-                        .bindings
-                        .entry(owner)
-                        .or_default()
-                        .entry(name[1].into())
-                        .or_insert(binding);
-                }
-                // Scan bounds, lengths and initializers, excluding the
-                // declared name itself (work(width()) only calls width).
-                expression_calls(&field[name.get(1).unwrap().end()..], line, src);
-                if let Some(public) = visibility {
-                    src.refs
-                        .access
-                        .entry(owner)
-                        .or_default()
-                        .public_names
-                        .insert(name[1].into(), public);
-                }
-            }
-        }
+        declare_objects(vars, line, owner, binding, visibility, src);
         return;
     }
     statement_calls(&lower, line, src);
+}
+
+fn declare_objects(
+    vars: &str,
+    line: usize,
+    owner: usize,
+    binding: Option<Binding>,
+    visibility: Option<bool>,
+    src: &mut Source,
+) {
+    for field in declaration_fields(vars) {
+        if let Some(name) = re!(r"^\s*([a-z]\w*)\s*(\()?").captures(field) {
+            if let Some(binding) = binding.or(name.get(2).map(|_| Binding::Array)) {
+                src.refs
+                    .bindings
+                    .entry(owner)
+                    .or_default()
+                    .entry(name[1].into())
+                    .or_insert(binding);
+            }
+            // Scan bounds, lengths and initializers, excluding the
+            // declared name itself (work(width()) only calls width).
+            expression_calls(&field[name.get(1).unwrap().end()..], line, src);
+            if let Some(public) = visibility {
+                src.refs
+                    .access
+                    .entry(owner)
+                    .or_default()
+                    .public_names
+                    .insert(name[1].into(), public);
+            }
+        }
+    }
 }
 
 fn selector_calls<'a>(rest: &'a str, line: usize, src: &mut Source) -> &'a str {
@@ -407,6 +430,10 @@ fn expression_calls(text: &str, line: usize, src: &mut Source) {
 
 // Commas inside dimensions and array constructors do not split the declaration.
 fn declaration_fields(text: &str) -> impl Iterator<Item = &str> {
+    split_top_level(text, ',')
+}
+
+fn split_top_level(text: &str, separator: char) -> impl Iterator<Item = &str> {
     let mut depth = 0usize;
     text.split(move |c| {
         match c {
@@ -414,7 +441,7 @@ fn declaration_fields(text: &str) -> impl Iterator<Item = &str> {
             ')' | ']' => depth = depth.saturating_sub(1),
             _ => {}
         }
-        c == ',' && depth == 0
+        c == separator && depth == 0
     })
 }
 

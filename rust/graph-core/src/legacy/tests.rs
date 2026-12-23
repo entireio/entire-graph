@@ -1159,3 +1159,87 @@ fn fortran_io_control_lists_scan_nested_expressions() {
         assert_eq!(edges[0].to_id, inv.files[1].symbols[1].id);
     }
 }
+
+#[test]
+fn fortran_labelled_statements_keep_their_verb_and_line() {
+    for (path, indent, gap) in [
+        ("free.f90", "", " "),
+        ("unpadded.f", "", " "),
+        ("column6.f", "      ", "   "),
+        ("fixed.f", "      ", "    "),
+    ] {
+        let source = format!(
+            "{indent}program main
+10{gap}call foo
+20{gap}CALL bar(3)
+30{gap}if (ready()) call act(7)
+40{gap}write(*,*) value()
+50{gap}if (ready()) write(*,*) fill()
+60{gap}named: do while (again())
+{indent}exit
+{indent}end do named
+{indent}end"
+        );
+        let (inv, edges) = graph(&[
+            ("Fortran", path, &source),
+            (
+                "Fortran",
+                "others.f90",
+                "subroutine foo()
+end
+subroutine bar(x)
+end
+subroutine act(x)
+end
+function ready()
+end
+function value()
+end
+function fill()
+end
+function write(x)
+end
+function again()
+end",
+            ),
+        ]);
+        assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+        let expected = [
+            (0, 2),
+            (1, 3),
+            (3, 4),
+            (2, 4),
+            (4, 5),
+            (3, 6),
+            (5, 6),
+            (7, 7),
+        ];
+        assert_eq!(edges.len(), expected.len(), "{path}: {edges:?}");
+        for (edge, (index, line)) in edges.iter().zip(expected) {
+            assert_eq!(edge.to_id, inv.files[1].symbols[index].id, "{path}");
+            assert_eq!(edge.evidence[0].start_line, line, "{path}");
+        }
+    }
+}
+
+#[test]
+fn fortran_common_block_array_declarators_are_not_calls() {
+    for statement in [
+        "common /store/ values(10), extra(10)",
+        "common values(10), extra(10)",
+        "common // values(10), /data/ extra(10)",
+        "common/store/values(20/2) /data/ extra(10)",
+    ] {
+        let main = format!("program main\n{statement}\nprint *, values(1), extra(2)\nend");
+        let (inv, edges) = graph(&[
+            ("Fortran", "main.f90", &main),
+            (
+                "Fortran",
+                "other.f90",
+                "function values(i)\nend\nfunction extra(i)\nend",
+            ),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert!(edges.is_empty(), "{statement}: {edges:?}");
+    }
+}
