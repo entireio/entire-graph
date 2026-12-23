@@ -576,8 +576,16 @@ impl<'a> Calls<'a> {
                     shadowed.insert(c.get(1).unwrap().as_str());
                 }
             }
-            for c in re!(r"\b([\w$]+)\s*\.\s*([\w$]+)\s*\(").captures_iter(block) {
-                if vars.methods.contains_key(&c[1]) || shadowed.contains(&c[1]) {
+            let pattern = if lang == "JavaScript" {
+                js_receiver_calls()
+            } else {
+                re!(r"\b([\w$]+)\s*\.\s*([\w$]+)\s*\(")
+            };
+            for c in pattern.captures_iter(block) {
+                if selector_prefix(&block[..c.get(1).unwrap().start()])
+                    || vars.methods.contains_key(&c[1])
+                    || shadowed.contains(&c[1])
+                {
                     continue;
                 }
                 if lang == "Python"

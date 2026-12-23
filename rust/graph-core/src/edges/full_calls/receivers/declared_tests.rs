@@ -1177,3 +1177,83 @@ class Job {
         ],
     );
 }
+
+#[test]
+fn imported_receivers_must_start_a_javascript_expression() {
+    let files = [
+        ("worker.js", "export class Worker { hit(){} }"),
+        (
+            "api.js",
+            "import {Worker} from './worker';\nexport const client = new Worker();",
+        ),
+        ("other.js", "export function call(){}"),
+        (
+            "use.js",
+            r#"
+import {client} from './api';
+import * as api from './other';
+class Wrong { hit(){} }
+function plain_unknown(obj){ obj.client.hit(); }
+function optional_unknown(obj){ obj?.client.hit(); obj.client?.hit?.(); }
+function trivia_unknown(obj){ obj /* comment */ . /* comment */ client.hit(); }
+function lines_unknown(obj){ obj. // comment
+ client.hit(); }
+function nested_unknown(obj){ obj.nested?.client.hit(); }
+function namespace_unknown(obj){ obj.api.call(); }
+function local_unknown(obj){ const local = new Wrong(); obj.local.hit(); }
+function alias_unknown(obj){ obj.$client.hit(); }
+function this_unknown(){ this.client.hit(); }
+class Box { #client; private_unknown(){ this.#client.hit(); } }
+function dollar_unknown(){ $client.hit(); }
+function ctor_unknown(obj){ obj.Wrong().hit(); }
+function constructed(){ new Wrong().hit(); }
+function direct(){ client.hit(); }
+function optional(){ client?.hit?.(); }
+function spaced(){ client /* comment */ . hit(); }
+function spread(){ return [...client.hit()]; }
+function mixed(obj){ obj.client.hit(); client.hit(); }
+function bareModule(){ api.call(); }
+"#,
+        ),
+    ];
+    check(
+        "JavaScript",
+        &files,
+        &[
+            ("direct", "Worker.hit"),
+            ("constructed", "Wrong.hit"),
+            ("optional", "Worker.hit"),
+            ("spaced", "Worker.hit"),
+            ("spread", "Worker.hit"),
+            ("mixed", "Worker.hit"),
+        ],
+    );
+    check_resolution(
+        "JavaScript",
+        &files,
+        &[("bareModule", "call")],
+        "import_resolved",
+    );
+}
+
+#[test]
+fn selector_guard_preserves_typed_properties_and_python_imports() {
+    check(
+        "TypeScript",
+        &[(
+            "job.ts",
+            r#"
+class Worker { hit(){} }
+class Job {
+    private client: Worker;
+    run(){ this.client.hit(); }
+}
+"#,
+        )],
+        &[("Job.run", "Worker.hit")],
+    );
+    check("Python", &[
+        ("api.py", "class Client:\n    def hit(self): pass\nclient = Client()\n"),
+        ("use.py", "from api import client\ndef run(): client.hit()\ndef nested_unknown(obj): obj.client.hit()\n"),
+    ], &[("run", "Client.hit")]);
+}

@@ -11,6 +11,17 @@ use variables::{Source, Variables};
 
 const UNIQUE_IMPL: &str =
     "interface-typed receiver call resolved to the unique TypeScript implementation";
+// Both scans operate on byte-preserving masked text. A dot before a
+// receiver selects a property (including optional access), except for spread.
+fn selector_prefix(prefix: &str) -> bool {
+    let before = prefix.trim_end();
+    before.ends_with('#') || before.ends_with('.') && !before.ends_with("...")
+}
+
+fn js_receiver_calls() -> &'static regex::Regex {
+    re!(r"([\w$]+)\s*\??\.\s*([\w$]+)\s*(?:<[^>\n;{}()]*>)?\s*(?:\?\.\s*)?\(")
+}
+
 // Read only the adjacent tokens, never the entire body before each call.
 fn python_self_prefix(prefix: &str) -> bool {
     let Some(left) = prefix.trim_end().strip_suffix('.') else {
@@ -228,31 +239,67 @@ impl<'a> Calls<'a> {
         self.declared_calls(idx, from, &stripped, &mut vars, emit);
         let mut seen = HashSet::new();
         let mut calls = Vec::new();
-        for c in re!(r"([A-Za-z_$][a-zA-Z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n;{}()]*>)?\(").captures_iter(&stripped) {
-            // Never treat the tail of self.field.method() as a local Python
-            // receiver. The scope walker types the attribute separately.
-            if from.language == "Python" && python_self_prefix(&stripped[..c.get(1).unwrap().start()]) {
+        let javascript = from.language == "JavaScript";
+        let pattern = if javascript {
+            js_receiver_calls()
+        } else {
+            re!(
+                r"([A-Za-z_$][a-zA-Z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n;{}()]*>)?\("
+            )
+        };
+        for c in pattern.captures_iter(&stripped) {
+            let raw = c.get(1).unwrap();
+            // TypeScript also resolves this.field.method() through typed properties.
+            // Keep those local receivers while excluding import-name suffixes.
+            if (javascript
+                || matches!(from.language.as_str(), "TypeScript" | "Vue" | "Python")
+                    && self.bindings.contains_key(raw.as_str()))
+                && selector_prefix(&stripped[..raw.start()])
+            {
                 continue;
             }
-            if matches!(from.language.as_str(),"Java"|"C++"|"Rust"|"PHP") {
-                let before = stripped[..c.get(1).unwrap().start()].trim_end();
+            // Never treat the tail of self.field.method() as a local Python
+            // receiver. The scope walker types the attribute separately.
+            if from.language == "Python" && python_self_prefix(&stripped[..raw.start()]) {
+                continue;
+            }
+            if matches!(from.language.as_str(), "Java" | "C++" | "Rust" | "PHP") {
+                let before = stripped[..raw.start()].trim_end();
                 // Do not treat an attribute as a free variable. Rust ranges
                 // and PHP concatenation are not selectors. A qualified Java
                 // type can still be the receiver of a static call.
-                let dot = before.ends_with('.') && !before.ends_with("..") && from.language != "PHP";
+                let dot =
+                    before.ends_with('.') && !before.ends_with("..") && from.language != "PHP";
                 if dot || before.ends_with("->") {
-                    let segment = c.get(1).unwrap().as_str();
+                    let segment = raw.as_str();
                     if from.language != "Java" || self.nearest(idx, segment, None).is_none() {
                         continue;
                     }
                 }
             }
-            if from.language=="C#"&&stripped[..c.get(1).unwrap().start()].trim_end().ends_with(['.','?',')',']']) {continue}
-            let raw=c.get(1).unwrap().as_str();
-            let receiver=raw.strip_prefix('$').unwrap_or(raw);
-            let method=c.get(2).unwrap().as_str();
-            if !receiver.is_empty() && (vars.shadows.contains_key(receiver) || seen.insert((receiver,method))) {
-                calls.push(Site { receiver, method, arg_open: Some(c.get(0).unwrap().end()-1), resolved: false });
+            if from.language == "C#"
+                && stripped[..raw.start()]
+                    .trim_end()
+                    .ends_with(['.', '?', ')', ']'])
+            {
+                continue;
+            }
+            let raw = raw.as_str();
+            let receiver = if javascript {
+                raw
+            } else {
+                raw.strip_prefix('$').unwrap_or(raw)
+            };
+            let method = c.get(2).unwrap().as_str();
+            if !receiver.is_empty()
+                && (vars.shadows.contains_key(receiver) || seen.insert((receiver, method)))
+            {
+                calls.push(Site {
+                    receiver,
+                    method,
+                    arg_open: Some(c.get(0).unwrap().end() - 1),
+                    resolved: false,
+                });
             }
         }
         if from.language == "PHP" {
@@ -791,6 +838,12 @@ impl<'a> Calls<'a> {
                 continue;
             }
             for c in pattern.captures_iter(block) {
+                if from.language == "JavaScript"
+                    && !new
+                    && selector_prefix(&block[..c.get(1).unwrap().start()])
+                {
+                    continue;
+                }
                 let receiver = c.get(1).unwrap().as_str().trim_start_matches('$');
                 if receiver == "new"
                     || receiver.is_empty()
