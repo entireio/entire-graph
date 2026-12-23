@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "a1128e02235b",
+  "strategy": "manual-commit",
+  "branch": "codex/3436-cobol-fortran",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/legacy/fortran.rs",
+    "rust/graph-core/src/legacy/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a1/128e02235b/0/metadata.json",
+      "transcript": "/a1/128e02235b/0/full.jsonl",
+      "compact_transcript": "/a1/128e02235b/0/transcript.jsonl",
+      "content_hash": "/a1/128e02235b/0/content_hash.txt",
+      "prompt": "/a1/128e02235b/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 5496,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 863658,
+    "output_tokens": 1155,
+    "api_call_count": 7,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 201,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 169,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
