@@ -375,13 +375,31 @@ impl<'a> Index<'a> {
             let target = if matches!(prev, "::" | ".") {
                 // Instance bindings are local to the lexical scope. The b
                 // in a.b.tick is a member of a, never the caller's local b.
-                if matches!(word(i.wrapping_sub(4)), "." | "::") {
+                let qualifier = word(i.wrapping_sub(4));
+                if qualifier == "." || qualifier == "::" && prev != "::" {
                     continue;
                 }
                 let receiver = match (prev, before) {
-                    ("::", _) => self
-                        .top(before, &["package", "class"])
-                        .map(|s| s.id.as_str()),
+                    ("::", _) => {
+                        let mut pos = i.saturating_sub(3);
+                        while pos >= 2 && word(pos - 1) == "::" {
+                            pos -= 2;
+                        }
+                        if word(pos.wrapping_sub(1)) == "." {
+                            continue;
+                        }
+                        let mut owner = self.top(word(pos), &["package", "class"]);
+                        while owner.is_some() && pos < i.saturating_sub(3) {
+                            pos += 2;
+                            owner =
+                                owner.and_then(|parent| {
+                                    unique(self.names.get(word(pos))?.iter().copied().filter(|s| {
+                                        s.kind == "class" && self.parent(s) == parent.id
+                                    }))
+                                });
+                        }
+                        owner.map(|s| s.id.as_str())
+                    }
                     (".", "this") => owners
                         .iter()
                         .rev()
@@ -524,6 +542,37 @@ mod tests {
             }
         });
         assert_eq!(calls, [3, 5, 6]);
+    }
+
+    #[test]
+    fn package_imports_keep_ports_and_qualified_class_calls() {
+        let header =
+            "module board import pkg::*; import other::C; #(parameter N=4) (input logic clk)";
+        let src = format!("package pkg; class C; static function int make(); return 0; endfunction endclass endpackage
+package other; class C; static function int make(); return 1; endfunction endclass endpackage
+{header}; initial pkg::C::make(); initial unknown::C::make(); endmodule");
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "scope.sv".into(),
+                path: "scope.sv".into(),
+                language: "SystemVerilog".into(),
+                content: src.into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(inv.files[0].symbols.last().unwrap().signature, header);
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push(r.to_id);
+            }
+        });
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(calls[0].ends_with("pkg.C.make"), "{calls:?}");
     }
 
     #[test]

@@ -123,9 +123,14 @@ fn header(tokens: &[Token<'_>], i: usize, kind: &str) -> Option<(usize, usize)> 
     // A return type may include package qualification and packed dimensions.
     // Skip balanced groups to find the last identifier before the ports.
     let mut ports = false;
+    let mut importing = false;
     loop {
         let t = tokens.get(j)?;
         match t.text {
+            // A package_import_declaration in a module/interface header
+            // owns its semicolon. Ports and parameters may still follow.
+            "import" if matches!(kind, "module" | "interface") => importing = true,
+            ";" if importing => importing = false,
             ";" => return identifier(tokens[name].text).then_some((name, j)),
             // A #(...) group parameterizes the return type. The
             // following identifier is still part of the declaration.
