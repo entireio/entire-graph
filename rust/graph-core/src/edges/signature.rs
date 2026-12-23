@@ -150,6 +150,19 @@ fn qualified<'a, 'b>(
     }
     result
 }
+// Keep each C# occurrence intact until its own relation pass. A signature
+// can use a bare Item, A.Item and B.Item in different positions.
+fn references(text: &str, types: bool, csharp: bool) -> BTreeSet<&str> {
+    if !csharp || !(text.contains('.') || text.contains("::")) {
+        return names(text, types);
+    }
+    re!(r"(?:global::)?[A-Za-z_][A-Za-z_0-9]*(?:\s*\.\s*[A-Za-z_][A-Za-z_0-9]*)*")
+        .find_iter(text)
+        .map(|m| m.as_str())
+        .filter(|path| !types || likely_type(path.rsplit(['.', ':']).next().unwrap().trim()))
+        .collect()
+}
+
 fn select<'a>(
     s: &Symbol,
     file: &File,
@@ -158,7 +171,7 @@ fn select<'a>(
     all: &ByName<'a>,
     bindings: &imports::Bindings<'_>,
     annotation: Option<&str>,
-    qualified: Option<&Vec<&str>>,
+    qualified: Option<&[&str]>,
     test: bool,
 ) -> Option<(&'a Symbol, &'static str)> {
     let choices = all.get(name)?;
@@ -258,16 +271,37 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     continue;
                 }
                 let test = pass == 2;
-                let q = if test {
+                let csharp = !test
+                    && f.language == "C#"
+                    && (s.signature.contains('.') || s.signature.contains("::"));
+                let q = if test || csharp {
                     HashMap::new()
                 } else {
                     qualified(
                         &s.signature,
-                        matches!(f.language.as_str(), "Java" | "C#" | "Swift"),
+                        matches!(f.language.as_str(), "Java" | "Swift"),
                         bindings,
                     )
                 };
-                let mut visit = |name: &str, kind: &str, reason: &str| {
+                let mut seen = HashSet::new();
+                let mut visit = |raw: &str, kind: &'static str, reason: &str| {
+                    let compact;
+                    let spelling = if csharp && raw.contains(char::is_whitespace) {
+                        compact = raw.split_whitespace().collect::<String>();
+                        compact.as_str()
+                    } else {
+                        raw
+                    };
+                    let name = if csharp {
+                        spelling.rsplit(['.', ':']).next().unwrap()
+                    } else {
+                        raw
+                    };
+                    let qualified = if csharp && name != spelling {
+                        Some(std::slice::from_ref(&spelling))
+                    } else {
+                        q.get(name).map(Vec::as_slice)
+                    };
                     let Some((to, res)) = select(
                         s,
                         f,
@@ -279,11 +313,15 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             .get(&s.id)
                             .and_then(|m| m.get(name))
                             .map(String::as_str),
-                        q.get(name),
+                        qualified,
                         test,
                     ) else {
                         return;
                     };
+                    // Both Item and B.Item can denote the same target.
+                    if csharp && !seen.insert((kind, to.id.as_str())) {
+                        return;
+                    }
                     let confidence = if test {
                         0.8
                     } else if matches!(res, "exact" | "import_resolved") {
@@ -307,7 +345,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 };
                 match pass {
                     0 => {
-                        for n in names(&s.signature, false) {
+                        for n in references(&s.signature, false, csharp) {
                             if n != s.name {
                                 visit(n, "USES_TYPE", "type referenced in signature")
                             }
@@ -315,10 +353,10 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                     1 => {
                         let (params, ret) = parts(s);
-                        for n in names(params, true) {
+                        for n in references(params, true, csharp) {
                             visit(n, "PARAM_TYPE", "parameter type referenced in signature")
                         }
-                        for n in names(ret, true) {
+                        for n in references(ret, true, csharp) {
                             visit(n, "RETURNS_TYPE", "return type referenced in signature")
                         }
                     }

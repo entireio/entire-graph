@@ -840,3 +840,145 @@ fn csharp_unique_partial_type_keeps_static_calls_without_explicit_using() {
         |files| targets(&fixture(true, files), "Client.Run", "CALLS", "Methods.cs"),
     );
 }
+
+#[test]
+fn csharp_method_types_follow_each_occurrence() {
+    both_orders(
+        &[
+            ("A.cs", "C#", "namespace A { class Item {} }"),
+            (
+                "B.cs",
+                "C#",
+                "namespace B {
+                class Item {}
+                class Client {
+                    A.Item Run(B.Item x) { return null; }
+                    Item Local(A.Item x) { return null; }
+                    A.Item Remote(Item x) { return null; }
+                    void Mix(A.Item x, B.Item y, Item z, A.Item w) {}
+                    void Only(B.Item x, Item y) {}
+                }
+            }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            let check = |source: &str, kind: &str, expected: &[&str]| {
+                let mut actual: Vec<_> = edges
+                    .iter()
+                    .filter(|r| r.from_id.ends_with(source) && r.kind == kind)
+                    .map(|r| {
+                        r.to_id
+                            .split('/')
+                            .next_back()
+                            .unwrap()
+                            .split(':')
+                            .next()
+                            .unwrap()
+                    })
+                    .collect();
+                actual.sort_unstable();
+                assert_eq!(actual, expected, "{source} {kind}");
+            };
+            for (source, parameter, result) in [
+                ("Client.Run", "B.cs", "A.cs"),
+                ("Client.Local", "A.cs", "B.cs"),
+                ("Client.Remote", "B.cs", "A.cs"),
+            ] {
+                check(source, "PARAM_TYPE", &[parameter]);
+                check(source, "RETURNS_TYPE", &[result]);
+                check(source, "USES_TYPE", &["A.cs", "B.cs"]);
+            }
+            for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                check("Client.Mix", kind, &["A.cs", "B.cs"]);
+                check("Client.Only", kind, &["B.cs"]);
+            }
+        },
+    );
+}
+
+#[test]
+fn csharp_relative_using_follows_the_declaring_namespace() {
+    for (scope, target) in [
+        ("namespace A { using B; CLIENT }", "Local.cs"),
+        (
+            "namespace A { using B; namespace C { CLIENT } }",
+            "Local.cs",
+        ),
+        ("namespace A.C.D { using B; CLIENT }", "Local.cs"),
+        ("namespace A { using global::B; CLIENT }", "Global.cs"),
+        ("using B; namespace A { CLIENT }", "Global.cs"),
+    ] {
+        let client = scope.replace(
+            "CLIENT",
+            "class Client : Item { void Run(Item x) { x.Ping(); new Item(); } }",
+        );
+        both_orders(
+            &[
+                (
+                    "Local.cs",
+                    "C#",
+                    "namespace A.B { class Item { public void Ping() {} } }",
+                ),
+                (
+                    "Global.cs",
+                    "C#",
+                    "namespace B { class Item { public void Ping() {} } }",
+                ),
+                ("Client.cs", "C#", &client),
+            ],
+            |files| {
+                let edges = fixture(true, files);
+                targets(&edges, "Client", "EXTENDS", target);
+                targets(&edges, "Client.cs", "IMPORTS", target);
+                for kind in ["USES_TYPE", "PARAM_TYPE", "CALLS", "CONSTRUCTS"] {
+                    targets(&edges, "Client.Run", kind, target);
+                }
+                targets(&fixture(false, files), "Client.Run", "CONSTRUCTS", target);
+            },
+        );
+    }
+}
+
+#[test]
+fn csharp_using_and_global_qualification_can_differ_in_one_file() {
+    both_orders(
+        &[
+            (
+                "Client.cs",
+                "C#",
+                "namespace A.B { class Item {} }
+            namespace A { using B; class Client { global::B.Item Run(Item x) { return null; } } }",
+            ),
+            ("Other.cs", "C#", "namespace B { class Item {} }"),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            targets(&edges, "Client.Run", "PARAM_TYPE", "Client.cs");
+            targets(&edges, "Client.Run", "RETURNS_TYPE", "Other.cs");
+        },
+    );
+}
+
+#[test]
+fn csharp_relative_using_miss_does_not_probe_global_namesake() {
+    both_orders(
+        &[
+            (
+                "Client.cs",
+                "C#",
+                "namespace A.B { class Unrelated {} }
+             namespace A { using B; class Client { void Run(Item x) {} } }",
+            ),
+            ("Other.cs", "C#", "namespace B { class Item {} }"),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            assert!(
+                !edges.iter().any(|r| r.from_id.ends_with("Client.Run")
+                    && matches!(r.kind.as_str(), "USES_TYPE" | "PARAM_TYPE")),
+                "{edges:?}"
+            );
+        },
+    );
+}

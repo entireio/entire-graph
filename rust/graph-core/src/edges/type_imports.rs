@@ -16,6 +16,7 @@ struct Scope {
     namespace: String,
     imports: HashMap<String, Vec<String>>,
     opened: HashSet<String>,
+    shadowed_usings: Vec<String>,
 }
 
 pub(super) enum Choice<'a> {
@@ -49,6 +50,27 @@ impl Scope {
         }
     }
 
+    // A using is relative to the namespace containing the directive, even
+    // when its types are referenced from a more deeply nested scope.
+    fn resolve_usings(&mut self, namespaces: &HashSet<String>) {
+        for spec in &mut self.specs {
+            if let Some(absolute) = spec.strip_prefix("global::") {
+                *spec = absolute.to_owned();
+            } else {
+                let mut level = self.namespace.as_str();
+                while !level.is_empty() {
+                    let path = format!("{level}.{spec}");
+                    if namespaces.contains(&path) {
+                        self.shadowed_usings.push(std::mem::replace(spec, path));
+                        break;
+                    }
+                    level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
+                }
+            }
+            self.opened.insert(spec.clone());
+        }
+    }
+
     // Match directives on byte-preserving masked text. A namespace block
     // ends at its matching brace; a file-scoped declaration lasts until
     // the following namespace. PHP trait uses occur at greater depth.
@@ -63,7 +85,7 @@ impl Scope {
             let token = if php {
                 re!(r"(?i)\bnamespace\s*([\w\\]*)\s*[;{]|\buse\s+([^;{}()]+);|[{}]")
             } else {
-                re!(r"\bnamespace\s+([\w.]+)\s*[;{]|\busing\s+([\w.]+)\s*;|[{}]")
+                re!(r"\bnamespace\s+([\w.]+)\s*[;{]|\busing\s+((?:global::)?[\w.]+)\s*;|[{}]")
             };
             let mut scopes = vec![root];
             let mut stack = vec![(0, 0)];
@@ -94,10 +116,10 @@ impl Scope {
                 } else if let Some(import) = c.get(2) {
                     if depth == level {
                         let raw = import.as_str().trim();
-                        if raw.contains(char::is_whitespace) || raw.contains(',') {
+                        if !php || raw.contains(char::is_whitespace) || raw.contains(',') {
                             scopes[index].specs.push(raw.to_owned());
                         } else {
-                            scopes[index].add_import(raw, !php);
+                            scopes[index].add_import(raw, false);
                         }
                     }
                 } else if &c[0] == "{" {
@@ -172,6 +194,8 @@ impl<'a> Index<'a> {
 
     pub(super) fn new(inv: &'a Inventory) -> Self {
         let mut this = Self::default();
+        let mut namespaces = HashSet::new();
+        let mut using_files = vec![];
         for file in &inv.files {
             if !matches!(
                 file.language.as_str(),
@@ -181,6 +205,17 @@ impl<'a> Index<'a> {
                 continue;
             }
             let scopes = Scope::parse(file);
+            if file.language == "C#" || extension(&file.path) == "cs" {
+                for scope in &scopes {
+                    let mut level = scope.namespace.as_str();
+                    while !level.is_empty() && namespaces.insert(level.to_owned()) {
+                        level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
+                    }
+                }
+                if scopes.iter().any(|s| !s.specs.is_empty()) {
+                    using_files.push(file.path.as_str());
+                }
+            }
             // A nested class's emitted short name omits its outer type. Use
             // declaration spans, including when both are on the same line.
             let mut types: Vec<_> = file.symbols.iter().filter(|s| is_type(s)).collect();
@@ -208,6 +243,12 @@ impl<'a> Index<'a> {
                 this.names.insert(&ty.id, name);
             }
             this.scopes.insert(&file.path, scopes);
+        }
+        // Bind only after the complete namespace inventory is known.
+        for path in using_files {
+            for scope in this.scopes.get_mut(path).unwrap() {
+                scope.resolve_usings(&namespaces);
+            }
         }
         this
     }
@@ -295,6 +336,11 @@ impl<'a> Index<'a> {
             let at = from.map_or(0, |s| s.source_start_byte);
             let scope = scope_at(scopes, at);
             let path = |s: &'s Symbol| self.names.get(s.id.as_str()).map(String::as_str);
+            if lang == "C#" {
+                if let Some(full) = spelling.strip_prefix("global::") {
+                    return self.scoped_target(file, candidates.filter(|s| path(s) == Some(full)));
+                }
+            }
             if lang == "PHP" && spelling.contains('\\') {
                 let full = spelling.trim_start_matches('\\').replace('\\', ".");
                 let full = if spelling.starts_with('\\') || scope.namespace.is_empty() {
@@ -389,6 +435,7 @@ impl<'a> Index<'a> {
                     .filter(|s| s.span.contains(&at))
                     .peekable();
                 let mut namespace = scope.namespace.as_str();
+                let mut shadowed = false;
                 loop {
                     let same = candidates.clone().filter(|s| in_ns(s) == Some(namespace));
                     if same.clone().next().is_some() {
@@ -407,13 +454,22 @@ impl<'a> Index<'a> {
                             }
                             return self.scoped_target(file, imported);
                         }
+                        // If using B bound to A.B, a miss there cannot
+                        // authorize a name-only fallback to global B.
+                        if !level.shadowed_usings.is_empty() {
+                            shadowed |= candidates.clone().any(|s| {
+                                in_ns(s).is_some_and(|n| {
+                                    level.shadowed_usings.iter().any(|raw| raw == n)
+                                })
+                            });
+                        }
                     }
                     if !csharp || namespace.is_empty() {
                         break;
                     }
                     namespace = namespace.rsplit_once('.').map_or("", |(parent, _)| parent);
                 }
-                if spelling.contains('.') {
+                if shadowed || spelling.contains('.') {
                     return Blocked;
                 }
             }
