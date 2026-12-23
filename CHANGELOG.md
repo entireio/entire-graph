@@ -242,7 +242,8 @@ auto-generated notes on
   with a local `./` or `../` source links its arguments to the child module's
   variables, and `module.NAME.OUT` (or `module.NAME[KEY].OUT`) links to the
   child module's output. A name declared twice in one module gets no edge;
-  `override.tf` and `*_override.tf` files do not count as declarations.
+  `override.tf` and `*_override.tf` files do not count as declarations, and a
+  module whose `source` an override replaces links to no child module.
 
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls

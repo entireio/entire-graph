@@ -117,37 +117,46 @@ fn line_end(b: &[u8], i: usize) -> usize {
 }
 
 /// Index just past the string literal opening at `i`, following `${ }` and
-/// `%{ }` templates. An unterminated string ends at the line end.
+/// `%{ }` templates and the strings nested in them. An unterminated
+/// top-level string ends at the line end. Nesting is tracked on the heap, so
+/// repository content cannot exhaust the stack.
 fn skip_string(b: &[u8], i: usize) -> usize {
+    // Brace depth of each open template; the innermost is last. Strings and
+    // templates alternate, so an empty stack means the outer string.
+    let mut templates: Vec<usize> = Vec::new();
+    let mut in_string = true;
     let mut j = i + 1;
     while j < b.len() {
-        match b[j] {
-            b'\\' => j += 2,
-            b'"' => return j + 1,
-            b'\n' => return j,
-            b'$' | b'%' if b.get(j + 1) == Some(&b'{') => j = skip_template(b, j + 2),
-            _ => j += 1,
-        }
-    }
-    b.len()
-}
-
-fn skip_template(b: &[u8], mut j: usize) -> usize {
-    let mut depth = 1;
-    while j < b.len() {
-        match b[j] {
-            b'"' => {
-                j = skip_string(b, j);
-                continue;
-            }
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return j + 1;
+        if in_string {
+            match b[j] {
+                b'\\' => {
+                    j += 2;
+                    continue;
                 }
+                b'"' if templates.is_empty() => return j + 1,
+                b'"' => in_string = false,
+                b'\n' if templates.is_empty() => return j,
+                b'$' | b'%' if b.get(j + 1) == Some(&b'{') => {
+                    templates.push(1);
+                    in_string = false;
+                    j += 2;
+                    continue;
+                }
+                _ => {}
             }
-            _ => {}
+        } else if let Some(depth) = templates.last_mut() {
+            match b[j] {
+                b'"' => in_string = true,
+                b'{' => *depth += 1,
+                b'}' => {
+                    *depth -= 1;
+                    if *depth == 0 {
+                        templates.pop();
+                        in_string = true;
+                    }
+                }
+                _ => {}
+            }
         }
         j += 1;
     }
@@ -245,11 +254,24 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     };
     // module block id -> child module dir
     let mut sources: HashMap<&str, String> = HashMap::new();
+    // (module dir, module block name) whose source an override file replaces.
+    let mut resourced: HashSet<(&str, &str)> = HashSet::new();
+    let mut modules: Vec<(&str, &str, &str)> = Vec::new();
     for (i, f) in files.iter().enumerate() {
+        let dir = module_dir(&f.path);
         if is_override(&f.path) {
+            for s in f
+                .symbols
+                .iter()
+                .filter(|s| s.qualified_name.starts_with("module."))
+            {
+                let attrs = body(i, s).map(|b| attributes(&b)).unwrap_or_default();
+                if attrs.iter().any(|(name, _)| name == "source") {
+                    resourced.insert((dir, &s.qualified_name));
+                }
+            }
             continue;
         }
-        let dir = module_dir(&f.path);
         for s in f.symbols.iter().filter(|s| s.kind == "block") {
             let attrs = body(i, s).map(|b| attributes(&b)).unwrap_or_default();
             if s.qualified_name == "locals" {
@@ -265,9 +287,17 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     .and_then(|(_, v)| module_source(dir, v.as_deref()?));
                 if let Some(child) = source {
                     sources.insert(&s.id, child);
+                    modules.push((dir, &s.qualified_name, &s.id));
                 }
             }
             declare(dir, reference(&s.qualified_name), s);
+        }
+    }
+    // The effective source of an overridden module is not resolved here, so
+    // it links to no child rather than to the replaced one.
+    for (dir, name, id) in modules {
+        if resourced.contains(&(dir, name)) {
+            sources.remove(id);
         }
     }
     if targets.is_empty() {
@@ -660,5 +690,31 @@ mod tests {
             got,
             own(&[("main.tf:resource.r.s", "main.tf:variable.cidr")])
         );
+    }
+
+    #[test]
+    fn overridden_module_source_links_to_no_child() {
+        let got = pairs(vec![
+            fixture(
+                "main.tf",
+                "module \"net\" {\n  source = \"./old\"\n  cidr   = 1\n}\nresource \"a\" \"b\" {\n  x = module.net.id\n}\n",
+            ),
+            fixture("override.tf", "module \"net\" {\n  source = \"./new\"\n}\n"),
+            fixture("old/main.tf", "variable \"cidr\" {}\noutput \"id\" {\n  value = 1\n}\n"),
+            fixture("new/main.tf", "variable \"cidr\" {}\noutput \"id\" {\n  value = 1\n}\n"),
+        ]);
+        assert_eq!(got, own(&[("main.tf:resource.a.b", "main.tf:module.net")]));
+    }
+
+    #[test]
+    fn deeply_nested_templates_do_not_exhaust_the_stack() {
+        let depth = 200_000;
+        let body = format!(
+            "locals {{\n  a = \"{}x{}\"\n  b = 1\n}}",
+            "${\"".repeat(depth),
+            "\"}".repeat(depth)
+        );
+        let names: Vec<_> = attributes(&body).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["a", "b"]);
     }
 }
