@@ -158,6 +158,11 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		}
 	}
 	policyWarnings := indexPolicyChangeWarnings(policySource, basePolicy)
+	filterWarnings, err := pathFilterNoMatchWarnings(ctx, repo, pinnedBase, pinnedHead, base, head, paths, changed)
+	if err != nil {
+		return Result{}, err
+	}
+	policyWarnings = append(policyWarnings, filterWarnings...)
 	changed = admitChangedFiles(changed, basePolicy, headPolicy)
 	emitProgress("parse", 0, len(changed))
 	parser, err := newChangeParser(ctx, deadline)
@@ -1552,6 +1557,38 @@ var indexPolicyPathspecs = []string{":(top)*.gitignore", ":(top)*" + graphIgnore
 func isIndexPolicyFile(rel string) bool {
 	name := path.Base(filepath.ToSlash(rel))
 	return name == graphIgnoreFileName || name == ".gitignore"
+}
+
+// PathFilterNoMatchCode marks a diff path filter that matched no file changed in
+// the range. Without it a mistyped filter printed the same "No semantic entity
+// changes detected" as a range with nothing to report.
+const PathFilterNoMatchCode = "W_PATH_FILTER_NO_MATCH"
+
+// pathFilterNoMatchWarnings reports each path filter that matches no file changed
+// between the pinned trees. changed is what Git reported for all of paths
+// together, before the index policy, so a single filter needs no second query.
+func pathFilterNoMatchWarnings(ctx context.Context, repo, pinnedBase, pinnedHead, base, head string, paths []string, changed []gitutil.ChangedFile) ([]ProviderWarning, error) {
+	var warnings []ProviderWarning
+	for _, filter := range paths {
+		matched := len(changed) != 0
+		if len(paths) > 1 {
+			files, err := gitutil.ChangedFiles(ctx, repo, pinnedBase, pinnedHead, []string{filter})
+			if err != nil {
+				return nil, err
+			}
+			matched = len(files) != 0
+		}
+		if matched {
+			continue
+		}
+		warnings = append(warnings, ProviderWarning{
+			Code:                 PathFilterNoMatchCode,
+			Severity:             "warning",
+			EffectOnCompleteness: "none: the filter contributes nothing to this result; check it for a typo before reading the result as no change",
+			Detail:               fmt.Sprintf("path filter %q matched no file changed between %s and %s", filter, base, head),
+		})
+	}
+	return warnings, nil
 }
 
 func indexPolicyChangedWarning(rel string) ProviderWarning {

@@ -478,6 +478,17 @@ func ListIndexFiles(ctx context.Context, repo string) ([]string, error) {
 	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", "ls-files", "-z"))
 }
 
+// IndexMatchesPathspec reports whether pathspec matches at least one file in the
+// working tree's git index. It accepts Git's full pathspec syntax (wildcards and
+// magic such as :(glob)), which an existence check on the literal string cannot.
+func IndexMatchesPathspec(ctx context.Context, repo, pathspec string) (bool, error) {
+	out, err := run(ctx, repo, "git", "ls-files", "-z", "--", pathspec)
+	if err != nil {
+		return false, err
+	}
+	return out != "", nil
+}
+
 // ListWorktreeFiles lists the working tree the way Git itself sees it: tracked
 // files plus untracked files that no exclude rule covers
 // (`git ls-files --cached --others --exclude-standard`). Delegating the exclude

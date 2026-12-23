@@ -1350,6 +1350,12 @@ type diffFlags struct {
 	base   string
 	head   string
 	paths  []string
+	// positional is the subset of paths given before the `--` separator. resolveDiffPositionals
+	// checks those against the repository; paths after `--` are taken as written.
+	positional []string
+	// revisionFlags records whether --base or --head was given, which rules out reading two
+	// positional arguments as the revisions.
+	revisionFlags bool
 }
 
 // parseDiffFlags parses `diff`/`analyze` arguments, returning any flag-shaped argument it does
@@ -1414,7 +1420,7 @@ func parseDiffFlags(args []string) (diffFlags, []string, error) {
 			if err := validateRevision("--base", rest[i]); err != nil {
 				return diffFlags{}, nil, err
 			}
-			parsed.base = rest[i]
+			parsed.base, parsed.revisionFlags = rest[i], true
 		case "--head":
 			i++
 			if i >= len(rest) {
@@ -1423,7 +1429,7 @@ func parseDiffFlags(args []string) (diffFlags, []string, error) {
 			if err := validateRevision("--head", rest[i]); err != nil {
 				return diffFlags{}, nil, err
 			}
-			parsed.head = rest[i]
+			parsed.head, parsed.revisionFlags = rest[i], true
 		default:
 			if strings.HasPrefix(rest[i], "-") && rest[i] != "-" {
 				unknown = append(unknown, rest[i])
@@ -1432,7 +1438,8 @@ func parseDiffFlags(args []string) (diffFlags, []string, error) {
 			parsed.paths = append(parsed.paths, rest[i])
 		}
 	}
-	parsed.paths = append(parsed.paths, literalPaths...)
+	parsed.positional = parsed.paths
+	parsed.paths = append(append([]string(nil), parsed.paths...), literalPaths...)
 	return parsed, unknown, nil
 }
 
@@ -1452,7 +1459,89 @@ func runDiff(ctx context.Context, opts Options, args []string) error {
 	if err := requireRangeRepoRoot(ctx, repo, "diff"); err != nil {
 		return err
 	}
+	if err := resolveDiffPositionals(ctx, repo, &parsed); err != nil {
+		return err
+	}
 	return analyzeAndPrint(ctx, opts, repo, parsed.base, parsed.head, parsed.paths, parsed.common)
+}
+
+// resolveDiffPositionals decides what the arguments before `--` mean. The natural spelling
+// `diff HEAD~1 HEAD` used to be read as two path filters that matched nothing, and the command
+// exited 0 with "No semantic entity changes detected": a false all-clear.
+//
+// Exactly two positional arguments without --base/--head are the base and head when both resolve
+// to a tree and neither names a path; paths after `--` still filter, as in `git diff A B -- path`. Otherwise every positional
+// argument must name a path, the way `git diff` requires before its own `--`: a path in the
+// working tree, the index, base or head, or one changed in the range. Anything else is an error
+// that points at --base/--head. Arguments after `--` skip this check; a filter there that matches
+// nothing is reported by the analysis as W_PATH_FILTER_NO_MATCH.
+func resolveDiffPositionals(ctx context.Context, repo string, parsed *diffFlags) error {
+	if len(parsed.positional) == 0 {
+		return nil
+	}
+	isRevision := func(arg string) bool {
+		_, err := gitutil.RevParse(ctx, repo, arg+"^{tree}")
+		return err == nil
+	}
+	if len(parsed.positional) == 2 && !parsed.revisionFlags &&
+		isRevision(parsed.positional[0]) && isRevision(parsed.positional[1]) {
+		for _, arg := range parsed.positional {
+			named, err := diffArgumentNamesPath(ctx, repo, arg, "HEAD")
+			if err != nil {
+				return err
+			}
+			if named {
+				return fmt.Errorf("diff: %q is both a revision and a path; use --base <rev> --head <rev> for revisions, or put paths after \"--\"", arg)
+			}
+		}
+		parsed.base, parsed.head = parsed.positional[0], parsed.positional[1]
+		parsed.paths = parsed.paths[len(parsed.positional):]
+		parsed.positional = nil
+		return nil
+	}
+	if !isRevision(parsed.base) || !isRevision(parsed.head) {
+		// The analysis reports an unresolvable --base or --head with its own error.
+		return nil
+	}
+	for _, arg := range parsed.positional {
+		named, err := diffArgumentNamesPath(ctx, repo, arg, parsed.base, parsed.head)
+		if err != nil {
+			return err
+		}
+		if named {
+			continue
+		}
+		changed, err := gitutil.ChangedFiles(ctx, repo, parsed.base, parsed.head, []string{arg})
+		if err != nil {
+			return err
+		}
+		if len(changed) != 0 {
+			continue
+		}
+		if isRevision(arg) {
+			return fmt.Errorf("diff: %q is a revision, not a path; diff takes revisions as --base <rev> --head <rev>, or as exactly two arguments: diff <base> <head>", arg)
+		}
+		return fmt.Errorf("diff: %q is neither a path in the repository nor a revision; to compare revisions use --base <rev> --head <rev>, and to filter by a path that may match nothing put it after \"--\"", arg)
+	}
+	return nil
+}
+
+// diffArgumentNamesPath reports whether arg names a path in the working tree, matches a file in
+// the index, or names a path in one of the given revisions.
+func diffArgumentNamesPath(ctx context.Context, repo, arg string, revisions ...string) (bool, error) {
+	path := arg
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(repo, arg)
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return true, nil
+	}
+	for _, rev := range revisions {
+		if _, err := gitutil.RevParse(ctx, repo, rev+":"+arg); err == nil {
+			return true, nil
+		}
+	}
+	return gitutil.IndexMatchesPathspec(ctx, repo, arg)
 }
 
 func requireRangeRepoRoot(ctx context.Context, repo, command string) error {
