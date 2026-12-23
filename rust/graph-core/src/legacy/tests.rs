@@ -826,3 +826,76 @@ end",
     )]);
     assert!(edges.is_empty(), "{edges:?}");
 }
+
+#[test]
+fn fortran_explicit_intrinsics_shadow_externals_by_scope() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "main.f90",
+            "program main
+INTRINSIC :: SIN, cos
+intrinsic random_number
+print *, sin(1.0), cos(1.0)
+call random_number(x)
+contains
+subroutine inherited()
+print *, sin(1.0)
+end
+subroutine override()
+real, external :: sin
+external cos
+print *, sin(1.0), cos(1.0)
+end
+end",
+        ),
+        (
+            "Fortran",
+            "api.f90",
+            "module api
+real, intrinsic :: sin
+real, external :: cos
+end module
+subroutine consumer()
+use api, calculate => cos
+print *, sin(1.0), calculate(1.0)
+end",
+        ),
+        (
+            "Fortran",
+            "other.f90",
+            "function sin(x)
+end
+function cos(x)
+end
+subroutine random_number(x)
+end",
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let calls: Vec<_> = edges.iter().filter(|e| e.kind == "CALLS").collect();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    for (edge, (file, caller, target)) in calls.iter().zip([(0, 2, 0), (0, 2, 1), (1, 1, 1)]) {
+        assert_eq!(edge.from_id, inv.files[file].symbols[caller].id);
+        assert_eq!(edge.to_id, inv.files[2].symbols[target].id);
+    }
+}
+
+#[test]
+fn fortran_dummy_callbacks_do_not_resolve_by_external_name() {
+    let (inv, edges) = graph(&[(
+        "Fortran",
+        "callbacks.f90",
+        "subroutine run(SEND, scale)
+external :: send
+real, external :: scale
+call send(scale(2.0))
+end
+subroutine send(value)
+end
+function scale(value)
+end",
+    )]);
+    assert!(inv.failures.is_empty());
+    assert!(edges.is_empty(), "{edges:?}");
+}

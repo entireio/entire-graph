@@ -25,15 +25,15 @@ pub struct References {
     parents: Vec<Option<usize>>,
     // A separate submodule's host is named, not a same-file parent.
     hosts: HashMap<usize, String>,
-    arrays: HashMap<usize, HashSet<String>>,
+    bindings: HashMap<usize, HashMap<String, Binding>>,
 }
 
-impl References {
-    fn has_array(&self, owner: usize, name: &str) -> bool {
-        self.arrays
-            .get(&owner)
-            .is_some_and(|names| names.contains(name))
-    }
+#[derive(Clone, Copy, Debug)]
+enum Binding {
+    Dummy,
+    Array,
+    Intrinsic,
+    External,
 }
 
 #[derive(Default, Debug)]

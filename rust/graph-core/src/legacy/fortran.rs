@@ -1,4 +1,4 @@
-use super::{Source, Use};
+use super::{Binding, Source, Use};
 
 pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     let legacy = path.to_ascii_lowercase().ends_with(".f");
@@ -182,6 +182,18 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
                 .to_ascii_lowercase();
             src.refs.hosts.insert(src.entities.len(), host);
         }
+        // An EXTERNAL dummy receives its target from the caller. Its
+        // local spelling cannot identify a file-level implementation.
+        if matches!(kind, "function" | "subroutine") {
+            if let Some(args) =
+                re!(r"(?i)\b(?:function|subroutine)\s+[a-z]\w*\s*\(([^)]*)\)").captures(text)
+            {
+                let scope = src.refs.bindings.entry(src.entities.len()).or_default();
+                for arg in args[1].split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    scope.insert(arg.to_ascii_lowercase(), Binding::Dummy);
+                }
+            }
+        }
         if kind == "interface" && name.contains('(') {
             // A dot in operator(.plus.) would split the qualified name.
             // Keep the original spelling in the signature.
@@ -238,6 +250,20 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         });
         return;
     }
+    if let Some(c) = re!(r"^(intrinsic|external)(?:\s*::\s*|\s+)([a-z]\w*(?:\s*,\s*[a-z]\w*)*)$")
+        .captures(&lower)
+    {
+        let binding = if &c[1] == "intrinsic" {
+            Binding::Intrinsic
+        } else {
+            Binding::External
+        };
+        let scope = src.refs.bindings.entry(owner).or_default();
+        for name in c[2].split(',') {
+            scope.entry(name.trim().into()).or_insert(binding);
+        }
+        return;
+    }
     // An array reference has the same spelling as a function call.
     let data_decl = re!(
         r"^(?:integer|logical|real|double\s+precision|complex|character|dimension|type|class)\b"
@@ -247,24 +273,27 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         // declarator names, outside all selectors and initializers.
         let tail = after_selector(&lower[decl.end()..]);
         let (attr, vars) = tail.split_once("::").unwrap_or(("", tail));
-        let mut dimension = decl.as_str() == "dimension";
+        let mut binding = (decl.as_str() == "dimension").then_some(Binding::Array);
         let mut visibility = None;
         for field in declaration_fields(attr) {
             match field.trim() {
                 "public" => visibility = Some(true),
                 "private" => visibility = Some(false),
-                item if re!(r"^dimension\b").is_match(item) => dimension = true,
+                "intrinsic" => binding = Some(Binding::Intrinsic),
+                "external" => binding = Some(Binding::External),
+                item if re!(r"^dimension\b").is_match(item) => binding = Some(Binding::Array),
                 _ => {}
             }
         }
         for field in declaration_fields(vars) {
             if let Some(name) = re!(r"^\s*([a-z]\w*)\s*(\()?").captures(field) {
-                if dimension || name.get(2).is_some() {
+                if let Some(binding) = binding.or(name.get(2).map(|_| Binding::Array)) {
                     src.refs
-                        .arrays
+                        .bindings
                         .entry(owner)
                         .or_default()
-                        .insert(name[1].into());
+                        .entry(name[1].into())
+                        .or_insert(binding);
                 }
                 if let Some(public) = visibility {
                     src.refs

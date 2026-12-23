@@ -178,15 +178,24 @@ fn procedure<'a>(
     members: &Members<'a>,
 ) -> Option<&'a Symbol> {
     let callable = |target: &&Symbol| target.kind == call.kind || target.kind == "interface";
+    let external = |name: &str| members.get("")?.get(name).copied().flatten();
+    // An occupied slot without a target blocks fallback just like an
+    // ambiguous member. Apply this to both lexical and imported names.
+    let binding = |refs: &References, owner, id: &str, name: &str| match refs
+        .bindings
+        .get(&owner)
+        .and_then(|scope| scope.get(name))
+    {
+        Some(Binding::Array | Binding::Intrinsic | Binding::Dummy) => Some(None),
+        Some(Binding::External) => Some(external(name)),
+        None => members.get(id)?.get(name).copied(),
+    };
     let mut lexical = ancestors(refs, call.owner).map(|i| (refs, i, f.symbols[i].id.as_str()));
     let mut scope = lexical.next()?;
     let mut hosts = HashSet::new();
     loop {
         let (refs, i, id) = scope;
-        if refs.has_array(i, &call.name) {
-            return None;
-        }
-        if let Some(local) = members.get(id).and_then(|m| m.get(&call.name)) {
+        if let Some(local) = binding(refs, i, id, &call.name) {
             return local.filter(callable);
         }
         // Follow USE-associated public names through any number of modules.
@@ -214,12 +223,7 @@ fn procedure<'a>(
                 if !module.exports(name) || !visited.insert((id, name)) {
                     continue;
                 }
-                // A public array also binds the imported name. Never
-                // reinterpret its subscript as an external function call.
-                if module.refs.has_array(module.owner, name) {
-                    return None;
-                }
-                if let Some(target) = members.get(id).and_then(|m| m.get(name)) {
+                if let Some(target) = binding(module.refs, module.owner, id, name) {
                     let target = target.filter(callable)?;
                     if found.is_some_and(|s| s.id != target.id) {
                         return None;
@@ -247,7 +251,7 @@ fn procedure<'a>(
             break;
         }
     }
-    members.get("")?.get(&call.name)?.filter(callable)
+    external(&call.name).filter(callable)
 }
 
 fn import(f: &File, line: usize, name: &str, target: Option<(&str, &str)>) -> Relation {
