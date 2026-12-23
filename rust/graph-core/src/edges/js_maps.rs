@@ -197,6 +197,22 @@ fn setting(dir: &str, leaf: &str, s: &str) -> String {
     }
 }
 
+// A files, include or exclude entry. The repository root cleans to an empty
+// path, as a path outside the repository does; keep it as a recursive match.
+fn pattern(dir: &str, leaf: &str, s: &str) -> Option<String> {
+    let path = setting(dir, leaf, s);
+    if !path.is_empty() {
+        return Some(path);
+    }
+    let s = s.trim();
+    let (base, rest) = match s.strip_prefix("${configDir}") {
+        Some(rest) => (leaf, rest.trim_start_matches('/')),
+        None => (dir, s),
+    };
+    (!s.is_empty() && !rest.starts_with('/') && clean(base, rest).is_empty())
+        .then(|| "**/*".to_owned())
+}
+
 struct Loader<'a> {
     sources: HashMap<&'a str, &'a [u8]>,
     parsed: HashMap<String, Option<Result<Value, String>>>,
@@ -285,7 +301,7 @@ impl Loader<'_> {
                         values
                             .iter()
                             .filter_map(Value::as_str)
-                            .map(|s| setting(dir, leaf_dir, s))
+                            .filter_map(|s| pattern(dir, leaf_dir, s))
                             .collect::<Vec<_>>()
                     });
                 }
@@ -468,8 +484,24 @@ impl Maps {
         }
     }
 
-    // The project a solution-style config references that lists path. The
-    // deepest config wins, then the first listed.
+    // Whether the referenced config lists path, itself or through the
+    // solution-style configs it references in turn.
+    fn reaches(&self, reference: &str, path: &str, seen: &mut HashSet<String>) -> bool {
+        if !seen.insert(reference.to_owned()) {
+            return false;
+        }
+        self.configs.get(reference).is_some_and(|c| {
+            c.lists(path)
+                || c.references
+                    .iter()
+                    .flatten()
+                    .any(|r| self.reaches(r, path, seen))
+        })
+    }
+
+    // The project, or nested solution leading to one, that a solution-style
+    // config references for path. The deepest config wins, then the first
+    // listed.
     fn referenced<'a>(&'a self, config: &'a Config, path: &str) -> Option<(&'a str, &'a Config)> {
         let mut best: Option<(&'a str, &'a Config)> = None;
         for reference in config.references.iter().flatten() {
@@ -477,7 +509,11 @@ impl Maps {
             if best.is_some_and(|(b, _)| directory(b).len() >= depth) {
                 continue;
             }
-            if let Some(next) = self.configs.get(reference).filter(|c| c.lists(path)) {
+            if let Some(next) = self
+                .configs
+                .get(reference)
+                .filter(|_| self.reaches(reference, path, &mut HashSet::new()))
+            {
                 best = Some((reference, next));
             }
         }
@@ -883,6 +919,57 @@ mod tests {
                 Some(format!("packages/{package}/shared/index.ts"))
             );
         }
+    }
+
+    #[test]
+    fn a_root_project_including_the_current_directory_lists_every_source() {
+        let solution = r#"{"files":[],"references":[{"path":"./tsconfig.app.json"}]}"#;
+        for include in [r#"["."]"#, r#"["./"]"#, r#"["${configDir}"]"#, r#"["src"]"#] {
+            let project = format!(
+                r#"{{"include":{include},"compilerOptions":{{"paths":{{"@/*":["./src/*"]}}}}}}"#
+            );
+            let maps = Maps::new(&inventory(&[
+                ("tsconfig.json", solution),
+                ("tsconfig.app.json", &project),
+            ]));
+            assert_eq!(
+                alias_target(&maps, "src/app/page.ts", "@/x").as_deref(),
+                Some("src/x"),
+                "{include}"
+            );
+        }
+        // A pattern outside the repository still lists nothing.
+        let maps = Maps::new(&inventory(&[
+            ("tsconfig.json", solution),
+            (
+                "tsconfig.app.json",
+                r#"{"include":["../elsewhere"],"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#,
+            ),
+        ]));
+        assert_eq!(alias_target(&maps, "src/app/page.ts", "@/x"), None);
+    }
+
+    #[test]
+    fn nested_solutions_lead_to_the_project_that_lists_the_source() {
+        let project = r#"{"include":["src"],"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#;
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"files":[],"references":[{"path":"./tsconfig.build.json"}]}"#,
+            ),
+            (
+                "tsconfig.build.json",
+                r#"{"files":[],"references":[{"path":"./packages/web/tsconfig.app.json"},{"path":"./tsconfig.json"}]}"#,
+            ),
+            ("packages/web/tsconfig.app.json", project),
+        ]));
+        assert_eq!(
+            alias_target(&maps, "packages/web/src/a.ts", "@/x").as_deref(),
+            Some("packages/web/src/x")
+        );
+        // The cycle back to the root ends, and a source no project lists
+        // gets no alias.
+        assert_eq!(alias_target(&maps, "packages/api/src/a.ts", "@/x"), None);
     }
 
     #[test]
