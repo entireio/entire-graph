@@ -9,6 +9,10 @@ pub(super) struct Registry {
     packages: Vec<String>,
 }
 
+fn module_path(path: &str) -> &str {
+    path.strip_suffix("/__init__").unwrap_or(path)
+}
+
 impl Registry {
     pub fn new(inv: &Inventory) -> Self {
         let mut result = Self::default();
@@ -26,9 +30,17 @@ impl Registry {
         if paths.is_empty() {
             return result;
         }
-        // A concrete module wins over an adjacent stub, irrespective of input order.
-        paths.sort_unstable_by_key(|&(path, i)| (path, inv.files[i].path.ends_with(".pyi")));
-        paths.dedup_by_key(|(path, _)| *path);
+        // Within one search root, a regular package precedes a sibling
+        // module. Prefer source over stubs and leave distinct roots for
+        // importer-relative selection below.
+        paths.sort_unstable_by_key(|&(path, i)| {
+            (
+                module_path(path),
+                inv.files[i].path.ends_with(".pyi"),
+                !path.ends_with("/__init__"),
+            )
+        });
+        paths.dedup_by_key(|(path, _)| module_path(path));
         let mut roots = HashSet::from(["src".to_owned()]);
         let mut mappings = Vec::new();
         for name in ["pyproject.toml", "setup.cfg"] {
@@ -108,7 +120,7 @@ impl Registry {
             }
         }
         for (path, i) in paths {
-            let base = path.strip_suffix("/__init__").unwrap_or(path);
+            let base = module_path(path);
             let mut add = |name: &str, ns| {
                 let key = name.trim_matches('.').replace('/', ".");
                 if !key.is_empty() {

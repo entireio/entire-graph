@@ -183,6 +183,73 @@ fn external_and_ambiguous_names_do_not_bind_locally() {
     );
 }
 
+fn python_import_targets(mut files: Vec<(&str, &str, &str)>, expected: &[&str]) {
+    for full in [false, true] {
+        for _ in 0..2 {
+            let edges = fixture(full, &files);
+            let mut imports = Vec::new();
+            for r in edges
+                .iter()
+                .filter(|r| r.kind == "IMPORTS" && r.from_id.ends_with("client.py"))
+            {
+                let external = r.to_id.starts_with("external:");
+                assert_eq!(r.target_kind, if external { "external" } else { "file" });
+                assert_eq!(
+                    r.resolution,
+                    if external {
+                        "name_only"
+                    } else {
+                        "import_resolved"
+                    }
+                );
+                imports.push(r.to_id.as_str());
+            }
+            imports.sort_unstable();
+            assert_eq!(imports, expected, "full={full}, files={files:?}");
+            files.reverse();
+        }
+    }
+}
+
+#[test]
+fn python_imports_resolve_nearer_packages_and_keep_ties_external() {
+    for root in ["a/src/pkg", "z/src/pkg", "unrelated"] {
+        let caller = format!("{root}/client.py");
+        let files = vec![
+            ("a/src/pkg/__init__.py", "Python", ""),
+            ("a/src/pkg/base.py", "Python", "class Base: pass"),
+            ("z/src/pkg/__init__.py", "Python", ""),
+            ("z/src/pkg/base.py", "Python", "class Base: pass"),
+            (caller.as_str(), "Python", "import pkg\nimport pkg.base"),
+        ];
+        if root == "unrelated" {
+            // Without a known search path order neither project owns this import.
+            python_import_targets(files, &["external:import:pkg", "external:import:pkg.base"]);
+        } else {
+            python_import_targets(
+                files,
+                &[
+                    &format!("file:{root}/__init__.py"),
+                    &format!("file:{root}/base.py"),
+                ],
+            );
+        }
+    }
+}
+
+#[test]
+fn python_imports_prefer_a_package_to_a_sibling_module() {
+    let mut files = vec![
+        ("pkg.py", "Python", "class Module: pass"),
+        ("pkg.pyi", "Python", "class Module: ..."),
+        ("pkg/base.py", "Python", "class Base: pass"),
+        ("client.py", "Python", "import pkg"),
+    ];
+    python_import_targets(files.clone(), &["file:pkg.py"]);
+    files.push(("pkg/__init__.py", "Python", "class Package: pass"));
+    python_import_targets(files, &["file:pkg/__init__.py"]);
+}
+
 #[test]
 fn repeated_python_package_exports_follow_the_importing_project() {
     let source = r#"from pkg import Base, Public as Alias
