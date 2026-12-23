@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 mod direct;
 mod hierarchy;
+mod nominal;
 mod python_calls;
 mod receivers;
 pub(super) mod sql;

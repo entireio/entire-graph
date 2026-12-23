@@ -2,6 +2,8 @@
 mod boundaries;
 #[path = "shared/c.rs"]
 mod c;
+#[cfg(test)]
+mod declaration_tests;
 mod edges;
 mod fallback;
 mod hcl;

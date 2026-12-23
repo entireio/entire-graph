@@ -22,6 +22,19 @@ hard link support. For a read-only installation, unpack the full archive.
 After an upgrade, older digest-named copies can be removed when those
 versions are no longer running.
 
+## Rust declaration coverage
+
+Rust indexes Go package variables, Swift protocol requirements, Kotlin
+constructors and TypeScript mixin classes. The Go fallback retains its
+previous extraction. `TestRustMixedLanguageWorkerOrder` verifies these
+records in the Rust stream. The Kotlin
+fixture pins each engine’s complete output.
+
+The provider uses one identity revision for both engines. Revision 23
+invalidates existing snapshots and search caches so the Rust parser
+cannot reuse outdated symbol IDs. Revision numbers can skip values.
+The selected engine also forms part of the cache key.
+
 ## Syntax recovery
 
 Rust accepts unnamed C bitfields, Kotlin one-line members and Dart extension

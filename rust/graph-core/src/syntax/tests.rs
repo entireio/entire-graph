@@ -56,7 +56,7 @@ fn language_matrix() {
         (
             "kotlin/Ledger.kt",
             "Kotlin",
-            4,
+            5,
             "method",
             "Ledger.add",
             4,
@@ -92,6 +92,9 @@ fn language_matrix() {
         assert!(supports(language));
         let parsed = parse(path, language, &src);
         assert!(parsed.failures.is_empty(), "{path}: {:?}", parsed.failures);
+        if language == "Kotlin" {
+            tests::lookup(&parsed, "method", "Ledger.constructor");
+        }
         assert_eq!(
             parsed.entities.len(),
             count,
@@ -467,7 +470,8 @@ fn valid_syntax_keeps_declarations() {
     let examples: &[(&str, &str, &[&str])] = &[
         ("Kotlin", "class K { fun foo() = 1 }", &["K", "K.foo"]),
         ("Kotlin", "class K { val x = 1 }", &["K", "K.x"]),
-        ("Kotlin", "class K { companion object { fun foo() = 1 } }", &["K", "K.foo"]),
+        ("Kotlin", "class K { companion object { fun foo() = 1 } }", &["K", "K.Companion", "K.Companion.foo"]),
+        ("Kotlin", "class K { companion object Factory { fun foo() = 1 } }", &["K", "K.Factory", "K.Factory.foo"]),
         ("Kotlin", "class K{val x=1}", &["K", "K.x"]),
         ("Swift", "class Service { func run() async { if let x = await client.fetch() { print(x) } } }", &["Service","Service.run"]),
         ("Swift", "func run() async { if let x = await load() { print(x) } }", &["run"]),
@@ -480,7 +484,7 @@ fn valid_syntax_keeps_declarations() {
         ("Dart", "Object f(Object x) => switch (x) { int n => g(n, 2), _ => 0 };", &["f"]),
         ("Dart", "void f(Object x) { if (x case [int a, int b]) { print(a); } }", &["f"]),
         ("Dart", "String show(Object x) => switch (x) { int n => '$n', _ => '?' };", &["show"]),
-        ("C#", "class extension { extension(string s) { if (s != null) { } } }", &["extension"]),
+        ("C#", "class extension { extension(string s) { if (s != null) { } } }", &["extension", "extension.extension"]),
         ("C#", "static class E { extension<T>(List<T> list) { public bool Empty() => list.Count == 0; } }", &["E", "E.Empty"]),
         ("C#", "public static class Extensions { extension(string text) { public int Size => text.Length; public int Count() => text.Length; } }", &["Extensions","Extensions.Size","Extensions.Count"]),
         ("Elixir", "defmodule K do\n def foo, do: 1\n defp bar do\n :ok\n end\n def echo x, do: x\n def inc(x) when is_integer(x), do: x+1\nend", &["K", "K.foo", "K.bar", "K.echo", "K.inc"]),
