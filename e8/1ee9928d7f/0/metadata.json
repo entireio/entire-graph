@@ -1,0 +1,84 @@
+{
+  "cli_version": "main-3a67cc77",
+  "checkpoint_id": "e81ee9928d7f",
+  "session_id": "01a2a34e-2d7a-7f30-b5f6-ca8413e6d87f",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T14:45:40.882851Z",
+  "branch": "codex/3516-header-parsing-rust-tests",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/impact.go",
+    "internal/cli/impact_paths.go",
+    "internal/cli/impact_text.go",
+    "internal/cli/neighbors.go",
+    "internal/cli/testdata/impact_default.json.golden",
+    "internal/sem/change_parser.go",
+    "internal/sem/change_parser_test.go",
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "internal/sem/testdata/rust-provider.ndjson.golden",
+    "internal/sem/testdata/rust-vue-helpdesk.ndjson.golden",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/raw.rs",
+    "rust/graph-core/src/stream.rs",
+    "rust/graph-core/src/symbols.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/c_family.rs",
+    "rust/graph-core/src/syntax/c_family/mask.rs",
+    "rust/graph-core/src/syntax/mask.rs",
+    "rust/graph-core/src/syntax/secondary.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "previous_checkpoint_id": "",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 142027,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 12880658,
+    "output_tokens": 19087,
+    "api_call_count": 147,
+    "subagent_tokens": {
+      "input_tokens": 327982,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 24372523,
+      "output_tokens": 39996,
+      "api_call_count": 230
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 142027,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 12880658,
+    "output_tokens": 19087,
+    "api_call_count": 147,
+    "subagent_tokens": {
+      "input_tokens": 327982,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 24372523,
+      "output_tokens": 39996,
+      "api_call_count": 230
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 160,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 160,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 2
+  }
+}
