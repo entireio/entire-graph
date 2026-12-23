@@ -123,6 +123,27 @@ fn canonical(ty: &str) -> &str {
     }
 }
 
+fn elementary(ty: &str) -> bool {
+    re!(r"^(?:u?int[0-9]+|bytes[0-9]*|string|address(?: payable)?|bool|u?fixed[0-9]+x[0-9]+)$")
+        .is_match(ty)
+}
+
+// Widening is valid for an extension argument, but not for a using-for
+// directive's target or an override signature.
+fn can_widen(actual: &str, expected: &str) -> bool {
+    if actual == "address payable" && expected == "address" {
+        return true;
+    }
+    let width = |ty: &str, prefix: &str| ty.strip_prefix(prefix)?.parse::<u16>().ok();
+    ["uint", "int", "bytes"].into_iter().any(|prefix| {
+        width(actual, prefix)
+            .zip(width(expected, prefix))
+            .is_some_and(|(a, b)| a < b)
+    }) || width(actual, "uint")
+        .zip(width(expected, "int"))
+        .is_some_and(|(a, b)| a < b)
+}
+
 fn unique<'a>(mut items: impl Iterator<Item = &'a Symbol>) -> Option<&'a Symbol> {
     let first = items.next()?;
     items.all(|s| s.id == first.id).then_some(first)
@@ -384,6 +405,46 @@ impl<'a> Index<'a> {
             })
     }
 
+    fn accepts_receiver(
+        &self,
+        declared_at: &Symbol,
+        ty: &TypeRef,
+        method: &Symbol,
+        parameter: &TypeRef,
+    ) -> bool {
+        let (Some(actual), Some(expected)) = (ty.plain(), parameter.plain()) else {
+            return self.same_parameter(declared_at, method, ty.parts(), parameter.parts());
+        };
+        let (actual, expected) = (canonical(actual), canonical(expected));
+        if elementary(actual) || elementary(expected) {
+            return actual == expected || can_widen(actual, expected);
+        }
+        if self.same_parameter(declared_at, method, ty.parts(), parameter.parts()) {
+            return true;
+        }
+        match (
+            self.receiver_type(declared_at, actual),
+            self.receiver_type(method, expected),
+        ) {
+            (Some(derived), Some(base)) => lineage(&self.bases, derived)
+                .iter()
+                .any(|ancestor| ancestor.id == base.id),
+            // External dependencies can have different local aliases on
+            // the caller and library sides of the same import.
+            (None, None) if actual != expected => {
+                let named = re!(r"^[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*$");
+                named.is_match(actual)
+                    && named.is_match(expected)
+                    && self
+                        .external_origin(&declared_at.file_path, actual)
+                        .is_some_and(|origin| {
+                            Some(origin) == self.external_origin(&method.file_path, expected)
+                        })
+            }
+            _ => false,
+        }
+    }
+
     // Function types have no declaration of their own. For
     // identical spellings, check that their constituent names agree too.
     fn same_unresolved_type(&self, left: &Symbol, right: &Symbol, ty: &str) -> bool {
@@ -471,11 +532,7 @@ impl<'a> Index<'a> {
     ) -> Option<(&'b str, &'b str)> {
         let (base, dimensions) = ty.split_at(ty.find('[').unwrap_or(ty.len()));
         let base = canonical(base.trim());
-        if re!(
-            r"^(?:u?int[0-9]+|bytes[0-9]*|string|address(?: payable)?|bool|u?fixed[0-9]+x[0-9]+)$"
-        )
-        .is_match(base)
-        {
+        if elementary(base) {
             return Some((base, dimensions));
         }
         let symbol = self.type_in_scope(path, owner, base)?;
@@ -655,13 +712,29 @@ impl<'a> Index<'a> {
                             }
                         }
                     }
-                    self.member(
-                        extension.library,
-                        name,
-                        "method",
-                        Some(arity),
-                        Access::Qualified,
-                    )
+                    Some(extension.library)
+                })
+                // Solidity libraries cannot inherit. Consider all overloads
+                // together so ambiguity in one library is never discarded.
+                .flat_map(|library| {
+                    let scope = &self.scopes[library.file_path.as_str()];
+                    let qualified = format!("{}.{name}", library.name);
+                    scope
+                        .candidates(&qualified, "method", Some(arity))
+                        .filter(move |method| {
+                            let offset = method.source_start_byte;
+                            !matches!(
+                                scope.facts.restricted.get(&offset),
+                                Some(RestrictedVisibility::Private)
+                            ) && scope
+                                .facts
+                                .parameters
+                                .get(&offset)
+                                .and_then(|parameters| parameters.first())
+                                .is_some_and(|first| {
+                                    self.accepts_receiver(declared_at, ty, method, first)
+                                })
+                        })
                 }),
         )
     }
@@ -1855,6 +1928,117 @@ mod tests {
             actual,
             ["C INHERITS A", "E INHERITS A", "C.run CALLS A.ping"]
         );
+    }
+
+    #[test]
+    fn extension_overloads_filter_receivers_before_checking_uniqueness() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![source(
+                    "Extensions.sol",
+                    r#"
+                    library A {
+                        function f(uint256 n) internal {}
+                        function wrong(address a) internal {}
+                        function choose(address a) internal {}
+                        function choose(uint n) internal {}
+                        function clash(uint n, bool b) internal {}
+                        function clash(uint n, uint i) internal {}
+                        function hidden(uint n) private {}
+                    }
+                    library B {
+                        function f(address a) internal {}
+                        function choose(bool b) internal {}
+                        function clash(uint n, address a) internal {}
+                        function hidden(uint n) internal {}
+                        function ambiguous(uint n) internal {}
+                        function ambiguous(uint n, bool b) internal {}
+                        function wide(uint n) internal {}
+                        function narrow(uint8 n) internal {}
+                    }
+                    library C { function ambiguous(uint n) internal {} }
+                    contract Client {
+                        using A for uint;
+                        using B for *;
+                        using B for uint;
+                        using C for uint;
+                        function run(uint n, address a, uint8 small) internal {
+                            n.f(); a.f(); n.wrong(); n.choose(); n.clash(1); n.hidden();
+                            n.ambiguous(); n.ambiguous(true); small.wide(); n.narrow();
+                        }
+                    }
+                    "#,
+                )],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Client.run CALLS A.f",
+                    "Client.run CALLS B.f",
+                    "Client.run CALLS A.choose",
+                    "Client.run CALLS B.hidden",
+                    "Client.run CALLS B.ambiguous",
+                    "Client.run CALLS B.wide",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn extension_parameters_use_library_scope_and_external_import_origins() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "Client.sol",
+                        r#"
+                        import {Token as Asset} from "vendor/Token.sol";
+                        import {Good, Wrong} from "./Lib.sol";
+                        import {Base} from "./Base.sol";
+                        contract Derived is Base {}
+                        contract Client {
+                            using Good for *;
+                            using Wrong for *;
+                            function run(Asset t, Derived d) internal { t.save(); d.read(); }
+                        }
+                        "#,
+                    ),
+                    source(
+                        "Lib.sol",
+                        r#"
+                        import {Token} from "vendor/Token.sol";
+                        import {Token as Asset} from "unrelated/Token.sol";
+                        import {Base as Parent} from "./Base.sol";
+                        library Good {
+                            function save(Token token) internal {}
+                            function read(Parent p) internal {}
+                        }
+                        library Wrong {
+                            function save(Asset token) internal {}
+                            function read(Token token) internal {}
+                        }
+                        "#,
+                    ),
+                    source("Base.sol", "contract Base {}"),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                ["Client.run CALLS Good.save", "Client.run CALLS Good.read"]
+            );
+        }
     }
 
     #[test]
