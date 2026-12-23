@@ -26,11 +26,33 @@ pub(super) fn calls(src: &str) -> String {
 // A routine body is executable SQL even when delimited as a literal.
 // Scan it once more, treating its own literals as data.
 fn routine(prefix: &[u8]) -> bool {
-    let keyword = trim(prefix)
-        .rsplit(|b| !b.is_ascii_alphanumeric() && *b != b'_')
-        .next()
-        .unwrap_or_default();
-    keyword.eq_ignore_ascii_case(b"as") || keyword.eq_ignore_ascii_case(b"do")
+    // Work backwards over three adjacent tokens at most. Validating the
+    // entire prefix for every literal makes a long INSERT list quadratic.
+    fn last_word(prefix: &[u8]) -> (&[u8], &[u8]) {
+        let prefix = prefix.trim_ascii_end();
+        let pos = prefix
+            .iter()
+            .rposition(|b| !b.is_ascii_alphanumeric() && *b != b'_')
+            .map_or(0, |i| i + 1);
+        prefix.split_at(pos)
+    }
+    let prefix = prefix.trim_ascii_end();
+    let (before, keyword) = last_word(prefix);
+    if keyword.eq_ignore_ascii_case(b"as") || keyword.eq_ignore_ascii_case(b"do") {
+        return true;
+    }
+    let before = match prefix.last() {
+        Some(quote @ (b'\'' | b'"')) => {
+            let Some(start) = prefix[..prefix.len() - 1].iter().rposition(|b| b == quote) else {
+                return false;
+            };
+            &prefix[..start]
+        }
+        _ if keyword.is_empty() => return false,
+        _ => before,
+    };
+    let (before, language) = last_word(before);
+    language.eq_ignore_ascii_case(b"language") && last_word(before).1.eq_ignore_ascii_case(b"do")
 }
 
 fn scan(src: &[u8], mode: Mask) -> Vec<u8> {
@@ -675,6 +697,7 @@ mod call_tests {
         for sql in [
             "CREATE FUNCTION run() RETURNS int AS $f$ SELECT $$fake()$$, real() $f$ LANGUAGE SQL;",
             "CREATE FUNCTION run() RETURNS int AS 'SELECT ''fake()'', real()' LANGUAGE SQL;",
+            "DO LANGUAGE plpgsql $$ BEGIN /* fake() */ PERFORM real(); END $$;",
             "DO $$ BEGIN /* fake() */ PERFORM real(); END $$;",
             "SELECT real(), 'fake()é",
         ] {

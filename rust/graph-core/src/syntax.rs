@@ -476,6 +476,26 @@ pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
     parse_source(path, language, src, false)
 }
 pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: bool) -> Parsed {
+    parse_mode(
+        path,
+        language,
+        src,
+        if inline_vue {
+            ParseMode::InlineVue
+        } else {
+            ParseMode::Source
+        },
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ParseMode {
+    Source,
+    InlineVue,
+    Exclusions,
+}
+
+fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed {
     if language == "Groovy" {
         return groovy::parse(path, src);
     }
@@ -530,9 +550,12 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
             _ => unreachable!("unexpected language {language}"),
         }
     };
+    if mode == ParseMode::Exclusions && !call_sites::needed(lang, src) {
+        return Parsed::default();
+    }
     if lang == Language::Sql {
         let (masked, mut ddl, invalid_hint) = sql::prepare(src);
-        let mut parsed = parse_masked(path, src, masked.into(), lang, grammar, 0, inline_vue);
+        let mut parsed = parse_masked(path, src, masked.into(), lang, grammar, 0, mode);
         if let Some(at) = invalid_hint.filter(|_| parsed.failures.is_empty()) {
             parsed.failures.push(diagnostic(
                 path,
@@ -564,7 +587,7 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
         Language::ObjectiveC => std::borrow::Cow::Owned(mask::objc(src)),
         _ => std::borrow::Cow::Borrowed(src),
     };
-    parse_masked(path, src, masked, lang, grammar, 0, inline_vue)
+    parse_masked(path, src, masked, lang, grammar, 0, mode)
 }
 
 pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
@@ -575,7 +598,7 @@ pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
         Language::Yaml,
         unsafe { tree_sitter_yaml() },
         0,
-        false,
+        ParseMode::Source,
     )
 }
 
@@ -587,7 +610,7 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
         Language::Proto,
         unsafe { tree_sitter_proto() },
         line_offset,
-        false,
+        ParseMode::Source,
     )
 }
 
@@ -598,8 +621,9 @@ fn parse_masked(
     lang: Language,
     grammar: *const c_void,
     line_offset: usize,
-    inline: bool,
+    mode: ParseMode,
 ) -> Parsed {
+    let inline = mode == ParseMode::InlineVue;
     let mut parser = Parser::new(grammar);
     let mut parsed = Parsed::default();
     let js = matches!(lang, Language::TypeScript | Language::JavaScript);
@@ -620,6 +644,9 @@ fn parse_masked(
             continue;
         }
         parsed.call_exclusions = call_sites::collect(root, src, lang);
+        if mode == ParseMode::Exclusions {
+            return parsed;
+        }
         let out = match lang {
             Language::Go | Language::TypeScript | Language::JavaScript => {
                 visit(root, src, lang as u32, LIMIT, &AtomicU32::new(0))

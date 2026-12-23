@@ -341,7 +341,10 @@ pub fn resolve_masked(
             py: (f.language == "Python"
                 && (inv.full
                     || source.contains("import")
-                    || f.symbols.iter().any(|s| s.kind == "method")))
+                    || f.symbols.iter().any(|s| s.kind == "method")
+                    || f.symbols
+                        .windows(2)
+                        .any(|s| s[0].end_line >= s[1].relation_start())))
             .then(|| crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)),
         };
         let mut renders = js_scans
@@ -415,9 +418,9 @@ pub fn resolve_masked(
                     *c = b' '
                 }
             }
-            let owner = (f.language == "Python" && from.relation_start() < from.end_line)
-                .then(|| python::owner_block(block, from, &f.symbols[index + 1..]))
-                .flatten();
+            let owner = calls.py.as_ref().and_then(|py| {
+                python::owner_block(block, range.start, from, &f.symbols[index + 1..], py)
+            });
             // Keep Python nested headers visible to parameter-flow analysis,
             // while limiting both direct and receiver calls to their owner.
             let executable = filtered

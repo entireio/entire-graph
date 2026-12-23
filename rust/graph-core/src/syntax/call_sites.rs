@@ -42,13 +42,42 @@ pub(super) fn c_exclusions(root: Node) -> Vec<Range<usize>> {
 static IMPORT: std::sync::LazyLock<regex::bytes::Regex> =
     std::sync::LazyLock::new(|| regex::bytes::Regex::new(r"\b(?:require|import)\s*\(").unwrap());
 
-pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize>> {
+pub(super) fn needed(lang: Language, src: &[u8]) -> bool {
     match lang {
-        Language::Clojure => (),
-        Language::TypeScript if IMPORT.is_match(src) => (),
-        Language::Kotlin if src.windows(2).any(|s| s == b"->") => (),
-        Language::Php if src.windows(3).any(|s| s == b"...") => (),
-        _ => return Vec::new(),
+        Language::Clojure => true,
+        Language::TypeScript => IMPORT.is_match(src),
+        Language::Kotlin => src.windows(2).any(|s| s == b"->"),
+        Language::Php => src.windows(3).any(|s| s == b"..."),
+        _ => false,
+    }
+}
+
+// A syntax quote contains executable islands. Each unquote cancels one
+// level of quoting. Leave those islands for the ordinary traversal.
+fn syntax_quote(node: Node, ranges: &mut Vec<Range<usize>>, todo: &mut Vec<Node>) {
+    let mut stack = vec![(node, 0usize)];
+    let mut start = node.start();
+    while let Some((n, depth)) = stack.pop() {
+        let depth = match n.ty() {
+            b"syn_quoting_lit" => depth + 1,
+            b"unquoting_lit" | b"unquote_splicing_lit" => depth - 1,
+            b"dis_expr" => continue,
+            _ => depth,
+        };
+        if depth == 0 {
+            ranges.push(start..n.start());
+            start = n.end();
+            todo.push(n);
+        } else {
+            stack.extend(n.children().into_iter().rev().map(|child| (child, depth)));
+        }
+    }
+    ranges.push(start..node.end());
+}
+
+pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize>> {
+    if !needed(lang, src) {
+        return Vec::new();
     }
     let mut ranges = Vec::new();
     let mut todo = vec![root];
@@ -56,12 +85,15 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
     // and expires it before scanning the next sibling.
     let mut params = Vec::<(&[u8], usize)>::new();
     while let Some(n) = todo.pop() {
+        if lang == Language::Clojure && n.ty() == b"syn_quoting_lit" {
+            syntax_quote(n, &mut ranges, &mut todo);
+            continue;
+        }
         let children = n.children();
         let exclude = match (lang, n.ty()) {
             (
                 Language::Clojure,
-                b"quoting_lit" | b"syn_quoting_lit" | b"dis_expr" | b"comment" | b"str_lit"
-                | b"regex_lit",
+                b"quoting_lit" | b"dis_expr" | b"comment" | b"str_lit" | b"regex_lit",
             ) => true,
             (Language::Clojure, b"list_lit") => children
                 .iter()
@@ -90,16 +122,18 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                 }
                 false
             }
-            (Language::Kotlin, b"simple_identifier") => {
+            (Language::Kotlin, b"call_expression") => {
                 while params.last().is_some_and(|(_, end)| *end <= n.start()) {
                     params.pop();
                 }
-                params.iter().any(|&(name, _)| name == n.text(src))
-                    && src[..n.start()]
-                        .iter()
-                        .rev()
-                        .find(|b| !b.is_ascii_whitespace())
-                        != Some(&b'.')
+                // Only a bare callee can be mistaken for a member call.
+                // Retain receiver, declaration and argument text for inference.
+                if let Some(callee) = children.first().filter(|c| c.ty() == b"simple_identifier") {
+                    if params.iter().any(|&(name, _)| name == callee.text(src)) {
+                        ranges.push(callee.start()..callee.end());
+                    }
+                }
+                false
             }
             _ => false,
         };
@@ -112,16 +146,18 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
     ranges
 }
 
-// The host's cached symbols do not carry transient call-site metadata.
+// Cached inputs already have symbols. Rebuild only the transient syntax
+// ranges, in the same worker pool as newly parsed inputs.
 pub(crate) fn restore(f: &mut File, full: bool) {
-    f.call_exclusions = match f.language.as_str() {
-        "C" if full => c_family::parse(f).call_exclusions,
-        "TypeScript" if IMPORT.is_match(&f.content) => crate::parse(f).call_exclusions,
-        "PHP" if f.content.windows(3).any(|s| s == b"...") => crate::parse(f).call_exclusions,
-        "Kotlin" if f.content.windows(2).any(|s| s == b"->") => crate::parse(f).call_exclusions,
-        "Clojure" | "ClojureScript" => crate::parse(f).call_exclusions,
+    let parsed = match f.language.as_str() {
+        "C" if full => c_family::parse(f),
+        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" => {
+            parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions)
+        }
         _ => return,
-    }
+    };
+    f.call_exclusions = parsed.call_exclusions;
+    f.failures.extend(parsed.failures);
 }
 
 pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {

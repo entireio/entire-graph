@@ -146,7 +146,8 @@ pub(crate) fn run() -> io::Result<()> {
                 record_type: "file",
                 bytes: src.size,
                 content,
-                skip: src.skip || src.cached.is_some(),
+                skip: src.skip,
+                cached: src.cached.is_some(),
                 ..Default::default()
             });
         }
@@ -163,7 +164,6 @@ pub(crate) fn run() -> io::Result<()> {
             f.script_sources = view.sources;
         }
         if !syntax_only {
-            crate::syntax::call_sites::restore(f, inv.full);
             crate::syntax::js_scopes::check_truncation(f);
             inv.failures.append(&mut f.failures);
         }

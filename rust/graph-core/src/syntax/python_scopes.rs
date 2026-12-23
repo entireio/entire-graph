@@ -15,6 +15,8 @@ pub(crate) struct AttributeCall {
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
+    pub(crate) nested_bodies: HashMap<String, std::ops::Range<usize>>,
+    pub(crate) captures: HashMap<String, HashMap<String, String>>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
@@ -43,9 +45,21 @@ impl Scopes {
             symbols,
             frames: vec![Frame::default()],
             calls: Vec::new(),
+            receivers: Vec::new(),
+            nested_bodies: HashMap::new(),
         };
         walker.collect(root);
         state.attribute_calls = walker.attribute_calls();
+        for &(frame, receiver, pos) in &walker.receivers {
+            if let Some(ty) = walker.captured_type(frame, receiver, pos) {
+                state
+                    .captures
+                    .entry(walker.frames[frame].owner.to_owned())
+                    .or_default()
+                    .insert(receiver.to_owned(), ty.to_owned());
+            }
+        }
+        state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
         for (frame, name, pos) in &walker.calls {
             let (binding, generic) = walker.lookup(*frame, name, *pos);
             let owner = walker.frames[*frame].owner;
@@ -112,6 +126,7 @@ type Imported<'a> = (&'a str, &'a str);
 #[derive(Clone, Copy)]
 enum Binding<'a> {
     Class,
+    Instance(&'a str),
     Import(Imported<'a>),
     Other,
 }
@@ -137,6 +152,8 @@ struct Walker<'a> {
     symbols: &'a [Symbol],
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
+    receivers: Vec<(usize, &'a str, usize)>,
+    nested_bodies: HashMap<String, std::ops::Range<usize>>,
 }
 
 impl<'a> Walker<'a> {
@@ -155,7 +172,7 @@ impl<'a> Walker<'a> {
                         return match binding {
                             Binding::Class => (None, true),
                             Binding::Import(member) => (Some(member), member.0 == name),
-                            Binding::Other => (None, frame.owner.is_empty()),
+                            Binding::Other | Binding::Instance(_) => (None, frame.owner.is_empty()),
                         };
                     }
                 }
@@ -175,6 +192,28 @@ impl<'a> Walker<'a> {
                 };
                 parent
             };
+        }
+    }
+    // A closure can use an enclosing receiver only if a single constructor
+    // assignment is visible and no closer parameter or binding hides it.
+    fn captured_type(&self, mut frame: usize, name: &str, pos: usize) -> Option<&'a str> {
+        let owner = self.frames[frame].owner;
+        loop {
+            let scope = &self.frames[frame];
+            if scope.globals.contains(name) || scope.nonlocals.contains(name) {
+                return None;
+            }
+            if let Some(bindings) = scope.bindings.get(name) {
+                return match bindings.as_slice() {
+                    [(at, Binding::Instance(ty))]
+                        if *at <= pos && scope.kind == Kind::Function && scope.owner != owner =>
+                    {
+                        Some(ty)
+                    }
+                    _ => None,
+                };
+            }
+            frame = scope.parent?;
         }
     }
     fn parent(&self, mut frame: usize) -> usize {
@@ -432,7 +471,13 @@ impl<'a> Walker<'a> {
                             continue;
                         };
                         id = &f.id;
-                        header = self.child(scope, Kind::Header, id);
+                        if self.frames[scope].kind == Kind::Function && owner != id {
+                            // Defaults and decorators run in the enclosing scope.
+                            self.nested_bodies
+                                .insert(id.to_owned(), body.start()..body.end());
+                        } else {
+                            header = self.child(scope, Kind::Header, id);
+                        }
                         if f.kind == "method" {
                             method = n.field(b"parameters").map(|p| (f, p, header));
                         }
@@ -492,6 +537,16 @@ impl<'a> Walker<'a> {
                     }
                     if let Some(f) = n.field(b"function").filter(|f| f.ty() == b"identifier") {
                         self.calls.push((scope, self.text(f), f.start()));
+                    } else if let Some(object) = n
+                        .field(b"function")
+                        .filter(|f| f.ty() == b"attribute")
+                        .and_then(|f| f.field(b"object"))
+                        .filter(|o| {
+                            o.ty() == b"identifier" && self.nested_bodies.contains_key(owner)
+                        })
+                    {
+                        self.receivers
+                            .push((scope, self.text(object), object.start()));
                     }
                 }
                 b"assignment" | b"augmented_assignment" => {
@@ -507,7 +562,25 @@ impl<'a> Walker<'a> {
                     {
                         self.frames[scope].attributes.push((n, scope));
                     } else {
-                        self.targets(scope, n.field(b"left"), at, false);
+                        let instance = n
+                            .field(b"right")
+                            .filter(|r| r.ty() == b"call")
+                            .and_then(|r| r.field(b"function"))
+                            .filter(|t| {
+                                t.ty() == b"identifier"
+                                    && t.text(self.source.as_bytes())
+                                        .first()
+                                        .is_some_and(u8::is_ascii_uppercase)
+                            });
+                        if let (Some(left), Some(ty)) = (
+                            n.field(b"left")
+                                .filter(|l| l.ty() == b"identifier" && n.ty() == b"assignment"),
+                            instance,
+                        ) {
+                            self.bind(scope, self.text(left), at, Binding::Instance(self.text(ty)));
+                        } else {
+                            self.targets(scope, n.field(b"left"), at, false);
+                        }
                     }
                 }
                 b"named_expression" => {

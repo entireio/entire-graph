@@ -357,11 +357,13 @@ impl<'a> Calls<'a> {
                 call.resolved = true;
             }
         }
+        let captures = self.py.as_ref().and_then(|py| py.captures.get(&from.id));
         let properties = idx.properties.get(self.source.path.as_str());
         let variable = |name: &str| {
             vars.methods
                 .get(name)
                 .map(|(ty, s)| (ty.as_str(), *s))
+                .or_else(|| captures?.get(name).map(|ty| (ty.as_str(), Source::Local)))
                 .or_else(|| {
                     properties?
                         .get(name)

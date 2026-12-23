@@ -189,3 +189,70 @@ const s = "import('./fake')";
         assert_eq!(rows, [("file:app.ts".into(), "file:real.ts".into())]);
     }
 }
+
+#[test]
+fn clojure_unquotes_run_inside_syntax_quotes() {
+    for expression in ["~(target)", "~@(target)", "`(nested ~~(target))"] {
+        let code = format!("(ns sample)\n(defn target [] 1)\n(defn fake [] `(target))\n(defn real [] `(items {expression}))\n");
+        only_real_calls_target("Clojure", &[("macro.clj", &code)]);
+    }
+}
+
+#[test]
+fn kotlin_lambda_receiver_still_has_callback_type() {
+    let code = r#"class Client {
+    fun send() {}
+}
+fun withClient(cb: (Client) -> Unit) {}
+fun run() { withClient { client -> client.send() } }
+"#;
+    let rows = edges(true, "Kotlin", &[("Client.kt", code)]);
+    assert!(
+        rows.iter()
+            .any(|(from, to)| from.ends_with(":run") && to.ends_with(":Client.send")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn python_nested_definition_headers_belong_to_enclosing_function() {
+    for body in [
+        "    def inner(arg=target()): pass",
+        "    @target()\n    def inner():\n        pass",
+        "    def inner(\n        arg=target(),\n    ):\n        pass",
+    ] {
+        let code = format!("def target(): pass\ndef real():\n{body}\n    return inner\n");
+        only_real_calls_target("Python", &[("nested.py", &code)]);
+    }
+}
+
+#[test]
+fn python_closure_inherits_typed_receiver_unless_shadowed() {
+    let code = r#"class Client:
+    def send(self): pass
+def outer():
+    client = Client()
+    def inner():
+        client.send()
+    def shadow(client):
+        client.send()
+    return inner
+"#;
+    let rows = edges(true, "Python", &[("client.py", code)]);
+    assert!(
+        rows.len() == 1 && rows[0].0.ends_with(":inner") && rows[0].1.ends_with(":Client.send"),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn sql_do_language_body_calls_are_executable() {
+    let code="CREATE FUNCTION target() RETURNS INT AS $$ SELECT 1 $$ LANGUAGE SQL;\nDO LANGUAGE plpgsql $$ BEGIN PERFORM target(); END $$;\n";
+    for full in [false, true] {
+        let rows = edges(full, "SQL", &[("do.sql", code)]);
+        assert!(
+            rows.len() == 1 && rows[0].1.ends_with(":target"),
+            "{rows:?}"
+        );
+    }
+}

@@ -100,6 +100,8 @@ pub struct File {
     #[serde(skip)]
     pub skip: bool,
     #[serde(skip)]
+    pub cached: bool,
+    #[serde(skip)]
     pub symbols: Vec<Symbol>,
     #[serde(skip)]
     pub failures: Vec<Diagnostic>,

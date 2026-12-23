@@ -155,26 +155,51 @@ impl Calls<'_> {
     }
 }
 
-/// A nested callable owns its own calls. Preserve lines for the enclosing scope.
-pub fn owner_block(block: &str, owner: &Symbol, symbols: &[Symbol]) -> Option<String> {
-    // Parsed Python declarations are in source order. Stop at the next sibling.
-    let mut nested = symbols
+/// Nested bodies belong to their definitions. Defaults and decorators
+/// remain in the enclosing block, including for single-line definitions.
+pub fn owner_block(
+    block: &str,
+    offset: usize,
+    owner: &Symbol,
+    symbols: &[Symbol],
+    scopes: &crate::syntax::python_scopes::Scopes,
+) -> Option<String> {
+    let mut masked = None;
+    let mut hide = |range: std::ops::Range<usize>| {
+        let bytes = masked.get_or_insert_with(|| block.as_bytes().to_vec());
+        for b in &mut bytes[range] {
+            if !matches!(*b, b'\n' | b'\r') {
+                *b = b' ';
+            }
+        }
+    };
+    if let Some(body) = scopes.nested_bodies.get(&owner.id) {
+        hide(0..body.start.saturating_sub(offset).min(block.len()));
+    }
+    let mut covered = owner.relation_start();
+    for child in symbols
         .iter()
         .take_while(|s| s.relation_start() <= owner.end_line)
-        .filter(|s| {
-            matches!(s.kind.as_str(), "function" | "method" | "class")
-                && owner.relation_start() < s.start_line
-                && s.end_line <= owner.end_line
-        })
-        .peekable();
-    nested.peek()?;
-    let mut lines: Vec<_> = block.split('\n').collect();
-    for child in nested {
-        let start = child.relation_start() - owner.relation_start();
-        let end = child.end_line - owner.relation_start();
-        if let Some(span) = lines.get_mut(start..=end) {
-            span.fill("");
+    {
+        if child.start_line <= covered
+            || child.end_line > owner.end_line
+            || !matches!(child.kind.as_str(), "function" | "method" | "class")
+        {
+            continue;
+        }
+        covered = child.end_line;
+        if let Some(body) = scopes.nested_bodies.get(&child.id) {
+            hide(
+                body.start.saturating_sub(offset).min(block.len())
+                    ..body.end.saturating_sub(offset).min(block.len()),
+            );
+        } else {
+            // Preserve the conservative fallback for malformed input and classes.
+            let start = child.relation_start() - owner.relation_start();
+            let end = child.end_line - owner.relation_start() + 1;
+            let line = |n| block.split_inclusive('\n').take(n).map(str::len).sum();
+            hide(line(start)..line(end));
         }
     }
-    Some(lines.join("\n"))
+    masked.and_then(|bytes| String::from_utf8(bytes).ok())
 }

@@ -581,6 +581,9 @@ pub(crate) fn parse(file: &File) -> Parsed {
     let root = unsafe { ts_tree_root_node(tree.0) };
     if !cpp {
         parsed.call_exclusions = call_sites::c_exclusions(root);
+        if file.cached {
+            return parsed;
+        }
     }
     let exceeded = walk(root, src, cpp, &mut parsed.entities);
     supplement(src, cpp, &mut parsed.entities);
