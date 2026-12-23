@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "d412c42b74bb",
+  "session_id": "f2f69ad9-1946-4436-a8d2-8c9a50478edb",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T22:46:55.400367Z",
+  "branch": "codex/3470-exit-codes",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "bench/memory/FAIR-CONFIG.md",
+    "bench/memory/benchmarks/common/entire_client.py",
+    "bench/memory/benchmarks/common/test_kit_reproducibility.py",
+    "internal/cli/stats.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "ae902a6e585f",
+  "previous_checkpoint_id": "7ccd98405c2e",
+  "checkpoint_transcript_start": 1055,
+  "transcript_lines_at_start": 1055,
+  "compact_transcript_start": 155,
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 16769,
+    "cache_read_tokens": 4953973,
+    "output_tokens": 7303,
+    "api_call_count": 14
+  },
+  "session_token_usage": {
+    "input_tokens": 331,
+    "cache_creation_tokens": 351096,
+    "cache_read_tokens": 37452923,
+    "output_tokens": 118784,
+    "api_call_count": 166
+  },
+  "redaction": {
+    "replacements": 20,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 18,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
