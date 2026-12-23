@@ -65,6 +65,17 @@ The selected engine also forms part of the cache key.
 Rust accepts unnamed C bitfields, Kotlin one-line members and Dart extension
 types. The Go fallback can report syntax errors for these inputs.
 
+## Full-profile receiver calls
+
+Rust infers receiver types in the full profile. Calls through declared fields, constructors, parameters, imports and
+returned values can have different targets and evidence. Rust marks those
+edges `type_inferred` and omits a Rust method call when the returned receiver
+is unknown and the only evidence is a unique method name. The Go engine keeps
+its existing behavior. Inspect differences against the
+[receiver fixtures](../rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs)
+and the host tests `TestTypeScriptAbstractBaseMethodNeighborhood` and
+`TestRustTokioStyleBlockingSpawnEdges`. Worker-order tests compare complete Rust streams against the checked-in fixtures.
+
 ## Build and verify
 
 Use Go 1.27.5 or newer with CGO, stable Rust and Cargo, Python 3.9 or

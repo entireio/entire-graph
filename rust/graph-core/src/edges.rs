@@ -216,60 +216,97 @@ pub fn resolve_masked(
             }
         }
     }
-    use crate::syntax::js_scopes::Scan;
-    // Reopened namespaces need a workspace-wide index before the first
-    // file emits calls. Keep their imports until that file's turn so its
-    // namespace and store bindings share one scope walk, even on timeout.
-    let mut prepare =
-        |f: &File,
-         bindings: &imports::Bindings<'_>,
-         namespace: bool,
-         refs: Option<&mut crate::syntax::js_scopes::VueScript>| {
-            let mut stores = vue.store_imports(f, bindings);
-            let mut tests = (inv.full
-                && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
-                && specs::spec_path(&f.path))
-            .then(|| {
-                specs::Specs::new(bindings.iter().map(|(local, b)| {
-                    (
-                        local.as_str(),
-                        b.member.as_deref().unwrap_or(local),
-                        b.raw.first().map_or("", String::as_str),
-                    )
-                }))
-            });
-            let collisions = js_calls::collisions(f, bindings);
-            let scan = if namespace
+    use crate::syntax::js_scopes::{Scan, ScopeRequest};
+    let mut exports = Vec::new();
+    let mut timed_out = HashSet::new();
+    let prepare = |f: &File,
+                   source: &str,
+                   namespace: bool,
+                   instances: bool,
+                   failures: &mut Vec<Diagnostic>,
+                   skip_scope: bool,
+                   refs: Option<&mut crate::syntax::js_scopes::VueScript>,
+                   bindings: &imports::Bindings<'_>| {
+        let mut stores = vue.store_imports(f, bindings);
+        let mut tests = (inv.full
+            && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
+            && specs::spec_path(&f.path))
+        .then(|| {
+            specs::Specs::new(bindings.iter().map(|(local, b)| {
+                (
+                    local.as_str(),
+                    b.member.as_deref().unwrap_or(local),
+                    b.raw.first().map_or("", String::as_str),
+                )
+            }))
+        });
+        let collisions = js_calls::collisions(f, bindings);
+        let aliases = inv.full
+            && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
+            && source.contains("this")
+            && (re!(r"\bconst\s+[\w$]+\s*(?::\s*[\w$]+\s*)?=\s*this\s*(?:[;,}/\n]|$)")
+                .is_match(source)
+                || source.contains("class") && source.contains("function"));
+        let scan = if !skip_scope
+            && (namespace
+                || aliases
                 || !collisions.is_empty()
                 || !stores.factories.is_empty()
-                || tests.is_some()
-            {
-                let track = (!stores.factories.is_empty()).then_some(&mut stores);
-                Scan::new(
-                    f,
-                    &collisions,
-                    inv.scope_timeout.as_ref(),
-                    &mut failures,
-                    track,
-                    tests.as_mut(),
-                    refs,
-                )
-            } else {
-                None
-            };
-            (stores, tests, scan)
+                || tests.is_some())
+        {
+            let track = (!stores.factories.is_empty()).then_some(&mut stores);
+            Scan::new(
+                f,
+                ScopeRequest {
+                    collisions: &collisions,
+                    aliases,
+                    receivers: instances
+                        || inv.full
+                            && !collisions.is_empty()
+                            && (f.language == "JavaScript"
+                                || f.language == "TypeScript"
+                                    && bindings.values().any(|b| b.js_whole_require)),
+                    instances,
+                },
+                inv.scope_timeout.as_ref(),
+                failures,
+                track,
+                tests.as_mut(),
+                refs,
+            )
+        } else {
+            None
         };
+        (stores, tests, scan)
+    };
     let mut js_scans = js_calls::Scans::new();
+    // Reopened namespaces, JSX and Vue need a workspace-wide index.
+    // Buffer their imports to share one walk even on timeout.
     let mut prepared = HashMap::new();
     // Classes with a base need only import declarations before the main
     // pass. Build stores, lexical scans and relation evidence at emission.
     let mut deferred = HashMap::new();
     for f in &inv.files {
-        let namespace = Scan::needs_namespace(f)
+        if f.skip {
+            continue;
+        }
+        let instances = inv.full && Scan::needs_instances(f);
+        if !(Scan::needs_namespace(f)
             || Scan::is_jsx(f)
-            || vue_scripts.contains_key(f.path.as_str());
-        if !namespace {
-            if inv.full && !f.skip && full_calls::has_bases(f) {
+            || vue_scripts.contains_key(f.path.as_str()))
+        {
+            // Ordinary exporters need only cross-file facts now. Stream their
+            // imports and build local scopes on demand at their own turn.
+            if instances {
+                if let Some(summary) =
+                    Scan::export_summary(f, inv.scope_timeout.as_ref(), &mut failures)
+                {
+                    exports.push((f, summary));
+                } else {
+                    timed_out.insert(f.path.as_str());
+                }
+            }
+            if inv.full && full_calls::has_bases(f) {
                 let declarations = imports::declarations(f, &edge_source(f), &modules, true);
                 if !declarations.0.is_empty() {
                     deferred.insert(f.path.as_str(), declarations);
@@ -277,25 +314,30 @@ pub fn resolve_masked(
             }
             continue;
         }
-        if f.skip {
-            continue;
-        }
         let mut imports = Vec::new();
-        let bindings = imports::scan(f, &edge_source(f), &modules, &mut |r| imports.push(r));
+        let source = edge_source(f);
+        let bindings = imports::scan(f, &source, &modules, &mut |r| imports.push(r));
         let (stores, tests, scan) = prepare(
             f,
-            &bindings,
-            namespace,
+            &source,
+            true,
+            instances,
+            &mut failures,
+            false,
             vue_scripts.get_mut(f.path.as_str()),
+            &bindings,
         );
-        if let Some(scan) = scan {
+        if let Some(mut scan) = scan {
+            if instances {
+                exports.push((f, std::mem::take(&mut scan.exports)));
+            }
             js_scans.insert(f.path.as_str(), scan);
         }
         prepared.insert(f.path.as_str(), (bindings, stores, tests, imports));
     }
 
-    let extra = inv.full.then(|| {
-        full_calls::Index::new(inv, &vue, &modules, |path| {
+    let mut extra = inv.full.then(|| {
+        full_calls::Index::new(inv, &vue, &modules, &mut failures, |path| {
             prepared
                 .get(path)
                 .map(|p| &p.0)
@@ -304,6 +346,21 @@ pub fn resolve_masked(
     });
     let apex = apex::Index::new(inv);
     let powershell = powershell::Index::new(inv);
+    if let Some(index) = extra.as_mut() {
+        for (f, summary) in exports {
+            index.prepare_js_constructors(f, &modules, summary);
+        }
+        for (i, f) in inv
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| !f.skip && f.language == "Python")
+        {
+            if let Some(scopes) = index.prepare_python(f, initializers.remove(&i)) {
+                initializers.insert(i, scopes);
+            }
+        }
+    }
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -366,7 +423,16 @@ pub fn resolve_masked(
                 } else {
                     imports::scan(f, &source, &modules, emit)
                 };
-                let (stores, tests, scan) = prepare(f, &bindings, false, None);
+                let (stores, tests, scan) = prepare(
+                    f,
+                    &source,
+                    false,
+                    false,
+                    &mut failures,
+                    timed_out.contains(f.path.as_str()),
+                    None,
+                    &bindings,
+                );
                 if let Some(scan) = scan {
                     js_scans.insert(f.path.as_str(), scan);
                 }
@@ -737,6 +803,14 @@ pub fn resolve_masked(
             signature::extensions(f, &global, emit);
         }
         renders.flush(downstream);
+        // Only reopened namespaces are consulted after a file's turn.
+        if js(&f.language)
+            && js_scans
+                .get(f.path.as_str())
+                .is_some_and(|scan| scan.namespace.is_empty())
+        {
+            js_scans.remove(f.path.as_str());
+        }
     }
     if let Some(last) = inv.files.len().checked_sub(1) {
         pending.flush(last, emit);
@@ -1148,6 +1222,72 @@ mod tests {
             ..Default::default()
         })
     }
+    #[test]
+    fn receiver_scope_timeout_is_reported_once_per_file() {
+        let php = format!(
+            "<?php\n/** @param Worker $item */ function run($item) {{ {} }}",
+            "$item->hit();\n".repeat(2000)
+        );
+        let java = format!(
+            "class Job {{ Worker client; void run() {{ items.forEach(client -> {{ {} }}); }} }}",
+            "client.hit();\n".repeat(2000)
+        );
+        let mut inv = Inventory {
+            full: true,
+            files: vec![
+                file("job.php", "PHP", &php),
+                file("Job.java", "Java", &java),
+            ],
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let failures = resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new());
+        assert_eq!(failures.len(), 2, "{failures:?}");
+        for path in ["job.php", "Job.java"] {
+            let diagnostic = failures.iter().find(|d| d.file_path == path).unwrap();
+            assert_eq!(diagnostic.code, "E_PARSE_TIMEOUT");
+            assert!(diagnostic.detail.contains("1µs"));
+            assert!(diagnostic
+                .effect_on_semantic_completeness
+                .contains("receiver"));
+        }
+        inv.full = false;
+        assert!(resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn exporter_timeout_is_not_retried_during_local_resolution() {
+        let source = format!(
+            "import {{Worker}} from './worker';\nexport const client = new Worker();\n{}",
+            "client.run();\n".repeat(2000)
+        );
+        let inv = Inventory {
+            full: true,
+            files: vec![
+                file("api.js", "JavaScript", &source),
+                file("worker.js", "JavaScript", "export class Worker {}"),
+            ],
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        let mut imports = 0;
+        let failures = resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "IMPORTS" {
+                    imports += 1;
+                }
+            },
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert_eq!(failures[0].code, "E_PARSE_TIMEOUT");
+        assert_eq!(failures[0].file_path, "api.js");
+        assert_eq!(imports, 1);
+    }
+
     #[test]
     fn namespace_with_store_import_reports_one_scope_timeout() {
         let mut factory = file(

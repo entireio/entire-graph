@@ -15,18 +15,21 @@ pub(super) mod variables;
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
+    declared: receivers::Declarations<'a>,
     bases: HashMap<&'a str, Vec<hierarchy::Base<'a>>>,
     overrides: Vec<(&'a str, &'a str)>,
     other_named: ByName<'a>,
     pub(super) methods: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
     fields: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
     parent: HashMap<&'a str, &'a str>,
+    python_multiple_bases: HashSet<&'a str>,
     children: HashMap<&'a str, Vec<&'a str>>,
     returns: HashMap<&'a str, HashMap<&'a str, Vec<String>>>,
     swift_fields: ByName<'a>,
     swift_cases: HashMap<&'a str, HashMap<String, String>>,
     php_properties: HashMap<&'a str, HashMap<String, String>>,
     properties: HashMap<&'a str, HashMap<String, String>>,
+    cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
 }
 
 fn evidence(r: &mut Relation, from: &Symbol, kind: &str, detail: &str) {
@@ -108,21 +111,27 @@ impl Calls<'_> {
         index: Option<&Index<'_>>,
         from: Option<&Symbol>,
         block: &str,
-        _offset: usize,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
         if from.is_none() && self.source.language == "Python" && !self.bindings.is_empty() {
             self.dotted(None, &python::mask(block), emit);
         }
+        if let Some(owner) = from.filter(|_| self.source.language == "Java") {
+            self.java_qualified_constructors(owner, block, offset, index.is_some(), emit);
+        }
         let Some(index) = index else {
             return self.scan(from, block, emit);
         };
         let lang = self.source.language.as_str();
+        if from.is_none() && js(lang) {
+            self.commonjs_top_level(index, block, emit);
+        }
         if matches!(lang, "C" | "C++" | "Go") {
             return self.scan(from, block, emit);
         }
         if lang == "Python" {
-            self.python_calls(index, from, block, emit);
+            self.python_calls(index, from, block, offset, emit);
         } else {
             self.direct(from, block, emit);
         }

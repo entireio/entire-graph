@@ -26,6 +26,11 @@ pub(crate) struct NestedDefinition {
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
+    // Owner and absolute opening parenthesis identify a selector even
+    // when the same name is rebound between two calls in one function.
+    imported_receivers: HashMap<String, HashMap<usize, usize>>,
+    receiver_imports: Vec<(String, String)>,
+    pub(crate) singletons: Vec<(String, String, String)>,
     selectors: HashSet<(String, String, String)>,
     pub(crate) rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
     pub(crate) nested_bodies: HashMap<String, NestedDefinition>,
@@ -42,7 +47,7 @@ pub(crate) struct Scopes {
 fn walk<'a, T: Default>(
     source: &'a str,
     symbols: &'a [Symbol],
-    finish: impl FnOnce(Walker<'a>, bool) -> T,
+    finish: impl FnOnce(Walker<'a>, bool, Node) -> T,
 ) -> T {
     let mut parser = Parser::new(unsafe { tree_sitter_python() });
     let Some(tree) = parser.parse(source.as_bytes()) else {
@@ -80,7 +85,7 @@ fn walk<'a, T: Default>(
         nested_bodies: HashMap::new(),
     };
     walker.collect(root);
-    finish(walker, root.has_error())
+    finish(walker, root.has_error(), root)
 }
 
 // A local class is not a module. Follow each attribute in that class's
@@ -116,7 +121,7 @@ impl<'a> Binding<'a> {
 pub(crate) fn exported_classes(source: &str, symbols: &[Symbol]) -> HashMap<String, usize> {
     // A syntax error elsewhere in the module need not invalidate recovered
     // classes. Each segment still needs a matching declaration and owner.
-    walk(source, symbols, |walker, _| {
+    walk(source, symbols, |walker, _, _| {
         let mut paths = HashMap::new();
         let mut exports = HashMap::new();
         for (i, frame) in walker.frames.iter().enumerate() {
@@ -150,7 +155,7 @@ pub(crate) fn base_bindings<'a, 'b>(
     symbols: &'a [Symbol],
     queries: impl Iterator<Item = (usize, &'b str)>,
 ) -> Vec<Option<Binding<'a>>> {
-    walk(source, symbols, |walker, malformed| {
+    walk(source, symbols, |walker, malformed, _| {
         if malformed {
             return Default::default();
         }
@@ -186,7 +191,7 @@ pub(crate) fn annotations(
     symbols: &[Symbol],
     imported: impl Fn(&str) -> bool,
 ) -> HashMap<String, HashMap<String, Annotation>> {
-    walk(source, symbols, |walker, malformed| {
+    walk(source, symbols, |walker, malformed, _| {
         if malformed {
             return Default::default();
         }
@@ -251,7 +256,7 @@ impl Scopes {
         symbols: &[Symbol],
         mut visit: impl FnMut(&str, Option<(&str, &str)>),
     ) -> Self {
-        walk(source, symbols, |mut walker, malformed| {
+        walk(source, symbols, |mut walker, malformed, root| {
             let mut state = Self {
                 malformed,
                 class_bodies: std::mem::take(&mut walker.class_bodies),
@@ -287,16 +292,99 @@ impl Scopes {
                     visit(name, export);
                 }
             }
-            for &(frame, object, member, pos) in &walker.selectors {
-                if matches!(
-                    walker.binding(frame, object, pos, true, None).0,
-                    Some(Binding::Module(_) | Binding::Import(_))
-                ) {
-                    state.selectors.insert((
-                        walker.frames[frame].owner.into(),
-                        object.into(),
-                        member.into(),
-                    ));
+            // Top-level constructor assignments are useful across modules only
+            // while no other assignment, import or declaration can replace them.
+            for stmt in root
+                .children()
+                .into_iter()
+                .filter(|n| n.ty() == b"expression_statement")
+            {
+                let Some(assignment) = stmt
+                    .children()
+                    .into_iter()
+                    .find(|n| n.ty() == b"assignment")
+                else {
+                    continue;
+                };
+                let Some(lhs) = assignment
+                    .field(b"left")
+                    .filter(|n| n.ty() == b"identifier")
+                else {
+                    continue;
+                };
+                let Some(ctor) = assignment
+                    .field(b"right")
+                    .filter(|n| n.ty() == b"call")
+                    .and_then(|n| n.field(b"function"))
+                    .filter(|n| n.ty() == b"identifier")
+                else {
+                    continue;
+                };
+                let name = walker.text(lhs);
+                let ty = walker.text(ctor);
+                if ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
+                    && walker.frames[0]
+                        .bindings
+                        .get(name)
+                        .is_some_and(|writes| writes.len() == 1)
+                    && !walker.frames.iter().any(|frame| {
+                        frame.globals.contains(name) && frame.bindings.contains_key(name)
+                    })
+                {
+                    // A non-import can also be a reassignment, a function, or
+                    // an unbound name. Only export a single class or import
+                    // visible at creation. Later writes cannot change the object.
+                    let mut visible = walker.frames[0]
+                        .bindings
+                        .get(ty)
+                        .into_iter()
+                        .flatten()
+                        .filter(|(at, _)| *at <= ctor.start())
+                        .map(|(_, binding)| *binding);
+                    match (visible.next(), visible.next()) {
+                        (Some(Binding::Class(_)), None) => {
+                            state
+                                .singletons
+                                .push((name.to_owned(), ty.to_owned(), String::new()))
+                        }
+                        (Some(Binding::Import((original, module))), None) => state
+                            .singletons
+                            .push((name.to_owned(), original.to_owned(), module.to_owned())),
+                        // An unknown constructor still produces an object.
+                        // Retain that fact so the import resolver cannot treat
+                        // the instance name as a module alias.
+                        _ => state
+                            .singletons
+                            .push((name.to_owned(), String::new(), String::new())),
+                    }
+                }
+            }
+            // Share the same lexical lookup for member visibility and the
+            // exact opening parenthesis used by imported object receivers.
+            let mut imports = HashMap::new();
+            for &(frame, object, member, pos, open) in &walker.selectors {
+                let pair = match walker.binding(frame, object, pos, true, None).0 {
+                    Some(Binding::Import(pair)) => pair,
+                    Some(Binding::Module(module)) => ("", module),
+                    _ => continue,
+                };
+                let owner = walker.frames[frame].owner;
+                state
+                    .selectors
+                    .insert((owner.into(), object.into(), member.into()));
+                if let Some(open) = open {
+                    let binding = imports.entry(pair).or_insert_with(|| {
+                        let id = state.receiver_imports.len();
+                        state
+                            .receiver_imports
+                            .push((pair.0.to_owned(), pair.1.to_owned()));
+                        id
+                    });
+                    state
+                        .imported_receivers
+                        .entry(owner.to_owned())
+                        .or_default()
+                        .insert(open, *binding);
                 }
             }
             for (frame, name, pos) in &walker.calls {
@@ -334,6 +422,12 @@ impl Scopes {
                     t.name == name && t.kind == "function" && !t.local && t.container_id.is_empty()
                 })
                 || !self.targets(Some(s), name).is_empty())
+    }
+
+    pub(crate) fn imported_receiver(&self, owner: &str, open: usize) -> Option<(&str, &str)> {
+        let id = self.imported_receivers.get(owner)?.get(&open)?;
+        let (member, module) = &self.receiver_imports[*id];
+        Some((member, module))
     }
 
     pub(crate) fn imported_selector(
@@ -432,7 +526,7 @@ struct Walker<'a> {
     symbols: &'a [Symbol],
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
-    selectors: Vec<(usize, &'a str, &'a str, usize)>,
+    selectors: Vec<(usize, &'a str, &'a str, usize, Option<usize>)>,
     conditional: Vec<std::ops::Range<usize>>,
     rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
     receivers: Vec<(usize, &'a str, usize)>,
@@ -779,7 +873,7 @@ impl<'a> Walker<'a> {
                     }
                     if id == frame_id {
                         if let Some(field) = self.self_field(n) {
-                            types.insert((&from.container_id, field), None);
+                            types.insert((from.container_id.as_str(), field), None);
                         }
                     }
                     continue;
@@ -799,14 +893,59 @@ impl<'a> Walker<'a> {
                 });
                 let local = (from.name != "__init__").then_some((&from.id, n.end()));
                 types
-                    .entry((&from.container_id, field))
+                    .entry((from.container_id.as_str(), field))
                     .and_modify(|t| *t = None)
                     .or_insert(typ.map(|binding| (binding, local)));
             }
         }
+        // A subclass with no initializer inherits a single local base's
+        // constructor. Never cross an override or a conflicting field write.
+        let mut parents = HashMap::new();
+        if !calls.is_empty() {
+            let classes = self
+                .symbols
+                .iter()
+                .filter(|s| {
+                    s.kind == "class"
+                        && s.container_id.is_empty()
+                        && self.frames[0]
+                            .bindings
+                            .get(s.name.as_str())
+                            .is_some_and(|b| b.len() == 1)
+                })
+                .map(|s| (s.name.as_str(), s))
+                .collect::<HashMap<_, _>>();
+            let overrides = self
+                .symbols
+                .iter()
+                .filter(|s| s.name == "__init__")
+                .map(|s| s.container_id.as_str())
+                .collect::<HashSet<_>>();
+            for class in classes
+                .values()
+                .filter(|s| !overrides.contains(s.id.as_str()))
+            {
+                let Some((_, base)) = class.signature.split_once('(') else {
+                    continue;
+                };
+                if let Some(parent) = classes.get(base.trim_end_matches(')').trim()) {
+                    parents.insert(class.id.as_str(), parent.id.as_str());
+                }
+            }
+        }
         let mut out = HashMap::<_, Vec<_>>::new();
         for (from, field, method, at) in calls {
-            if let Some(Some(((typ, module), local))) = types.get(&(&from.container_id, field)) {
+            let mut owner = from.container_id.as_str();
+            for _ in 0..32 {
+                if types.contains_key(&(owner, field)) {
+                    break;
+                }
+                let Some(parent) = parents.get(owner) else {
+                    break;
+                };
+                owner = parent;
+            }
+            if let Some(Some(((typ, module), local))) = types.get(&(owner, field)) {
                 if local.is_some_and(|(id, assigned_at)| id != &from.id || at < assigned_at) {
                     continue;
                 }
@@ -1046,6 +1185,7 @@ impl<'a> Walker<'a> {
                                             self.text(object),
                                             self.text(member),
                                             object.start(),
+                                            n.field(b"arguments").map(Node::start),
                                         ));
                                     }
                                     if let Some(args) = n.field(b"arguments") {

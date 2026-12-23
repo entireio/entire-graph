@@ -14,10 +14,14 @@ pub struct Binding<'a> {
     // Original declaration name, independent of the imported local spelling.
     pub(super) member: Option<String>,
     pub(super) js_authored_member: Option<String>,
+    // Public key in the final module before resolving its local alias.
+    pub(super) js_export_key: Option<String>,
     // A named re-export forwards this binding. Its private declarations
     // cannot supply the final member name, even when the spelling is unchanged.
     pub(super) js_forwarders: Vec<&'a str>,
     pub(super) js_non_default: bool,
+    pub(super) js_namespace: bool,
+    pub(super) js_whole_require: bool,
     pub(super) js_client: bool,
     // File-wide call resolution can see function-local imports, while a
     // module-level base or annotation may use only a module binding.
@@ -26,6 +30,9 @@ pub struct Binding<'a> {
     // Preserve renamed members for parse recovery, when the AST cannot
     // provide lexical import contexts. An empty member is a module object.
     pub(super) python_aliases: Vec<(String, String)>,
+    // Whether any import for this local names an exported instance.
+    // The actual binding is still selected separately at every call.
+    pub(super) python_has_object: std::sync::OnceLock<bool>,
     pub(super) resolved: HashSet<&'a str>,
     pub(super) missing_alias: bool,
 }
@@ -363,12 +370,15 @@ pub(super) fn follow_js_member<'a>(
     member: &mut Option<String>,
     resolved: &mut HashSet<&'a str>,
     forwarders: &mut Vec<&'a str>,
-) -> usize {
+) -> (usize, Option<String>) {
     for _ in 0..8 {
         let current = member.as_deref().unwrap_or(local);
         let Some((next, original)) = modules.named_export(target, current) else {
             if let Some(origin) = modules.local_export(target, current) {
-                *member = Some(origin.to_owned());
+                let exported = member
+                    .replace(origin.to_owned())
+                    .unwrap_or_else(|| local.to_owned());
+                return (target, Some(exported));
             }
             break;
         };
@@ -383,7 +393,7 @@ pub(super) fn follow_js_member<'a>(
             break;
         }
     }
-    target
+    (target, None)
 }
 
 pub fn scan<'a>(
@@ -442,16 +452,19 @@ pub(super) fn declarations<'a>(
             binding.js_authored_member = binding.member.clone();
             binding.js_non_default |= non_default;
             binding.module |= module && f.language == "TypeScript";
+            binding.js_namespace |= module && js(&f.language);
             if let Some((i, ..)) = modules.resolve(&f.path, spec) {
                 let target = if js(&f.language) {
-                    follow_js_member(
+                    let (target, key) = follow_js_member(
                         modules,
                         i,
                         local,
                         &mut binding.member,
                         &mut binding.resolved,
                         &mut binding.js_forwarders,
-                    )
+                    );
+                    binding.js_export_key = key;
+                    target
                 } else {
                     i
                 };
@@ -605,6 +618,36 @@ pub(super) fn declarations<'a>(
                     }
                 }
             }
+            // An immediate property selects a named export. Chained calls
+            // or accesses no longer bind the exported value itself.
+            fn loader_member<'s>(
+                item: &'s str,
+                module_tail: Option<&'s str>,
+                require: bool,
+                namespaces: &mut Vec<(&'s str, bool)>,
+            ) -> (&'s str, Option<&'s str>, bool) {
+                let (member, local) = names(item);
+                if let Some(tail) = module_tail {
+                    if let Some(selected) = re!(r"^\s*\.\s*([A-Za-z_$][\w$]*)[ \t]*(?:[;,\r\n]|$)")
+                        .captures(tail)
+                        .and_then(|c| c.get(1))
+                    {
+                        return (
+                            local,
+                            Some(selected.as_str()),
+                            selected.as_str() != "default",
+                        );
+                    }
+                    namespaces.push((local, require));
+                    return (local, None, !require);
+                }
+                (
+                    local,
+                    (local != member).then_some(member),
+                    member != "default",
+                )
+            }
+            let mut namespaces = Vec::new();
             // Dynamic imports may use multiline strings, constants, templates
             // and concatenation. Ignore methods named "import" or "require".
             let values = std::cell::OnceCell::new();
@@ -653,8 +696,9 @@ pub(super) fn declarations<'a>(
                             let line = prefix.rsplit([';', '\n']).next().unwrap();
                             if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
                                 for item in c.get(1).or_else(|| c.get(2)).unwrap().as_str().split(',') {
-                                    let (member, local) = names(item);
-                                    bind_member(local, value.trim(), None, c.get(1).is_some() && member != "default", c.get(1).is_none() && call.as_str().starts_with("import"));
+                                    let tail = c.get(2).map(|_| &rest[end + 1..]);
+                                    let (local, selected, named) = loader_member(item, tail, call.as_str().starts_with("require"), &mut namespaces);
+                                    bind_member(local, value.trim(), selected, named, tail.is_some() && selected.is_none() && call.as_str().starts_with("import"));
                                 }
                             }
                         }
@@ -666,19 +710,25 @@ pub(super) fn declarations<'a>(
                     r#"\b(?:const|let|var)\s+\{(?P<members>[^}]+)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
                 re!(
-                    r#"\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?(?:require|(?P<dynamic>import))\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                    r#"\b(?:const|let|var)\s+(?P<namespace>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                ),
+                re!(
+                    r#"\b(?:const|let|var)\s+(?P<require>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
             ] {
                 for c in re.captures_iter(content) {
-                    for item in c[1].split(',') {
-                        let (member, local) = names(item);
+                    let require = c.name("require").is_some();
+                    let tail = (require || c.name("namespace").is_some())
+                        .then(|| &content[c.get(0).unwrap().end()..]);
+                    for item in c.get(1).unwrap().as_str().split(',') {
+                        let (local, selected, named) =
+                            loader_member(item, tail, require, &mut namespaces);
                         bind_member(
                             local,
-                            &c[c.len() - 1],
-                            None,
-                            c.name("members").is_some() && member != "default",
-                            // require() can return the exported class itself.
-                            c.name("dynamic").is_some(),
+                            &c[2],
+                            selected,
+                            named,
+                            !require && tail.is_some() && selected.is_none(),
                         );
                     }
                 }
@@ -692,6 +742,12 @@ pub(super) fn declarations<'a>(
                     false,
                     Some(pos),
                 );
+            }
+            for (local, require) in namespaces {
+                if let Some(binding) = bindings.get_mut(local) {
+                    binding.js_namespace |= !require;
+                    binding.js_whole_require |= require;
+                }
             }
         }
         "py" | "pyi" => python(f, content, &mut specs, modules, &mut bindings),

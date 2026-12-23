@@ -109,12 +109,13 @@ var languageMatrix = []languageFixture{
 	{
 		dir:     "objc",
 		symbols: []string{"class:Ledger", "method:add", "function:LedgerDouble"},
-		// A message send to `self` resolves, but a send to any other receiver
-		// does not: the local's declared type (`Ledger *ledger = ...`) is never
-		// inferred, so `[ledger add:amount]` — the only way to call a method on
-		// another object — binds to nothing.
+		// The Rust full profile uses the declared local type to resolve
+		// [ledger add:amount]. Go still lacks that receiver inference.
 		relations: []string{"DEFINES", "CONTAINS"},
-		callsGap:  "an Objective-C local's declared type is not inferred, so a message send to anything but `self` resolves to nothing",
+		callsGap:  "the Go engine does not infer the Objective-C local's declared type",
+		callsGapHolds: func(languageMatrixResult) bool {
+			return os.Getenv("ENTIRE_GRAPH_ENGINE") == "go"
+		},
 	},
 	{dir: "ocaml", symbols: []string{"type:ledger", "module:Ledgers", "function:add", "function:double"}, relations: []string{"DEFINES", "CONTAINS", "CALLS", "USES_TYPE"}},
 	{dir: "perl", symbols: []string{"module:Ledger", "function:new", "function:add", "function:ledger_double"}, relations: []string{"DEFINES", "CALLS"}},
