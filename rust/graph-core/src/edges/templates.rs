@@ -240,7 +240,7 @@ impl<'a> Index<'a> {
             };
             let masked = invocation_code(code[start.end()..].to_owned());
             // An unqualified method or receiver can be shadowed by a local
-            // until its block closes. Explicit this.Method() bypasses locals.
+            // until its block closes. An explicit this qualifier bypasses locals.
             let mut bindings =
                 re!(r"[{}]|(@?\b[\w.]+)(?:<[^;{}()<>]*>)?(?:\[\])?\??\s+@?(\w+)\s*(?:=|;|,)")
                     .captures_iter(&masked)
@@ -269,8 +269,10 @@ impl<'a> Index<'a> {
             let loops: Vec<_> = foreach_scopes(&masked).collect();
             let mut locals = Vec::new();
             let mut scopes = Vec::new();
-            for call in
-                re!(r"\b(?:([A-Za-z_]\w*)\s*\??\.\s*@?)?([A-Za-z_]\w*)\s*\(").captures_iter(&masked)
+            for call in re!(
+                r"\b(?:(this)\s*\??\.\s*@?)?(?:([A-Za-z_]\w*)\s*\??\.\s*@?)?([A-Za-z_]\w*)\s*\("
+            )
+            .captures_iter(&masked)
             {
                 let pos = call.get(0).unwrap().start();
                 if masked[..pos].trim_end().ends_with(['.', '?'])
@@ -278,9 +280,11 @@ impl<'a> Index<'a> {
                 {
                     continue;
                 }
-                let receiver = call.get(1).map(|m| m.as_str());
-                if receiver != Some("this") {
-                    let name = receiver.unwrap_or(&call[2]);
+                let explicit = call.get(1).is_some();
+                let receiver = call.get(2).map(|m| m.as_str());
+                let method = &call[3];
+                if !explicit {
+                    let name = receiver.unwrap_or(method);
                     while bindings
                         .peek()
                         .is_some_and(|binding| binding.get(0).unwrap().start() < pos)
@@ -304,7 +308,13 @@ impl<'a> Index<'a> {
                     }
                 }
                 let owner = match receiver {
-                    None | Some("this") => page,
+                    None => page,
+                    Some(name) if full && explicit => {
+                        let Some(Some(ty)) = receivers.get(name) else {
+                            continue;
+                        };
+                        *ty
+                    }
                     Some(name) if full => {
                         let Some(ty) = receivers
                             .get(name)
@@ -317,10 +327,10 @@ impl<'a> Index<'a> {
                     }
                     _ => continue,
                 };
-                let Some(Some(to)) = self.members.get(&(&owner.id, &call[2])) else {
+                let Some(Some(to)) = self.members.get(&(&owner.id, method)) else {
                     continue;
                 };
-                if receiver.is_some_and(|name| name != "this" && !receivers.contains_key(name))
+                if receiver.is_some_and(|name| !receivers.contains_key(name))
                     && !to.signature.split_whitespace().any(|word| word == "static")
                 {
                     continue;
@@ -334,8 +344,7 @@ impl<'a> Index<'a> {
                     if local { "file" } else { "module" },
                     if local { "exact" } else { "type_inferred" },
                 );
-                r.evidence
-                    .push(Evidence::symbol("call_site", from, &call[2]));
+                r.evidence.push(Evidence::symbol("call_site", from, method));
                 emit(r);
             }
         }
@@ -590,6 +599,7 @@ else { var text = @"<Ghost />"; }
                 "Page.razor",
                 "Razor",
                 r#"@inject Ledger Store
+@model Ledger
 @code {
     void Load<T>() {}
     void Local() => Load<int>();
@@ -597,6 +607,11 @@ else { var text = @"<Ghost />"; }
     void Simple() => Store.Add<int>();
     void Nested() => Store.Add<Dictionary<string, List<int?[]>>>();
     void Conditional() => Store?.Add<string>();
+    void Save() { this.Store.Add<int>(); }
+    void Injected(Other Store) => this.Store?.Add<int>();
+    void Bound() { var Model = new Other(); this.Model.Add<int>(); }
+    void Chained() => Other.Store.Add<int>();
+    void Missing() => this.Ledger.Static();
     void Hidden(Ledger Store) => Store.Add<int>();
     bool Compare(int Load, int a, int b) => Load < a && a > (b);
     void String() { var s = "Store.Add<int>()"; }
@@ -605,7 +620,7 @@ else { var text = @"<Ghost />"; }
             (
                 "Ledger.cs",
                 "C#",
-                "class Ledger { public void Add<T>() {} }",
+                "class Ledger { public void Add<T>() {}\n public static void Static() {} }",
             ),
         ]);
         assert!(inv.failures.is_empty(), "{:?}", inv.failures);
@@ -629,6 +644,9 @@ else { var text = @"<Ghost />"; }
                     ("Simple", "Ledger.Add"),
                     ("Nested", "Ledger.Add"),
                     ("Conditional", "Ledger.Add"),
+                    ("Save", "Ledger.Add"),
+                    ("Injected", "Ledger.Add"),
+                    ("Bound", "Ledger.Add"),
                 ]);
             }
             assert_eq!(calls, expected);
