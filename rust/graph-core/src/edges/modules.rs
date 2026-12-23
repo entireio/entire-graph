@@ -3,6 +3,9 @@ use serde_json::Value;
 
 #[path = "csharp.rs"]
 mod csharp;
+pub(super) use csharp::namespace_changes as csharp_namespaces;
+#[path = "module_calls.rs"]
+mod module_calls;
 #[path = "packages.rs"]
 mod packages;
 #[path = "rust_modules.rs"]
@@ -28,6 +31,8 @@ type PythonExports = HashMap<String, Option<(usize, String)>>;
 
 pub struct Modules<'a> {
     local: structure::Index,
+    declared: HashMap<(&'a str, &'a str), Option<usize>>,
+    pubspecs: HashMap<&'a str, &'a str>,
     inv: &'a Inventory,
     go: HashMap<String, usize>,
     packages_by_name: packages::Packages,
@@ -114,33 +119,8 @@ pub(super) fn go_roots(inv: &Inventory) -> HashMap<&str, &str> {
         .iter()
         .filter(|(path, _)| path.as_str() == "go.mod" || path.ends_with("/go.mod"))
         .filter_map(|(path, bytes)| {
-            let source = std::str::from_utf8(bytes).ok()?;
-            let mut lines = source
-                .lines()
-                .map(|line| line.split("//").next().unwrap().trim())
-                .filter(|s| !s.is_empty());
-            let declaration = lines
-                .find_map(|s| {
-                    s.strip_prefix("module")
-                        .filter(|rest| rest.starts_with(char::is_whitespace))
-                })?
-                .trim();
-            let name = if let Some(rest) = declaration.strip_prefix('(') {
-                let rest = rest.trim();
-                let value = if rest.is_empty() { lines.next()? } else { rest };
-                if let Some(value) = value.strip_suffix(')') {
-                    value.trim()
-                } else if lines.next()? == ")" {
-                    value
-                } else {
-                    return None;
-                }
-            } else {
-                declaration
-            };
-            let name = name.trim_matches(['"', '\x60']);
-            (!name.is_empty() && !name.contains(char::is_whitespace))
-                .then_some((directory(path), name))
+            let (_, name) = crate::inventory::go_module(bytes)?;
+            Some((directory(path), name))
         })
         .collect()
 }
@@ -217,6 +197,8 @@ impl<'a> Modules<'a> {
     pub fn new(inv: &'a Inventory) -> Self {
         let mut this = Self {
             local: Default::default(),
+            declared: HashMap::new(),
+            pubspecs: HashMap::new(),
             inv,
             go: HashMap::new(),
             packages_by_name: packages::Packages::new(inv),
@@ -238,6 +220,18 @@ impl<'a> Modules<'a> {
             this.local.push_file(&f.path, i);
             if f.language == "Python" && stem(&f.path).ends_with("/__init__") {
                 this.python_exports.insert(i, Default::default());
+            }
+            if matches!(f.language.as_str(), "Perl" | "Elixir") {
+                for s in f.symbols.iter().filter(|s| s.kind == "module") {
+                    this.declared
+                        .entry((&f.language, &s.qualified_name))
+                        .and_modify(|prev| {
+                            if *prev != Some(i) {
+                                *prev = None
+                            }
+                        })
+                        .or_insert(Some(i));
+                }
             }
             // Strict dotted Python calls accept any source root. Index
             // borrowed suffixes once instead of rescanning all repository
@@ -277,6 +271,15 @@ impl<'a> Modules<'a> {
             }
         }
         for (path, content) in manifest_sources(inv) {
+            if path == "pubspec.yaml" || path.ends_with("/pubspec.yaml") {
+                // A nested pubspec starts a new package even if its name
+                // cannot be read. Never fall through to the parent's lib/.
+                let name = std::str::from_utf8(content).ok().and_then(|text| {
+                    re!(r#"(?m)^name:[ \t]*['"]?([a-zA-Z_][a-zA-Z_0-9]*)['"]?[ \t]*(?:#.*)?\r?$"#)
+                        .captures(text)?.get(1).map(|v|v.as_str())
+                }).unwrap_or("");
+                this.pubspecs.insert(directory(path), name);
+            }
             if path == "package.json" || path.ends_with("/package.json") {
                 if let Ok(mut v) = serde_json::from_slice::<Value>(content) {
                     if let Some(name) = v
@@ -416,7 +419,7 @@ impl<'a> Modules<'a> {
                     _ => None,
                 });
         }
-        let module = if matches!(extension(module), "js" | "jsx" | "ts" | "tsx") {
+        let module = if matches!(extension(module), "js" | "jsx" | "ts" | "tsx" | "ets") {
             stem(module)
         } else {
             module
@@ -435,11 +438,26 @@ impl<'a> Modules<'a> {
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<(usize, f64, &'static str)> {
+        let ext = extension(path);
+        if ext.eq_ignore_ascii_case("razor") || ext.eq_ignore_ascii_case("cshtml") {
+            return self.csharp.resolve(spec);
+        }
+        if let Some(f) = self
+            .local
+            .file(path)
+            .map(|i| &self.inv.files[i])
+            .filter(|f| f.module_sites.is_some())
+        {
+            return self
+                .module_file(f, spec)
+                .filter(|&i| self.inv.files[i].path != path)
+                .map(|i| (i, 0.9, "module reference resolved to local file"));
+        }
         if let Some(i) = self.local.import(path, spec) {
             return Some((i, 0.95, "relative import resolved to local file"));
         }
         let different = |&i: &usize| self.inv.files[i].path != path;
-        match extension(path) {
+        match ext {
             "java" | "kt" | "kts" | "scala" | "sc" | "php" => self
                 .packages_by_name
                 .resolve(path, spec)

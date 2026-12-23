@@ -1620,7 +1620,6 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	q = q.withCorpusPresence(scan.fileDF)
 	candidates := scan.candidates
-	route := newLanguageRouter()
 	sparseFilesRead := selection.sparseFilesContentRead
 	if options.Deep && len(sparseQuery.terms) > 0 {
 		for _, filePath := range selection.sparseFiles {
@@ -1640,7 +1639,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 				continue
 			}
 			language := ""
-			if spec, detected := route.forContent(filePath, content); detected {
+			if spec, detected := languageForContent(filePath, content); detected {
 				language = spec.language
 			}
 			fileSparse, documentCount, documentLength := sparseCandidatesForFile(
@@ -3126,7 +3125,6 @@ func preselectSearchFiles(
 	var matchedMu sync.Mutex
 	contentReads := 0
 	contentReadFailures := 0
-	route := newLanguageRouter()
 	scoreFile := func(filePath string) (searchFileCandidate, bool) {
 		if err := ctx.Err(); err != nil {
 			return searchFileCandidate{}, false
@@ -3148,7 +3146,7 @@ func preselectSearchFiles(
 			lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
 			if len(lines) > 1 || lines[0] != "" {
 				language := ""
-				if spec, detected := route.forContent(filePath, content); detected {
+				if spec, detected := languageForContent(filePath, content); detected {
 					language = spec.language
 				}
 				fileSparse, documentCount, documentLength := sparseCandidatesForFile(
@@ -3380,7 +3378,6 @@ func bridgeRegistrationHandlerFiles(ctx context.Context, source sourceContext, s
 	}
 	placed := make(map[string]bool, len(handlers))
 	var added []string
-	route := newLanguageRouter()
 	examined, parsed := 0, 0
 	for _, filePath := range source.paths {
 		// len(added) cannot exceed len(handlers), which the budget already
@@ -3391,7 +3388,7 @@ func bridgeRegistrationHandlerFiles(ctx context.Context, source sourceContext, s
 		if ctx.Err() != nil {
 			break
 		}
-		if chosen[filePath] || !route.supports(filePath) {
+		if chosen[filePath] || !Supported(filePath) {
 			continue
 		}
 		content, ok := source.read(filePath)
@@ -3455,13 +3452,12 @@ func topLevelFunctionNames(path, content string) map[string]bool {
 // placedRegistrationHandlers reports which handlers the already-selected files
 // define, so the bridge neither re-adds their file nor spends budget on them.
 func placedRegistrationHandlers(handlers, selected []string, read contentReader) map[string]bool {
-	route := newLanguageRouter()
 	placed := make(map[string]bool, len(handlers))
 	for _, filePath := range selected {
 		if len(placed) == len(handlers) {
 			break
 		}
-		if !route.supports(filePath) {
+		if !Supported(filePath) {
 			continue
 		}
 		content, ok := read(filePath)
@@ -4130,7 +4126,6 @@ func smallestSearchSymbolContainingLineWhere(
 }
 
 func hydrateSparseCandidates(candidates []searchCandidate, read contentReader) int {
-	route := newLanguageRouter()
 	cache := make(map[string][]string)
 	missing := make(map[string]bool)
 	reads := 0
@@ -4158,7 +4153,7 @@ func hydrateSparseCandidates(candidates []searchCandidate, read contentReader) i
 			lines = strings.Split(strings.TrimSuffix(content, "\n"), "\n")
 			cache[filePath] = lines
 			if candidate.result.Language == "" {
-				if spec, detected := route.forContent(filePath, content); detected {
+				if spec, detected := languageForContent(filePath, content); detected {
 					candidate.result.Language = spec.language
 				}
 			}

@@ -221,11 +221,13 @@ impl Maps {
                     _ => None,
                 });
             }
-            find(if matches!(extension(item), "js" | "jsx" | "ts" | "tsx") {
-                stem(item)
-            } else {
-                item
-            })
+            find(
+                if matches!(extension(item), "js" | "jsx" | "ts" | "tsx" | "ets") {
+                    stem(item)
+                } else {
+                    item
+                },
+            )
         };
         if spec.starts_with('#') {
             if let Some(i) = mapped(
@@ -255,7 +257,7 @@ impl Maps {
         let lookup_ts = |target: &str| {
             if matches!(
                 extension(target).to_ascii_lowercase().as_str(),
-                "ts" | "tsx"
+                "ts" | "tsx" | "ets"
             ) {
                 find_file(target)
             } else {
@@ -323,6 +325,39 @@ mod tests {
             assert_eq!(
                 crate::edges::modules::target(&value, &conditions),
                 Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn ets_aliases_select_the_configured_file_and_import_map_stem() {
+        let inv = Inventory {
+            files: vec![
+                File {
+                    path: "tsconfig.json".into(),
+                    content: br#"{"compilerOptions":{"paths":{"@api":["src/api.ets"],"@lib/*":["src/*.ets"]}}}"#.to_vec(),
+                    ..Default::default()
+                },
+                File {
+                    path: "import-map.json".into(),
+                    content: br#"{"imports":{"feature":"./src/api.ets"}}"#.to_vec(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let maps = Maps::new(&inv);
+        for spec in ["@api", "@lib/api", "feature"] {
+            let result = maps.resolve(
+                "app.ets",
+                spec,
+                |key| (key == "src/api").then_some(0),
+                |file| (file == "src/api.ets").then_some(1),
+            );
+            assert_eq!(
+                result.map(|r| r.0),
+                Some(usize::from(spec != "feature")),
+                "{spec}"
             );
         }
     }

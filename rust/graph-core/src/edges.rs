@@ -15,6 +15,7 @@ macro_rules! re {
         &*RE
     }};
 }
+mod apex;
 mod call_forms;
 mod dart;
 mod erlang;
@@ -25,10 +26,14 @@ mod full_calls;
 mod full_go;
 mod haskell;
 mod julia;
+mod markdown;
 mod ocaml;
+mod powershell;
 pub(crate) mod services;
 pub(crate) mod signature;
+mod sql_tables;
 mod swift_exposure;
+mod templates;
 mod vue;
 
 fn resolved_call(
@@ -96,9 +101,11 @@ fn stem(path: &str) -> &str {
 // Match the host's jsImporterExtension, including uppercase extensions.
 fn js_importer(path: &str) -> bool {
     let ext = extension(path);
-    ["js", "jsx", "ts", "tsx", "vue", "mjs", "cjs", "mts", "cts"]
-        .iter()
-        .any(|s| ext.eq_ignore_ascii_case(s))
+    [
+        "js", "jsx", "ts", "tsx", "ets", "vue", "mjs", "cjs", "mts", "cts",
+    ]
+    .iter()
+    .any(|s| ext.eq_ignore_ascii_case(s))
 }
 fn js(language: &str) -> bool {
     matches!(language, "JavaScript" | "TypeScript" | "Vue")
@@ -163,8 +170,12 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    if inv.full {
+        markdown::resolve(inv, emit);
+    }
     let modules = modules::Modules::new(inv);
     let mut initializers = modules.python_initializers();
+    let templates = templates::Index::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
     let mut vue_scripts = std::mem::take(&mut vue.scripts);
@@ -175,6 +186,14 @@ pub fn resolve_masked(
     });
     let c = inv.full.then(|| full_c::Index::new(inv));
     let mut failures = Vec::new();
+    if inv.full {
+        let tables = sql_tables::Tables::new(inv);
+        for f in inv.files.iter().filter(|f| !f.skip && f.language == "SQL") {
+            if let Err(failure) = tables.resolve(f, emit) {
+                failures.push(failure);
+            }
+        }
+    }
     use crate::syntax::js_scopes::Scan;
     // Reopened namespaces need a workspace-wide index before the first
     // file emits calls. Keep their imports until that file's turn so its
@@ -246,6 +265,8 @@ pub fn resolve_masked(
     let extra = inv
         .full
         .then(|| full_calls::Index::new(inv, &vue, &modules));
+    let apex = apex::Index::new(inv);
+    let powershell = powershell::Index::new(inv);
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -281,7 +302,22 @@ pub fn resolve_masked(
         if f.skip {
             continue;
         }
+        if f.language == "Apex" {
+            apex.resolve(f, emit);
+            continue;
+        }
+        if f.language == "PowerShell" {
+            powershell.resolve(f, emit);
+            continue;
+        }
         let source = String::from_utf8_lossy(&f.content);
+        if matches!(f.language.as_str(), "Blade" | "Liquid" | "Razor") {
+            if f.language == "Razor" {
+                imports::scan(f, &source, &modules, emit);
+            }
+            templates.resolve(f, &source, inv.full, emit);
+            continue;
+        }
         let (bindings, mut stores, tests) =
             if let Some((bindings, stores, tests, imports)) = prepared.remove(f.path.as_str()) {
                 imports.into_iter().for_each(&mut *emit);
@@ -293,6 +329,7 @@ pub fn resolve_masked(
                 }
                 (bindings, stores, tests)
             };
+        let direct = modules.module_calls(f, &global, &source, emit);
         let store = vue.bindings(f);
         if f.language == "F#" {
             fsharp.scan(f, &source, index_file, &mut pending, emit);
@@ -345,7 +382,12 @@ pub fn resolve_masked(
             py: (f.language == "Python"
                 && (inv.full
                     || source.contains("import")
-                    || f.symbols.iter().any(|s| s.kind == "method")))
+                    || f.symbols
+                        .iter()
+                        .any(|s| matches!(s.kind.as_str(), "method" | "class"))
+                    || f.symbols
+                        .windows(2)
+                        .any(|s| s[0].end_line >= s[1].relation_start())))
             .then(|| {
                 initializers.remove(&index_file).unwrap_or_else(|| {
                     crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)
@@ -368,7 +410,7 @@ pub fn resolve_masked(
             .collect::<Vec<usize>>();
         let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
         let opens = (f.language == "OCaml").then(|| ocaml::opened(&source));
-        let mut top = source.as_bytes().to_vec();
+        let mut top = direct.as_bytes().to_vec();
         let route_source = masks.get(&f.path).map(|ranges| {
             let mut masked = top.clone();
             for &(a, b) in ranges {
@@ -382,24 +424,60 @@ pub fn resolve_masked(
             }
             String::from_utf8_lossy(&masked).into_owned()
         });
+        // All call producers must see the same exclusions, including the
+        // file-level scan. Routes and services still need unmodified strings.
+        let filtered = crate::syntax::call_sites::filtered(f, &source);
+        if let Some(code) = &filtered {
+            top.copy_from_slice(code.as_bytes());
+        }
         let constants = std::cell::OnceCell::new();
         let component = f
             .symbols
             .iter()
             .find(|s| f.language == "Vue" && s.kind == "component");
-        for from in &f.symbols {
+        for (index, from) in f.symbols.iter().enumerate() {
             if f.language == "Vue"
                 && matches!(from.kind.as_str(), "document" | "component" | "element")
             {
                 continue;
             }
-            let range = if (js(&f.language) || f.language == "Julia")
+            // Preserve package initializer calls and registration evidence
+            // on the file, including multi-name Go declarations.
+            if f.language == "Go" && from.kind == "variable" {
+                continue;
+            }
+            let range = if (js(&f.language)
+                || matches!(
+                    f.language.as_str(),
+                    "Julia"
+                        | "Dart"
+                        | "C#"
+                        | "C"
+                        | "Clojure"
+                        | "ClojureScript"
+                        | "Kotlin"
+                        | "PHP"
+                        | "SQL"
+                ))
                 && from.source_start_byte < from.source_end_byte
                 && from.source_end_byte <= source.len()
             {
                 from.source_start_byte..from.source_end_byte
             } else {
-                let Some(&start) = offsets.get(from.relation_start().wrapping_sub(1)) else {
+                // Leave decorators visible to the file scan if syntax recovery
+                // could not build a separate class-body scan.
+                let first = if f.language == "Python"
+                    && from.kind == "class"
+                    && calls
+                        .py
+                        .as_ref()
+                        .is_some_and(|s| s.class_bodies.contains_key(&from.id))
+                {
+                    from.start_line
+                } else {
+                    from.relation_start()
+                };
+                let Some(&start) = offsets.get(first.wrapping_sub(1)) else {
                     continue;
                 };
                 let end = offsets.get(from.end_line).map_or(source.len(), |i| i - 1);
@@ -413,26 +491,47 @@ pub fn resolve_masked(
                     *c = b' '
                 }
             }
+            let owner = calls.py.as_ref().and_then(|py| {
+                python::owner_block(block, range.start, from, &f.symbols[index + 1..], py)
+            });
+            // Keep Python nested headers visible to parameter-flow analysis,
+            // while limiting both direct and receiver calls to their owner.
+            let executable = filtered
+                .as_deref()
+                .and_then(|s| s.get(range.clone()))
+                .unwrap_or(block);
+            let call_block = owner.as_deref().unwrap_or(executable);
             if f.language == "Erlang" {
                 erlang::scan(from, block, &global, &erlang_modules, emit);
             } else if let Some(imports) = &haskell_imports {
                 imports.scan(from, block, &global, emit);
             } else if let Some(opens) = &opens {
                 ocaml::scan(from, block, &global, opens, inv.full, emit);
+            } else if f.language == "Python" && from.kind == "class" {
+                if let Some(body) = calls.py.as_ref().and_then(|s| s.class_bodies.get(&from.id)) {
+                    calls.scan_profile(extra.as_ref(), Some(from), body, range.start, emit);
+                }
             } else if !is_type(from) {
                 if let Some(go) = go {
                     go.scan(f, Some(from), block, range.start, emit);
                 } else if let Some(c) = c {
-                    c.scan(f, Some(from), block, &calls.children, emit);
+                    c.scan(f, Some(from), call_block, &calls.children, emit);
                 } else if scans(&f.language) {
-                    calls.scan_profile(extra.as_ref(), Some(from), block, range.start, emit);
+                    // Module resolution masks consumed callees. Other languages
+                    // use their syntax exclusions and Python owner ranges.
+                    let direct_block = if f.module_sites.is_some() {
+                        &direct[range.clone()]
+                    } else {
+                        call_block
+                    };
+                    calls.scan_profile(extra.as_ref(), Some(from), direct_block, range.start, emit);
                 }
             }
             if inv.full {
                 if !is_type(from) && from.kind != "module" {
                     flows::scan(
                         from,
-                        block,
+                        executable,
                         |name| calls.scoped_use(Some(from), name).is_some(),
                         |name, offsets| {
                             if let Some(go) = go {
@@ -504,6 +603,13 @@ pub fn resolve_masked(
                 if let Some(go) = go {
                     go.receivers(f, from, block, range.start, &bindings, emit);
                 } else if f.language == "C++" || c.is_none() && scans(&f.language) {
+                    // A scoped Elixir alias can also name an unrelated
+                    // module. Do not re-resolve a consumed call by spelling.
+                    let block = if f.language == "Elixir" {
+                        &direct[range.clone()]
+                    } else {
+                        call_block
+                    };
                     let owners = vue.owners(from);
                     if owners.is_empty() {
                         if f.language == "Vue" {
@@ -570,9 +676,9 @@ pub fn resolve_masked(
             });
             // Finish top-level calls (including Vue renders) before class edges.
             vue_renders.flush(emit);
-            if let Some(index) = &extra {
-                index.inheritance(&calls, emit);
-            }
+        }
+        if let Some(index) = &extra {
+            index.inheritance(&calls, emit);
         }
         if inv.full {
             if let Some(owner) = component {
@@ -610,6 +716,31 @@ struct Calls<'a> {
 }
 
 impl Calls<'_> {
+    // Keep fast and full direct calls on the same declaration target.
+    fn direct_candidate(&self, s: &Symbol) -> bool {
+        // C# constructor overloads share their class's name. A new
+        // expression targets the class, not one of these declarations.
+        if s.language == "C#" && s.kind == "method" {
+            return !s
+                .qualified_name
+                .rsplit_once('.')
+                .is_some_and(|(owner, name)| owner.rsplit('.').next() == Some(name));
+        }
+        // Anonymous mixin classes borrow their factory's name for
+        // type edges. A call invokes the enclosing factory itself.
+        if s.language == "TypeScript" && s.kind == "class" {
+            return !self.global.get(s.name.as_str()).is_some_and(|symbols| {
+                symbols.iter().any(|factory| {
+                    factory.kind == "function"
+                        && factory.file_path == s.file_path
+                        && factory.source_start_byte < s.source_start_byte
+                        && s.source_end_byte <= factory.source_end_byte
+                })
+            });
+        }
+        true
+    }
+
     fn scan(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
         let lang = self.source.language.as_str();
         let id = from.map_or(&self.source.id, |s| &s.id);
@@ -628,7 +759,8 @@ impl Calls<'_> {
                 | "Rust"
         );
         let eligible = |s: &&Symbol| {
-            (methods || s.kind != "method")
+            self.direct_candidate(s)
+                && (methods || s.kind != "method")
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
         };
@@ -656,14 +788,6 @@ impl Calls<'_> {
             .as_deref()
             .filter(|_| !names.is_empty())
             .and_then(|masked| julia::Scope::new(from, block, masked, &self.source.symbols));
-        let owner = from
-            .filter(|_| {
-                python.is_some() && names.keys().any(|name| self.bindings.contains_key(*name))
-            })
-            .and_then(|owner| python::owner_block(block, owner, &self.source.symbols));
-        let owned_calls = owner
-            .as_deref()
-            .map(|s| resolver::scan_names(s, false, false, true));
         let rust;
         if lang == "Rust" && block.contains("::") {
             rust = resolver::masked(block);
@@ -736,14 +860,7 @@ impl Calls<'_> {
                 .as_ref()
                 .filter(|_| self.bindings.contains_key(name))
                 .map(|scopes| scopes.targets(from, name));
-            // A shadowed Python binding must not fall through to an
-            // unrelated same-file class. Calls made only in a nested
-            // callable still follow the ordinary block-local name scan.
-            if targets.is_some_and(|targets| targets.is_empty())
-                && !owned_calls
-                    .as_ref()
-                    .is_some_and(|calls| !calls.contains_key(name))
-            {
+            if targets.is_some_and(|targets| targets.is_empty()) {
                 continue;
             }
             let sites = self.scoped_use(from, name);
@@ -830,12 +947,6 @@ impl Calls<'_> {
                     .filter(eligible)
                     .filter(|s| s.language == lang || (js(lang) && js(&s.language)));
                 if let Some(bound) = self.bindings.get(local_name) {
-                    if owned_calls
-                        .as_ref()
-                        .is_some_and(|calls| !calls.contains_key(local_name))
-                    {
-                        continue;
-                    }
                     let scoped;
                     let bound = if let Some((path, _)) = origin {
                         scoped = imports::Binding {
@@ -1174,3 +1285,6 @@ import(unbound);
         assert_eq!(out, ["app.py:child"]);
     }
 }
+
+#[cfg(test)]
+mod non_calls;

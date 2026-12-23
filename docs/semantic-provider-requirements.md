@@ -115,6 +115,18 @@ applied after `.gitignore` and `--ignore-file`, so they can reopen otherwise
 ignored paths. Configuration-derived `core.excludesFile` is deliberately empty
 at the Git subprocess boundary and is not part of the effective ignore policy.
 
+A `.graphignore` applies to its own directory and descendants. Patterns can
+use `*`, `**`, `?`, character classes such as `[a-z]` or `[!0-9]`, and backslash
+escapes such as `\!` and `\*`. A leading slash anchors a pattern at the file's
+directory. A deeper matching `.graphignore` can reopen a path with `!`. Built-in
+credential exclusions and caller policy still take precedence.
+
+The root `.graphignore` remains a checkout override in both views. Nested
+policies come from the selected revision for committed listings and from disk
+for working-tree listings. An explicit `--repo` below an ignored directory
+reopens the path to that directory for untracked discovery. Rules inside it
+still apply.
+
 ## Schema Contract
 
 Provider output uses `schema_version` in `major.minor` form.
@@ -308,7 +320,11 @@ Relation vocabulary:
 - `USES_TYPE` — a Go file references a type in a package variable initializer,
   or a function/method references a local type in its signature
   (resolved against known type symbols, so primitives and library types are
-  excluded). This is the broad signature edge.
+  excluded). In full-profile Rust snapshots, a SQL table, view or routine
+  also uses this edge for a referenced table. The file owns standalone
+  statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
+  reads (`sql_read`) and writes (`sql_write`). A unique schema definition
+  takes precedence over migration copies. Ambiguous targets are skipped.
 - `PARAM_TYPE` / `RETURNS_TYPE` — a function/method references a local type in
   parameter or return position. These positional edges are emitted only when the
   parser captured enough signature text to classify the reference.

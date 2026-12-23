@@ -161,6 +161,7 @@ impl Calls<'_> {
             );
         let eligible = |s: &&Symbol| {
             s.kind != "macro"
+                && self.direct_candidate(s)
                 && (methods || s.kind != "method")
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))

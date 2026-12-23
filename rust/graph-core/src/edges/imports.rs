@@ -78,7 +78,7 @@ impl Binding<'_> {
                 let key = modules::clean(dir, &module.replace('.', "/"));
                 return base == key || base.strip_suffix("/__init__") == Some(key.as_str());
             }
-            if !s.starts_with('.') && matches!(extension(s), "js" | "ts" | "jsx" | "tsx") {
+            if !s.starts_with('.') && matches!(extension(s), "js" | "ts" | "jsx" | "tsx" | "ets") {
                 return s == target;
             }
             if s.contains('.') && !s.contains('/') {
@@ -352,6 +352,12 @@ fn scan_with_options<'a>(
     emit: &mut dyn FnMut(Relation),
     include_options: bool,
 ) -> Bindings<'a> {
+    // The line scanner, async components and expression-based imports
+    // must all ignore the same non-executable TypeScript text.
+    let code = (f.language == "TypeScript")
+        .then(|| crate::syntax::call_sites::filtered(f, content))
+        .flatten();
+    let content = code.as_deref().unwrap_or(content);
     let mut specs = BTreeSet::<String>::new();
     let mut bindings = Bindings::new();
     let mut bind_at =
@@ -467,6 +473,22 @@ fn scan_with_options<'a>(
     let mut bind = |local: &str, spec: &str| bind_member(local, spec, None, false);
     let lines = content.lines().take_while(|line| line.len() < 65536);
     match ext.as_str() {
+        "razor" | "cshtml" => {
+            use crate::fallback::templates::{scan, Site};
+            scan("Razor", content, |_, site| {
+                if let Site::Using(namespace) = site {
+                    specs.insert(namespace.to_string());
+                }
+            });
+        }
+        _ if f.module_sites.is_some() => {
+            specs.extend(
+                f.module_sites
+                    .iter()
+                    .flat_map(|s| s.imports.iter())
+                    .map(|i| i.spec.clone()),
+            );
+        }
         "go" => {
             let mut in_block = false;
             for line in lines.map(str::trim) {
@@ -507,7 +529,7 @@ fn scan_with_options<'a>(
                 }
             }
         }
-        "js" | "ts" | "jsx" | "tsx" | "vue" | "mjs" | "cjs" | "mts" | "cts" => {
+        "js" | "ts" | "jsx" | "tsx" | "ets" | "vue" | "mjs" | "cjs" | "mts" | "cts" => {
             for line in lines.filter(|line| line.contains("import") || line.contains("require")) {
                 if let Some(c)=re!(r#"^\s*import\s+.*?\s+from\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]|(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)"#).captures(line){
                     for m in c.iter().skip(1).flatten(){specs.insert(m.as_str().trim().to_owned());}
@@ -637,7 +659,8 @@ fn scan_with_options<'a>(
         ext => {
             let re = match ext {
                 "sh" | "bash" | "zsh" => re!(r#"^\s*(?:source|\.)\s+["']?([^"'\s]+)"#),
-                "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => {
+                "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" | "cu" | "cuh" | "ino"
+                | "metal" => {
                     re!(r#"^\s*#\s*include\s+[<"]([^>"]+)[>"]"#)
                 }
                 "cs" => re!(r"^\s*using\s+([A-Za-z0-9_.]+)\s*;"),
@@ -647,7 +670,7 @@ fn scan_with_options<'a>(
                 "java" | "scala" | "sc" | "sbt" => {
                     re!(r"^\s*import\s+(?:static\s+)?([A-Za-z0-9_.*]+)")
                 }
-                "lua" => re!(r#"require\s*(?:\(|\s)\s*["']([^"']+)["']"#),
+                "lua" | "luau" => re!(r#"require\s*(?:\(|\s)\s*["']([^"']+)["']"#),
                 "ml" | "mli" => re!(r"^\s*open\s+([A-Za-z0-9_.]+)"),
                 "php" => {
                     re!(r#"^\s*(?:use|include|require|include_once|require_once)\s+['"]?([^'";]+)"#)

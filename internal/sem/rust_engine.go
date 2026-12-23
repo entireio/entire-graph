@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sync"
 )
 
 // Only release builds carry an embedded copy for single-file plugin installers.
@@ -44,47 +43,28 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
-// Additional suffixes handled by the companion. Keep the native parser's
-// extension table unchanged when the Go engine is selected.
-var rustSourceExtensions = map[string]string{
-	".mjs": ".js", ".cjs": ".js", ".mts": ".ts", ".cts": ".ts", ".pyi": ".py",
+// Keep filename routing and capabilities independent of locating or
+// extracting a binary. Only execution needs to resolve the companion.
+func selectedGraphEngine() string {
+	if engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine != "" {
+		return engine
+	}
+	return "rust"
 }
 
-// RustEngineEnabled reports whether Rust is available for file routing.
-// Release metadata is sufficient until an operation needs the worker.
+// RustEngineEnabled reports the selected engine for routing and capabilities.
+// Binary validation belongs to execution and cache identity checks.
 func RustEngineEnabled() bool {
-	if pinnedCompanionDigest() != nil {
-		return true
-	}
-	path, err := rustEnginePath()
-	return err == nil && path != ""
-}
-
-// A scan can visit thousands of paths concurrently. Verify the executable only
-// on the first Rust candidate and never reuse that choice across scans.
-type languageRouter func() bool
-
-func newLanguageRouter() languageRouter { return sync.OnceValue(RustEngineEnabled) }
-
-func (r languageRouter) supports(path string) bool {
-	_, ok := languageForPathWithEngine(path, r)
-	return ok
-}
-
-func rustExtensions() map[string]string {
-	if RustEngineEnabled() {
-		return rustSourceExtensions
-	}
-	return nil
+	return selectedGraphEngine() == "rust"
 }
 
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {
-	switch engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine {
+	switch engine := selectedGraphEngine(); engine {
 	case "go":
 		return "", nil
-	case "", "rust":
+	case "rust":
 	default:
 		return "", fmt.Errorf("unknown ENTIRE_GRAPH_ENGINE %q (want go or rust)", engine)
 	}

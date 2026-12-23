@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 
 mod direct;
 mod hierarchy;
+mod nominal;
 mod python_calls;
 mod receivers;
-mod sql;
+pub(super) mod sql;
 pub(in crate::edges) use receivers::rank;
 pub(super) mod variables;
 
@@ -458,6 +459,7 @@ async function shadow(work){ work() }"#,
                 "def run(): api.send()\nimport pkg as api\n",
                 "try:\n    import pkg as api\nexcept ImportError:\n    api = None\ndef run(): api.send()\n",
                 "import pkg as api\nif debug:\n    api = None\ndef run(): api.send()\n",
+                "import pkg as api\nclass Local: pass\nif debug:\n    api = Local()\ndef run(): api.send()\n",
             ] {
                 for module in ["pkg.py", "pkg/__init__.py"] {
                     let rows = snapshot(&[(module,"def send(): pass\n"),("app.py",code)],full);

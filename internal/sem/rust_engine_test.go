@@ -31,8 +31,8 @@ func TestRustSourceExtensions(t *testing.T) {
 		{"", exe, true},
 		{"go", exe, false},
 		{"rust", exe, true},
-		{"rust", filepath.Join(t.TempDir(), "missing"), false},
-		{"rust", "./standalone-graph", false},
+		{"rust", filepath.Join(t.TempDir(), "missing"), true},
+		{"rust", "./standalone-graph", true},
 	} {
 		engine := tc.engine
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", tc.binary)
@@ -47,29 +47,37 @@ func TestRustSourceExtensions(t *testing.T) {
 	}
 }
 
-func TestRustLanguageRouterPerScan(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	binary := filepath.Join(t.TempDir(), "standalone-graph")
-	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", binary)
-	first := newLanguageRouter()
-	if first.supports("example.pyi") {
-		t.Fatal("missing companion enabled Rust routing")
-	}
-	if err := os.WriteFile(binary, []byte("test"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if first.supports("example.mjs") || !newLanguageRouter().supports("example.mjs") {
-		t.Fatal("install should take effect on the next scan")
-	}
-	second := newLanguageRouter()
-	if !second.supports("example.pyi") {
-		t.Fatal("installed companion was ignored")
-	}
-	if err := os.Remove(binary); err != nil {
-		t.Fatal(err)
-	}
-	if !second.supports("example.mjs") || newLanguageRouter().supports("example.mjs") || Supported("example.mjs") {
-		t.Fatal("removal should affect new scans and standalone lookups")
+func TestEngineDialectRouting(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", "unavailable")
+	for _, engine := range []string{"", "go", "rust"} {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		caps := Capabilities()
+		for _, tc := range []struct {
+			ext, goLang, rustLang string
+		}{
+			{".luau", "", "Lua"},
+			{".ets", "", "TypeScript"},
+			{".cu", "", "C++"},
+			{".cuh", "", "C++"},
+			{".ino", "Arduino", "C++"},
+			{".metal", "Metal", "C++"},
+			{".vh", "", "Verilog"},
+			{".v", "V", "V"}, // Rust checks the contents before assigning Verilog.
+		} {
+			want := tc.goLang
+			if engine != "go" {
+				want = tc.rustLang
+			}
+			spec, ok := languageForPath("example" + tc.ext)
+			if spec.language != want || ok != (want != "") || slices.Contains(caps.SupportedFileExtensions, tc.ext) != ok {
+				t.Errorf("%s %s: routed to %q, expected %q and matching capabilities", engine, tc.ext, spec.language, want)
+			}
+		}
+		for lang, rustOnly := range map[string]bool{"Arduino": false, "Metal": false, "Verilog": true} {
+			if slices.Contains(caps.InventoryOnlyLanguages, lang) != (rustOnly == (engine != "go")) {
+				t.Errorf("%s: unexpected inventory tier for %s", engine, lang)
+			}
+		}
 	}
 }
 
@@ -93,6 +101,34 @@ func TestEngineSelection(t *testing.T) {
 	} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", test.engine)
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", test.binary)
+		// Routing and reporting require no subprocess. Exercise both engines
+		// and invalid companions on every host, even without a Rust build.
+		wantRust := test.engine == "" || test.engine == "rust"
+		caps := Capabilities()
+		if RustEngineEnabled() != wantRust ||
+			Supported("go.mod") != wantRust ||
+			slices.Contains(caps.InventoryOnlyLanguages, "Go Module") != wantRust ||
+			Supported("guide.MDX") != wantRust ||
+			!Supported("guide.md") ||
+			slices.Contains(caps.SupportedFileExtensions, ".mdx") != wantRust ||
+			slices.Contains(caps.SemanticLanguages, "Markdown") != wantRust ||
+			slices.Contains(caps.InventoryOnlyLanguages, "Markdown") == wantRust ||
+			slices.Contains(caps.RelationSupportByLanguage["Kotlin"], "INHERITS") != wantRust ||
+			slices.Contains(caps.RelationSupportByLanguage["Markdown"], "X-ENTIRE:REFERENCES") != wantRust ||
+			caps.OptionalLocalOnlyFeatures["rust_markdown_section_identities"] != wantRust {
+			t.Errorf("engine %q companion %q: expected Rust routing enabled=%t", test.engine, test.binary, wantRust)
+		}
+		for _, ext := range []string{".ps1", ".psm1", ".psd1"} {
+			if Supported("deploy"+strings.ToUpper(ext)) != wantRust || slices.Contains(caps.SupportedFileExtensions, ext) != wantRust {
+				t.Errorf("engine %q companion %q: expected %s enabled=%t", test.engine, test.binary, ext, wantRust)
+			}
+		}
+		if slices.Contains(caps.SemanticLanguages, "PowerShell") != wantRust ||
+			slices.Contains(caps.InventoryOnlyLanguages, "PowerShell") ||
+			slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "CALLS") != wantRust ||
+			slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "IMPORTS") != wantRust {
+			t.Errorf("engine %q companion %q: expected PowerShell enabled=%t", test.engine, test.binary, wantRust)
+		}
 		got, err := rustEnginePath()
 		if got != test.want || (err != nil) != test.invalid {
 			t.Errorf("engine %q companion %q resolved to %q, err=%v", test.engine, test.binary, got, err)

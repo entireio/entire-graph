@@ -201,6 +201,8 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         })
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
+    let apex_types = apex::Types::new(inv);
+    let mut apex_seen = HashSet::new();
     let modules = modules::Modules::new(inv);
     let all = index(inv.files.iter().flat_map(|f| modules.workspace_symbols(f)));
     let imports: Vec<_> = files
@@ -224,15 +226,37 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     continue;
                 }
                 let test = pass == 2;
-                let q = if test {
+                let apex = !test && s.language == "Apex";
+                if apex {
+                    apex_seen.clear();
+                }
+                let q = if test || apex {
                     HashMap::new()
                 } else {
                     qualified(&s.signature, bindings)
                 };
-                let mut visit = |name: &str, kind: &str, reason: &str| {
-                    let Some((to, res)) = select(s, name, &all, bindings, q.get(name), test) else {
+                let mut visit = |name: &str, kind: &'static str, reason: &str| {
+                    let target = if apex {
+                        let owner = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+                        apex_types.find(owner, name).map(|to| {
+                            (
+                                to,
+                                if to.file_path == s.file_path {
+                                    "exact"
+                                } else {
+                                    "package"
+                                },
+                            )
+                        })
+                    } else {
+                        select(s, name, &all, bindings, q.get(name), test)
+                    };
+                    let Some((to, res)) = target else {
                         return;
                     };
+                    if apex && !apex_seen.insert((kind, to.id.as_str())) {
+                        return;
+                    }
                     let confidence = if test {
                         0.8
                     } else if matches!(res, "exact" | "import_resolved") {
@@ -254,6 +278,28 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     ));
                     emit(r)
                 };
+                if apex {
+                    // Preserve dotted names inside nested generics. Parameter
+                    // names, method names and annotation text are not types.
+                    let (params, ret) = parts(s);
+                    for (text, kind, reason) in [
+                        (
+                            params,
+                            "PARAM_TYPE",
+                            "parameter type referenced in signature",
+                        ),
+                        (ret, "RETURNS_TYPE", "return type referenced in signature"),
+                    ] {
+                        for ident in re!(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*").find_iter(text) {
+                            if pass == 0 {
+                                visit(ident.as_str(), "USES_TYPE", "type referenced in signature")
+                            } else {
+                                visit(ident.as_str(), kind, reason)
+                            }
+                        }
+                    }
+                    continue;
+                }
                 match pass {
                     0 => {
                         for n in names(&s.signature, false) {

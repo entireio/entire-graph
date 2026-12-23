@@ -80,6 +80,7 @@ pub(crate) fn type_like(kind: &[u8]) -> bool {
             | b"record"
             | b"object"
             | b"protocol"
+            | b"union"
     )
 }
 
