@@ -355,6 +355,22 @@ fn free_cobol_preserves_long_indented_sentences() {
 }
 
 #[test]
+fn numeric_paragraphs_are_targets_but_loop_counts_are_not() {
+    let (inv, edges) = graph(&[("COBOL", "run.cbl",
+        "PROGRAM-ID. APP.\nPROCEDURE DIVISION.\nPERFORM 1000.\nPERFORM 1000 TIMES DISPLAY 'hi' END-PERFORM.\n1000.\nEXIT.\n")]);
+    assert!(inv.failures.is_empty());
+    let target = inv.files[0]
+        .symbols
+        .iter()
+        .find(|s| s.name == "1000")
+        .unwrap();
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].to_id, target.id);
+    assert_eq!(edges[0].evidence.len(), 1);
+    assert_eq!(edges[0].evidence[0].start_line, 3);
+}
+
+#[test]
 fn blank_sequence_area_with_identification_tags() {
     let source = format!(
         "{:<72}CHG00001\n{:<72}CHG00002\n{:<72}GHOST.\n{:<72}CHG00004\n",

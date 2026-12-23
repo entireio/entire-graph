@@ -102,8 +102,9 @@ current program. These statements can span multiple lines. Calls through data
 names, preprocessor dialects and embedded SQL are outside the scanner's scope.
 
 Fortran supports fixed form (`.f`) and free form (`.f90`, `.f95`, `.f03`, `.f08`),
-including uppercase extensions. Symbols include programs, modules, subroutines,
-functions, derived types and interfaces. An unnamed main program appears as
+including uppercase extensions. Symbols include programs, modules, submodules,
+subroutines, functions, separate module procedures, block data units, derived
+types and interfaces. An unnamed main program or block data unit appears as
 `anonymous`. Generic interface names like `operator(.plus.)` appear as
 `operator(plus)` so the dots do not split a qualified name. The signature
 preserves the original spelling. `use` imports a module symbol. Procedure calls

@@ -48,7 +48,7 @@ fn label(word: &str) -> bool {
             | "call"
             | "copy"
     ) && !word.starts_with("end-")
-        && word.bytes().any(|c| c.is_ascii_alphabetic())
+        && word.bytes().any(|c| c.is_ascii_alphanumeric())
 }
 
 pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
