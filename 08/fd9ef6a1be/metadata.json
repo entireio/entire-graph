@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "08fd9ef6a1be",
+  "strategy": "manual-commit",
+  "branch": "codex/3425-ignore-rules",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/ignore.go",
+    "internal/sem/ignore_modes_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/testdata/ignore_modes.json"
+  ],
+  "sessions": [
+    {
+      "metadata": "/08/fd9ef6a1be/0/metadata.json",
+      "transcript": "/08/fd9ef6a1be/0/full.jsonl",
+      "compact_transcript": "/08/fd9ef6a1be/0/transcript.jsonl",
+      "content_hash": "/08/fd9ef6a1be/0/content_hash.txt",
+      "prompt": "/08/fd9ef6a1be/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 5632,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1058041,
+    "output_tokens": 687,
+    "api_call_count": 6
+  },
+  "redaction": {
+    "replacements": 117,
+    "layers": {
+      "betterleaks": 29,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 88,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
