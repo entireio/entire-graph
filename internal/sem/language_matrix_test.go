@@ -338,14 +338,8 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		{"## Inventory-Only Languages", capabilities.InventoryOnlyLanguages},
 	} {
 		documented := documentedLanguages(t, tier.heading)
-		if RustEngineEnabled() {
-			for language := range documentedLanguages(t, "## Additional Semantic Languages in the Rust Preview") {
-				if tier.heading == "## Semantic Languages" {
-					documented[language] = true
-				} else {
-					delete(documented, language)
-				}
-			}
+		if !RustEngineEnabled() && tier.heading == "## Semantic Languages" {
+			delete(documented, "PowerShell")
 		}
 		if len(documented) == 0 {
 			t.Fatalf("docs/language-support.md has no %q list", tier.heading)

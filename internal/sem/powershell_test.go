@@ -1,17 +1,16 @@
 package sem
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 )
 
 // The Go engine does not route PowerShell. Pin both sides of this intentional
-// divergence separately from the byte-for-byte parity fixtures.
+// divergence separately.
 func TestPowerShellEngineProfiles(t *testing.T) {
 	root := filepath.Join("testdata", "langmatrix", "powershell")
-	for _, engine := range overlayEngines() {
+	for _, engine := range []string{"", "go", "rust"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
@@ -63,10 +62,7 @@ func TestPowerShellEngineProfiles(t *testing.T) {
 }
 
 func TestPowerShellCachedCaller(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to exercise the Rust preview")
-	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	repo, cache := cacheTestRepo(t), t.TempDir()
 	write(t, repo, "lib.ps1", "function Get-State { return 1 }\n")
 	write(t, repo, "run.ps1", ". ./lib.ps1\nfunction Run { Get-State }\n")
@@ -91,7 +87,7 @@ func TestPowerShellChangedScript(t *testing.T) {
 	write(t, repo, "deploy.ps1", "function Send-Job { return 2 }\n")
 	ancestorTestCommit(t, repo, "after")
 	head := rev(t, repo, "HEAD")
-	for _, engine := range overlayEngines() {
+	for _, engine := range []string{"", "go", "rust"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			result, err := AnalyzeGitRange(t.Context(), repo, base, head, nil)

@@ -13,10 +13,10 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Default Go engine counts:
+Current generated counts for the default Rust engine:
 
-- Supported language/filetype names: 185
-- Semantic languages: 37
+- Supported language/filetype names: 186
+- Semantic languages: 38
 - Inventory-only languages: 148
 
 ## Semantic Languages
@@ -45,6 +45,7 @@ Default Go engine counts:
 - Objective-C
 - PHP
 - Perl
+- PowerShell
 - Protocol Buffers
 - Python
 - R
@@ -85,14 +86,11 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
 
-## Additional Semantic Languages in the Rust Preview
+## PowerShell
 
-- PowerShell
-
-The default Go engine skips `.ps1`, `.psm1` and `.psd1` files. With the
-[Rust preview](rust-preview.md) installed, run
-`ENTIRE_GRAPH_ENGINE=rust entire graph capabilities --json` to check
-that the selected companion is executable and advertises PowerShell.
+The [Rust engine](rust-engine.md) recognizes `.ps1`, `.psm1` and `.psd1`
+files by default. The Go fallback skips these files and reports 185
+languages, including 37 semantic languages.
 
 The Rust engine indexes functions (including filters), classes, methods
 and enums. Fast and full profiles resolve static dot-sourcing and
