@@ -959,3 +959,115 @@ begin end.";
         ]
     );
 }
+
+#[test]
+fn long_with_chains_and_unmatched_repeats_are_scanned_once_per_body() {
+    for clause in ["with Other do ", "with Other do repeat "] {
+        let source = format!(
+            "program App;
+            type TChild = class procedure Show; end;
+              TMain = class procedure Show; procedure Run; end;
+            procedure TMain.Run;
+            var Other: TChild;
+            begin
+              begin {}Show; end;
+              Show;
+            end;
+            begin end.",
+            clause.repeat(8192)
+        );
+        let inv = workspace(&[("app.dpr", &source)]);
+        assert_eq!(
+            links(&inv, "CALLS"),
+            [
+                ("TMain.Run".into(), "TChild.Show".into()),
+                ("TMain.Run".into(), "TMain.Show".into()),
+            ]
+        );
+    }
+}
+
+#[test]
+fn structured_with_scopes_end_at_the_right_else_or_handler() {
+    let inv = workspace(&[(
+        "app.dpr",
+        r"program App;
+type TChild = class procedure Show; end;
+  TMain = class procedure Show; procedure Run; end;
+procedure TMain.Run;
+var Other: TChild;
+begin
+  if flag then with Other do if flag then Show else Show else Show;
+  with Other do begin
+    with Self do begin Show; Show; end;
+    Show;
+  end;
+  try with Other do Show finally Show end;
+  with Other do repeat Show; repeat Show until flag until flag;
+  Show;
+end;
+begin end.",
+    )]);
+    let calls = links(&inv, "CALLS");
+    let targets = calls
+        .iter()
+        .map(|(_, target)| target.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        targets,
+        [
+            "TChild.Show",
+            "TChild.Show",
+            "TMain.Show",
+            "TMain.Show",
+            "TMain.Show",
+            "TChild.Show",
+            "TChild.Show",
+            "TMain.Show",
+            "TChild.Show",
+            "TChild.Show",
+            "TMain.Show",
+        ]
+    );
+}
+
+#[test]
+fn with_receiver_calls_are_resolved_before_the_body_binding() {
+    let inv = workspace(&[(
+        "app.dpr",
+        r"program App;
+type
+  TWorker = class procedure Run; end;
+  TFactory = class function MakeWorker: TWorker; end;
+function MakeWorker: TWorker; begin end;
+function Pick: Integer; begin end;
+procedure Run; begin end;
+procedure Test(Factory: TFactory);
+begin
+  with MakeWorker() do Run;
+  with Items[Pick()] do Run;
+  with TWorker(MakeWorker()) do Run;
+  with Factory do with MakeWorker() do Run;
+  with Factory.MakeWorker() do Run;
+  Run;
+end;
+begin end.",
+    )]);
+    let calls = links(&inv, "CALLS");
+    let targets = calls
+        .iter()
+        .map(|(_, target)| target.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        targets,
+        [
+            "MakeWorker",
+            "Pick",
+            "MakeWorker",
+            "TWorker.Run",
+            "TFactory.MakeWorker",
+            "TFactory.MakeWorker",
+            "Run"
+        ]
+    );
+}

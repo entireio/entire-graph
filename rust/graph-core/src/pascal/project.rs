@@ -400,6 +400,8 @@ impl<'a> Project<'a> {
                 .lookup(&f.path, owner)
                 .and_then(|class| self.bases.get(class.id.as_str()));
             let mut withs = Vec::<(usize, Option<String>)>::new();
+            let mut limits = None;
+            let mut pending_with = None;
             let mut i = begin + 1;
             while i < block.len() {
                 while withs.last().is_some_and(|(end, _)| *end <= i) {
@@ -407,9 +409,16 @@ impl<'a> Project<'a> {
                 }
                 let site = block[i];
                 if site.is("with") {
-                    if let Some((body, receivers)) = with_receivers(block, i + 1) {
+                    // Resolve the receiver expressions in the enclosing scope.
+                    // Their own bindings become visible only after DO.
+                    pending_with = with_receivers(block, i + 1);
+                    i += 1;
+                    continue;
+                }
+                if site.is("do") {
+                    if let Some((body, receivers)) = pending_with.take() {
                         i = body;
-                        let limit = statement_end(block, i);
+                        let limit = limits.get_or_insert_with(|| statement_ends(block))[i];
                         for expr in receivers {
                             let mut j = 0;
                             let raw = dotted(expr, &mut j).to_lowercase();
@@ -442,7 +451,14 @@ impl<'a> Project<'a> {
                     }
                 }
                 let address = block[i - 1].is("@");
-                if !site.ident() {
+                if !site.ident()
+                    || [
+                        "begin", "end", "repeat", "until", "if", "then", "else", "try", "finally",
+                        "except", "case", "do",
+                    ]
+                    .iter()
+                    .any(|word| site.is(word))
+                {
                     i += 1;
                     continue;
                 }
@@ -457,7 +473,11 @@ impl<'a> Project<'a> {
                     name = from.name.to_lowercase();
                 }
                 let next = block.get(i).copied().unwrap_or_default();
-                if address || next.is(":=") || next.is(":") {
+                if address
+                    || next.is(":=")
+                    || next.is(":")
+                    || (pending_with.is_some() && !next.is("(") && local(&name).is_some())
+                {
                     continue;
                 }
                 let to = if inherited {
@@ -480,20 +500,27 @@ impl<'a> Project<'a> {
                     } else {
                         member(receiver, method)
                     }
-                } else if let Some(target) = withs.iter().rev().find_map(|(_, ty)| {
-                    // A known receiver without this member permits lookup in
-                    // the next scope. An unknown receiver or field blocks it.
-                    let Some(ty) = ty else { return Some(None) };
-                    if let Some(target) = member(ty, &name) {
-                        return Some(Some(target));
-                    }
-                    if self.names[f.path.as_str()].contains_key(&format!("{ty}.{name}"))
-                        || !fields.get(ty).is_some_and(|vars| !vars.contains_key(&name))
-                    {
-                        return Some(None);
-                    }
-                    None
-                }) {
+                } else if let Some(target) =
+                    withs.iter().rev().enumerate().find_map(|(depth, (_, ty))| {
+                        // Bound lookup as well as statement discovery. Beyond the
+                        // parser's nesting budget, leave a miss unresolved.
+                        if depth >= 64 {
+                            return Some(None);
+                        }
+                        // A known receiver without this member permits lookup in
+                        // the next scope. An unknown receiver or field blocks it.
+                        let Some(ty) = ty else { return Some(None) };
+                        if let Some(target) = member(ty, &name) {
+                            return Some(Some(target));
+                        }
+                        if self.names[f.path.as_str()].contains_key(&format!("{ty}.{name}"))
+                            || !fields.get(ty).is_some_and(|vars| !vars.contains_key(&name))
+                        {
+                            return Some(None);
+                        }
+                        None
+                    })
+                {
                     target
                 } else if local(&name).is_some() {
                     None
@@ -575,33 +602,43 @@ fn with_receivers<'t, 's>(
     None
 }
 
-// A repeat body contains multiple statements. Its condition belongs to
-// the same scope, whereas an enclosing UNTIL or ELSE ends the current one.
-fn statement_end(ts: &[Token], mut i: usize) -> usize {
-    let mut repeats = 0;
-    let mut conditions = 0;
-    while i < ts.len() {
+// Compute every possible WITH body limit in one reverse pass. A statement
+// shares the boundary of its suffix unless it opens a block or owns an ELSE.
+// Each END/UNTIL is pushed once and consumed at most once, even on broken input.
+fn statement_ends(ts: &[Token]) -> Vec<usize> {
+    let mut limits = vec![ts.len(); ts.len() + 1];
+    let mut closes = Vec::new();
+    for i in (0..ts.len()).rev() {
         let t = ts[i];
-        if t.is("end") || (repeats == 0 && (t.is(";") || t.is("until"))) {
-            break;
-        }
-        if t.is("repeat") {
-            repeats += 1;
-        } else if t.is("until") {
-            repeats -= 1;
+        let next = limits[i + 1];
+        limits[i] = if t.is("end") || t.is("until") {
+            closes.push(i);
+            i
+        } else if t.is(";") || t.is("else") || t.is("except") || t.is("finally") {
+            i
         } else if t.is("begin") || t.is("case") || t.is("try") || t.is("asm") {
-            i = block_end(ts, i).unwrap_or(ts.len());
-        } else if repeats == 0 && t.is("if") {
-            conditions += 1;
-        } else if repeats == 0 && t.is("else") {
-            if conditions == 0 {
-                break;
+            // Discard unmatched UNTILs inside this block.
+            while closes.last().is_some_and(|&j| ts[j].is("until")) {
+                closes.pop();
             }
-            conditions -= 1;
-        }
-        i += 1;
+            closes.pop().map_or(ts.len(), |j| limits[j + 1])
+        } else if t.is("repeat") {
+            // Include the condition, but do not consume an enclosing END
+            // when an unterminated repeat is missing its UNTIL.
+            match closes.last().copied() {
+                Some(j) if ts[j].is("until") => {
+                    closes.pop();
+                    limits[j + 1]
+                }
+                boundary => boundary.unwrap_or(ts.len()),
+            }
+        } else if t.is("if") && ts.get(next).is_some_and(|v| v.is("else")) {
+            limits[next + 1]
+        } else {
+            next
+        };
     }
-    i
+    limits
 }
 
 fn base_start(ts: &[Token]) -> Option<usize> {
