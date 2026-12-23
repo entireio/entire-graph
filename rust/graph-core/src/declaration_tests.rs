@@ -365,3 +365,27 @@ function build() { return Log(Root); }
         "{calls:?}"
     );
 }
+
+#[test]
+fn object_arrow_can_invoke_same_named_module_function() {
+    for (body, called) in [
+        ("() => loadData()", true),
+        ("key => loadData(key)", true),
+        ("() => 1", false),
+        ("(loadData) => loadData()", false),
+    ] {
+        let code = format!("function loadData() {{}}\nconst api = {{ loadData: {body} }};");
+        let mut inv = fixture("JavaScript", "api.js", &code);
+        for full in [true, false] {
+            inv.full = full;
+            let calls = relations(&inv, &["CALLS"]);
+            assert_eq!(
+                calls
+                    .iter()
+                    .any(|edge| edge == "api.loadData:CALLS:loadData"),
+                called,
+                "{code} full={full}: {calls:?}"
+            );
+        }
+    }
+}

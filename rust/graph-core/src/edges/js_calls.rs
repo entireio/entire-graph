@@ -133,14 +133,26 @@ impl Calls<'_> {
             return false;
         }
         // Object method names are property keys. The header alone is not
-        // a call, but the body can call a same-named imported function.
+        // a call, but the body can call a same-named module function.
+        // An arrow with a single unparenthesized argument has no ')'.
         !(js(&s.language)
             && s.kind == "method"
-            && self.bindings.contains_key(name)
+            && (self.bindings.contains_key(name)
+                || self.file.get(name).is_some_and(|items| {
+                    items.iter().any(|item| {
+                        item.kind == "function" && !item.local && item.container_id.is_empty()
+                    })
+                }))
             && !flows::params(s).contains(name)
-            && block.split_once(')').is_some_and(|(_, body)| {
-                resolver::scan_names(body, false, false, false).contains_key(name)
-            }))
+            && block
+                .find(')')
+                .into_iter()
+                .chain(block.find("=>"))
+                .min()
+                .is_some_and(|offset| {
+                    resolver::scan_names(&block[offset + 1..], false, false, false)
+                        .contains_key(name)
+                }))
     }
 
     pub(super) fn namespace_call(
