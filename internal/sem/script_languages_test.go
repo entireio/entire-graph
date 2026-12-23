@@ -127,8 +127,6 @@ func TestScriptCapabilitiesDoNotRequireCompanion(t *testing.T) {
 	}
 }
 
-// Shared extensions are routing candidates, not unconditional claims. Verify
-// both transports and keep a valid script after a declined file in the stream.
 // Run the same full and truncated inputs as the Rust companion, including
 // cases rejected by the host before it sends any bytes to the companion.
 func TestSharedScriptClassificationMatchesCompanion(t *testing.T) {
@@ -154,6 +152,8 @@ func TestSharedScriptClassificationMatchesCompanion(t *testing.T) {
 	}
 }
 
+// Shared extensions are routing candidates, not unconditional claims. Verify
+// both transports and keep a valid script after a declined file in the stream.
 func TestScriptSharedExtensions(t *testing.T) {
 	if !RustEngineEnabled() {
 		t.Skip("requires Rust companion")
