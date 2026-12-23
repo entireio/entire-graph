@@ -67,14 +67,14 @@ func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entit
 			return nil, "", ParseStatus{}, fmt.Errorf("start Rust change parser: %w", err)
 		}
 	}
-	entities, status, err := pipe.request(path, spec.language, content)
+	entities, language, status, err := pipe.request(path, spec.language, content)
 	p.mu.Lock()
 	p.idle = append(p.idle, pipe)
 	p.mu.Unlock()
 	if err != nil {
 		return nil, "", ParseStatus{}, fmt.Errorf("Rust change parser for %q: %w", path, err)
 	}
-	return entities, spec.language, status, nil
+	return entities, language, status, nil
 }
 
 // finish is called only after workers join. Check the exit status even when
@@ -154,7 +154,7 @@ type changeParseResponse struct {
 	Failures, Warnings []struct{ Code, Detail string }
 }
 
-func (w *parsePipe) request(path, language, content string) ([]Entity, ParseStatus, error) {
+func (w *parsePipe) request(path, language, content string) ([]Entity, string, ParseStatus, error) {
 	// Source can contain arbitrary bytes. JSON encoding here would silently
 	// replace malformed UTF-8 before parsing and invalidate source offsets.
 	buf := bufio.NewWriter(w.stdin)
@@ -162,23 +162,25 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, ParseStat
 		var size [4]byte
 		binary.LittleEndian.PutUint32(size[:], uint32(len(field)))
 		if _, err := buf.Write(size[:]); err != nil {
-			return nil, ParseStatus{}, err
+			return nil, "", ParseStatus{}, err
 		}
 		if _, err := buf.WriteString(field); err != nil {
-			return nil, ParseStatus{}, err
+			return nil, "", ParseStatus{}, err
 		}
 	}
 	if err := buf.Flush(); err != nil {
-		return nil, ParseStatus{}, err
+		return nil, "", ParseStatus{}, err
 	}
 	var reply changeParseResponse
 	if err := w.out.Decode(&reply); err != nil {
-		return nil, ParseStatus{}, err
+		return nil, "", ParseStatus{}, err
 	}
 	w.sequence++
-	if reply.Sequence != w.sequence || reply.Language != language || reply.Entities == nil ||
+	// Only .v is ambiguous here. Rust identifies Verilog from its content.
+	validLanguage := reply.Language == language || (language == "V" && strings.HasSuffix(strings.ToLower(path), ".v") && reply.Language == "Verilog")
+	if reply.Sequence != w.sequence || !validLanguage || reply.Entities == nil ||
 		reply.Failures == nil || reply.Warnings == nil || len(reply.Failures)+len(reply.Warnings) > 1 {
-		return nil, ParseStatus{}, errors.New("invalid --parse-v2 response")
+		return nil, "", ParseStatus{}, errors.New("invalid --parse-v2 response")
 	}
 	var status ParseStatus
 	for _, d := range append(reply.Failures, reply.Warnings...) {
@@ -208,5 +210,5 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, ParseStat
 		}
 		entities[i] = e
 	}
-	return entities, status, nil
+	return entities, reply.Language, status, nil
 }

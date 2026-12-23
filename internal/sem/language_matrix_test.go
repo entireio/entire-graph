@@ -363,6 +363,9 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 	} {
 		documented := documentedLanguages(t, tier.heading)
 		if capabilities.Engine != "rust" && tier.heading == "## Inventory-Only Languages" {
+			delete(documented, "Verilog")
+			documented["Arduino"] = true
+			documented["Metal"] = true
 			delete(documented, "Go Module") // Rust-only filename support.
 		}
 		if !RustEngineEnabled() {

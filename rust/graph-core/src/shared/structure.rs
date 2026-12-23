@@ -190,7 +190,8 @@ impl Index {
         let find = |s: &[u8]| self.files.get(s).copied();
         let dir = directory(path);
         match extension(path).to_ascii_lowercase().as_slice() {
-            b".c" | b".h" | b".cc" | b".cpp" | b".cxx" | b".hh" | b".hpp" | b".hxx" => {
+            b".c" | b".h" | b".cc" | b".cpp" | b".cxx" | b".hh" | b".hpp" | b".hxx" | b".cu"
+            | b".cuh" | b".ino" | b".metal" => {
                 if extension(spec).is_empty() {
                     return None;
                 }
@@ -205,7 +206,7 @@ impl Index {
                         }
                     })
             }
-            b".ts" | b".tsx" | b".js" | b".jsx" | b".vue" => {
+            b".ts" | b".tsx" | b".js" | b".jsx" | b".vue" | b".ets" => {
                 if !spec.starts_with(b"./") && !spec.starts_with(b"../") {
                     return None;
                 }
@@ -222,20 +223,35 @@ impl Index {
                                 .or_else(|| find(&[stem, b".tsx"].concat()))
                         }
                         b".jsx" => return find(&[stem, b".tsx"].concat()),
-                        b".ts" | b".tsx" | b".vue" => return None,
+                        b".ts" | b".tsx" | b".vue" | b".ets" => return None,
                         _ if base.starts_with(b"../") || base == b".." => return None,
                         // Other suffixes may be part of the stem, e.g. foo.shared.ts.
                         _ => {}
                     }
                 }
                 for prefix in [base.clone(), join(&base, b"index")] {
-                    for suffix in [b".ts".as_slice(), b".tsx", b".js", b".jsx", b".vue"] {
+                    for suffix in [
+                        b".ts".as_slice(),
+                        b".tsx",
+                        b".js",
+                        b".jsx",
+                        b".vue",
+                        b".ets",
+                    ] {
                         if let Some(i) = find(&[prefix.as_slice(), suffix].concat()) {
                             return Some(i);
                         }
                     }
                 }
                 None
+            }
+            b".luau" if spec.starts_with(b"./") || spec.starts_with(b"../") => {
+                let base = join(dir, spec);
+                find(&base)
+                    .or_else(|| find(&[base.as_slice(), b".luau"].concat()))
+                    .or_else(|| find(&[base.as_slice(), b".lua"].concat()))
+                    .or_else(|| find(&join(&base, b"init.luau")))
+                    .or_else(|| find(&join(&base, b"init.lua")))
             }
             b".py" if spec.starts_with(b".") => {
                 let dots = spec.iter().take_while(|&&b| b == b'.').count();

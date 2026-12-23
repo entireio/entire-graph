@@ -3904,6 +3904,18 @@ func looksLikeCPlusPlusHeader(content string) bool {
 		strings.Contains(content, "::")
 }
 
+// The host filters paths before dispatch. Reuse the host language's tier
+// for Rust dialects without changing the Go engine's extension tables.
+var rustLanguageExtensions = map[string]languageSpec{
+	".luau":  treeSitterLanguages[".lua"],
+	".ets":   treeSitterLanguages[".ts"],
+	".cu":    treeSitterLanguages[".cpp"],
+	".cuh":   treeSitterLanguages[".cpp"],
+	".ino":   treeSitterLanguages[".cpp"],
+	".metal": treeSitterLanguages[".cpp"],
+	".vh":    {language: "Verilog", inventoryOnly: true},
+}
+
 func languageForPath(path string) (languageSpec, bool) {
 	base := filepath.Base(path)
 	if base == "go.mod" && RustEngineEnabled() {
@@ -3923,6 +3935,9 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
+	if spec, ok := rustLanguageExtensions[ext]; ok && RustEngineEnabled() {
+		return spec, true
+	}
 	if ext == ".mdx" && RustEngineEnabled() {
 		return treeSitterLanguages[".md"], true
 	}

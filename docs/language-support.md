@@ -14,10 +14,11 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 186 languages and filetypes, including
-38 semantic and 148 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Markdown moves to inventory-only coverage and Go Module is omitted. This
-leaves 37 semantic and 148 inventory-only languages for the Go engine.
+The default Rust engine supports 185 languages and filetypes, including
+38 semantic and 147 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Markdown moves to inventory-only coverage, Arduino and Metal are listed
+separately, and Go Module and Verilog are omitted. This leaves 37 semantic
+and 148 inventory-only languages for the Go engine.
 
 ## Semantic Languages
 
@@ -74,6 +75,13 @@ idiomatic call site are pinned in `languageMatrix` with the reason. That list is
 enforced in both directions: a language going dark fails, and so does a fix
 landing without the audited gap being retired.
 
+By default, Luau (`.luau`) uses the Lua grammar, ArkTS
+(`.ets`) uses TypeScript, and CUDA (`.cu`, `.cuh`), Arduino (`.ino`) and Metal
+(`.metal`) use C++. The full profile reports syntax the host grammar rejects
+as a partial failure and keeps recovered symbols. Rust inventories Verilog
+headers (`.vh`) and recognizes paired Verilog module or primitive declarations
+in `.v` files. Other `.v` files retain the V classification.
+
 Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and
 groups. Compatibility parsing preserves original source locations, signatures,
@@ -122,7 +130,6 @@ The Go engine uses these files only to resolve imports.
 - ActionScript
 - Agda
 - AppleScript
-- Arduino
 - Assembly
 - Astro
 - Augeas
@@ -198,7 +205,6 @@ The Go engine uses these files only to resolve imports.
 - MSBuild Project
 - Make
 - Mermaid
-- Metal
 - Mint
 - MoonScript
 - Mustache
@@ -248,6 +254,7 @@ The Go engine uses these files only to resolve imports.
 - Thrift
 - Twig
 - V
+- Verilog
 - VCL
 - VHDL
 - Vala
