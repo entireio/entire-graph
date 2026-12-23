@@ -132,8 +132,23 @@ impl<'a> Index<'a> {
         self.targets.get(key).copied().flatten()
     }
 
-    fn ty(&self, name: &str) -> Option<&'a Symbol> {
-        self.get(&format!("type/{name}"))
+    fn ty(&self, name: &str, namespaces: &HashSet<&str>) -> Option<&'a Symbol> {
+        // Every C# type is also indexed by its short name. Only a
+        // collision requires namespace disambiguation.
+        let direct = *self.targets.get(&format!("type/{name}"))?;
+        if direct.is_some() || name.contains('.') {
+            return direct;
+        }
+        let mut found = None;
+        for ns in namespaces {
+            if let Some(candidate) = self.targets.get(&format!("type/{ns}.{name}")) {
+                if found.is_some() || candidate.is_none() {
+                    return None;
+                }
+                found = *candidate;
+            }
+        }
+        found
     }
 
     pub(super) fn resolve(&self, f: &File, text: &str, full: bool, emit: &mut dyn FnMut(Relation)) {
@@ -142,6 +157,15 @@ impl<'a> Index<'a> {
         };
         let lines: Vec<_> = text.match_indices('\n').map(|(i, _)| i).collect();
         let mut receivers = HashMap::new();
+        // Directives apply to the entire page, even before the @using.
+        let mut namespaces = HashSet::new();
+        if full && f.language == "Razor" && text.contains("@using") {
+            scan(&f.language, text, |_, site| {
+                if let Site::Using(namespace) = site {
+                    namespaces.insert(namespace);
+                }
+            });
+        }
         scan(&f.language, text, |offset, site| {
             let mut kind = "CALLS";
             let mut resolution = "import_resolved";
@@ -153,7 +177,7 @@ impl<'a> Index<'a> {
                     }
                     kind = "USES_TYPE";
                     resolution = "name_only";
-                    let ty = self.ty(name);
+                    let ty = self.ty(name, &namespaces);
                     receivers.insert(alias, ty);
                     (name, ty)
                 }
@@ -319,7 +343,7 @@ impl<'a> Index<'a> {
                         let Some(ty) = receivers
                             .get(name)
                             .copied()
-                            .unwrap_or_else(|| self.ty(name))
+                            .unwrap_or_else(|| self.ty(name, &namespaces))
                         else {
                             continue;
                         };
@@ -850,6 +874,48 @@ else { var text = @"<Ghost />"; }
                 calls,
                 [("Fact", "Fact"), ("Loop", "Loop"), ("Invoke", "Widget")]
             );
+        }
+    }
+
+    #[test]
+    fn razor_directives_and_members_follow_unique_page_imports() {
+        for (using, ty, expected) in [
+            ("@using A", "Cart", Some("A.cs")),
+            ("@using B\n@using B", "Cart", Some("B.cs")),
+            ("@using A\n@using B", "Cart", None),
+            ("@using Missing", "Cart", None),
+            ("@using B", "A.Cart", Some("A.cs")),
+        ] {
+            let page =
+                format!("@inject {ty} Store\n{using}\n@code {{ void Go() {{ Store.Save(); }} }}");
+            let (inv, edges) = snapshot(&[
+                (
+                    "A.cs",
+                    "C#",
+                    "namespace A { class Cart { public void Save() {} } }",
+                ),
+                (
+                    "B.cs",
+                    "C#",
+                    "namespace B { class Cart { public void Save() {} } }",
+                ),
+                ("Page.razor", "Razor", &page),
+            ]);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            for kind in ["USES_TYPE", "CALLS"] {
+                let hits: Vec<_> = edges
+                    .iter()
+                    .filter(|r| r.kind == kind && r.from_id.contains("Page.razor"))
+                    .collect();
+                assert_eq!(
+                    hits.len(),
+                    usize::from(expected.is_some()),
+                    "{page} {kind}: {edges:?}"
+                );
+                if let Some(path) = expected {
+                    assert!(hits[0].to_id.contains(path), "{page}: {hits:?}");
+                }
+            }
         }
     }
 
