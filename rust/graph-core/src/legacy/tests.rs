@@ -899,3 +899,139 @@ end",
     assert!(inv.failures.is_empty());
     assert!(edges.is_empty(), "{edges:?}");
 }
+
+#[test]
+fn fortran_implicit_intrinsics_precede_only_the_external_fallback() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "main.f90",
+            "program main
+real :: a(2)
+print *, SIN(1.0), max(1,2), size(a), dsqrt(4.0d0)
+call random_number(a)
+end
+subroutine overrides()
+external :: sin, random_number
+print *, sin(1.0)
+call random_number(a)
+end",
+        ),
+        (
+            "Fortran",
+            "external.f90",
+            "function sin(x)
+end
+function max(x,y)
+end
+function size(a)
+end
+function dsqrt(x)
+end
+subroutine random_number(x)
+end",
+        ),
+        (
+            "Fortran",
+            "local.f90",
+            "module api
+contains
+function size(x)
+end
+subroutine inner()
+print *, size(2)
+end
+end module
+subroutine consumer()
+use api, only: max => size
+print *, max(3), sin(2.0)
+contains
+function sin(x)
+end
+end",
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let calls: Vec<_> = edges.iter().filter(|e| e.kind == "CALLS").collect();
+    assert_eq!(calls.len(), 5, "{calls:?}");
+    for (edge, (file, target)) in calls.iter().zip([(1, 0), (1, 4), (2, 1), (2, 1), (2, 4)]) {
+        assert_eq!(edge.to_id, inv.files[file].symbols[target].id);
+    }
+}
+
+#[test]
+fn fortran_intrinsics_must_match_the_procedure_kind() {
+    let (inv, edges) = graph(&[(
+        "Fortran",
+        "opposite.f90",
+        "program main
+call sin(x)
+print *, random_number(x)
+end
+subroutine sin(x)
+end
+function random_number(x)
+end",
+    )]);
+    assert!(inv.failures.is_empty());
+    assert_eq!(edges.len(), 2, "{edges:?}");
+    assert_eq!(edges[0].to_id, inv.files[0].symbols[1].id);
+    assert_eq!(edges[1].to_id, inv.files[0].symbols[2].id);
+}
+
+#[test]
+fn fortran_derived_type_constructors_block_only_unbound_calls() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "main.f90",
+            "program main
+use shapes
+type :: point
+integer :: x
+end type
+type(point) :: p
+p = point(1)
+print *, circle(1), hidden(1), square(2)
+end",
+        ),
+        (
+            "Fortran",
+            "shapes.f90",
+            "module shapes
+type :: circle
+integer :: radius
+end type
+type, private :: hidden
+integer :: value
+end type
+type :: square
+integer :: side
+end type
+interface square
+module procedure build_square
+end interface
+contains
+function build_square(x)
+end
+end module",
+        ),
+        (
+            "Fortran",
+            "external.f90",
+            "function point(x)
+end
+function circle(x)
+end
+function hidden(x)
+end
+function square(x)
+end",
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let calls: Vec<_> = edges.iter().filter(|e| e.kind == "CALLS").collect();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0].to_id, inv.files[2].symbols[2].id);
+    assert_eq!(calls[1].to_id, inv.files[1].symbols[4].id);
+}

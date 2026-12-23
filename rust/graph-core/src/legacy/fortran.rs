@@ -175,6 +175,22 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
             src.error.get_or_insert(line);
             return;
         }
+        if kind == "type" && module_scope {
+            if let Some((attrs, _)) = text.split_once("::") {
+                for attr in declaration_fields(attrs).map(str::trim) {
+                    let public = attr.eq_ignore_ascii_case("public");
+                    if public || attr.eq_ignore_ascii_case("private") {
+                        let owner = *src.stack.last().unwrap();
+                        src.refs
+                            .access
+                            .entry(owner)
+                            .or_default()
+                            .public_names
+                            .insert(name.to_ascii_lowercase(), public);
+                    }
+                }
+            }
+        }
         if let Some(c) = &submodule {
             let host = c[1]
                 .split_whitespace()

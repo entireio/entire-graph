@@ -71,10 +71,10 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                         add(&mut modules, &s.name, module);
                     }
                 }
-                ("Fortran", "subroutine" | "function" | "interface") => {
-                    // A generic interface may have the same name as one
-                    // of its specifics. Bind calls to the generic. Continue
-                    // treating duplicate specifics as ambiguous.
+                ("Fortran", "subroutine" | "function" | "interface" | "type") => {
+                    // A type constructor occupies the name but is not a
+                    // procedure. A same-named generic interface still takes
+                    // precedence over the type or one of its specifics.
                     // An unnamed interface declares external procedures
                     // in the containing scope. An abstract interface only
                     // describes a signature and cannot be called.
@@ -251,7 +251,58 @@ fn procedure<'a>(
             break;
         }
     }
+    // Explicit declarations, host and USE associations precede this
+    // implicit lookup. CALL and function references have separate sets.
+    if intrinsic(call) {
+        return None;
+    }
     external(&call.name).filter(callable)
+}
+
+// Fortran 2023 §15.5.5.4 and tables 16.1–16.3. Include the specific
+// names still used in fixed-form sources but no vendor extensions.
+fn intrinsic(call: &Call) -> bool {
+    use std::sync::LazyLock;
+
+    static FUNCTIONS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+        "abs achar acos acosd acosh acospi adjustl adjustr aimag aint all allocated alog
+         alog10 amax0 amax1 amin0 amin1 amod anint any asin asind asinh asinpi associated
+         atan atan2 atan2d atan2pi atand atanh atanpi bessel_j0 bessel_j1 bessel_jn
+         bessel_y0 bessel_y1 bessel_yn bge bgt bit_size ble blt btest cabs ccos ceiling
+         cexp char clog cmplx command_argument_count conjg cos cosd cosh coshape cospi
+         count cshift csin csqrt dabs dacos dasin datan datan2 dble dcos dcosh ddim
+         dexp digits dim dint dlog dlog10 dmax1 dmin1 dmod dnint dot_product dprod
+         dshiftl dshiftr dsign dsin dsinh dsqrt dtan dtanh eoshift epsilon erf erfc
+         erfc_scaled exp exponent extends_type_of failed_images findloc float floor
+         fraction gamma get_team huge hypot iabs iachar iall iand iany ibclr ibits ibset
+         ichar idim idint idnint ieor ifix image_index image_status index int ior iparity
+         is_contiguous is_iostat_end is_iostat_eor ishft ishftc isign kind lbound lcobound
+         leadz len len_trim lge lgt lle llt log log10 log_gamma logical maskl maskr matmul
+         max max0 max1 maxexponent maxloc maxval merge merge_bits min min0 min1 minexponent
+         minloc minval mod modulo nearest new_line next nint norm2 not null num_images
+         out_of_range pack parity popcnt poppar precision present previous product radix
+         range rank real reduce repeat reshape rrspacing same_type_as scale scan
+         selected_char_kind selected_int_kind selected_logical_kind selected_real_kind
+         set_exponent shape shifta shiftl shiftr sign sin sind sinh sinpi size sngl spacing
+         spread sqrt stopped_images storage_size sum tan tand tanh tanpi team_number
+         this_image tiny trailz transfer transpose trim ubound ucobound unpack verify"
+            .split_ascii_whitespace()
+            .collect()
+    });
+    static SUBROUTINES: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+        "atomic_add atomic_and atomic_cas atomic_define atomic_fetch_add atomic_fetch_and
+         atomic_fetch_or atomic_fetch_xor atomic_or atomic_ref atomic_xor co_broadcast
+         co_max co_min co_reduce co_sum cpu_time date_and_time event_query execute_command_line
+         get_command get_command_argument get_environment_variable move_alloc mvbits
+         random_init random_number random_seed split system_clock tokenize"
+            .split_ascii_whitespace()
+            .collect()
+    });
+    match call.kind {
+        "function" => FUNCTIONS.contains(call.name.as_str()),
+        "subroutine" => SUBROUTINES.contains(call.name.as_str()),
+        _ => false,
+    }
 }
 
 fn import(f: &File, line: usize, name: &str, target: Option<(&str, &str)>) -> Relation {
