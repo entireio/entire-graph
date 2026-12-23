@@ -12,10 +12,15 @@ pub(super) fn variables(from: &Symbol, block: &str, idx: &Index<'_>, vars: &mut 
             .entry(c[1].to_owned())
             .or_insert((c[2].to_owned(), Source::Parameter));
     }
-    for c in re!(r"\b(?:var|let)\s+(\w+)\s*:\s*([A-Z][\w.]*)").captures_iter(block) {
-        vars.methods
-            .entry(c[1].to_owned())
-            .or_insert((c[2].to_owned(), Source::Local));
+    let mut annotations = variables::Annotations::default();
+    for c in
+        re!(r"\b(?:var|let)\s+(\w+)\s*(?::\s*([A-Z][\w.]*)|=\s*([A-Z]\w*(?:\.[A-Z]\w*)+)\s*\()")
+            .captures_iter(block)
+    {
+        annotations.record(&c[1], c.get(2).or_else(|| c.get(3)).unwrap().as_str());
+    }
+    for (name, ty) in annotations.finish() {
+        vars.methods.entry(name).or_insert((ty, Source::Local));
     }
     if let Some(cases) = idx.swift_cases.get(from.file_path.as_str()) {
         for c in re!(r"\bcase\s+(?:(?:var|let)\s+)?\.(\w+)\s*\(\s*(?:(?:var|let)\s+)?(\w+)\s*\)")
@@ -118,7 +123,7 @@ impl Calls<'_> {
                 continue;
             };
             let Some(to) = self
-                .nearest(idx, ty, Some(method))
+                .nearest(idx, from, ty, Some(method))
                 .and_then(|s| idx.lookup(&s.id, method))
                 .map(|p| p.0)
                 .or_else(|| {

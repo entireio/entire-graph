@@ -4,12 +4,12 @@ use hierarchy::{last_segment, strip_generics};
 /// TypeScript allows the same property name across several classes in a
 /// file. A conflicting short name is deliberately left unresolved.
 #[derive(Default)]
-struct Annotations {
+pub(super) struct Annotations {
     inferred: HashMap<String, String>,
     conflict: HashSet<String>,
 }
 impl Annotations {
-    fn record(&mut self, name: &str, raw: &str) {
+    pub(super) fn record(&mut self, name: &str, raw: &str) {
         let t = raw.trim();
         let t = t
             .strip_prefix("readonly ")
@@ -21,13 +21,14 @@ impl Annotations {
         if !ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase) || name.is_empty() {
             return;
         }
+        let ty = if t.contains('.') { t.as_str() } else { ty };
         if self.inferred.get(name).is_some_and(|s| s != ty) {
             self.conflict.insert(name.into());
         } else {
             self.inferred.insert(name.into(), ty.into());
         }
     }
-    fn finish(mut self) -> HashMap<String, String> {
+    pub(super) fn finish(mut self) -> HashMap<String, String> {
         self.inferred
             .retain(|name, _| !self.conflict.contains(name));
         self.inferred
@@ -92,8 +93,8 @@ pub(in crate::edges) fn parameter_types(signature: &str, types: &mut Types) {
     for param in body.split(',') {
         let param = param.split('=').next().unwrap().trim();
         for (i,pattern) in [
-            re!(r"^\s*\$?([A-Za-z_][A-Za-z0-9_]*)\??\s*:\s*(?:&\s*)*(?:'[A-Za-z_]\w*\s+)?(?:mut\s+)?\??([A-Z][A-Za-z0-9_]*)\b"),
-            re!(r"^\s*(?:(?:final|out|ref|in|params|this|scoped|readonly)\s+)*(?:[*&]\s*)?([A-Z][A-Za-z0-9_]*)\s*\??\s+\$?([A-Za-z_][A-Za-z0-9_]*)\b"),
+            re!(r"^\s*\$?([A-Za-z_][A-Za-z0-9_]*)\??\s*:\s*(?:&\s*)*(?:'[A-Za-z_]\w*\s+)?(?:mut\s+)?\??((?:[A-Za-z_]\w*\.)*[A-Z][A-Za-z0-9_]*)\b"),
+            re!(r"^\s*(?:(?:final|out|ref|in|params|this|scoped|readonly)\s+)*(?:[*&]\s*)?((?:[A-Za-z_]\w*\.)*[A-Z][A-Za-z0-9_]*)\s*\??\s+\$?([A-Za-z_][A-Za-z0-9_]*)\b"),
             re!(r"^\s*\$?([A-Za-z_][A-Za-z0-9_]*)\s+(?:[*&]\s*)?([A-Z][A-Za-z0-9_]*)\b")
         ].into_iter().enumerate(){
             if let Some(c)=pattern.captures(param){
@@ -145,7 +146,7 @@ impl Variables {
         }
         if from.language == "Java" {
             let mut annotations = Annotations::default();
-            for c in re!(r"(?m)^\s*(?:final\s+)?([A-Z]\w*(?:\.[A-Z]\w*)*(?:<[^<>;={}]*>)?(?:\[\])?)\s+([a-z_$][\w$]*)\s*[=;]").captures_iter(block){
+            for c in re!(r"(?m)(?:^|[;{}])\s*(?:final\s+)?([A-Z]\w*(?:\.[A-Z]\w*)*(?:<[^<>;={}]*>)?(?:\[\])?)\s+([a-z_$][\w$]*)\s*[=;]").captures_iter(block){
                 annotations.record(&c[2], c[1].trim_end_matches("[]"));
             }
             for (name, ty) in annotations.finish() {
@@ -185,40 +186,6 @@ impl Variables {
                 }
             }
         }
-        // Preserve the owner in nested and namespace-qualified type names.
-        if matches!(from.language.as_str(), "Java" | "Swift" | "TypeScript") {
-            let typed = if from.language == "Java" {
-                re!(r"\b([A-Za-z_]\w*(?:\.\w+)+)\s+([a-zA-Z_]\w*)\s*[,)]")
-            } else {
-                re!(r"\b([a-zA-Z_]\w*)\s*\??:\s*([A-Za-z_]\w*(?:\.\w+)+)")
-            };
-            for c in typed.captures_iter(&from.signature) {
-                let (name, ty) = if from.language == "Java" {
-                    (&c[2], &c[1])
-                } else {
-                    (&c[1], &c[2])
-                };
-                methods.insert(name.into(), (ty.into(), Source::Parameter));
-            }
-            let declared = if from.language == "Java" {
-                re!(r"\b([A-Z]\w*(?:\.\w+)+)\s+(\w+)\s*[=;]")
-            } else {
-                re!(r"\b(?:const|let|var)\s+(\w+)\s*:\s*([A-Za-z_]\w*(?:\.\w+)+)")
-            };
-            for c in declared.captures_iter(block) {
-                let (name, ty) = if from.language == "Java" {
-                    (&c[2], &c[1])
-                } else {
-                    (&c[1], &c[2])
-                };
-                methods.insert(name.into(), (ty.into(), Source::Local));
-            }
-            for c in re!(r"\b(\w+)\s*=\s*(?:new\s+)?([A-Za-z_]\w*(?:\.\w+)*\.[A-Z]\w*)\s*\(")
-                .captures_iter(block)
-            {
-                methods.insert(c[1].into(), (c[2].into(), Source::Local));
-            }
-        }
         if let Some(returns) = index.returns.get(from.file_path.as_str()) {
             for c in re!(r"([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(").captures_iter(block){
                 let name=c[1].trim_start_matches('$');
@@ -240,7 +207,9 @@ pub(in crate::edges) fn field_types(
     let mut fields = Types::new();
     parameter_types(&from.signature, &mut fields);
     let mut local = HashMap::new();
-    for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*)").captures_iter(block) {
+    for c in
+        re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*(?:\.[A-Z]\w*)*)").captures_iter(block)
+    {
         local.insert(c[1].trim_start_matches('$').to_owned(), c[2].to_owned());
     }
     for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block) {

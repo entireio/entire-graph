@@ -122,11 +122,11 @@ fn php_returns(source: &str) -> HashMap<&str, String> {
     out
 }
 impl<'a> Index<'a> {
-    pub(in crate::edges) fn new(
+    pub(in crate::edges) fn new<'b>(
         inv: &'a Inventory,
         vue: &vue::Vue<'a>,
-        modules: &modules::Modules<'a>,
         type_imports: &type_imports::Index<'a>,
+        bindings: impl Fn(&str) -> Option<&'b imports::Bindings<'b>>,
     ) -> Self {
         let mut index = Self::default();
         let mut ambiguous = HashSet::new();
@@ -243,16 +243,7 @@ impl<'a> Index<'a> {
             if edges.is_empty() {
                 continue;
             }
-            let bindings = if matches!(file.language.as_str(), "Python" | "TypeScript") {
-                imports::scan(
-                    file,
-                    &String::from_utf8_lossy(&file.content),
-                    modules,
-                    &mut |_| {},
-                )
-            } else {
-                Default::default()
-            };
+            let bindings = bindings(&file.path);
             for (from, spelling, extends, confidence) in edges {
                 let name = last_segment(&spelling).to_owned();
                 let pool = types.get(name.as_str()).map_or(&[][..], Vec::as_slice);
@@ -260,7 +251,13 @@ impl<'a> Index<'a> {
                     .iter()
                     .copied()
                     .filter(|s| s.id != from.id && compatible(&from.language, &s.language));
-                let choice = type_imports.choose(file, &spelling, &bindings, candidates.clone());
+                let choice = type_imports.choose(
+                    file,
+                    Some(from),
+                    &spelling,
+                    bindings.and_then(|b| b.get(spelling.split('.').next().unwrap())),
+                    candidates.clone(),
+                );
                 if matches!(choice, type_imports::Choice::Blocked)
                     && candidates.clone().next().is_some()
                 {
@@ -415,21 +412,28 @@ impl<'a> Index<'a> {
                 }) {
                     continue;
                 }
-                for name in names.get(1).unwrap().as_str().split(',').map(last_segment) {
+                for spelling in names.get(1).unwrap().as_str().split(',').map(str::trim) {
+                    let name = last_segment(spelling);
                     if name.is_empty() || !seen.insert(name) {
                         continue;
                     }
-                    let to = file
-                        .symbols
-                        .iter()
-                        .chain(calls.global.get(name).into_iter().flatten().copied())
+                    let candidates = calls
+                        .global
+                        .get(name)
+                        .into_iter()
+                        .flatten()
+                        .copied()
                         .chain(self.other_named.get(name).into_iter().flatten().copied())
-                        .find(|t| {
+                        .filter(|t| {
                             t.language == anchor.language
                                 && t.id != anchor.id
                                 && t.name == name
                                 && (is_type(t) || t.kind == "module")
                         });
+                    let to = calls
+                        .type_imports
+                        .choose(file, Some(anchor), spelling, None, candidates.clone())
+                        .or_else(|| candidates.min_by_key(|s| s.file_path != file.path));
                     let local = to.is_some_and(|t| t.file_path == file.path);
                     let mut r = Relation {
                         from_id: anchor.id.clone(),

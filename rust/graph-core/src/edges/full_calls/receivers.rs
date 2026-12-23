@@ -173,12 +173,36 @@ impl<'a> Calls<'a> {
             .copied()
             .filter(|s| compatible(&self.source.language, &s.language))
     }
-    fn nearest(&self, idx: &Index<'_>, name: &str, method: Option<&str>) -> Option<&'a Symbol> {
+    fn nearest(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        name: &str,
+        method: Option<&str>,
+    ) -> Option<&'a Symbol> {
         let candidates = self
             .named(hierarchy::last_segment(name))
             .filter(|s| is_type(s));
+        // Partial C# declarations form one type. Only the declaration
+        // supplying the requested member can own this call.
+        if from.language == "C#" && self.type_imports.partial_class(candidates.clone()) {
+            if let Some(member) = method {
+                let mut owners = candidates
+                    .clone()
+                    .filter(|s| idx.lookup(&s.id, member).is_some());
+                if let (Some(owner), None) = (owners.next(), owners.next()) {
+                    return Some(owner);
+                }
+            }
+        }
         self.type_imports
-            .choose(self.source, name, self.bindings, candidates.clone())
+            .choose(
+                self.source,
+                Some(from),
+                name,
+                self.bindings.get(name.split('.').next().unwrap()),
+                candidates.clone(),
+            )
             .or_else(|| {
                 candidates.min_by_key(|s| {
                     (
@@ -217,7 +241,7 @@ impl<'a> Calls<'a> {
             let mut factories = HashMap::new();
             for c in re!(r"\b(?:let\s+(?:mut\s+)?)?([A-Za-z_]\w*)\s*(?::[^=\n]+)?=\s*([A-Za-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\s*\(").captures_iter(&stripped) {
                 let Some((ty,_))=vars.methods.get(&c[2])else{continue};
-                let Some(owner)=self.nearest(idx,ty,None)else{continue};
+                let Some(owner)=self.nearest(idx, from,ty,None)else{continue};
                 let Some((factory,_))=idx.lookup(&owner.id,&c[3])else{continue};
                 let Some(ret)=idx.returns.get(factory.file_path.as_str()).and_then(|m|m.get(factory.name.as_str())).and_then(|v|v.first())else{continue};
                 let entry=factories.entry(c.get(1).unwrap().as_str()).or_insert(Some(ret));
@@ -347,8 +371,13 @@ impl<'a> Calls<'a> {
                 .named(hierarchy::last_segment(call.receiver))
                 .filter(|s| is_type(s));
             if !matches!(
-                self.type_imports
-                    .choose(self.source, call.receiver, self.bindings, types),
+                self.type_imports.choose(
+                    self.source,
+                    Some(from),
+                    call.receiver,
+                    self.bindings.get(call.receiver.split('.').next().unwrap()),
+                    types
+                ),
                 type_imports::Choice::Unconstrained
             ) {
                 // The typed pass below must choose the owner before looking up a method.
@@ -422,7 +451,7 @@ impl<'a> Calls<'a> {
                         "method call on this/self resolved to the enclosing type",
                     )
                 } else if let Some((ty, source)) = variable(name) {
-                    let Some(owner) = self.nearest(idx, ty, Some(call.method)) else {
+                    let Some(owner) = self.nearest(idx, from, ty, Some(call.method)) else {
                         continue;
                     };
                     protocol = owner.kind == "protocol";
@@ -440,7 +469,7 @@ impl<'a> Calls<'a> {
                         Source::Local => (0.85, "method call resolved via inferred receiver type"),
                     };
                     (&owner.id, score, why)
-                } else if let Some(ty) = self.nearest(idx, name, Some(call.method)) {
+                } else if let Some(ty) = self.nearest(idx, from, name, Some(call.method)) {
                     (
                         &ty.id,
                         0.82,
@@ -612,8 +641,13 @@ impl<'a> Calls<'a> {
                 let types = self.named(call.receiver).filter(|s| is_type(s));
                 if types.clone().next().is_some()
                     && matches!(
-                        self.type_imports
-                            .choose(self.source, call.receiver, self.bindings, types),
+                        self.type_imports.choose(
+                            self.source,
+                            Some(from),
+                            call.receiver,
+                            self.bindings.get(call.receiver.split('.').next().unwrap()),
+                            types
+                        ),
                         type_imports::Choice::Bound(_)
                     )
                 {
@@ -621,7 +655,7 @@ impl<'a> Calls<'a> {
                     continue;
                 }
             }
-            if from.language == "TypeScript" && binding.resolved.is_empty() {
+            if from.language == "TypeScript" && binding.external_package() {
                 for module in &binding.raw {
                     external(from, module, call.method, &call.detail(), emit);
                 }
@@ -731,7 +765,7 @@ impl<'a> Calls<'a> {
             from,
             block,
             &vars.fields,
-            |ty| self.nearest(idx, ty, None),
+            |ty| self.nearest(idx, from, ty, None),
             |container, name| idx.fields.get(container).and_then(|m| m.get(name)).copied(),
             emit,
         );
@@ -807,7 +841,13 @@ impl<'a> Calls<'a> {
                 .filter(|s| is_type(s));
             let ty = self
                 .type_imports
-                .choose(self.source, name, self.bindings, candidates.clone())
+                .choose(
+                    self.source,
+                    Some(from),
+                    name,
+                    self.bindings.get(name.split('.').next().unwrap()),
+                    candidates.clone(),
+                )
                 .or_else(|| candidates.into_iter().next())?;
             idx.methods.get(ty.id.as_str())?.get(member).copied()
         };

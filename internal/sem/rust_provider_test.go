@@ -190,7 +190,76 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
 			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			assertRustSnapshotParityWith(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile}, mainImportExpectations(repo))
 		})
+	}
+}
+
+// The Go engine uses file-wide import matches for these two annotations.
+// Correct only their expected endpoints in the main fixture, keeping the
+// Rust stream, evidence, order and every other parity comparison untouched.
+func mainImportExpectations(repo string) func(any) any {
+	prefix := "local/" + filepath.Base(repo) + ":Python:"
+	removed := map[string]int{}
+	return func(record any) any {
+		switch r := record.(type) {
+		case RelationRecord:
+			if r.Type != "PARAM_TYPE" && r.Type != "USES_TYPE" {
+				return r
+			}
+			switch {
+			case r.FromID == prefix+"annotated.py:method:Annotated.__init__" && r.ToID == prefix+"backup.py:class:Mailer":
+				// The backup import is inside the body, after the header.
+				r.ToID = prefix + "primary.py:class:Mailer"
+				return r
+			case r.FromID == prefix+"service.py:method:Service.__init__" && r.ToID == prefix+"unrelated.py:class:ExternalMailer":
+				// The explicit third_party import excludes this local class.
+				removed[r.Type]++
+				return nil
+			}
+		case SnapshotSummary:
+			for kind, count := range removed {
+				r.Stats.Relations -= count
+				r.Completeness.Relations[kind] -= count
+			}
+			return r
+		}
+		return record
+	}
+}
+
+func assertRustSnapshotParity(t *testing.T, repo string, opts ProviderSnapshotOptions) {
+	t.Helper()
+	assertRustSnapshotParityWith(t, repo, opts, nil)
+}
+
+func assertRustSnapshotParityWith(t *testing.T, repo string, opts ProviderSnapshotOptions, expected func(any) any) {
+	t.Helper()
+	export := func(engine string) []byte {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		var b bytes.Buffer
+		encoder := json.NewEncoder(&b)
+		emit := encoder.Encode
+		if engine == "go" && expected != nil {
+			emit = func(record any) error {
+				if row := expected(record); row != nil {
+					return encoder.Encode(row)
+				}
+				return nil
+			}
+		}
+		if err := StreamSnapshot(t.Context(), repo, "test", opts, emit); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	want, got := export("go"), export("rust")
+	if !bytes.Equal(want, got) {
+		i := 0
+		for i < min(len(want), len(got)) && want[i] == got[i] {
+			i++
+		}
+		t.Errorf("snapshot byte %d differs\nGo: %s\nRust: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
 	}
 }
 

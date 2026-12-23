@@ -4,12 +4,15 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
-    scopes: HashMap<&'a str, Scope>,
+    scopes: HashMap<&'a str, Vec<Scope>>,
+    owners: HashMap<&'a str, std::ops::Range<usize>>,
     names: HashMap<&'a str, String>,
 }
 
 #[derive(Default)]
 struct Scope {
+    span: std::ops::Range<usize>,
+    specs: Vec<String>,
     namespace: String,
     imports: HashMap<String, Vec<String>>,
     opened: HashSet<String>,
@@ -35,80 +38,205 @@ impl<'a> Choice<'a> {
 }
 
 impl Scope {
-    fn parse(file: &File) -> Self {
-        let mut scope = Scope::default();
-        let (namespace, import) = match file.language.as_str() {
-            "Java" => (
-                re!(r"\bpackage\s+([\w.]+)\s*;"),
-                re!(r"\bimport\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;"),
-            ),
-            "PHP" => (
-                re!(r"(?i)\bnamespace\s+([\w\\]+)\s*[;{]"),
-                re!(r"(?i)\buse\s+([\w\\]+)\s*;"),
-            ),
-            "C#" => (
-                re!(r"\bnamespace\s+([\w.]+)\s*[;{]"),
-                re!(r"\busing\s+([\w.]+)\s*;"),
-            ),
-            _ => return scope,
+    fn add_import(&mut self, raw: &str, open: bool) {
+        self.specs.push(raw.to_owned());
+        let path = raw.trim_start_matches('\\').replace('\\', ".");
+        if open || path.ends_with(".*") {
+            self.opened.insert(path.trim_end_matches(".*").to_owned());
+        } else {
+            let name = path.rsplit('.').next().unwrap();
+            self.imports.entry(name.to_owned()).or_default().push(path);
+        }
+    }
+
+    // Match directives on byte-preserving masked text. A namespace block
+    // ends at its matching brace; a file-scoped declaration lasts until
+    // the following namespace. PHP trait uses occur at greater depth.
+    fn parse(file: &File) -> Vec<Self> {
+        let mut root = Scope {
+            span: 0..file.content.len() + 1,
+            ..Default::default()
         };
         let text = resolver::masked(&String::from_utf8_lossy(&file.content));
-        let normalize = |name: &str| name.trim_start_matches('\\').replace('\\', ".");
-        if let Some(c) = namespace.captures(&text) {
-            scope.namespace = normalize(&c[1]);
-        }
-        for c in import.captures_iter(&text) {
-            let path = normalize(&c[1]);
-            if file.language == "C#" || path.ends_with(".*") {
-                scope.opened.insert(path.trim_end_matches(".*").to_owned());
+        let php = file.language == "PHP";
+        if php || file.language == "C#" || extension(&file.path) == "cs" {
+            let token = if php {
+                re!(r"(?i)\bnamespace\s*([\w\\]*)\s*[;{]|\buse\s+([^;{}()]+);|[{}]")
             } else {
-                let name = path.rsplit('.').next().unwrap();
-                scope.imports.entry(name.to_owned()).or_default().push(path);
+                re!(r"\bnamespace\s+([\w.]+)\s*[;{]|\busing\s+([\w.]+)\s*;|[{}]")
+            };
+            let mut scopes = vec![root];
+            let mut stack = vec![(0, 0)];
+            let mut depth = 0usize;
+            for c in token.captures_iter(&text) {
+                let at = c.get(0).unwrap().start();
+                let &(index, level) = stack.last().unwrap();
+                if let Some(ns) = c.get(1) {
+                    if level == 0 && index != 0 {
+                        scopes[index].span.end = at;
+                        stack.pop();
+                    }
+                    let parent = &scopes[stack.last().unwrap().0];
+                    let mut namespace = ns.as_str().replace('\\', ".");
+                    if !php && !parent.namespace.is_empty() {
+                        namespace = format!("{}.{namespace}", parent.namespace);
+                    }
+                    let mut scope = Scope {
+                        namespace,
+                        span: at..text.len() + 1,
+                        ..Default::default()
+                    };
+                    if !php {
+                        scope.opened.clone_from(&parent.opened);
+                    }
+                    if c[0].ends_with('{') {
+                        depth += 1;
+                    }
+                    stack.push((scopes.len(), depth));
+                    scopes.push(scope);
+                } else if let Some(import) = c.get(2) {
+                    if depth == level {
+                        let raw = import.as_str().trim();
+                        if raw.contains(char::is_whitespace) || raw.contains(',') {
+                            scopes[index].specs.push(raw.to_owned());
+                        } else {
+                            scopes[index].add_import(raw, !php);
+                        }
+                    }
+                } else if &c[0] == "{" {
+                    depth += 1;
+                } else {
+                    if depth == level && level > 0 {
+                        scopes[index].span.end = at;
+                        stack.pop();
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+            }
+            return scopes;
+        }
+        if file.language == "Swift" {
+            if let Some(target) = swift_target(&file.path) {
+                root.namespace = target.to_owned();
+            }
+            for c in re!(r"(?m)^\s*(?:@testable\s+)?import\s+(\w+)").captures_iter(&text) {
+                root.add_import(&c[1], true);
+            }
+        } else {
+            if let Some(c) = re!(r"\bpackage\s+([\w.]+)").captures(&text) {
+                root.namespace = c[1].to_owned();
+            }
+            if file.language == "Java" {
+                for c in re!(r"\bimport\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;").captures_iter(&text)
+                {
+                    root.add_import(&c[1], false);
+                }
             }
         }
-        scope
+        vec![root]
     }
 }
 
+fn swift_target(path: &str) -> Option<&str> {
+    let mut parts = directory(path).split('/');
+    parts.find(|s| matches!(*s, "Sources" | "Tests"))?;
+    parts.next()
+}
+
+fn scope_at(scopes: &[Scope], offset: usize) -> &Scope {
+    scopes
+        .iter()
+        .rev()
+        .find(|s| s.span.contains(&offset))
+        .unwrap_or(&scopes[0])
+}
+
 impl<'a> Index<'a> {
+    pub(super) fn namespace(&self, path: &str, offset: usize) -> &str {
+        self.scopes
+            .get(path)
+            .map_or("", |ss| &scope_at(ss, offset).namespace)
+    }
+    pub(super) fn namespaces(&self, path: &str) -> impl Iterator<Item = &str> {
+        self.scopes
+            .get(path)
+            .into_iter()
+            .flatten()
+            .map(|s| s.namespace.as_str())
+            .filter(|n| !n.is_empty())
+    }
+    pub(super) fn specs(&self, path: &str) -> impl Iterator<Item = &String> {
+        self.scopes
+            .get(path)
+            .into_iter()
+            .flatten()
+            .flat_map(|s| &s.specs)
+    }
+
     pub(super) fn new(inv: &'a Inventory) -> Self {
         let mut this = Self::default();
         for file in &inv.files {
-            if !matches!(file.language.as_str(), "Java" | "C#" | "PHP" | "Swift") {
+            if !matches!(
+                file.language.as_str(),
+                "Java" | "Kotlin" | "Groovy" | "Scala" | "Clojure" | "C#" | "PHP" | "Swift"
+            ) && extension(&file.path) != "cs"
+            {
                 continue;
             }
-            let scope = Scope::parse(file);
+            let scopes = Scope::parse(file);
             // A nested class's emitted short name omits its outer type. Use
             // declaration spans, including when both are on the same line.
             let mut types: Vec<_> = file.symbols.iter().filter(|s| is_type(s)).collect();
             types.sort_unstable_by_key(|s| s.source_start_byte);
-            let mut owners: Vec<(usize, String)> = vec![];
+            let mut owners: Vec<(&Symbol, String)> = vec![];
             for ty in types {
                 while owners
                     .last()
-                    .is_some_and(|(end, _)| *end <= ty.source_start_byte)
+                    .is_some_and(|(owner, _)| owner.source_end_byte <= ty.source_start_byte)
                 {
                     owners.pop();
                 }
+                if let Some((owner, _)) = owners.last() {
+                    this.owners
+                        .insert(&ty.id, owner.source_start_byte..owner.source_end_byte);
+                }
+                let scope = scope_at(&scopes, ty.source_start_byte);
                 let prefix = owners.last().map_or(&scope.namespace, |(_, name)| name);
                 let name = if prefix.is_empty() {
                     ty.name.clone()
                 } else {
                     format!("{prefix}.{}", ty.name)
                 };
-                owners.push((ty.source_end_byte, name.clone()));
+                owners.push((ty, name.clone()));
                 this.names.insert(&ty.id, name);
             }
-            this.scopes.insert(&file.path, scope);
+            this.scopes.insert(&file.path, scopes);
         }
         this
+    }
+
+    pub(super) fn partial_class<'s>(
+        &self,
+        mut candidates: impl Iterator<Item = &'s Symbol>,
+    ) -> bool {
+        let Some(first) = candidates.next() else {
+            return false;
+        };
+        let path = self.names.get(first.id.as_str());
+        path.is_some()
+            && std::iter::once(first).chain(candidates).all(|s| {
+                s.language == "C#"
+                    && s.signature.split_whitespace().any(|word| word == "partial")
+                    && self.names.get(s.id.as_str()) == path
+            })
     }
 
     pub(super) fn choose<'s>(
         &self,
         file: &File,
+        from: Option<&Symbol>,
         spelling: &str,
-        bindings: &imports::Bindings<'_>,
+        binding: Option<&imports::Binding<'_>>,
         candidates: impl Iterator<Item = &'s Symbol> + Clone,
     ) -> Choice<'s> {
         use Choice::*;
@@ -120,14 +248,14 @@ impl<'a> Index<'a> {
             return Unconstrained;
         }
         let root = spelling.split('.').next().unwrap();
-        if let Some(binding) = bindings.get(root) {
+        if let Some(binding) = binding {
             if matches!(lang, "TypeScript" | "Python") {
                 return best(
                     &file.path,
                     candidates.filter(|s| {
                         if lang == "TypeScript" {
                             // A bare npm specifier is not a local filename suffix.
-                            return binding.resolved.contains(s.file_path.as_str())
+                            return !binding.external_package()
                                 && binding.matches_call(&file.path, &s.file_path);
                         }
                         let base = stem(&s.file_path);
@@ -145,8 +273,37 @@ impl<'a> Index<'a> {
                 );
             }
         }
-        if let Some(scope) = self.scopes.get(file.path.as_str()) {
+        if let Some(scopes) = self.scopes.get(file.path.as_str()) {
+            let at = from.map_or(0, |s| s.source_start_byte);
+            let scope = scope_at(scopes, at);
             let path = |s: &'s Symbol| self.names.get(s.id.as_str()).map(String::as_str);
+            if lang == "PHP" && spelling.contains('\\') {
+                let full = spelling.trim_start_matches('\\').replace('\\', ".");
+                let full = if spelling.starts_with('\\') || scope.namespace.is_empty() {
+                    full
+                } else {
+                    format!("{}.{}", scope.namespace, full)
+                };
+                return best(
+                    &file.path,
+                    candidates.filter(|s| path(s) == Some(full.as_str())),
+                );
+            }
+            if lang == "Java" && !spelling.contains('.') {
+                let enclosing = candidates
+                    .clone()
+                    .filter(|s| s.file_path == file.path)
+                    .filter_map(|s| {
+                        self.owners
+                            .get(s.id.as_str())
+                            .filter(|r| r.contains(&at))
+                            .map(|r| (r.len(), s))
+                    })
+                    .min_by_key(|(len, _)| *len);
+                if let Some((_, ty)) = enclosing {
+                    return Bound(ty);
+                }
+            }
             if let Some(imports) = scope.imports.get(root) {
                 if imports.iter().any(|i| i != &imports[0]) {
                     return Blocked;
@@ -163,6 +320,22 @@ impl<'a> Index<'a> {
                 );
             }
             if spelling.contains('.') {
+                // A Java nested constructor can omit its package (and even
+                // the import in an incomplete example). Require one complete
+                // owner suffix, never a unique leaf name.
+                if lang == "Java" && root.starts_with(char::is_uppercase) && scope.opened.is_empty()
+                {
+                    let mut nested = candidates.clone().filter(|s| {
+                        path(s).is_some_and(|p| {
+                            p == spelling
+                                || p.strip_suffix(spelling)
+                                    .is_some_and(|prefix| prefix.ends_with('.'))
+                        })
+                    });
+                    if let (Some(to), None) = (nested.next(), nested.next()) {
+                        return Bound(to);
+                    }
+                }
                 return best(
                     &file.path,
                     candidates.filter(|s| {
@@ -237,7 +410,9 @@ impl<'a> Calls<'a> {
     // Function calls retain their lexical and overload rules in both profiles.
     pub(super) fn constructor(
         &self,
+        from: Option<&Symbol>,
         name: &str,
+        binding: Option<&imports::Binding<'_>>,
         eligible: impl Fn(&&Symbol) -> bool + Clone,
     ) -> Choice<'a> {
         let candidates = self
@@ -254,7 +429,7 @@ impl<'a> Calls<'a> {
             return Choice::Unconstrained;
         }
         self.type_imports
-            .choose(self.source, name, self.bindings, candidates)
+            .choose(self.source, from, name, binding, candidates)
     }
 }
 

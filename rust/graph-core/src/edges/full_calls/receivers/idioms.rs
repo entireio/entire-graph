@@ -49,7 +49,7 @@ impl Calls<'_> {
             if !seen.insert(detail.clone()) {
                 continue;
             }
-            let Some(owner) = self.nearest(idx, &reference, None) else {
+            let Some(owner) = self.nearest(idx, from, &reference, None) else {
                 continue;
             };
             let mut members = Vec::new();

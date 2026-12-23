@@ -165,7 +165,7 @@ pub fn resolve_masked(
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
     let modules = modules::Modules::new(inv);
-    let type_imports = type_imports::Index::new(inv);
+    let type_imports = &modules.type_imports;
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
     let mut vue_scripts = std::mem::take(&mut vue.scripts);
@@ -223,18 +223,20 @@ pub fn resolve_masked(
     let mut js_scans = js_calls::Scans::new();
     let mut prepared = HashMap::new();
     for f in &inv.files {
-        if f.skip
-            || !(Scan::needs_namespace(f)
-                || Scan::is_jsx(f)
-                || vue_scripts.contains_key(f.path.as_str()))
-        {
+        let namespace = Scan::needs_namespace(f)
+            || Scan::is_jsx(f)
+            || vue_scripts.contains_key(f.path.as_str());
+        let bases = inv.full
+            && matches!(f.language.as_str(), "Python" | "TypeScript")
+            && f.symbols.iter().any(|s| is_type(s));
+        if f.skip || !(namespace || bases) {
             continue;
         }
         let mut imports = Vec::new();
         let (bindings, stores, tests, scan) = prepare(
             f,
             &String::from_utf8_lossy(&f.content),
-            true,
+            namespace,
             vue_scripts.get_mut(f.path.as_str()),
             &mut |r| imports.push(r),
         );
@@ -244,9 +246,11 @@ pub fn resolve_masked(
         prepared.insert(f.path.as_str(), (bindings, stores, tests, imports));
     }
 
-    let extra = inv
-        .full
-        .then(|| full_calls::Index::new(inv, &vue, &modules, &type_imports));
+    let extra = inv.full.then(|| {
+        full_calls::Index::new(inv, &vue, type_imports, |path| {
+            prepared.get(path).map(|p| &p.0)
+        })
+    });
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -334,7 +338,7 @@ pub fn resolve_masked(
             vue_renders = vue.templates(inv, &modules, f, &bindings, &stores, &vue_scripts, emit);
         }
         let calls = Calls {
-            type_imports: &type_imports,
+            type_imports,
             stores: &stores,
             js: &js_scans,
             file,
@@ -757,18 +761,20 @@ impl Calls<'_> {
                     continue;
                 }
             }
-            match self.constructor(name, eligible) {
-                type_imports::Choice::Bound(to) => {
-                    add(
-                        to,
-                        0.86,
-                        "direct call expression resolved through import path",
-                        "import_resolved",
-                    );
-                    continue;
+            if targets.is_none() {
+                match self.constructor(from, name, self.bindings.get(name), eligible) {
+                    type_imports::Choice::Bound(to) => {
+                        add(
+                            to,
+                            0.86,
+                            "direct call expression resolved through import path",
+                            "import_resolved",
+                        );
+                        continue;
+                    }
+                    type_imports::Choice::Blocked => continue,
+                    type_imports::Choice::Unconstrained => {}
                 }
-                type_imports::Choice::Blocked => continue,
-                type_imports::Choice::Unconstrained => {}
             }
             let mut local = self
                 .file
@@ -827,6 +833,21 @@ impl Calls<'_> {
                     } else {
                         bound
                     };
+                    if targets.is_some() {
+                        match self.constructor(from, name, Some(bound), eligible) {
+                            type_imports::Choice::Bound(to) => {
+                                add(
+                                    to,
+                                    0.86,
+                                    "direct call expression resolved through import path",
+                                    "import_resolved",
+                                );
+                                continue;
+                            }
+                            type_imports::Choice::Blocked => continue,
+                            type_imports::Choice::Unconstrained => {}
+                        }
+                    }
                     let mut imported = candidates
                         .clone()
                         .filter(|s| bound.matches_call(&self.source.path, &s.file_path));

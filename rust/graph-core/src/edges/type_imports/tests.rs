@@ -183,3 +183,225 @@ fn repeated_python_module_uses_importing_tree() {
         );
     }
 }
+
+fn fixture(full: bool, files: &[(&str, &str, &str)]) -> Vec<Relation> {
+    let mut inv = Inventory {
+        full,
+        ..Default::default()
+    };
+    for &(path, language, content) in files {
+        inv.files.push(File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: language.into(),
+            content: content.as_bytes().to_vec(),
+            ..Default::default()
+        });
+    }
+    crate::populate_with_options(&mut inv, 1, false);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    if full {
+        signature::resolve(&inv, &mut |r| edges.push(r));
+    }
+    edges
+}
+
+fn targets(edges: &[Relation], from: &str, kind: &str, path: &str) {
+    let matches: Vec<_> = edges
+        .iter()
+        .filter(|r| r.from_id.ends_with(from) && r.kind == kind)
+        .collect();
+    assert!(
+        !matches.is_empty() && matches.iter().all(|r| r.to_id.contains(path)),
+        "expected {from} {kind} to {path}: {matches:?}"
+    );
+}
+
+#[test]
+fn namespace_blocks_and_import_edges_agree() {
+    for (lang, ext, definitions, consumer) in [
+        (
+            "PHP",
+            "php",
+            "<?php namespace A { class Item {} } namespace B { class Thing {} }",
+            "<?php namespace X { use B\\Thing; function run(Thing $x) {} }",
+        ),
+        (
+            "C#",
+            "cs",
+            "namespace A { class Item {} } namespace B { class Thing {} }",
+            "namespace X { using B; class Test { void run(Thing x) {} } }",
+        ),
+    ] {
+        let path = format!("defs.{ext}");
+        let edges = fixture(
+            true,
+            &[
+                (&path, lang, definitions),
+                (&format!("consumer.{ext}"), lang, consumer),
+            ],
+        );
+        targets(&edges, "run", "PARAM_TYPE", &path);
+        targets(&edges, &format!("consumer.{ext}"), "IMPORTS", &path);
+    }
+}
+
+#[test]
+fn java_imports_kotlin_and_prefers_enclosing_type() {
+    let edges=fixture(true,&[
+        ("Item.kt","Kotlin","package other\nclass Item {\n fun ping() {}\n}\n"),
+        ("Client.java","Java","import other.Item; class Client { void run(Item it) { it.ping(); } }"),
+        ("Outer.java","Java","import other.Item; class Outer { static class Item { void ping() {} } void use(Item it) { it.ping(); } }"),
+    ]);
+    for kind in ["PARAM_TYPE", "CALLS"] {
+        targets(&edges, "Client.run", kind, "Item.kt");
+        targets(&edges, "Outer.use", kind, "Outer.java");
+    }
+}
+
+#[test]
+fn python_lexical_constructors_in_both_profiles() {
+    for full in [false, true] {
+        let edges=fixture(full,&[
+            ("a.py","Python","class Item: pass"),
+            ("b.py","Python","class Item: pass"),
+            ("client.py","Python","def left():\n    from a import Item\n    Item()\n\ndef right():\n    from b import Item\n    Item()\n"),
+        ]);
+        targets(&edges, "left", "CONSTRUCTS", "a.py");
+        targets(&edges, "right", "CONSTRUCTS", "b.py");
+    }
+}
+
+#[test]
+fn php_trait_use_is_not_a_namespace_import() {
+    for import in ["", "use App\\HasFactory;"] {
+        let code = format!("<?php namespace App; {import}\nclass Test {{\n use HasFactory;\n}}\nfunction work(HasFactory $x) {{}}");
+        let edges = fixture(
+            true,
+            &[
+                (
+                    "Other.php",
+                    "PHP",
+                    "<?php namespace Other; trait HasFactory {}",
+                ),
+                (
+                    "Factory.php",
+                    "PHP",
+                    "<?php namespace App; trait HasFactory {}",
+                ),
+                ("Test.php", "PHP", &code),
+            ],
+        );
+        targets(&edges, "work", "PARAM_TYPE", "Factory.php");
+        targets(&edges, "Test", "INHERITS", "Factory.php");
+        assert_eq!(
+            edges.iter().filter(|r| r.kind == "IMPORTS").count(),
+            usize::from(!import.is_empty())
+        );
+    }
+}
+
+#[test]
+fn php_absolute_base_bypasses_local_namespace() {
+    check(
+        "PHP",
+        "<?php namespace Local; class Child extends \\Other\\Item {}",
+        "<?php namespace Other; class Item {}",
+        "<?php namespace Local; class Item {}",
+        &[("EXTENDS", "Item")],
+    );
+}
+
+#[test]
+fn swift_package_targets_and_imports() {
+    check(
+        "Swift",
+        "func run() { let x = Good.Item(); x.ping() }",
+        "struct Good { struct Item { func ping() {} } }",
+        "struct Bad { struct Item { func ping() {} } }",
+        &[("CALLS", "ping")],
+    );
+    let edges = fixture(
+        true,
+        &[
+            (
+                "Sources/A/Config.swift",
+                "Swift",
+                "struct Config { func read() {} }",
+            ),
+            (
+                "Sources/B/Config.swift",
+                "Swift",
+                "struct Config { func read() {} }",
+            ),
+            (
+                "Sources/B/Run.swift",
+                "Swift",
+                "func local(_ x: Config) { x.read() }",
+            ),
+            (
+                "Sources/Client/Run.swift",
+                "Swift",
+                "import A\nfunc remote(_ x: Config) { x.read() }",
+            ),
+        ],
+    );
+    for kind in ["PARAM_TYPE", "CALLS"] {
+        targets(&edges, "local", kind, "Sources/B/Config.swift");
+        targets(&edges, "remote", kind, "Sources/A/Config.swift");
+    }
+}
+
+#[test]
+fn typescript_local_alias_and_conflicting_annotations() {
+    let edges=fixture(true,&[
+        ("src/services/api.ts","TypeScript","export function load() {}"),
+        ("src/model.ts","TypeScript","export class Item { ping() {} }"),
+        ("use.ts","TypeScript","import * as api from '@/services/api';\nimport * as m from '@/model';\nfunction run(it: m.Item) { api.load(); it.ping(); }\nfunction conflict() { { let x: m.Item; } { let x: other.Item; x.ping(); } }"),
+    ]);
+    targets(&edges, "run", "PARAM_TYPE", "src/model.ts");
+    assert!(edges.iter().any(|r| r.from_id.ends_with("run")
+        && r.kind == "CALLS"
+        && r.to_id.contains("src/services/api.ts")));
+    assert!(!edges
+        .iter()
+        .any(|r| r.from_id.ends_with("conflict") && r.to_id.ends_with("ping")));
+}
+
+#[test]
+fn qualified_method_is_not_a_constructor() {
+    let edges = fixture(
+        true,
+        &[
+            (
+                "Create.ts",
+                "TypeScript",
+                "export class Create { ping() {} }",
+            ),
+            (
+                "run.ts",
+                "TypeScript",
+                "function run(foo: any) { const x = foo.Create(); x.ping(); }",
+            ),
+        ],
+    );
+    assert!(!edges
+        .iter()
+        .any(|r| r.from_id.ends_with("run") && r.to_id.ends_with("ping")));
+}
+
+#[test]
+fn python_annotations_use_definition_scope() {
+    let edges = fixture(true,&[
+        ("backup.py","Python","class Mailer: pass"),
+        ("primary.py","Python","class Mailer: pass"),
+        ("unrelated.py","Python","class ExternalMailer: pass"),
+        ("annotated.py","Python","from primary import Mailer\nfrom third_party import ExternalMailer\nclass Outer:\n    def use(self, m: Mailer, x: ExternalMailer):\n        from backup import Mailer\nclass Inner:\n    from backup import Mailer\n    def use(self, m: Mailer): pass\n")
+    ]);
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&edges, "Outer.use", kind, "primary.py");
+        targets(&edges, "Inner.use", kind, "backup.py");
+    }
+}

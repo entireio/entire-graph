@@ -157,7 +157,7 @@ impl Calls<'_> {
                 target_kind: "symbol".into(),
                 ..Default::default()
             };
-        match self.constructor(name, eligible) {
+        match self.constructor(from, name, binding, eligible) {
             type_imports::Choice::Bound(to) => {
                 return vec![build(
                     to,

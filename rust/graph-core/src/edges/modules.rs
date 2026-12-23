@@ -25,6 +25,7 @@ pub(super) fn local_export_lists(code: &str) -> impl Iterator<Item = &str> {
 }
 
 pub struct Modules<'a> {
+    pub(super) type_imports: type_imports::Index<'a>,
     local: structure::Index,
     inv: &'a Inventory,
     go: HashMap<String, usize>,
@@ -122,14 +123,16 @@ impl<'a> Modules<'a> {
     }
 
     pub fn new(inv: &'a Inventory) -> Self {
+        let type_imports = type_imports::Index::new(inv);
         let mut this = Self {
             local: Default::default(),
             inv,
             go: HashMap::new(),
-            packages_by_name: packages::Packages::new(inv),
+            packages_by_name: packages::Packages::new(inv, &type_imports),
             python: python_modules::Registry::new(inv),
             python_suffixes: HashSet::new(),
-            csharp: csharp::Registry::new(inv),
+            csharp: csharp::Registry::new(inv, &type_imports),
+            type_imports,
             rust: rust_modules::Registry::new(inv),
             js_maps: js_maps::Maps::new(inv),
             javascript: HashMap::new(),

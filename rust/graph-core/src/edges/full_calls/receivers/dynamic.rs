@@ -132,7 +132,7 @@ impl Calls<'_> {
                     (parent, 0.85, "PHP parent:: call resolved to the superclass")
                 }
                 _ => {
-                    let Some(ty) = self.nearest(idx, class, None) else {
+                    let Some(ty) = self.nearest(idx, from, class, None) else {
                         continue;
                     };
                     (
@@ -165,7 +165,7 @@ impl Calls<'_> {
                 .php_properties
                 .get(from.file_path.as_str())
                 .and_then(|m| m.get(&c[1]))
-                .and_then(|name| self.nearest(idx, name, None))
+                .and_then(|name| self.nearest(idx, from, name, None))
             else {
                 continue;
             };
@@ -208,7 +208,7 @@ impl Calls<'_> {
             let Some(tail) = re!(r"^\s*->\s*(\w+)\s*\(").captures(&block[end..]) else {
                 continue;
             };
-            let Some(owner) = self.nearest(idx, name, None) else {
+            let Some(owner) = self.nearest(idx, from, name, None) else {
                 continue;
             };
             let Some((to, inherited)) = idx.lookup(&owner.id, &tail[1]) else {
@@ -238,7 +238,7 @@ impl Calls<'_> {
             let Some(m) = re!(r"^\s*\)?\s*->\s*(\w+)\s*\(").captures(&block[next..]) else {
                 continue;
             };
-            let Some(ty) = self.nearest(idx, &c[1], None) else {
+            let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                 continue;
             };
             let Some((to, _)) = idx.lookup(&ty.id, &m[1]) else {

@@ -157,6 +157,7 @@ fn select<'a>(
     name: &str,
     all: &ByName<'a>,
     bindings: &imports::Bindings<'_>,
+    annotation: Option<&str>,
     qualified: Option<&Vec<&str>>,
     test: bool,
 ) -> Option<(&'a Symbol, &'static str)> {
@@ -170,7 +171,16 @@ fn select<'a>(
     });
     if !test {
         let spelling = qualified.map_or(name, |q| q[0]);
-        match type_imports.choose(file, spelling, bindings, candidates.clone()) {
+        let scoped = annotation.map(|module| imports::Binding::python(module, name));
+        match type_imports.choose(
+            file,
+            Some(s),
+            spelling,
+            scoped
+                .as_ref()
+                .or_else(|| bindings.get(spelling.split('.').next().unwrap())),
+            candidates.clone(),
+        ) {
             type_imports::Choice::Bound(to) => return Some((to, "import_resolved")),
             type_imports::Choice::Blocked => return None,
             type_imports::Choice::Unconstrained => {}
@@ -217,20 +227,23 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     files.sort_unstable_by_key(|f| &f.path);
     let all = index(inv.files.iter().flat_map(|f| &f.symbols));
     let modules = modules::Modules::new(inv);
-    let type_imports = type_imports::Index::new(inv);
+    let type_imports = &modules.type_imports;
     let imports: Vec<_> = files
         .iter()
         .map(|f| {
-            imports::scan(
-                f,
-                &String::from_utf8_lossy(&f.content),
-                &modules,
-                &mut |_| {},
-            )
+            let text = String::from_utf8_lossy(&f.content);
+            let bindings = imports::scan(f, &text, &modules, &mut |_| {});
+            let annotations =
+                if f.language == "Python" && bindings.values().any(|b| b.raw.len() > 1) {
+                    crate::syntax::python_scopes::Scopes::new(&text, &f.symbols).annotations
+                } else {
+                    Default::default()
+                };
+            (bindings, annotations)
         })
         .collect();
     for pass in 0..3 {
-        for (f, bindings) in files.iter().zip(&imports) {
+        for (f, (bindings, annotations)) in files.iter().zip(&imports) {
             for s in &f.symbols {
                 if !matches!(s.kind.as_str(), "function" | "method")
                     && !(pass == 1 && s.kind == "component" && s.signature_types.is_some())
@@ -249,9 +262,20 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     )
                 };
                 let mut visit = |name: &str, kind: &str, reason: &str| {
-                    let Some((to, res)) =
-                        select(s, f, &type_imports, name, &all, bindings, q.get(name), test)
-                    else {
+                    let Some((to, res)) = select(
+                        s,
+                        f,
+                        type_imports,
+                        name,
+                        &all,
+                        bindings,
+                        annotations
+                            .get(&s.id)
+                            .and_then(|m| m.get(name))
+                            .map(String::as_str),
+                        q.get(name),
+                        test,
+                    ) else {
                         return;
                     };
                     let confidence = if test {

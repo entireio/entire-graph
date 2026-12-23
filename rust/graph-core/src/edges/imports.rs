@@ -21,6 +21,14 @@ pub struct Binding<'a> {
 }
 
 impl Binding<'_> {
+    pub(super) fn external_package(&self) -> bool {
+        self.resolved.is_empty()
+            && self
+                .raw
+                .iter()
+                .all(|s| !s.starts_with('.') && !s.starts_with("@/") && !s.starts_with("src/"))
+    }
+
     pub fn python(module: &str, name: &str) -> Self {
         let spec = if module.trim_matches('.').is_empty() {
             format!("{module}{name}")
@@ -549,28 +557,30 @@ fn scan_with_options<'a>(
                 bind(local, module);
             }
         }
+        "cs" | "java" | "swift" => specs.extend(modules.type_imports.specs(&f.path).cloned()),
         ext => {
+            if ext == "php" {
+                specs.extend(modules.type_imports.specs(&f.path).cloned());
+            }
             let re = match ext {
                 "sh" | "bash" | "zsh" => re!(r#"^\s*(?:source|\.)\s+["']?([^"'\s]+)"#),
                 "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => {
                     re!(r#"^\s*#\s*include\s+[<"]([^>"]+)[>"]"#)
                 }
-                "cs" => re!(r"^\s*using\s+([A-Za-z0-9_.]+)\s*;"),
                 "cue" => re!(r#"^\s*import\s+(?:\(\s*)?"([^"]+)""#),
                 "ex" | "exs" => re!(r"^\s*(?:alias|import|require|use)\s+([A-Za-z0-9_.]+)"),
                 "gradle" | "groovy" | "gvy" => re!(r"^\s*import\s+([A-Za-z0-9_.]+)"),
-                "java" | "scala" | "sc" | "sbt" => {
+                "scala" | "sc" | "sbt" => {
                     re!(r"^\s*import\s+(?:static\s+)?([A-Za-z0-9_.*]+)")
                 }
                 "lua" => re!(r#"require\s*(?:\(|\s)\s*["']([^"']+)["']"#),
                 "ml" | "mli" => re!(r"^\s*open\s+([A-Za-z0-9_.]+)"),
                 "php" => {
-                    re!(r#"^\s*(?:use|include|require|include_once|require_once)\s+['"]?([^'";]+)"#)
+                    re!(r#"^\s*(?:include|require|include_once|require_once)\s+['"]?([^'";]+)"#)
                 }
                 "proto" => re!(r#"^\s*import\s+"([^"]+)""#),
                 "rb" => re!(r#"^\s*require(?:_relative)?\s+['"]([^'"]+)['"]"#),
                 "rs" => re!(r"^\s*use\s+([^;]+);"),
-                "swift" => re!(r"^\s*import\s+([A-Za-z0-9_]+)"),
                 _ => return bindings,
             };
             for line in lines {

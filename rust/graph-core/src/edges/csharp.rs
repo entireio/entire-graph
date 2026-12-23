@@ -36,7 +36,7 @@ fn project_prefixes(file: &File, prefixes: &mut HashSet<String>) {
 }
 
 impl Registry {
-    pub fn new(inv: &Inventory) -> Self {
+    pub fn new(inv: &Inventory, scopes: &type_imports::Index<'_>) -> Self {
         let mut registry = Self::default();
         let mut prefixes = HashSet::new();
         for f in &inv.files {
@@ -57,24 +57,20 @@ impl Registry {
             if !extension(&f.path).eq_ignore_ascii_case("cs") {
                 continue;
             }
-            let source = String::from_utf8_lossy(&f.content);
-            let Some(cap) = re!(r"(?m)^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\s*(?:[;{]|$)")
-                .captures(&source)
-            else {
-                continue;
-            };
-            let name = normalize(&cap[1]);
-            add(name.clone(), i, false);
-            for prefix in &prefixes {
-                if prefix.is_empty()
-                    || prefix == &name
-                    || name
-                        .strip_prefix(prefix)
-                        .is_some_and(|s| s.starts_with('.'))
-                {
-                    continue;
+            for ns in scopes.namespaces(&f.path) {
+                let name = normalize(ns);
+                add(name.clone(), i, false);
+                for prefix in &prefixes {
+                    if prefix.is_empty()
+                        || prefix == &name
+                        || name
+                            .strip_prefix(prefix)
+                            .is_some_and(|s| s.starts_with('.'))
+                    {
+                        continue;
+                    }
+                    add(format!("{prefix}.{name}"), i, true);
                 }
-                add(format!("{prefix}.{name}"), i, true);
             }
         }
         registry
@@ -122,7 +118,7 @@ mod tests {
             .collect(),
             ..Default::default()
         };
-        let registry = Registry::new(&inv);
+        let registry = Registry::new(&inv, &type_imports::Index::new(&inv));
         assert_eq!(registry.resolve("Core").unwrap().1, 0.86);
         assert_eq!(registry.resolve("Org.App.Core").unwrap().1, 0.87);
         assert_eq!(registry.resolve("Lib.Core").unwrap().0, 0);

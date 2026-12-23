@@ -15,6 +15,7 @@ pub(crate) struct AttributeCall {
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
+    pub(crate) annotations: HashMap<String, HashMap<String, String>>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
@@ -46,6 +47,25 @@ impl Scopes {
         };
         walker.collect(root);
         state.attribute_calls = walker.attribute_calls();
+        // A method annotation is evaluated in the definition scope. An
+        // import in the method body cannot retroactively bind its header.
+        for (from, params, header) in walker.frames.iter().filter_map(|f| f.method) {
+            for param in params.children() {
+                let Some(ty) = param.field(b"type") else {
+                    continue;
+                };
+                let name = walker.text(ty);
+                if let (Some((member, module)), _) = walker.lookup(header, name, ty.start()) {
+                    if member == name {
+                        state
+                            .annotations
+                            .entry(from.id.clone())
+                            .or_default()
+                            .insert(name.to_owned(), module.to_owned());
+                    }
+                }
+            }
+        }
         for (frame, name, pos) in &walker.calls {
             let (binding, generic) = walker.lookup(*frame, name, *pos);
             let owner = walker.frames[*frame].owner;
