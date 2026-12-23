@@ -299,7 +299,7 @@ impl<'a> Index<'a> {
             if !file.skip {
                 index
                     .declared
-                    .collect(file, inv.scope_timeout.as_ref(), failures);
+                    .collect(file, type_imports, inv.scope_timeout.as_ref(), failures);
             }
             if file.language == "Swift" && !file.skip {
                 let (props, cases) = receivers::swift_annotations(file);
@@ -623,9 +623,21 @@ impl<'a> Index<'a> {
             "Ruby" => re!(
                 r"^[ \t]*(?:include|prepend|extend)[ \t]+([A-Z][\w:]*(?:[ \t]*,[ \t]*[A-Z][\w:]*)*)[ \t]*(?:#.*)?$"
             ),
-            "PHP" => re!(
-                r"^[ \t]*use[ \t]+([A-Za-z_\\][\w\\]*(?:[ \t]*,[ \t]*[A-Za-z_\\][\w\\]*)*)[ \t]*[;{]"
-            ),
+            "PHP" => {
+                for anchor in file.symbols.iter().filter(|s| is_type(s)) {
+                    let mut seen = HashSet::new();
+                    for (spelling, target) in self.php_mixins(&anchor.id) {
+                        if seen.insert(spelling) {
+                            emit(mixin_relation(
+                                anchor,
+                                last_segment(spelling),
+                                target.filter(|t| t.id != anchor.id),
+                            ));
+                        }
+                    }
+                }
+                return;
+            }
             _ => return,
         };
         let source = String::from_utf8_lossy(&file.content);
@@ -674,34 +686,38 @@ impl<'a> Index<'a> {
                         .type_imports
                         .choose(file, Some(anchor), spelling, None, candidates.clone())
                         .or_else(|| candidates.min_by_key(|s| s.file_path != file.path));
-                    let local = to.is_some_and(|t| t.file_path == file.path);
-                    let mut r = Relation {
-                        from_id: anchor.id.clone(),
-                        to_id: to.map_or_else(|| format!("external:type:{name}"), |t| t.id.clone()),
-                        kind: "INHERITS".into(),
-                        confidence: if to.is_some() { 0.85 } else { 0.8 },
-                        reason: if local {
-                            "INHERITS resolved to local type declaration"
-                        } else {
-                            "INHERITS matched a type by name"
-                        }
-                        .into(),
-                        relation_scope: if local {
-                            "file"
-                        } else if to.is_some() {
-                            "module"
-                        } else {
-                            "external"
-                        }
-                        .into(),
-                        resolution: if local { "exact" } else { "name_only" }.into(),
-                        target_kind: if to.is_some() { "symbol" } else { "external" }.into(),
-                        ..Default::default()
-                    };
-                    evidence(&mut r, anchor, "mixin_declaration", name);
-                    emit(r);
+                    emit(mixin_relation(anchor, name, to));
                 }
             }
         }
     }
+}
+
+fn mixin_relation(anchor: &Symbol, name: &str, to: Option<&Symbol>) -> Relation {
+    let local = to.is_some_and(|t| t.file_path == anchor.file_path);
+    let mut r = Relation {
+        from_id: anchor.id.clone(),
+        to_id: to.map_or_else(|| format!("external:type:{name}"), |t| t.id.clone()),
+        kind: "INHERITS".into(),
+        confidence: if to.is_some() { 0.85 } else { 0.8 },
+        reason: if local {
+            "INHERITS resolved to local type declaration"
+        } else {
+            "INHERITS matched a type by name"
+        }
+        .into(),
+        relation_scope: if local {
+            "file"
+        } else if to.is_some() {
+            "module"
+        } else {
+            "external"
+        }
+        .into(),
+        resolution: if local { "exact" } else { "name_only" }.into(),
+        target_kind: if to.is_some() { "symbol" } else { "external" }.into(),
+        ..Default::default()
+    };
+    evidence(&mut r, anchor, "mixin_declaration", name);
+    r
 }

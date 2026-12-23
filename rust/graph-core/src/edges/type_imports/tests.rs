@@ -3459,3 +3459,190 @@ fn python_signature_observes_rebinding_of_a_single_import() {
         targets(&edges, "after", kind, "client.py:class:Item");
     }
 }
+
+#[test]
+fn php_mixin_edges_require_an_unambiguous_trait_in_declaration_scope() {
+    let mut files = [
+        (
+            "chosen.php",
+            "PHP",
+            r"<?php namespace Good; trait Actual {}",
+        ),
+        (
+            "unrelated.php",
+            "PHP",
+            r"<?php namespace Other; trait Alias {} trait Missing {}",
+        ),
+        ("one.php", "PHP", r"<?php namespace First; trait Slot {}"),
+        ("two.php", "PHP", r"<?php namespace Second; trait Slot {}"),
+        (
+            "app/local.php",
+            "PHP",
+            r"<?php namespace Dup; trait Ambiguous {}",
+        ),
+        (
+            "remote.php",
+            "PHP",
+            r"<?php namespace DUP; trait AMBIGUOUS {}",
+        ),
+        (
+            "app/user.php",
+            "PHP",
+            r"<?php namespace App;
+use Good\Actual as Alias;
+class User {
+    use Alias;
+    use \First\Slot, \Second\Slot;
+    use \Second\Slot;
+    use Missing;
+    use \Dup\Ambiguous;
+}",
+        ),
+    ];
+    for _ in 0..2 {
+        let edges = fixture(true, &files);
+        let uses: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "INHERITS" && r.from_id.ends_with(":User"))
+            .collect();
+        assert_eq!(uses.len(), 5, "{uses:?}");
+        for (target, kind, detail) in [
+            (":chosen.php:trait:Actual", "symbol", "Alias"),
+            (":one.php:trait:Slot", "symbol", "Slot"),
+            (":two.php:trait:Slot", "symbol", "Slot"),
+            ("external:type:Missing", "external", "Missing"),
+            ("external:type:Ambiguous", "external", "Ambiguous"),
+        ] {
+            let edge = uses
+                .iter()
+                .find(|r| r.to_id.ends_with(target))
+                .unwrap_or_else(|| panic!("missing {target}: {uses:?}"));
+            assert_eq!(edge.target_kind, kind);
+            assert_eq!(edge.evidence[0].kind, "mixin_declaration");
+            assert_eq!(edge.evidence[0].detail, detail);
+            assert_eq!(edge.evidence[0].file_path, "app/user.php");
+        }
+        files.reverse();
+    }
+}
+
+#[test]
+fn php_trait_lists_share_parsed_spelling_for_calls_properties_and_hierarchy() {
+    // This grammar accepts older PHP's whitespace inside paths as well as
+    // modern syntax with comments and line breaks between complete names.
+    both_orders(
+        &[
+            (
+                "features.php",
+                "PHP",
+                r"<?php namespace Features;
+trait Actual { protected Worker $worker; function hit(){} }
+class Worker { function work() {} }",
+            ),
+            (
+                "wrong.php",
+                "PHP",
+                r"<?php namespace Wrong;
+trait Actual { function hit() {} } trait Alias { function hit() {} }",
+            ),
+            (
+                "user.php",
+                "PHP",
+                r"<?php namespace App;
+use Features as F;
+use Features /* old */ \ Actual as Alias;
+trait Local { function local() {} }
+class Legacy {
+    use F /* separator */ \
+        Actual, Local;
+    function run() { $this->hit(); $this->worker->work(); $this->local(); }
+}
+class Current {
+    use /* comment */ \Features\Actual,
+        /* local */ Local;
+    function run() { $this->hit(); $this->worker->work(); $this->local(); }
+}
+class Imported { use Alias; function run(){ $this->hit(); } }
+enum Mode {
+    use Local;
+    case Active;
+}",
+            ),
+        ],
+        |files| {
+            for full in [false, true] {
+                let edges = fixture(full, files);
+                let mut facts = Vec::new();
+                for edge in edges
+                    .iter()
+                    .filter(|e| matches!(e.kind.as_str(), "INHERITS" | "CALLS"))
+                {
+                    assert!(!edge.to_id.contains("wrong.php"), "{edge:?}");
+                    assert_eq!(edge.target_kind, "symbol", "{edge:?}");
+                    facts.push((
+                        edge.from_id.rsplit(':').next().unwrap(),
+                        edge.kind.as_str(),
+                        edge.to_id.rsplit(':').next().unwrap(),
+                    ));
+                }
+                facts.sort_unstable();
+                let expected = [
+                    ("Current", "INHERITS", "Actual"),
+                    ("Current", "INHERITS", "Local"),
+                    ("Current.run", "CALLS", "Actual.hit"),
+                    ("Current.run", "CALLS", "Local.local"),
+                    ("Current.run", "CALLS", "Worker.work"),
+                    ("Imported", "INHERITS", "Actual"),
+                    ("Imported.run", "CALLS", "Actual.hit"),
+                    ("Legacy", "INHERITS", "Actual"),
+                    ("Legacy", "INHERITS", "Local"),
+                    ("Legacy.run", "CALLS", "Actual.hit"),
+                    ("Legacy.run", "CALLS", "Local.local"),
+                    ("Legacy.run", "CALLS", "Worker.work"),
+                    ("Mode", "INHERITS", "Local"),
+                ];
+                assert_eq!(facts, if full { &expected[..] } else { &[] });
+            }
+        },
+    );
+}
+
+#[test]
+fn malformed_php_trait_names_are_not_repaired_into_known_bindings() {
+    for name in [
+        r"Go od\Actual",
+        r"Good\\Actual",
+        r"Good\A ctual",
+        r"Good\Actual,",
+    ] {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "file:bad.php".into(),
+                path: "bad.php".into(),
+                language: "PHP".into(),
+                content: format!(
+                    r"<?php namespace Good;
+trait Actual {{ function hit() {{}} }}
+namespace Main;
+use Good as Good;
+class User {{
+    use {name};
+    function run() {{ $this->hit(); }}
+}}"
+                )
+                .into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(!inv.failures.is_empty(), "{name}");
+        super::super::resolve(&inv, &mut |edge| {
+            assert!(
+                !matches!(edge.kind.as_str(), "INHERITS" | "CALLS"),
+                "{name}: {edge:?}"
+            );
+        });
+    }
+}

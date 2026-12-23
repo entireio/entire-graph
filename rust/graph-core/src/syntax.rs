@@ -189,8 +189,12 @@ fn receiver_tree(
                 "context deadline exceeded: tree-sitter receiver scope parse exceeded {duration}"
             ),
         );
-        d.effect_on_semantic_completeness =
-            "relation-phase scope parse failed; receiver calls may be missing".into();
+        d.effect_on_semantic_completeness = if file.language == "PHP" {
+            "PHP scope parse failed, so receiver calls and trait inheritance edges may be missing"
+        } else {
+            "relation-phase scope parse failed; receiver calls may be missing"
+        }
+        .into();
         d
     })
 }
