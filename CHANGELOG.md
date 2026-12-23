@@ -239,14 +239,21 @@ auto-generated notes on
   inventories (CoffeeScript or CSS, for example), reports `NOT ASSESSED` with
   the reason. JSON reports `overall_risk: "not_assessed"` and
   `not_assessed_reason`. A mixed change is judged on its analyzable entities,
-  and `entities_not_assessed` counts the rest. `risk` also accepts a
-  `BASE..HEAD` range.
+  and `entities_not_assessed` counts the rest. A range that changes only files
+  Graph has no parser for says how many it skipped. `risk` also accepts a
+  `BASE..HEAD` range. JSON consumers that switch on `overall_risk` must
+  handle the new `not_assessed` value; `format_version` stays 1 because the
+  report only gains a value and fields.
 - Tests are no longer counted as callers. `risk` reports them as
-  `test_callers` and recommends their files, but they do not raise the level.
+  `test_callers` and recommends their files, but they do not raise the level:
+  `direct_callers` and `transitive_callers` now count production callers only,
+  and the direct test callers the graph resolves are discounted from the
+  short-name dependent count `risk` classifies by.
   `neighbors` lists them under `Test callers`, `impact` under `Tests`, and
   both drop them with `--exclude-tests`. JSON endpoints carry `test: true`.
-  Rust functions inside a `#[cfg(test)]` module and files named `*_tests.rs`
-  or `*_test.rs` are now test code, whatever they call. In the full profile
+  Rust functions inside a `#[cfg(test)]` module (or the module an inner
+  `#![cfg(test)]` sits in) and files named `*_tests.rs` or `*_test.rs` are now
+  test code, whatever they call. In the full profile
   each function in such a module gets a `TESTS` edge to its file: `test_scope`
   evidence for a `#[test]`-style function, `test_support` for any other, such
   as a setup helper. A test also gets `test_scope` `TESTS` edges to the code

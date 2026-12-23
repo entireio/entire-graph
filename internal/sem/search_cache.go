@@ -84,7 +84,8 @@ import (
 // v57 includes corrected Go dispatch paths and the TESTS feature in the header.
 // v58 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules.
 // v59 marks every function in a Rust #[cfg(test)] module as a test or test support.
-const searchSnapshotCacheVersion = "search-snapshot-v59-" + IdentityRevision
+// v60 limits an inner #![cfg(test)] in an inline module to that module.
+const searchSnapshotCacheVersion = "search-snapshot-v60-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`

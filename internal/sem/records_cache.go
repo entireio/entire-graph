@@ -76,7 +76,8 @@ import (
 // v52 includes corrected Go dispatch paths and the TESTS feature in the header.
 // v53 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules.
 // v54 marks every function in a Rust #[cfg(test)] module as a test or test support.
-const providerRecordsCacheVersion = "provider-records-v54-" + IdentityRevision
+// v55 limits an inner #![cfg(test)] in an inline module to that module.
+const providerRecordsCacheVersion = "provider-records-v55-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+

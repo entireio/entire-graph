@@ -121,8 +121,9 @@ SOQL and metadata XML are outside the Apex analysis.
 ## Rust tests
 
 Rust tests often live in the file they test. In the full profile, the Rust
-engine finds items under `#[cfg(test)]` or `#[cfg(all(test, ...))]`, and whole
-files under `#![cfg(test)]`. Every function declared in those items is test
+engine finds items under `#[cfg(test)]` or `#[cfg(all(test, ...))]`, and the
+module or block an inner `#![cfg(test)]` sits in (the whole file when it sits at
+the root). Every function declared in those items is test
 code, whatever it calls, and gets one `TESTS` edge to its own file. The edge's
 first evidence item spans the test item and has kind `test_scope` when the
 function carries a test attribute (`#[test]`, a runner's `#[tokio::test]`-style

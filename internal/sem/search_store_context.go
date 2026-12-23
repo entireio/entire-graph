@@ -42,6 +42,9 @@ type StoreContextRelation struct {
 	ToID       string  `json:"to_id"`
 	Type       string  `json:"type"`
 	Confidence float64 `json:"confidence"`
+	// targetKind is the stored target_kind, kept off the wire: it tells a
+	// TESTS scope marker onto a file from a TESTS edge onto a unit.
+	targetKind string
 }
 
 type SearchStoreContext struct {
@@ -298,7 +301,7 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 		for _, relation := range relations {
 			// A TESTS edge onto a file is a scope marker (a Rust #[cfg(test)]
 			// function and its file): it names no returned unit a test exercises.
-			if relation.Type == "TESTS" && !strings.Contains(relation.ToID, ":file:") && testIDs[relation.FromID] == "" {
+			if relation.Type == "TESTS" && relation.targetKind != "file" && testIDs[relation.FromID] == "" {
 				testIDs[relation.FromID] = relation.ToID
 			}
 		}
@@ -426,10 +429,10 @@ func searchStoreRelationsForIDs(ctx context.Context, db *sql.DB, ids []string, l
 			binds = append(binds, id)
 		}
 		touching := `from_id IN (` + placeholders + `) OR to_id IN (` + placeholders + `)`
-		query := `SELECT from_id, to_id, type, confidence, rowid FROM relations WHERE ` + touching +
+		query := `SELECT from_id, to_id, type, confidence, target_kind, rowid FROM relations WHERE ` + touching +
 			` ORDER BY confidence DESC, rowid LIMIT ?`
 		if excluded != nil {
-			query = `SELECT from_id, to_id, type, confidence, rowid FROM relations WHERE (` + touching +
+			query = `SELECT from_id, to_id, type, confidence, target_kind, rowid FROM relations WHERE (` + touching +
 				`) AND from_id NOT IN (SELECT value FROM json_each(?)) AND to_id NOT IN (SELECT value FROM json_each(?))` +
 				` ORDER BY confidence DESC, rowid LIMIT ?`
 			if err := collectSearchStoreRowids(ctx, db, `SELECT rowid FROM relations WHERE (`+touching+
@@ -447,7 +450,7 @@ func searchStoreRelationsForIDs(ctx context.Context, db *sql.DB, ids []string, l
 		for rows.Next() {
 			var ranked rankedRelation
 			if err := rows.Scan(&ranked.relation.FromID, &ranked.relation.ToID,
-				&ranked.relation.Type, &ranked.relation.Confidence, &ranked.rowid); err != nil {
+				&ranked.relation.Type, &ranked.relation.Confidence, &ranked.relation.targetKind, &ranked.rowid); err != nil {
 				rows.Close()
 				return nil, false, 0, err
 			}

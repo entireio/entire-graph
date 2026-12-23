@@ -389,14 +389,23 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 	switch {
 	case report.EntitiesAnalyzed > 0:
 		if report.EntitiesNotAssessed > 0 {
-			report.Limitations = append(report.Limitations, fmt.Sprintf("%d changed entit%s in %s were not assessed: the graph inventories these languages but resolves no callers in them", report.EntitiesNotAssessed, pluralY(report.EntitiesNotAssessed), strings.Join(languages, ", ")))
+			report.Limitations = append(report.Limitations, fmt.Sprintf("%d changed entit%s in %s %s not assessed: the graph inventories these languages but resolves no callers in them", report.EntitiesNotAssessed, pluralY(report.EntitiesNotAssessed), strings.Join(languages, ", "), wasWere(report.EntitiesNotAssessed)))
 		}
 	case len(diff.Files) == 0:
 		report.OverallRisk = riskNotAssessed
-		report.NotAssessedReason = "no files changed between base and head"
+		// diff.Files holds only analyzed files; a skipped one is a warning.
+		if skipped := skippedRiskFiles(diff.Warnings); skipped > 0 {
+			report.NotAssessedReason = fmt.Sprintf("%d changed file%s %s skipped because Entire Graph does not analyze %s (see warnings)", skipped, plural(skipped), wasWere(skipped), itThem(skipped))
+		} else {
+			report.NotAssessedReason = "no files changed between base and head"
+		}
 	case report.EntitiesChanged == 0:
 		report.OverallRisk = riskNotAssessed
-		report.NotAssessedReason = fmt.Sprintf("%d changed file%s contain no entities Entire Graph parses", len(diff.Files), plural(len(diff.Files)))
+		verb := "contain"
+		if len(diff.Files) == 1 {
+			verb = "contains"
+		}
+		report.NotAssessedReason = fmt.Sprintf("%d changed file%s %s no entities Entire Graph parses", len(diff.Files), plural(len(diff.Files)), verb)
 	default:
 		report.OverallRisk = riskNotAssessed
 		report.NotAssessedReason = fmt.Sprintf("every changed entity is in a language Entire Graph inventories but does not resolve callers in (%s)", strings.Join(languages, ", "))
@@ -460,8 +469,13 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 	}
 	entry.Evidence = evidence
 	entry.Tests = collectAffectedTests(impact)
-	entry.Level = classifyEntityRisk(change, evidence)
-	entry.Inference = riskInference(change, entry.Level, evidence)
+	// The short-name dependent count cannot tell test code from production
+	// code. Discount the direct callers the graph resolved to tests, so a
+	// symbol only tests call is not raised by their references.
+	classified := change
+	classified.DependentsCount = max(0, change.DependentsCount-impact.Callers.TestsDirect)
+	entry.Level = classifyEntityRisk(classified, evidence)
+	entry.Inference = riskInference(classified, entry.Level, evidence)
 	if impact.Degenerate {
 		entry.Limitations = append(entry.Limitations, impact.DegenerateReason)
 	}
@@ -532,6 +546,32 @@ func riskInference(change sem.EntityChange, level riskLevel, evidence riskEviden
 		return fmt.Sprintf("%s change has %d semantic-diff dependent%s but no resolved current-snapshot callers → %s risk.", change.Type, change.DependentsCount, plural(change.DependentsCount), strings.ToUpper(string(level)))
 	}
 	return fmt.Sprintf("%s change has no resolved graph callers or dependents → %s risk.", change.Type, strings.ToUpper(string(level)))
+}
+
+// skippedRiskFiles counts the changed files the diff skipped for having no
+// parser, which it reports as warnings rather than as files.
+func skippedRiskFiles(warnings []sem.ProviderWarning) int {
+	paths := map[string]bool{}
+	for _, warning := range warnings {
+		if warning.Code == "W_UNSUPPORTED_FILE" && warning.FilePath != "" {
+			paths[warning.FilePath] = true
+		}
+	}
+	return len(paths)
+}
+
+func wasWere(count int) string {
+	if count == 1 {
+		return "was"
+	}
+	return "were"
+}
+
+func itThem(count int) string {
+	if count == 1 {
+		return "it"
+	}
+	return "them"
 }
 
 func pluralY(count int) string {

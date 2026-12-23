@@ -146,7 +146,8 @@ impl Scopes {
 }
 
 /// One-based, inclusive line ranges of items gated by `#[cfg(test)]` (or
-/// `cfg(all(test, ...))`), and the whole file for an inner `#![cfg(test)]`.
+/// `cfg(all(test, ...))`), and for an inner `#![cfg(test)]` the block it is in,
+/// or the whole file at the root.
 /// An item without a body, such as `mod tests;`, has no range here.
 #[cfg(test)]
 fn test_ranges(src: &[u8]) -> Vec<(usize, usize)> {
@@ -191,7 +192,16 @@ fn ranges_in(code: &[u8]) -> Vec<(usize, usize)> {
             continue;
         }
         if inner {
-            ranges.push((1, line(code.len().saturating_sub(1))));
+            // At the root an inner attribute gates the whole file; inside an
+            // inline module or other block, only that block.
+            match enclosing_brace(code, start) {
+                None => ranges.push((1, line(code.len().saturating_sub(1)))),
+                Some(open) => {
+                    if let Some(end) = matching(code, open, b'{', b'}') {
+                        ranges.push((line(open), line(end)));
+                    }
+                }
+            }
             continue;
         }
         if let Some(end) = item_end(code, close + 1) {
@@ -301,6 +311,21 @@ fn item_end(code: &[u8], mut i: usize) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+/// The innermost `{` still open at `at`, if any.
+fn enclosing_brace(code: &[u8], at: usize) -> Option<usize> {
+    let mut open = Vec::new();
+    for (i, &b) in code[..at].iter().enumerate() {
+        match b {
+            b'{' => open.push(i),
+            b'}' => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    open.pop()
 }
 
 fn skip_space(code: &[u8], mut i: usize) -> usize {
@@ -495,6 +520,13 @@ fn lifetimes<'a>(x: &'a str) -> char { let _ = x; '{' }
             test_ranges(b"#![cfg(test)]\nuse super::*;\nfn t() {}\n"),
             vec![(1, 3)]
         );
+    }
+
+    #[test]
+    fn an_inner_cfg_test_attribute_in_a_module_covers_only_that_module() {
+        let src =
+            b"pub fn prod() {}\nmod tests {\n    #![cfg(test)]\n    fn t() {}\n}\nfn after() {}\n";
+        assert_eq!(test_ranges(src), vec![(2, 5)]);
     }
 
     fn rust_file(content: &[u8], symbols: Vec<Symbol>) -> Inventory {

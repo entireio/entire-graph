@@ -145,9 +145,11 @@ func indexImpactPaths(ctx context.Context, snapshot sem.ProviderSnapshot, exclud
 	g := impactGraphIndex{edges: snapshot.Relations, incoming: make(map[string][]int), tests: make(map[string]bool), testPaths: make(map[string]bool), excludeTests: excludeTests}
 	scoped := sem.TestScopedSymbolIDs(snapshot.Relations)
 	for _, symbol := range snapshot.Symbols {
-		if isConventionalTestPath(symbol.FilePath) || scoped[symbol.ID] {
+		// A test-scope helper maps to false: test code, but not a test.
+		isTest, inScope := scoped[symbol.ID]
+		if isConventionalTestPath(symbol.FilePath) || inScope {
 			g.testPaths[symbol.ID] = true
-			if namedImpactTest(symbol) {
+			if namedImpactTest(symbol) && (!inScope || isTest) {
 				g.tests[symbol.ID] = true
 			}
 		}

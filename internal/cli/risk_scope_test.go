@@ -131,6 +131,54 @@ func TestRiskEmptyRangeIsNotAssessed(t *testing.T) {
 	}
 }
 
+// A range that changes only files the diff has no parser for is not empty:
+// the reason names the skipped files instead of claiming nothing changed.
+func TestRiskUnsupportedOnlyChangeNamesSkippedFiles(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{"main.go": riskScopeGo})
+	commitRiskScopeChange(t, repo, map[string]string{"notes.txt": "hello\n"})
+	report := riskJSON(t, repo)
+	if want := "1 changed file was skipped because Entire Graph does not analyze it (see warnings)"; report.OverallRisk != riskNotAssessed || report.NotAssessedReason != want {
+		t.Fatalf("overall = %q, reason = %q; want not_assessed, %q", report.OverallRisk, report.NotAssessedReason, want)
+	}
+}
+
+func TestRiskNotAssessedReasonsAgreeInNumber(t *testing.T) {
+	for _, tc := range []struct {
+		files []sem.FileChange
+		want  string
+	}{
+		{[]sem.FileChange{{Path: "a.go", Language: "Go"}}, "1 changed file contains no entities Entire Graph parses"},
+		{[]sem.FileChange{{Path: "a.go", Language: "Go"}, {Path: "b.go", Language: "Go"}}, "2 changed files contain no entities Entire Graph parses"},
+	} {
+		report := buildRiskReport(sem.Result{Files: tc.files}, sem.ProviderSnapshot{}, riskFlags{MaxEntities: defaultRiskMaxEntities}, nil, false, "")
+		if report.OverallRisk != riskNotAssessed || report.NotAssessedReason != tc.want {
+			t.Errorf("overall = %q, reason = %q; want %q", report.OverallRisk, report.NotAssessedReason, tc.want)
+		}
+	}
+}
+
+// The diff's short-name dependent count includes test code. When the graph
+// resolves every caller of a changed symbol to a test, those references must
+// not raise its level: a symbol only tests call is LOW, as the help says.
+func TestRiskTestOnlyReferencesDoNotRaiseTheLevel(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"main.go":      "package main\n\nfunc Target() int { return 1 }\n",
+		"main_test.go": "package main\n\nimport \"testing\"\n\nfunc TestTarget(t *testing.T) {\n\tif Target() != 1 {\n\t\tt.Fatal()\n\t}\n}\n",
+	})
+	commitRiskScopeChange(t, repo, map[string]string{"main.go": "package main\n\nfunc Target() int { return 1 + 0 }\n"})
+	report := riskJSON(t, repo)
+	if len(report.Entries) != 1 || report.Entries[0].Name != "Target" {
+		t.Fatalf("entries = %#v", report.Entries)
+	}
+	entry := report.Entries[0]
+	if entry.Evidence.DirectCallers != 0 || entry.Evidence.TestCallers != 1 {
+		t.Fatalf("direct=%d tests=%d, want 0 and 1", entry.Evidence.DirectCallers, entry.Evidence.TestCallers)
+	}
+	if entry.Level != riskLow || report.OverallRisk != riskLow {
+		t.Fatalf("entry level = %q, overall = %q, want low: %s", entry.Level, report.OverallRisk, entry.Inference)
+	}
+}
+
 func TestParseRiskFlagsRange(t *testing.T) {
 	flags, err := parseRiskFlags([]string{"main..topic"})
 	if err != nil || flags.Base != "main" || flags.Head != "topic" {
@@ -392,6 +440,15 @@ func TestRustTestsReachedThroughTestHelpersInNeighborsAndImpact(t *testing.T) {
 		}
 		if strings.Contains(text, "indirect_test") || strings.Contains(text, "setup") || !strings.Contains(text, "2 production callers") {
 			t.Fatalf("%v impact --exclude-tests:\n%s", mode, text)
+		}
+		// Past two hops impact walks dependency paths, which must drop the
+		// test helper too.
+		text, err = runCLIInRepo(t, repo, append([]string{"impact", "--symbol", "target", "--depth", "all", "--exclude-tests"}, mode...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(text, "setup") || strings.Contains(text, "indirect_test") || !strings.Contains(text, "prod_indirect") {
+			t.Fatalf("%v impact --depth all --exclude-tests kept test code or lost a dependent:\n%s", mode, text)
 		}
 	}
 }
