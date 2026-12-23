@@ -1,6 +1,6 @@
 //! Apex uses a shared, case-insensitive namespace without import statements.
-//! Resolve only explicit receivers and members of the current class. A unique
-//! method name elsewhere in the project is not evidence of a call.
+//! Resolve explicit receivers, members of the current class and enclosing
+//! static methods. A unique name elsewhere is not evidence of a call.
 use super::*;
 use crate::syntax::apex::{arity, declaration_end, parameter_types, tokens, type_start, Token};
 
@@ -8,6 +8,13 @@ struct Method<'a> {
     symbol: &'a Symbol,
     parameters: Vec<String>,
     private: bool,
+    is_static: bool,
+}
+
+enum CallForm {
+    Bare,
+    Qualified,
+    Super,
 }
 
 impl<'a> Method<'a> {
@@ -22,6 +29,7 @@ impl<'a> Method<'a> {
             symbol,
             parameters,
             private: t[..close.pair].iter().any(|v| v.is("private")),
+            is_static: t[..close.pair].iter().any(|v| v.is("static")),
         })
     }
 }
@@ -546,8 +554,9 @@ impl<'a> Index<'a> {
                 continue;
             }
             let mut receiver = owner;
-            let mut inherited = false;
+            let mut form = CallForm::Bare;
             if t[i - 2].is(".") {
+                form = CallForm::Qualified;
                 let mut j = i - 3;
                 if t[j].is("?") {
                     j -= 1;
@@ -572,7 +581,7 @@ impl<'a> Index<'a> {
                         continue;
                     };
                     receiver = parent;
-                    inherited = true;
+                    form = CallForm::Super;
                 } else if !obj.is("this") {
                     receiver = bindings
                         .get(&obj.text.to_ascii_lowercase())
@@ -581,7 +590,7 @@ impl<'a> Index<'a> {
                         .unwrap_or_else(|| self.type_at(owner, t, j));
                 }
             }
-            if let Some(to) = self.method(receiver, v.text, arity(t, i, false), inherited) {
+            if let Some(to) = self.method(receiver, v.text, arity(t, i, false), form) {
                 add("CALLS", Some(to), v);
             }
         }
@@ -611,7 +620,7 @@ impl<'a> Index<'a> {
         receiver: &str,
         name: &str,
         count: usize,
-        inherited: bool,
+        form: CallForm,
     ) -> Option<&'a Symbol> {
         let mut selected: Option<(&Method, usize)> = None;
         for (depth, class) in self.hierarchy(receiver) {
@@ -621,7 +630,7 @@ impl<'a> Index<'a> {
             };
             for method in methods {
                 // Direct access includes nested classes and @TestVisible calls.
-                if method.private && (inherited || depth > 0) {
+                if method.private && (matches!(form, CallForm::Super) || depth > 0) {
                     continue;
                 }
                 if let Some((derived, level)) = selected {
@@ -635,7 +644,19 @@ impl<'a> Index<'a> {
                 }
             }
         }
-        selected.map(|(method, _)| method.symbol)
+        if let Some((method, _)) = selected {
+            return Some(method.symbol);
+        }
+        // Explicit receivers never consult lexical ancestors. An ambiguous
+        // hierarchy match has already stopped lookup above.
+        if !matches!(form, CallForm::Bare) {
+            return None;
+        }
+        let (outer, _) = receiver.rsplit_once('.')?;
+        let key = (format!("{outer}.{name}").to_ascii_lowercase(), count);
+        let mut methods = self.methods.get(&key)?.iter().filter(|m| m.is_static);
+        let first = methods.next()?;
+        methods.next().is_none().then_some(first.symbol)
     }
 
     fn constructed_type<'s>(&self, owner: &str, t: &[Token<'s>], open: usize) -> Option<&'s str>
@@ -1547,6 +1568,45 @@ mod tests {
                 ),
                 ("IMPLEMENTS".into(), "external:type:Missing.Contract".into())
             ]
+        );
+    }
+
+    #[test]
+    fn only_unqualified_calls_can_fall_back_to_enclosing_static_methods() {
+        assert_scoped_calls(
+            r#"virtual class Base { protected void inherited() {} }
+            class Host {
+                private STATIC void helper() {}
+                static void inherited() {}
+                static void local() {}
+                void instanceOnly() {}
+                static void ambiguous(Integer x) {}
+                static void ambiguous(String x) {}
+                static void masked(Integer x) {}
+                class Inner extends Base {
+                    void local() {}
+                    void masked(Integer x) {}
+                    void masked(String x) {}
+                    void run(Inner other) {
+                        HELPER();
+                        Host.helper();
+                        this.helper();
+                        other.helper();
+                        new Inner().helper();
+                        instanceOnly();
+                        inherited();
+                        local();
+                        ambiguous(1);
+                        masked(1);
+                    }
+                }
+            }"#,
+            &[
+                (15, "Host.helper"),
+                (16, "Host.helper"),
+                (21, "Base.inherited"),
+                (22, "Host.Inner.local"),
+            ],
         );
     }
 
