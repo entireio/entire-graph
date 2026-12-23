@@ -1,0 +1,63 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "ed4aa32b38a3",
+  "strategy": "manual-commit",
+  "branch": "codex/3454-risk-not-assessed",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/commands.md",
+    "docs/language-support.md",
+    "docs/perf/focus-read-sets.md",
+    "internal/cli/help.go",
+    "internal/cli/impact.go",
+    "internal/cli/impact_paths.go",
+    "internal/cli/impact_text.go",
+    "internal/cli/lookup_snapshot.go",
+    "internal/cli/neighbors.go",
+    "internal/cli/neighbors_efficiency_test.go",
+    "internal/cli/risk.go",
+    "internal/cli/risk_scope_test.go",
+    "internal/sem/dependents.go",
+    "internal/sem/dependents_test.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/test_path.go",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/rust_tests.rs",
+    "rust/graph-core/src/lib.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ed/4aa32b38a3/0/metadata.json",
+      "transcript": "/ed/4aa32b38a3/0/full.jsonl",
+      "compact_transcript": "/ed/4aa32b38a3/0/transcript.jsonl",
+      "content_hash": "/ed/4aa32b38a3/0/content_hash.txt",
+      "prompt": "/ed/4aa32b38a3/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 279,
+    "cache_creation_tokens": 294232,
+    "cache_read_tokens": 24916732,
+    "output_tokens": 91562,
+    "api_call_count": 139
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "70fca4f622fb5320e57dde4409dc185a8dd130ab"
+  ]
+}
