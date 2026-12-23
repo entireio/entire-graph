@@ -282,7 +282,8 @@ Relation vocabulary:
 - `DEFINES`
 - `CONTAINS`
 - `IMPORTS`
-- `CALLS`
+- `CALLS` — includes JSX and TSX renders from the enclosing symbol to the
+  component declaration. `render_site` evidence identifies the opening tag.
 - `CONSTRUCTS` — a call expression constructs a known local type.
 - `EXTENDS` — class extends class, interface extends interface, Rust supertrait.
 - `INHERITS` — normalized inheritance edge emitted alongside language-specific
@@ -347,8 +348,12 @@ Relation vocabulary:
   that handler/boundary symbol.
 - `EMITS` / `LISTENS_ON` — pub/sub and event-emitter calls
   (`emit`/`publish`/`dispatch` and `on`/`subscribe`/`addEventListener`). Emitter
-  and listener of the same name share an `external:channel:<name>` node. Weak
-  naming-pattern detections: low confidence (0.6) with a `WEAK_PATTERN` code.
+  and listener of the same name share an `external:channel:<name>` node. In Vue
+  templates, static `@event` and `v-on:event` listeners on custom tags yield
+  `LISTENS_ON` from the enclosing component. Dynamic names and `.native`
+  listeners are excluded. A literal `$emit('saved')` in a handler yields
+  `EMITS` from that component. Weak naming patterns carry confidence 0.6
+  and a `WEAK_PATTERN` code.
 - `HANDLES_TOOL`
 - `RESOURCE_DEPENDS_ON` — a Terraform/HCL block (resource/module) that
   references another block (e.g. `aws_vpc.main.id`, `var.cidr`) depends on it.
@@ -374,9 +379,15 @@ Relation vocabulary:
   rename detection), the snapshot has none of these edges and says so with a
   `W_COCHANGE_HISTORY_UNAVAILABLE` warning carrying Git's reason, so an empty
   co-change answer reads as unknown rather than uncoupled.
-- `TESTS` — a test function maps to the unit it covers by naming convention
-  (`TestFoo`/`testFoo` → `Foo`, `test_foo` → `foo`, `FooTest`/`FooSpec` → `Foo`)
-  when the subject resolves to a non-test function/method/type.
+- `TESTS` — `to_id` identifies the subject symbol. Consumers must resolve
+  `from_id` against both symbol and file records.
+  - With `test_name` evidence, `from_id` identifies a test function or method
+    whose name maps to a non-test function, method or type
+    (`TestFoo`/`testFoo` → `Foo`, `test_foo` → `foo`, `FooTest`/`FooSpec` → `Foo`).
+  - For Jest and Vitest, `from_id` identifies the spec file for both inline
+    and named callbacks. The provider emits one `import_resolved` edge per
+    spec file and resolved subject. The `test_call` evidence points to the
+    line where the callback exercises the imported subject.
 - `SIMILAR_TO` — near-duplicate symbol bodies, found by MinHash+LSH over
   normalized function/method bodies. Tiny bodies are suppressed and only pairs
   above an estimated-Jaccard threshold are emitted, with the estimate as
