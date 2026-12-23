@@ -173,7 +173,7 @@ fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str
 fn select<'a>(
     s: &Symbol,
     file: &File,
-    type_imports: &type_imports::Index<'_>,
+    modules: &modules::Modules<'a>,
     name: &str,
     all: &ByName<'a>,
     bindings: &imports::Bindings<'_>,
@@ -182,6 +182,7 @@ fn select<'a>(
     test: bool,
 ) -> Option<(&'a Symbol, &'static str)> {
     use crate::syntax::python_scopes::Annotation;
+    let type_imports = &modules.type_imports;
     let lookup = if test {
         name
     } else if let Some(annotation) = annotation {
@@ -200,7 +201,11 @@ fn select<'a>(
     } else {
         type_imports.lookup_name(file, Some(s), name)
     };
-    let choices = all.get(lookup)?;
+    let choices = match all.get(lookup) {
+        Some(choices) => choices.as_slice(),
+        None if !test && matches!(annotation, Some(Annotation::Imported { .. })) => &[],
+        None => return None,
+    };
     let mut candidates = choices.iter().copied().filter(|to| {
         if test {
             subject(&to.name).is_none() && to.id != s.id
@@ -211,7 +216,7 @@ fn select<'a>(
     if !test {
         let spelling = qualified.map_or(name, |q| q[0]);
         let choice = if let Some(Annotation::Imported { module, member }) = annotation {
-            type_imports.python_type(file, module, member, candidates.clone())
+            type_imports.python_type(modules, file, s, module, member, candidates.clone())
         } else {
             type_imports.choose(
                 file,
@@ -268,7 +273,6 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     files.sort_unstable_by_key(|f| &f.path);
     let apex_types = apex::Types::new(inv);
     let modules = modules::Modules::new(inv);
-    let type_imports = &modules.type_imports;
     let all = index(inv.files.iter().flat_map(|f| modules.workspace_symbols(f)));
     let imports: Vec<_> = files
         .iter()
@@ -371,7 +375,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                         select(
                             s,
                             f,
-                            type_imports,
+                            &modules,
                             name,
                             &all,
                             if untracked { &no_bindings } else { bindings },

@@ -884,6 +884,176 @@ class Outside(Base): pass
 }
 
 #[test]
+fn python_imports_only_use_module_level_classes() {
+    let caller = r#"from a import Base
+class Child(Base):
+    def run(self): pass
+def use(x: Base) -> Base: pass
+"#;
+    for scope in ["class Outer:", "def factory():"] {
+        for public in [false, true] {
+            let mut module = format!("{scope}\n    class Base:\n        def run(self): pass\n");
+            if public {
+                module.push_str("class Base:\n    def run(self): pass\n");
+            }
+            let inv = inventory(
+                true,
+                &[
+                    ("a.py", "Python", &module),
+                    ("caller.py", "Python", caller),
+                    ("other.py", "Python", "class Base: pass"),
+                ],
+            );
+            let mut edges = Vec::new();
+            super::super::resolve(&inv, &mut |r| edges.push(r));
+            signature::resolve(&inv, &mut |r| edges.push(r));
+            for (kind, from, line) in [
+                ("EXTENDS", "Child", 4),
+                ("INHERITS", "Child", 4),
+                ("OVERRIDES", "Child.run", 5),
+                ("PARAM_TYPE", "use", 4),
+                ("RETURNS_TYPE", "use", 4),
+                ("USES_TYPE", "use", 4),
+            ] {
+                let ids: Vec<_> = edges
+                    .iter()
+                    .filter(|r| r.kind == kind && r.from_id.ends_with(from))
+                    .map(|r| &r.to_id)
+                    .collect();
+                let expected: Vec<_> = inv.files[0]
+                    .symbols
+                    .iter()
+                    .filter(|s| public && s.relation_start() == line)
+                    .map(|s| &s.id)
+                    .collect();
+                assert_eq!(expected.len(), usize::from(public));
+                assert_eq!(ids, expected, "{scope} {public} {kind}");
+            }
+        }
+    }
+}
+
+#[test]
+fn python_package_reexports_keep_bases_and_annotations() {
+    for (export, import, parent) in [
+        ("from .base import Base", "from pkg import Base", "Base"),
+        (
+            "if flag:\n    from .base import Base\nelse:\n    from .base import Base",
+            "from pkg import Base",
+            "Base",
+        ),
+        (
+            "from .base import Base as Public",
+            "from pkg import Public as Parent",
+            "Parent",
+        ),
+        (
+            "from .base import Base as Public",
+            "import pkg as p",
+            "p.Public",
+        ),
+        (
+            "from .inner import Intermediate as Public",
+            "from pkg import Public",
+            "Public",
+        ),
+        (
+            "from .base import Outer as Public",
+            "from pkg import Public as Alias",
+            "Alias.Inner",
+        ),
+    ] {
+        let source = format!(
+            r#"{import}
+class Child({parent}):
+    def run(self): pass
+def use(x: {parent}) -> {parent}: pass
+"#
+        );
+        let definitions = r#"class Base:
+    def run(self): pass
+class Outer:
+    class Inner:
+        def run(self): pass
+"#;
+        let edges = fixture(
+            true,
+            &[
+                ("pkg/__init__.py", "Python", export),
+                (
+                    "pkg/inner/__init__.py",
+                    "Python",
+                    "from ..base import Base as Intermediate",
+                ),
+                ("pkg/base.py", "Python", definitions),
+                (
+                    "other.py",
+                    "Python",
+                    "class Base:\n    def run(self): pass\nclass Inner: pass",
+                ),
+                ("client.py", "Python", &source),
+            ],
+        );
+        let class = if parent.ends_with(".Inner") {
+            "Inner"
+        } else {
+            "Base"
+        };
+        let path = format!("pkg/base.py:class:{class}");
+        for kind in ["EXTENDS", "INHERITS"] {
+            targets(&edges, "Child", kind, &path);
+        }
+        targets(
+            &edges,
+            "Child.run",
+            "OVERRIDES",
+            &format!("pkg/base.py:method:{class}.run"),
+        );
+        for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+            targets(&edges, "use", kind, &path);
+        }
+    }
+}
+
+#[test]
+fn python_package_reexports_do_not_guess_cycles_or_ambiguous_classes() {
+    let source = "from pkg import Base\nclass Child(Base):\n    def run(self): pass\ndef use(x: Base) -> Base: pass";
+    for (export, target) in [
+        (
+            "from .base import Base",
+            "if flag:\n    class Base: pass\nelse:\n    class Base: pass",
+        ),
+        (
+            "from .base import Base\nBase = factory()",
+            "class Base: pass",
+        ),
+        ("from other import Base", "class Base: pass"),
+        (
+            "if flag:\n    from .base import Base\nelse:\n    from decoy import Base",
+            "class Base: pass",
+        ),
+    ] {
+        let edges = fixture(
+            true,
+            &[
+                ("pkg/__init__.py", "Python", export),
+                ("pkg/base.py", "Python", target),
+                ("other/__init__.py", "Python", "from pkg import Base"),
+                ("decoy.py", "Python", "class Base:\n    def run(self): pass"),
+                ("client.py", "Python", source),
+            ],
+        );
+        assert!(
+            !edges.iter().any(|r| matches!(
+                r.kind.as_str(),
+                "EXTENDS" | "INHERITS" | "OVERRIDES" | "PARAM_TYPE" | "RETURNS_TYPE" | "USES_TYPE"
+            )),
+            "{export}: {edges:?}"
+        );
+    }
+}
+
+#[test]
 fn python_imports_keep_single_guarded_or_recovered_classes() {
     let base = "class Base:\n    def run(self): pass";
     let guarded = "    class Base:\n        def run(self): pass";

@@ -16,6 +16,20 @@ struct PythonModule<'a> {
     classes: std::sync::OnceLock<HashMap<String, usize>>,
 }
 
+impl PythonModule<'_> {
+    fn class_line(&self, member: &str) -> Option<usize> {
+        self.classes
+            .get_or_init(|| {
+                crate::syntax::python_scopes::exported_classes(
+                    &edge_source(self.file),
+                    &self.file.symbols,
+                )
+            })
+            .get(member)
+            .copied()
+    }
+}
+
 #[derive(Default)]
 struct Scope {
     span: std::ops::Range<usize>,
@@ -492,22 +506,38 @@ impl<'a> Index<'a> {
     // pkg/a.py. A matching file alone cannot identify its nested Base.
     pub(super) fn python_type<'s>(
         &self,
+        modules: &modules::Modules<'_>,
         file: &File,
+        from: &Symbol,
         module: &str,
         mut member: &str,
         candidates: impl Iterator<Item = &'s Symbol> + Clone,
-    ) -> Choice<'s> {
+    ) -> Choice<'s>
+    where
+        'a: 's,
+    {
         let mut module = module.to_owned();
         loop {
+            let root = member.split('.').next().unwrap();
+            // Use the same initializer chain as calls. A package alias can
+            // change the leaf name, so the original declaration need not
+            // appear in the caller's candidate list.
+            if let Some((path, original)) = modules.python_origin(&file.path, &module, root) {
+                let Some(target) = self.python.get(path) else {
+                    return Choice::Blocked;
+                };
+                let qualified = format!("{original}{}", &member[root.len()..]);
+                let Some(line) = target.class_line(&qualified) else {
+                    return Choice::Blocked;
+                };
+                return target
+                    .file
+                    .symbols
+                    .iter()
+                    .find(|s| is_type(s) && s.relation_start() == line && s.id != from.id)
+                    .map_or(Choice::Blocked, Choice::Bound);
+            }
             let binding = imports::Binding::python(&module, "");
-            // A direct import has no owner to disambiguate. Match its module
-            // as before, including declarations recovered from a partial tree.
-            let Some((part, rest)) = member.split_once('.') else {
-                return best(
-                    &file.path,
-                    candidates.filter(|s| python_module_matches(file, &binding, s)),
-                );
-            };
             let matches = candidates.clone().filter(|s| {
                 if !python_module_matches(file, &binding, s) {
                     return false;
@@ -515,17 +545,16 @@ impl<'a> Index<'a> {
                 let Some(target) = self.python.get(s.file_path.as_str()) else {
                     return member == s.name;
                 };
-                let classes = target.classes.get_or_init(|| {
-                    crate::syntax::python_scopes::exported_classes(
-                        &edge_source(target.file),
-                        &target.file.symbols,
-                    )
-                });
-                classes.get(member) == Some(&s.relation_start())
+                // Even a direct import requires a module-level class. A
+                // nested or function-local namesake is not a package export.
+                target.class_line(member) == Some(s.relation_start())
             });
             if matches.clone().next().is_some() {
                 return best(&file.path, matches);
             }
+            let Some((part, rest)) = member.split_once('.') else {
+                return Choice::Blocked;
+            };
             if !module.ends_with('.') {
                 module.push('.');
             }

@@ -271,14 +271,20 @@ impl Scopes {
             // Package attribute lookup uses the final binding in the module
             // frame. A later assignment or declaration replaces an import.
             for (&name, events) in &walker.frames[0].bindings {
-                if let Some((_, binding)) = events.iter().rev().find(|(at, _)| *at != usize::MAX) {
-                    visit(
-                        name,
-                        match binding {
-                            Binding::Import(pair) => Some(*pair),
-                            _ => None,
-                        },
-                    );
+                let mut sites = events.iter().rev().filter(|(at, _)| *at != usize::MAX);
+                if let Some((at, binding)) = sites.next() {
+                    // The last branch of a conditional is not necessarily the
+                    // active export. Identical imports still denote one target.
+                    let export = match binding {
+                        Binding::Import(pair) => {
+                            let competing = sites.any(|(_, other)| !matches!(other, Binding::Import(prior) if prior == pair));
+                            let ambiguous = competing
+                                && walker.conditional.iter().any(|region| region.contains(at));
+                            (!ambiguous).then_some(*pair)
+                        }
+                        _ => None,
+                    };
+                    visit(name, export);
                 }
             }
             for &(frame, object, member, pos) in &walker.selectors {

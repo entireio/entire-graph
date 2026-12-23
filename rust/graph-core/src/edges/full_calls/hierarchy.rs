@@ -330,7 +330,14 @@ impl<'a> Index<'a> {
                         })
                 });
                 let choice = if let Some((module, member)) = &imported {
-                    type_imports.python_type(file, module, member, candidates.clone())
+                    type_imports.python_type(
+                        modules,
+                        file,
+                        from,
+                        module,
+                        member,
+                        candidates.clone(),
+                    )
                 } else {
                     type_imports.choose(file, Some(from), &spelling, binding, candidates.clone())
                 };
