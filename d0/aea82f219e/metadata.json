@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "d0aea82f219e",
+  "strategy": "manual-commit",
+  "branch": "codex/3418-type-imports",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/dynamic.rs",
+    "rust/graph-core/src/edges/type_imports.rs",
+    "rust/graph-core/src/edges/type_imports/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/d0/aea82f219e/0/metadata.json",
+      "transcript": "/d0/aea82f219e/0/full.jsonl",
+      "compact_transcript": "/d0/aea82f219e/0/transcript.jsonl",
+      "content_hash": "/d0/aea82f219e/0/content_hash.txt",
+      "prompt": "/d0/aea82f219e/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2501,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 693753,
+    "output_tokens": 667,
+    "api_call_count": 6
+  },
+  "redaction": {
+    "replacements": 107,
+    "layers": {
+      "betterleaks": 26,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 81,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
