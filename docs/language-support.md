@@ -14,14 +14,15 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 185 languages and filetypes, including
-38 semantic and 147 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+The default Rust engine supports 186 languages and filetypes, including
+39 semantic and 147 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
 Markdown moves to inventory-only coverage, Arduino and Metal are listed
-separately, and Go Module and Verilog are omitted. This leaves 37 semantic
-and 148 inventory-only languages for the Go engine.
+separately, and Apex, Go Module and Verilog are omitted. This leaves
+37 semantic and 148 inventory-only languages for the Go engine.
 
 ## Semantic Languages
 
+- Apex
 - Bash
 - C
 - C#
@@ -93,6 +94,25 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
+
+## Apex
+
+The default Rust engine recognizes Salesforce Apex in `.cls` and `.trigger`
+files. A `.cls` file must start with an Apex class, interface or enum
+declaration after comments, annotations and modifiers. This skips LaTeX and
+Visual Basic class files in mixed repositories. The legacy Go engine does
+not support Apex.
+
+The structural parser indexes classes, interfaces, enums, methods, properties
+and triggers. The fast and full profiles follow direct calls, static class
+calls and calls on explicitly typed receivers across files. Full analysis
+also follows inheritance and interface implementation, including qualified
+nested types. Apex has no import declarations. The resolver narrows
+overloaded calls by argument count and leaves ambiguous calls unresolved.
+
+In the full profile, a trigger uses `USES_TYPE` to point to its Salesforce object
+(for example, `external:type:Account`) and `CALLS` for resolved handlers.
+SOQL and metadata XML are outside the Apex analysis.
 
 ## Markdown sections
 

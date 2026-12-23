@@ -415,7 +415,9 @@ fn level(fail: usize, n: usize, parsed: usize, syms: usize) -> &'static str {
 fn tier(l: &str) -> &'static str {
     if matches!(
         l,
-        "Go" | "JavaScript"
+        "Apex"
+            | "Go"
+            | "JavaScript"
             | "TypeScript"
             | "C"
             | "C++"

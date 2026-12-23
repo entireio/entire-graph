@@ -25,6 +25,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
 
     let ext = base.rfind('.').map_or("", |off| &base[off..]);
     match ext {
+        ".cls" | ".trigger" => Some("Apex"),
         ".abap" => Some("ABAP"),
         ".g4" => Some("ANTLR"),
         ".as" => Some("ActionScript"),

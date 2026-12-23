@@ -509,6 +509,9 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         }
         return;
     };
+    if size <= LIMIT && language == "Apex" && crate::syntax::apex::unrelated_class(path, &data) {
+        return;
+    }
     let language = classify_content(language, &data);
     if language == "Go Module" && size <= LIMIT {
         // Full Go import resolution reads the manifests independently of symbols.
@@ -1085,4 +1088,41 @@ fn main() { println(`hello \` endmodule`) }"#,
             assert!(!credential(path), "{path}");
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn apex_class_extension_is_shared() {
+    let mut inv = Inventory::default();
+    for (path, source) in [
+        ("article.cls", r"\ProvidesClass{article}"),
+        ("module.cls", "VERSION 1.0 CLASS"),
+        (
+            "Class.CLS",
+            "// docs
+public with sharing class AccountHandler {}",
+        ),
+        ("Broken.cls", "class Broken {"),
+        ("Example.trigger", "trigger T on Account (before insert) {}"),
+    ] {
+        include(
+            &mut inv,
+            path,
+            Contents {
+                data: source.as_bytes().to_vec(),
+                size: source.len(),
+                digest: None,
+            },
+        );
+    }
+    assert_eq!(
+        inv.files
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect::<Vec<_>>(),
+        ["Class.CLS", "Broken.cls", "Example.trigger"]
+    );
+    crate::populate(&mut inv);
+    assert_eq!(inv.failures.len(), 1);
+    assert_eq!(inv.failures[0].file_path, "Broken.cls");
 }
