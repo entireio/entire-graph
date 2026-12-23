@@ -98,6 +98,10 @@ func TestReleaseIdentityDoesNotInstallCompanion(t *testing.T) {
 		t.Fatal("cache or status lookup tried to install the worker")
 		return "", nil
 	}
+	if !RustEngineEnabled() {
+		t.Fatal("bundled engine unavailable for file routing")
+	}
+	_ = Capabilities()
 	if got, err := cacheEngineDigest(); err != nil || !bytes.Equal(got, digest[:]) {
 		t.Fatalf("cache identity %x, %v", got, err)
 	}
@@ -106,6 +110,9 @@ func TestReleaseIdentityDoesNotInstallCompanion(t *testing.T) {
 		t.Fatal("status key missed release identity")
 	}
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
+	if RustEngineEnabled() {
+		t.Fatal("bundled engine masked missing explicit override")
+	}
 	if _, err := cacheEngineDigest(); err == nil {
 		t.Fatal("ignored explicit override")
 	}

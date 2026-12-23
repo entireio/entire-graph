@@ -115,7 +115,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".mcfunction" => Some("MCFunction"),
         ".csproj" => Some("MSBuild Project"),
         ".mk" => Some("Make"),
-        ".markdown" | ".md" => Some("Markdown"),
+        ".markdown" | ".md" | ".mdx" => Some("Markdown"),
         ".mermaid" => Some("Mermaid"),
         ".metal" => Some("Metal"),
         ".mint" => Some("Mint"),
