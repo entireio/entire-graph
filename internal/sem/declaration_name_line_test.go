@@ -196,7 +196,7 @@ func TestSearchResultSymbolSitesCarryNameLine(t *testing.T) {
 	out := expandGraphCandidates(
 		[]searchCandidate{{result: SearchResult{SymbolID: "seed", FilePath: "seed.go"}, score: 5}}, searchQuery{},
 		[]RelationRecord{{FromID: "seed", ToID: "target", Type: "CALLS", Confidence: 1.0}},
-		map[string]SymbolRecord{"seed": {ID: "seed", Name: "Seed", FilePath: "seed.go", StartLine: 1, EndLine: 3}, "target": target},
+		testSearchSymbolIndex(map[string]SymbolRecord{"seed": {ID: "seed", Name: "Seed", FilePath: "seed.go", StartLine: 1, EndLine: 3}, "target": target}),
 		nil, func(path string) (string, bool) { return strings.Join(lines, "\n"), path == "target.go" }, nil,
 		SearchOptions{MaxRegionLines: 40, MaxSnippetLines: 40})
 	found := false

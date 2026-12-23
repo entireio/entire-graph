@@ -168,7 +168,7 @@ func searchSignatureTypeDeclaresParams(symbol SymbolRecord) bool {
 // pointing at the wrong declaration is worse than no entry at all.
 func searchSignatureTypeSurface(
 	anchor SymbolRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	relations []RelationRecord,
 	limit int,
@@ -177,7 +177,7 @@ func searchSignatureTypeSurface(
 		return nil
 	}
 	ownerName := ""
-	if owner, ok := symbolsByID[anchor.ContainerID]; ok {
+	if owner, ok := symbolsByID.lookup(anchor.ContainerID); ok {
 		ownerName = owner.Name
 	}
 	candidates := searchSignatureTypeNames(anchor.Signature, anchor.Name, ownerName)
@@ -185,7 +185,11 @@ func searchSignatureTypeSurface(
 		return nil
 	}
 	byShortName := map[string][]SymbolRecord{}
-	for _, symbol := range symbolsByID {
+	wanted := map[string]bool{}
+	for _, ref := range candidates {
+		wanted[ref.name] = true
+	}
+	for symbol := range symbolsByID.matching("name_fold", wanted) {
 		if typeLikeKind(symbol.Kind) {
 			byShortName[symbol.Name] = append(byShortName[symbol.Name], symbol)
 		}
@@ -308,7 +312,7 @@ func searchSignatureTypeDeclaration(
 // name resembling the type's name.
 func searchSignatureTypeMembers(
 	types []SymbolRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	relations []RelationRecord,
 ) map[string][]SymbolRecord {
 	wanted := make(map[string]bool, len(types))
@@ -328,16 +332,19 @@ func searchSignatureTypeMembers(
 		seen[key] = true
 		members[ownerID] = append(members[ownerID], member)
 	}
-	for _, symbol := range symbolsByID {
+	for symbol := range symbolsByID.matching("container_id", wanted) {
 		if symbol.ContainerID != "" {
 			add(symbol.ContainerID, symbol)
 		}
+	}
+	if symbolsByID != nil && symbolsByID.lazy != nil {
+		relations = symbolsByID.lazy.incident(wanted)
 	}
 	for _, relation := range relations {
 		if relation.Type != "CONTAINS" || relation.RelationScope != "extension" {
 			continue
 		}
-		if member, ok := symbolsByID[relation.ToID]; ok {
+		if member, ok := symbolsByID.lookup(relation.ToID); ok {
 			add(relation.FromID, member)
 		}
 	}

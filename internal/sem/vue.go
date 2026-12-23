@@ -217,6 +217,34 @@ func vueOpenTag(content string, at int) (name, attrs string, end int, selfClosin
 	return "", "", 0, false, false
 }
 
+// Only native spellings enter RCDATA or raw text. A component such as
+// <Title> can still have normal children. Neither comments nor tag-like
+// strings in the text can open a new block or end an enclosing template.
+func vueRawText(name string) bool {
+	switch name {
+	case "textarea", "title", "script", "style", "iframe", "noscript", "xmp", "noembed", "noframes":
+		return true
+	}
+	return false
+}
+
+func vueRawTextEnd(text, name string, start int) int {
+	for {
+		offset := strings.Index(text[start:], "</")
+		if offset < 0 {
+			return len(text)
+		}
+		start += offset + 2
+		end := start + len(name)
+		if end <= len(text) && strings.EqualFold(text[start:end], name) && vueTagNameEnds(text, end) {
+			if gt := strings.IndexByte(text[end:], '>'); gt >= 0 {
+				return end + gt + 1
+			}
+			return len(text)
+		}
+	}
+}
+
 // vueBlockEnd returns the start and end of the closing tag for a top-level
 // block named name whose opening tag ends at from. Same-name tags nest (a
 // <template> holds <template v-slot> children); raw-text blocks like <style>
@@ -269,6 +297,8 @@ func vueBlockEnd(content, lower, name string, from int) (int, int) {
 			}
 			if tag == name && !selfClosing {
 				depth++
+			} else if name == "template" && !selfClosing && vueRawText(content[i+1:i+1+len(tag)]) {
+				end = vueRawTextEnd(content, tag, end)
 			}
 			i = end
 		default:
@@ -320,11 +350,11 @@ func parseVueComponent(ctx context.Context, path, content string, view vueScript
 	}
 	fileEntities := componentEntities(path, content, "Vue", ctxStop(ctx))
 	if len(fileEntities) > 0 {
-		// The component's compile-time macros declare what it takes: props,
-		// emits, v-model and slots. Recording their type arguments as the
-		// component's parameter types lets the signature-type pass resolve them
-		// like the props parameter of a function component.
-		if types := vueMacroTypeText(view.content); types != "" {
+		// A component has no JS function signature for its setup block.
+		// The signature pass uses PARAM_TYPE for explicit compiler macro
+		// types and typed setup state, including ref<T> and computed<T>.
+		// These record the component's type dependencies, not just props.
+		if types := vueScriptTypeArguments(view.content); types != "" {
 			fileEntities[0].paramTypeText = types
 			fileEntities[0].signatureTypesKnown = true
 		}
@@ -432,16 +462,16 @@ func jsImporterExtension(ext string) bool {
 	return jsLikeExtension(ext) || strings.EqualFold(ext, ".vue")
 }
 
-// vueMacroTypeText returns the type arguments of a component's
-// defineProps/defineEmits/defineModel/defineSlots macros, joined, or "" when it
+// vueScriptTypeArguments returns the type arguments of a component's
+// compiler macros and typed reactivity helpers, joined, or "" when it
 // declares none. withDefaults(defineProps<T>(), ...) is covered by its inner
 // defineProps.
-func vueMacroTypeText(script string) string {
+func vueScriptTypeArguments(script string) string {
 	var parts []string
 	code := stripCodeLiteralsAndComments(script)
 	// Do not rescan the tail for nested or unmatched type arguments.
 	scanned := 0
-	for _, match := range vueMacroRe.FindAllStringIndex(code, -1) {
+	for _, match := range vueTypedCallRe.FindAllStringIndex(code, -1) {
 		if match[0] < scanned {
 			continue
 		}
@@ -470,7 +500,7 @@ func vueMacroTypeText(script string) string {
 	return strings.Join(parts, ", ")
 }
 
-var vueMacroRe = regexp.MustCompile(`\bdefine(?:Props|Emits|Model|Slots)\s*<`)
+var vueTypedCallRe = regexp.MustCompile(`\b(?:define(?:Props|Emits|Model|Slots)|reactive|ref|shallowRef|shallowReactive|computed)\s*<`)
 
 // vueComponentRecord returns a component's own symbol from its file's records.
 func vueComponentRecord(records []SymbolRecord) (SymbolRecord, bool) {
@@ -505,7 +535,7 @@ var (
 //
 // A component whose script is external (<script src="./x.js">) declares its
 // options in that file, so they are read, and their imports resolved, there.
-func vueComponentParents(files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent, readRaw contentReader, knownFiles map[string]bool, manifestImports manifestImportResolver, stop func() bool) map[string][]vueComponentParent {
+func vueComponentParents(files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent, readRaw contentReader, knownFiles map[string]bool, manifestImports manifestImportResolver, stop func() bool, external func(SymbolRecord, SymbolRecord)) map[string][]vueComponentParent {
 	parents := map[string][]vueComponentParent{}
 	for _, file := range files {
 		if stop != nil && stop() {
@@ -526,12 +556,24 @@ func vueComponentParents(files []FileRecord, recordsByFile map[string][]SymbolRe
 		if strings.TrimSpace(content) == "" && readRaw != nil {
 			if raw, rawOK := readRaw(file.Path); rawOK {
 				for _, src := range vueScriptSources(raw) {
-					if target, found := resolveLocalImport(file.Path, src, knownFiles); found {
+					target, found := resolveLocalImport(file.Path, src, knownFiles)
+					if !found {
+						resolved, ok := manifestImports.resolve(file.Path, src)
+						target, found = resolved.Path, ok
+					}
+					if found && jsLikeExtension(filepath.Ext(target)) {
 						if external, readOK := readContent(target); readOK {
 							optionsPath, content = target, external
 						}
 						break
 					}
+				}
+			}
+		}
+		if optionsPath != file.Path {
+			for _, member := range recordsByFile[optionsPath] {
+				if member.vue.componentMember() {
+					external(component, member)
 				}
 			}
 		}
@@ -759,11 +801,10 @@ var (
 	vuexMemberObjectRe  = regexp.MustCompile(`(?:\b(?:const|let|var)\s+(actions|mutations|getters)\s*=\s*\{|(?:^|[\s,{])(actions|mutations|getters)\s*:\s*\{)`)
 )
 
-// buildVuexStore indexes the repository's Vuex store, or returns nil when there
-// is none. Only a repository with Vue components is searched, and a root must be
-// Vuex's own (`new Vuex.Store(`, or `createStore(` in a file importing vuex), so
-// repositories without Vuex, Redux ones included, pay nothing.
-func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent contentReader, knownFiles map[string]bool, manifestImports manifestImportResolver, stop func() bool) *vuexStore {
+// buildRegistries indexes global component names and Vuex roots together.
+// A Vue project only needs one script read per file for these lookups.
+// The store remains nil unless the script constructs a Vuex store.
+func (v *vueTemplates) buildRegistries(ctx context.Context, files []FileRecord, stop func() bool) *vuexStore {
 	hasComponents := false
 	for _, file := range files {
 		if file.Language == "Vue" {
@@ -774,17 +815,22 @@ func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord,
 	if !hasComponents {
 		return nil
 	}
+	v.globals = vueRegistry{}
 	store := &vuexStore{members: map[string]map[string]SymbolRecord{}, namespaceOf: map[string]string{}}
 	found := false
 	for _, file := range files {
 		if stop != nil && stop() {
 			return nil
 		}
-		if !jsLikeExtension(filepath.Ext(file.Path)) {
+		if !jsImporterExtension(filepath.Ext(file.Path)) {
 			continue
 		}
-		content, ok := readContent(file.Path)
-		if !ok || !strings.Contains(content, "Store") {
+		content, ok := v.read(file.Path)
+		if !ok {
+			continue
+		}
+		v.register(ctx, file.Path, content)
+		if file.Language == "Vue" || !strings.Contains(content, "Store") {
 			continue
 		}
 		code := stripCodeLiteralsAndComments(content)
@@ -792,7 +838,7 @@ func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord,
 			continue
 		}
 		found = true
-		modules := store.index("", content, recordsByFile[file.Path])
+		modules := store.index("", content, v.records[file.Path])
 		if len(modules) == 0 {
 			continue
 		}
@@ -800,26 +846,26 @@ func buildVuexStore(files []FileRecord, recordsByFile map[string][]SymbolRecord,
 		for _, module := range modules {
 			namespace := module.name
 			for _, spec := range imports[module.local] {
-				target, ok := resolveLocalImport(file.Path, spec, knownFiles)
+				target, ok := resolveLocalImport(file.Path, spec, v.files)
 				if !ok {
-					resolved, manifestOK := manifestImports.resolve(file.Path, spec)
+					resolved, manifestOK := v.manifests.resolve(file.Path, spec)
 					target, ok = resolved.Path, manifestOK
 				}
 				if !ok {
-					target, ok = vueAliasSuffixTarget(spec, knownFiles)
+					target, ok = vueAliasSuffixTarget(spec, v.files)
 				}
 				if !ok {
 					continue
 				}
-				moduleContent, readOK := readContent(target)
+				moduleContent, readOK := v.read(target)
 				if !readOK {
 					continue
 				}
 				if vuexNamespacedRe.MatchString(stripCodeLiteralsAndComments(moduleContent)) {
 					store.namespaceOf[target] = namespace
-					store.index(namespace, moduleContent, recordsByFile[target])
+					store.index(namespace, moduleContent, v.records[target])
 				} else {
-					store.index("", moduleContent, recordsByFile[target])
+					store.index("", moduleContent, v.records[target])
 				}
 				break
 			}

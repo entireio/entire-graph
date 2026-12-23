@@ -14,6 +14,43 @@ auto-generated notes on
 
 ### Added
 
+- `impact --depth N` for N above two and `impact --depth all` trace incoming
+  dependencies and show paths to covering tests. Depths one and two keep
+  the existing overview. Use `--max-nodes`, `--max-edges`, `--max-paths` and
+  `--max-path-steps` to bound the walk. When a budget stops the search,
+  JSON reports the reason and marks counts as lower bounds.
+
+- Experimental `query --ranking graph` uses personalized PageRank over calls
+  and type references to rerank semantic matches. Exact symbol and path hits
+  keep their positions. `--ranking current` remains the default.
+
+- The full profile infers Go `IMPLEMENTS` edges from method signatures.
+  Interface calls still point to the interface method. With one to eight
+  matching types, they also get candidate `CALLS` edges to the implementations.
+  Graph can follow receivers through fields, package variables and factory
+  functions with a single result.
+
+- Vue components now own setup bindings such as `defineModel` and link to
+  methods in external `<script src>` files through `CONTAINS`. Graph follows
+  Pinia, Vuex and composable bindings to record calls and property reads.
+
+- Vue templates now link components to handlers and rendered children with
+  `CALLS` edges. Full snapshots include `render_site` evidence for resolved
+  tags. Parent listeners emit `LISTENS_ON` edges and inline event emissions
+  produce `EMITS` edges.
+
+- The full profile links Jest and Vitest spec files to the symbols their
+  tests exercise. Each `TESTS` edge starts at the file ID and records the
+  call as `test_call` evidence. `query` and `context` can suggest the spec
+  at that line, including calls inside named callbacks and local helpers.
+
+- In JSX and TSX, `neighbors` and `impact` now show the enclosing symbol
+  that renders a component. Resolved tags share a `CALLS` edge with any
+  ordinary call to the same declaration. Full snapshots keep ordinary call
+  evidence first, followed by `render_site` entries in source order with
+  the opening line and tag name. The eight-entry limit reports omitted
+  sites through `EVIDENCE_TRUNCATED` and `evidence_dropped`.
+
 - Go functions and methods now emit `HANDLES_GRAPHQL` edges for operations
   and root fields in direct `graphql.NewRequest` string arguments and in
   literals marked `#graphql` on the first line.
@@ -83,6 +120,17 @@ auto-generated notes on
 
 ### Changed
 
+- Default working-tree queries and lookups can reuse the committed cache
+  and SQLite store after checking the file list, source bytes and other
+  inputs against HEAD. For verified body-only edits, Graph can reparse just
+  the edited files and rebuild relations in memory. This counts as a cache
+  miss. Graph rebuilds from scratch if verification fails or declarations
+  change. Working-tree edits stay out of the committed cache.
+
+- On a warm SQLite store, `query --head` selects candidate files before
+  loading symbols and relations. Selective searches use less memory and
+  existing stores remain usable. Indexing now streams signature relations
+  and shares symbol records across indexes.
 - Committed-tree queries, lookups, indexing and record exports can now reclaim
   older search and records cache versions after 24 hours without recorded use.
   Each family keeps its current version and the newest previous cache for
@@ -133,14 +181,14 @@ auto-generated notes on
   keep working. It runs `entire graph statusline` when `entire` is on PATH, else
   `$ENTIRE_GRAPH_BIN statusline`, else an `entire-graph` on PATH; the
   `ENTIRE_GRAPH_STATUSLINE_*` variables no longer apply.
-- `neighbors` (with `--direction in` or `both`) and `impact` on a Go function or
-  method now disclose that references to it as a value are not modelled: being
-  assigned to a variable, passed as an argument, or stored in a struct field or
-  map creates no edge, so code that reaches the function only that way is missing
-  from its callers. JSON carries a `W_VALUE_REFERENCES_UNMODELLED` warning, and
-  agent and text output print one line beside the callers with a `grep` the
-  reader can run to find those references. A degenerate `impact` ("no callers")
-  keeps its marker line and prints the disclosure after it.
+- For Go functions and methods, `neighbors` (incoming or both directions)
+  and `impact` now clarify that uses as values are excluded from callers.
+  JSON keeps `W_VALUE_REFERENCES_UNMODELLED`. Text and agent output include
+  a `grep` check, even after the “no callers” marker. In the full profile,
+  `neighbors --relation X-ENTIRE:REFERENCES --direction in` finds method
+  values passed as arguments and function values referenced by package
+  variable initializers. Those initializers also produce file-level
+  `USES_TYPE` edges for resolved types.
 - `stats` JSON gains `gross_covered_bytes` and `gross_covered_est_tokens`: the
   size of the distinct existing files each graph locate result names, less the
   result's own bytes, summed over results (tokens are bytes / 4). It assumes
@@ -180,6 +228,32 @@ auto-generated notes on
   `setup` last.
 
 ### Fixed
+
+- Kotlin methods in single-line classes no longer trigger spurious parse
+  errors. Python now resolves calls through typed `self` attributes, calls
+  to functions that share a method’s name and constructors captured by
+  closures, while respecting local shadowing.
+
+- JavaScript, TypeScript and Vue imports now use root `jsconfig.json` when
+  `tsconfig.json` is absent. Graph resolves multiline named imports, renamed
+  calls and lazy imports with bundler comments. Sibling functions in a
+  composable can call each other, and a method can call a same-named import.
+  Method parameters no longer count as callback arguments. Bare HTTP verbs
+  imported from client helpers no longer count as route registrations.
+
+- TypeScript imports and calls now follow local `tsconfig.json` `extends`
+  arrays, resolve path aliases against the effective `baseUrl` and find
+  files such as `foo.shared.ts` for `./foo.shared`. For duplicate aliases,
+  the child config wins, followed by later parents in the array.
+
+- SQL migrations can use CockroachDB `table@index` references and table
+  locality clauses (`LOCALITY GLOBAL` and `LOCALITY REGIONAL BY TABLE IN
+  PRIMARY REGION`) without spurious parse errors. The Rust preview now
+  matches Go's IDs for quoted and unnamed SQL indexes. Parser identity
+  revision 19 refreshes cached snapshots. Both engines continue to accept
+  PostgreSQL comments on constraints, conversions, policies, rules,
+  statistics, event triggers, foreign data wrappers and tables, large
+  objects, procedural languages and routines while validating index comments.
 
 - A same-file rename now requires a unique best match in both directions.
   When multiple old or new symbols tie, Graph reports separate removals and

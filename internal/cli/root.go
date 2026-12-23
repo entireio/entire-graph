@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/membudget"
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
@@ -31,6 +32,9 @@ type Options struct {
 	// piped input, because it is the only one whose question ("what are these names the build is
 	// complaining about") is asked by composing with another command rather than by naming a symbol.
 	Stdin io.Reader
+	// Only Execute sets this hook. Library callers of Run must never change
+	// the process-wide GC limit or join the standalone command budget.
+	startMemoryBudget func() func()
 	// buildInfo overrides how the session replay reads this binary's build metadata. Unexported and
 	// nil in production (debug.ReadBuildInfo); tests set it to exercise specific producer identities.
 	buildInfo func() (*debug.BuildInfo, bool)
@@ -124,11 +128,12 @@ func (e *SignalError) Unwrap() error { return e.Err }
 func Execute(version string, args []string) error {
 	return runUnderSignals(func(ctx context.Context) error {
 		return Run(ctx, Options{
-			Version: version,
-			Env:     EnvFromOS(),
-			Stdout:  os.Stdout,
-			Stderr:  os.Stderr,
-			Stdin:   os.Stdin,
+			Version:           version,
+			Env:               EnvFromOS(),
+			Stdout:            os.Stdout,
+			Stderr:            os.Stderr,
+			Stdin:             os.Stdin,
+			startMemoryBudget: membudget.Start,
 		}, args)
 	})
 }
@@ -346,49 +351,50 @@ func Run(ctx context.Context, opts Options, args []string) error {
 		return nil
 	}
 
+	// Graph and transcript workloads share a memory budget. Lightweight
+	// commands return directly to avoid starting a process monitor.
+	var budgeted func(context.Context, Options, []string) error
 	switch args[0] {
 	case "diff":
-		return runDiff(ctx, opts, args[1:])
+		budgeted = runDiff
 	case "commit":
-		return runCommit(ctx, opts, args[1:])
+		budgeted = runCommit
 	case "checkpoint":
-		return runCheckpoint(ctx, opts, args[1:])
+		budgeted = runCheckpoint
 	case "analyze":
-		return runAnalyze(ctx, opts, args[1:])
+		budgeted = runAnalyze
 	case "doctor":
 		return runDoctor(ctx, opts, args[1:])
 	case "capabilities":
 		return runCapabilities(opts, args[1:])
-	case "snapshot":
-		return runProviderRecords(ctx, opts, args[1:], "snapshot")
+	case "snapshot", "symbols", "edges":
+		budgeted = func(ctx context.Context, opts Options, flags []string) error {
+			return runProviderRecords(ctx, opts, flags, args[0])
+		}
 	case "snapshot-query":
 		return runSnapshotQuery(opts, args[1:])
-	case "symbols":
-		return runProviderRecords(ctx, opts, args[1:], "symbols")
-	case "edges":
-		return runProviderRecords(ctx, opts, args[1:], "edges")
 	case "query", "search":
-		return runSearch(ctx, opts, args[1:])
+		budgeted = runSearch
 	case "store":
-		return runStore(ctx, opts, args[1:])
+		budgeted = runStore
 	case "context":
-		return runContext(ctx, opts, args[1:])
+		budgeted = runContext
 	case "index":
-		return runIndex(ctx, opts, args[1:])
+		budgeted = runIndex
 	case "health":
-		return runHealth(ctx, opts, args[1:])
+		budgeted = runHealth
 	case "def":
-		return runDef(ctx, opts, args[1:])
+		budgeted = runDef
 	case "explain":
-		return runExplain(ctx, opts, args[1:])
+		budgeted = runExplain
 	case "neighbors":
-		return runNeighbors(ctx, opts, args[1:])
+		budgeted = runNeighbors
 	case "impact":
-		return runImpact(ctx, opts, args[1:])
+		budgeted = runImpact
 	case "risk":
-		return runRisk(ctx, opts, args[1:])
+		budgeted = runRisk
 	case "stats":
-		return runStats(ctx, opts, args[1:])
+		budgeted = runStats
 	case "statusline":
 		return runStatusline(ctx, opts, args[1:])
 	case "agent-guide":
@@ -418,6 +424,11 @@ func Run(ctx context.Context, opts Options, args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q; run \"entire graph help\" to list commands", args[0])
 	}
+	if opts.startMemoryBudget != nil {
+		stop := opts.startMemoryBudget()
+		defer stop()
+	}
+	return budgeted(ctx, opts, args[1:])
 }
 
 // printHelp renders the grouped root listing. Per-command detail lives in

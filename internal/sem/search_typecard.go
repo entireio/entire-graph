@@ -201,7 +201,7 @@ func searchTypeCardContainerKind(kind string) bool {
 // an edit has to compile against.
 func searchTypeCardAnchor(
 	results []SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	limit int,
 ) []SymbolRecord {
@@ -226,11 +226,11 @@ func searchTypeCardAnchor(
 
 func searchTypeCardResultSymbol(
 	result SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 ) (SymbolRecord, bool) {
 	if result.SymbolID != "" {
-		if symbol, ok := symbolsByID[result.SymbolID]; ok && symbol.ID != "" {
+		if symbol, ok := symbolsByID.lookup(result.SymbolID); ok && symbol.ID != "" {
 			return symbol, true
 		}
 	}
@@ -243,7 +243,7 @@ func selectSearchTypeCard(
 	results []SearchResult,
 	anchors []SymbolRecord,
 	relations []RelationRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	read contentReader,
 	byteCap int,
@@ -267,7 +267,7 @@ func searchTypeCardForAnchor(
 	results []SearchResult,
 	anchor SymbolRecord,
 	relations []RelationRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	cache *searchRelatedFileCache,
 	byteCap int,
@@ -291,7 +291,7 @@ func searchTypeCardForAnchor(
 func searchTypeCardCandidates(
 	anchor SymbolRecord,
 	relations []RelationRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	cache *searchRelatedFileCache,
 ) [][]searchTypeCardCandidate {
 	kinds := make([][]searchTypeCardCandidate, searchTypeCardKindCount)
@@ -328,7 +328,7 @@ func searchTypeCardCandidates(
 		if relation.FromID != anchor.ID || relation.Confidence < searchTypeCardMinConfidence {
 			continue
 		}
-		target, known := symbolsByID[relation.ToID]
+		target, known := symbolsByID.lookup(relation.ToID)
 		if !known || target.ID == "" {
 			continue
 		}
@@ -380,7 +380,7 @@ func searchTypeCardFieldTier(relation string) int {
 func resolveSearchTypeCardTargets(
 	kinds [][]searchTypeCardCandidate,
 	anchor SymbolRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	cache *searchRelatedFileCache,
 ) {
 	wanted := map[string]bool{}
@@ -393,7 +393,7 @@ func resolveSearchTypeCardTargets(
 	}
 	byQualifiedName := map[string][]SymbolRecord{}
 	if len(wanted) > 0 {
-		for _, symbol := range symbolsByID {
+		for symbol := range symbolsByID.matching("qname_fold", wanted) {
 			if wanted[symbol.QualifiedName] {
 				byQualifiedName[symbol.QualifiedName] = append(
 					byQualifiedName[symbol.QualifiedName], symbol,
@@ -827,7 +827,7 @@ func searchTypeCardCandidateLess(left, right searchTypeCardCandidate) bool {
 func searchTypeCardClosureIndex(
 	kinds [][]searchTypeCardCandidate,
 	anchor SymbolRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 ) map[string]SymbolRecord {
 	var ordered []searchTypeCardCandidate
 	for _, candidates := range kinds {
@@ -846,7 +846,7 @@ func searchTypeCardClosureIndex(
 		return nil
 	}
 	byName := map[string][]SymbolRecord{}
-	for _, symbol := range symbolsByID {
+	for symbol := range symbolsByID.matching("name_fold", wanted) {
 		if symbol.Name == "" || !searchTypeCardContainerKind(symbol.Kind) {
 			continue
 		}

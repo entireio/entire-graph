@@ -1,0 +1,212 @@
+package sem
+
+import (
+	"bufio"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+)
+
+// changeParser is scoped to one pipeline, not one file. Each active worker
+// leases a pipe for one round trip. Processes start lazily, then serve later
+// files (including later metadata windows) until the ordered reducer joins.
+type changeParser struct {
+	binary      string
+	parent, ctx context.Context
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	idle        []*parsePipe
+}
+
+func newChangeParser(ctx context.Context, deadline time.Time) (*changeParser, error) {
+	binary, err := rustEnginePath()
+	if err != nil {
+		return nil, err
+	}
+	p := &changeParser{binary: binary, parent: ctx}
+	if binary != "" {
+		if deadline.IsZero() {
+			p.ctx, p.cancel = context.WithCancel(ctx)
+		} else {
+			p.ctx, p.cancel = context.WithDeadline(ctx, deadline)
+		}
+	}
+	return p, nil
+}
+
+func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entity, string, ParseStatus, error) {
+	if p.binary == "" {
+		entities, language, status := (TreeSitterParser{}).ParseWithStatus(path, content)
+		return entities, language, status, nil
+	}
+	spec, ok := rawParserLanguage(path, content)
+	if !ok {
+		return nil, "", ParseStatus{}, nil
+	}
+	// A window finishes with its own cancellation, so the process belongs
+	// to the longer-lived scan. Only interrupt it if canceled mid-request.
+	stop := context.AfterFunc(ctx, p.cancel)
+	defer stop()
+	var pipe *parsePipe
+	p.mu.Lock()
+	if n := len(p.idle); n != 0 {
+		pipe, p.idle = p.idle[n-1], p.idle[:n-1]
+	}
+	p.mu.Unlock()
+	if pipe == nil {
+		var err error
+		pipe, err = startParsePipe(p.ctx, p.binary)
+		if err != nil {
+			return nil, "", ParseStatus{}, fmt.Errorf("start Rust change parser: %w", err)
+		}
+	}
+	entities, status, err := pipe.request(path, spec.language, content)
+	p.mu.Lock()
+	p.idle = append(p.idle, pipe)
+	p.mu.Unlock()
+	if err != nil {
+		return nil, "", ParseStatus{}, fmt.Errorf("Rust change parser for %q: %w", path, err)
+	}
+	return entities, spec.language, status, nil
+}
+
+// finish is called only after workers join. Check the exit status even when
+// the worker wrote a complete response. A budget-expired scan already reports
+// partial coverage via its reducer, whereas caller cancellation is an error.
+func (p *changeParser) finish() error {
+	if p.cancel == nil {
+		return nil
+	}
+	defer p.cancel()
+	p.cancel = nil
+	var first error
+	for _, pipe := range p.idle {
+		_ = pipe.stdin.Close()
+		if err := pipe.command.Wait(); err != nil && first == nil {
+			first = fmt.Errorf("Rust change parser exited: %w", err)
+		}
+	}
+	p.idle = nil
+	if p.ctx.Err() != nil {
+		return p.parent.Err()
+	}
+	return first
+}
+
+func (p *changeParser) abort() {
+	if p.cancel != nil {
+		p.cancel()
+		_ = p.finish()
+	}
+}
+
+type parsePipe struct {
+	command  *exec.Cmd
+	stdin    io.WriteCloser
+	out      *json.Decoder
+	sequence uint64
+}
+
+func startParsePipe(ctx context.Context, binary string) (*parsePipe, error) {
+	cmd := rustCommand(ctx, binary, true)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = in.Close()
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &parsePipe{command: cmd, stdin: in, out: json.NewDecoder(out)}, nil
+}
+
+// Private companion protocol. Preserve the parser's non-schema metadata for
+// change detection without making it part of the public Entity JSON.
+type changeParseResponse struct {
+	Sequence uint64
+	Language string
+	Entities []struct {
+		Entity
+		Local, Bodyless bool
+		DeclarationLine int        `json:"declaration_line"`
+		NameLine        int        `json:"name_line"`
+		Start           int        `json:"source_start_byte"`
+		End             int        `json:"source_end_byte"`
+		Parameters      []string   `json:"parameter_names"`
+		Types           *[2]string `json:"signature_types"`
+		CPP             *struct {
+			CLinkage       bool `json:"c_linkage"`
+			Owners         []string
+			DefinitionName string `json:"definition_name"`
+		}
+	}
+	Failures, Warnings []struct{ Code, Detail string }
+}
+
+func (w *parsePipe) request(path, language, content string) ([]Entity, ParseStatus, error) {
+	// Source can contain arbitrary bytes. JSON encoding here would silently
+	// replace malformed UTF-8 before parsing and invalidate source offsets.
+	buf := bufio.NewWriter(w.stdin)
+	for _, field := range []string{path, language, content} {
+		var size [4]byte
+		binary.LittleEndian.PutUint32(size[:], uint32(len(field)))
+		if _, err := buf.Write(size[:]); err != nil {
+			return nil, ParseStatus{}, err
+		}
+		if _, err := buf.WriteString(field); err != nil {
+			return nil, ParseStatus{}, err
+		}
+	}
+	if err := buf.Flush(); err != nil {
+		return nil, ParseStatus{}, err
+	}
+	var reply changeParseResponse
+	if err := w.out.Decode(&reply); err != nil {
+		return nil, ParseStatus{}, err
+	}
+	w.sequence++
+	if reply.Sequence != w.sequence || reply.Language != language || reply.Entities == nil ||
+		reply.Failures == nil || reply.Warnings == nil || len(reply.Failures)+len(reply.Warnings) > 1 {
+		return nil, ParseStatus{}, errors.New("invalid --parse-v2 response")
+	}
+	var status ParseStatus
+	for _, d := range append(reply.Failures, reply.Warnings...) {
+		depth := d.Code == "E_PARSE_DEPTH_EXCEEDED"
+		status = ParseStatus{ParseError: true, Code: d.Code, Detail: d.Detail, Partial: depth || d.Code == "E_UNSUPPORTED_LANGUAGE",
+			DepthExceeded: depth || strings.Contains(d.Detail, "AST nesting also exceeded"),
+			GrammarGap:    d.Code == GoGrammarGapCode}
+	}
+	var entities []Entity
+	if len(reply.Entities) > 0 {
+		entities = make([]Entity, len(reply.Entities))
+	}
+	for i, item := range reply.Entities {
+		e := item.Entity
+		e.declarationLine = item.DeclarationLine
+		e.Local, e.bodyless = item.Local, item.Bodyless
+		e.sourceStartByte, e.sourceEndByte, e.nameLine = item.Start, item.End, item.NameLine
+		e.parameterNames, e.parameterNamesKnown = item.Parameters, item.Parameters != nil
+		if item.Types != nil {
+			e.paramTypeText, e.returnTypeText, e.signatureTypesKnown = item.Types[0], item.Types[1], true
+		}
+		if cpp := item.CPP; cpp != nil {
+			e.cLinkage, e.cPlusPlusOwners, e.cPlusPlusDefinitionName = cpp.CLinkage, cpp.Owners, cpp.DefinitionName
+		}
+		if language == "Julia" && item.Start >= 0 && item.Start < item.End && item.End <= len(content) {
+			e.similaritySource = content[item.Start:item.End]
+		}
+		entities[i] = e
+	}
+	return entities, status, nil
+}

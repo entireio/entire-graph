@@ -158,10 +158,10 @@ const (
 // HeadKeyWithoutGit digests, without running git, the on-disk inputs that decide HEAD's tree and
 // the HeadIndexEntries of repo: .git/HEAD, the loose ref it names (or, when that is absent, the
 // packed-refs header, the ref's line and its peeled line), .git/config (remote URLs and the
-// checkout scope), the repo's .graphignore, .git/shallow (which bounds the ancestor walk), and the
-// resolved max-files cap. The caller adds what
-// else keys its answer (the repo and cache paths, the binary). Contents are hashed rather than
-// statted, so a same-size rewrite within one mtime tick still changes the key. Git's user and
+// checkout scope), the repo's .graphignore, .git/shallow (which bounds the ancestor walk), the
+// engine selection and the resolved max-files cap. The caller adds what
+// else keys its answer (the repo and cache paths, the binary). Repository inputs are hashed
+// by content. Only the companion uses metadata (see writeHeadEngineKey). Git's user and
 // system config are not inputs: gitutil runs git with both set to /dev/null.
 //
 // unborn reports that HEAD names a ref with no loose file and no packed-refs line.
@@ -197,6 +197,9 @@ func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
 	}
 
 	hash := sha256.New()
+	if !writeHeadEngineKey(hash) {
+		return "", false, false
+	}
 	writeCacheKeyString(hash, "max-files", strconv.Itoa(resolveMaxSourceFiles(0)))
 	head, present, ok := readHeadKeyInput(root, filepath.Join(".git", "HEAD"))
 	if !ok || !present {
@@ -236,6 +239,40 @@ func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
 	}
 	writeHeadKeyInput(hash, "shallow", shallow, present)
 	return hex.EncodeToString(hash.Sum(nil)), unborn, true
+}
+
+// writeHeadEngineKey keeps a status line hit independent of the companion's
+// size. Check the open file's identity to catch atomic upgrades even when size
+// and mtime are preserved. An in-place edit preserving both can leave the
+// displayed index state stale. Actual snapshot, store and record keys always
+// use the content digest, computed once per transaction on the full path.
+func writeHeadEngineKey(hash io.Writer) bool {
+	path, err := rustEnginePath()
+	if err != nil {
+		return false
+	}
+	if path == "" {
+		return true
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	_, device, inode, ok := openedFileIdentity(file, info)
+	if !ok {
+		return false
+	}
+	writeCacheKeyString(hash, "rust-path", path)
+	writeCacheKeyString(hash, "rust-device", strconv.FormatUint(device, 10))
+	writeCacheKeyString(hash, "rust-inode", strconv.FormatUint(inode, 10))
+	writeCacheKeyString(hash, "rust-size", strconv.FormatInt(info.Size(), 10))
+	writeCacheKeyString(hash, "rust-mtime", strconv.FormatInt(info.ModTime().UnixNano(), 10))
+	return true
 }
 
 // configNeedsGit reports whether a .git/config uses something the key cannot follow without git:
@@ -372,7 +409,7 @@ func openHeadKeyInput(root *os.Root, name string, limit int64) (*os.File, bool) 
 	opened, err := file.Stat()
 	if err == nil && os.SameFile(info, opened) && opened.Size() <= limit {
 		if regular, err := openedFileIsRegular(file, opened); err == nil && regular {
-			if links, known := openedFileLinkCount(file, opened); known && links == 1 {
+			if links, _, _, known := openedFileIdentity(file, opened); known && links == 1 {
 				return file, true
 			}
 		}

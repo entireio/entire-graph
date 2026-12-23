@@ -7,12 +7,11 @@ import (
 	"syscall"
 )
 
-// openedFileLinkCount is the number of names the open file has, from the FileInfo the caller already
-// took of it.
-func openedFileLinkCount(_ *os.File, info os.FileInfo) (uint64, bool) {
+// openedFileIdentity returns the link count and the device/inode pair of the open file.
+func openedFileIdentity(_ *os.File, info os.FileInfo) (links, device, inode uint64, ok bool) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return 0, false
+		return 0, 0, 0, false
 	}
-	return uint64(stat.Nlink), true //nolint:unconvert // Nlink is narrower than uint64 on some platforms
+	return uint64(stat.Nlink), uint64(stat.Dev), uint64(stat.Ino), true //nolint:unconvert // Field widths vary across platforms.
 }

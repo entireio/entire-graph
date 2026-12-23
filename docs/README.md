@@ -33,7 +33,8 @@ authoritative in `entire graph capabilities --json`.
 | [ADR 0001](adr/0001-ga-schema-contract.md) | Accepted `1.x` schema compatibility contract |
 | [ADR 0002](adr/0002-committed-tree-cache-key.md) | Accepted committed-tree cache-key decision; authoritative for committed-tree cache identity |
 | [ADR 0003](adr/0003-working-tree-search-snapshot-cache.md) | Superseded clean-tree search-snapshot reuse decision |
-| [ADR 0004](adr/0004-working-tree-cache-security-boundary.md) | Accepted working-tree cache bypass security decision; authoritative for working-tree eligibility |
+| [ADR 0004](adr/0004-working-tree-cache-security-boundary.md) | Working-tree cache security boundary |
+| [ADR 0005](adr/0005-verified-working-tree-reuse.md) | Verified reuse of committed search snapshots |
 
 Completed plans, superseded references, branch diaries, and point-in-time proof
 logs are listed in the [archive](archive/README.md). Archived documents are kept
@@ -49,6 +50,6 @@ here and are not normative either.
 | Languages, profiles, and relation types | `entire graph capabilities --json` |
 | Provider schema | [ADR 0001](adr/0001-ga-schema-contract.md), [snapshot format](snapshot-format.md), and `internal/sem/provider.go` |
 | Committed-tree cache identity | [ADR 0002](adr/0002-committed-tree-cache-key.md) and the cache implementations under `internal/sem/` |
-| Working-tree cache eligibility | [ADR 0004](adr/0004-working-tree-cache-security-boundary.md) and `internal/sem/search_cache.go` |
+| Working-tree cache eligibility | [ADR 0005](adr/0005-verified-working-tree-reuse.md) and `internal/sem/search_worktree.go` |
 | Agent activation behavior | [Agent activation](agents.md), verified against the installed release |
 | Benchmark behavior | [Benchmarks](benchmarks.md), `bench/README.md`, and `cmd/graph-bench` |

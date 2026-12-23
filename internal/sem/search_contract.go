@@ -46,7 +46,7 @@ func buildSearchContractContext(
 	anchors []SymbolRecord,
 	q searchQuery,
 	relations []RelationRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	read contentReader,
 	includeCard bool,

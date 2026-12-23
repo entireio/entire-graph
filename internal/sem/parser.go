@@ -414,6 +414,29 @@ func parseStoppedStatus(ctx context.Context, where string) ParseStatus {
 	}
 }
 
+// rawParserLanguage resolves the content-sensitive language of a raw parse.
+// Both change-analysis engines use it, including on an absent side of a diff.
+func rawParserLanguage(path, content string) (languageSpec, bool) {
+	spec, ok := languageForContent(path, content)
+	if !ok {
+		return languageSpec{}, false
+	}
+	if spec.language == "Kustomize" && looksLikeFluxKustomizationManifest(content) {
+		spec = treeSitterLanguages[".yaml"]
+	}
+	if strings.EqualFold(filepath.Ext(path), ".h") && looksLikeObjectiveC(content) {
+		// Objective-C classes are canonically anchored at their .h header
+		// (`@interface Foo : NSObject` lives there; the .m holds the
+		// @implementation), so sniffed headers parse with the vendored
+		// tree-sitter-objc grammar like .m files instead of falling back to
+		// inventory. Headers that don't sniff keep the C/C++ routing below.
+		spec = treeSitterLanguages[".m"]
+	} else if strings.EqualFold(filepath.Ext(path), ".h") && looksLikeCPlusPlusHeader(content) {
+		spec = treeSitterLanguages[".hpp"]
+	}
+	return spec, true
+}
+
 // ParseWithStatusCtx is ParseWithStatus under a caller deadline. Both halves of
 // the per-file cost observe ctx: the tree-sitter parse (whose 5s internal cap is
 // now derived from ctx rather than from context.Background, so an expiring budget
@@ -421,7 +444,7 @@ func parseStoppedStatus(ctx context.Context, where string) ParseStatus {
 // larger term — it is superlinear in nesting depth and, before ctx reached it,
 // could run for minutes on one pathological file with nothing able to stop it.
 func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content string) ([]Entity, string, ParseStatus) {
-	spec, ok := languageForContent(path, content)
+	spec, ok := rawParserLanguage(path, content)
 	if !ok {
 		return nil, "", ParseStatus{}
 	}
@@ -439,19 +462,6 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 			}
 			return entities, language, status
 		}
-	}
-	if spec.language == "Kustomize" && looksLikeFluxKustomizationManifest(content) {
-		spec = treeSitterLanguages[".yaml"]
-	}
-	if strings.EqualFold(filepath.Ext(path), ".h") && looksLikeObjectiveC(content) {
-		// Objective-C classes are canonically anchored at their .h header
-		// (`@interface Foo : NSObject` lives there; the .m holds the
-		// @implementation), so sniffed headers parse with the vendored
-		// tree-sitter-objc grammar like .m files instead of falling back to
-		// inventory. Headers that don't sniff keep the C/C++ routing below.
-		spec = treeSitterLanguages[".m"]
-	} else if strings.EqualFold(filepath.Ext(path), ".h") && looksLikeCPlusPlusHeader(content) {
-		spec = treeSitterLanguages[".hpp"]
 	}
 	flowJS := false
 	if spec.language == "JavaScript" && looksLikeFlowJavaScript(content) {
@@ -537,8 +547,11 @@ func parseWithSpec(ctx context.Context, path, content string, spec languageSpec,
 		entitySrc = []byte(original)
 		entityLineOffset = lineOffset
 	}
+	badIndexHint := -1
 	if spec.language == "SQL" {
-		parseSrc = []byte(maskPostgresUnsupportedSyntax(ctx, content))
+		var sql string
+		sql, badIndexHint = preparePostgresSource(ctx, content)
+		parseSrc = []byte(sql)
 	}
 	if spec.language == "C" {
 		parseSrc = []byte(maskCUnsupportedSyntax(content))
@@ -693,6 +706,9 @@ func parseWithSpec(ctx context.Context, path, content string, spec languageSpec,
 		entities = appendMissingEntities(entities, javascriptAssignmentMethodEntities(content)...)
 		entities = appendMissingEntities(entities, javascriptDefaultExportEntities(path, content)...)
 		entities = append(entities, graphqlResolverEntities(path, content)...)
+		if mayHaveVueDeclarations(path, content) {
+			entities = vueScriptDeclarations(root, entitySrc, isVuePath(path), entities)
+		}
 	}
 	if stopped(stop) {
 		return nil, spec.language, parseStoppedStatus(ctx, "supplemental entity recovery")
@@ -771,6 +787,8 @@ func parseWithSpec(ctx context.Context, path, content string, spec languageSpec,
 	})
 	status := ParseStatus{}
 	switch {
+	case badIndexHint >= 0 && !root.HasError() && !depthExceeded:
+		status = ParseStatus{ParseError: true, Code: "E_PARSE_ERROR", Detail: fmt.Sprintf("invalid index hint at byte %d", badIndexHint)}
 	case depthExceeded && root.HasError():
 		// BOTH too deep and malformed. Truncation alone is a partial result,
 		// but a malformed tree is not: the entities recovered from it may be
@@ -805,6 +823,8 @@ func parseWithSpec(ctx context.Context, path, content string, spec languageSpec,
 			Code:          "E_PARSE_DEPTH_EXCEEDED",
 			Detail:        fmt.Sprintf("AST nesting exceeded the %d-level walk limit; declarations nested deeper than that were not extracted", maxParseWalkDepth),
 		}
+	case root.HasError() && spec.language == "Kotlin" && kotlinMissingMemberSeparators(parseCtx, parser, root, parseSrc):
+		// The complete original tree is safe to use.
 	case root.HasError():
 		status = ParseStatus{ParseError: true, Code: "E_PARSE_ERROR", Detail: parseErrorDetailWithLineOffset(root, entitySrc, entityLineOffset)}
 		// Every consumer turns this status into its diagnostic, so deciding the
@@ -4629,7 +4649,9 @@ func fastCFamilyTypeEntities(lines, originalLines []string, stop func() bool) []
 			}
 			seen[key] = true
 			end := fastCFamilyStatementEnd(lines, i, stop)
-			entities = append(entities, fastCFamilyEntity(kind, name, i+1, end, originalLines))
+			// This kind is a regexp capture into the stripped file. Other
+			// callers pass a literal kind.
+			entities = append(entities, fastCFamilyEntity(strings.Clone(kind), name, i+1, end, originalLines))
 		}
 		if !strings.HasPrefix(trimmed, "typedef ") {
 			continue
@@ -4788,10 +4810,17 @@ func fastCFamilyEntity(kind, name string, startLine, endLine int, lines []string
 	if signature == "" {
 		signature = kind + " " + name
 	}
+	// Regexp captures can pin the entire stripped file or a long pending
+	// statement. A one-field signature also aliases the original file:
+	// normalize joins fields with spaces and Join returns a lone field as is.
+	signature = normalize(signature)
+	if !strings.Contains(signature, " ") {
+		signature = strings.Clone(signature)
+	}
 	return Entity{
 		Kind:        kind,
-		Name:        name,
-		Signature:   normalize(signature),
+		Name:        strings.Clone(name),
+		Signature:   signature,
 		StartLine:   startLine,
 		EndLine:     maxInt(startLine, endLine),
 		BodyHash:    "",
@@ -4969,6 +4998,13 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 		}
 		if entity.Kind == "function" || entity.Kind == "method" {
 			if language == "JavaScript" || language == "TypeScript" {
+				if node.Type() == "method_definition" {
+					if body := node.Parent(); validNode(body) && body.Type() == "object" {
+						if decl := body.Parent(); validNode(decl) && decl.Type() == "variable_declarator" {
+							entity.jsObjectOwner = decl.StartByte()
+						}
+					}
+				}
 				entity.parameterNames = jsEntityParameterNames(node, src)
 				entity.parameterNamesKnown = true
 			} else if names, known := astParameterNames(node, src); known {
@@ -4986,6 +5022,9 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 		}
 		if inFunc && (entity.Kind == "function" || entity.Kind == "method") {
 			entity.Local = true // nested inside another function
+			if entity.Kind == "function" && (language == "JavaScript" || language == "TypeScript") {
+				entity.jsBlock = enclosingJSBlock(node)
+			}
 		}
 		*entities = append(*entities, entity)
 		// A C/C++ typedef can bind several names at once; entityFromNode
@@ -7622,9 +7661,13 @@ var postgresAlterOperatorPattern = regexp.MustCompile(`(?is)\balter\s+operator\s
 var postgresAlterOperatorGenericPattern = regexp.MustCompile(`(?is)\balter\s+operator\s+[^\s(]+\s*\([^)]*\)[^;]*;`)
 var postgresForeignAndTriggerDDLPattern = regexp.MustCompile(`(?is)\b(?:create|alter|drop)\s+(?:foreign\s+data\s+wrapper|server|user\s+mapping|event\s+trigger|publication|subscription)\b[^;]*;`)
 var postgresAlterTextSearchPattern = regexp.MustCompile(`(?is)\balter\s+text\s+search\s+(?:configuration|dictionary|parser|template)\b[^;]*;`)
-var postgresCommentOnObjectPattern = regexp.MustCompile(`(?is)\bcomment\s+on\s+(?:access\s+method|operator(?:\s+(?:family|class))?|aggregate|type|domain|collation|text\s+search\s+\w+|transform|extension|cast|function|procedure|language|server|publication|subscription)\b[^;]*;`)
+var postgresCommentOnObjectPattern = regexp.MustCompile(`(?is)\bcomment\s+on\s+(?:(?:access\s+method|operator(?:\s+(?:family|class))?|aggregate|type|domain|collation|text\s+search\s+\w+|transform|extension|cast|function|procedure|language|server|publication|subscription)\b[^;]*|(?:constraint|conversion|policy|rule|statistics|event\s+trigger|foreign\s+(?:data\s+wrapper|table)|large\s+object|procedural\s+language|routine)\s+[^;\s][^;]*?\s+is\s+(?:null|(?:e|u&)?'\s*'|\$[a-z_0-9]*\$\s*\$[a-z_0-9]*\$)\s*);`)
 
 func maskPostgresUnsupportedSyntax(ctx context.Context, content string) string {
+	masked, _ := preparePostgresSource(ctx, content)
+	return masked
+}
+func preparePostgresSource(ctx context.Context, content string) (string, int) {
 	// Use the SQL-aware comment stripper instead of raw comment regexes so `--`
 	// and `/* ... */` inside string or dollar-quoted literals remain ordinary
 	// literal content in the parse source.
@@ -7673,6 +7716,7 @@ func maskPostgresUnsupportedSyntax(ctx context.Context, content string) string {
 	// particular, CHECK text in defaults and parentheses in quoted values must
 	// not change the boundary of a real constraint.
 	clauseSearch := maskSQLLiteralContentsForSearch(search)
+	badIndexHint := maskCockroachSyntax(masked, clauseSearch)
 	maskPostgresIdentityColumns(masked, clauseSearch)
 	maskPostgresCheckConstraints(masked, clauseSearch)
 	for _, loc := range postgresCreateFunctionPattern.FindAllStringIndex(search, -1) {
@@ -7709,6 +7753,11 @@ func maskPostgresUnsupportedSyntax(ctx context.Context, content string) string {
 		maskBytesPreservingNewlines(masked, loc[0], loc[1])
 	}
 	for _, loc := range postgresExtschemaPlaceholderPattern.FindAllStringIndex(search, -1) {
+		// A placeholder starts a token. Replacing the middle of t@idx@other
+		// would silently turn a malformed index reference into a valid name.
+		if !postgresClauseKeywordStart(search, loc[0]) || (loc[0] > 0 && search[loc[0]-1] == '"') {
+			continue
+		}
 		replaceBytesPreservingWidth(masked, loc[0], loc[1], strings.Repeat("a", loc[1]-loc[0]))
 	}
 	for _, loc := range postgresCreateDomainCastPattern.FindAllStringIndex(search, -1) {
@@ -7796,7 +7845,7 @@ func maskPostgresUnsupportedSyntax(ctx context.Context, content string) string {
 		maskBytesPreservingNewlines(masked, start, end)
 		offset = end
 	}
-	return string(masked)
+	return string(masked), badIndexHint
 }
 
 // maskPostgresDoBlocks projects static DDL out of dollar-quoted anonymous
@@ -9262,6 +9311,20 @@ func javascriptExportedVariableEntities(content string, stop func() bool) []Enti
 // its signature.
 var jsDefaultExportPattern = regexp.MustCompile(`(?m)^[ \t]*export\s+default\s+(async\s+)?(function\s*\*?\s*\(|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|class\s*\{)`)
 
+// Declaration extraction and import resolution use the same synthetic
+// name, including the first-dot rule for files such as loader.worker.ts.
+func jsAnonymousDefault(path, stripped string) (string, []int) {
+	loc := jsDefaultExportPattern.FindStringSubmatchIndex(stripped)
+	if loc == nil {
+		return "", nil
+	}
+	base := filepath.Base(path)
+	if dot := strings.IndexByte(base, '.'); dot > 0 {
+		base = base[:dot]
+	}
+	return base, loc
+}
+
 func javascriptDefaultExportEntities(path, content string) []Entity {
 	// Match on comment- and literal-stripped source, exactly as the SQL regex
 	// fallbacks above do and for the same reason: this pattern is line-anchored
@@ -9273,14 +9336,7 @@ func javascriptDefaultExportEntities(path, content string) []Entity {
 	// index the ORIGINAL content and the signature, block and hashes are cut
 	// from real source.
 	stripped := stripCodeLiteralsAndComments(content)
-	loc := jsDefaultExportPattern.FindStringSubmatchIndex(stripped)
-	if loc == nil {
-		return nil
-	}
-	base := filepath.Base(path)
-	if dot := strings.IndexByte(base, '.'); dot > 0 {
-		base = base[:dot]
-	}
+	base, loc := jsAnonymousDefault(path, stripped)
 	if base == "" {
 		return nil
 	}
@@ -11171,4 +11227,46 @@ func entityFingerprintSource(entity Entity, block string) string {
 func hash(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])[:16]
+}
+
+// The Kotlin grammar expects a hidden automatic semicolon even between a
+// complete member and the closing class brace. Validate that boundary with
+// one retry, keeping all entities and byte offsets from the original tree.
+func kotlinMissingMemberSeparators(ctx context.Context, parser *sitter.Parser, root *sitter.Node, src []byte) bool {
+	var patched []byte
+	last := 0
+	var visit func(*sitter.Node, int)
+	visit = func(node *sitter.Node, depth int) {
+		if depth >= maxParseWalkDepth || !node.HasError() || ctx.Err() != nil {
+			return
+		}
+		for i := 0; i < int(node.NamedChildCount()); i++ {
+			visit(node.NamedChild(i), depth+1)
+		}
+		if node.Type() != "class_body" || node.ChildCount() < 3 {
+			return
+		}
+		close := node.Child(int(node.ChildCount()) - 1)
+		i := int(node.ChildCount()) - 2
+		for i > 0 && node.Child(i).Type() == "multiline_comment" {
+			i--
+		}
+		member := node.Child(i)
+		if close.Type() != "}" || close.IsMissing() || member.Type() != "function_declaration" || member.HasError() || member.EndPoint().Row != close.StartPoint().Row {
+			return
+		}
+		at := int(member.EndByte())
+		patched = append(patched, src[last:at]...)
+		patched = append(patched, ';')
+		last = at
+	}
+	visit(root, 0)
+	if last == 0 || ctx.Err() != nil {
+		return false
+	}
+	next, err := parser.ParseCtx(ctx, nil, append(patched, src[last:]...))
+	if next != nil {
+		defer next.Close()
+	}
+	return err == nil && next != nil && validNode(next.RootNode()) && !next.RootNode().HasError()
 }

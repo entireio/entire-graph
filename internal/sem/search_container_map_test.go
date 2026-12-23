@@ -355,7 +355,7 @@ func TestBuildSearchContainerMap(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
-			got := buildSearchContainerMap(testCase.results, byID, byFile, read)
+			got := buildSearchContainerMap(testCase.results, testSearchSymbolIndex(byID), byFile, read)
 			if testCase.wantNil {
 				if got != nil {
 					t.Fatalf("expected no map, got %+v", got)
@@ -405,7 +405,7 @@ func TestSearchContainerMapPrintsNoSource(t *testing.T) {
 	}, "\n")
 	containerMap := buildSearchContainerMap(
 		[]SearchResult{{Rank: 1, FilePath: "Agg.java", StartLine: 46, EndLine: 58, FocusLine: 50, SymbolID: "m4"}},
-		byID, map[string][]SymbolRecord{"Agg.java": symbols}, fixtureReader("Agg.java", source),
+		testSearchSymbolIndex(byID), map[string][]SymbolRecord{"Agg.java": symbols}, fixtureReader("Agg.java", source),
 	)
 	if containerMap == nil {
 		t.Fatal("expected a map")

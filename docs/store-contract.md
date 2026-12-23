@@ -101,6 +101,15 @@ therefore watch three inputs: the HEAD tree, the provider version from
 `entire graph version --json`, and a hash of the ignore files it passes
 (`--ignore-file`) plus `.graphignore`. The other terms are fixed per caller.
 
+## File-level test suggestions
+
+For Jest and Vitest, `graph context` can return a `tests` entry with
+`kind: "file"` for a `TESTS` edge. Both inline and named test callbacks use
+the spec file's ID and path. The line range identifies the call that exercised
+the symbol, which can be inside a named function declared elsewhere in the
+same file. Direct store readers can match these sources against the file
+records.
+
 ## Ancestor fallback for `graph context`
 
 Feature-detect it first: `entire graph capabilities --json` reports

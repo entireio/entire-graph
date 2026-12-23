@@ -160,7 +160,11 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 	policyWarnings := indexPolicyChangeWarnings(policySource, basePolicy)
 	changed = admitChangedFiles(changed, basePolicy, headPolicy)
 	emitProgress("parse", 0, len(changed))
-	parser := TreeSitterParser{}
+	parser, err := newChangeParser(ctx, deadline)
+	if err != nil {
+		return Result{}, err
+	}
+	defer parser.abort()
 	baseReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedBase, maxDiffFileBytes)
 	headReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedHead, maxDiffFileBytes)
 	baseReader.SetDeadline(deadline)
@@ -473,11 +477,25 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if out, stop := abandon(); stop {
 			return out
 		}
-		beforeEntities, beforeLanguage, beforeStatus := parser.ParseWithStatus(oldPath, before)
+		beforeEntities, beforeLanguage, beforeStatus, parseErr := parser.parse(workerCtx, oldPath, before)
+		if parseErr != nil {
+			if out, stop := abandon(); stop {
+				return out
+			}
+			scan.err = parseErr
+			return scan
+		}
 		if out, stop := abandon(); stop {
 			return out
 		}
-		afterEntities, afterLanguage, afterStatus := parser.ParseWithStatus(path, after)
+		afterEntities, afterLanguage, afterStatus, parseErr := parser.parse(workerCtx, path, after)
+		if parseErr != nil {
+			if out, stop := abandon(); stop {
+				return out
+			}
+			scan.err = parseErr
+			return scan
+		}
 		// The head side names the file as it now is, and a rename can cross
 		// extensions: mod.js -> mod.ts is one file whose language changed with
 		// its path. The graph indexes the head path under the head parser's
@@ -731,6 +749,9 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if windowErr != nil && !errors.Is(windowErr, errAnalyzeParseStopped) {
 			return Result{}, windowErr
 		}
+	}
+	if err := parser.finish(); err != nil {
+		return Result{}, err
 	}
 	emitProgress("parse", len(changed), len(changed))
 	baseCloseErr := baseReader.Close()

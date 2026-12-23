@@ -391,7 +391,7 @@ func TestPlanSearchEnclosuresPadsAnAlreadyCompleteBody(t *testing.T) {
 		SnippetStartLine: 40, SnippetEndLine: 44, SymbolID: symbol.ID,
 	}
 
-	got := planSearchEnclosures([]SearchResult{result}, byID, nil, reader, 0, 10, 0, 0, 0, false)
+	got := planSearchEnclosures([]SearchResult{result}, testSearchSymbolIndex(byID), nil, reader, 0, 10, 0, 0, 0, false)
 	if !got[0].available() {
 		t.Fatal("--enclosure-context-lines produced no enclosure for a body the snippet already covered")
 	}
@@ -404,7 +404,7 @@ func TestPlanSearchEnclosuresPadsAnAlreadyCompleteBody(t *testing.T) {
 
 	// Without a margin the short-circuit still holds: there is nothing to gain, and no bytes are
 	// spent. This is what keeps the default payload byte-identical.
-	if plain := planSearchEnclosures([]SearchResult{result}, byID, nil, reader, 0, 0, 0, 0, 0, false); plain[0].available() {
+	if plain := planSearchEnclosures([]SearchResult{result}, testSearchSymbolIndex(byID), nil, reader, 0, 0, 0, 0, 0, false); plain[0].available() {
 		t.Fatalf("an unpadded complete body was upgraded anyway: %+v", plain[0])
 	}
 }

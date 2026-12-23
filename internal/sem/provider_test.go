@@ -10023,7 +10023,7 @@ func (as *authStore) IsAdminPermitted(info *Info) error { return nil }
 	}
 }
 
-func TestGoInterfaceReturnedCallStaysUnresolvedWhenMethodNameAmbiguous(t *testing.T) {
+func TestGoInterfaceReturnedCallCarriesBothMatchingImplementations(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "go.mod", "module example.com/etcdlike\n\ngo 1.21\n")
 	writeFile(t, repo, "server/server.go", `package server
@@ -10056,12 +10056,9 @@ func (as *authStore) Close() error { return nil }
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Two methods named Close exist, so the conservative unique-name subset
-	// must not guess between them.
-	for _, r := range snapshot.Relations {
-		if r.Type == "CALLS" && lastSegment(r.FromID) == "Server.shutdown" &&
-			(lastSegment(r.ToID) == "authStore.Close" || lastSegment(r.ToID) == "Server.Close") {
-			t.Fatalf("ambiguous interface method call must stay unresolved, got %s -> %s (%s)", r.FromID, r.ToID, r.Reason)
+	for _, name := range []string{"AuthStore.Close", "authStore.Close", "Server.Close"} {
+		if !hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Server.shutdown", name, "type_inferred") {
+			t.Errorf("missing inferred call to %s", name)
 		}
 	}
 }
@@ -12546,6 +12543,9 @@ func Check(token string) bool {
 	}
 
 	// Header advertises the optional features and a completeness breakdown.
+	if !contains(snapshot.Header.SchemaFeatures, "tests_file_source") {
+		t.Fatalf("schema_features missing tests_file_source: %#v", snapshot.Header.SchemaFeatures)
+	}
 	if !contains(snapshot.Header.SchemaFeatures, "relation_resolution") {
 		t.Fatalf("schema_features missing relation_resolution: %#v", snapshot.Header.SchemaFeatures)
 	}

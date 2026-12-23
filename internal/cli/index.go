@@ -19,10 +19,8 @@ type indexFlags struct {
 	Format       string
 	IgnoreFiles  []string
 	IncludeFiles []string
-	// Report is where to write the human-readable GRAPH_REPORT.md rendering of the
-	// snapshot this run built or loaded. Empty writes no report. It rides on index
-	// rather than on a command of its own because index is already the command that
-	// materializes a whole committed-tree snapshot for a human to act on.
+	// Report is the optional path for the Markdown report. Only this
+	// mode collects symbol-kind and file counts during indexing.
 	Report string
 	// Force rebuilds the committed-tree snapshot from scratch and overwrites the
 	// cache entry even when a valid one already exists for this tree.
@@ -121,18 +119,25 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		}
 	}
 	started := time.Now()
-	snapshot, cacheHit, err := sem.PreindexProviderSnapshot(ctx, repo, opts.Version, snapOptions, cacheDir)
+	var header sem.SnapshotHeader
+	var cacheHit bool
+	var counts sem.IndexSymbolCounts
+	if flags.Report == "" {
+		header, cacheHit, err = sem.PreindexProviderSummary(ctx, repo, opts.Version, snapOptions, cacheDir)
+	} else {
+		header, cacheHit, err = sem.PreindexProviderReport(ctx, repo, opts.Version, snapOptions, cacheDir, &counts)
+	}
 	if bar != nil {
 		bar.clear()
 	}
 	if err != nil {
 		return err
 	}
-	warnings := snapshot.Header.Warnings
+	warnings := header.Warnings
 	if warnings == nil {
 		warnings = []sem.ProviderWarning{}
 	}
-	partialFailures := snapshot.Header.PartialFailures
+	partialFailures := header.PartialFailures
 	if partialFailures == nil {
 		partialFailures = []sem.PartialFailure{}
 	}
@@ -140,16 +145,16 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		FormatVersion:   1,
 		Provider:        sem.ProviderName,
 		ProviderVersion: opts.Version,
-		RepoRoot:        snapshot.Header.RepoRoot,
-		Commit:          snapshot.Header.Commit,
-		Tree:            snapshot.Header.Tree,
-		Profile:         snapshot.Header.Profile,
+		RepoRoot:        header.RepoRoot,
+		Commit:          header.Commit,
+		Tree:            header.Tree,
+		Profile:         header.Profile,
 		IndexCacheHit:   cacheHit,
 		IndexLatencyMS:  time.Since(started).Milliseconds(),
-		Counts:          snapshot.Header.Stats,
+		Counts:          header.Stats,
 		Warnings:        warnings,
 		PartialFailures: partialFailures,
-		Completeness:    snapshot.Header.Completeness,
+		Completeness:    header.Completeness,
 	}
 	if health {
 		return writeHealth(opts.Stdout, response, outputText, flags.Force)
@@ -160,7 +165,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		// under the control of the scanned repository, which may have committed a
 		// symlink there. ctx is passed because the boundary is the checkout's git
 		// top level, which --repo does not have to name. See outputpath.go.
-		if err := writeOutputFile(ctx, repo, flags.Report, []byte(renderGraphReport(snapshot)), 0o644); err != nil {
+		if err := writeOutputFile(ctx, repo, flags.Report, []byte(renderGraphReport(header, counts)), 0o644); err != nil {
 			return fmt.Errorf("write graph report %q: %w", flags.Report, err)
 		}
 	}

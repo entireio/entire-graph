@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sync"
 )
 
 // capturedIgnoreFile is one immutable input to the ignore policy used by a
@@ -77,6 +78,9 @@ func CaptureProviderCachePolicy(repo string, options ProviderSnapshotOptions) (P
 		return ProviderSnapshotOptions{}, err
 	}
 	options.cachePolicy = policy
+	// Compute on first use only. Each new transaction must detect executable
+	// replacements, so the digest never outlives the captured options.
+	options.engineDigest = sync.OnceValues(cacheEngineDigest)
 	return options, nil
 }
 

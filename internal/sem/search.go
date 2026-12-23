@@ -60,6 +60,10 @@ const (
 // SearchOptions controls local issue-to-code retrieval. Search reads the same
 // HEAD/worktree view and ignore rules as provider snapshots.
 type SearchOptions struct {
+	// Ranking is "current" (also the zero value) or experimental "graph".
+	Ranking           string
+	RankingComponents bool // include per-result score diagnostics for JSON
+	overlay           *verifiedWorktree
 	Worktree          bool
 	IgnoreFiles       []string
 	IncludeFiles      []string
@@ -96,6 +100,8 @@ type SearchOptions struct {
 	// standard cold default may widen adaptively; explicit and TopK-adaptive
 	// MaxIndexedFiles values remain exact compatibility limits.
 	progressivePreselection bool
+	eagerGraph              bool              // retry after a failed on-demand store read
+	verified                *verifiedWorktree // exact policy and limits for the committed path
 	// explicitMaxIndexedFiles is internal: the caller set MaxIndexedFiles. That limit is
 	// an exact one the caller chose, so preselection reports no confidence for its cut.
 	// A TopK-adaptive limit is not explicit.
@@ -113,10 +119,9 @@ type SearchOptions struct {
 	// cold-complete selection the loader refused (errColdCompleteUnavailable): it
 	// selects with the bounded content scan and does not attempt the complete
 	// build again, which is what a cold query did before the warm route existed.
-	// coldCompleteRetryLatency is the refused attempt's wall time, charged to this
-	// attempt's index and total latency.
-	coldCompleteUnavailable  bool
-	coldCompleteRetryLatency time.Duration
+	coldCompleteUnavailable bool
+	// Include prior verification and refused attempts in index and total latency.
+	priorIndexLatency time.Duration
 	// afterCachePolicyCapture is a deterministic test seam for policy-file
 	// mutation between transaction capture and the first cache lookup. It is
 	// deliberately unexported and nil in production.
@@ -293,14 +298,15 @@ type SearchPassage struct {
 
 // SearchResult is a ranked source region suitable for direct agent context.
 type SearchResult struct {
-	Rank             int     `json:"rank"`
-	Score            float64 `json:"score"`
-	FilePath         string  `json:"file_path"`
-	StartLine        int     `json:"start_line"`
-	EndLine          int     `json:"end_line"`
-	FocusLine        int     `json:"focus_line"`
-	SnippetStartLine int     `json:"snippet_start_line"`
-	SnippetEndLine   int     `json:"snippet_end_line"`
+	Ranking          *SearchRankingComponents `json:"ranking,omitempty"`
+	Rank             int                      `json:"rank"`
+	Score            float64                  `json:"score"`
+	FilePath         string                   `json:"file_path"`
+	StartLine        int                      `json:"start_line"`
+	EndLine          int                      `json:"end_line"`
+	FocusLine        int                      `json:"focus_line"`
+	SnippetStartLine int                      `json:"snippet_start_line"`
+	SnippetEndLine   int                      `json:"snippet_end_line"`
 	// SymbolStartLine/SymbolEndLine are the ENCLOSING symbol's true bounds, which differ from the
 	// snippet bounds whenever the body was elided (too long for the enclosure cap, or a bounded
 	// window). Without them a payload can say `main.c:578-583 symbol=umain` while `umain` actually
@@ -379,8 +385,10 @@ type SearchResult struct {
 }
 
 type SearchStats struct {
-	QueryConstraintsTruncated bool `json:"query_constraints_truncated,omitempty"`
-	FilesScanned              int  `json:"files_scanned"`
+	Overlay                   *OverlayStats             `json:"worktree_overlay,omitempty"`
+	Ranking                   *SearchRankingDiagnostics `json:"ranking,omitempty"`
+	QueryConstraintsTruncated bool                      `json:"query_constraints_truncated,omitempty"`
+	FilesScanned              int                       `json:"files_scanned"`
 	// RepoIgnoredFiles counts the files Git listed that the REPOSITORY's own
 	// ignore rules removed from this corpus before FilesScanned was taken. It sits
 	// beside FilesScanned deliberately: read alone, "scanned N files" invites the
@@ -992,6 +1000,9 @@ type searchQuery struct {
 	// unmatchable word cannot revoke a bonus the matchable ones earned.
 	// Populated by withCorpusPresence once document frequencies are known.
 	matchableWords []string
+	// A fused source scan knows only an upper bound on matchableWords until
+	// the last file. Keep potential exact matches even without other signals.
+	pendingWords []string
 	// identifierTokens holds the compaction of every raw token the caller wrote in
 	// identifier shape (mixed case, or containing `_` `.` `/` `:`). Such a token IS the
 	// caller naming a symbol, whatever else the query says around it.
@@ -999,6 +1010,8 @@ type searchQuery struct {
 }
 
 type searchCandidate struct {
+	// Only movable semantic hits in a pool with exact matches defer their blend.
+	deferredGraphRank *SearchRankingComponents
 	result            SearchResult
 	aliases           []string
 	termCounts        map[string]int
@@ -1139,9 +1152,50 @@ var sparseSearchStopWords = map[string]bool{
 // emits format_version 0, which a consumer cannot tell from "field absent".
 // This mirrors how AnalyzeGitRangeWithOptions stamps SchemaVersion.
 func SearchRepository(ctx context.Context, repo, providerVersion, query string, options SearchOptions) (SearchResponse, error) {
+	if options.Ranking != "" && options.Ranking != "current" && options.Ranking != "graph" {
+		return SearchResponse{}, errors.New("ranking must be current or graph")
+	}
+	if options.Worktree && !options.DisableCache && options.CacheDir != "" {
+		start := time.Now()
+		verified := compareWorktree(ctx, repo, ProviderSnapshotOptions{
+			Worktree: true, IgnoreFiles: options.IgnoreFiles, IncludeFiles: options.IncludeFiles,
+			Profile: options.Profile, MaxParseBytes: options.MaxParseBytes,
+		})
+		if verified != nil && len(verified.edited) > 0 {
+			options.overlay = verified
+		} else if verified != nil {
+			committed := options
+			committed.Worktree = false
+			committed.verified = verified
+			committed.priorIndexLatency += time.Since(start)
+			response, err := searchWithStoreFallback(ctx, repo, providerVersion, query, committed)
+			if err == nil && response.Commit == verified.commit && response.Tree == verified.tree {
+				return response, nil
+			}
+		}
+		options.DisableCache = true
+		options.priorIndexLatency += time.Since(start)
+	}
+	return searchWithStoreFallback(ctx, repo, providerVersion, query, options)
+}
+
+func searchWithStoreFallback(ctx context.Context, repo, providerVersion, query string, options SearchOptions) (SearchResponse, error) {
 	response, err := searchRepository(ctx, repo, providerVersion, query, options)
+	if errors.Is(err, errLazySearchGraph) {
+		if ctx.Err() != nil {
+			return SearchResponse{}, ctx.Err()
+		}
+		// A bad projection must never become a missing caller, symbol or edge.
+		// All resources from the first pass are closed before the eager retry.
+		options.eagerGraph = true
+		response, err = searchRepository(ctx, repo, providerVersion, query, options)
+	}
 	if err != nil {
 		return SearchResponse{}, err
+	}
+	if options.Ranking == "graph" && response.Stats.Ranking == nil {
+		// The no-hit path returns without constructing a snapshot.
+		response.Stats.Ranking = &SearchRankingDiagnostics{Fallback: "no_positive_seeds"}
 	}
 	response.FormatVersion = SearchFormatVersion
 	return response, nil
@@ -1194,7 +1248,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		options.Profile = ProfileFast
 	}
 	sparseQuery := buildSparseSearchQueryExpanded(query, q)
-	searchStarted := time.Now().Add(-options.coldCompleteRetryLatency)
+	searchStarted := time.Now().Add(-options.priorIndexLatency)
 	baseSnapshotOptions := ProviderSnapshotOptions{
 		NoNetwork:     true,
 		Worktree:      options.Worktree,
@@ -1205,7 +1259,15 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	searchCacheDisabled := options.DisableCache
 	if !options.Worktree && !searchCacheDisabled && options.CacheDir != "" {
-		capturedOptions, captureErr := CaptureProviderCachePolicy(repo, baseSnapshotOptions)
+		if options.verified != nil {
+			// CaptureProviderCachePolicy froze both policy and the resolved
+			// environment file limit. Keep the query's default fast profile.
+			verified := options.verified.options
+			verified.Profile = options.Profile
+			verified.NoNetwork = true
+			baseSnapshotOptions = verified
+		}
+		capturedOptions, captureErr := ensureProviderCachePolicy(repo, baseSnapshotOptions)
 		if captureErr != nil {
 			// Capturing retains every policy input at once and therefore has a
 			// stricter aggregate bound than sequential matcher construction. An
@@ -1234,13 +1296,16 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	indexStarted := time.Now()
 	if !options.Worktree && !searchCacheDisabled {
 		var err error
-		preindexBinding, preindexCacheHit, err = loadCachedCompleteSearchSnapshotBinding(
-			ctx, repo, providerVersion, baseSnapshotOptions, options.CacheDir,
+		preindexBinding, preindexCacheHit, err = loadSearchPreindex(
+			ctx, repo, providerVersion, baseSnapshotOptions, options.CacheDir, !options.eagerGraph,
 		)
 		if err != nil {
 			return SearchResponse{}, err
 		}
 		preindexedSnapshot = preindexBinding.snapshot
+		if preindexBinding.store != nil {
+			defer preindexBinding.store.db.Close()
+		}
 	}
 	if options.afterPreindexLoad != nil {
 		options.afterPreindexLoad()
@@ -1252,7 +1317,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	options.coldCompleteEligible = !preindexCacheHit && !options.Worktree && !searchCacheDisabled &&
 		options.CacheDir != "" && !explicitIndexedFileBound && !options.IndexAllFiles &&
 		!options.coldCompleteUnavailable
-	preindexLoadLatency := time.Since(indexStarted) + options.coldCompleteRetryLatency
+	preindexLoadLatency := time.Since(indexStarted) + options.priorIndexLatency
 	preselectStarted := time.Now()
 	selection, err := preselectSearchFiles(
 		ctx, repo, q, sparseQuery, options, baseSnapshotOptions, preindexedSnapshot, preindexCacheHit,
@@ -1313,7 +1378,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	selectedFiles := selection.files
 	var replayProvenancePaths []string
-	if options.Worktree || selection.commit == "" {
+	if options.Worktree || options.verified != nil || selection.commit == "" {
 		replayProvenancePaths = boundedWorktreeSearchReplayProvenance(selection.allFiles)
 	}
 	if len(selectedFiles) == 0 {
@@ -1344,6 +1409,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			}
 			completeness = cachedSnapshot.Header.Completeness
 			symbolsConsidered = len(cachedSnapshot.Symbols)
+			if preindexBinding.store != nil {
+				symbolsConsidered = cachedSnapshot.Header.Stats.Symbols
+			}
 		} else {
 			// No graph was built or loaded, so there is no file to weigh. State
 			// that with the same function every other path uses instead of
@@ -1411,6 +1479,18 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		derivedFromComplete = &header
 	}
 	snapshot, cacheHit := preindexedSnapshot, preindexCacheHit
+	// A store-backed probe contains only the inventory and refreshed history.
+	// An explicit exhaustive query can use this exact projection directly.
+	// Keep the full loader for local checkout ID rewrites and the default
+	// route where preselection happened to keep all files.
+	var graph *lazySearchGraph
+	if store := preindexBinding.store; store != nil && len(onlyFiles) == 0 {
+		if options.IndexAllFiles && store.rename == nil && store.supportsBatchedSearch(ctx) {
+			graph = &lazySearchGraph{ctx: ctx, store: store, pool: newSnapshotStrings(snapshot.Files)}
+		} else {
+			cacheHit = false
+		}
+	}
 	indexLatency := preindexLoadLatency
 	if cacheHit && len(snapshotOptions.OnlyFiles) > 0 {
 		// The preindexed complete snapshot never serves a selective query
@@ -1427,7 +1507,27 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		indexLatency += time.Since(indexStarted)
 	} else if !cacheHit {
 		indexStarted = time.Now()
-		snapshot, cacheHit, err = loadOrBuildSearchGraphSnapshot(ctx, repo, providerVersion, snapshotOptions, options.CacheDir, searchCacheDisabled)
+		// Exhaustive committed searches can score the store just published by
+		// a cold build, without retaining its entire graph through scoring.
+		if options.IndexAllFiles && !options.eagerGraph && !options.Worktree && !searchCacheDisabled &&
+			options.CacheDir != "" && len(snapshotOptions.OnlyFiles) == 0 && searchStoreEnabled() {
+			snapshotOptions.indexSpool = newQuerySpool(ctx)
+		}
+		var overlaid bool
+		if options.overlay != nil {
+			snapshot, overlaid = options.overlay.buildOverlay(ctx, repo, providerVersion, options.CacheDir, snapshotOptions)
+		}
+		if !overlaid {
+			snapshot, cacheHit, err = loadOrBuildSearchGraphSnapshot(ctx, repo, providerVersion, snapshotOptions, options.CacheDir, searchCacheDisabled)
+		}
+		if spool := snapshotOptions.indexSpool; spool != nil {
+			if store := spool.queryStore; store != nil {
+				defer store.db.Close()
+				graph = &lazySearchGraph{ctx: ctx, store: store, pool: newSnapshotStrings(snapshot.Files)}
+			}
+			spool.close()
+			snapshotOptions.indexSpool = nil
+		}
 		if errors.Is(err, errColdCompleteUnavailable) && !options.coldCompleteUnavailable {
 			// No complete snapshot can serve the warm selection: the cache
 			// generation is unreadable, the cache policy changed, HEAD moved, or
@@ -1436,7 +1536,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			// same bounded view a cold query always built.
 			retry := requestedOptions
 			retry.coldCompleteUnavailable = true
-			retry.coldCompleteRetryLatency = time.Since(searchStarted)
+			retry.priorIndexLatency = time.Since(searchStarted)
 			response, retryErr := searchRepository(ctx, repo, providerVersion, query, retry)
 			// A refused build may still have tried, and failed, to write the
 			// store; the retry is the answer that has to say so.
@@ -1456,6 +1556,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if selection.commit != "" && !searchSnapshotMatchesSelection(snapshot, selection) {
 		return SearchResponse{}, errors.New("repository identity or HEAD changed during search; retry against a stable repository")
 	}
+	// Only the header of a larger preindex is needed from here on. Let its
+	// inventory and history go before ranking allocates candidate records.
+	diagnostics := searchDiagnosticsHeader(snapshot, derivedFromComplete, preindexedSnapshot, preindexCacheHit)
 	queryStarted := time.Now()
 	useHead := !options.Worktree && snapshot.Header.Commit != ""
 	read, closeSource, err := openSearchContentReader(
@@ -1475,133 +1578,48 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	needleIndex := &searchNeedleIndex{read: read, corpus: selection.allFiles, inferredAbbreviations: q.inferredAbbreviations}
 	needleIndex.termFiles, needleIndex.termFileTotals = selection.termPostings.snapshot()
 	if selection.gitGrepUsable {
-		needleIndex.grep = newSearchNeedleGrep(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores)
+		needleIndex.grep = newSearchNeedleGrep(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles)
 	}
 
-	symbolsByFile := make(map[string][]SymbolRecord)
-	symbolsByID := make(map[string]SymbolRecord, len(snapshot.Symbols))
-	for _, symbol := range snapshot.Symbols {
-		symbolsByFile[symbol.FilePath] = append(symbolsByFile[symbol.FilePath], symbol)
-		symbolsByID[symbol.ID] = symbol
+	symbolsByFile, err := searchSymbolGroups(ctx, snapshot.Symbols)
+	if err != nil {
+		return SearchResponse{}, err
 	}
-	for filePath := range symbolsByFile {
-		sort.Slice(symbolsByFile[filePath], func(i, j int) bool {
-			left, right := symbolsByFile[filePath][i], symbolsByFile[filePath][j]
-			if left.StartLine != right.StartLine {
-				return left.StartLine < right.StartLine
-			}
-			return left.EndLine < right.EndLine
-		})
+	symbolsByID, err := indexSearchSymbols(ctx, snapshot.Symbols, symbolsByFile)
+	if err != nil {
+		return SearchResponse{}, err
 	}
 
+	symbolCount := len(snapshot.Symbols)
+	if graph != nil {
+		symbolsByID.lazy = graph
+		graph.groups = symbolsByFile
+		symbolCount = graph.store.symbolsTotal
+		// Closed-set and literal sites may occur outside the ranked files.
+		needleIndex.read = func(path string) (string, bool) {
+			graph.files(path)
+			return read(path)
+		}
+	}
 	fileLanguages := make(map[string]string, len(snapshot.Files))
 	for _, file := range snapshot.Files {
 		fileLanguages[file.Path] = file.Language
 	}
 
-	fileDF := make(map[string]int, len(q.terms))
-	// contentDF counts CONTENT matches only — the same rule preselection's posting totals follow —
-	// so every backend computes idf from one definition of document frequency.
-	contentDF := make(map[string]int, len(q.terms))
-	selectedReadFailures := 0
-	selectedInspected := 0
 	sparseDF := selection.sparseDF
 	if sparseDF == nil {
 		sparseDF = make(map[string]int, len(sparseQuery.terms))
 	}
 	sparseDocumentCount := selection.sparseDocumentCount
 	sparseDocumentLength := selection.sparseDocumentLength
-	var candidates []searchCandidate
 	sparseCandidates := append([]searchCandidate(nil), selection.sparseCandidates...)
-	// Corpus statistics come first, in their own pass. Scoring has to know which query
-	// words this repository can match at all before a single candidate is built: the
-	// all-or-nothing bonuses (exact-symbol, all-query-terms) are otherwise judged against
-	// words nothing contains, which silently penalizes the documents that matched the rest
-	// of the query. The content reader is memoized, so the second pass normally re-reads
-	// nothing; a selection larger than the content cache can fall back to disk for the
-	// overflow, which rereadFiles/rereadBytes below keep out of the read telemetry.
-	corpusMatcher := newSearchQueryTermMatcher(q)
-	indexableFiles := make([]string, 0, len(selectedFiles))
-	for _, filePath := range selectedFiles {
-		if err := ctx.Err(); err != nil {
-			return SearchResponse{}, err
-		}
-		content, ok := read(filePath)
-		if !ok {
-			// An unread selected file is UNKNOWN, not zero: its matches would be missing from
-			// the counts while its path stays in N. See searchCorpusIDFStatistics.
-			selectedReadFailures++
-		} else {
-			// Read, NUL-containing or not: inspected, so it counts toward N.
-			selectedInspected++
-		}
-		if !ok || strings.IndexByte(content, 0) >= 0 {
-			continue
-		}
-		indexableFiles = append(indexableFiles, filePath)
-		contentMatches := corpusMatcher.match(content)
-		pathMatches := corpusMatcher.match(filepath.ToSlash(filePath))
-		for index, term := range q.terms {
-			if contentMatches[index] || pathMatches[index] {
-				fileDF[term]++
-			}
-			if contentMatches[index] {
-				contentDF[term]++
-			}
-		}
+	scan, err := scanSearchFiles(ctx, q, selectedFiles, snapshot.Files, fileLanguages, symbolsByID, symbolsByFile,
+		options, read, queryReads, useHead && cacheHit)
+	if err != nil {
+		return SearchResponse{}, err
 	}
-	q = q.withCorpusPresence(fileDF)
-	statisticsPassFiles, statisticsPassBytes := queryReads.files, queryReads.bytes
-	// Candidate construction is pure per-file CPU over content the statistics
-	// pass above already read and memoized, so the reads stay serial (same
-	// memo, same telemetry) and only the computation fans out. Files are
-	// independent and the ordered pipeline appends in exactly the sequential
-	// loop's order, so output bytes are unchanged. Measured at 1.5s of a warm
-	// query single-threaded on entire-brain — the largest Query-stage cost.
-	// Chunked so the contents pinned for the workers stay bounded: a single
-	// whole-corpus pre-read would hold every indexable file at once and defeat
-	// the content cache's bound on large repositories. Chunks are processed in
-	// order and the ordered reduce appends in order within each, so output
-	// bytes are unchanged.
-	workers := runtime.GOMAXPROCS(0)
-	chunkSize := max(workers*8, 64)
-	for start := 0; start < len(indexableFiles); start += chunkSize {
-		chunk := indexableFiles[start:min(start+chunkSize, len(indexableFiles))]
-		chunkContents := make([]string, len(chunk))
-		chunkRead := make([]bool, len(chunk))
-		for index, filePath := range chunk {
-			if err := ctx.Err(); err != nil {
-				return SearchResponse{}, err
-			}
-			chunkContents[index], chunkRead[index] = read(filePath)
-		}
-		if err := runIndexedStreamingPipeline(ctx, len(chunk), workers,
-			func(_ context.Context, index int, emitCandidate func(searchCandidate)) struct{} {
-				if !chunkRead[index] {
-					return struct{}{}
-				}
-				filePath := chunk[index]
-				lines := strings.Split(chunkContents[index], "\n")
-				for _, candidate := range candidatesForFile(
-					q, filePath, fileLanguages[filePath], lines, symbolsByFile[filePath], options,
-				) {
-					emitCandidate(candidate)
-				}
-				return struct{}{}
-			},
-			func(_ int, candidate searchCandidate) error {
-				candidates = append(candidates, candidate)
-				return nil
-			},
-			func(int, struct{}) error { return nil },
-		); err != nil {
-			return SearchResponse{}, err
-		}
-	}
-	// Re-reading a file the content cache had to drop pulls in the same file, not another
-	// one, so it must not inflate what the query is reported to have read.
-	rereadFiles := queryReads.files - statisticsPassFiles
-	rereadBytes := queryReads.bytes - statisticsPassBytes
+	q = q.withCorpusPresence(scan.fileDF)
+	candidates := scan.candidates
 	sparseFilesRead := selection.sparseFilesContentRead
 	if options.Deep && len(sparseQuery.terms) > 0 {
 		for _, filePath := range selection.sparseFiles {
@@ -1660,7 +1678,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		PreselectionBounded:       selection.preselectionBounded,
 		FilesContentRead:          selection.filesContentRead,
 		FilesIndexed:              len(selectedFiles),
-		SymbolsConsidered:         len(snapshot.Symbols),
+		SymbolsConsidered:         symbolCount,
 		LexicalCandidates:         len(candidates),
 		SparseCandidates:          len(sparseCandidates),
 		SparseFilesRead:           sparseFilesRead,
@@ -1669,11 +1687,11 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		PreselectLatencyMS:        preselectLatency.Milliseconds(),
 	}
 	idfDF, idfFiles, idfExact := searchChooseIDFStatistics(searchIDFInputs{
-		sampleDF:             fileDF,
-		selectedInspected:    selectedInspected,
-		selectedReadFailures: selectedReadFailures,
+		sampleDF:             scan.fileDF,
+		selectedInspected:    scan.selectedInspected,
+		selectedReadFailures: scan.selectedReadFailures,
 		postingTotals:        needleIndex.termFileTotals,
-		selectedContentDF:    contentDF,
+		selectedContentDF:    scan.contentDF,
 		corpusFiles:          selection.corpusFiles,
 		corpusFromSelected:   selection.corpusFromSelected,
 	})
@@ -1681,16 +1699,37 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		options.idfObserver(idfDF, idfFiles, idfExact)
 	}
 	scoreSearchCandidates(candidates, q, idfDF, idfFiles)
-	callerBoosts := searchGraphCallerBoosts(snapshot.Relations, symbolsByID)
+	var callerBoosts map[string]float64
+	if graph != nil {
+		callerBoosts = graph.prepareCandidates(candidates, sparseCandidates)
+	} else {
+		callerBoosts = searchGraphCallerBoosts(snapshot.Relations, symbolsByID)
+	}
 	stats.CallerBoostedCandidates += applySearchCallerBoosts(candidates, callerBoosts)
 	sortSearchCandidates(candidates)
 
-	graphCandidates := expandGraphCandidates(candidates, q, snapshot.Relations, symbolsByID, callerBoosts, read, fileLanguages, options)
+	expansionRelations := snapshot.Relations
+	if graph != nil {
+		expansionRelations = graph.expansion(candidates, callerBoosts)
+		if graph.err != nil {
+			return SearchResponse{}, errLazySearchGraph
+		}
+	}
+	graphCandidates := expandGraphCandidates(candidates, q, expansionRelations, symbolsByID, callerBoosts, read, fileLanguages, options)
 	stats.GraphCandidates = len(graphCandidates)
 	stats.CallerBoostedCandidates += countSearchCandidatesWithSignal(graphCandidates, "graph:callers")
 	candidates = append(candidates, graphCandidates...)
 	sortSearchCandidates(candidates)
-	expansionSeeds := append([]searchCandidate(nil), candidates...)
+	// All three expansion passes read the same immutable prefix. They sort
+	// their own results, and we append those only after every pass finishes.
+	// Cap the borrowed slice so appends cannot reuse the candidate tail.
+	expansionSeeds := candidates[:len(candidates):len(candidates)]
+	if graph != nil {
+		// The two same-file expansion passes inspect bounded prefixes.
+		for _, seed := range expansionSeeds[:min(len(expansionSeeds), max(40, options.TopK*2))] {
+			graph.files(seed.result.FilePath)
+		}
+	}
 	usageFilesBefore := queryReads.files
 	usageBytesBefore := queryReads.bytes
 	usagePreselection := searchScanTelemetry{}
@@ -1734,9 +1773,24 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	applySearchBoilerplatePrior(candidates, q)
 	sortSearchCandidates(candidates)
 	candidates = collapseNearDuplicateCandidates(candidates)
+	if options.Ranking == "graph" {
+		stats.Ranking, err = rerankSearchCandidates(ctx, candidates, q, snapshot, graph, options.RankingComponents)
+		if err != nil {
+			return SearchResponse{}, err
+		}
+	}
 	// The prose unit of retrieval is the SECTION, and which section a region belongs to is decided
 	// from the document's headings — not from whether the region happens to carry a symbol of its
 	// own, which is true only for regions that matched a heading LINE. See attachProseSectionUnits.
+	if graph != nil {
+		var paths []string
+		for i := range candidates {
+			if path := candidates[i].result.FilePath; proseParentPath(path) {
+				paths = append(paths, path)
+			}
+		}
+		graph.files(paths...)
+	}
 	attachProseSectionUnits(candidates, symbolsByFile)
 	semantic := selectSearchCandidates(candidates, q, options.TopK, options.MaxRegionsPerFile, !options.DocumentResolution)
 	selected := semantic
@@ -1780,6 +1834,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// enclosure planner and the VERIFY deriver all see one consistent order.
 	// See search_testrank.go.
 	selected = promoteFixSiteOverLeadingTest(selected, q)
+	if options.Ranking == "graph" {
+		applyDeferredGraphRank(selected, q)
+	}
 	// Passage deduplication runs HERE, on the final selection, and not inside selectSearchCandidates
 	// which only produced the semantic half of it: hybrid fusion replaces and reorders rows, so a
 	// plan deduplicated against the pre-fusion selection loses passages whose claimant fusion
@@ -1803,6 +1860,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// BEFORE anything prices or plans it: the byte fitter then charges for the code it will print,
 	// the enclosure planner looks for a callable at the code line rather than in the prose above it,
 	// and the literal block mines program text. Ranking is untouched — see search_reanchor.go.
+	graph.results(results)
 	results, stats.DocReanchored = reanchorSearchDocComments(results, symbolsByFile, read, options.MaxSnippetLines)
 	// SECTION LABELS ARE PRICED WITH THE RANKING, not after it. `"section":"docs-and-fixtures"` is
 	// ~28 bytes on every result it touches, and the authoritative pass below runs after the fitter
@@ -1924,8 +1982,16 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// same file with a hole between them.
 	if options.CalleeHop {
 		hopCache := newSearchRelatedFileCache(read, searchRelatedCandidateLimit)
+		hopRelations := snapshot.Relations
+		if graph != nil {
+			ids := map[string]bool{}
+			for _, anchor := range searchCalleeHopAnchors(results, symbolsByID, symbolsByFile, searchCalleeHopRanks(results)) {
+				ids[anchor.symbol.ID] = true
+			}
+			hopRelations = graph.incident(ids)
+		}
 		sites := selectSearchCalleeHopSites(
-			results, q, snapshot.Relations, symbolsByID, symbolsByFile, hopCache,
+			results, q, hopRelations, symbolsByID, symbolsByFile, hopCache,
 			searchCalleeHopRanks(results), searchCalleeHopSiteLimit,
 		)
 		// Bodies follow the other levers rather than inventing a third policy; see
@@ -1968,9 +2034,14 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// docs-and-fixtures hit at rank 1 is not a fix site and its neighbourhood is not the
 	// neighbourhood of the change.
 	results = assignSearchSections(results, q)
+	graph.results(results)
 	if anchors := searchRelatedAnchors(results, symbolsByID, symbolsByFile, searchEnclosureHeadRanks); len(anchors) > 0 {
+		relations := snapshot.Relations
+		if graph != nil {
+			relations = graph.related(anchors)
+		}
 		sites := selectSearchRelatedSites(
-			results, anchors, q, snapshot.Relations, symbolsByID, symbolsByFile, read, searchRelatedSiteLimit,
+			results, anchors, q, relations, symbolsByID, symbolsByFile, read, searchRelatedSiteLimit,
 		)
 		results, stats.RelatedSites = mergeSearchRelatedSites(results, sites, read, options.MaxContextBytes, options.TopK)
 	}
@@ -1990,10 +2061,16 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	//     result that is.
 	var typeCard []TypeCardEntry
 	var coverageNote *SearchCoverageNote
+	graph.results(results)
 	var protected map[searchRefitKey]bool
 	if anchors := searchTypeCardAnchor(results, symbolsByID, symbolsByFile, searchEnclosureHeadRanks); len(anchors) > 0 {
+		relations := snapshot.Relations
+		if graph != nil {
+			graph.tests(anchors, snapshot.Files)
+			relations = graph.anchors(anchors)
+		}
 		context := buildSearchContractContext(
-			results, anchors, q, snapshot.Relations, symbolsByID, symbolsByFile, read,
+			results, anchors, q, relations, symbolsByID, symbolsByFile, read,
 			options.IncludeTypeCard,
 		)
 		results, typeCard, coverageNote, stats.CoveringTests, stats.TypeCardEntries =
@@ -2002,6 +2079,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			protected = context.protected
 		}
 	}
+	graph.results(results)
 	var signatureTypes []SearchSignatureType
 	if options.IncludeSignatureTypes {
 		if anchors := searchRelatedAnchors(results, symbolsByID, symbolsByFile, 1); len(anchors) == 1 {
@@ -2174,8 +2252,8 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	stats.SnippetsTruncated = truncated
 	// Query and usage counters are disjoint physical reads. Identifier lookups
 	// already satisfied by the shared content cache add zero usage bytes.
-	stats.QueryFilesRead = queryReads.files - usageFilesRead - rereadFiles - blockFilesRead
-	stats.QueryBytesRead = queryReads.bytes - usageBytesRead - rereadBytes - blockBytesRead
+	stats.QueryFilesRead = queryReads.files - usageFilesRead - scan.rereadFiles - blockFilesRead
+	stats.QueryBytesRead = queryReads.bytes - usageBytesRead - scan.rereadBytes - blockBytesRead
 	stats.UsageFilesRead = usageFilesRead
 	stats.UsageBytesRead = usageBytesRead
 	stats.QueryLatencyMS = time.Since(queryStarted).Milliseconds()
@@ -2185,11 +2263,14 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if results == nil {
 		results = []SearchResult{}
 	}
-	diagnostics := searchDiagnosticsHeader(snapshot, derivedFromComplete, preindexedSnapshot, preindexCacheHit)
+	if graph != nil && graph.err != nil {
+		return SearchResponse{}, errLazySearchGraph
+	}
 	partialFailures := diagnostics.PartialFailures
 	if partialFailures == nil {
 		partialFailures = []PartialFailure{}
 	}
+	stats.Overlay = snapshot.Overlay
 	return SearchResponse{
 		Query:                 query,
 		RepoRoot:              snapshot.Header.RepoRoot,
@@ -2245,13 +2326,35 @@ func searchDiagnosticsHeader(
 // can name a path the listing already excluded — a credential store denied by the built-in
 // rules in ignore.go, a tree the caller's --ignore-file removed, anything .graphignore names.
 //
-// Git has already inspected the broader tree to produce these paths. Re-applying the corpus's
+// Git can skip some ignored blobs up front. Re-applying the corpus's
 // own ignore verdict here is the output boundary: it keeps a denied path away from the needle
 // index's content reader and therefore out of search blocks. Using the same matcher rather than
 // a second predicate keeps a caller's --include-file meaning the same thing on both routes.
-func newSearchNeedleGrep(ctx context.Context, repoRoot, treeish string, ignores ignoreMatcher) func(string) ([]string, bool) {
+func newSearchNeedleGrep(ctx context.Context, repoRoot, treeish string, ignores ignoreMatcher, corpus []string) func(string) ([]string, bool) {
+	// Posting lists can answer without Git. Pay for at most one listing,
+	// and only if a needle actually needs the committed-tree grep.
+	exclude := sync.OnceValue(func() []string {
+		if treeish == "" {
+			return nil
+		}
+		allowed := make(map[string]bool, len(corpus))
+		for _, path := range corpus {
+			allowed[path] = true
+		}
+		paths := searchGitGrepExcludedPaths(ctx, repoRoot, treeish, allowed)
+		// The listing may omit files for other reasons (e.g. the file
+		// cap). Only the same ignore verdict as the output filter can
+		// rule a path out of repository-wide literal totals.
+		ignored := paths[:0]
+		for _, path := range paths {
+			if ignores.Ignored(filepath.ToSlash(path), false) {
+				ignored = append(ignored, path)
+			}
+		}
+		return ignored
+	})
 	return func(pattern string) ([]string, bool) {
-		paths, grepErr := gitutil.GrepFixedStringPaths(ctx, repoRoot, treeish, pattern)
+		paths, grepErr := gitutil.GrepFixedStringPathsExcluding(ctx, repoRoot, treeish, pattern, exclude())
 		// nil ledger: these paths come from Git's whole-tree grep, not from the
 		// corpus listing, so what is dropped here was never disclosed as corpus.
 		return filterIgnoredPaths(paths, ignores, nil), grepErr == nil
@@ -3509,6 +3612,29 @@ func searchSnapshotMatchesSelection(snapshot ProviderSnapshot, selection searchF
 	return snapshot.Header.Tree == selection.tree && snapshot.Header.RepoKey == selection.repoKey
 }
 
+// searchSymbolGroups borrows contiguous runs from the snapshot. Cap each run
+// at its end so a file that occurs again gets a private slice on append.
+func searchSymbolGroups(ctx context.Context, symbols []SymbolRecord) (map[string][]SymbolRecord, error) {
+	groups := make(map[string][]SymbolRecord)
+	for start := 0; start < len(symbols); {
+		path := symbols[start].FilePath
+		end := start
+		for end < len(symbols) && symbols[end].FilePath == path {
+			if end%stopPollStride == 0 && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			end++
+		}
+		run := symbols[start:end:end]
+		if previous := groups[path]; previous != nil {
+			run = append(previous, run...)
+		}
+		groups[path] = run
+		start = end
+	}
+	return groups, nil
+}
+
 func searchTermsSafeForGitGrep(terms []string) bool {
 	for _, term := range terms {
 		for index := 0; index < len(term); index++ {
@@ -3766,7 +3892,7 @@ func searchGitGrepPreselectionPatterns(q searchQuery) []string {
 	return direct
 }
 
-func candidatesForFile(q searchQuery, filePath, language string, lines []string, symbols []SymbolRecord, options SearchOptions) []searchCandidate {
+func candidatesForFile(q searchQuery, filePath, language string, lines []string, symbols []SymbolRecord, options SearchOptions) ([]searchCandidate, *searchCandidate) {
 	var out []searchCandidate
 	covered := make([]bool, len(lines)+1)
 	for _, symbol := range symbols {
@@ -3812,7 +3938,7 @@ func candidatesForFile(q searchQuery, filePath, language string, lines []string,
 		}
 	}
 
-	if len(out) == 0 && textMatchesSearchQuery(q, filepath.ToSlash(filePath)) {
+	if (len(out) == 0 || len(q.pendingWords) > 0 && onlyPendingCandidates(out)) && textMatchesSearchQuery(q, filepath.ToSlash(filePath)) {
 		end := minInt(len(lines), maxInt(1, options.ContextLines*2+1))
 		// A path can match only through weak derived fragments (compound
 		// identifier parts or morphological variants) that pathSearchScore
@@ -3821,10 +3947,14 @@ func candidatesForFile(q searchQuery, filePath, language string, lines []string,
 		if candidate, ok := makeSearchCandidate(q, filePath, language, lines, 1, end, SymbolRecord{}, options.MaxSnippetLines); ok {
 			candidate.baseScore += pathSearchScore(q, filePath)
 			candidate.result.Signals = appendUnique(candidate.result.Signals, "path")
+			if len(out) > 0 {
+				// The fallback survives only if all provisional symbols drop out.
+				return out, &candidate
+			}
 			out = append(out, candidate)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // attributeSearchRegion decides which symbol a matching region INSIDE a larger symbol should
@@ -4170,7 +4300,23 @@ func makeSearchCandidate(q searchQuery, filePath, language string, lines []strin
 		return searchCandidate{}, false
 	}
 	regionText := strings.Join(lines[start-1:end], "\n")
+	pathScore := pathSearchScore(q, filePath)
+	var nameScore float64
+	var nameSignals []string
+	if symbol.ID != "" {
+		nameScore, nameSignals = symbolSearchScore(q, symbol)
+	}
+	bodyRequired := pathScore == 0 && len(nameSignals) == 0 && !possibleExactName(q.pendingWords, symbol)
+	// Every ordinary source-token variant is a case-folded substring. Skip
+	// tokenizing a region that cannot qualify. Alias forms have their own
+	// boundary rules and always go through the ordinary counting path.
+	if bodyRequired && len(q.aliasTokens) == 0 && !textMatchesSearchQuery(q, regionText) {
+		return searchCandidate{}, false
+	}
 	counts, length := searchTermCounts(regionText, q)
+	if bodyRequired && len(counts) == 0 {
+		return searchCandidate{}, false
+	}
 	focus := searchFocusLine(q, lines, start, end)
 	if symbol.ID != "" {
 		focus = maxInt(focus, symbol.StartLine)
@@ -4183,24 +4329,11 @@ func makeSearchCandidate(q searchQuery, filePath, language string, lines []strin
 	focus = minInt(maxInt(focus, start), end)
 	snippetStart, snippetEnd := focusedSnippetRegion(start, end, focus, maxSnippetLines)
 	snippet := strings.Join(lines[snippetStart-1:snippetEnd], "\n")
-	pathScore := pathSearchScore(q, filePath)
-	base := pathScore
-	signals := []string{}
-	if pathScore > 0 {
-		signals = append(signals, "path")
+	if snippetStart == snippetEnd {
+		// Join returns the sole input string unchanged. A substring of a
+		// split blob would otherwise keep the entire source file alive.
+		snippet = strings.Clone(snippet)
 	}
-	if len(counts) > 0 {
-		signals = append(signals, "body")
-	}
-	if symbol.ID != "" {
-		nameScore, nameSignals := symbolSearchScore(q, symbol)
-		base += nameScore
-		signals = append(signals, nameSignals...)
-	}
-	if len(counts) == 0 && pathScore == 0 && len(signals) == 0 {
-		return searchCandidate{}, false
-	}
-	base += searchPathPrior(q, filePath)
 	return searchCandidate{
 		result: SearchResult{
 			FilePath:         filePath,
@@ -4218,12 +4351,12 @@ func makeSearchCandidate(q searchQuery, filePath, language string, lines []strin
 			SymbolStartLine:  symbol.StartLine,
 			SymbolEndLine:    symbol.EndLine,
 			SymbolNameLine:   symbol.nameLine,
-			Signals:          appendUnique(nil, signals...),
+			Signals:          searchCandidateSignals(pathScore, counts, nameSignals),
 			Snippet:          snippet,
 		},
 		termCounts: counts,
 		docLength:  length,
-		baseScore:  base,
+		baseScore:  pathScore + nameScore + searchPathPrior(q, filePath),
 		aliases:    append([]string(nil), symbol.Aliases...),
 	}, true
 }
@@ -4457,9 +4590,10 @@ func searchNameTokenMatchesTerm(tokens []string, term string) bool {
 	if searchKnownAbbreviations[term] && searchNameMatchesAlias(tokens, term) {
 		return true
 	}
-	termVariants := searchNameWordVariants(term)
+	var termBuf, tokenBuf [4]string
+	termVariants := appendSearchNameWordVariants(termBuf[:0], term)
 	for _, token := range tokens {
-		for _, tokenVariant := range searchNameWordVariants(token) {
+		for _, tokenVariant := range appendSearchNameWordVariants(tokenBuf[:0], token) {
 			for _, termVariant := range termVariants {
 				if tokenVariant == termVariant {
 					return true
@@ -4477,7 +4611,11 @@ func searchNameTokenMatchesTerm(tokens []string, term string) bool {
 // Every candidate form is emitted rather than one chosen by rule, since the rules disagree — "-es"
 // stripping is right for "processes" and wrong for "files".
 func searchNameWordVariants(word string) []string {
-	out := []string{word}
+	return appendSearchNameWordVariants(nil, word)
+}
+
+func appendSearchNameWordVariants(out []string, word string) []string {
+	out = append(out, word)
 	if strings.HasSuffix(word, "ies") && len(word) > 4 {
 		out = append(out, word[:len(word)-3]+"y")
 	}
@@ -4706,8 +4844,8 @@ func searchNameMatchesAbbreviation(tokens []string, term string) bool {
 
 // Preserve the original case until identifier splitting has found camel-case boundaries.
 func searchTextMatchesAlias(text, alias string) bool {
-	for _, word := range searchSourceWordPattern.FindAllString(text, -1) {
-		if searchNameMatchesAlias(searchTokenVariants(word), alias) {
+	for _, tokens := range searchSourceTokens(text) {
+		if searchNameMatchesAlias(tokens, alias) {
 			return true
 		}
 	}
@@ -4726,8 +4864,8 @@ func searchQueryNameTermMatches(q searchQuery, name, term string) bool {
 	if q.inferredAbbreviations[term] {
 		return searchQueryTermMatches(q, name, strings.ToLower(name), term)
 	}
-	for _, raw := range searchSourceWordPattern.FindAllString(name, -1) {
-		if searchNameTokenMatchesTerm(searchTokenVariants(raw), term) {
+	for _, tokens := range searchSourceTokens(name) {
+		if searchNameTokenMatchesTerm(tokens, term) {
 			return true
 		}
 	}
@@ -4736,8 +4874,8 @@ func searchQueryNameTermMatches(q searchQuery, name, term string) bool {
 
 func searchQueryTermMatches(q searchQuery, text, lower, term string) bool {
 	if q.inferredAbbreviations[term] {
-		for _, raw := range searchSourceWordPattern.FindAllString(text, -1) {
-			for _, token := range searchTokenVariants(raw) {
+		for _, tokens := range searchSourceTokens(text) {
+			for _, token := range tokens {
 				for _, alias := range q.aliasTokens[token] {
 					if alias == term {
 						return true
@@ -4908,7 +5046,7 @@ const (
 // implementation an agent wants than same-named test scaffolding, which has
 // no production in-edges. Callers under test paths are excluded so test
 // harnesses do not vote for each other.
-func searchGraphCallerBoosts(relations []RelationRecord, symbolsByID map[string]SymbolRecord) map[string]float64 {
+func searchGraphCallerBoosts(relations []RelationRecord, symbolsByID *searchSymbolIndex) map[string]float64 {
 	if len(relations) == 0 {
 		return nil
 	}
@@ -4920,11 +5058,11 @@ func searchGraphCallerBoosts(relations []RelationRecord, symbolsByID map[string]
 		if relation.FromID == relation.ToID {
 			continue
 		}
-		from, ok := symbolsByID[relation.FromID]
+		from, ok := symbolsByID.lookup(relation.FromID)
 		if !ok {
 			continue
 		}
-		if _, ok := symbolsByID[relation.ToID]; !ok {
+		if _, ok := symbolsByID.lookup(relation.ToID); !ok {
 			continue
 		}
 		if searchTestArtifactPath("/" + strings.ToLower(filepath.ToSlash(from.FilePath))) {
@@ -4942,9 +5080,13 @@ func searchGraphCallerBoosts(relations []RelationRecord, symbolsByID map[string]
 	}
 	boosts := make(map[string]float64, len(callers))
 	for id, set := range callers {
-		boosts[id] = minFloat64(searchCallerBoostCap, searchCallerBoostUnit*math.Log2(1+float64(len(set))))
+		boosts[id] = searchCallerBoost(len(set))
 	}
 	return boosts
+}
+
+func searchCallerBoost(count int) float64 {
+	return minFloat64(searchCallerBoostCap, searchCallerBoostUnit*math.Log2(1+float64(count)))
 }
 
 func searchCallerRelation(relationType string) bool {
@@ -5010,7 +5152,20 @@ func searchBodyOnlyEvidence(signals []string) bool {
 	return sawBody
 }
 
-func expandGraphCandidates(seeds []searchCandidate, q searchQuery, relations []RelationRecord, symbolsByID map[string]SymbolRecord, callerBoosts map[string]float64, read contentReader, languages map[string]string, options SearchOptions) []searchCandidate {
+func searchGraphSeedScores(seeds []searchCandidate) map[string]float64 {
+	seedScores := map[string]float64{}
+	for _, candidate := range seeds {
+		if len(seedScores) >= 10 {
+			break
+		}
+		if candidate.result.SymbolID != "" && candidate.score > seedScores[candidate.result.SymbolID] {
+			seedScores[candidate.result.SymbolID] = candidate.score
+		}
+	}
+	return seedScores
+}
+
+func expandGraphCandidates(seeds []searchCandidate, q searchQuery, relations []RelationRecord, symbolsByID *searchSymbolIndex, callerBoosts map[string]float64, read contentReader, languages map[string]string, options SearchOptions) []searchCandidate {
 	if len(seeds) == 0 || len(relations) == 0 {
 		return nil
 	}
@@ -5024,15 +5179,7 @@ func expandGraphCandidates(seeds []searchCandidate, q searchQuery, relations []R
 	if options.MaxSnippetLines <= 0 {
 		options.MaxSnippetLines = defaultSearchMaxSnippetLines
 	}
-	seedScores := map[string]float64{}
-	for _, candidate := range seeds {
-		if len(seedScores) >= 10 {
-			break
-		}
-		if candidate.result.SymbolID != "" && candidate.score > seedScores[candidate.result.SymbolID] {
-			seedScores[candidate.result.SymbolID] = candidate.score
-		}
-	}
+	seedScores := searchGraphSeedScores(seeds)
 	if len(seedScores) == 0 {
 		return nil
 	}
@@ -5048,7 +5195,7 @@ func expandGraphCandidates(seeds []searchCandidate, q searchQuery, relations []R
 			if !ok {
 				continue
 			}
-			symbol, ok := symbolsByID[pair[1]]
+			symbol, ok := symbolsByID.lookup(pair[1])
 			if !ok || symbol.ID == pair[0] {
 				continue
 			}
@@ -5233,7 +5380,7 @@ func expandIdentifierUsageCandidates(
 	ctx context.Context,
 	seeds []searchCandidate,
 	q searchQuery,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	read contentReader,
 	languages map[string]string,
@@ -5260,7 +5407,7 @@ func expandIdentifierUsageCandidates(
 		if candidate.score < 0.35*bestScore {
 			continue
 		}
-		symbol, ok := symbolsByID[candidate.result.SymbolID]
+		symbol, ok := symbolsByID.lookup(candidate.result.SymbolID)
 		if !ok || seenSymbols[symbol.ID] || !expandableUsageIdentifier(symbol.Name) {
 			continue
 		}
@@ -5342,6 +5489,7 @@ func expandIdentifierUsageCandidates(
 				}
 				start := maxInt(1, lineNumber-usageContext)
 				end := minInt(len(lines), lineNumber+usageContext)
+				symbolsByID.lazy.files(filePath)
 				container := enclosingSearchSymbol(symbolsByFile[filePath], lineNumber)
 				candidate, ok := makeSearchCandidate(q, filePath, languages[filePath], lines, start, end, container, options.MaxSnippetLines)
 				if !ok {
@@ -5463,7 +5611,7 @@ func expandSameContainerNeighborCandidates(
 	ctx context.Context,
 	seeds []searchCandidate,
 	q searchQuery,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	read contentReader,
 	languages map[string]string,
@@ -5493,7 +5641,7 @@ func expandSameContainerNeighborCandidates(
 		if seed.score < 0.35*bestScore || !searchFlowSymbolKind(seed.result.Kind) {
 			continue
 		}
-		symbol, ok := symbolsByID[seed.result.SymbolID]
+		symbol, ok := symbolsByID.lookup(seed.result.SymbolID)
 		if !ok {
 			continue
 		}
@@ -6876,11 +7024,7 @@ func morphologicalSearchTerms(term string) []string {
 	return appendUnique(nil, out...)
 }
 
-func searchTokenVariants(raw string) []string {
-	raw = strings.Trim(raw, "./:-")
-	if raw == "" {
-		return nil
-	}
+func searchUnicodeTokenVariants(raw string) []string {
 	variants := []string{strings.ToLower(raw)}
 	for _, segment := range strings.FieldsFunc(raw, func(character rune) bool {
 		return !unicode.IsLetter(character) && !unicode.IsDigit(character)
@@ -6961,8 +7105,8 @@ func sparseSearchTermCounts(text string, q searchQuery) (map[string]int, int) {
 		}
 	}
 	if len(q.inferredAbbreviations) > 0 {
-		for _, raw := range searchSourceWordPattern.FindAllString(text, -1) {
-			countSearchAliases(counts, q, searchTokenVariants(raw))
+		for _, tokens := range searchSourceTokens(text) {
+			countSearchAliases(counts, q, tokens)
 		}
 	}
 	return counts, len(tokens)
@@ -6971,10 +7115,9 @@ func sparseSearchTermCounts(text string, q searchQuery) (map[string]int, int) {
 func searchTermCounts(text string, q searchQuery) (map[string]int, int) {
 	counts := map[string]int{}
 	length := 0
-	for _, raw := range searchSourceWordPattern.FindAllString(text, -1) {
-		wholeTokens := searchTokenVariants(raw)
+	for raw, wholeTokens := range searchSourceTokens(text) {
 		ordinaryTokens := wholeTokens
-		if strings.IndexFunc(raw, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 {
+		if !asciiString(raw) {
 			// Retain the ordinary ASCII-fragment evidence used before alias
 			// boundaries became Unicode-aware, plus full Unicode/folded terms.
 			ordinaryTokens = nil
@@ -6989,7 +7132,9 @@ func searchTermCounts(text string, q searchQuery) (map[string]int, int) {
 			}
 			length++
 			if q.termSet[token] && !q.inferredAbbreviations[token] {
-				counts[token]++
+				// Variants can be slices of the entire region or a long
+				// folded identifier. Keep only the matching term alive.
+				counts[strings.Clone(token)]++
 			}
 		}
 		countSearchAliases(counts, q, wholeTokens)
@@ -7024,8 +7169,8 @@ func textMatchesSearchQuery(q searchQuery, text string) bool {
 		}
 	}
 	if len(q.aliasTokens) > 0 {
-		for _, raw := range searchSourceWordPattern.FindAllString(text, -1) {
-			for _, token := range searchTokenVariants(raw) {
+		for _, tokens := range searchSourceTokens(text) {
+			for _, token := range tokens {
 				if len(q.aliasTokens[token]) > 0 {
 					return true
 				}

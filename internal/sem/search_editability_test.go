@@ -176,7 +176,7 @@ func TestPlanForcedSearchUnitBypassesTheOpportunisticConditions(t *testing.T) {
 			reader := editabilityReader(lines)
 			results := []SearchResult{testCase.result}
 
-			forced := planSearchEnclosures(results, byID, byFile, reader, 0, 0, 0, 0, 1, false)
+			forced := planSearchEnclosures(results, testSearchSymbolIndex(byID), byFile, reader, 0, 0, 0, 0, 1, false)
 			if !forced[0].available() || !forced[0].forced {
 				t.Fatalf("forced enclosure = %+v, want an available forced unit", forced[0])
 			}
@@ -194,7 +194,7 @@ func TestPlanForcedSearchUnitBypassesTheOpportunisticConditions(t *testing.T) {
 
 			// The flag is only a lever if the default path does something DIFFERENT here. Without it
 			// the payload either keeps the ranker's window or offers no body at all.
-			plain := planSearchEnclosures(results, byID, byFile, reader, 0, 0, 0, 0, 0, false)
+			plain := planSearchEnclosures(results, testSearchSymbolIndex(byID), byFile, reader, 0, 0, 0, 0, 0, false)
 			if plain[0].available() &&
 				plain[0].start == testCase.wantStart && plain[0].end == testCase.wantEnd {
 				t.Fatalf("the default path already returns %d-%d, so --full-unit-top is a no-op here",
@@ -309,7 +309,7 @@ func TestWidenSearchResultToEnclosureNeverTagsABodyMissingItsFocus(t *testing.T)
 	}
 
 	// 1. The PLANNER must not hand back a window anchored at the unit start.
-	forced, ok := planForcedSearchUnit(result, map[string]SymbolRecord{symbol.ID: symbol},
+	forced, ok := planForcedSearchUnit(result, testSearchSymbolIndex(map[string]SymbolRecord{symbol.ID: symbol}),
 		map[string][]SymbolRecord{symbol.FilePath: {symbol}}, lines)
 	if !ok {
 		t.Fatal("no forced unit planned for the carbon shape")
@@ -601,7 +601,7 @@ func TestPlanForcedSearchUnitRefusesALargeContainer(t *testing.T) {
 				FilePath: "pkg/file.go", StartLine: 100, EndLine: 101, FocusLine: 100,
 				SnippetStartLine: 100, SnippetEndLine: 101, SymbolID: symbol.ID,
 			}
-			got, ok := planForcedSearchUnit(result, byID, byFile, lines)
+			got, ok := planForcedSearchUnit(result, testSearchSymbolIndex(byID), byFile, lines)
 			if ok != testCase.want {
 				t.Fatalf("forced = %v (%d-%d), want %v", ok, got.start, got.end, testCase.want)
 			}

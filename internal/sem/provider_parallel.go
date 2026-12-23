@@ -11,6 +11,8 @@ import (
 // and the single snapshot reducer. More parse products are added by the
 // provider without changing the scheduling contract.
 type providerFileResult struct {
+	reused                bool
+	source                string // only held until transferred to the Rust worker
 	index                 int
 	path                  string
 	file                  *FileRecord
@@ -27,6 +29,16 @@ type providerFileResult struct {
 
 func defaultProviderWorkerCount() int {
 	return boundedProviderWorkerCount(runtime.GOMAXPROCS(0))
+}
+
+// Limit the next provider launch, including the Rust companion, when
+// headroom is low. Allow two queued inputs per worker plus scratch for
+// parsing and native allocations. Never exclude an input to fit a budget.
+func providerWorkersForBudget(workers, maxBytes int, growth int64) int {
+	if growth <= 0 || maxBytes <= 0 {
+		return workers
+	}
+	return int(min(int64(workers), max(1, growth/int64(maxBytes)/4)))
 }
 
 func boundedProviderWorkerCount(maxProcs int) int {
@@ -51,6 +63,10 @@ func processProviderFile(
 	index int,
 	path string,
 ) providerFileResult {
+	return readProviderFile(ctx, sc, spec, maxParseBytes, index, path, false)
+}
+
+func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, maxParseBytes, index int, path string, forRust bool) providerFileResult {
 	result := providerFileResult{index: index, path: path}
 	// The worker context carries both the caller's cancellation and the
 	// pipeline's own (a reduce error, or shutdown). Every stop below drops the
@@ -218,7 +234,7 @@ func processProviderFile(
 		Bytes:      len(contentBytes),
 		Lines:      sourceLineCount(content),
 	}
-	if skipFastProfilePerSymbolScan(spec, language) {
+	if !forRust && skipFastProfilePerSymbolScan(spec, language) {
 		if stop() {
 			return providerFileResult{index: index, path: path}
 		}
@@ -240,6 +256,9 @@ func processProviderFile(
 	if stop() {
 		return providerFileResult{index: index, path: path}
 	}
+	if forRust {
+		result.source = content
+	}
 	if looksMinified(content) {
 		result.language = language
 		result.file = &file
@@ -253,6 +272,13 @@ func processProviderFile(
 		return result
 	}
 
+	if sc.overlay != nil && sc.overlay.reuse(&result, file, content) {
+		return result
+	}
+	if forRust {
+		result.file, result.language, result.parsed = &file, language, true
+		return result
+	}
 	entities, parsedLanguage, parseStatus := parseWithProfile(ctx, TreeSitterParser{}, spec, langSpec, path, content)
 	// The parse and the entity walk both observe ctx, so a cancellation that
 	// lands mid-file returns a PARTIAL entity set. Drop the file entirely rather

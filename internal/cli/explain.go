@@ -308,7 +308,7 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	// One decision, both renderings. The text header and the JSON fields are computed from the same
 	// expression so they can never disagree about which tree was read — the disagreement this command's
 	// provenance work exists to remove.
-	useHead := !flags.Worktree && snapshot.Header.Commit != ""
+	useHead := !snapshotUsesWorktree(snapshot)
 	response.Commit, response.Tree = snapshot.Header.Commit, snapshot.Header.Tree
 	response.WorktreeSnapshot = !useHead
 	response.Warnings = explainWarnings(snapshot.Header.Warnings)

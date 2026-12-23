@@ -92,7 +92,7 @@ func searchRefitKeyOf(result SearchResult) searchRefitKey {
 func searchCoveredAnchorKeys(
 	results []SearchResult,
 	anchor SymbolRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 ) map[searchRefitKey]bool {
 	if anchor.ID == "" {

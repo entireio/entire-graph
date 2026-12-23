@@ -68,9 +68,9 @@ func TestSearchRelatedDeclarationLocators(t *testing.T) {
 					query := buildSearchQuery("test handler")
 					var sites []searchRelatedSite
 					if kind == searchRelatedNearDupe {
-						sites = searchRelatedNearDuplicateSites(anchor, query, fixture.relations, byID, byFile, nil, nil)
+						sites = searchRelatedNearDuplicateSites(anchor, query, fixture.relations, testSearchSymbolIndex(byID), byFile, nil, nil)
 					} else {
-						sites = searchRelatedSiblingSites(anchor, query, fixture.relations, byID, byFile, nil, nil)
+						sites = searchRelatedSiblingSites(anchor, query, fixture.relations, testSearchSymbolIndex(byID), byFile, nil, nil)
 					}
 					if len(sites) != 1 || sites[0].symbol.ID != "beta" || sites[0].kind != kind {
 						t.Fatalf("related sites = %+v, want one %s beta site", sites, kind)
@@ -104,7 +104,7 @@ func TestSearchRelatedDeclarationKeepsCallerEvidenceLine(t *testing.T) {
 	byID, _ := fixture.indexes()
 	relation := relatedEdge("CALLS", "beta", "alpha")
 	relation.Evidence = []Evidence{{Kind: "call", FilePath: "src/Handler.java", StartLine: 13}}
-	sites := searchRelatedCallerSites(fixture.symbol(t, "alpha"), buildSearchQuery("test handler"), []RelationRecord{relation}, byID)
+	sites := searchRelatedCallerSites(fixture.symbol(t, "alpha"), buildSearchQuery("test handler"), []RelationRecord{relation}, testSearchSymbolIndex(byID))
 	if len(sites) != 1 || sites[0].line != 13 {
 		t.Fatalf("caller sites = %+v, want evidence line 13", sites)
 	}
@@ -114,7 +114,7 @@ func TestSearchRelatedDeclarationKeepsCallerEvidenceLine(t *testing.T) {
 		t.Fatalf("caller result = %+v (ok=%v), want call at line 13", result, ok)
 	}
 	relation.Evidence = nil
-	sites = searchRelatedCallerSites(fixture.symbol(t, "alpha"), buildSearchQuery("test handler"), []RelationRecord{relation}, byID)
+	sites = searchRelatedCallerSites(fixture.symbol(t, "alpha"), buildSearchQuery("test handler"), []RelationRecord{relation}, testSearchSymbolIndex(byID))
 	if len(sites) != 1 || sites[0].line != 10 {
 		t.Fatalf("caller without evidence = %+v, want unchanged start-line fallback 10", sites)
 	}
@@ -149,7 +149,7 @@ func TestSearchRelatedDeclarationOutsideSourceFallsBack(t *testing.T) {
 	fixture.symbols[1].EndLine = 30
 	fixture.symbols[1].nameLine = 20
 	byID, byFile := fixture.indexes()
-	sites := searchRelatedNearDuplicateSites(fixture.symbol(t, "alpha"), buildSearchQuery("test handler"), fixture.relations, byID, byFile, nil, nil)
+	sites := searchRelatedNearDuplicateSites(fixture.symbol(t, "alpha"), buildSearchQuery("test handler"), fixture.relations, testSearchSymbolIndex(byID), byFile, nil, nil)
 	if len(sites) != 1 {
 		t.Fatalf("sites = %+v, want one near-duplicate", sites)
 	}
@@ -175,7 +175,7 @@ func TestSearchRelatedDeclarationMergeBudget(t *testing.T) {
 			declaration := "  public void betaHandler(String " + strings.Repeat("界", 400) + ") {"
 			fixture.files[0].lines[10] = declaration
 			byID, byFile := fixture.indexes()
-			sites := searchRelatedNearDuplicateSites(fixture.symbol(t, "alpha"), buildSearchQuery("test handler"), fixture.relations, byID, byFile, nil, nil)
+			sites := searchRelatedNearDuplicateSites(fixture.symbol(t, "alpha"), buildSearchQuery("test handler"), fixture.relations, testSearchSymbolIndex(byID), byFile, nil, nil)
 			results := mergeTestResults(6, "head source")
 			results[5].FilePath = results[0].FilePath
 			results[5].Snippet = strings.Repeat("x", tc.tailBytes)

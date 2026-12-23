@@ -414,3 +414,14 @@ func BenchmarkStreamSnapshotWorkerCounts(b *testing.B) {
 		})
 	}
 }
+
+func TestProviderWorkersForBudget(t *testing.T) {
+	for _, tc := range []struct {
+		growth int64
+		want   int
+	}{{0, 8}, {1, 1}, {12 * defaultMaxParseBytes, 3}, {32 * defaultMaxParseBytes, 8}, {1 << 50, 8}} {
+		if got := providerWorkersForBudget(8, defaultMaxParseBytes, tc.growth); got != tc.want {
+			t.Fatalf("growth %d: got %d workers, want %d", tc.growth, got, tc.want)
+		}
+	}
+}

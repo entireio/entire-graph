@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"io"
 )
 
@@ -37,4 +38,63 @@ func encodeCacheValue(w io.Writer, value any) error {
 // 8s warm query.
 func decodeCacheValue(r io.Reader, value any) error {
 	return jsonv2.UnmarshalRead(r, value, json.DefaultOptionsV1())
+}
+
+// Use the same envelope decoder and trailing-data checks. Override only the
+// two large slices so the decoder never retains their backing arrays.
+func decodeIndexProjection(r io.Reader, cache *cachedSearchSnapshot, p *indexProjection) error {
+	s := p.spool
+	symbols := indexArrayDecoder(p, func(symbol SymbolRecord) error {
+		p.counts.Add(symbol.Kind, symbol.FilePath)
+		if s != nil {
+			if s.refs.n != 0 {
+				return errors.New("symbols after relations in index replay")
+			}
+			if err := s.writeRow(&symbol); err != nil {
+				return err
+			}
+			s.symbolEnd = s.offset
+			s.symbols++
+		}
+		return nil
+	})
+	relations := indexArrayDecoder(p, func(relation RelationRecord) error {
+		p.recordRelation(relation.Type)
+		if s != nil {
+			offset := s.offset
+			if err := s.writeRow(&relation); err != nil {
+				return err
+			}
+			// Persisted rows are already ordered. No sort or ID index is needed.
+			s.refs.append(indexRelation{offset: offset, length: int(s.offset - offset - 1), emptyEvidence: relation.Evidence != nil && len(relation.Evidence) == 0})
+		}
+		return nil
+	})
+	return jsonv2.UnmarshalRead(r, cache, json.DefaultOptionsV1(), jsonv2.WithUnmarshalers(jsonv2.JoinUnmarshalers(symbols, relations)))
+}
+
+func indexArrayDecoder[T any](p *indexProjection, visit func(T) error) *jsonv2.Unmarshalers {
+	return jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, _ *[]T) error {
+		token, err := d.ReadToken()
+		if err != nil || token.Kind() == 'n' {
+			return err
+		}
+		if token.Kind() != '[' {
+			return errors.New("expected index record array")
+		}
+		for d.PeekKind() != ']' {
+			if err := p.ctx.Err(); err != nil {
+				return err
+			}
+			var row T
+			if err := jsonv2.UnmarshalDecode(d, &row, json.DefaultOptionsV1()); err != nil {
+				return err
+			}
+			if err := visit(row); err != nil {
+				return err
+			}
+		}
+		_, err = d.ReadToken()
+		return err
+	})
 }

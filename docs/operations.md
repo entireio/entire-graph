@@ -80,7 +80,7 @@ through the same writable namespace.
 
 - The **search snapshot cache** backs committed-tree lookups by `query`,
   `def`, `explain`, `neighbors`, and `impact`, as well as `index` and `health`.
-  Working-tree queries always bypass it. The associated SQLite
+  Working-tree queries can reuse verified entries. The associated SQLite
   [store](store-contract.md) serves read-only `store` and `context` requests.
 - The **provider records cache** backs the bulk streams (`snapshot`,
   `symbols`, `edges`). It is committed-tree only; `--worktree` streams always
@@ -137,34 +137,101 @@ hits refresh co-change relations from at most 256 local commits so a different
 available history cannot supply stale edges. A failed or canceled refresh is a
 miss, rather than a reported hit with silently removed history relations.
 
+On a complete SQLite store hit, `query --head` reads the file inventory and
+selects candidate files before loading their symbols. Narrow selections use
+the relation endpoint index. Broad selections scan relations in order and
+decode evidence only for retained edges. This keeps memory use sensitive to
+how much of the repository matches. With `--index-all-files`, a compatible
+store loads symbols in batches and follows relations on demand. Older stores,
+checkout identity rewrites and failed batch reads can require the full
+snapshot. Existing v5 stores work without rebuilding. Newly written stores
+add an index on `symbols.file_path`.
+
+A cold `query --head --index-all-files` can also use this batched path
+when the complete build spills to disk and publishes a usable SQLite
+store. It still reports a cache miss. If the store cannot be used, Graph
+can load the records into memory to answer the query.
+
 ### Working-tree queries
 
-Interactive queries default to the working tree and always build a fresh
-snapshot. They neither load nor store search-snapshot cache entries, even when
-the checkout is clean. Git's status/diff machinery cannot establish raw
-worktree equality safely here because it may run repository-selected clean or
-process filters.
+Interactive queries default to the working tree. Graph compares the provider's
+file list and hashes the raw bytes of each input against a pinned HEAD tree.
+It also checks ignore policy and manifests used for import resolution. A match
+uses the committed cache and store for the selected engine and options.
 
-Use `--head` when committed-tree semantics are acceptable and repeated queries
-should reuse a cache entry. [ADR 0004](adr/0004-working-tree-cache-security-boundary.md)
-records the security decision; [ADR 0003](adr/0003-working-tree-search-snapshot-cache.md)
-is the superseded clean-tree reuse design.
+For body-only edits, Graph can reuse parsed declarations from a complete
+committed entry. It verifies the edited files’ signatures, owners, imports,
+exports and other declarations, then rebuilds relations from the selected
+sources. The overlay lasts for one request. Graph never stores working-tree
+bytes in the committed cache. A changed interface, inventory or policy,
+missing parser metadata, an edit outside the selected corpus, or uncertain
+verification triggers a fresh build. The overlay accepts up to 32 edited
+files and 4 MiB of combined old and new source.
+
+An overlay reports a cache miss and carries the usual working-tree warning.
+JSON responses report execution separately under `stats.worktree_overlay`
+for `query` and `worktree_overlay` for `def`, `neighbors` and `impact`.
+`files_reparsed` and `files_reused` count file-level entity extraction.
+`resolution_files` counts the selected inventory passed to the resolver.
+Resolution can include further source and scope scans. Use `--no-cache`
+to force a fresh comparison.
+
+Git status can invoke conversion filters and conceal raw edits. Graph avoids
+it and repeats verification on each request. See
+[ADR 0005](adr/0005-verified-working-tree-reuse.md). Use `--head` to read
+committed objects directly and skip verification.
 
 ### Prewarming with `index`
 
-`entire graph index` builds one committed-`HEAD` snapshot entry and verifies
-it was written. It warms exactly one cache variant: later queries reuse it
-only when they run with `--head` and matching profile, cache directory,
-ordered ignore/include inputs, and unchanged `.graphignore`. Two defaults make
-this easy to get wrong: `index` defaults to `--profile full` while `query`
-defaults to `--profile fast`, and `index` cannot warm the default
-working-tree path at all. The installed agent guide explicitly asks
+`entire graph index` builds and verifies one committed snapshot. Both
+`--head` and verified working-tree queries can reuse it with the same engine,
+profile, cache directory, ordered ignore/include inputs and unchanged
+`.graphignore`. The default profile is `full` for `index` and `fast` for
+`query`. The installed agent guide explicitly asks
 for `--profile full --head --format agent --max-context-bytes 4096`, so its
 queries can reuse the default `index` entry. Drop `--head` when the answer
 depends on uncommitted changes.
 
 `index --report <path>` additionally writes a Markdown summary of the built
 graph for human review.
+
+### Memory and temporary storage
+
+On macOS and Linux, the CLI estimates available memory at startup and
+resamples it during indexing and search. It accounts for recent swap activity,
+OS pressure signals and, on Linux, visible memory limits on standard cgroup
+mounts. Concurrent commands from the same user sharing a temporary directory
+divide estimated headroom using advisory locks on an empty
+`entire-graph-memory-<uid>.lock` file. The file may remain after exit.
+
+Graph uses this estimate to pace Go garbage collection, size the parser
+worker pool at launch and adjust source batches as a query runs. An explicit
+`GOMEMLIMIT` takes precedence when lower. This is a soft target for Go memory.
+The Rust companion, Git and native parsers also consume memory. A single
+large input or the retained graph can exceed available RAM. When the OS
+cannot supply a memory estimate, Graph keeps its usual scheduling and GC
+settings.
+
+For full-profile NDJSON exports with the Rust preview, the CLI streams
+symbols and keeps a smaller lookup of the source fields needed for
+external endpoints, such as route handlers. Memory still grows with the
+number of symbols and distinct relations. The Rust process also retains
+its input while resolving relations. SCIP export collects the complete
+graph before writing its protobuf output.
+
+For a cold `index` or `health` build, Graph can write symbol and relation
+records to a private temporary file while it sorts relation keys and builds
+the cache. This also applies to `index --report`, which collects counts by
+symbol kind and file as it goes. Allow space for the uncompressed records
+on the cache volume. If the file cannot be created, Graph uses the in-memory
+path. These decisions preserve file coverage, ranking and cache identity.
+
+On a cache hit, `index` and `health` still validate the SQLite records and
+refresh full-profile history. They can discard each symbol and relation
+after reading it. A missing or damaged store can be rebuilt from the gzip
+entry using temporary storage. Builds with the legacy Go JSON decoder,
+checkout identity changes and unavailable temporary storage can still
+require a full snapshot in memory during repair.
 
 ### Observing cache state
 
@@ -185,7 +252,7 @@ graph for human review.
 query per repository is cold because cache entries embed the provider version.
 Old entries simply stop matching and can be deleted at leisure.
 
-Working-tree queries always rebuild. If a `--head` query rebuilds when you
+Working-tree queries rebuild when verification fails. If `--head` also rebuilds when you
 expect a hit, check in order: a changed committed tree or `.graphignore`, a
 profile or ignore/include policy mismatch, and a different cache root. For
 `explain`, also check that `--cache-dir` or `ENTIRE_PLUGIN_DATA_DIR` is set.

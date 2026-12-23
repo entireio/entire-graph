@@ -241,7 +241,7 @@ func TestSearchFundingPreservesCoveredAnchorBeforeRefit(t *testing.T) {
 	anchor := SymbolRecord{ID: "settle", FilePath: "a.go", StartLine: 12, EndLine: 12}
 	test := refitFixtureResult(7, "a_test.go", 50)
 	test.Section = searchSectionCoveringTest
-	protected := searchCoveredAnchorKeys(results, anchor, map[string]SymbolRecord{anchor.ID: anchor}, nil)
+	protected := searchCoveredAnchorKeys(results, anchor, testSearchSymbolIndex(map[string]SymbolRecord{anchor.ID: anchor}), nil)
 	ctx := searchContractContext{test: &test, protected: protected}
 
 	kept, _, _, tests, _ := mergeSearchContractContext(results, ctx, 0, len(results))
@@ -269,7 +269,7 @@ func TestSearchFundingPreservesCoveredAnchorBeforeRefit(t *testing.T) {
 func TestSearchCoveredAnchorKeysProtectsOnlyPrimaryHits(t *testing.T) {
 	t.Parallel()
 	anchor := SymbolRecord{ID: "settle", Name: "Settle", FilePath: "pkg/ledger.go", StartLine: 1, EndLine: 1}
-	symbolsByID := map[string]SymbolRecord{anchor.ID: anchor}
+	symbolsByID := testSearchSymbolIndex(map[string]SymbolRecord{anchor.ID: anchor})
 	hit := refitFixtureResult(1, anchor.FilePath, 10)
 	hit.SymbolID = anchor.ID
 	related := hit
