@@ -313,6 +313,24 @@ fn parameter_types(ts: &[Token]) -> Vec<(usize, String)> {
     params
 }
 
+// A base list contains type names, not nested parentheses or declarations.
+// Stop at the first invalid delimiter so malformed adjacent headers cannot
+// each rescan the rest of the file while counting enclosing blocks.
+fn type_header_end(ts: &[Token], i: usize) -> Option<usize> {
+    if !ts.get(i + 1).is_some_and(|t| t.is("(")) {
+        return Some(i);
+    }
+    for (j, t) in ts.iter().enumerate().skip(i + 2) {
+        if t.is(")") {
+            return Some(j);
+        }
+        if matches!(t.text, "(" | ";" | "=") || t.is("end") {
+            break;
+        }
+    }
+    None
+}
+
 // Nested type declarations own an end, unlike class methods, class
 // references, forward declarations and abbreviated class(Base) aliases.
 fn nested_type(ts: &[Token], i: usize) -> bool {
@@ -322,20 +340,16 @@ fn nested_type(ts: &[Token], i: usize) -> bool {
     if !ts[i].is("class") && !ts[i].is("interface") && !ts[i].is("record") {
         return false;
     }
-    let mut after = i + 1;
-    if ts.get(after).is_some_and(|t| t.is("(")) {
-        let Some(close) = balanced(ts, after, "(", ")") else {
-            return false;
-        };
-        after = close + 1;
-    }
-    !ts.get(after).is_some_and(|t| t.is(";") || t.is("of"))
+    type_header_end(ts, i)
+        .is_some_and(|end| !ts.get(end + 1).is_some_and(|t| t.is(";") || t.is("of")))
 }
 
 fn block_end(ts: &[Token], start: usize) -> Option<usize> {
     // A variant record's case shares the record's end. An executable
     // case statement always owns its own end.
-    let executable = ts[start].is("begin") || ts[start].is("asm");
+    let executable = ["begin", "asm", "try", "case"]
+        .iter()
+        .any(|word| ts[start].is(word));
     let mut depth = 1;
     for (i, t) in ts.iter().enumerate().skip(start + 1) {
         if t.is("begin")
@@ -463,10 +477,7 @@ impl Parser<'_> {
                         i += 1;
                         continue;
                     }
-                    let mut h = i;
-                    if self.token(i + 1).is("(") {
-                        h = (i + 2..ts.len()).find(|&j| ts[j].is(")"))?;
-                    }
+                    let h = type_header_end(ts, i)?;
                     let end = if self.token(h + 1).is(";") {
                         h + 1
                     } else {

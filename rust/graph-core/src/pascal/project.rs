@@ -78,6 +78,20 @@ impl<'a> Project<'a> {
         p
     }
 
+    // A nested class sees sibling types before unit-level declarations.
+    // Preserve ambiguous matches so neither pass falls back to a global.
+    fn base_name(&self, class: &Symbol, name: String) -> String {
+        let mut owner = class.qualified_name.as_str();
+        while let Some((parent, _)) = owner.rsplit_once('.') {
+            let candidate = format!("{}.{name}", parent.to_lowercase());
+            if self.names[class.file_path.as_str()].contains_key(&candidate) {
+                return candidate;
+            }
+            owner = parent;
+        }
+        name
+    }
+
     // Resolve the parent in the class's own unit. A caller can import a
     // subclass without importing every unit that defines its ancestors.
     fn index_bases(&mut self, f: &'a File) {
@@ -91,7 +105,10 @@ impl<'a> Project<'a> {
             let Some(open) = base_start(&header) else {
                 continue;
             };
-            let name = declared_name(&header, &mut (open + 2)).to_lowercase();
+            let name = self.base_name(
+                class,
+                declared_name(&header, &mut (open + 2)).to_lowercase(),
+            );
             let parent = if let Some(local) = self.names[f.path.as_str()].get(&name) {
                 *local
             } else {
@@ -295,7 +312,8 @@ impl<'a> Project<'a> {
                         let mut j = open + 2;
                         while j < block.len() && block[j].ident() {
                             let site = block[j];
-                            let name = declared_name(block, &mut j).to_lowercase();
+                            let name =
+                                self.base_name(s, declared_name(block, &mut j).to_lowercase());
                             if let Some(to) = find(&name)
                                 .filter(|to| matches!(to.kind.as_str(), "class" | "interface"))
                             {
@@ -389,31 +407,37 @@ impl<'a> Project<'a> {
                 }
                 let site = block[i];
                 if site.is("with") {
-                    let mut j = i + 1;
-                    let mut receivers = Vec::new();
-                    while j < block.len() && !block[j].is("do") && !block[j].is(";") {
-                        let raw = dotted(block, &mut j).to_lowercase();
-                        let ty = if raw == "self" {
-                            Some(owner.to_owned())
-                        } else if let Some(field) = raw.strip_prefix("self.") {
-                            fields.get(owner).and_then(|vars| vars.get(field)).cloned()
-                        } else {
-                            local(&raw)
-                                .or_else(|| fields.get(owner)?.get(&raw))
-                                .or_else(|| globals.get(&raw))
-                                .cloned()
-                        };
-                        receivers.push(ty);
-                        if block.get(j).is_some_and(|t| t.is(",")) {
-                            j += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    if block.get(j).is_some_and(|t| t.is("do")) {
-                        i = j + 1;
+                    if let Some((body, receivers)) = with_receivers(block, i + 1) {
+                        i = body;
                         let limit = statement_end(block, i);
-                        withs.extend(receivers.into_iter().map(|ty| (limit, ty)));
+                        for expr in receivers {
+                            let mut j = 0;
+                            let raw = dotted(expr, &mut j).to_lowercase();
+                            let ty = if let Some(cast) = expr.iter().rposition(|t| t.is("as")) {
+                                let mut first = cast + 1;
+                                let ty = declared_name(expr, &mut first).to_lowercase();
+                                (first == expr.len() && !ty.is_empty()).then_some(ty)
+                            } else if j < expr.len() {
+                                // A typecast can look like a function invocation.
+                                // All other computed receivers shadow conservatively.
+                                (expr[j].is("(")
+                                    && balanced(expr, j, "(", ")") == Some(expr.len() - 1)
+                                    && find(&raw).is_some_and(|s| {
+                                        matches!(s.kind.as_str(), "class" | "record" | "interface")
+                                    }))
+                                .then_some(raw)
+                            } else if raw == "self" {
+                                Some(owner.to_owned())
+                            } else if let Some(field) = raw.strip_prefix("self.") {
+                                fields.get(owner).and_then(|vars| vars.get(field)).cloned()
+                            } else {
+                                local(&raw)
+                                    .or_else(|| fields.get(owner)?.get(&raw))
+                                    .or_else(|| globals.get(&raw))
+                                    .cloned()
+                            };
+                            withs.push((limit, ty));
+                        }
                         continue;
                     }
                 }
@@ -463,7 +487,9 @@ impl<'a> Project<'a> {
                     if let Some(target) = member(ty, &name) {
                         return Some(Some(target));
                     }
-                    if !fields.get(ty).is_some_and(|vars| !vars.contains_key(&name)) {
+                    if self.names[f.path.as_str()].contains_key(&format!("{ty}.{name}"))
+                        || !fields.get(ty).is_some_and(|vars| !vars.contains_key(&name))
+                    {
                         return Some(None);
                     }
                     None
@@ -520,12 +546,58 @@ impl<'a> Project<'a> {
     }
 }
 
-// WITH extends over exactly one statement. Ignore semicolons inside
-// compound statements, including the THEN arm of IF ... THEN ... ELSE.
+// Split only top-level WITH receivers, retaining unknown expressions so
+// indexed or computed receivers cannot fall through to the enclosing class.
+fn with_receivers<'t, 's>(
+    ts: &'t [Token<'s>],
+    mut start: usize,
+) -> Option<(usize, Vec<&'t [Token<'s>]>)> {
+    let mut receivers = Vec::new();
+    let mut depth = 0;
+    for (i, t) in ts.iter().enumerate().skip(start) {
+        if t.is(";") || t.is("end") || t.is("with") {
+            return None;
+        }
+        if t.is("(") || t.is("[") {
+            depth += 1;
+        }
+        if t.is(")") || t.is("]") {
+            depth -= 1;
+        }
+        if depth == 0 && (t.is(",") || t.is("do")) {
+            receivers.push(&ts[start..i]);
+            if t.is("do") {
+                return Some((i + 1, receivers));
+            }
+            start = i + 1;
+        }
+    }
+    None
+}
+
+// A repeat body contains multiple statements. Its condition belongs to
+// the same scope, whereas an enclosing UNTIL or ELSE ends the current one.
 fn statement_end(ts: &[Token], mut i: usize) -> usize {
-    while i < ts.len() && !ts[i].is(";") && !ts[i].is("end") {
-        if ts[i].is("begin") || ts[i].is("case") || ts[i].is("try") || ts[i].is("asm") {
+    let mut repeats = 0;
+    let mut conditions = 0;
+    while i < ts.len() {
+        let t = ts[i];
+        if t.is("end") || (repeats == 0 && (t.is(";") || t.is("until"))) {
+            break;
+        }
+        if t.is("repeat") {
+            repeats += 1;
+        } else if t.is("until") {
+            repeats -= 1;
+        } else if t.is("begin") || t.is("case") || t.is("try") || t.is("asm") {
             i = block_end(ts, i).unwrap_or(ts.len());
+        } else if repeats == 0 && t.is("if") {
+            conditions += 1;
+        } else if repeats == 0 && t.is("else") {
+            if conditions == 0 {
+                break;
+            }
+            conditions -= 1;
         }
         i += 1;
     }

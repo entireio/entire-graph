@@ -853,3 +853,109 @@ begin end.";
         ]
     );
 }
+
+#[test]
+fn nested_repeat_and_computed_with_receivers_do_not_leak() {
+    let inv = workspace(&[(
+        "app.dpr",
+        r"program App;
+type
+  TOver = class procedure Show(i: Integer); overload; procedure Show(s: String); overload; end;
+  TChild = class procedure Show; function Ready: Boolean; end;
+  TMain = class procedure Show; function Ready: Boolean; procedure Run; end;
+procedure TMain.Run;
+var Other: TChild; Overloaded: TOver;
+begin
+  with Other do repeat
+    Show;
+    repeat Show; Show until Ready;
+    Show
+  until Ready;
+  Show;
+  repeat with Other do Show until Ready;
+  if ok then with Other do Show else Show;
+  with Items[i] do Show;
+  with Overloaded do Show(1);
+  with Unknown(Sender) do Show;
+  with Sender as TChild do Show;
+  with TChild(Sender) do Show;
+  with Other, Items[f(1,2)] do Show;
+  Show;
+end;
+begin end.",
+    )]);
+    let calls = links(&inv, "CALLS");
+    let targets = calls
+        .iter()
+        .map(|(_, target)| target.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        targets,
+        [
+            "TChild.Show",
+            "TChild.Show",
+            "TChild.Show",
+            "TChild.Ready",
+            "TChild.Show",
+            "TChild.Ready",
+            "TMain.Show",
+            "TChild.Show",
+            "TMain.Ready",
+            "TChild.Show",
+            "TMain.Show",
+            "TChild.Show",
+            "TChild.Show",
+            "TMain.Show"
+        ]
+    );
+}
+
+#[test]
+fn malformed_class_headers_stop_at_the_next_declaration() {
+    let ts = tokens("class ( TBase; X = class ( TSecond )").collect::<Vec<_>>();
+    assert_eq!(type_header_end(&ts, 0), None);
+    let source = format!(
+        "unit U; type A = class {} end.",
+        "B = class ( ".repeat(4096)
+    );
+    let parsed = parse("bad.pas", source.as_bytes());
+    assert!(!parsed.failures.is_empty());
+}
+
+#[test]
+fn nested_base_names_resolve_in_the_enclosing_class_for_edges_and_calls() {
+    let source = r"program P;
+type TBase = class procedure Show; end;
+  IView = interface end;
+  TOuter = class
+    type TBase = class procedure Show; end;
+    IView = interface end;
+    TChild = class(tBASE, iview)
+      procedure Run;
+    end;
+  end;
+procedure TOuter.TChild.Run;
+begin
+  Show;
+  inherited Show;
+end;
+begin end.";
+    let inv = workspace(&[("app.dpr", source)]);
+    for kind in ["INHERITS", "EXTENDS"] {
+        assert_eq!(
+            links(&inv, kind),
+            [("TOuter.TChild".into(), "TOuter.TBase".into())]
+        );
+    }
+    assert_eq!(
+        links(&inv, "IMPLEMENTS"),
+        [("TOuter.TChild".into(), "TOuter.IView".into())]
+    );
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("TOuter.TChild.Run".into(), "TOuter.TBase.Show".into()),
+            ("TOuter.TChild.Run".into(), "TOuter.TBase.Show".into()),
+        ]
+    );
+}
