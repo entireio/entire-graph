@@ -291,7 +291,18 @@ impl<'a> Index<'a> {
                     })
                     .peekable();
             let loops: Vec<_> = foreach_scopes(&masked).collect();
-            let mut locals = Vec::new();
+            // Skip the syntax walk when no local function body can start.
+            // The grammar distinguishes declarations from patterns, typed
+            // lambdas, guards, and LINQ clauses, even on cached pages.
+            let mut functions = HashMap::<usize, Vec<&str>>::new();
+            if re!(r"\)\s*(?:\{|=>|where\b)").is_match(&masked) {
+                crate::syntax::razor_local_functions(body, |block, name| {
+                    if let Some(offset) = block.checked_sub(start.end()) {
+                        functions.entry(offset).or_default().push(name);
+                    }
+                });
+            }
+            let mut locals = functions.remove(&0).unwrap_or_default();
             let mut scopes = Vec::new();
             for call in re!(
                 r"\b(?:(this)\s*\??\.\s*@?)?(?:([A-Za-z_]\w*)\s*\??\.\s*@?)?([A-Za-z_]\w*)\s*\("
@@ -315,7 +326,14 @@ impl<'a> Index<'a> {
                     {
                         let binding = bindings.next().unwrap();
                         match &binding[0] {
-                            "{" => scopes.push(locals.len()),
+                            "{" => {
+                                scopes.push(locals.len());
+                                if let Some(names) =
+                                    functions.remove(&binding.get(0).unwrap().end())
+                                {
+                                    locals.extend(names);
+                                }
+                            }
                             "}" => locals.truncate(scopes.pop().unwrap_or(0)),
                             _ => locals.push(binding.get(2).unwrap().as_str()),
                         }
@@ -707,6 +725,161 @@ else { var text = @"<Ghost />"; }
                 })
                 .collect();
             assert_eq!(calls, ["Explicit", "Nested", "Plain"]);
+        }
+    }
+
+    #[test]
+    fn razor_recursive_patterns_do_not_hide_static_receivers() {
+        let (inv, edges) = snapshot(&[
+            (
+                "Ledger.cs",
+                "C#",
+                "class Ledger { public static void Add() {} }",
+            ),
+            (
+                "Page.razor",
+                "Razor",
+                r#"@code {
+    void Run(object value) {
+        if (value is Ledger(var n) { Active: true }) { }
+        Ledger.Add();
+    }
+}"#,
+            ),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(
+            edges.iter().any(|edge| edge.kind == "CALLS"
+                && edge.from_id.ends_with(":Page.Run")
+                && edge.to_id.ends_with("Ledger.Add")),
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn razor_typed_lambda_return_types_do_not_shadow_static_receivers() {
+        let (inv, edges) = snapshot(&[
+            (
+                "Ledger.cs",
+                "C#",
+                "class Ledger { public static void Add() {} }",
+            ),
+            (
+                "Page.razor",
+                "Razor",
+                r#"@code {
+    void Run() {
+        var factory = static Ledger () => new Ledger();
+        Ledger.Add();
+    }
+}"#,
+            ),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(
+            edges.iter().any(|edge| edge.kind == "CALLS"
+                && edge.from_id.ends_with(":Page.Run")
+                && edge.to_id.ends_with("Ledger.Add")),
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn razor_query_sources_and_switch_guards_are_calls() {
+        let (mut inv, full) = snapshot(&[(
+            "Page.razor",
+            "Razor",
+            r#"@code {
+    int[] Items(int a) => new int[] { a };
+    bool Check(int n) => n > 0;
+    void Query() {
+        Items(0);
+        var q = from x in Items(1) where x > 0 select x;
+        Items(2);
+    }
+    int Guard(object value) => value switch {
+        int n when Check(n) => 1,
+        _ => 0
+    };
+}"#,
+        )]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv.full = false;
+        let mut fast = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| fast.push(r));
+        for edges in [full, fast] {
+            let calls: Vec<_> = edges
+                .iter()
+                .filter(|e| e.kind == "CALLS")
+                .map(|e| {
+                    (
+                        e.from_id.rsplit('.').next().unwrap(),
+                        e.to_id.rsplit('.').next().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    ("Query", "Items"),
+                    ("Query", "Items"),
+                    ("Query", "Items"),
+                    ("Guard", "Check")
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn razor_local_functions_shadow_page_members_for_their_entire_block() {
+        let (mut inv, full) = snapshot(&[(
+            "Page.razor",
+            "Razor",
+            r#"@code {
+    void Load() {}
+    void Header() { void Load() {} }
+    void Run() { void Load() {} Load(); }
+    void Before() { Load(); void Load() {} }
+    void Nested() { { Load(); void Load() {} Load(); } }
+    void Expression() { static int Load(int x = default(int)) => x; Load(1); }
+    void Generic() { Load<int>(); void Load<T>() where T : struct {} }
+    void Tuple() { (int, int) Load() => (1, 2); Load(); }
+    void Escaped() { void @Load() {} @Load(); }
+    void Explicit() { void Load() {} this.Load(); }
+    void Restored() { { void Load() {} } Load(); }
+    void Sibling() { { void Load() {} } { Load(); } }
+    void Constructor() { var item = new Load() {}; Load(); }
+    void Plain() { /* void Load() {} */ Load(); }
+    void Comment() { @* ; void Load() {} *@ ; if (true) {} Load(); }
+    void Markup() { RenderFragment f = @<p> ; void Load() {} </p>; if (true) {} Load(); }
+    void Real() { RenderFragment f = @<p>你好</p>; void Load() {} Load(); }
+}"#,
+        )]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv.full = false;
+        let mut fast = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| fast.push(r));
+        for edges in [full, fast] {
+            let calls: Vec<_> = edges
+                .iter()
+                .filter(|e| e.kind == "CALLS")
+                .map(|e| {
+                    assert!(e.to_id.ends_with(":Page.Load"), "{e:?}");
+                    e.from_id.rsplit('.').next().unwrap()
+                })
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Explicit",
+                    "Restored",
+                    "Sibling",
+                    "Constructor",
+                    "Plain",
+                    "Comment",
+                    "Markup"
+                ]
+            );
         }
     }
 
