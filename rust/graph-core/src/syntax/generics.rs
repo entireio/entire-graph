@@ -197,8 +197,12 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
         }
         let names = bound(n, language, src);
         let barrier = barrier(n, language, src);
-        if language == "Python" && n.ty() == b"class_definition" {
-            python_members(n, src, &mut out);
+        if language == "Python" {
+            if n.ty() == b"class_definition" {
+                python_members(n, src, &mut out);
+            }
+        } else if let Some(scope) = local_type(n, src) {
+            out.push(scope);
         }
         if !names.is_empty() || barrier {
             // `const id = <T,>(x: T) => x` names the function outside its node.
@@ -413,6 +417,48 @@ fn receiver_arguments(list: Node, src: &[u8], names: &mut Vec<String>) {
             names.extend(arg.filter(|a| identifier(*a)).and_then(|a| name(a, src)));
         }
     }
+}
+
+// A type declared inside another declaration, such as a local class in a
+// method, hides an enclosing type parameter of its name in the block that
+// declares it. Top-level declarations never sit inside a generic scope.
+fn local_type(n: Node, src: &[u8]) -> Option<Scope> {
+    if !matches!(
+        n.ty(),
+        b"class_declaration"
+            | b"interface_declaration"
+            | b"enum_declaration"
+            | b"record_declaration"
+            | b"struct_declaration"
+            | b"type_alias_declaration"
+            | b"struct_item"
+            | b"enum_item"
+            | b"trait_item"
+            | b"type_item"
+            | b"class_specifier"
+            | b"struct_specifier"
+            | b"protocol_declaration"
+    ) {
+        return None;
+    }
+    let parent = unsafe { ts_node_parent(n) };
+    if parent.id.is_null() || unsafe { ts_node_parent(parent) }.id.is_null() {
+        return None;
+    }
+    let declared = n
+        .field(b"name")
+        .filter(|c| identifier(*c))
+        .or_else(|| n.children().into_iter().find(|c| identifier(*c)))
+        .and_then(|c| name(c, src))?;
+    let (start, end) = unsafe { (ts_node_start_point(parent), ts_node_end_point(parent)) };
+    Some(Scope {
+        start: parent.start(),
+        end: parent.end(),
+        row: (start.row as usize, end.row as usize),
+        names: Vec::new(),
+        hides: vec![declared],
+        barrier: false,
+    })
 }
 
 // Names a Python class body defines directly, by a nested class or an

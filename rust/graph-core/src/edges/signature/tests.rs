@@ -435,3 +435,43 @@ def free(x: T) -> T: ...
     want.dedup();
     assert_eq!(edges, want);
 }
+
+#[test]
+fn nested_type_declarations_shadow_type_parameters() {
+    let edges = type_edges(
+        "TypeScript",
+        &[(
+            "box.ts",
+            r#"export class T {}
+export class Box<T> {
+  make() {
+    class T { use(x: T): T { return x } }
+    return new T()
+  }
+  get(x: T): T { return x }
+}
+"#,
+        )],
+    );
+    // Inside `make` the local class shadows Box's parameter; `get` still sees the parameter.
+    let mut want = control("T.use", "T", "T");
+    want.dedup();
+    assert_eq!(edges, want);
+    let edges = type_edges(
+        "Java",
+        &[(
+            "p/Box.java",
+            r#"package p;
+class Box<T> {
+  void make() {
+    class T { T use(T x) { return x; } }
+  }
+  T get(T x) { return x; }
+}
+"#,
+        )],
+    );
+    let mut want = control("T.use", "T", "T");
+    want.dedup();
+    assert_eq!(edges, want);
+}
