@@ -270,34 +270,131 @@ fn failure(path: &str, code: &str, detail: String) -> Diagnostic {
 // V and Verilog share .v and both can start with "module name". Look for
 // paired HDL declarations outside comments and literals before changing V.
 fn verilog_source(data: &[u8]) -> bool {
-    use regex::bytes::Regex;
-    use std::sync::LazyLock;
-    static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?s-u)//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\\n])*`|[0-9][0-9_]*'[sS]?[bBoOdDhH]|'(?:\\.|[^'\\\n])*'|\b(?:module|endmodule|primitive|endprimitive)\b"#).unwrap()
-    });
-    let mut module = false;
-    let mut primitive = false;
-    let mut cursor = 0;
-    while let Some(token) = TOKENS.find_at(data, cursor) {
-        cursor = token.end();
-        // A second HDL apostrophe or backtick starts another number or
-        // macro (e.g. 'h0 ... 'h1 or `ifdef ... `endif). It cannot close
-        // a V literal immediately before an identifier. Resume inside
-        // the candidate span so intervening HDL declarations stay visible.
-        if matches!(token.as_bytes()[0], b'\'' | b'`')
-            && data
-                .get(cursor)
-                .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'$'))
-        {
-            cursor = token.start() + 1;
+    enum State {
+        Search,
+        Name,
+        Header,
+        Body,
+    }
+
+    // Advance through each byte once. A quote inside an escaped run can
+    // never restart a second scan of the remainder of that run.
+    let mut state = State::Search;
+    let mut terminator: &[u8] = b"";
+    let mut can_end = false;
+    let mut line_start = true;
+    let mut i = 0;
+    let ident = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$');
+    while i < data.len() {
+        let start = i;
+        let byte = data[i];
+        i += 1;
+        if byte.is_ascii_whitespace() {
+            line_start |= byte == b'\n';
             continue;
         }
-        match token.as_bytes() {
-            b"module" => module = true,
-            b"primitive" => primitive = true,
-            b"endmodule" if module => return true,
-            b"endprimitive" if primitive => return true,
-            _ => {}
+        if byte == b'/' && data.get(i) == Some(&b'/') {
+            while i < data.len() && data[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if byte == b'/' && data.get(i) == Some(&b'*') {
+            i += 1;
+            while i < data.len() {
+                line_start |= data[i] == b'\n';
+                if data[i] == b'*' && data.get(i + 1) == Some(&b'/') {
+                    i += 2;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+
+        // A leading directive or in-module macro is a single token, not
+        // the start of a quoted span ending at a later `endif.
+        let hdl = matches!(state, State::Body);
+        if byte == b'`' && (line_start || hdl) && data.get(i).is_some_and(ident) {
+            while data.get(i).is_some_and(ident) {
+                i += 1;
+            }
+            line_start = false;
+            continue;
+        }
+        line_start = false;
+        // Apostrophes in HDL denote numbers such as 1'b0 and 'hff.
+        // Quoted V text is skipped before it can start a declaration.
+        if byte == b'"' || !hdl && matches!(byte, b'\'' | b'`') {
+            while i < data.len() {
+                let c = data[i];
+                i += 1;
+                if c == byte {
+                    break;
+                }
+                if c == b'\\' && i < data.len() {
+                    i += 1;
+                }
+            }
+            can_end = false;
+            continue;
+        }
+        if ident(&byte) {
+            while data.get(i).is_some_and(ident) {
+                i += 1;
+            }
+        } else if byte == b'\\' {
+            while i < data.len() && !data[i].is_ascii_whitespace() {
+                i += 1;
+            }
+        }
+        let token = &data[start..i];
+        match state {
+            State::Search => {
+                terminator = match token {
+                    b"module" => b"endmodule",
+                    b"primitive" => b"endprimitive",
+                    _ => continue,
+                };
+                state = State::Name;
+            }
+            State::Name => {
+                if matches!(token, b"automatic" | b"static") {
+                    continue;
+                }
+                state = if byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'\\') {
+                    State::Header
+                } else {
+                    State::Search
+                };
+            }
+            State::Header => {
+                // V follows the module name with declarations like
+                // "fn endmodule()". HDL requires a header delimiter.
+                state = if matches!(token, b";" | b"(" | b"#") {
+                    State::Body
+                } else {
+                    State::Search
+                };
+                can_end = token == b";";
+            }
+            State::Body => {
+                if can_end && token == terminator && !data[i..].trim_ascii_start().starts_with(b"(")
+                {
+                    return true;
+                }
+                can_end = matches!(
+                    token,
+                    b";" | b"end"
+                        | b"endgenerate"
+                        | b"endfunction"
+                        | b"endtask"
+                        | b"endcase"
+                        | b"endtable"
+                        | b"endspecify"
+                        | b"join"
+                );
+            }
         }
     }
     false
@@ -627,6 +724,18 @@ mod tests {
     }
 
     #[test]
+    fn verilog_check_skips_long_escaped_quotes_without_rescanning() {
+        for quote in [b'\'', b'`'] {
+            let mut input = vec![quote];
+            input.extend([b'\\', quote].repeat(250_000));
+            input.extend([quote, b'a']);
+            assert!(!verilog_source(&input));
+            input.extend_from_slice(b"\nmodule real_chip; endmodule");
+            assert!(verilog_source(&input));
+        }
+    }
+
+    #[test]
     fn verilog_shares_extension_with_v() {
         for (path, source, expected) in [
             (
@@ -686,6 +795,15 @@ mod tests {
 fn main() { println(`hello \` endmodule`) }"#,
                 "V",
             ),
+            ("ident.v", "module main\nfn endmodule() {}", "V"),
+            ("func.v", "module main;\nfn endmodule() {}", "V"),
+            ("variable.v", "module main\nconst endmodule = 1", "V"),
+            ("literal.v", "module main\nfn f(){ println(`module fake; endmodule`) }", "V"),
+            ("string.v", "module main\nfn f(){ println('primitive fake; endprimitive') }", "V"),
+            ("comment.v", "module main\n/* module fake; endmodule */", "V"),
+            ("mismatch.v", "module broken; endprimitive", "V"),
+            ("params.v", "module /* target */ chip #(parameter N=1) (); initial begin out = N; end endmodule", "Verilog"),
+            ("table.v", "primitive gate(x); table 0:1; endtable endprimitive", "Verilog"),
             ("defs.vh", "parameter WIDTH = 4;", "Verilog"),
             (
                 "app.v",
