@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "3d24f1e4ca6c",
+  "session_id": "01a2a111-5553-7ac2-8d9b-9d36dea59f5c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T06:08:45.704283Z",
+  "branch": "codex/3433-powershell",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "docs/rust-preview.md",
+    "internal/sem/analyze_test.go",
+    "internal/sem/powershell_test.go",
+    "internal/sem/testdata/langmatrix/powershell/Jobs.psd1",
+    "internal/sem/testdata/langmatrix/powershell/deploy.ps1",
+    "internal/sem/testdata/langmatrix/powershell/lib.ps1",
+    "internal/sem/testdata/langmatrix/powershell/settings.psd1",
+    "rust/graph-core/src/edges/powershell.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/provider.rs",
+    "rust/graph-core/src/syntax/powershell.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 4005,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 556262,
+    "output_tokens": 1952,
+    "api_call_count": 5
+  },
+  "redaction": {
+    "replacements": 136,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 104,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
