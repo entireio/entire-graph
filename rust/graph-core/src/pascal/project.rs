@@ -21,7 +21,8 @@ enum Receiver<'a> {
 }
 
 enum Member<'a> {
-    Field(Option<&'a Symbol>),
+    // A field supplies its declared type. A nested type qualifies itself.
+    Qualifier(Option<&'a Symbol>),
     Method(&'a Symbol),
     Hidden,
 }
@@ -202,14 +203,16 @@ impl<'a> Project<'a> {
                 .get(class.id.as_str())
                 .and_then(|fields| fields.get(name))
             {
-                return Some(Member::Field(*ty));
+                return Some(Member::Qualifier(*ty));
             }
             let key = format!("{}.{name}", class.qualified_name.to_lowercase());
             if let Some(hit) = self.names.get(class.file_path.as_str())?.get(&key) {
                 return Some(match hit {
-                    Some(s) if s.kind == "method" && (s.file_path == caller || !s.local) => {
-                        Member::Method(s)
-                    }
+                    Some(s) if s.file_path == caller || !s.local => match s.kind.as_str() {
+                        "method" => Member::Method(s),
+                        "class" | "record" | "interface" => Member::Qualifier(Some(s)),
+                        _ => Member::Hidden,
+                    },
                     _ => Member::Hidden,
                 });
             }
@@ -489,26 +492,41 @@ impl<'a> Project<'a> {
             };
             let enclosing = self.lookup(&f.path, owner);
             let base = enclosing.and_then(|class| self.bases.get(class.id.as_str()));
-            let field = |name: &str| match self.member(&f.path, enclosing?, name)? {
-                Member::Field(ty) => Some(Receiver::Declared(ty)),
-                Member::Hidden => Some(Receiver::Declared(None)),
-                Member::Method(_) => None,
+            let qualifier = |hit| {
+                Receiver::Declared(match hit {
+                    Member::Qualifier(ty) => ty,
+                    _ => None,
+                })
             };
-            let receiver = |name: &str, scopes: &[(usize, Option<&'a Symbol>)]| {
-                if let Some(name) = name.strip_prefix("self.") {
-                    return field(name);
+            let receiver_class = |receiver: Receiver<'a>| match receiver {
+                Receiver::Named(name) => class(&name),
+                Receiver::Declared(ty) => ty,
+            };
+            let receiver = |path: &str, scopes: &[(usize, Option<&'a Symbol>)]| {
+                let mut parts = path.split('.');
+                let name = parts.next()?;
+                let mut ty = if name == "self" {
+                    Receiver::Declared(enclosing)
+                } else if let Some(hit) = self.with_member(&f.path, scopes, name) {
+                    qualifier(hit)
+                } else {
+                    local(name)
+                        .cloned()
+                        .map(Receiver::Named)
+                        .or_else(|| self.member(&f.path, enclosing?, name).map(qualifier))
+                        .or_else(|| globals.get(name).cloned().map(Receiver::Named))
+                        .or_else(|| class(name).map(|s| Receiver::Declared(Some(s))))?
+                };
+                // Once bound, every remaining segment must belong to the
+                // previous type. Never restart a missing path in caller scope.
+                for part in parts {
+                    let Some(hit) = receiver_class(ty).and_then(|s| self.member(&f.path, s, part))
+                    else {
+                        return Some(Receiver::Declared(None));
+                    };
+                    ty = qualifier(hit);
                 }
-                if let Some(hit) = self.with_member(&f.path, scopes, name) {
-                    return Some(Receiver::Declared(match hit {
-                        Member::Field(ty) => ty,
-                        _ => None,
-                    }));
-                }
-                local(name)
-                    .cloned()
-                    .map(Receiver::Named)
-                    .or_else(|| field(name))
-                    .or_else(|| globals.get(name).cloned().map(Receiver::Named))
+                Some(ty)
             };
             let resolve = |ty: &Receiver<'a>, name: &str| match ty {
                 Receiver::Named(ty) => member(ty, name),
@@ -551,15 +569,10 @@ impl<'a> Project<'a> {
                                         matches!(s.kind.as_str(), "class" | "record" | "interface")
                                     }))
                                 .then_some(Receiver::Named(raw))
-                            } else if raw == "self" {
-                                Some(Receiver::Named(owner.to_owned()))
                             } else {
                                 receiver(&raw, &withs)
                             };
-                            let target = ty.and_then(|receiver| match receiver {
-                                Receiver::Named(name) => class(&name),
-                                Receiver::Declared(ty) => ty,
-                            });
+                            let target = ty.and_then(receiver_class);
                             // A nested receiver of the same type contributes
                             // exactly the same members as the active scope.
                             // Do not spend the lookup budget on duplicates.
@@ -607,12 +620,8 @@ impl<'a> Project<'a> {
                     // overriding method and create a false recursive call.
                     base.and_then(|base| self.method(&f.path, base, &name))
                 } else if let Some((object, method)) = name.rsplit_once('.') {
-                    if object == "self" {
-                        member(owner, method)
-                    } else if let Some(ty) = receiver(object, &withs) {
+                    if let Some(ty) = receiver(object, &withs) {
                         resolve(&ty, method)
-                    } else if object.starts_with("self.") {
-                        None
                     } else {
                         member(object, method)
                     }
@@ -635,13 +644,13 @@ impl<'a> Project<'a> {
                             // Nested routines and methods take precedence over
                             // outer bindings. A field or property read must
                             // not fall through to a same-named unit function.
-                            if field(&name).is_some() {
-                                break None;
-                            }
-                            if let Some(method) =
-                                base.and_then(|base| self.method(&f.path, base, &name))
+                            if let Some(hit) =
+                                enclosing.and_then(|s| self.member(&f.path, s, &name))
                             {
-                                break Some(method);
+                                break match hit {
+                                    Member::Method(method) => Some(method),
+                                    _ => None,
+                                };
                             }
                             if globals.contains_key(&name) {
                                 break None;

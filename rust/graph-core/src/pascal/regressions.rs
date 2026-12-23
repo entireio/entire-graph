@@ -1312,3 +1312,148 @@ fn ambiguous_with_field_type_does_not_fall_back_to_a_local_receiver() {
         [("Test".into(), "TOuter.Execute".into())]
     );
 }
+
+#[test]
+fn nested_type_qualifiers_resolve_constructors_and_class_methods() {
+    let source = r"program App;
+type
+  TInner = class constructor Create; class procedure Reset; end;
+  TWorker = class procedure Reset; end;
+  TOuter = class
+    type TInner = class constructor Create; class procedure Reset; end;
+    TData = record class procedure Clear; end;
+    procedure Run;
+    procedure Local(TInner: TWorker);
+  end;
+  TShadow = class(TOuter) TInner: TWorker; procedure Run; end;
+  TUnknown = class(TOuter) TInner: TMissing; procedure Run; end;
+procedure TOuter.Run;
+begin
+  TInner.Create;
+  tINNER.Reset();
+  TData.Clear;
+  TOuter.TInner.Reset;
+end;
+procedure TOuter.Local(TInner: TWorker);
+begin TInner.Reset; end;
+procedure TShadow.Run; begin TInner.Reset; end;
+procedure TUnknown.Run; begin TInner.Reset; end;
+procedure Use(Outer: TOuter; TInner: TWorker);
+begin with Outer do TInner.Reset; TInner.Reset; end;
+begin end.";
+    let mut inv = workspace(&[("app.dpr", source)]);
+    for full in [false, true] {
+        inv.full = full;
+        let calls = links(&inv, "CALLS");
+        let targets = calls
+            .iter()
+            .map(|(_, target)| target.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            targets,
+            [
+                "TOuter.TInner.Create",
+                "TOuter.TInner.Reset",
+                "TOuter.TData.Clear",
+                "TOuter.TInner.Reset",
+                "TWorker.Reset",
+                "TWorker.Reset",
+                "TOuter.TInner.Reset",
+                "TWorker.Reset"
+            ],
+            "full={full}"
+        );
+    }
+}
+
+#[test]
+fn inherited_and_ambiguous_nested_types_do_not_bind_to_a_global_homonym() {
+    let base = r"unit Base; interface
+type TBase = class
+  type TInner = class class procedure Run; end;
+end;
+implementation end.";
+    let child = r"unit Child; interface uses Base;
+type
+  TInner = class class procedure Run; end;
+  TChild = class(TBase) procedure Test; end;
+  TAmbiguous = class
+    type TInner = class class procedure Run; end;
+    TINNER = class end;
+    procedure Test;
+  end;
+implementation
+procedure TChild.Test; begin TInner.Run; end;
+procedure TAmbiguous.Test; begin TInner.Run; end;
+procedure Check(C: TChild; A: TAmbiguous);
+begin with C do TInner.Run; with A do TInner.Run; end;
+end.";
+    let inv = workspace(&[("child.pas", child), ("base.pas", base)]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("TChild.Test".into(), "TBase.TInner.Run".into()),
+            ("Check".into(), "TBase.TInner.Run".into()),
+        ]
+    );
+}
+
+#[test]
+fn dotted_receivers_follow_typed_fields_without_restarting_at_unknown_segments() {
+    let workers = r"unit Workers;
+interface
+type TWorker = class procedure Execute; end;
+  TController = class
+    Worker: TWorker;
+    property Service: TWorker read Worker;
+    Next: TController;
+  end;
+implementation end.";
+    let source = r"program App;
+uses Workers;
+type TWorker = class procedure Execute; end;
+  TDerived = class(TController) end;
+  TContainer = class
+    Controller: TController;
+    procedure Run(C: TController; D: TDerived; Worker: TWorker);
+  end;
+procedure TContainer.Run(C: TController; D: TDerived; Worker: TWorker);
+begin
+  C.Worker.Execute;
+  c.Next.Service.Execute;
+  Self.Controller.Worker.Execute;
+  with C.Next.Service do Execute;
+  with Self do Controller.Next.Worker.Execute;
+  C.Missing.Worker.Execute;
+  Worker.Execute;
+  D.Next.Worker.Execute;
+end;
+begin end.";
+    let mut inv = workspace(&[("app.dpr", source), ("workers.pas", workers)]);
+    let worker = |i: usize| {
+        inv.files[i]
+            .symbols
+            .iter()
+            .find(|s| s.qualified_name == "TWorker.Execute")
+            .unwrap()
+            .id
+            .clone()
+    };
+    let outer = worker(0);
+    let imported = worker(1);
+    for full in [false, true] {
+        inv.full = full;
+        let mut calls = Vec::new();
+        Project::new(&inv).scan(&inv.files[0], &mut |edge| {
+            if edge.kind == "CALLS" {
+                calls.push(edge.to_id);
+            }
+        });
+        let mut expected = vec![imported.clone(); 5];
+        expected.push(outer.clone());
+        if full {
+            expected.push(imported.clone());
+        }
+        assert_eq!(calls, expected, "full={full}");
+    }
+}
