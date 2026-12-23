@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "a547fd759150",
+  "strategy": "manual-commit",
+  "branch": "codex/3455-generic-type-params",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/testdata/fixtures/multilang-relations.ndjson.golden"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a5/47fd759150/0/metadata.json",
+      "transcript": "/a5/47fd759150/0/full.jsonl",
+      "compact_transcript": "/a5/47fd759150/0/transcript.jsonl",
+      "content_hash": "/a5/47fd759150/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 6048,
+    "cache_read_tokens": 3338634,
+    "output_tokens": 1862,
+    "api_call_count": 10
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "3305d2ff4aad4a6d5c53ec5b681b57e83f406d10"
+  ]
+}
