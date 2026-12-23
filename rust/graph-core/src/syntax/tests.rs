@@ -237,6 +237,10 @@ fn graphql_type_maps_in_shared_resolver_modules() {
 #[test]
 fn graphql_registered_type_map_preserves_shorthand_registration() {
     for (path, source) in [
+        ("src/server.ts","const User = { id: u => u.id }; const resolvers = { User: User };"),
+        ("src/resolvers.ts","const id = async (p: User): Promise<Post[]> => p.id; export const User = { id };"),
+        ("src/resolvers.ts","const id: Resolver = (p: User) => p.id; export const User = { id };"),
+        ("src/resolvers.ts","import { getId as id } from './users'; export const User = { id };"),
         (
             "src/resolvers.ts",
             "export const User = { id: user => user.id }; export const resolvers = { User };",

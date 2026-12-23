@@ -346,23 +346,43 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
     if !relevant && !CONTEXT.is_match(src) {
         return;
     }
-    // A shorthand registration is stronger evidence than the path. It
+    // An explicit registration is stronger evidence than the path. It
     // also covers unexported bindings assembled in an application module.
     pattern!(REGISTRATIONS, r"\bresolvers\s*[:=]\s*\{([^{}]*)\}");
     let registered: HashSet<_> = REGISTRATIONS
         .captures_iter(src)
-        .flat_map(|m| m.get(1).unwrap().as_bytes().split(|&b| b == b',').map(trim))
+        .flat_map(|m| m.get(1).unwrap().as_bytes().split(|&b| b == b','))
+        .filter_map(|pair| pair.rsplit(|&b| b == b':').next().map(trim))
         .collect();
     // Standalone maps can be exported next to arbitrary configuration.
     // For shorthand fields, require a function binding or registration.
     pattern!(
         CALLABLE,
-        r"\b(?:function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|(?:\([^;{}]*\)|[\w$]+)\s*=>))"
+        r"\b(?:function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;{}]+)?=\s*(?:async\s*)?(?:function\b|(?:\([^;{}]*\)|[\w$]+)\s*(?::[^;{}=]+)?=>))"
     );
-    let callables: HashSet<_> = CALLABLE
+    let mut callables: HashSet<_> = CALLABLE
         .captures_iter(src)
         .filter_map(|m| m.get(1).or_else(|| m.get(2)).map(|v| v.as_bytes()))
         .collect();
+    // Resolver modules often re-export imported callbacks. Retain the
+    // local binding, excluding type-only imports.
+    pattern!(IMPORT, r"\bimport\s+\{([^{}]+)\}\s+from\b");
+    pattern!(DEFAULT, r"\bimport\s+([\w$]+)\s+from\b");
+    callables.extend(
+        DEFAULT
+            .captures_iter(src)
+            .filter_map(|m| m.get(1).map(|v| v.as_bytes())),
+    );
+    for group in IMPORT.captures_iter(src) {
+        for item in group.get(1).unwrap().as_bytes().split(|&b| b == b',') {
+            let mut words = trim(item)
+                .split(|b| b.is_ascii_whitespace())
+                .filter(|s| !s.is_empty());
+            if let Some(name) = words.next().filter(|s| *s != b"type") {
+                callables.insert(words.next_back().unwrap_or(name));
+            }
+        }
+    }
     let mut seen = HashSet::new();
     for root in ROOT.captures_iter(src).chain(EXPORTED.captures_iter(src)) {
         let m = root.get(0).unwrap();
