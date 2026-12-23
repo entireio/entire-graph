@@ -2,6 +2,8 @@
 mod boundaries;
 #[path = "shared/c.rs"]
 mod c;
+#[cfg(test)]
+mod declaration_tests;
 mod edges;
 mod fallback;
 mod hcl;
@@ -32,6 +34,7 @@ fn parse(file: &File) -> Parsed {
         },
         "Go" | "JavaScript" | "TypeScript" | "Python" | "Rust" | "Bash" | "Objective-C"
         | "Ruby" | "Perl" => syntax::parse(p, l, s),
+        "PowerShell" => syntax::powershell::parse(p, s),
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         l if syntax::supports(l) => syntax::parse(p, l, s),
@@ -57,7 +60,10 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                 let mut warnings = Vec::new();
                 for f in files.iter_mut().filter(|f| !f.skip) {
                     if f.cached {
+                        // Keep cached declarations. Recover only the call-site
+                        // information that is absent from private symbol rows.
                         if !syntax_only {
+                            f.module_sites = syntax::module_sites::rebuild(f);
                             syntax::call_sites::restore(f, full);
                         }
                         continue;
@@ -79,8 +85,10 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                         }
                     }
                     f.call_exclusions = parsed.call_exclusions;
+                    f.powershell = parsed.powershell;
                     f.failures.extend(parsed.failures);
                     if !syntax_only {
+                        f.module_sites = parsed.module_sites;
                         syntax::js_scopes::check_truncation(f);
                     }
                     warnings.extend(parsed.warnings);

@@ -20,7 +20,7 @@ impl Calls<'_> {
                         .py
                         .as_ref()
                         .is_some_and(|py| py.method_calls_name(s, name, &self.source.symbols)))
-                    || self.children.contains(&(s.id.as_str(), name))
+                    || self.nested_declaration(s, name)
             }) {
                 continue;
             }
@@ -177,7 +177,7 @@ impl Calls<'_> {
             };
             if name == from.name
                 || self.bindings.contains_key(name)
-                || self.children.contains(&(from.id.as_str(), name))
+                || self.nested_declaration(from, name)
             {
                 continue;
             }

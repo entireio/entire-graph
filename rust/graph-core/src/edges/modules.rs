@@ -3,6 +3,8 @@ use serde_json::Value;
 
 #[path = "csharp.rs"]
 mod csharp;
+#[path = "module_calls.rs"]
+mod module_calls;
 #[path = "packages.rs"]
 mod packages;
 #[path = "rust_modules.rs"]
@@ -26,6 +28,8 @@ pub(super) fn local_export_lists(code: &str) -> impl Iterator<Item = &str> {
 
 pub struct Modules<'a> {
     local: structure::Index,
+    declared: HashMap<(&'a str, &'a str), Option<usize>>,
+    pubspecs: HashMap<&'a str, &'a str>,
     inv: &'a Inventory,
     go: HashMap<String, usize>,
     packages_by_name: packages::Packages,
@@ -85,14 +89,6 @@ pub fn clean(root: &str, module: &str) -> String {
     }
     parts.join("/")
 }
-fn go_module(content: &[u8]) -> Option<&str> {
-    std::str::from_utf8(content).ok()?.lines().find_map(|s| {
-        s.trim()
-            .strip_prefix("module ")
-            .map(|s| s.trim().trim_matches('"'))
-    })
-}
-
 // A selective inventory may omit a manifest while retaining sources whose
 // imports depend on it. The host supplies these as validated side inputs.
 // Iterate them only for configuration lookups, never as graph endpoints.
@@ -124,6 +120,8 @@ impl<'a> Modules<'a> {
     pub fn new(inv: &'a Inventory) -> Self {
         let mut this = Self {
             local: Default::default(),
+            declared: HashMap::new(),
+            pubspecs: HashMap::new(),
             inv,
             go: HashMap::new(),
             packages_by_name: packages::Packages::new(inv),
@@ -138,9 +136,25 @@ impl<'a> Modules<'a> {
             named_exports: HashMap::new(),
             local_exports: HashMap::new(),
         };
-        let module = inv.manifests.get("go.mod").and_then(|s| go_module(s));
+        let module = inv
+            .manifests
+            .get("go.mod")
+            .and_then(|s| crate::inventory::go_module(s))
+            .map(|(_, name)| name);
         for (i, f) in inv.files.iter().enumerate() {
             this.local.push_file(&f.path, i);
+            if matches!(f.language.as_str(), "Perl" | "Elixir") {
+                for s in f.symbols.iter().filter(|s| s.kind == "module") {
+                    this.declared
+                        .entry((&f.language, &s.qualified_name))
+                        .and_modify(|prev| {
+                            if *prev != Some(i) {
+                                *prev = None
+                            }
+                        })
+                        .or_insert(Some(i));
+                }
+            }
             // Strict dotted Python calls accept any source root. Index
             // borrowed suffixes once instead of rescanning all repository
             // paths for each "from pkg import sub" binding.
@@ -184,6 +198,15 @@ impl<'a> Modules<'a> {
             }
         }
         for (path, content) in manifest_sources(inv) {
+            if path == "pubspec.yaml" || path.ends_with("/pubspec.yaml") {
+                // A nested pubspec starts a new package even if its name
+                // cannot be read. Never fall through to the parent's lib/.
+                let name = std::str::from_utf8(content).ok().and_then(|text| {
+                    re!(r#"(?m)^name:[ \t]*['"]?([a-zA-Z_][a-zA-Z_0-9]*)['"]?[ \t]*(?:#.*)?\r?$"#)
+                        .captures(text)?.get(1).map(|v|v.as_str())
+                }).unwrap_or("");
+                this.pubspecs.insert(directory(path), name);
+            }
             if path == "package.json" || path.ends_with("/package.json") {
                 if let Ok(mut v) = serde_json::from_slice::<Value>(content) {
                     if let Some(name) = v
@@ -309,7 +332,7 @@ impl<'a> Modules<'a> {
 
     fn javascript_target(&self, pkg: &Package, module: &str) -> Option<usize> {
         let module = module.trim().strip_prefix("./").unwrap_or(module);
-        let module = if matches!(extension(module), "js" | "jsx" | "ts" | "tsx") {
+        let module = if matches!(extension(module), "js" | "jsx" | "ts" | "tsx" | "ets") {
             stem(module)
         } else {
             module
@@ -328,6 +351,17 @@ impl<'a> Modules<'a> {
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<(usize, f64, &'static str)> {
+        if let Some(f) = self
+            .local
+            .file(path)
+            .map(|i| &self.inv.files[i])
+            .filter(|f| f.module_sites.is_some())
+        {
+            return self
+                .module_file(f, spec)
+                .filter(|&i| self.inv.files[i].path != path)
+                .map(|i| (i, 0.9, "module reference resolved to local file"));
+        }
         if let Some(i) = self.local.import(path, spec) {
             return Some((i, 0.95, "relative import resolved to local file"));
         }

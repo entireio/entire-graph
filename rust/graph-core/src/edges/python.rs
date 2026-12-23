@@ -93,7 +93,7 @@ impl Calls<'_> {
             };
             if name == from.name
                 || self.bindings.contains_key(name)
-                || self.children.contains(&(from.id.as_str(), name))
+                || self.nested_declaration(from, name)
             {
                 continue;
             }

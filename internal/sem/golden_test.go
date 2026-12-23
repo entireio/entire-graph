@@ -610,15 +610,11 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 	for _, name := range goldenFixtures {
 		t.Run(name, func(t *testing.T) {
 			got := buildFixtureNDJSON(t, name)
-			if name == "multilang-relations" {
-				// Check the Go fallback independently, even when updating
-				// the Rust baseline. A declaration adds no construction.
-				t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-				if got != rustMultilangGolden(t, buildFixtureNDJSON(t, name)) {
-					t.Fatal("unexpected Rust multilang relation change")
-				}
-			}
 			goldenPath := filepath.Join("testdata", "fixtures", name+".ndjson.golden")
+			if name == "multilang-relations" {
+				checkSessionDeclaration(t, got, true)
+				goldenPath = filepath.Join("testdata", "rust-multilang-relations.ndjson.golden")
+			}
 			if *updateGolden {
 				if err := os.WriteFile(goldenPath, []byte(got), 0o644); err != nil {
 					t.Fatal(err)
@@ -629,36 +625,54 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read golden (run with -update to create): %v", err)
 			}
-			if got != normalizeSnapshotText(string(want)) {
+			if goldenSnapshotRecords(t, got, true) != goldenSnapshotRecords(t, string(want), false) {
 				t.Fatalf("snapshot for %s does not match golden; run:\n\tgo test ./internal/sem -run TestProviderGoldenSnapshots -update\n\n--- got ---\n%s", name, got)
 			}
 		})
 	}
 }
 
-// A Kotlin primary-constructor field declaration does not construct its
-// class. Pin the exact extra Go record and preserve all other records.
-func rustMultilangGolden(t *testing.T, baseline string) string {
+// Keep the declaration and its false call distinct even during -update.
+func checkSessionDeclaration(t *testing.T, stream string, rust bool) {
 	t.Helper()
-	const extra = `{"record_type":"relation","from_id":"local/multilang-relations:Kotlin:Session.kt:field:Session.token","to_id":"local/multilang-relations:Kotlin:Session.kt:class:Session","type":"CONSTRUCTS","confidence":0.92,"reason":"direct call expression resolved to same-file symbol","relation_scope":"file","resolution":"exact","target_kind":"symbol","evidence":[{"kind":"call_site","file_path":"Session.kt","start_line":1,"end_line":1,"detail":"Session"}],"warning_codes":[],"provenance":"EXTRACTED"}` + "\n"
-	first, rest, ok := strings.Cut(baseline, "\n")
-	if !ok || strings.Count(rest, extra) != 1 {
-		t.Fatal("expected exactly one Go construction from Session.token")
+	const prefix = "local/multilang-relations:Kotlin:Session.kt:"
+	constructors, calls := 0, 0
+	for line := range strings.Lines(stream) {
+		var row struct {
+			ID   string `json:"id"`
+			Type string `json:"type"`
+			From string `json:"from_id"`
+			To   string `json:"to_id"`
+		}
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.ID == prefix+"method:Session.constructor" {
+			constructors++
+		}
+		if row.Type == "CONSTRUCTS" && row.From == prefix+"field:Session.token" && row.To == prefix+"class:Session" {
+			calls++
+		}
 	}
-	var header SnapshotHeader
-	if err := json.Unmarshal([]byte(first), &header); err != nil {
-		t.Fatal(err)
+	if rust && (constructors != 1 || calls != 0) || !rust && (constructors != 0 || calls != 1) {
+		t.Fatalf("Rust=%t: got %d Session constructor declarations and %d constructions from Session.token", rust, constructors, calls)
 	}
-	if header.Completeness.Relations["CONSTRUCTS"] != 1 {
-		t.Fatal("unexpected multilang construction count")
-	}
-	header.Stats.Relations--
-	delete(header.Completeness.Relations, "CONSTRUCTS")
-	data, err := json.Marshal(header)
+}
+
+// The Kotlin primary constructor contributes extra records in Rust.
+// Keep checking the complete frozen Go stream against its own fixture.
+func TestGoMultilangDeclarations(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	const name = "multilang-relations"
+	want, err := os.ReadFile(filepath.Join("testdata", "fixtures", name+".ndjson.golden"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return normalizeSnapshotRoot(string(data), "<repo>") + "\n" + strings.Replace(rest, extra, "", 1)
+	got := buildFixtureNDJSON(t, name)
+	checkSessionDeclaration(t, got, false)
+	if got != normalizeSnapshotText(string(want)) {
+		t.Fatalf("Go fallback differs from the multilang declaration fixture:\n%s", got)
+	}
 }
 
 type goldenFixtureCoverage struct {
@@ -756,6 +770,30 @@ func normalizeSnapshotRoot(snapshot, dir string) string {
 	}
 	escaped := strings.Trim(string(encoded), `"`)
 	return strings.ReplaceAll(snapshot, escaped, "<repo>")
+}
+
+// Parser revisions apply to the whole repository, including languages
+// absent from a fixture. Check the live revision separately and compare
+// every other byte. -update still writes the full, current snapshot.
+func goldenSnapshotRecords(t *testing.T, snapshot string, live bool) string {
+	t.Helper()
+	text := normalizeSnapshotText(snapshot)
+	header, records, ok := strings.Cut(text, "\n")
+	var meta struct {
+		Revision string `json:"identity_revision"`
+	}
+	if !ok || json.Unmarshal([]byte(header), &meta) != nil || meta.Revision == "" {
+		t.Fatal("missing snapshot identity revision")
+	}
+	if live && meta.Revision != IdentityRevision {
+		t.Fatalf("snapshot identity %q, want %q", meta.Revision, IdentityRevision)
+	}
+	value, err := json.Marshal(meta.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := `"identity_revision":` + string(value)
+	return strings.Replace(header, field, `"identity_revision":"<revision>"`, 1) + "\n" + records
 }
 
 func normalizeSnapshotText(snapshot string) string {

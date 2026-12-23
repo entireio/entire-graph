@@ -73,12 +73,16 @@ pub struct Diagnostic {
 #[derive(Default, Debug)]
 pub struct Parsed {
     pub call_exclusions: Vec<std::ops::Range<usize>>,
+    pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
+    pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     pub entities: Vec<Entity>,
     pub failures: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
 }
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    #[serde(skip)]
+    pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub record_type: &'static str,
     pub id: String,
     pub path: String,
@@ -89,6 +93,8 @@ pub struct File {
     pub content: Vec<u8>,
     #[serde(skip)]
     pub call_exclusions: Vec<std::ops::Range<usize>>,
+    #[serde(skip)]
+    pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     #[serde(skip)]
     pub script_sources: Vec<String>,
     #[serde(skip)]

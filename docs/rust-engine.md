@@ -32,14 +32,33 @@ one line and respects Kotlin lambda parameters and Python import rebinding.
 
 In the multilang-relations fixture, the Kotlin declaration
 `class Session(val token: String)` does not instantiate `Session`.
-Both engines use one golden file. The test requires the exact extra Go
-`CONSTRUCTS` record from `Session.token` to `Session` and checks that Rust
-omits only that record, with matching changes to the relation counts.
+The Rust fixture includes the constructor declaration and omits the
+`CONSTRUCTS` edge from `Session.token` to `Session`. The separate Go
+reference retains that edge. The fixture quality report counts the
+reference files under `internal/sem/testdata/fixtures/`.
 
 In Python, Rust assigns nested calls to the function that executes them.
 Decorators and default arguments execute in the enclosing scope.
 `TestRustMixedLanguageWorkerOrder` checks the Rust output for those cases
 against pinned snapshots in all three profiles.
+
+## Rust declaration coverage
+
+Rust indexes Go package variables, Swift protocol requirements, Kotlin
+constructors and TypeScript mixin classes. The Go fallback retains its
+previous extraction. `TestRustMixedLanguageWorkerOrder` verifies these
+records in the Rust stream.
+
+The provider uses one identity revision for both engines. Revision 23
+changed method ownership. Revision 24 also qualifies Perl subroutines
+by package and Dart methods by owner. Each change invalidates existing
+snapshots and search caches.
+The selected engine also forms part of the cache key.
+
+## Syntax recovery
+
+Rust accepts unnamed C bitfields, Kotlin one-line members and Dart extension
+types. The Go fallback can report syntax errors for these inputs.
 
 ## Build and verify
 
@@ -47,6 +66,11 @@ Use Go 1.27.5 or newer with CGO, stable Rust and Cargo, Python 3.9 or
 newer, Git, and native C and C++ compilers. On Windows amd64 install
 MinGW and the `stable-x86_64-pc-windows-gnu` Rust toolchain. The build
 uses vendored grammars and the Tree-sitter module pinned in `go.mod`.
+Cargo also compiles the PowerShell parser and scanner from
+`tree-sitter-powershell` 0.25.9 (ABI 14). The release includes its
+[upstream license](../rust/graph-core/licenses/tree-sitter-powershell-0.25.9.LICENSE).
+`TestPowerShellEngineProfiles` checks PowerShell extraction in Rust and
+the Go fallback's exclusion of these files.
 
 ```sh
 mise run build
@@ -101,6 +125,11 @@ keys include a digest of the executable. Changing engines or replacing
 the companion with different bytes can cause a cold lookup. Rebuild the
 selected engine's committed index before using `store` or `context`.
 Switching back requires no deletion or migration.
+
+Record the selected engine alongside the identity revision when comparing
+snapshots from different builds. The revision is shared by both engines.
+For example, Rust qualifies a Perl subroutine as `Org::Tools.ping`, while
+the Go fallback retains `ping`. Rebuild references when switching engines.
 
 ## Release targets
 

@@ -25,6 +25,7 @@ pub(crate) struct Scopes {
     // The argument opener identifies an exact call even when a local
     // class and its enclosing function share a symbol and receiver name.
     pub(crate) captures: HashMap<usize, String>,
+    pub(crate) class_bodies: HashMap<String, String>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
@@ -53,6 +54,7 @@ impl Scopes {
             frames: vec![Frame::default()],
             rebound_modules: HashMap::new(),
             calls: Vec::new(),
+            class_bodies: &mut state.class_bodies,
             receivers: Vec::new(),
             nested_bodies: HashMap::new(),
         };
@@ -144,6 +146,7 @@ enum Binding<'a> {
 struct Frame<'a> {
     method: Option<(&'a Symbol, Node, usize)>,
     attribute_owner: Option<usize>,
+    class_body: bool,
     attributes: Vec<(Node, usize)>,
     parent: Option<usize>,
     owner: &'a str,
@@ -156,7 +159,8 @@ struct Frame<'a> {
     class_name: Option<(&'a str, usize)>,
 }
 
-struct Walker<'a> {
+struct Walker<'a, 'b> {
+    class_bodies: &'b mut HashMap<String, String>,
     source: &'a str,
     symbols: &'a [Symbol],
     frames: Vec<Frame<'a>>,
@@ -166,7 +170,7 @@ struct Walker<'a> {
     nested_bodies: HashMap<String, NestedDefinition>,
 }
 
-impl<'a> Walker<'a> {
+impl<'a> Walker<'a, '_> {
     fn text(&self, n: Node) -> &'a str {
         &self.source[n.start()..n.end()]
     }
@@ -522,6 +526,9 @@ impl<'a> Walker<'a> {
     fn collect(&mut self, root: Node) {
         let mut todo = vec![(root, 0)];
         while let Some((n, scope)) = todo.pop() {
+            if n.ty() == b"ERROR" {
+                continue;
+            }
             let owner = self.frames[scope].owner;
             let children = n.children();
             match n.ty() {
@@ -551,11 +558,13 @@ impl<'a> Walker<'a> {
                             continue;
                         };
                         id = &f.id;
+                        // Only a surrounding callable already scans this
+                        // header. A module-level class supplies the lexical
+                        // bindings for defaults, but the method owns the call.
                         if !owner.is_empty()
-                            && matches!(self.frames[scope].kind, Kind::Function | Kind::Class)
+                            && self.frames[self.parent(scope)].kind == Kind::Function
                             && owner != id
                         {
-                            // Defaults and decorators run in the enclosing scope.
                             self.nested_bodies.insert(
                                 id.to_owned(),
                                 NestedDefinition {
@@ -590,8 +599,56 @@ impl<'a> Walker<'a> {
                     }
                     continue;
                 }
+                b"decorated_definition"
+                    if children.iter().any(|c| c.ty() == b"class_definition") =>
+                {
+                    // A function already scans decorator expressions on local
+                    // classes. Bare decorators still need a synthetic call.
+                    let local = self.frames[self.parent(scope)].kind == Kind::Function;
+                    let definition = n.child(b"class_definition").unwrap();
+                    if let Some(class) = self
+                        .symbols
+                        .iter()
+                        .find(|s| s.kind == "class" && s.source_start_byte == definition.start())
+                    {
+                        let header = self.child(scope, Kind::Header, &class.id);
+                        let mut code = String::new();
+                        for decorator in children.into_iter().filter(|c| c.ty() == b"decorator") {
+                            let Some(expr) = decorator.children().first().copied() else {
+                                continue;
+                            };
+                            if local && !matches!(expr.ty(), b"identifier" | b"attribute") {
+                                todo.push((expr, scope));
+                                continue;
+                            }
+                            code.push_str(self.text(expr));
+                            if matches!(expr.ty(), b"identifier" | b"attribute") {
+                                code.push_str("()");
+                                if expr.ty() == b"identifier" {
+                                    self.calls.push((header, self.text(expr), expr.start()));
+                                }
+                            } else {
+                                todo.push((expr, header));
+                            }
+                            code.push('\n');
+                        }
+                        self.class_bodies.insert(class.id.clone(), code);
+                    }
+                    todo.push((definition, scope));
+                    continue;
+                }
                 b"class_definition" => {
-                    let child = self.child(scope, Kind::Class, owner);
+                    // Local class bodies execute in the surrounding callable.
+                    // Keep their lexical frame, but do not scan their calls twice.
+                    let symbol = if self.frames[self.parent(scope)].kind == Kind::Function {
+                        None
+                    } else {
+                        self.symbols
+                            .iter()
+                            .find(|s| s.kind == "class" && s.source_start_byte == n.start())
+                    };
+                    let child = self.child(scope, Kind::Class, symbol.map_or(owner, |s| &s.id));
+                    self.frames[child].class_body = symbol.is_some();
                     if let Some(name) = n.field(b"name") {
                         self.bind(scope, self.text(name), n.start(), Binding::Class);
                         self.frames[child].class_name = Some((self.text(name), n.start()));
@@ -604,6 +661,7 @@ impl<'a> Walker<'a> {
                 | b"dictionary_comprehension"
                 | b"generator_expression" => {
                     let child = self.child(self.parent(scope), Kind::Comprehension, owner);
+                    self.frames[child].class_body = self.frames[scope].class_body;
                     self.frames[child].attribute_owner = self.frames[scope].attribute_owner;
                     let mut first = true;
                     for part in children {
@@ -620,6 +678,19 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 b"call" => {
+                    // Only collect callee expressions in the class scope. A
+                    // textual class-body scan would also pick up nested methods.
+                    if self.frames[scope].class_body {
+                        if let Some(callee) = n
+                            .field(b"function")
+                            .filter(|c| matches!(c.ty(), b"identifier" | b"attribute"))
+                        {
+                            let name = self.text(callee);
+                            let calls = self.class_bodies.entry(owner.to_owned()).or_default();
+                            calls.push_str(name);
+                            calls.push_str("()\n");
+                        }
+                    }
                     if self.frames[scope].method.is_some() {
                         self.frames[scope].attributes.push((n, scope));
                     }

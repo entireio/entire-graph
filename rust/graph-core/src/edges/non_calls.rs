@@ -270,6 +270,24 @@ fn python_nested_definition_headers_belong_to_enclosing_function() {
 }
 
 #[test]
+fn python_method_default_uses_class_binding_without_a_second_owner() {
+    let code = "class Service:\n    from lib import compute as helper\n    def run(self, x=helper()): pass\n";
+    for full in [false, true] {
+        let rows = edges(
+            full,
+            "Python",
+            &[("app.py", code), ("lib.py", "def compute(): pass\n")],
+        );
+        assert!(
+            rows.len() == 1
+                && rows[0].0.ends_with(":Service.run")
+                && rows[0].1.ends_with(":compute"),
+            "{rows:?}"
+        );
+    }
+}
+
+#[test]
 fn python_local_class_method_header_is_not_a_global_call() {
     let code = "def outer():\n    class Local:\n        def run(self, value=build()): pass\n    return Local\n";
     let rows = edges(
@@ -333,6 +351,14 @@ fn sql_do_language_body_calls_are_executable() {
 fn reachable_calls_in_nested_scopes() {
     only_real_calls_target("C", &[("loop.c", "int target(void) { return 0; }\nvoid real(void) { goto live; return; while (target()) { live: ; } }\nvoid fake(void) { return; while(target()) {} }\n")]);
     only_real_calls_target("C", &[("step.c", "int target(void) { return 0; }\nvoid real(void) { goto live; return; for (; 0; target()) { live: ; } }\nvoid fake(void) { goto live; return; for(target(); 0;) { live: ; } }\n")]);
+    only_real_calls_target(
+        "Python",
+        &[(
+            "local_decorator.py",
+            "def target(): pass\ndef real():\n    @target()\n    class Local:\n        pass\n",
+        )],
+    );
+    only_real_calls_target("Python", &[("local_nested.py", "def target(): pass\ndef real():\n    class Local:\n        class Nested:\n            field = target()\n")]);
     only_real_calls_target("Python", &[("default.py", "def target(): pass\ndef real():\n    class Local:\n        def inner(self, x=target()): pass\n")]);
     only_real_calls_target("C", &[("live.c", "int target(void) { return 1; }\nint real(void) { goto live; return 0; { live: return target(); } }\n")]);
     only_real_calls_target("Kotlin", &[("App.kt", "class App {\n fun target() {}\n fun real() { val a: (() -> Unit) -> Unit = { target -> target() }; val b: (Int) -> Unit = { n -> target() }; b(1) }\n}\n")]);

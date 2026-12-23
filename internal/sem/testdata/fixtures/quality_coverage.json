@@ -50,7 +50,7 @@
     "ASYNC_CALLS": 1,
     "CALLS": 49,
     "CONFIGURES": 12,
-    "CONSTRUCTS": 2,
+    "CONSTRUCTS": 3,
     "CONTAINS": 104,
     "DATA_FLOWS": 27,
     "DEFINES": 228,
