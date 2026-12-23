@@ -84,7 +84,13 @@ fn statements(text: &str) -> Vec<Statement> {
                         }
                     }
                 }
-                if next.is_some() || declaration_depth > 0 || (end == masked.len() && quoted) {
+                let continues_local = code.ends_with([',', '='])
+                    && re!(r"(?i)^(?:dim|static|const)\s").is_match(&stmt.code);
+                if next.is_some()
+                    || declaration_depth > 0
+                    || continues_local
+                    || (end == masked.len() && quoted)
+                {
                     pending = Some(stmt);
                 } else {
                     out.push(stmt);
@@ -226,20 +232,156 @@ pub(super) fn compiled_name(root: &str, name: &str) -> String {
     }
 }
 
+// An unknown local still shadows a same-named import or repository type.
+type Local = Option<std::rc::Rc<str>>;
+
 #[derive(Default)]
 struct Scope {
     imports: Vec<String>,
     aliases: HashMap<String, String>,
-    locals: HashMap<String, String>,
+    locals: HashMap<String, Local>,
+    blocks: Vec<Vec<(String, Option<Local>)>>,
 }
 
 impl Scope {
+    fn bind(&mut self, name: &str, ty: Local) {
+        let previous = self.locals.insert(name.into(), ty);
+        if let Some(block) = self.blocks.last_mut() {
+            block.push((name.into(), previous));
+        }
+    }
+
+    fn leave_block(&mut self) {
+        for (name, previous) in self.blocks.pop().unwrap_or_default().into_iter().rev() {
+            match previous {
+                Some(ty) => self.locals.insert(name, ty),
+                None => self.locals.remove(&name),
+            };
+        }
+    }
+
+    // Commas in calls, generic types and collection initializers do
+    // not separate declarators. A closing parameter list ends the scan.
+    fn declarations(&mut self, mut list: &str, parameters: bool) {
+        let mut pending = Vec::new();
+        while !list.is_empty() {
+            let mut depth = 0usize;
+            let end = list
+                .find(|ch| {
+                    match ch {
+                        ',' | ')' if depth == 0 => return true,
+                        '(' | '{' => depth += 1,
+                        ')' | '}' => depth = depth.saturating_sub(1),
+                        _ => {}
+                    }
+                    false
+                })
+                .unwrap_or(list.len());
+            let part = list[..end].trim();
+            list = list[end..].strip_prefix(',').unwrap_or("");
+            let Some(c) = re!(r"(?x) ^(?:<[^>]+>\s*)*
+                (?:(?:byref|byval|optional|paramarray)\s+)*
+                \[?([\p{L}_]\w*)\]?(.*)$")
+            .captures(part) else {
+                continue;
+            };
+            let name = c.get(1).unwrap().as_str();
+            let rest = c[2].trim();
+            // Dim a, b As T shares the type. Parameters do not.
+            if !parameters && rest.is_empty() && !list.is_empty() {
+                pending.push(name);
+                continue;
+            }
+            let ty = self.local_type(rest);
+            let shared = if rest.starts_with("as") {
+                ty.clone()
+            } else {
+                None
+            };
+            for other in pending.drain(..) {
+                self.bind(other, shared.clone());
+            }
+            self.bind(name, ty);
+        }
+        for name in pending {
+            self.bind(name, None);
+        }
+    }
+
+    fn local_type(&self, rest: &str) -> Local {
+        if let Some(cap) = re!(r"^(?:as\s+(?:new\s+)?|=\s*new\s+)([\w.]+)").captures(rest) {
+            return Some(cap[1].into());
+        }
+        // Only an exact local name is a copy. An arbitrary expression
+        // must not acquire the type of its first identifier.
+        let init = rest.strip_prefix('=')?.trim();
+        let name = init
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or(init);
+        self.locals.get(name)?.clone()
+    }
+
+    // Return true when the scope ends with this statement (an inline
+    // lambda). Other block locals are restored at the matching terminator.
+    fn statement(&mut self, code: &str) -> bool {
+        if re!(
+            r"(?x) ^(?:end\s+(?:if|while|using|with|synclock|select|try|get|set|sub|function)
+                         |loop|next|else|elseif|case|catch|finally)\b"
+        )
+        .is_match(code)
+        {
+            self.leave_block();
+        }
+        if re!(
+            r"(?x) ^(?:if\b.*\bthen$|else|elseif|do|while|for|using|with|synclock|
+                         select|case|try|catch|finally)\b"
+        )
+        .is_match(code)
+        {
+            self.blocks.push(Vec::new());
+        }
+        if let Some(accessor) = re!(r"(?x) ^(?:<[^>]+>\s*)*
+            (?:(?:private|public|friend|protected)\s+)*(?:get|set)\b\s*\(?")
+        .find(code)
+        {
+            self.blocks.push(Vec::new());
+            self.declarations(&code[accessor.end()..], true);
+        } else if let Some(c) =
+            re!(r"^(?:dim|static|const|catch|for(?:\s+each)?)\s+(.+)$").captures(code)
+        {
+            self.declarations(&c[1], false);
+        } else if let Some(c) = re!(r"^using\s+(\[?\w+\]?\s*(?:as\s+|=).*)$").captures(code) {
+            self.declarations(&c[1], false);
+        } else if let Some(c) = re!(r"^(\w+)\s*=\s*new\s+([\w.]+)").captures(code) {
+            self.bind(&c[1], Some(c[2].into()));
+        }
+        if let Some(lambda) = re!(r"\b(?:sub|function)\s*\(").find(code) {
+            self.blocks.push(Vec::new());
+            self.declarations(&code[lambda.end()..], true);
+            return multiline_lambda(code).is_none();
+        }
+        false
+    }
+
     fn lookup<'a>(&self, idx: &Index<'a>, owner: &str, raw: &str) -> Option<&'a Symbol> {
+        let (first, tail) = raw.split_once('.').unwrap_or((raw, ""));
+        if let Some(ty) = self.locals.get(first) {
+            if tail.is_empty() {
+                return None;
+            }
+            let ty = ty.as_deref()?;
+            return self.lookup_type(idx, owner, &qualify(ty, tail));
+        }
+        self.lookup_type(idx, owner, raw)
+    }
+
+    fn lookup_type<'a>(&self, idx: &Index<'a>, owner: &str, raw: &str) -> Option<&'a Symbol> {
         if let Some(name) = raw.strip_prefix("global.") {
             return idx.get(name);
         }
         let (first, tail) = raw.split_once('.').unwrap_or((raw, ""));
-        if let Some(binding) = self.locals.get(first).or_else(|| self.aliases.get(first)) {
+        if let Some(binding) = self.aliases.get(first) {
             let key = if tail.is_empty() {
                 binding.clone()
             } else {
@@ -339,6 +481,7 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
         if let Some(s) = decl {
             stack.push(s);
             scope.locals.clear();
+            scope.blocks.clear();
         }
         let Some(&from) = stack.last() else {
             continue;
@@ -374,11 +517,17 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
         if !matches!(from.kind.as_str(), "method" | "property") {
             continue;
         }
-        for typed in re!(r"\b(\w+)\s+(?:as\s+(?:new\s+)?|=\s*new\s+)([\w.]+)").captures_iter(&code)
-        {
-            scope.locals.insert(typed[1].into(), typed[2].into());
+        if decl.is_some() {
+            if let Some(params) =
+                re!(r"\b(?:sub|function|property)\s+\[?[\w.]+\]?\s*(?:\(of\s+[^()]*\)\s*)?\(")
+                    .find(&code)
+            {
+                scope.declarations(&code[params.end()..], true);
+            }
+            continue;
         }
-        if decl.is_some() || code.starts_with("end ") {
+        let single_line_lambda = scope.statement(&code);
+        if code.starts_with("end ") {
             continue;
         }
         // Sub invocations also admit a space-separated argument list.
@@ -413,9 +562,12 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
             {
                 continue;
             }
-            let Some(to) = scope.lookup(idx, owner, name) else {
-                continue;
+            let target = if construct {
+                scope.lookup_type(idx, owner, name)
+            } else {
+                scope.lookup(idx, owner, name)
             };
+            let Some(to) = target else { continue };
             let kind = match (construct, to.kind.as_str()) {
                 (true, "class" | "struct") => "CONSTRUCTS",
                 (false, "method") => "CALLS",
@@ -429,6 +581,9 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
                 name,
                 "VB.NET invocation resolved in declaration scope",
             );
+        }
+        if single_line_lambda {
+            scope.leave_block();
         }
     }
 }

@@ -86,6 +86,133 @@ End Namespace"#,
 }
 
 #[test]
+fn vb_locals_shadow_type_names_even_without_a_known_initializer() {
+    let src = r#"Imports SinkType = Services.Other
+Class Logger
+    Public Shared Sub Write()
+    End Sub
+End Class
+Class Host
+    Sub Copy(sink As SinkType)
+        Dim one = sink, LOGGER = one
+        Logger.Write()
+    End Sub
+    Sub Direct(sink As Services.Other)
+        Dim Logger = sink : Call logger.Write
+    End Sub
+    Sub Unknown()
+        Dim value = Fetch(1, 2), Logger = Fetch()
+        Logger.Write()
+    End Sub
+    Sub Multiline(sink As SinkType)
+        Dim first = Fetch(1, 2),
+            Logger =
+                sink
+        Logger.Write()
+    End Sub
+    Sub MultilineUnknown()
+        Dim Logger = Fetch(
+            1, 2)
+        Logger.Write()
+    End Sub
+    Sub Empty()
+        Dim Logger
+        Logger.Write 1
+    End Sub
+    Sub Untyped(Logger, sink As SinkType)
+        Logger.Write()
+    End Sub
+    Sub Grouped()
+        Dim Logger, peer As SinkType
+        Logger.Write()
+    End Sub
+    Sub Expression(sink As SinkType)
+        Dim Logger = sink.Result()
+        Logger.Write()
+    End Sub
+    Sub Branch()
+        For Each Logger As SinkType In values
+            Logger.Write()
+        Next
+        Logger.Write()
+    End Sub
+    Sub AliasShadow()
+        Dim SinkType = Nothing
+        SinkType.Write()
+    End Sub
+    Sub Scoped(sink As SinkType)
+        If True Then
+            Dim Logger = sink
+            Logger.Write()
+        Else
+            Dim Logger = Nothing
+            Logger.Write()
+        End If
+        Logger.Write()
+    End Sub
+    Sub Parameter(Logger As SinkType)
+        Dim local As New Logger()
+        Logger.Write()
+        local.Write()
+    End Sub
+    Sub Nested(sink As SinkType)
+        Dim job = Sub()
+            Dim Logger = sink
+            Logger.Write()
+        End Sub
+        Logger.Write()
+    End Sub
+    Sub Sibling()
+        Logger.Write()
+    End Sub
+End Class"#;
+    let lib =
+        "Namespace Services\nClass Other\nPublic Sub Write()\nEnd Sub\nEnd Class\nEnd Namespace";
+    for reverse in [false, true] {
+        let mut files = [("host.vb", VB, src), ("other.vb", VB, lib)];
+        if reverse {
+            files.reverse();
+        }
+        let (mut inv, _) = scan(&files);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let mut actual = Vec::new();
+            resolve(&inv, &mut |r| {
+                if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                    actual.push(format!(
+                        "{} {} {}",
+                        r.from_id.rsplit(':').next().unwrap(),
+                        r.kind,
+                        r.to_id.rsplit(':').next().unwrap()
+                    ));
+                }
+            });
+            assert_eq!(
+                actual,
+                [
+                    "Host.Copy CALLS Services.Other.Write",
+                    "Host.Direct CALLS Services.Other.Write",
+                    "Host.Multiline CALLS Services.Other.Write",
+                    "Host.Grouped CALLS Services.Other.Write",
+                    "Host.Branch CALLS Services.Other.Write",
+                    "Host.Branch CALLS Logger.Write",
+                    "Host.Scoped CALLS Services.Other.Write",
+                    "Host.Scoped CALLS Logger.Write",
+                    "Host.Parameter CONSTRUCTS Logger",
+                    "Host.Parameter CALLS Services.Other.Write",
+                    "Host.Parameter CALLS Logger.Write",
+                    "Host.Nested CALLS Services.Other.Write",
+                    "Host.Nested CALLS Logger.Write",
+                    "Host.Sibling CALLS Logger.Write",
+                ],
+                "full={full} reverse={reverse}"
+            );
+        }
+    }
+}
+
+#[test]
 fn markup_scopes_namespaces_and_handlers() {
     let (inv,edges)=scan(&[
         ("ui.xaml","XAML",r#"<Window xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="App.View" xmlns:u="clr-namespace:App">
