@@ -785,7 +785,9 @@ impl Calls<'_> {
                 }
             }
             if targets.is_none() {
-                match self.constructor(from, name, self.bindings.get(name), eligible) {
+                let binding = self.bindings.get(name);
+                let member = binding.and_then(|b| b.js_member.as_deref()).unwrap_or(name);
+                match self.constructor(from, member, binding, eligible) {
                     type_imports::Choice::Bound(to) => {
                         add(
                             to,

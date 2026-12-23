@@ -174,7 +174,12 @@ fn select<'a>(
     qualified: Option<&[&str]>,
     test: bool,
 ) -> Option<(&'a Symbol, &'static str)> {
-    let choices = all.get(name)?;
+    let lookup = if test {
+        name
+    } else {
+        type_imports.lookup_name(file, Some(s), name)
+    };
+    let choices = all.get(lookup)?;
     let mut candidates = choices.iter().copied().filter(|to| {
         if test {
             subject(&to.name).is_none() && to.id != s.id

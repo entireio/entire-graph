@@ -116,10 +116,24 @@ impl Scope {
                 } else if let Some(import) = c.get(2) {
                     if depth == level {
                         let raw = import.as_str().trim();
-                        if !php || raw.contains(char::is_whitespace) || raw.contains(',') {
-                            scopes[index].specs.push(raw.to_owned());
+                        if php {
+                            for item in raw.split(',').map(str::trim) {
+                                if let Some(alias) =
+                                    re!(r"(?i)^([\w\\]+)\s+as\s+(\w+)$").captures(item)
+                                {
+                                    let path = alias[1].trim_start_matches('\\').replace('\\', ".");
+                                    scopes[index].specs.push(alias[1].to_owned());
+                                    scopes[index]
+                                        .imports
+                                        .entry(alias[2].to_owned())
+                                        .or_default()
+                                        .push(path);
+                                } else if !item.contains(char::is_whitespace) {
+                                    scopes[index].add_import(item, false);
+                                }
+                            }
                         } else {
-                            scopes[index].add_import(raw, false);
+                            scopes[index].specs.push(raw.to_owned());
                         }
                     }
                 } else if &c[0] == "{" {
@@ -171,6 +185,29 @@ fn scope_at(scopes: &[Scope], offset: usize) -> &Scope {
 }
 
 impl<'a> Index<'a> {
+    // Candidate indexes use the declaration name. Keep the source spelling
+    // for choose(), which checks the entire import path in the caller's scope.
+    pub(super) fn lookup_name<'s>(
+        &'s self,
+        file: &File,
+        from: Option<&Symbol>,
+        name: &'s str,
+    ) -> &'s str {
+        if file.language != "PHP" {
+            return name;
+        }
+        self.scopes
+            .get(file.path.as_str())
+            .and_then(|scopes| {
+                scope_at(scopes, from.map_or(0, |s| s.source_start_byte))
+                    .imports
+                    .get(name)
+            })
+            .and_then(|paths| paths.first())
+            .and_then(|p| p.rsplit('.').next())
+            .unwrap_or(name)
+    }
+
     pub(super) fn namespace(&self, path: &str, offset: usize) -> &str {
         self.scopes
             .get(path)
@@ -522,9 +559,10 @@ impl<'a> Calls<'a> {
         binding: Option<&imports::Binding<'_>>,
         eligible: impl Fn(&&Symbol) -> bool + Clone,
     ) -> Choice<'a> {
+        let lookup = self.type_imports.lookup_name(self.source, from, name);
         let candidates = self
             .global
-            .get(name)
+            .get(lookup)
             .into_iter()
             .flatten()
             .copied()
@@ -532,6 +570,15 @@ impl<'a> Calls<'a> {
             .filter(|s| {
                 s.language == self.source.language || js(&s.language) && js(&self.source.language)
             });
+        if lookup != name {
+            return self.type_imports.choose(
+                self.source,
+                from,
+                name,
+                binding,
+                candidates.filter(|s| is_type(s)),
+            );
+        }
         if candidates.clone().next().is_none() || candidates.clone().any(|s| !is_type(s)) {
             return Choice::Unconstrained;
         }

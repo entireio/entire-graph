@@ -254,7 +254,8 @@ impl<'a> Index<'a> {
             let bindings = bindings(&file.path);
             for (from, spelling, extends, confidence) in edges {
                 let name = last_segment(&spelling).to_owned();
-                let pool = types.get(name.as_str()).map_or(&[][..], Vec::as_slice);
+                let leaf = type_imports.lookup_name(file, Some(from), &name);
+                let pool = types.get(leaf).map_or(&[][..], Vec::as_slice);
                 let candidates = pool
                     .iter()
                     .copied()

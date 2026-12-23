@@ -982,3 +982,28 @@ fn csharp_relative_using_miss_does_not_probe_global_namesake() {
         },
     );
 }
+
+#[test]
+fn renamed_constructor_uses_exported_member_before_name_lookup() {
+    for full in [false, true] {
+        let edges = fixture(full, &[
+            ("good.ts","TypeScript","export class Widget {}"),
+            ("other.ts","TypeScript","export class Widget {}\nexport class Alias {}"),
+            ("consumer.ts","TypeScript","import { Widget as Alias } from './good';\nfunction run() { return new Alias(); }"),
+        ]);
+        targets(&edges, "run", "CONSTRUCTS", "good.ts:class:Widget");
+    }
+}
+
+#[test]
+fn php_alias_wins_over_a_same_namespace_type() {
+    let edges = fixture(true, &[
+        ("Good.php","PHP","<?php namespace Good; class Item { function hit() {} }"),
+        ("Other.php","PHP","<?php namespace App; class Entity { function hit() {} }"),
+        ("Consumer.php","PHP","<?php namespace App; use Good\\Item as Entity; class Child extends Entity {} function run(Entity $x): Entity { $x->hit(); return new Entity(); }"),
+    ]);
+    for kind in ["PARAM_TYPE", "RETURNS_TYPE", "CONSTRUCTS", "CALLS"] {
+        targets(&edges, "run", kind, "Good.php");
+    }
+    targets(&edges, "Child", "INHERITS", "Good.php");
+}
