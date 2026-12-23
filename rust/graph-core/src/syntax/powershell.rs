@@ -11,7 +11,7 @@ pub(crate) struct Script {
     // Named declarations and anonymous blocks both introduce a scope.
     // Only named declarations change the owner of a CALLS edge.
     pub parents: Vec<Option<usize>>,
-    pub declaration_scopes: Vec<Option<usize>>,
+    pub body_scopes: Vec<usize>,
     pub root_module: Option<String>,
     pub default_prefix: String,
     // None means default exports. An explicit empty list exports nothing.
@@ -286,7 +286,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 } else {
                     0
                 };
-                script.declaration_scopes.push(scope);
+                script.body_scopes.push(script.parents.len());
                 script.parents.push(scope);
                 scope = Some(script.parents.len() - 1);
                 in_block = false;

@@ -68,6 +68,30 @@ fn module_prefix<'a>(raw: &'a str, target: &'a File) -> Option<&'a str> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visibility {
+    Local,
+    Private,
+    Script,
+    Global,
+}
+
+// The modifier is part of the written declaration and its stable ID,
+// but command lookup and function export filters use the bare name.
+fn function_binding(name: &str) -> (Visibility, &str) {
+    if let Some((scope, bare)) = name.split_once(':').filter(|(_, n)| !n.is_empty()) {
+        let visibility = match scope.to_ascii_lowercase().as_str() {
+            "private" => Visibility::Private,
+            "local" => Visibility::Local,
+            "script" => Visibility::Script,
+            "global" => Visibility::Global,
+            _ => return (Visibility::Local, name),
+        };
+        return (visibility, bare);
+    }
+    (Visibility::Local, name)
+}
+
 fn binding_name(name: &str, prefix: &str) -> String {
     if prefix.is_empty() {
         return name.to_lowercase();
@@ -242,14 +266,18 @@ impl<'a> Index<'a> {
             .flat_map(|f| &f.symbols)
             .filter(|s| s.kind == "function" && !s.local)
         {
+            let (visibility, bare) = function_binding(&s.name);
+            if visibility == Visibility::Private {
+                continue;
+            }
             if matches!(kind, Invocation::Module(_))
-                && (filter.is_some_and(|set| !set.is_match(&s.name))
-                    || (!exports.is_empty() && !exports.iter().any(|set| set.is_match(&s.name)))
-                    || manifest_exports.is_some_and(|set| !set.is_match(&s.name)))
+                && (filter.is_some_and(|set| !set.is_match(bare))
+                    || (!exports.is_empty() && !exports.iter().any(|set| set.is_match(bare)))
+                    || manifest_exports.is_some_and(|set| !set.is_match(bare)))
             {
                 continue;
             }
-            let name = binding_name(&s.name, prefix);
+            let name = binding_name(bare, prefix);
             if matches!(kind, Invocation::Module(_)) {
                 // Qualification selects one imported module even if two
                 // modules export the same name. Use the manifest's stem.
@@ -310,7 +338,10 @@ impl<'a> Index<'a> {
                     .iter()
                     .filter(|s| s.kind == "function" && !s.local)
                 {
-                    bind(&mut names, s.name.to_lowercase(), s);
+                    let (visibility, bare) = function_binding(&s.name);
+                    if visibility != Visibility::Private {
+                        bind(&mut names, bare.to_lowercase(), s);
+                    }
                 }
                 let Some(script) = &file.powershell else {
                     continue;
@@ -355,11 +386,22 @@ impl<'a> Index<'a> {
             if s.kind != "function" {
                 continue;
             }
-            let Some(&scope) = script.declaration_scopes.get(i) else {
+            let Some(&body) = script.body_scopes.get(i) else {
                 continue;
             };
+            let scope = script.parents[body];
+            let (visibility, bare) = function_binding(&s.name);
+            let name = bare.to_lowercase();
+            if matches!(visibility, Visibility::Script | Visibility::Global) {
+                // A named owner can also contain an unexecuted anonymous block.
+                if let Some(owner) =
+                    script.owners[i].filter(|&o| Some(script.body_scopes[o]) == scope)
+                {
+                    globals.entry(owner).or_default().push((name.clone(), s));
+                }
+            }
             bindings
-                .entry((scope, s.name.to_lowercase()))
+                .entry((scope, name))
                 .and_modify(|v| *v = None)
                 .or_insert(Some(s));
         }
@@ -414,7 +456,11 @@ impl<'a> Index<'a> {
             // inherits imports and functions from every enclosing scope.
             let mut key = (cmd.scope, name.clone());
             let target = loop {
-                let bound = bindings.get(&key).copied();
+                let bound = bindings.get(&key).copied().filter(|candidate| {
+                    key.0 == cmd.scope
+                        || !candidate
+                            .is_some_and(|s| function_binding(&s.name).0 == Visibility::Private)
+                });
                 let Some(i) = key.0 else {
                     // Dot-sourced scripts share this scope. A different
                     // declaration in a sibling can replace our own function.
@@ -431,8 +477,8 @@ impl<'a> Index<'a> {
                 key.0 = script.parents[i];
             };
             let Some(target) = target else { continue };
-            // Defining a function is not an invocation. Promote its explicit
-            // global imports only after a direct top-level call to the loader.
+            // Publish script/global declarations and imports only after
+            // a direct top-level call to the loader.
             if cmd.scope.is_none() {
                 if let Some(exports) = ids.get(target.id.as_str()).and_then(|i| globals.remove(i)) {
                     for (name, symbol) in exports {
@@ -636,6 +682,50 @@ Start-Work
         let parsed = crate::syntax::powershell::parse("bad.ps1", b"function Bad {");
         assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
         assert_eq!(parsed.failures[0].file_path, "bad.ps1");
+    }
+
+    #[test]
+    fn scoped_function_names_bind_without_the_modifier() {
+        let edges = run(&[
+            ("main.ps1", r#"
+function ScRiPt:Get-Thing {}
+function private:Secret {}
+function local:Here {}
+function Load { function global:Later {}; $unused = { function script:Hidden {} }; Secret; Get-Thing; Here }
+Get-Thing
+Secret
+Later
+Load
+Later
+Import-Module ./Tools.psm1
+Get-Tool
+NoExport
+Hidden
+"#),
+            ("Tools.psm1", "function script:Get-Tool {}\nfunction private:NoExport {}\nExport-ModuleMember -Function Get-Tool,NoExport"),
+        ]);
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| {
+                (
+                    r.evidence[0].start_line,
+                    r.to_id.rsplit(':').next().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                (5, "Get-Thing"),
+                (5, "Here"),
+                (6, "Get-Thing"),
+                (7, "Secret"),
+                (9, "Load"),
+                (10, "Later"),
+                (12, "Get-Tool")
+            ]
+        );
     }
 
     #[test]
