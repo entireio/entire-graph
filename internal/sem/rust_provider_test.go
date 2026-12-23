@@ -62,7 +62,7 @@ func TestRustProviderWorkerOrder(t *testing.T) {
 		if err := streamSnapshotWithWorkerCount(t.Context(), repo, "test", opts, workers, json.NewEncoder(&buf).Encode); err != nil {
 			t.Fatalf("%d workers: %v", workers, err)
 		}
-		return buf.Bytes(), progress, versions
+		return parityHeader(t, engine, buf.Bytes()), progress, versions
 	}
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		for _, tc := range []struct {
@@ -148,6 +148,39 @@ func TestRustProviderStopsEarly(t *testing.T) {
 	}
 }
 
+// The preview deliberately differs on Markdown. Keep the original fence
+// fixture, but assert the two contracts separately from byte-for-byte parity.
+func TestMarkdownEngineSections(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Guide.md", "# First\n~~~~go\n# hidden\n~~~\n~~~~\n- ~~~js\n  # hidden\n# Visible\n~~~\n# Last\n")
+	for _, engine := range overlayEngines() {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			want := []string{"First:1-1", "Visible:8-8", "Last:10-10"}
+			tier := "inventory-only"
+			if engine == "rust" {
+				want = []string{"First:1-7", "Visible:8-10"}
+				tier = "semantic"
+			}
+			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+				snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, symbol := range snap.Symbols {
+					if symbol.Kind == "section" {
+						got = append(got, fmt.Sprintf("%s:%d-%d", symbol.Name, symbol.StartLine, symbol.EndLine))
+					}
+				}
+				if !slices.Equal(got, want) || snap.Header.LanguageTiers["Markdown"] != tier {
+					t.Fatalf("%s: got sections %v tiers %v, want %v %s", profile, got, snap.Header.LanguageTiers, want, tier)
+				}
+			}
+		})
+	}
+}
+
 // Exercise the public wire stream including ordering, diagnostics, and
 // relation evidence. TestRustChangeParserGolden covers the raw diff parser.
 func TestRustMixedLanguageWorkerOrder(t *testing.T) {
@@ -160,7 +193,6 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 		"Json.fs":            "module Json\nlet serialize (x: int) = x + 1\n",
 		"Use.fs":             "module Use\nopen Json\nlet run (x: int) = Json.serialize(x)\n",
 
-		"Guide.md":        "# First\n~~~~go\n# hidden\n~~~\n~~~~\n- ~~~js\n  # hidden\n# Visible\n~~~\n# Last\n",
 		"client.go":       "package api\nfunc first() {}; func query() { graphql.NewRequest(\"query Read { item }\") }\n",
 		"a.go":            "package api\nfunc Left(n int) int { return Right(n) }\n",
 		"b.go":            "package api\nfunc Right(n int) int { return Left(n) }\n",
@@ -202,7 +234,7 @@ func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotO
 		if err := streamSnapshotWithWorkerCount(t.Context(), repo, "test", opts, workers, json.NewEncoder(&b).Encode); err != nil {
 			t.Fatal(err)
 		}
-		return b.Bytes()
+		return parityHeader(t, engine, b.Bytes())
 	}
 	want, got := export(1), export(4)
 	checkRustStreamGolden(t, repo, want)
@@ -296,4 +328,19 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	if !slices.Contains(lines, got) {
 		t.Fatalf("Rust snapshot differs from %s, got %s\n%s", path, got, stream)
 	}
+}
+
+// Assert each producer's revision before comparing all other snapshot bytes.
+func parityHeader(t *testing.T, engine string, data []byte) []byte {
+	t.Helper()
+	revision := goIdentityRevision
+	if engine == "rust" {
+		revision = IdentityRevision
+	}
+	header, _, _ := bytes.Cut(data, []byte("\n"))
+	field := []byte(`"identity_revision":"` + revision + `"`)
+	if !bytes.Contains(header, field) {
+		t.Fatalf("%s missing revision %s in %.300s", engine, revision, header)
+	}
+	return bytes.Replace(data, field, []byte(`"identity_revision":"`+goIdentityRevision+`"`), 1)
 }

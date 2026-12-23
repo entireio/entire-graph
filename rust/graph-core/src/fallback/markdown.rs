@@ -20,8 +20,9 @@ pub(crate) fn visible(text: &str) -> std::borrow::Cow<'_, str> {
         .peekable();
     let mut result = String::new();
     let mut end = 0;
+    let mut scanned = 0;
     for (start, _) in text.match_indices("<!--") {
-        if start < end {
+        if start < scanned {
             continue;
         }
         while literals.peek().is_some_and(|r| r.end <= start) {
@@ -38,17 +39,21 @@ pub(crate) fn visible(text: &str) -> std::borrow::Cow<'_, str> {
         {
             continue;
         }
-        let closing = text[start + 4..]
-            .find("-->")
-            .map_or(text.len(), |i| start + 4 + i + 3);
-        if text[start..closing].contains('\n') {
+        // Advance even over single-line comments, which need no mask.
+        // No later opener can have a closer if this one has none. Leave
+        // an unmatched marker to CommonMark's inline/block rules.
+        let Some(offset) = text[start + 4..].find("-->") else {
+            break;
+        };
+        scanned = start + 4 + offset + 3;
+        if text[start..scanned].contains('\n') {
             result.push_str(&text[end..start]);
             result.extend(
-                text[start..closing]
+                text[start..scanned]
                     .bytes()
                     .map(|b| if b == b'\n' { '\n' } else { ' ' }),
             );
-            end = closing;
+            end = scanned;
         }
     }
     if end == 0 {
@@ -73,7 +78,8 @@ pub(super) fn extract(text: &str, out: &mut Vec<Entity>) {
         let block = &text[lines[e.start_line - 1]..lines.get(end).copied().unwrap_or(text.len())];
         e.end_line = end;
         e.body_hash = hash(&normalize(block));
-        e.fingerprint = crate::syntax::fingerprint(e, block);
+        // A terminal newline is not a second line in a heading-only section.
+        e.fingerprint = crate::syntax::fingerprint(e, block.trim_end_matches(['\r', '\n']));
     };
     let mut title = String::new();
     let mut heading = None;
@@ -101,7 +107,9 @@ pub(super) fn extract(text: &str, out: &mut Vec<Entity>) {
                 out.push(Entity {
                     kind: "section".into(),
                     name: if name.is_empty() { "section" } else { name }.into(),
-                    signature: normalize(&format!("markdown heading {title}")),
+                    // Preserve rendered spacing for fragment resolution, including
+                    // on a cached symbol with no parser state.
+                    signature: format!("markdown heading {title}"),
                     start_line: start,
                     ..Default::default()
                 });
@@ -169,6 +177,27 @@ mod tests {
             entities.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
             ["First", "Next", "code_fence_1_text", "End"]
         );
+    }
+
+    #[test]
+    fn comment_scan_leaves_unclosed_inline_text_and_skips_repeated_openers() {
+        let mut entities = Vec::new();
+        extract(
+            "# Start\nUse <!-- to begin a comment.\n# Next\ntext",
+            &mut entities,
+        );
+        assert_eq!(entities[0].end_line, 2);
+        assert_eq!(entities[1].name, "Next");
+
+        let mut line = "<!--".repeat(100_000);
+        assert_eq!(visible(&line), line);
+        line.push_str(" -->");
+        assert_eq!(visible(&line), line);
+        line.push_str(" text <!--\n# Hidden\n-->\n# End");
+        let masked = visible(&line);
+        assert!(masked.starts_with(&line[..400_000]));
+        assert!(masked.ends_with("# End"));
+        assert!(!masked.contains("Hidden"));
     }
 
     #[test]

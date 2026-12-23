@@ -113,7 +113,14 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         let [defs, decls] = counts[&(e.kind.as_str(), e.name.as_str())];
         if defs > 1 || e.bodyless && (defs + decls > 1 || lang == "C++") {
             id.push_str("#sig:");
-            id.push_str(&hash(&e.signature));
+            // Rendered Markdown titles preserve multiple spaces for links.
+            // Compound IDs still use their normalized signature.
+            let digest = if lang == "Markdown" && e.kind == "section" {
+                hash(&normalize(&e.signature))
+            } else {
+                hash(&e.signature)
+            };
+            id.push_str(&digest);
             let ord = ordinals.entry(id.clone()).or_default();
             *ord += 1;
             if *ord > 1 {

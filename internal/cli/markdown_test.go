@@ -2,13 +2,14 @@ package cli
 
 import (
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
 )
 
 func TestRustMarkdownReferencesAndSectionDefinition(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "rust" {
+	if !sem.RustEngineEnabled() {
 		t.Skip("Markdown references require the Rust companion")
 	}
 	repo := t.TempDir()

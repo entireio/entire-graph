@@ -257,6 +257,27 @@ mod tests {
     }
 
     #[test]
+    fn anchor_spacing_distinguishes_normalized_heading_names() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![
+                file("doc.md", "Markdown", "# Guide\nAn inline <!-- is literal here.\n## More\n[one](ref.md#foo-bar) [two](ref.md#foo--bar)"),
+                file("ref.md", "Markdown", "# Foo  **Bar**\n# Foo Bar"),
+            ],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut edges = Vec::new();
+        resolve(&inv, &mut |r| edges.push(r));
+        let sections = &inv.files[1].symbols;
+        assert_eq!(edges.len(), 2);
+        assert_eq!(edges[0].from_id, inv.files[0].symbols[1].id);
+        assert_eq!(edges[0].to_id, sections[1].id);
+        assert_eq!(edges[1].to_id, sections[0].id);
+        assert_eq!(sections[1].id, format!("{}#2", sections[0].id));
+    }
+
+    #[test]
     fn code_spans_require_one_exact_match_across_the_repository() {
         let mut inv = Inventory {
             full: true,

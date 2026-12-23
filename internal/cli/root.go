@@ -408,7 +408,7 @@ func Run(ctx context.Context, opts Options, args []string) error {
 			return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(map[string]string{
 				"provider":          sem.ProviderName,
 				"version":           opts.Version,
-				"identity_revision": sem.IdentityRevision,
+				"identity_revision": sem.EngineIdentityRevision(),
 			})
 		}
 		fmt.Fprintln(opts.Stdout, opts.Version)

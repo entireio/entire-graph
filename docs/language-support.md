@@ -89,9 +89,18 @@ do not count as calls.
 
 - Markdown
 
-With `ENTIRE_GRAPH_ENGINE=rust`, Markdown moves from inventory-only to semantic
-coverage. Each heading in a `.md`, `.markdown` or `.mdx` file spans its section,
-including nested headings. The full profile emits `X-ENTIRE:REFERENCES` from
+With `ENTIRE_GRAPH_ENGINE=rust` and a valid companion, Markdown moves from
+inventory-only to semantic coverage. Check
+`optional_local_only_features.rust_markdown_section_identities` in
+`capabilities --json` before comparing section IDs across engines.
+The Go inventory emits ASCII heading names with one-line spans. The Rust
+preview retains Unicode and dots, follows CommonMark fence boundaries,
+and includes the full section and nested headings in each span. These
+differences can change Markdown `compound-v1` IDs, body hashes and `def`
+output for the same source. Rust also accepts `.mdx` alongside `.md` and
+`.markdown`.
+
+The full profile emits `X-ENTIRE:REFERENCES` from
 the innermost section to a linked heading or, for a link without a fragment,
 the first heading in the destination. An inline code span must match exactly
 one code symbol by name or qualified name. External links, unknown anchors

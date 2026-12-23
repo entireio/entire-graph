@@ -138,12 +138,11 @@ var languageMatrix = []languageFixture{
 // language (or to inventory) would otherwise pass its symbol assertions while
 // the language under test is not exercised at all.
 var languageMatrixLanguages = map[string]string{
-	"markdown": "Markdown",
-	"bash":     "Bash", "c": "C", "clojure": "Clojure", "clojurescript": "ClojureScript",
+	"bash": "Bash", "c": "C", "clojure": "Clojure", "clojurescript": "ClojureScript",
 	"cpp": "C++", "csharp": "C#", "cue": "CUE", "dart": "Dart", "elixir": "Elixir",
 	"erlang": "Erlang", "fsharp": "F#", "go": "Go", "groovy": "Groovy", "haskell": "Haskell",
 	"hcl": "HCL", "java": "Java", "javascript": "JavaScript", "julia": "Julia",
-	"kotlin": "Kotlin", "lua": "Lua", "objc": "Objective-C", "ocaml": "OCaml",
+	"kotlin": "Kotlin", "lua": "Lua", "markdown": "Markdown", "objc": "Objective-C", "ocaml": "OCaml",
 	"perl": "Perl", "php": "PHP", "protobuf": "Protocol Buffers", "python": "Python",
 	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "sql": "SQL",
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
@@ -151,7 +150,7 @@ var languageMatrixLanguages = map[string]string{
 }
 
 func engineLanguageMatrix() []languageFixture {
-	if os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust" {
+	if RustEngineEnabled() {
 		return append(languageMatrix, languageFixture{
 			dir: "markdown", symbols: []string{"section:Ledger", "section:Débits"},
 			relations: []string{"DEFINES", "X-ENTIRE:REFERENCES"},
@@ -339,7 +338,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		{"## Inventory-Only Languages", capabilities.InventoryOnlyLanguages},
 	} {
 		documented := documentedLanguages(t, tier.heading)
-		if os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust" {
+		if RustEngineEnabled() {
 			for language := range documentedLanguages(t, "## Additional Semantic Languages in the Rust Preview") {
 				if tier.heading == "## Semantic Languages" {
 					documented[language] = true

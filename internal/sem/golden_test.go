@@ -610,6 +610,9 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 	for _, name := range goldenFixtures {
 		t.Run(name, func(t *testing.T) {
 			got := buildFixtureNDJSON(t, name)
+			// Keep the shared fixture at its original revision. Check the actual
+			// producer revision separately before comparing every other byte.
+			got = string(parityHeader(t, os.Getenv("ENTIRE_GRAPH_ENGINE"), []byte(got)))
 			goldenPath := filepath.Join("testdata", "fixtures", name+".ndjson.golden")
 			if *updateGolden {
 				if err := os.WriteFile(goldenPath, []byte(got), 0o644); err != nil {

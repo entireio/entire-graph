@@ -43,9 +43,11 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
-// File routing and capabilities must agree even before launching the companion.
-func rustMarkdownEnabled() bool {
-	return os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust"
+// RustEngineEnabled reports whether the selected Rust companion passes the
+// host's executable checks. Analysis still reports selection errors directly.
+func RustEngineEnabled() bool {
+	path, err := rustEnginePath()
+	return err == nil && path != ""
 }
 
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.

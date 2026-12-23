@@ -141,7 +141,10 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "20"
+	IdentityRevision = "20"
+	// Go is frozen. Preserve its public headers and on-disk cache namespaces.
+	// The Rust identity participates in its engine-specific cache key.
+	goIdentityRevision   = "19"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -925,6 +928,9 @@ func Capabilities() CapabilityReport {
 			// warning, including `graph diff` warnings. Absent key: the field is
 			// not populated and the scope must be read as unknown.
 			"partial_failure_effect_scope": true,
+			// Preview Markdown uses Unicode section names and full spans.
+			// Its compound IDs can differ from the Go inventory.
+			"rust_markdown_section_identities": RustEngineEnabled(),
 		},
 		FeaturesRequiringNetworkAccess: map[string]bool{
 			"grammar_download":  false,
@@ -950,7 +956,7 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	if spec.inventoryOnly {
 		return false
 	}
-	if spec.grammar != nil || (spec.language == "Markdown" && rustMarkdownEnabled()) {
+	if spec.grammar != nil || (spec.language == "Markdown" && RustEngineEnabled()) {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -1019,7 +1025,7 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
-	if rustMarkdownEnabled() {
+	if RustEngineEnabled() {
 		specs[".mdx"] = specs[".md"]
 	}
 	return specs
@@ -1042,7 +1048,7 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
 	}
-	if language == "Markdown" && rustMarkdownEnabled() {
+	if language == "Markdown" && RustEngineEnabled() {
 		set[goValueReference] = true
 	}
 	if importCapable {
@@ -1179,7 +1185,7 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		SchemaVersion:    SchemaVersion,
 		Provider:         ProviderName,
 		ProviderVersion:  providerVersion,
-		IdentityRevision: IdentityRevision,
+		IdentityRevision: EngineIdentityRevision(),
 		RepoRoot:         sc.absRepo,
 		RepoKey:          sc.key,
 		Commit:           sc.commit,
@@ -31048,4 +31054,12 @@ func absInt(x int) int {
 		return -x
 	}
 	return x
+}
+
+// EngineIdentityRevision identifies the parser that produces the symbol IDs.
+func EngineIdentityRevision() string {
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust" {
+		return IdentityRevision
+	}
+	return goIdentityRevision
 }

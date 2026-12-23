@@ -70,7 +70,7 @@ func (p *verifiedWorktree) buildOverlay(ctx context.Context, repo, version, cach
 	}
 	full := cache.Snapshot
 	h := full.Header
-	if h.IdentityRevision != IdentityRevision || len(full.Files) != h.Stats.Files || len(full.Symbols) != h.Stats.Symbols || partialFailuresTruncated(h.PartialFailures) {
+	if h.IdentityRevision != EngineIdentityRevision() || len(full.Files) != h.Stats.Files || len(full.Symbols) != h.Stats.Symbols || partialFailuresTruncated(h.PartialFailures) {
 		return ProviderSnapshot{}, false
 	}
 	if h.RepoRoot != abs && cache.RepoScope != cacheCheckoutScope(abs, ctx) {
