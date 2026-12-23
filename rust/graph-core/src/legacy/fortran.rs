@@ -262,15 +262,42 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
             src.call("subroutine", name.as_str(), line);
         }
     }
-    for c in re!(r"\b([a-z]\w*)\s*\(").captures_iter(&lower) {
+    let sections = section_selectors(&lower);
+    for c in re!(r"\b([a-z]\w*)\s*(\()").captures_iter(&lower) {
         let name = c.get(1).unwrap();
-        if sub.is_some_and(|s| s.start() == name.start())
+        if sections.contains(&c.get(2).unwrap().start())
+            || sub.is_some_and(|s| s.start() == name.start())
             || lower[..name.start()].trim_end().ends_with('%')
         {
             continue;
         }
         src.call("function", name.as_str(), line);
     }
+}
+
+// A colon in a subscript list denotes a substring or an array section.
+// Only mark its immediate delimiter so f(s(1:2)) and f([integer :: 1])
+// still resolve f. Literals and comments have already been masked.
+fn section_selectors(text: &str) -> std::collections::HashSet<usize> {
+    let mut sections = std::collections::HashSet::new();
+    if text.contains(':') {
+        let mut opens = Vec::new();
+        for (i, byte) in text.bytes().enumerate() {
+            match byte {
+                b'(' | b'[' => opens.push(i),
+                b')' | b']' => {
+                    opens.pop();
+                }
+                b':' => {
+                    if let Some(&open) = opens.last() {
+                        sections.insert(open);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    sections
 }
 
 fn declaration(text: &str, module_scope: bool) -> Option<(&'static str, &str)> {

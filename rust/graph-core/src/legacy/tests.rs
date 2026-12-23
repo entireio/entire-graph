@@ -132,6 +132,40 @@ fn fortran_array_selectors_and_initializers_do_not_create_calls() {
 }
 
 #[test]
+fn fortran_substrings_are_not_calls_but_nested_functions_are() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "main.f90",
+            "program main
+character(len=8) :: label
+character(len=8), external :: decorate
+print *, label(1:2), label (:), label(1:)
+print *, decorate(label(:bound()))
+print *, total([integer :: 1,2])
+end",
+        ),
+        (
+            "Fortran",
+            "other.f90",
+            "function label(x)
+end
+character(len=8) function decorate(s)
+end
+integer function bound()
+end
+integer function total(x)
+end",
+        ),
+    ]);
+    assert!(inv.failures.is_empty());
+    assert_eq!(edges.len(), 3, "{edges:?}");
+    for (edge, function) in edges.iter().zip(&inv.files[1].symbols[1..]) {
+        assert_eq!(edge.to_id, function.id);
+    }
+}
+
+#[test]
 fn fixed_form_comments_continuation_and_arrays() {
     let (inv, edges) = graph(&[
         ("Fortran", "main.F", "      PROGRAM P\n      INTEGER VALUES(4)\nC     CALL DOIT\n  100 CALL\n     + DOIT(VALUES(1))\n  ! indented comment\n      END\n"),
