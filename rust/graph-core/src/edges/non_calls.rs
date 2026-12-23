@@ -357,3 +357,34 @@ def other(client=wrap(client=Client())): return client.strip()
         "{rows:?}"
     );
 }
+
+#[test]
+fn python_walrus_and_multiline_keywords_have_distinct_scopes() {
+    let code = r#"class Client:
+    def send(self): pass
+def run():
+    if (client := Client()): client.send()
+def other():
+    consume(
+        client=Client()
+    )
+    client.send()
+def normal():
+    client = Client()
+    client.send()
+"#;
+    let rows = edges(true, "Python", &[("client.py", code)]);
+    for name in [":run", ":normal"] {
+        assert!(
+            rows.iter()
+                .any(|(from, to)| from.ends_with(name) && to.ends_with(":Client.send")),
+            "{rows:?}"
+        );
+    }
+    assert!(
+        !rows
+            .iter()
+            .any(|(from, to)| from.ends_with(":other") && to.ends_with(":Client.send")),
+        "{rows:?}"
+    );
+}

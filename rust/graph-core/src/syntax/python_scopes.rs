@@ -209,7 +209,6 @@ impl<'a> Walker<'a> {
     // A closure can use an enclosing receiver only if a single constructor
     // assignment is visible and no closer parameter or binding hides it.
     fn captured_type(&self, mut frame: usize, name: &str, pos: usize) -> Option<&'a str> {
-        let owner = self.frames[frame].owner;
         loop {
             let scope = &self.frames[frame];
             if scope.globals.contains(name) || scope.nonlocals.contains(name) {
@@ -217,9 +216,7 @@ impl<'a> Walker<'a> {
             }
             if let Some(bindings) = scope.bindings.get(name) {
                 return match bindings.as_slice() {
-                    [(at, Binding::Instance(ty))]
-                        if *at <= pos && scope.kind == Kind::Function && scope.owner != owner =>
-                    {
+                    [(at, Binding::Instance(ty))] if *at <= pos && scope.kind == Kind::Function => {
                         Some(ty)
                     }
                     _ => None,
@@ -485,6 +482,18 @@ impl<'a> Walker<'a> {
         out
     }
 
+    fn constructor(&self, value: Option<Node>) -> Option<Node> {
+        value
+            .filter(|r| r.ty() == b"call")
+            .and_then(|r| r.field(b"function"))
+            .filter(|t| {
+                t.ty() == b"identifier"
+                    && t.text(self.source.as_bytes())
+                        .first()
+                        .is_some_and(u8::is_ascii_uppercase)
+            })
+    }
+
     fn collect(&mut self, root: Node) {
         let mut todo = vec![(root, 0)];
         while let Some((n, scope)) = todo.pop() {
@@ -601,10 +610,9 @@ impl<'a> Walker<'a> {
                                         .or_default()
                                         .insert(method.to_owned());
                                 }
-                                if let Some(object) = f.field(b"object").filter(|o| {
-                                    o.ty() == b"identifier"
-                                        && self.nested_bodies.contains_key(owner)
-                                }) {
+                                if let Some(object) =
+                                    f.field(b"object").filter(|o| o.ty() == b"identifier")
+                                {
                                     self.receivers
                                         .push((scope, self.text(object), object.start()));
                                 }
@@ -626,16 +634,7 @@ impl<'a> Walker<'a> {
                     {
                         self.frames[scope].attributes.push((n, scope));
                     } else {
-                        let instance = n
-                            .field(b"right")
-                            .filter(|r| r.ty() == b"call")
-                            .and_then(|r| r.field(b"function"))
-                            .filter(|t| {
-                                t.ty() == b"identifier"
-                                    && t.text(self.source.as_bytes())
-                                        .first()
-                                        .is_some_and(u8::is_ascii_uppercase)
-                            });
+                        let instance = self.constructor(n.field(b"right"));
                         if let (Some(left), Some(ty)) = (
                             n.field(b"left")
                                 .filter(|l| l.ty() == b"identifier" && n.ty() == b"assignment"),
@@ -652,12 +651,20 @@ impl<'a> Walker<'a> {
                     while self.frames[ambient].kind == Kind::Comprehension {
                         ambient = self.frames[ambient].parent.unwrap()
                     }
-                    self.targets(
-                        ambient,
-                        n.field(b"name").or_else(|| children.first().copied()),
-                        n.end(),
-                        false,
-                    );
+                    let target = n.field(b"name").or_else(|| children.first().copied());
+                    if let (Some(left), Some(ty)) = (
+                        target.filter(|l| l.ty() == b"identifier"),
+                        self.constructor(n.field(b"value")),
+                    ) {
+                        self.bind(
+                            ambient,
+                            self.text(left),
+                            n.end(),
+                            Binding::Instance(self.text(ty)),
+                        );
+                    } else {
+                        self.targets(ambient, target, n.end(), false);
+                    }
                 }
                 b"for_statement" => self.targets(
                     scope,

@@ -209,16 +209,16 @@ pub(in crate::edges) fn field_types(
     for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*)").captures_iter(block) {
         local.insert(c[1].trim_start_matches('$').to_owned(), c[2].to_owned());
     }
-    let constructors = if from.language == "Python" {
-        // Keyword arguments inside another call do not bind a local.
-        re!(r"(?m)(?:^|[;:])\s*([A-Za-z_]\w*)\s*=\s*([A-Z]\w*)\s*\(")
-    } else {
-        re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]")
-    };
-    for c in constructors.captures_iter(block) {
-        local
-            .entry(c[1].trim_start_matches('$').to_owned())
-            .or_insert_with(|| c[2].to_owned());
+    // Python constructor bindings come from the syntax walker. A
+    // keyword argument is not an assignment, even at a line boundary.
+    if from.language != "Python" {
+        for c in
+            re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block)
+        {
+            local
+                .entry(c[1].trim_start_matches('$').to_owned())
+                .or_insert_with(|| c[2].to_owned());
+        }
     }
     for pat in [
         re!(r"\bout\s+([A-Z][A-Za-z0-9_]*)(?:<[^;()<>]*>)?\s*\??\s+([A-Za-z_]\w*)\b"),
