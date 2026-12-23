@@ -138,9 +138,13 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             lexical = open.last().copied();
             open.push(i);
         }
+        // A dot can be part of a Robot test or keyword, or of a Lisp
+        // package/system name. These declarations are never members.
+        let literal = lang == "Robot Framework"
+            || (lang == "Common Lisp" && matches!(e.kind.as_str(), "package" | "system"));
         let owner = match parent(&e.name) {
-            Some(p) => names.get(p).copied(),
-            None => lexical,
+            Some(p) if !literal => names.get(p).copied(),
+            _ => lexical,
         };
         let container_id = owner
             .map(|j| {
@@ -150,7 +154,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                     .clone()
             })
             .unwrap_or_default();
-        let name = e.name.rsplit('.').next().unwrap();
+        let name = if literal {
+            e.name.as_str()
+        } else {
+            e.name.rsplit('.').next().unwrap()
+        };
         let aliases = if !matches!(lang.as_str(), "C" | "C++") {
             Vec::new()
         } else if type_like(&e.kind) {

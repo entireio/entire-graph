@@ -1,0 +1,528 @@
+//! Structural parsers for the Rust preview. The resolver repeats the lightweight
+//! scan to recover use sites even when the host supplied cached definitions.
+use super::*;
+use std::collections::HashMap;
+
+mod game;
+mod lisp;
+mod robot;
+
+pub(crate) fn supports(lang: &str) -> bool {
+    matches!(
+        lang,
+        "Common Lisp" | "Robot Framework" | "DreamMaker" | "GDScript"
+    )
+}
+
+struct Declaration {
+    kind: &'static str,
+    name: String,
+    signature: String,
+    start: usize,
+    end: usize,
+}
+
+struct Reference {
+    caller: usize,
+    name: String,
+    line: usize,
+    parent: bool,
+}
+
+#[derive(Default)]
+struct Scan {
+    defs: Vec<Declaration>,
+    references: Vec<Reference>,
+    imports: Vec<(String, usize)>,
+    aliases: HashMap<String, String>,
+    error: Option<String>,
+}
+
+impl Scan {
+    fn define(&mut self, kind: &'static str, name: &str, sig: &str, line: usize) -> usize {
+        let idx = self.defs.len();
+        self.defs.push(Declaration {
+            kind,
+            name: name.to_owned(),
+            signature: normalize(sig),
+            start: line,
+            end: line,
+        });
+        idx
+    }
+    fn call(&mut self, caller: usize, name: &str, line: usize) {
+        self.references.push(Reference {
+            caller,
+            name: name.into(),
+            line,
+            parent: false,
+        });
+    }
+    fn extends(&mut self, caller: usize, name: &str, line: usize) {
+        self.references.push(Reference {
+            caller,
+            name: name.into(),
+            line,
+            parent: true,
+        });
+    }
+}
+
+fn scan(path: &str, lang: &str, src: &str) -> Scan {
+    let mut out = Scan::default();
+    match lang {
+        "Common Lisp" => lisp::scan(src, &mut out),
+        "Robot Framework" => robot::scan(src, &mut out),
+        "DreamMaker" => game::dreammaker(src, &mut out),
+        "GDScript" => game::gdscript(path, src, &mut out),
+        _ => unreachable!(),
+    }
+    out
+}
+
+pub(super) fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
+    let mut parsed = Parsed::default();
+    let source = String::from_utf8_lossy(src);
+    let lines: Vec<_> = source.lines().collect();
+    let scan = scan(path, lang, &source);
+    for d in scan.defs {
+        let block = lines[d.start - 1..d.end].join("\n");
+        let mut entity = Entity {
+            name: d.name,
+            kind: d.kind.into(),
+            signature: d.signature,
+            start_line: d.start,
+            end_line: d.end,
+            body_hash: hash(&normalize(&block)),
+            ..Default::default()
+        };
+        entity.fingerprint = crate::syntax::fingerprint(&entity, &block);
+        parsed.entities.push(entity);
+    }
+    if let Some(detail) = scan.error {
+        parsed.failures.push(Diagnostic {
+            code: "E_PARSE_ERROR".into(),
+            detail,
+            file_path: path.into(),
+            language: lang.into(),
+            severity: "warning".into(),
+            effect_scope: "file".into(),
+            effect_on_semantic_completeness:
+                "file parsed with syntax errors; semantic facts may be incomplete".into(),
+        });
+    }
+    parsed
+}
+
+fn import_path(file: &str, target: &str) -> Option<String> {
+    let target = target.replace('\\', "/");
+    let path = if let Some(root) = target.strip_prefix("res://") {
+        root.to_owned()
+    } else if let Some((dir, _)) = file.rsplit_once('/') {
+        format!("{dir}/{target}")
+    } else {
+        target
+    };
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "." | "" => continue,
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+fn key(lang: &str, name: &str) -> String {
+    match lang {
+        "Robot Framework" => name
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '_')
+            .collect::<String>()
+            .to_lowercase(),
+        "Common Lisp" => name.to_lowercase(),
+        _ => name.into(),
+    }
+}
+
+fn import_edge(file: &File, name: &str, line: usize, target: Option<&File>) -> Relation {
+    let lang = &file.language;
+    let mut edge = Relation {
+        record_type: "relation",
+        kind: "IMPORTS".into(),
+        from_id: file.id.clone(),
+        provenance: "EXTRACTED".into(),
+        reason: format!("{lang} dependency declaration"),
+        evidence: vec![Evidence::new("import", &file.path, line, line, name)],
+        ..Default::default()
+    };
+    if let Some(target) = target {
+        edge.to_id = target.id.clone();
+        edge.target_kind = "file".into();
+        edge.confidence = 1.0;
+        edge.relation_scope = "module".into();
+        edge.resolution = "import_resolved".into();
+    } else {
+        edge.to_id = format!("external:import:{name}");
+        edge.target_kind = "external".into();
+        edge.confidence = 0.8;
+        edge.relation_scope = "external".into();
+        edge.resolution = "name_only".into();
+    }
+
+    edge
+}
+
+// Prefer explicitly bound imports and receivers, then the enclosing type,
+// same-file declarations, parents and other imports. Never break a tie by
+// file order. A Lisp generic is the call target ahead of its implementations.
+struct Scope<'a> {
+    file: &'a File,
+    imported: HashSet<&'a str>,
+    local: &'a dyn Fn(&str) -> Option<&'a File>,
+}
+
+impl<'a> Scope<'a> {
+    fn select(
+        &self,
+        options: &[&'a Symbol],
+        r: &Reference,
+        caller_owner: &str,
+        owner: &str,
+        alias: Option<&String>,
+        parent: Option<&str>,
+    ) -> Option<&'a Symbol> {
+        let file = self.file;
+        let lang = file.language.as_str();
+        let local = self.local;
+        let imported = &self.imported;
+        let mut best = None;
+        let mut priority = 0;
+        for s in options {
+            if r.parent != matches!(s.kind.as_str(), "type" | "class") {
+                continue;
+            }
+            let container = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+            let same = s.file_path == file.path;
+            let linked = imported.contains(s.file_path.as_str());
+            let score = if let Some(path) = alias {
+                if !local(path).is_some_and(|f| f.path == s.file_path) {
+                    continue;
+                }
+                5
+            } else if !owner.is_empty()
+                && !matches!((lang, owner), ("GDScript", "self") | ("DreamMaker", "src"))
+            {
+                if key(lang, container) != key(lang, owner) {
+                    continue;
+                }
+                5
+            } else if !r.parent
+                && !container.is_empty()
+                && key(lang, container) == key(lang, caller_owner)
+            {
+                5
+            } else if same {
+                4
+            } else if !r.parent
+                && parent.is_some_and(|base| {
+                    base == container
+                        || (base.ends_with(".gd")
+                            && local(base).is_some_and(|f| f.path == s.file_path))
+                })
+            {
+                3
+            } else if !r.parent && lang == "GDScript" {
+                // Loading a script does not place its methods in local scope.
+                continue;
+            } else if linked {
+                2
+            } else if lang == "Robot Framework" {
+                continue;
+            } else {
+                1
+            };
+            let score = score * 2 + usize::from(s.kind == "generic");
+            if score > priority {
+                best = Some(*s);
+                priority = score;
+            } else if score == priority {
+                best = None
+            }
+        }
+        best
+    }
+}
+
+pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    let scripts = || {
+        inv.files
+            .iter()
+            .filter(|f| !f.skip && supports(&f.language))
+    };
+    if scripts().next().is_none() {
+        return;
+    }
+    let files: HashMap<_, _> = inv.files.iter().map(|f| (f.path.as_str(), f)).collect();
+    let mut index = HashMap::<(&str, String), Vec<&Symbol>>::new();
+    for file in scripts() {
+        for s in &file.symbols {
+            if matches!(
+                s.kind.as_str(),
+                "function"
+                    | "method"
+                    | "generic"
+                    | "macro"
+                    | "keyword"
+                    | "proc"
+                    | "verb"
+                    | "class"
+                    | "type"
+            ) {
+                index
+                    .entry((&file.language, key(&file.language, &s.name)))
+                    .or_default()
+                    .push(s);
+            }
+        }
+    }
+    for file in scripts() {
+        let lang = file.language.as_str();
+        let scan = scan(&file.path, lang, &String::from_utf8_lossy(&file.content));
+        let local = |name: &str| files.get(import_path(&file.path, name)?.as_str()).copied();
+        let mut imported = HashSet::new();
+
+        for (name, line) in scan.imports {
+            let target = local(&name);
+            if let Some(f) = target {
+                imported.insert(f.path.as_str());
+            }
+            emit(import_edge(file, &name, line, target));
+        }
+        let scope = Scope {
+            file,
+            imported,
+            local: &local,
+        };
+        let parents: HashMap<_, _> = scan
+            .references
+            .iter()
+            .filter(|r| r.parent)
+            .filter_map(|r| {
+                file.symbols
+                    .get(r.caller)
+                    .map(|s| (s.qualified_name.as_str(), r.name.as_str()))
+            })
+            .collect();
+        for r in &scan.references {
+            if r.parent && !inv.full {
+                continue;
+            }
+            let Some(from) = file.symbols.get(r.caller) else {
+                continue;
+            };
+            let (owner, name) = if lang == "Robot Framework"
+                && index.contains_key(&(lang, key(lang, &r.name)))
+            {
+                ("", r.name.as_str())
+            } else if !r.parent && matches!(lang, "GDScript" | "Robot Framework" | "DreamMaker") {
+                r.name.rsplit_once('.').unwrap_or(("", &r.name))
+            } else if lang == "Common Lisp" {
+                r.name
+                    .split_once(':')
+                    .map_or(("", r.name.as_str()), |(pkg, name)| {
+                        (pkg, name.trim_start_matches(':'))
+                    })
+            } else {
+                ("", r.name.as_str())
+            };
+            let caller_owner = from.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+            let parent = parents.get(caller_owner).copied();
+            let alias = scan.aliases.get(&key(lang, owner));
+            let target = if r.parent && name.ends_with(".gd") {
+                local(name).and_then(|f| f.symbols.iter().find(|s| s.kind == "class"))
+            } else {
+                index.get(&(lang, key(lang, name))).and_then(|options| {
+                    scope.select(options, r, caller_owner, owner, alias, parent)
+                })
+            };
+            let (id, kind, relation_scope, resolution, confidence) = match target {
+                Some(to) if r.parent && to.id == from.id => continue,
+                Some(to) if from.file_path == to.file_path => {
+                    (to.id.clone(), "symbol", "file", "exact", 0.95)
+                }
+                Some(to) if scope.imported.contains(to.file_path.as_str()) => {
+                    (to.id.clone(), "symbol", "module", "import_resolved", 0.9)
+                }
+                Some(to)
+                    if lang == "Common Lisp"
+                        && (!owner.is_empty()
+                            || key(lang, caller_owner)
+                                == key(
+                                    lang,
+                                    to.qualified_name.rsplit_once('.').map_or("", |p| p.0),
+                                )) =>
+                {
+                    (to.id.clone(), "symbol", "module", "package", 0.85)
+                }
+                Some(to) => (to.id.clone(), "symbol", "workspace", "name_only", 0.7),
+                None if r.parent => (
+                    format!("external:type:{name}"),
+                    "external",
+                    "external",
+                    "name_only",
+                    0.75,
+                ),
+                None => continue,
+            };
+            let mut edge = Relation {
+                record_type: "relation",
+                from_id: from.id.clone(),
+                to_id: id,
+                kind: if r.parent { "EXTENDS" } else { "CALLS" }.into(),
+                confidence,
+                reason: if kind == "external" {
+                    format!("{lang} names a parent type")
+                } else {
+                    format!(
+                        "{lang} {} resolved to a unique declaration",
+                        if r.parent { "parent" } else { "call" }
+                    )
+                },
+                relation_scope: relation_scope.into(),
+                resolution: resolution.into(),
+                target_kind: kind.into(),
+                provenance: "EXTRACTED".into(),
+                evidence: vec![Evidence::new(
+                    if r.parent { "parent_type" } else { "call_site" },
+                    &file.path,
+                    r.line,
+                    r.line,
+                    &r.name,
+                )],
+                ..Default::default()
+            };
+            if r.parent {
+                emit(edge.clone());
+                edge.kind = "INHERITS".into();
+            }
+            emit(edge);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edges(language: &str, sources: &[(&str, &str)]) -> Vec<(String, String, String)> {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for &(path, source) in sources {
+            let parsed = parse(path, language, source.as_bytes());
+            assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+            let mut f = File {
+                language: language.into(),
+                path: path.into(),
+                id: path.into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            f.symbols = crate::symbols::records("test", &f, parsed.entities);
+            inv.files.push(f);
+        }
+        let names: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| f.symbols.iter())
+            .map(|s| (&s.id, &s.qualified_name))
+            .collect();
+        let mut result = Vec::new();
+        resolve(&inv, &mut |e| {
+            assert!(e.evidence[0].start_line > 0);
+            let short = |id: &String| names.get(id).copied().unwrap_or(id).clone();
+            result.push((short(&e.from_id), e.kind, short(&e.to_id)));
+        });
+        result
+    }
+
+    #[test]
+    fn lisp_balances_lists_and_ignores_quoted_data() {
+        let result=edges("Common Lisp",&[
+            ("main.lisp","(defun run () '(helper) (quote (helper)) ; (helper)\n  \"(helper)\" #| (helper) |# (p::CALL 2))\n(defun helper () nil)"),
+            ("src/util.lisp","(in-package #:p) (defun call (x) x)"),
+            ("foo.asd",r#"(asdf:defsystem "foo" :components ((:module "src" :components ((:file "util")))))"#)
+        ]);
+        assert_eq!(
+            result,
+            [
+                ("run".into(), "CALLS".into(), "p.call".into()),
+                ("foo.asd".into(), "IMPORTS".into(), "src/util.lisp".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn unqualified_calls_require_an_unambiguous_target() {
+        let result=edges("Robot Framework",&[
+            ("suite.robot","*** Settings ***\nResource    a.resource\nResource    b.resource\n*** Test Cases ***\nCheck\n    Same Name\n    a.SAME_NAME"),
+            ("a.resource","*** Keywords ***\nSame name\n    No Operation"),
+            ("b.resource","*** Keywords ***\nSame name\n    No Operation"),
+        ]);
+        assert_eq!(result.len(), 3);
+        assert_eq!(
+            result[2],
+            ("Check".into(), "CALLS".into(), "Same name".into())
+        );
+    }
+
+    #[test]
+    fn game_comments_and_strings_do_not_emit_calls() {
+        for (language,path,source) in [
+            ("DreamMaker","test.dm","/mob\n    proc/\n        helper()\n            return 1\n    verb/go()\n        world << \"helper()\" // helper()\n        /* helper() */\n        helper()"),
+            ("GDScript","test.gd","class_name Player\nfunc helper():\n    pass\nfunc go():\n    print(\"helper()\") # helper()\n    self.helper()"),
+        ] {
+            let result=edges(language,&[(path,source)]);
+            assert_eq!(result.len(),1,"{result:?}");
+            assert!(result[0].0.ends_with(".go"));
+            assert!(result[0].2.ends_with(".helper"));
+        }
+    }
+
+    #[test]
+    fn godot_class_names_distinguish_inherited_and_unbound_calls() {
+        let result=edges("GDScript",&[
+            ("base.gd","class_name Base\nfunc hello():\n    pass"),
+            ("child.gd","extends Base\nconst Util = preload('util.gd')\nfunc run():\n    hello()\n    other()"),
+            ("util.gd","func other():\n    pass"),
+        ]);
+        let calls: Vec<_> = result
+            .iter()
+            .filter(|e| e.1 == "CALLS")
+            .map(|e| e.2.as_str())
+            .collect();
+        assert_eq!(calls, ["Base.hello"]);
+    }
+
+    #[test]
+    fn malformed_sources_are_partial_failures() {
+        for (language, src) in [
+            ("Common Lisp", "(defun missing ()"),
+            ("DreamMaker", "/*"),
+            ("DreamMaker", "/mob/proc/foo("),
+            ("Common Lisp", "(defun run)"),
+            ("GDScript", "func invalid("),
+            ("Robot Framework", "*** Settings ***\nResource"),
+            ("GDScript", "func run():\n    print(\"broken)"),
+        ] {
+            let p = parse("sample", language, src.as_bytes());
+            assert_eq!(p.failures[0].code, "E_PARSE_ERROR");
+            assert_eq!(p.failures[0].file_path, "sample");
+        }
+    }
+}

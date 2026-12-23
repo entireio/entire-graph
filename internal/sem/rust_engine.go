@@ -43,6 +43,33 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
+// RustEngineEnabled reports whether the selected Rust companion passes the
+// host's executable checks. Analysis still reports selection errors directly.
+func RustEngineEnabled() bool {
+	path, err := rustEnginePath()
+	return err == nil && path != ""
+}
+
+// The preview replaces some inventory extensions and recognizes new ones.
+// Keep the Go language tables intact when the companion is unavailable.
+var rustScriptExtensions = map[string]string{
+	".lisp": "Common Lisp", ".cl": "Common Lisp", ".lsp": "Common Lisp", ".asd": "Common Lisp",
+	".dm": "DreamMaker", ".dme": "DreamMaker",
+	".robot": "Robot Framework", ".resource": "Robot Framework",
+	".gd": "GDScript",
+}
+
+func rustScriptLanguage(spec languageSpec) bool {
+	if spec.inventoryOnly {
+		return false
+	}
+	switch spec.language {
+	case "Common Lisp", "DreamMaker", "Robot Framework", "GDScript":
+		return true
+	}
+	return false
+}
+
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {

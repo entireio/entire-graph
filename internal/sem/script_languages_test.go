@@ -1,0 +1,121 @@
+package sem
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// This is a deliberate difference between the preview and the Go engine.
+// Exercise the same fixture under both, including file-only .dme imports.
+func TestScriptLanguageEngines(t *testing.T) {
+	for _, engine := range overlayEngines() {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			for _, tc := range []struct {
+				dir, inventory string
+				edges          [][3]string
+			}{
+				{"common-lisp", "Common Lisp", [][3]string{
+					{"ledger.asd", "IMPORTS", "ledger.lisp"},
+					{"ledger.total", "CALLS", "ledger.add"},
+					{"double", "CALLS", "ledger.add"},
+					{"report", "CALLS", "double"},
+				}},
+				{"dreammaker", "DM", [][3]string{
+					{"game.dme", "IMPORTS", "base.dm"},
+					{"game.dme", "IMPORTS", "ledger.dm"},
+					{"/datum/ledger", "EXTENDS", "/datum/account"},
+					{"/datum/ledger.show", "CALLS", "/datum/ledger.double"},
+					{"/datum/ledger.double", "CALLS", "/datum/account.add"},
+				}},
+				{"robot", "", [][3]string{
+					{"ledger.robot", "IMPORTS", "math.resource"},
+					{"ledger.robot", "IMPORTS", "external:import:Collections"},
+					{"Ledger Balance", "CALLS", "Double Value"},
+				}},
+				{"gdscript", "GDScript", [][3]string{
+					{"ledger.gd", "IMPORTS", "balance.gd"},
+					{"ledger.gd", "IMPORTS", "math.gd"},
+					{"Ledger", "EXTENDS", "Account"},
+					{"Ledger.double", "CALLS", "MathUtils.add"},
+				}},
+			} {
+				t.Run(tc.dir, func(t *testing.T) {
+					repo := t.TempDir()
+					dir := filepath.Join("testdata", "langmatrix", tc.dir)
+					files, err := os.ReadDir(dir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, f := range files {
+						body, err := os.ReadFile(filepath.Join(dir, f.Name()))
+						if err != nil {
+							t.Fatal(err)
+						}
+						writeFile(t, repo, f.Name(), string(body))
+					}
+					for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+						snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+						if err != nil {
+							t.Fatal(err)
+						}
+						if engine == "go" {
+							if tc.inventory == "" {
+								if len(snap.Files) != 0 {
+									t.Fatalf("unexpected Robot inventory: %v", snap.Files)
+								}
+							} else if snap.Header.LanguageTiers[tc.inventory] != "inventory-only" || len(snap.Symbols) == 0 {
+								t.Fatalf("lost inventory for %s", tc.inventory)
+							}
+							for _, s := range snap.Symbols {
+								if s.Kind != "document" {
+									t.Errorf("unexpected Go symbol %v", s)
+								}
+							}
+							continue
+						}
+						lang := languageMatrixLanguages[tc.dir]
+						if snap.Header.LanguageTiers[lang] != "semantic" || snap.Header.Completeness.Health.Status != "ok" || len(snap.Files) != len(files) || len(snap.Header.PartialFailures) != 0 {
+							t.Fatalf("%s: %v, %v, %v", profile, snap.Header.LanguageTiers, snap.Header.Completeness.Health, snap.Header.PartialFailures)
+						}
+						names := map[string]string{"external:import:Collections": "external:import:Collections"}
+						for _, f := range snap.Files {
+							names[f.ID] = f.Path
+						}
+						for _, s := range snap.Symbols {
+							names[s.ID] = s.QualifiedName
+						}
+						got := map[[3]string]bool{}
+						for _, r := range snap.Relations {
+							got[[3]string{names[r.FromID], r.Type, names[r.ToID]}] = true
+						}
+						for _, edge := range tc.edges {
+							// Fast keeps exact, package and import-bound calls. Parent
+							// relations and name-only calls are full-profile facts.
+							fullOnly := edge[1] == "EXTENDS" || (edge[1] == "CALLS" && edge[2] == "/datum/account.add")
+							want := profile == ProfileFull || (profile == ProfileFast && !fullOnly)
+							if got[edge] != want {
+								t.Errorf("%s: wrong presence of %v in %v", profile, edge, got)
+							}
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestScriptLanguagesRequireValidCompanion(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
+	if _, ok := languageForPath("suite.robot"); ok {
+		t.Fatal("missing companion claimed Robot Framework")
+	}
+	for _, lang := range Capabilities().SemanticLanguages {
+		switch lang {
+		case "Common Lisp", "Robot Framework", "GDScript", "DreamMaker":
+			t.Errorf("missing companion claimed %s", lang)
+		}
+	}
+}

@@ -13,7 +13,7 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts:
+Default Go engine counts:
 
 - Supported language/filetype names: 185
 - Semantic languages: 37
@@ -84,6 +84,37 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
+
+## Additional Semantic Languages in the Rust Preview
+
+- Common Lisp
+- DreamMaker
+- GDScript
+- Robot Framework
+
+With the [Rust companion](rust-preview.md) selected, these four languages
+join the semantic list above. The preview promotes Common Lisp and GDScript
+from inventory, replaces the DM inventory label with DreamMaker and adds
+Robot Framework. Its totals are 186 supported, 41 semantic and 145 inventory-only.
+
+Common Lisp (`.lisp`, `.cl`, `.lsp`, `.asd`) indexes functions, macros,
+generics, methods, classes, structs and packages. ASDF systems import their
+file components. The scanner reads forms without evaluating macros.
+
+DreamMaker (`.dm`, `.dme`) indexes type paths, procs and verbs and follows
+`#include`, parent paths and `parent_type`. Maps and interface files are
+outside this parser's scope.
+
+GDScript (`.gd`) indexes script classes, functions and signals. It follows
+`extends` and literal script paths in `preload` and `load`, including
+repository-root `res://` paths. Godot scene files are outside this parser's scope.
+
+Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource
+and Library settings create imports. Calls can match keywords in imported
+resources, ignoring case, spaces and underscores.
+
+All four parsers resolve direct calls in fast and full profiles. Dynamic
+dispatch, generated names and runtime path expressions can remain unresolved.
 
 ## Inventory-Only Languages
 
