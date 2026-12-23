@@ -1,6 +1,6 @@
 //! Apex uses a shared, case-insensitive namespace without import statements.
 //! Resolve explicit receivers, members of the current class and enclosing
-//! static methods. A unique name elsewhere is not evidence of a call.
+//! static members. A unique name elsewhere is not evidence of a call.
 use super::*;
 use crate::syntax::apex::{arity, declaration_end, parameter_types, tokens, type_start, Token};
 
@@ -9,6 +9,12 @@ struct Method<'a> {
     parameters: Vec<String>,
     private: bool,
     is_static: bool,
+}
+
+enum MemberAccess {
+    Direct,
+    Super,
+    Static,
 }
 
 enum CallForm {
@@ -492,7 +498,11 @@ impl<'a> Index<'a> {
                 // in this block. Even an unknown type hides the outer receiver.
                 let implicit = if from.kind == "property" && scopes.len() == 2 && t[i - 2].is("set")
                 {
-                    Some(("value", self.member_type(owner, &from.name).unwrap_or("")))
+                    Some((
+                        "value",
+                        self.member_type(owner, &from.name, MemberAccess::Direct)
+                            .unwrap_or(""),
+                    ))
                 } else {
                     when_pattern(t, i - 1)
                         .map(|name| (t[name].text, self.type_at(owner, t, name - 1)))
@@ -567,14 +577,30 @@ impl<'a> Index<'a> {
                         continue;
                     };
                     receiver = ty;
-                } else if j >= 2 && t[j - 1].is(".") && t[j - 2].is("this") {
-                    let Some(ty) = self.member_type(owner, obj.text) else {
+                } else if j > 0 && t[j - 1].is(".") {
+                    // A qualified member is never a standalone type. Only
+                    // accept this, super or an unshadowed type qualifier.
+                    if j < 2 || j >= 3 && t[j - 3].is(".") {
+                        continue;
+                    }
+                    let qualifier = t[j - 2];
+                    let (class, access) = if qualifier.is("this") {
+                        (owner, MemberAccess::Direct)
+                    } else if qualifier.is("super") {
+                        (owner, MemberAccess::Super)
+                    } else {
+                        if !qualifier.ident()
+                            || bindings.contains_key(&qualifier.text.to_ascii_lowercase())
+                            || self.visible_member_type(owner, qualifier.text).is_some()
+                        {
+                            continue;
+                        }
+                        (self.type_at(owner, t, j - 2), MemberAccess::Static)
+                    };
+                    let Some(ty) = self.member_type(class, obj.text, access) else {
                         continue;
                     };
                     receiver = ty;
-                } else if j > 0 && t[j - 1].is(".") {
-                    // A field in a longer chain is not a standalone type.
-                    continue;
                 } else if obj.is("super") {
                     let Some(&parent) = self.parents.get(owner).and_then(|parents| parents.first())
                     else {
@@ -586,7 +612,7 @@ impl<'a> Index<'a> {
                     receiver = bindings
                         .get(&obj.text.to_ascii_lowercase())
                         .copied()
-                        .or_else(|| self.member_type(owner, obj.text))
+                        .or_else(|| self.visible_member_type(owner, obj.text))
                         .unwrap_or_else(|| self.type_at(owner, t, j));
                 }
             }
@@ -687,8 +713,19 @@ impl<'a> Index<'a> {
         target.map_or("", |s| s.qualified_name.as_str())
     }
 
-    fn member_type(&self, owner: &str, name: &str) -> Option<&'a str> {
-        let (declaring, member) = self.hierarchy(owner).find_map(|(_, class)| {
+    // Only bare receiver names can refer to enclosing static members.
+    // Keep a known but unresolved type as a shadowing binding.
+    fn visible_member_type(&self, owner: &str, name: &str) -> Option<&'a str> {
+        self.member_type(owner, name, MemberAccess::Direct)
+            .or_else(|| {
+                let (outer, _) = owner.rsplit_once('.')?;
+                self.member_type(outer, name, MemberAccess::Static)
+            })
+    }
+
+    fn member_type(&self, owner: &str, name: &str, access: MemberAccess) -> Option<&'a str> {
+        let skip = usize::from(matches!(access, MemberAccess::Super));
+        let (declaring, member) = self.hierarchy(owner).skip(skip).find_map(|(_, class)| {
             self.members
                 .get(&format!("{class}.{name}").to_ascii_lowercase())
                 .map(|member| (class, member))
@@ -702,6 +739,9 @@ impl<'a> Index<'a> {
             return Some("");
         };
         let end = initializer(&decl, 0, decl.len()).unwrap_or(decl.len());
+        if matches!(access, MemberAccess::Static) && !decl[..end].iter().any(|v| v.is("static")) {
+            return None;
+        }
         if end < 2 || !decl[end - 1].is(name) || !decl[end - 2].ident() {
             return Some("");
         }
@@ -1568,6 +1608,80 @@ mod tests {
                 ),
                 ("IMPLEMENTS".into(), "external:type:Missing.Contract".into())
             ]
+        );
+    }
+
+    #[test]
+    fn enclosing_static_receivers_respect_lexical_shadowing() {
+        assert_scoped_calls(
+            r#"class Host {
+                private static Worker shared;
+                public static Outer.Worker current { get; set; }
+                Worker instanceOnly;
+                static Missing.Worker unknown;
+                static Other Worker;
+                class Inner {
+                    void run() {
+                        SHARED?.work();
+                        current.work();
+                        { Other shared; shared.work(); }
+                        shared.work();
+                        { Missing shared; shared.work(); }
+                        instanceOnly.work();
+                        this.shared.work();
+                        unknown.work();
+                        worker.work();
+                        Host.shared.work();
+                        Host.instanceOnly.work();
+                    }
+                    void arg(Other SHARED, Missing Host) {
+                        shared.work();
+                        Host.shared.work();
+                    }
+                }
+                class Local {
+                    Other shared;
+                    void run() { shared.work(); this.shared.work(); }
+                }
+            }"#,
+            &[
+                (9, "Worker.work"),
+                (10, "Outer.Worker.work"),
+                (11, "Other.work"),
+                (12, "Worker.work"),
+                (17, "Other.work"),
+                (18, "Worker.work"),
+                (22, "Other.work"),
+                (28, "Other.work"),
+                (28, "Other.work"),
+            ],
+        );
+    }
+
+    #[test]
+    fn inherited_receivers_precede_enclosing_static_fields() {
+        assert_scoped_calls(
+            r#"virtual class Base { protected Other shared; }
+            class Host {
+                class Worker { void work() {} }
+                static Worker shared, second;
+                class Child extends Base {
+                    void run() {
+                        shared.work();
+                        this.shared.work();
+                        super.shared.work();
+                        second.work();
+                        Host.shared.work();
+                    }
+                }
+            }"#,
+            &[
+                (7, "Other.work"),
+                (8, "Other.work"),
+                (9, "Other.work"),
+                (10, "Host.Worker.work"),
+                (11, "Host.Worker.work"),
+            ],
         );
     }
 
