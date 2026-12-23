@@ -112,8 +112,11 @@ func vueAttributeValue(value string) string {
 			digits, base = digits[1:], 16
 		}
 		n, err := strconv.ParseUint(digits, base, 32)
+		if err != nil || n > utf8.MaxRune {
+			return ref
+		}
 		r := rune(n)
-		if err != nil || !utf8.ValidRune(r) || (r < ' ' && !strings.ContainsRune("\t\n\f\r", r)) {
+		if !utf8.ValidRune(r) || (r < ' ' && !strings.ContainsRune("\t\n\f\r", r)) {
 			return ref
 		}
 		return string(r)

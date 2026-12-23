@@ -6,6 +6,20 @@ import (
 	"testing"
 )
 
+func TestVueNumericReferenceBounds(t *testing.T) {
+	for ref, want := range map[string]string{
+		"&#x10ffff;":    "\U0010ffff",
+		"&#1114112;":    "&#1114112;",
+		"&#xD800;":      "&#xD800;",
+		"&#x80000041;":  "&#x80000041;",
+		"&#4294967361;": "&#4294967361;",
+	} {
+		if got := vueAttributeValue(ref); got != want {
+			t.Errorf("vueAttributeValue(%q) = %q, want %q", ref, got, want)
+		}
+	}
+}
+
 func TestVueTemplateRelations(t *testing.T) {
 	repo := t.TempDir()
 	copyFixtureTree(t, "testdata/vue-template", repo)
