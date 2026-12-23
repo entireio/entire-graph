@@ -172,6 +172,11 @@ impl<'a> Index<'a> {
                 scopes.push(bindings.remove(&token.start).unwrap_or_default());
                 header = true;
             }
+            // Prototypes have no body symbol to enter. Their argument
+            // lists are declaration syntax, never calls from the class.
+            if matches!(name, "function" | "task") {
+                header = true;
+            }
             let owner = owners.last().copied();
             let from = owner.map_or(&file.id, |s| &s.id);
             let mut edge = |kind: &str, to: &str, target: &str, reason: &str| {
@@ -397,6 +402,7 @@ module top; initial begin C::f(); C::g(); end endmodule"#
                 calls.push(r.to_id)
             }
         });
+        assert_eq!(calls.len(), 2, "prototype calls: {calls:?}");
         for method in ["C.f", "C.g"] {
             let s = symbols.iter().find(|s| s.qualified_name == method).unwrap();
             assert_eq!(s.container_id, symbols[0].id);
