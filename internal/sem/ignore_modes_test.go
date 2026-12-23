@@ -111,6 +111,9 @@ func TestNestedGraphIgnorePolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.close()
+		if !s.ignores.Ignored("pkg/drop.go", false) || s.ignores.Ignored("pkg/keep.gen.go", false) {
+			t.Fatalf("revision %q: search matcher disagrees with nested policy", revision)
+		}
 		if slices.Contains(s.paths, "pkg/.env") || !slices.Contains(s.paths, "pkg/keep.gen.go") || slices.Contains(s.paths, "pkg/drop.go") {
 			t.Fatalf("revision %q paths %v", revision, s.paths)
 		}

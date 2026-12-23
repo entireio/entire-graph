@@ -1,5 +1,11 @@
 [
   {
+    "name": "nested graph vendor opt-in",
+    "policies": {"vendor/.graphignore": "!mine.go\n"},
+    "files": ["vendor/mine.go", "vendor/theirs.go", "other/vendor/mine.go"],
+    "want": ["vendor/mine.go"]
+  },
+  {
     "name": "glob",
     "policies": {".graphignore": "gen[0-3].go\nfile[!x].go\n\\!literal.go\n\\#hash.go\nfoo\\[bar\\].go\n"},
     "files": ["gen2.go", "gen4.go", "dir/filea.go", "dir/filex.go", "!literal.go", "#hash.go", "foo[bar].go"],

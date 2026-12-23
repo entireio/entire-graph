@@ -14331,7 +14331,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 	if options.trackRepoIgnored {
 		worktreeLedger = &repoIgnoreLedger{listingLimit: resolveMaxSourceFiles(options.maxFiles)}
 	}
-	paths, sweepWarnings, mounts, err := worktreeSourceListing(ctx, repo, ignores, len(options.includeFiles) > 0, worktreeLedger)
+	paths, sweepWarnings, mounts, err := worktreeSourceListing(ctx, repo, &ignores, len(options.includeFiles) > 0, worktreeLedger)
 	if err != nil {
 		return openedSource{}, err
 	}
@@ -20651,7 +20651,7 @@ func repositoryHasGitMetadata(repo string) bool {
 type worktreeFilesLister func(context.Context, string) ([]string, error)
 
 func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) ([]string, []ProviderWarning, error) {
-	paths, warnings, _, err := worktreeSourceListing(ctx, repo, ignores, hasIncludeFiles, ledger)
+	paths, warnings, _, err := worktreeSourceListing(ctx, repo, &ignores, hasIncludeFiles, ledger)
 	return paths, warnings, err
 }
 
@@ -20659,7 +20659,7 @@ func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher
 // skipped, repo-relative with forward slashes. A source that reads the working
 // tree must refuse every path at or below one of them, because the listing's
 // guarantee that nothing beneath a mount point is read depends on it.
-func worktreeSourceListing(ctx context.Context, repo string, ignores ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) (paths []string, warnings []ProviderWarning, mounts []string, err error) {
+func worktreeSourceListing(ctx context.Context, repo string, ignores *ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) (paths []string, warnings []ProviderWarning, mounts []string, err error) {
 	return worktreeSourceListingWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, gitutil.ListWorktreeFiles)
 }
 
@@ -20671,18 +20671,19 @@ func worktreeSourceFilesWithLister(
 	ledger *repoIgnoreLedger,
 	listWorktreeFiles worktreeFilesLister,
 ) ([]string, []ProviderWarning, error) {
-	paths, warnings, _, err := worktreeSourceListingWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, listWorktreeFiles)
+	paths, warnings, _, err := worktreeSourceListingWithLister(ctx, repo, &ignores, hasIncludeFiles, ledger, listWorktreeFiles)
 	return paths, warnings, err
 }
 
 func worktreeSourceListingWithLister(
 	ctx context.Context,
 	repo string,
-	ignores ignoreMatcher,
+	effective *ignoreMatcher,
 	hasIncludeFiles bool,
 	ledger *repoIgnoreLedger,
 	listWorktreeFiles worktreeFilesLister,
 ) ([]string, []ProviderWarning, []string, error) {
+	ignores := *effective
 	if !gitMetadataSafeForSubprocessContext(ctx, repo) {
 		err := gitMetadataRefusalError(repo)
 		// No Git process is started. The fallback treats every ambiguous vendored
@@ -20789,6 +20790,9 @@ func worktreeSourceListingWithLister(
 		return nil, nil, nil, err
 	}
 	finalIgnores.nested = vendorRules.byDir
+	// Keep the policy used to filter whole-tree grep hits in sync with the
+	// listing. Do not re-read nested files after the initial enumeration.
+	effective.nested = vendorRules.byDir
 	// Every `gitdir:` pointer this listing can reach is resolved before any
 	// verdict is asked, so the answer cannot depend on listing order.
 	// One lstat per listed path. Git lists index entries for files staged as
@@ -21422,13 +21426,14 @@ func visitWalkWorktreeFilesWithRawLimit(
 			frames = append(frames, worktreeWalkFrame{rel: rel})
 			continue
 		}
-		name := entry.Name()
 		// A linked worktree's `.git` is a FILE, so the directory decision above
 		// never sees it; the same unconditional rule applies.
 		if gitDirs.excluded(rel) {
 			continue
 		}
-		if isVendoredScanFile(rel, name) {
+		// A negation permits a walk into a vendor directory. Only the
+		// descendants named by a negation belong in the file listing.
+		if vendoredScanPath(rel, stack, dirTracked) {
 			continue
 		}
 		ledger.noteListingCandidate()

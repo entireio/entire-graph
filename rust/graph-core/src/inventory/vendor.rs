@@ -1,5 +1,5 @@
 //! Committed files under build/, dist/ etc. remain visible. Explicit
-//! .gitignore *negations* can opt dependencies back in under vendor trees.
+//! .gitignore and nested .graphignore *negations* can opt dependencies back in under vendor trees.
 use regex::Regex;
 
 // Both file formats support single-component and recursive wildcards.
@@ -97,7 +97,7 @@ fn class_char(chars: &mut impl Iterator<Item = char>) -> char {
 pub(super) struct Rules(Vec<(String, Regex)>);
 impl Rules {
     pub(super) fn add(&mut self, path: &str, content: &str) {
-        let dir = path.strip_suffix(".gitignore").unwrap_or("");
+        let dir = path.rfind('/').map_or("", |i| &path[..=i]);
         for line in content.lines() {
             let Some(pat) = line.trim().strip_prefix('!') else {
                 continue;

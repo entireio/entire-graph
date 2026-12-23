@@ -476,9 +476,8 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
         let content = String::from_utf8_lossy(&blob.data);
         if let Some(dir) = file.strip_suffix("/.graphignore") {
             graph_ignore.add(dir, &content)?;
-        } else {
-            rules.add(file, &content);
         }
+        rules.add(file, content.trim_start_matches('\u{feff}'));
         Ok(())
     })?;
     let selected: Vec<_> = paths
