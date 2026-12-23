@@ -106,11 +106,10 @@ fn statements(text: &str) -> Vec<Statement> {
     out
 }
 
-// A multiline anonymous procedure has no expression following its parameter
-// list. Its End closes the lambda, while calls still belong to the named method.
-fn multiline_lambda(code: &str) -> Option<String> {
-    let header = re!(r"(?i)\b(sub|function)\s*\(").captures(code)?;
-    let args = &code[header.get(0)?.end()..];
+// Split a parenthesized list without cutting off array ranks, nested
+// generic arguments, attribute arguments or initializer expressions.
+fn group(text: &str) -> Option<(&str, &str)> {
+    let args = text.trim_start().strip_prefix('(')?;
     let mut depth = 1;
     let end = args.find(|c| {
         match c {
@@ -120,7 +119,14 @@ fn multiline_lambda(code: &str) -> Option<String> {
         }
         depth == 0
     })?;
-    let tail = args[end + 1..].trim();
+    Some((&args[..end], args[end + 1..].trim_start()))
+}
+
+// A multiline anonymous procedure has no expression following its parameter
+// list. Its End closes the lambda, while calls still belong to the named method.
+fn multiline_lambda(code: &str) -> Option<String> {
+    let header = re!(r"(?i)\b(sub|function)\s*\(").captures(code)?;
+    let (_, tail) = group(&code[header.get(0)?.end() - 1..])?;
     (tail.is_empty() || re!(r"(?i)^as\s+").is_match(tail)).then(|| header[1].to_ascii_lowercase())
 }
 
@@ -232,6 +238,89 @@ pub(super) fn compiled_name(root: &str, name: &str) -> String {
     }
 }
 
+// Commas in calls, generic types and collection initializers do not
+// separate declarators. A closing parameter list ends the scan.
+fn items(mut list: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if list.is_empty() {
+            return None;
+        }
+        let mut depth = 0usize;
+        let end = list
+            .find(|ch| {
+                match ch {
+                    ',' | ')' if depth == 0 => return true,
+                    '(' | '{' => depth += 1,
+                    ')' | '}' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                false
+            })
+            .unwrap_or(list.len());
+        let part = list[..end].trim();
+        list = list[end..].strip_prefix(',').unwrap_or("");
+        Some(part)
+    })
+}
+
+fn declarators(list: &str) -> impl Iterator<Item = (&str, &str)> {
+    items(list).filter_map(|part| {
+        let c = re!(r"(?x) ^(?:<[^>]+>\s*)*
+                (?:(?:byref|byval|optional|paramarray)\s+)*
+                \[?([\p{L}_]\w*)\]?(.*)$")
+        .captures(part)?;
+        Some((c.get(1)?.as_str(), c.get(2)?.as_str().trim()))
+    })
+}
+
+fn generic_args(text: &str) -> Option<(&str, &str)> {
+    let (args, tail) = group(text)?;
+    let keyword = re!(r"^\s*of\s+").find(args)?;
+    Some((&args[keyword.end()..], tail))
+}
+
+// New T(bounds) { ... } allocates an array, not instances of T.
+// Track opening parentheses in one pass, including adjacent (Of T)()
+// and jagged ranks. A New expression inside the initializer still counts.
+fn array_initializers(code: &str) -> HashSet<usize> {
+    let mut arrays = HashSet::new();
+    if code.contains('{') {
+        let mut open = Vec::new();
+        let mut closed = None;
+        for (i, ch) in code.char_indices().filter(|(_, ch)| !ch.is_whitespace()) {
+            match ch {
+                '(' => open.push(closed.take().unwrap_or(i)),
+                ')' => closed = open.pop(),
+                '{' => arrays.extend(closed.take()),
+                _ => closed = None,
+            }
+        }
+    }
+    arrays
+}
+
+// A generic parameter hides a same-named repository type for the entire
+// declaration, including members of a generic class.
+fn header(code: &str) -> (HashSet<String>, &str) {
+    let Some(name) =
+        re!(r"\b(?:class|structure|interface|sub|function|property)\s+\[?[\w.]+\]?").find(code)
+    else {
+        return (HashSet::new(), "");
+    };
+    let tail = code[name.end()..].trim_start();
+    let Some((params, rest)) = generic_args(tail) else {
+        return (HashSet::new(), tail);
+    };
+    let names = items(params)
+        .filter_map(|param| {
+            re!(r"^(?:(?:in|out)\s+)?\[?(\w+)")
+                .captures(param)
+                .map(|c| c[1].to_owned())
+        })
+        .collect();
+    (names, rest)
+}
+
 // An unknown local still shadows a same-named import or repository type.
 type Local = Option<std::rc::Rc<str>>;
 
@@ -260,35 +349,12 @@ impl Scope {
         }
     }
 
-    // Commas in calls, generic types and collection initializers do
-    // not separate declarators. A closing parameter list ends the scan.
-    fn declarations(&mut self, mut list: &str, parameters: bool) {
+    fn declarations(&mut self, list: &str, parameters: bool) {
         let mut pending = Vec::new();
-        while !list.is_empty() {
-            let mut depth = 0usize;
-            let end = list
-                .find(|ch| {
-                    match ch {
-                        ',' | ')' if depth == 0 => return true,
-                        '(' | '{' => depth += 1,
-                        ')' | '}' => depth = depth.saturating_sub(1),
-                        _ => {}
-                    }
-                    false
-                })
-                .unwrap_or(list.len());
-            let part = list[..end].trim();
-            list = list[end..].strip_prefix(',').unwrap_or("");
-            let Some(c) = re!(r"(?x) ^(?:<[^>]+>\s*)*
-                (?:(?:byref|byval|optional|paramarray)\s+)*
-                \[?([\p{L}_]\w*)\]?(.*)$")
-            .captures(part) else {
-                continue;
-            };
-            let name = c.get(1).unwrap().as_str();
-            let rest = c[2].trim();
+        let mut parts = declarators(list).peekable();
+        while let Some((name, rest)) = parts.next() {
             // Dim a, b As T shares the type. Parameters do not.
-            if !parameters && rest.is_empty() && !list.is_empty() {
+            if !parameters && rest.is_empty() && parts.peek().is_some() {
                 pending.push(name);
                 continue;
             }
@@ -309,8 +375,22 @@ impl Scope {
     }
 
     fn local_type(&self, rest: &str) -> Local {
-        if let Some(cap) = re!(r"^(?:as\s+(?:new\s+)?|=\s*new\s+)([\w.]+)").captures(rest) {
-            return Some(cap[1].into());
+        if let Some(cap) = re!(r"^(?:as\s+|=\s*)(new\s+)?([\w.]+)").captures(rest) {
+            let new = cap.get(1).is_some();
+            if new || rest.starts_with("as") {
+                let mut tail = rest[cap.get(2)?.end()..].trim_start();
+                if let Some((_, after)) = generic_args(tail) {
+                    tail = after;
+                }
+                // The declared element type is not the array receiver.
+                // New T(...) is a constructor unless followed by an array initializer.
+                if tail.starts_with('(')
+                    && (!new || group(tail).is_some_and(|(_, after)| after.starts_with(['{', '('])))
+                {
+                    return None;
+                }
+                return Some(cap[2].into());
+            }
         }
         // Only an exact local name is a copy. An arbitrary expression
         // must not acquire the type of its first identifier.
@@ -353,8 +433,8 @@ impl Scope {
             self.declarations(&c[1], false);
         } else if let Some(c) = re!(r"^using\s+(\[?\w+\]?\s*(?:as\s+|=).*)$").captures(code) {
             self.declarations(&c[1], false);
-        } else if let Some(c) = re!(r"^(\w+)\s*=\s*new\s+([\w.]+)").captures(code) {
-            self.bind(&c[1], Some(c[2].into()));
+        } else if let Some(c) = re!(r"^(\w+)\s*(=\s*new\s+.+)$").captures(code) {
+            self.bind(&c[1], self.local_type(&c[2]));
         }
         if let Some(lambda) = re!(r"\b(?:sub|function)\s*\(").find(code) {
             self.blocks.push(Vec::new());
@@ -364,6 +444,64 @@ impl Scope {
         false
     }
 
+    // Only As clauses contribute signature dependencies. Preserve the
+    // complete type path even inside generic arguments; unresolved dotted
+    // names and ambiguous imports must not fall back to a bare leaf.
+    fn signature<'a>(
+        &self,
+        idx: &Index<'a>,
+        edges: &mut Edges<'a>,
+        owner: &str,
+        stack: &[(&'a Symbol, HashSet<String>)],
+        params: &str,
+        result: &str,
+    ) {
+        let from = stack.last().unwrap().0;
+        let mut emit = |text: &str, kind| {
+            let Some(prefix) =
+                re!(r"^(?:\([\s,]*\)\s*)*as\s+(?:<[^>]+>\s*)*(?:new\s+)?").find(text)
+            else {
+                return;
+            };
+            let paths = re!(r"(?:^|\(\s*of\s+|,\s*)(\[?\w+\]?(?:\s*\.\s*\[?\w+\]?)*)");
+            let ty = &text[prefix.end()..];
+            let Some(head) = paths.captures(ty) else {
+                return;
+            };
+            // Don't read names from constructor arguments, default values
+            // or the trailing Implements clause as additional type arguments.
+            let args = generic_args(&ty[head.get(0).unwrap().end()..]).map_or("", |(args, _)| args);
+            for name in std::iter::once(head).chain(paths.captures_iter(args)) {
+                let name: String = name[1]
+                    .chars()
+                    .filter(|c| !c.is_whitespace() && !matches!(c, '[' | ']'))
+                    .collect();
+                let first = name.split('.').next().unwrap();
+                if stack.iter().any(|(_, names)| names.contains(first)) {
+                    continue;
+                }
+                if let Some(to) = self.lookup_name(idx, owner, &name, true).filter(|s| {
+                    matches!(s.kind.as_str(), "class" | "interface" | "enum" | "struct")
+                }) {
+                    for relation in ["USES_TYPE", kind] {
+                        edges.add(
+                            &from.id,
+                            &to.id,
+                            relation,
+                            from.start_line,
+                            &name,
+                            "VB.NET signature type",
+                        );
+                    }
+                }
+            }
+        };
+        for (_, rest) in declarators(params) {
+            emit(rest, "PARAM_TYPE");
+        }
+        emit(result, "RETURNS_TYPE");
+    }
+
     fn lookup<'a>(&self, idx: &Index<'a>, owner: &str, raw: &str) -> Option<&'a Symbol> {
         let (first, tail) = raw.split_once('.').unwrap_or((raw, ""));
         if let Some(ty) = self.locals.get(first) {
@@ -371,12 +509,18 @@ impl Scope {
                 return None;
             }
             let ty = ty.as_deref()?;
-            return self.lookup_type(idx, owner, &qualify(ty, tail));
+            return self.lookup_name(idx, owner, &qualify(ty, tail), false);
         }
-        self.lookup_type(idx, owner, raw)
+        self.lookup_name(idx, owner, raw, false)
     }
 
-    fn lookup_type<'a>(&self, idx: &Index<'a>, owner: &str, raw: &str) -> Option<&'a Symbol> {
+    fn lookup_name<'a>(
+        &self,
+        idx: &Index<'a>,
+        owner: &str,
+        raw: &str,
+        types_only: bool,
+    ) -> Option<&'a Symbol> {
         if let Some(name) = raw.strip_prefix("global.") {
             return idx.get(name);
         }
@@ -387,7 +531,7 @@ impl Scope {
             } else {
                 qualify(binding, tail)
             };
-            return self.search(idx, owner, &key);
+            return self.search(idx, owner, &key, types_only);
         }
         if let Some(local) = raw
             .strip_prefix("me.")
@@ -395,12 +539,25 @@ impl Scope {
         {
             return idx.get(&qualify(owner, local));
         }
-        self.search(idx, owner, raw)
+        self.search(idx, owner, raw, types_only)
     }
 
-    fn search<'a>(&self, idx: &Index<'a>, mut owner: &str, name: &str) -> Option<&'a Symbol> {
+    fn search<'a>(
+        &self,
+        idx: &Index<'a>,
+        mut owner: &str,
+        name: &str,
+        types_only: bool,
+    ) -> Option<&'a Symbol> {
+        // In a type position a same-named method (including the method
+        // being declared) does not hide a type in an enclosing namespace.
+        let candidate = |prefix: &str| {
+            idx.names
+                .get(&qualify(prefix, name))
+                .filter(|s| !types_only || !s.is_some_and(|s| s.kind == "method"))
+        };
         loop {
-            if let Some(found) = idx.names.get(&qualify(owner, name)) {
+            if let Some(found) = candidate(owner) {
                 return *found;
             }
             if owner.is_empty() {
@@ -410,7 +567,7 @@ impl Scope {
         }
         let mut found = None;
         for import in &self.imports {
-            if let Some(s) = idx.names.get(&qualify(import, name)) {
+            if let Some(s) = candidate(import) {
                 if found.is_some() {
                     return None;
                 }
@@ -434,7 +591,7 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
         .iter()
         .filter(|s| s.kind != "document")
         .peekable();
-    let mut stack: Vec<&Symbol> = Vec::new();
+    let mut stack: Vec<(&Symbol, HashSet<String>)> = Vec::new();
     for stmt in statements(text) {
         let code = stmt.code.to_lowercase();
         if let Some(imports) = code.strip_prefix("imports ") {
@@ -473,17 +630,20 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
         }
         while stack
             .last()
-            .is_some_and(|s| s.source_end_byte <= stmt.start)
+            .is_some_and(|(s, _)| s.source_end_byte <= stmt.start)
         {
             stack.pop();
         }
         let decl = symbols.next_if(|s| s.source_start_byte == stmt.start);
+        let mut tail = "";
         if let Some(s) = decl {
-            stack.push(s);
+            let (generics, rest) = header(&code);
+            stack.push((s, generics));
+            tail = rest;
             scope.locals.clear();
             scope.blocks.clear();
         }
-        let Some(&from) = stack.last() else {
+        let Some(&(from, _)) = stack.last() else {
             continue;
         };
         let compiled = compiled_name(root, &from.qualified_name);
@@ -518,11 +678,10 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
             continue;
         }
         if decl.is_some() {
-            if let Some(params) =
-                re!(r"\b(?:sub|function|property)\s+\[?[\w.]+\]?\s*(?:\(of\s+[^()]*\)\s*)?\(")
-                    .find(&code)
-            {
-                scope.declarations(&code[params.end()..], true);
+            let (params, result) = group(tail).unwrap_or(("", tail));
+            scope.declarations(params, true);
+            if edges.full {
+                scope.signature(idx, edges, owner, &stack, params, result);
             }
             continue;
         }
@@ -552,9 +711,21 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
                 }
             }
         }
+        let arrays = array_initializers(&code);
         for cap in re!(r"\b(new\s+)?([\p{L}_][\w.]*)(?:\s*\(|\s*$)").captures_iter(&code) {
+            // A suffix such as GetValues().Clone() is not a bare call
+            // to Clone in the current class.
+            if code[..cap.get(0).unwrap().start()]
+                .trim_end()
+                .ends_with('.')
+            {
+                continue;
+            }
             let name = &cap[2];
             let construct = cap.get(1).is_some();
+            if construct && arrays.contains(&(cap.get(0).unwrap().end() - 1)) {
+                continue;
+            }
             if !construct
                 && !cap[0].ends_with('(')
                 && name != code
@@ -563,7 +734,7 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
                 continue;
             }
             let target = if construct {
-                scope.lookup_type(idx, owner, name)
+                scope.lookup_name(idx, owner, name, true)
             } else {
                 scope.lookup(idx, owner, name)
             };

@@ -1000,7 +1000,7 @@ var rustSemanticSupport = func() map[string][]string {
 	support := map[string][]string{
 		"COBOL":             {"CALLS", "IMPORTS"},
 		"Fortran":           {"CALLS", "IMPORTS"},
-		"Visual Basic .NET": {"CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE"},
+		"Visual Basic .NET": {"CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},
 		"XAML":              {"CALLS", "USES_TYPE"},
 		"MSBuild Project":   {"IMPORTS"},
 		"Common Lisp":       {"CALLS", "IMPORTS"},
