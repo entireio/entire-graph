@@ -4,6 +4,7 @@ use super::*;
 use crate::syntax::solidity::{Facts, Import, Kind, Site};
 
 struct Scope<'a> {
+    file_id: &'a str,
     facts: &'a Facts,
     by_offset: HashMap<usize, &'a Symbol>,
     names: ByName<'a>,
@@ -13,13 +14,103 @@ struct Scope<'a> {
 #[derive(Default)]
 struct Index<'a> {
     scopes: HashMap<&'a str, Scope<'a>>,
-    bases: HashMap<&'a str, Vec<&'a Symbol>>,
+    bases: Bases<'a>,
     extensions: HashMap<&'a str, Vec<(&'a str, &'a Symbol)>>,
 }
 
-fn unique<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+// Store single inheritance as one link rather than duplicating the entire
+// ancestor vector for every contract in a chain. Multi-base entries already
+// contain their full C3 order.
+type Bases<'a> = HashMap<&'a str, Vec<&'a Symbol>>;
+
+fn lineage<'a>(orders: &Bases<'a>, mut owner: &'a Symbol) -> Vec<&'a Symbol> {
+    let mut result = vec![owner];
+    while let Some(bases) = orders.get(owner.id.as_str()) {
+        result.extend(bases);
+        let [single] = bases.as_slice() else { break };
+        owner = single;
+    }
+    result
+}
+
+fn merge_bases<'a>(direct: &[&'a Symbol], orders: &Bases<'a>) -> Option<Vec<&'a Symbol>> {
+    if direct.len() == 1 {
+        return Some(direct.to_vec());
+    }
+    // Solidity lists bases from least to most derived. C3 takes the most
+    // preferred parent's lineage first, followed by the local precedence list.
+    let parents: Vec<_> = direct.iter().rev().copied().collect();
+    let mut lines: Vec<_> = parents.iter().map(|base| lineage(orders, base)).collect();
+    lines.push(parents);
+    let mut remaining: Vec<_> = lines.iter().map(Vec::as_slice).collect();
+    let mut merged = Vec::new();
+    while !remaining.is_empty() {
+        let next = remaining.iter().map(|line| line[0]).find(|head| {
+            !remaining
+                .iter()
+                .any(|line| line[1..].iter().any(|s| s.id == head.id))
+        })?;
+        merged.push(next);
+        remaining.retain_mut(|line| {
+            if line[0].id == next.id {
+                *line = &line[1..];
+            }
+            !line.is_empty()
+        });
+    }
+    Some(merged)
+}
+
+// Process parents before their children. A cycle or conflicting precedence
+// never supplies an inherited target, even for descendants of that cycle.
+fn linearize<'a>(bases: Bases<'a>) -> Bases<'a> {
+    let mut waiting = HashMap::<&str, Vec<&str>>::new();
+    let mut pending = HashMap::new();
+    let mut ready = Vec::new();
+    for (&owner, parents) in &bases {
+        let mut count = 0;
+        for parent in parents {
+            if bases.contains_key(parent.id.as_str()) {
+                waiting.entry(&parent.id).or_default().push(owner);
+                count += 1;
+            }
+        }
+        if count == 0 {
+            ready.push(owner);
+        }
+        pending.insert(owner, count);
+    }
+    let mut orders = Bases::new();
+    while let Some(owner) = ready.pop() {
+        let Some(merged) = merge_bases(&bases[owner], &orders) else {
+            continue;
+        };
+        orders.insert(owner, merged);
+        for child in waiting.remove(owner).unwrap_or_default() {
+            let n = pending.get_mut(child).unwrap();
+            *n -= 1;
+            if *n == 0 {
+                ready.push(child);
+            }
+        }
+    }
+    orders
+}
+
+fn canonical(ty: &str) -> &str {
+    match ty {
+        "uint" => "uint256",
+        "int" => "int256",
+        "byte" => "bytes1",
+        "fixed" => "fixed128x18",
+        "ufixed" => "ufixed128x18",
+        _ => ty,
+    }
+}
+
+fn unique<'a>(mut items: impl Iterator<Item = &'a Symbol>) -> Option<&'a Symbol> {
     let first = items.next()?;
-    items.next().is_none().then_some(first)
+    items.all(|s| s.id == first.id).then_some(first)
 }
 
 impl<'a> Scope<'a> {
@@ -75,6 +166,7 @@ impl<'a> Scope<'a> {
             emit(edge);
         }
         Self {
+            file_id: &f.id,
             facts,
             by_offset,
             names,
@@ -104,24 +196,47 @@ impl<'a> Index<'a> {
         kind: &str,
         args: Option<usize>,
     ) -> Option<&'a Symbol> {
-        let scope = self.scopes.get(path)?;
-        if let Some(local) = scope.symbol(name, kind, args) {
-            return Some(local);
-        }
-        unique(scope.imports.iter().filter_map(|(import, target)| {
-            let original = if let Some(namespace) = &import.namespace {
-                name.strip_prefix(namespace)?.strip_prefix('.')?
-            } else if !import.names.is_empty() {
-                &import.names.iter().find(|(local, _)| local == name)?.1
-            } else {
-                name
+        // Plain imports re-export their bindings. Track the current spelling
+        // as well as the file so aliases remain scoped across import cycles.
+        let mut pending = vec![(path, name)];
+        let mut seen = HashSet::new();
+        let mut found: Option<&Symbol> = None;
+        while let Some((file, local)) = pending.pop() {
+            if !seen.insert((file, local)) {
+                continue;
+            }
+            let Some(scope) = self.scopes.get(file) else {
+                continue;
             };
-            self.scopes.get(target)?.symbol(original, kind, args)
-        }))
+            if let Some(symbol) = scope.symbol(local, kind, args) {
+                if found.is_some_and(|s| s.id != symbol.id) {
+                    return None;
+                }
+                found = Some(symbol);
+                continue;
+            }
+            for (import, target) in &scope.imports {
+                let original = if let Some(namespace) = &import.namespace {
+                    local
+                        .strip_prefix(namespace)
+                        .and_then(|s| s.strip_prefix('.'))
+                } else if !import.names.is_empty() {
+                    import
+                        .names
+                        .iter()
+                        .find(|(alias, _)| alias == local)
+                        .map(|(_, name)| name.as_str())
+                } else {
+                    Some(local)
+                };
+                if let Some(original) = original {
+                    pending.push((*target, original));
+                }
+            }
+        }
+        found
     }
 
-    // Solidity searches rightmost bases first. Bound the traversal by the
-    // actual declarations, including when input contains inheritance cycles.
     fn member(
         &self,
         owner: &'a Symbol,
@@ -130,21 +245,14 @@ impl<'a> Index<'a> {
         args: Option<usize>,
         skip_self: bool,
     ) -> Option<&'a Symbol> {
-        let mut pending = vec![owner];
-        let mut seen = HashSet::new();
-        while let Some(container) = pending.pop() {
-            if !seen.insert(&container.id) {
-                continue;
-            }
-            if !skip_self || container.id != owner.id {
-                let qualified = format!("{}.{name}", container.name);
-                let scope = self.scopes.get(container.file_path.as_str())?;
-                if scope.names.contains_key(qualified.as_str()) {
-                    return scope.symbol(&qualified, kind, args);
-                }
-            }
-            if let Some(bases) = self.bases.get(container.id.as_str()) {
-                pending.extend(bases);
+        for container in lineage(&self.bases, owner)
+            .into_iter()
+            .skip(usize::from(skip_self))
+        {
+            let qualified = format!("{}.{name}", container.name);
+            let scope = self.scopes.get(container.file_path.as_str())?;
+            if let Some(target) = scope.symbol(&qualified, kind, args) {
+                return Some(target);
             }
         }
         None
@@ -209,11 +317,14 @@ impl<'a> Index<'a> {
         }
         let arity = args? + 1;
         unique(
-            self.extensions
-                .get(owner?.id.as_str())?
-                .iter()
+            owner
+                .map(|s| s.id.as_str())
+                .into_iter()
+                .chain([self.scopes[path].file_id])
+                .filter_map(|id| self.extensions.get(id))
+                .flatten()
                 .filter_map(|(target, lib)| {
-                    if *target != ty && *target != "*" {
+                    if canonical(target) != canonical(ty) && *target != "*" {
                         return None;
                     }
                     self.member(lib, name, "method", Some(arity), false)
@@ -246,15 +357,20 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     // Bind all base classes and extensions before inspecting methods,
     // regardless of file order or declaration order within each contract.
     for declarations in [true, false] {
+        if !declarations {
+            index.bases = linearize(std::mem::take(&mut index.bases));
+        }
         for &(f, facts) in &sources {
             let scope = &index.scopes[f.path.as_str()];
             for site in &facts.sites {
                 if matches!(site.kind, Kind::Base | Kind::Using(_)) != declarations {
                     continue;
                 }
-                let Some(from) = scope.by_offset.get(&site.from) else {
+                let from = site.from.and_then(|pos| scope.by_offset.get(&pos).copied());
+                if site.from.is_some() && from.is_none() {
                     continue;
-                };
+                }
+                let source = from.map_or(f.id.as_str(), |s| s.id.as_str());
                 let (to, kind, reason) = match &site.kind {
                     Kind::Base | Kind::Using(_) => {
                         let Some(container) = index.visible(&f.path, &site.name, "container", None)
@@ -267,17 +383,17 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             }
                             index
                                 .extensions
-                                .entry(&from.id)
+                                .entry(source)
                                 .or_default()
                                 .push((ty, container));
                             (container, "USES_TYPE", "Solidity using-for directive")
                         } else {
-                            index.bases.entry(&from.id).or_default().push(container);
+                            index.bases.entry(source).or_default().push(container);
                             (container, "INHERITS", "Solidity inheritance specifier")
                         }
                     }
                     _ => {
-                        let Some(target) = index.target(from, site) else {
+                        let Some(target) = from.and_then(|s| index.target(s, site)) else {
                             continue;
                         };
                         match site.kind {
@@ -290,13 +406,24 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 if !inv.full && kind != "CALLS" {
                     continue;
                 }
-                let (scope, resolution) = if from.file_path == to.file_path {
+                let (scope, resolution) = if f.path == to.file_path {
                     ("file", "exact")
                 } else {
                     ("module", "import_resolved")
                 };
-                let mut r = resolved_call(from, to, 0.9, reason, scope, resolution);
-                r.kind = kind.into();
+                let mut r = Relation {
+                    record_type: "relation",
+                    from_id: source.into(),
+                    to_id: to.id.clone(),
+                    kind: kind.into(),
+                    confidence: 0.9,
+                    reason: reason.into(),
+                    relation_scope: scope.into(),
+                    resolution: resolution.into(),
+                    target_kind: "symbol".into(),
+                    provenance: "EXTRACTED".into(),
+                    ..Default::default()
+                };
                 r.evidence.push(Evidence::new(
                     "solidity_reference",
                     &f.path,
@@ -413,6 +540,159 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    fn edges(files: Vec<File>) -> Vec<String> {
+        let mut inv = Inventory {
+            full: true,
+            files,
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut names = HashMap::new();
+        for file in &inv.files {
+            names.insert(&file.id, &file.path);
+            for symbol in &file.symbols {
+                names.insert(&symbol.id, &symbol.qualified_name);
+            }
+        }
+        let mut edges = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind != "IMPORTS" {
+                edges.push(format!(
+                    "{} {} {}",
+                    names[&r.from_id], r.kind, names[&r.to_id]
+                ));
+            }
+        });
+        edges
+    }
+
+    #[test]
+    fn c3_precedes_shared_ancestors_and_looks_past_other_overloads() {
+        let actual = edges(vec![source(
+            "Diamond.sol",
+            r#"
+            contract A {
+                function f() internal virtual {}
+                function g(uint n) internal {}
+            }
+            contract B is A { function f() internal virtual override {} }
+            contract C is A {}
+            contract D is B, C {
+                function f() internal override(B,A) { super.f(); }
+                function g() internal {}
+                function test() public { g(1); g(); g(1,2); }
+            }
+            contract E is D { function run() public { g(2); } }
+        "#,
+        )]);
+        let calls: Vec<_> = actual
+            .iter()
+            .map(String::as_str)
+            .filter(|e| e.contains(" CALLS "))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                "D.f CALLS B.f",
+                "D.test CALLS A.g",
+                "D.test CALLS D.g",
+                "E.run CALLS A.g"
+            ]
+        );
+    }
+
+    #[test]
+    fn inheritance_cycles_never_invent_an_inherited_target() {
+        let actual = edges(vec![source(
+            "Cycle.sol",
+            r#"
+            contract A is B { function a() internal { super.b(); } }
+            contract B is A { function b() internal { a(); } }
+        "#,
+        )]);
+        assert_eq!(actual, ["A INHERITS B", "B INHERITS A"]);
+    }
+
+    #[test]
+    fn transitive_imports_respect_aliases_and_cycles() {
+        let actual = edges(vec![
+            source(
+                "A.sol",
+                "contract A { function ping() internal {} } contract Other {}",
+            ),
+            source("B.sol", r#"import "./A.sol"; import "./C.sol";"#),
+            source(
+                "C.sol",
+                r#"import "./B.sol"; contract C is A { function run() external { ping(); } }"#,
+            ),
+            source("D.sol", r#"import {A as Local} from "./B.sol";"#),
+            source(
+                "E.sol",
+                r#"import "./D.sol"; contract E is Local {} contract Hidden is Other {}"#,
+            ),
+        ]);
+        assert_eq!(
+            actual,
+            ["C INHERITS A", "E INHERITS A", "C.run CALLS A.ping"]
+        );
+    }
+
+    #[test]
+    fn file_and_contract_extensions_respect_scope_and_type_aliases() {
+        let actual = edges(vec![
+            source(
+                "Functions.sol",
+                r#"
+                library L { function twice(uint x) internal pure returns (uint){ return 2*x; } }
+                library M {
+                    function work(int x) internal pure {}
+                    function flag(bool b) internal pure {}
+                }
+                using L for uint256;
+                using M for int;
+                function free(uint x) pure { x.twice(); }
+                contract Client {
+                    function run(uint x, int256 y) public pure { x.twice(); y.work(); }
+                }
+                contract Wildcard {
+                    using M for *;
+                    function check(int y, bool b) public pure { y.work(); b.flag(); }
+                }
+            "#,
+            ),
+            source(
+                "Other.sol",
+                r#"import "./Functions.sol"; function outside(uint x) pure { x.twice(); }"#,
+            ),
+        ]);
+        assert_eq!(
+            actual,
+            [
+                "Functions.sol USES_TYPE L",
+                "Functions.sol USES_TYPE M",
+                "Wildcard USES_TYPE M",
+                "free CALLS L.twice",
+                "Client.run CALLS L.twice",
+                "Client.run CALLS M.work",
+                "Wildcard.check CALLS M.work",
+                "Wildcard.check CALLS M.flag",
+            ]
+        );
+    }
+
+    #[test]
+    fn recovery_does_not_hide_invalid_syntax() {
+        for src in [
+            "using L for ;",
+            "using L for uint; contract Broken { function f(",
+            "using L for uint; nonsense;",
+        ] {
+            let parsed = crate::parse(&source("Bad.sol", src));
+            assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        }
     }
 
     #[test]

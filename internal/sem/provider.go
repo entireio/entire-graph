@@ -945,9 +945,15 @@ func sortedSetKeys(set map[string]struct{}) []string {
 	return out
 }
 
+// rustSemanticSupport lists languages that gain semantic extraction and
+// additional relations only when a valid companion is selected.
+var rustSemanticSupport = map[string][]string{
+	"Solidity": {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
+}
+
 func supportsSemanticExtraction(spec languageSpec) bool {
-	if spec.language == "Solidity" {
-		return RustEngineEnabled()
+	if _, ok := rustSemanticSupport[spec.language]; ok && RustEngineEnabled() {
+		return true
 	}
 	if spec.inventoryOnly {
 		return false
@@ -1041,8 +1047,8 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
 	}
-	if language == "Solidity" && RustEngineEnabled() {
-		for _, relation := range []string{"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"} {
+	if extra, ok := rustSemanticSupport[language]; ok && RustEngineEnabled() {
+		for _, relation := range extra {
 			set[relation] = true
 		}
 	}

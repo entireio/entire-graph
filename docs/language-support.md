@@ -95,10 +95,12 @@ bundled grammar recognizes contracts, interfaces, libraries, structs, enums,
 events, custom errors, modifiers, functions, methods and state fields.
 
 The fast and full profiles resolve file imports, including named and aliased
-imports, and emit `CALLS` for function and modifier invocations. Targets can
-include internal and inherited methods, `super`, typed receivers and library
-extensions. Full analysis adds `INHERITS` for `is`, `USES_TYPE` for
-`using Library for Type`, and `EMITS` for emitted events. Resolution uses
+imports and bindings exposed through plain imports. They emit `CALLS` for
+function and modifier invocations. Inherited methods and `super` follow
+Solidity's C3 order and match overloads by argument count. Typed receivers
+can use library extensions declared at file or contract scope. Full analysis
+adds `INHERITS` for `is`, `USES_TYPE` for `using Library for Type`, and
+`EMITS` for emitted events. Resolution uses
 source declarations and repository paths. External remappings, bytecode and
 ABI analysis are outside its scope.
 

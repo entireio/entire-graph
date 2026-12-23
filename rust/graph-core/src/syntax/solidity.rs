@@ -21,7 +21,7 @@ pub(crate) struct Import {
 
 #[derive(Debug)]
 pub(crate) struct Site {
-    pub from: usize,
+    pub from: Option<usize>, // None for file-scoped using directives
     pub line: usize,
     pub name: String,
     pub kind: Kind,
@@ -218,12 +218,61 @@ fn callable(node: Node, src: &[u8], facts: &mut Facts) {
             _ => continue,
         };
         facts.sites.push(Site {
-            from: node.start(),
+            from: Some(node.start()),
             line: line(n),
             name,
             kind,
         });
     }
+}
+
+fn using(node: Node, src: &[u8], from: Option<usize>, line_offset: usize) -> Option<Site> {
+    let lib = node
+        .children()
+        .into_iter()
+        .find(|c| c.ty() == b"type_alias")?;
+    let ty = node.field(b"source")?;
+    Some(Site {
+        from,
+        line: line(node) + line_offset,
+        name: text(lib, src),
+        kind: Kind::Using(text(ty, src)),
+    })
+}
+
+// The ABI 14 grammar accepts using-for only inside contracts. Reparse a
+// top-level error as contract members, accepting it only when the entire
+// region consists of valid using directives. Keep the source line mapping.
+fn file_using(parser: &mut Parser, error: Node, src: &[u8]) -> Option<Vec<Site>> {
+    let fragment = error.text(src);
+    if !fragment.starts_with(b"using") {
+        return None;
+    }
+    let wrapped = [b"contract File {".as_slice(), fragment, b"\n}"].concat();
+    let tree = parser.parse(&wrapped)?;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        return None;
+    }
+    let nodes = root.children();
+    let [contract] = nodes.as_slice() else {
+        return None;
+    };
+    let mut directives = Vec::new();
+    for n in contract.field(b"body")?.children() {
+        match n.ty() {
+            b"using_directive" => {
+                let site = using(n, &wrapped, None, line(error) - 1)?;
+                if matches!(&site.kind,Kind::Using(ty) if ty=="*") {
+                    return None;
+                }
+                directives.push(site);
+            }
+            b"comment" => {}
+            _ => return None,
+        }
+    }
+    (!directives.is_empty()).then_some(directives)
 }
 
 pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
@@ -238,15 +287,18 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         return parsed;
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
-    if root.has_error() {
-        parsed.failures.push(diagnostic(
-            path,
-            "E_PARSE_ERROR",
-            syntax_errors(root, src, 0),
-        ));
-    }
     let mut facts = Box::<Facts>::default();
+    let mut recovered = false;
+    let mut invalid = false;
     for node in root.children() {
+        if node.ty() == b"ERROR" {
+            if let Some(directives) = file_using(&mut parser, node, src) {
+                recovered = true;
+                facts.sites.extend(directives);
+                continue;
+            }
+        }
+        invalid |= node.has_error();
         if node.ty() == b"import_directive" {
             facts.imports.extend(import(node, src));
             continue;
@@ -269,7 +321,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             .filter_map(|n| n.field(b"ancestor"))
         {
             facts.sites.push(Site {
-                from: node.start(),
+                from: Some(node.start()),
                 line: line(base),
                 name: text(base, src),
                 kind: Kind::Base,
@@ -280,19 +332,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         };
         for item in body.children() {
             if item.ty() == b"using_directive" {
-                if let (Some(lib), Some(ty)) = (
-                    item.children()
-                        .into_iter()
-                        .find(|c| c.ty() == b"type_alias"),
-                    item.field(b"source"),
-                ) {
-                    facts.sites.push(Site {
-                        from: node.start(),
-                        line: line(item),
-                        name: text(lib, src),
-                        kind: Kind::Using(text(ty, src)),
-                    });
-                }
+                facts.sites.extend(using(item, src, Some(node.start()), 0));
                 continue;
             }
             let Some(member) = declaration(item, src, &owner) else {
@@ -310,6 +350,13 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             }
             parsed.entities.push(member);
         }
+    }
+    if root.has_error() && (!recovered || invalid) {
+        parsed.failures.push(diagnostic(
+            path,
+            "E_PARSE_ERROR",
+            syntax_errors(root, src, 0),
+        ));
     }
     parsed.solidity = Some(facts);
     parsed
