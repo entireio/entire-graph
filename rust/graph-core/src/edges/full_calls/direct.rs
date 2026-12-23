@@ -316,7 +316,10 @@ impl Calls<'_> {
                 )];
             }
         }
-        let mut it = candidates;
+        // A Svelte module cannot see instance declarations. Same-file
+        // candidates have already been considered in the active script's
+        // lexical scope. Do not reintroduce hidden names via the workspace.
+        let mut it = candidates.filter(|s| lang != "Svelte" || s.file_path != self.source.path);
         let Some(first) = it.next() else {
             return vec![];
         };

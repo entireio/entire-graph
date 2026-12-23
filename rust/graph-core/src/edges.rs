@@ -208,7 +208,10 @@ pub fn resolve_masked<'inv>(
                 )
             }))
         });
-        let collisions = js_calls::collisions(f, &bindings);
+        let mut collisions = js_calls::collisions(f, &bindings);
+        if let Some(ComponentScript::SvelteInstance(_, declarations)) = &script {
+            collisions.extend(declarations.iter().map(|s| s.name.as_str()));
+        }
         let scan = if namespace
             || !collisions.is_empty()
             || !stores.factories.is_empty()
@@ -308,6 +311,21 @@ pub fn resolve_masked<'inv>(
             .svelte_module
             .as_ref()
             .map(|range| crate::fallback::components::scope(original, range, module));
+        // The module's top-level callables participate in instance lookup,
+        // but only the module pass scans their bodies or emits their edges.
+        let inherited: Vec<_> = original
+            .svelte_module
+            .as_ref()
+            .filter(|_| !module)
+            .into_iter()
+            .flat_map(|range| {
+                original.symbols.iter().filter(|s| {
+                    range.contains(&s.source_start_byte)
+                        && !s.local
+                        && matches!(s.kind.as_str(), "function" | "class")
+                })
+            })
+            .collect();
         let f = scope.as_ref().unwrap_or(original);
         let source = String::from_utf8_lossy(&f.content);
         let (bindings, mut stores, tests) =
@@ -328,7 +346,7 @@ pub fn resolve_masked<'inv>(
                             template_imports.clear();
                             ComponentScript::SvelteModule(&mut template_imports)
                         } else {
-                            ComponentScript::SvelteInstance(&template_imports)
+                            ComponentScript::SvelteInstance(&template_imports, &inherited)
                         }
                     }),
                     emit,
@@ -353,7 +371,7 @@ pub fn resolve_masked<'inv>(
         if !scans(&f.language) && !inv.full {
             continue;
         }
-        let file = index(f.symbols.iter());
+        let file = index(f.symbols.iter().chain(inherited));
         let children = f
             .symbols
             .iter()

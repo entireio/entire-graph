@@ -87,7 +87,7 @@ type RuntimeImports = Vec<(String, String, String)>;
 pub(crate) enum ComponentScript<'a> {
     Vue(&'a mut VueScript),
     SvelteModule(&'a mut RuntimeImports),
-    SvelteInstance(&'a RuntimeImports),
+    SvelteInstance(&'a RuntimeImports, &'a [&'a crate::model::Symbol]),
 }
 
 #[derive(Default)]
@@ -1165,7 +1165,15 @@ impl Scan {
                     }
                 }
             }
-            Some(ComponentScript::SvelteInstance(outer)) => {
+            Some(ComponentScript::SvelteInstance(outer, declarations)) => {
+                // Instance lexical scopes start at -1 (file) or a byte
+                // offset. A module declaration is outside all of them.
+                for symbol in declarations {
+                    let local = symbol.name.as_str();
+                    if !imports.contains_key(local) {
+                        hidden.push((local, Span(-2, src.len()), Some(symbol.source_start_byte)));
+                    }
+                }
                 for (local, source, member) in outer {
                     imports
                         .entry(local.as_str())

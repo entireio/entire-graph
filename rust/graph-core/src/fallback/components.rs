@@ -731,6 +731,98 @@ mod tests {
     }
 
     #[test]
+    fn instance_resolves_module_declarations_with_lexical_shadowing() {
+        let module = concat!(
+            "<script module>\n",
+            "function helper() {}\n",
+            "export const factory = () => {}\n",
+            "class Model {}\n",
+            "function replaced() {}\n",
+            "function overridden() {}\n",
+            "function onlyModule() { function nested() {} helper(); instanceOnly() }\n",
+            "</script>\n",
+        );
+        let instance = concat!(
+            "<script lang='ts'>\n",
+            "import { run as replaced } from './client'\n",
+            "function overridden() {}\n",
+            "helper()\n",
+            "function use() { helper(); factory(); new Model(); replaced(); overridden(); nested() }\n",
+            "function shadow(helper: () => void) { helper() }\n",
+            "function instanceOnly() {}\n",
+            "</script>\n",
+        );
+        for full in [false, true] {
+            for module_first in [false, true] {
+                let src = if module_first {
+                    format!("{module}{instance}")
+                } else {
+                    format!("{instance}{module}")
+                };
+                let mut inv = Inventory {
+                    full,
+                    files: vec![
+                        file("Page.svelte", "Svelte", &src),
+                        file("client.ts", "TypeScript", "export function run() {}"),
+                        file("unrelated.js", "JavaScript", "function helper() {}"),
+                    ],
+                    ..Default::default()
+                };
+                crate::populate(&mut inv);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let mut calls = Vec::new();
+                crate::edges::resolve(&inv, &mut |r| {
+                    if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                        calls.push(r)
+                    }
+                });
+                let instance_line = if module_first { 9 } else { 1 };
+                let symbols = &inv.files[0].symbols;
+                let local = |name: &str, line| {
+                    &symbols
+                        .iter()
+                        .find(|s| s.name == name && s.start_line == line)
+                        .unwrap_or_else(|| panic!("{name} on {line}: {symbols:?}"))
+                        .id
+                };
+                let module_line = if module_first { 1 } else { 9 };
+                let helper = local("helper", module_line + 1);
+                let factory = local("factory", module_line + 2);
+                let model = local("Model", module_line + 3);
+                let overridden = local("overridden", instance_line + 2);
+                for (from, target, line) in [
+                    ("component:Page", helper, instance_line + 3),
+                    ("function:use", helper, instance_line + 4),
+                    ("function:use", factory, instance_line + 4),
+                    ("function:use", model, instance_line + 4),
+                    ("function:use", overridden, instance_line + 4),
+                    ("function:onlyModule", helper, module_line + 6),
+                ] {
+                    let edge = calls
+                        .iter()
+                        .find(|r| r.from_id.ends_with(from) && &r.to_id == target)
+                        .unwrap_or_else(|| panic!("{from} -> {target}, full={full}: {calls:?}"));
+                    assert_eq!(edge.resolution, "exact");
+                    assert_eq!(edge.relation_scope, "file");
+                    if full {
+                        assert_eq!(edge.evidence[0].start_line, line);
+                    }
+                }
+                assert!(calls.iter().any(|r| r.from_id.ends_with("function:use")
+                    && r.to_id.ends_with("client.ts:function:run")
+                    && r.resolution == "import_resolved"));
+                assert!(
+                    !calls
+                        .iter()
+                        .any(|r| r.to_id.ends_with(":function:instanceOnly")),
+                    "module saw an instance declaration, full={full}"
+                );
+                assert_eq!(calls.len(), 7, "{calls:?}");
+            }
+        }
+    }
+
+    #[test]
     fn instance_can_use_unshadowed_aliases_from_the_module() {
         let src = concat!(
             "<script context='module'>\nimport { execute as run } from './api'\nimport Alias from './Card.svelte'\n</script>\n",
