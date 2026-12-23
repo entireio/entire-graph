@@ -74,7 +74,8 @@ import (
 // v49 retires entries predating Go method-set and receiver resolution.
 // v50 retains JS lexical blocks for selective derivation and resolves default re-exports.
 // v51 includes JSX and TSX component render calls.
-const searchSnapshotCacheVersion = "search-snapshot-v51-" + IdentityRevision
+// v52 retires incomplete Vue script ownership, symbols and calls.
+const searchSnapshotCacheVersion = "search-snapshot-v52-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`

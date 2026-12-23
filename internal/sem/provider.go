@@ -503,6 +503,7 @@ type SymbolRecord struct {
 	// callable within its enclosing function, so it is excluded from cross-scope
 	// name-match call resolution. Not serialized (internal to resolution).
 	Local bool `json:"-"`
+	vue   *vueDeclaration
 	// sourceStartByte/sourceEndByte preserve the parser's exact declaration
 	// range for source-local resolution. They are deliberately private so the
 	// frozen provider schema and symbol IDs do not change.
@@ -2437,6 +2438,7 @@ func entitySymbols(repoKey, path, language string, entities []Entity) []SymbolRe
 			Language:                language,
 			ContainerID:             containerID,
 			Local:                   entity.Local,
+			vue:                     entity.vue,
 			sourceStartByte:         entity.sourceStartByte,
 			sourceEndByte:           entity.sourceEndByte,
 			jsBlock:                 entity.jsBlock,
@@ -5618,7 +5620,17 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	// their methods answer `this.x()` unless the component defines x itself.
 	// Merging them here, before any worker reads the map, lets receiver
 	// resolution find them with no Vue-specific lookup.
-	vueParents := vueComponentParents(files, recordsByFile, readContent, readRawContent, knownFiles, manifestImports, shouldStop)
+	// script src supplies a component's instance methods. Keep lexical
+	// containers unchanged even when multiple SFCs use the same JS file.
+	vueOwners := map[string][]string{}
+	vueParents := vueComponentParents(files, recordsByFile, readContent, readRawContent, knownFiles, manifestImports, shouldStop, func(component, member SymbolRecord) {
+		emit(vueScriptRelation(component, member, "CONTAINS", "Vue script src supplies a component option", "script_src", member.FilePath))
+		if methodsByContainer[component.ID] == nil {
+			methodsByContainer[component.ID] = map[string]SymbolRecord{}
+		}
+		methodsByContainer[component.ID][member.Name] = member
+		vueOwners[member.ID] = append(vueOwners[member.ID], component.ID)
+	})
 	if needsReceiverCalls || needsOverrides {
 		vueMergeParentMethods(vueParents, methodsByContainer)
 	}
@@ -5983,12 +5995,14 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		}
 		var jsSymbolNamespaces map[string]string
 		var jsScan *jsScanState
+		var collisions jsCallCollisions
 		if fileNeedsCallScan && (file.Language == "JavaScript" || file.Language == "TypeScript") {
-			// One tree-sitter pass yields namespaces, binding scopes, and dotted
-			// call sites for the whole file; every JS/TS scope decision below
-			// shares this state instead of re-deriving it per symbol.
+			// Vue files already use the TypeScript analysis language here.
+			// Share the same scope scan for namespace receivers and bare
+			// calls that may shadow imports, including setup store calls.
 			var jsScanErr error
-			jsScan, jsScanErr = newJSScanState(ctx, file.Path, content)
+			collisions = newJSCallCollisions(currentFileSymbols, importsByName)
+			jsScan, jsScanErr = scanJSWithBindings(ctx, file.Path, content, collisions)
 			if jsScanErr != nil && recordFailure != nil {
 				// Surface the degraded relation pass the same way entity-phase
 				// parse failures are surfaced, so a timed-out or failed scope
@@ -6022,6 +6036,34 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				emit = func(r RelationRecord) { renders.merge(&r); original(r) }
 				defer renders.flush(original)
 			}
+		}
+		scopedCalls := jsScan.scopedUses(currentFileSymbols, importsByName, collisions)
+		resolveCall := func(name string, from SymbolRecord, raw []SymbolRecord, modules [][]string, imports map[string][]string, methods bool, offsets []int) []resolvedCallTarget {
+			owner := from.ID
+			if from.Kind == "component" || from.Kind == "file" {
+				owner = ""
+			}
+			use := scopedCalls[owner][name].at(offsets)
+			sameFile := currentFileSymbols
+			var targets []resolvedCallTarget
+			if use != nil {
+				for _, s := range use.locals {
+					targets = append(targets, resolvedCallTarget{
+						SymbolRecord: s, Confidence: 0.92,
+						Reason:     "direct call expression resolved to same-file symbol",
+						Resolution: "exact", Scope: "file",
+					})
+				}
+				if !use.imported {
+					return targets
+				}
+				sameFile = nil
+			}
+			resolved := resolveCallTargetsWithRawImport(name, from, callCandidates(from, name), raw, modules, sameFile, imports, methods)
+			if len(targets) == 0 {
+				return resolved
+			}
+			return append(targets, resolved...)
 		}
 		var swiftTypes swiftFileTypes
 		if file.Language == "Swift" && spec.callResolution == "full" {
@@ -6172,6 +6214,13 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					callBlock = maskGroovyLiteralsAndComments(block)
 				}
 				callNames := callLikeIdentifiers(callBlock, file.Language)
+				// Restore suppressed names only at actual calls to the local
+				// declaration. A parameter or inner binding has no such target.
+				for name, use := range scopedCalls[from.ID] {
+					if len(use.locals) > 0 && callNameIgnored("", 0, name, file.Language) {
+						callNames[name] = struct{}{}
+					}
+				}
 				jsCallableArgumentOnly := map[string]bool{}
 				jsNamespaceCalls := map[string]struct{}{}
 				fsharpCallQualifiers := map[string]map[string]struct{}{}
@@ -6338,6 +6387,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					}
 				}
 				for _, name := range sortedKeysOf(callNames) {
+					if scopedCalls != nil && scopedCalls[from.ID][name] == nil && len(importsByName[name]) != 0 && jsNestedDeclaration(from, name, currentFileSymbols) {
+						continue
+					}
 					if name == from.Name && !pythonBareScopes.methodCallsName(from, name, symbolsByShortName[name]) && !jsMethodCallsImport(from, callBlock, importsByName) {
 						continue
 					}
@@ -6368,7 +6420,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					// look like calls (e.g. `def validate(self):`). Skip the names of
 					// direct children so a class is not credited with calling its own
 					// methods; the real call site lives in the calling function.
-					if childNamesByContainer[from.ID][name] {
+					if childNamesByContainer[from.ID][name] && scopedCalls[from.ID][name] == nil {
 						continue
 					}
 					var targets []resolvedCallTarget
@@ -6412,7 +6464,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 							}
 						}
 					} else {
-						targets = resolveCallTargetsWithRawImport(name, from, callCandidates(from, name), rawCandidates, rawImportModuleSets, currentFileSymbols, importsForCall, false)
+						targets = resolveCall(name, from, rawCandidates, rawImportModuleSets, importsForCall, false, nil)
 						juliaTargets, found, blocked := resolveJuliaSameContainerMethodCallTargets(name, from, currentFileSymbols, juliaLocalBindings)
 						genericSameContainerType := len(targets) == 1 && typeLikeKind(targets[0].Kind) &&
 							targets[0].FilePath == from.FilePath && targets[0].ContainerID == from.ContainerID
@@ -6527,14 +6579,15 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				body = newRelationSymbolBody(block, file.Language, spec)
 			}
 			if needsAsyncCalls && callableSymbol {
-				for _, name := range asyncCallNames(body) {
+				asyncSites := asyncCallSites(body)
+				for _, name := range sortedKeysOf(asyncSites) {
 					if name == from.Name {
 						continue
 					}
 					inputs := callInputs(name, from, callImports)
 					var targets []resolvedCallTarget
 					if file.Language != "Python" || inputs.genericAllowed {
-						targets = resolveCallTargetsWithRawImport(name, from, callCandidates(from, name), inputs.rawCandidates, inputs.rawImportModuleSets, currentFileSymbols, inputs.imports, false)
+						targets = resolveCall(name, from, inputs.rawCandidates, inputs.rawImportModuleSets, inputs.imports, false, asyncSites[name])
 					}
 					if file.Language == "Python" && pythonBareScopes != nil && pythonBareScopes.complete {
 						aliasTargets, _, _ := resolvePythonAliasImportTargets(name, from, pythonBareScopes.importContexts(from, name), symbolsByShortName, file.Path, manifestImports, knownFiles, readContent)
@@ -6571,9 +6624,8 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			// (which spans its members) belongs to a member function, and that
 			// member already emits it.
 			if needsDataFlow && callableSymbol && from.Kind != "module" {
-				// Every lookup here has the same caller,
-				// imports and resolution mode. Multiple evidence items for one
-				// callee can therefore share its resolved targets (including misses).
+				// Only unscoped callees can share a name-only target cache.
+				// Distinct evidence for a shadowed name can reach different sites.
 				var flowTargets map[string][]resolvedCallTarget
 				if body.facts != nil {
 					flowTargets = map[string][]resolvedCallTarget{}
@@ -6582,17 +6634,18 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					if flow.Name == from.Name {
 						continue
 					}
+					scoped := scopedCalls[from.ID][flow.Name] != nil
 					targets, cached := flowTargets[flow.Name]
 					if !cached {
 						inputs := callInputs(flow.Name, from, callImports)
 						if file.Language != "Python" || inputs.genericAllowed {
-							targets = resolveCallTargetsWithRawImport(flow.Name, from, callCandidates(from, flow.Name), inputs.rawCandidates, inputs.rawImportModuleSets, currentFileSymbols, inputs.imports, true)
+							targets = resolveCall(flow.Name, from, inputs.rawCandidates, inputs.rawImportModuleSets, inputs.imports, true, flow.sites)
 						}
 						if file.Language == "Python" && pythonBareScopes != nil && pythonBareScopes.complete {
 							aliasTargets, _, _ := resolvePythonAliasImportTargets(flow.Name, from, pythonBareScopes.importContexts(from, flow.Name), symbolsByShortName, file.Path, manifestImports, knownFiles, readContent)
 							targets = unionResolvedCallTargets(targets, aliasTargets)
 						}
-						if flowTargets != nil {
+						if flowTargets != nil && !scoped {
 							flowTargets[flow.Name] = targets
 						}
 					}
@@ -6776,8 +6829,31 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			// symbol still reached it and matched a `x.y(...)` shape anywhere
 			// in the file against another language's methods.
 			if spec.callResolution == "full" && callExtractionLanguage(file.Language) {
-				for _, r := range receiverCallRelations(from, body, methodsByContainer, superContainerByID, implementersByContainer, symbolsByShortName, returnTypesBySymbolNameAndFile, returnTypesBySymbolNameAndDir, importsByName, manifestImports.goModules, goFileImportIndex, pkgVarTypesByDir[filepath.ToSlash(filepath.Dir(file.Path))], phpPropTypes, kotlinPropTypes, typeScriptPropTypes, fieldsByContainer, swiftTypes) {
-					emit(r)
+				owners := vueOwners[from.ID]
+				external := len(owners) > 0
+				if !external {
+					owners = []string{from.ContainerID}
+				}
+				send := emit
+				if len(owners) > 1 {
+					seen := map[[2]string]bool{}
+					send = func(r RelationRecord) {
+						key := [2]string{r.Type, r.ToID}
+						if !seen[key] {
+							seen[key] = true
+							emit(r)
+						}
+					}
+				}
+				for _, owner := range owners {
+					receiver := from
+					receiver.ContainerID = owner
+					if from.vue != nil && !from.vue.store && (vueFile || external) {
+						vueOptionRelations(from, block, methodsByContainer[owner], send)
+					}
+					for _, r := range receiverCallRelations(receiver, body, methodsByContainer, superContainerByID, implementersByContainer, symbolsByShortName, returnTypesBySymbolNameAndFile, returnTypesBySymbolNameAndDir, importsByName, manifestImports.goModules, goFileImportIndex, pkgVarTypesByDir[filepath.ToSlash(filepath.Dir(file.Path))], phpPropTypes, kotlinPropTypes, typeScriptPropTypes, fieldsByContainer, swiftTypes) {
+						send(r)
+					}
 				}
 				for _, r := range importedReceiverCallRelations(from, body, importsByName, symbolsByShortName, goFileImportIndex.dispatch) {
 					emit(r)
@@ -6848,6 +6924,16 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					emitVuexCalls(fileSource, topLevel)
 				}
 				topLevelNames := callLikeIdentifiers(topLevel, file.Language)
+				if vueFile {
+					for _, name := range sortedKeysOf(topLevelNames) {
+						if use := scopedCalls[""][name]; use != nil && !use.imported {
+							continue
+						}
+						if to, ok := vueStoreFactory(callCandidates(fileSource, name), importsByName[name], file.Path); ok {
+							emit(vueScriptRelation(fileSource, to, "CALLS", "Vue setup calls an imported store factory", "top_level_call_site", name))
+						}
+					}
+				}
 				jsCallableArgumentOnly := map[string]bool{}
 				jsNamespaceCalls := map[string]struct{}{}
 				topLevelFSharpQualifiers := map[string]map[string]struct{}{}
@@ -6972,7 +7058,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 							}
 						}
 					} else {
-						targets = resolveCallTargetsWithRawImport(name, fileSource, callCandidates(fileSource, name), rawCandidates, rawImportModuleSets, currentFileSymbols, importsForCall, false)
+						targets = resolveCall(name, fileSource, rawCandidates, rawImportModuleSets, importsForCall, false, nil)
 					}
 					if file.Language == "Python" {
 						targets = unionResolvedCallTargets(targets, pythonAliasTargets)

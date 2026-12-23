@@ -9,6 +9,16 @@ impl Calls<'_> {
         name: &str,
         allow_methods: bool,
     ) -> Vec<Relation> {
+        self.targets_at(from, name, allow_methods, self.scoped_use(from, name))
+    }
+
+    pub(in crate::edges) fn targets_at(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        allow_methods: bool,
+        sites: Option<&crate::syntax::js_scopes::ScopedUse>,
+    ) -> Vec<Relation> {
         if let Some(scopes) = &self.py {
             let bindings = scopes.targets(from, name);
             if !bindings.is_empty() {
@@ -39,15 +49,47 @@ impl Calls<'_> {
         }
         let binding = self.bindings.get(name);
         let member = binding.and_then(|b| b.js_member.as_deref());
-        // Look up the spelling used at the call site in its own file.
-        // The exported spelling only applies once local resolution misses.
-        self.bound_targets(
+        let mut targets = vec![];
+        if let Some(sites) = sites {
+            for pos in &sites.locals {
+                if let Some(local) = self
+                    .local_callable(name, *pos)
+                    .filter(|s| from.is_none_or(|caller| caller.id != s.id))
+                {
+                    targets.push(Relation {
+                        from_id: from.map_or_else(|| self.source.id.clone(), |s| s.id.clone()),
+                        to_id: local.id.clone(),
+                        kind: if is_type(local) {
+                            "CONSTRUCTS"
+                        } else {
+                            "CALLS"
+                        }
+                        .into(),
+                        confidence: 0.92,
+                        reason: call_forms::local_reason(&self.source.language, local).into(),
+                        relation_scope: "file".into(),
+                        resolution: "exact".into(),
+                        target_kind: "symbol".into(),
+                        ..Default::default()
+                    });
+                }
+            }
+            if !sites.imported {
+                return targets;
+            }
+        }
+        let imported = self.bound_targets(
             from,
             member.unwrap_or(name),
             allow_methods,
             binding,
-            Some(name),
-        )
+            sites.is_none().then_some(name),
+        );
+        if targets.is_empty() {
+            return imported;
+        }
+        targets.extend(imported);
+        targets
     }
     pub(super) fn python_target(
         &self,

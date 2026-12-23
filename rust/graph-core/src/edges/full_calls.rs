@@ -1,7 +1,7 @@
 //! Full profile call resolution. Unlike the shallow scanner this keeps
 //! ambiguous, name-only and external callees, together with their evidence.
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 mod direct;
 mod hierarchy;
@@ -16,7 +16,7 @@ pub(super) struct Index<'a> {
     bases: HashMap<&'a str, Vec<hierarchy::Base<'a>>>,
     overrides: Vec<(&'a str, &'a str)>,
     other_named: ByName<'a>,
-    methods: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
+    pub(super) methods: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
     fields: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
     parent: HashMap<&'a str, &'a str>,
     children: HashMap<&'a str, Vec<&'a str>>,
@@ -107,7 +107,10 @@ impl Calls<'_> {
             async_calls(
                 from,
                 block,
-                |name| self.targets(Some(from), name, false),
+                |name, offsets| {
+                    let sites = self.scoped_use(Some(from), name).map(|s| s.at(offsets));
+                    self.targets_at(Some(from), name, false, sites.as_ref())
+                },
                 emit,
             );
         } else {
@@ -146,6 +149,9 @@ impl Calls<'_> {
             resolver::scan_names(block, js(lang), lang == "Dart", false)
         };
         call_forms::extend(lang, julia_mask.as_deref().unwrap_or(block), &mut names);
+        if let Some(from) = from {
+            self.restore_local_calls(from, &mut names);
+        }
         let scope = julia_mask
             .as_deref()
             .filter(|_| !names.is_empty())
@@ -227,7 +233,7 @@ impl Calls<'_> {
 pub(super) fn async_calls(
     from: &Symbol,
     block: &str,
-    mut targets: impl FnMut(&str) -> Vec<Relation>,
+    mut targets: impl FnMut(&str, &[usize]) -> Vec<Relation>,
     emit: &mut dyn FnMut(Relation),
 ) {
     if ![
@@ -244,7 +250,7 @@ pub(super) fn async_calls(
         return;
     }
     let stripped = resolver::masked(block);
-    let mut names = BTreeSet::new();
+    let mut names = BTreeMap::<_, Vec<usize>>::new();
     for pattern in [
         re!(r"(?-u)\bawait\s+([A-Za-z_$][\w$]*)\s*\("),
         re!(r"(?-u)\bgo\s+([A-Za-z_]\w*)\s*\("),
@@ -253,15 +259,19 @@ pub(super) fn async_calls(
         ),
     ] {
         for c in pattern.captures_iter(&stripped) {
-            let n = c.get(1).unwrap().as_str();
-            names.insert(n.strip_prefix('$').unwrap_or(n));
+            let site = c.get(1).unwrap();
+            let n = site.as_str();
+            names
+                .entry(n.strip_prefix('$').unwrap_or(n))
+                .or_default()
+                .push(site.start());
         }
     }
-    for name in names {
+    for (name, offsets) in names {
         if name == from.name {
             continue;
         }
-        for mut r in targets(name) {
+        for mut r in targets(name, &offsets) {
             if r.kind == "CONSTRUCTS" {
                 continue;
             }

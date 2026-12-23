@@ -3,6 +3,25 @@ use crate::syntax::js_scopes::Scan;
 
 pub(super) type Scans<'a> = HashMap<&'a str, Scan>;
 
+// Ordinary local calls use the existing fast resolver. Only a local
+// declaration colliding with an import or a suppressed builtin needs a
+// call-site check against the lexical bindings.
+pub(super) fn collisions<'a>(file: &'a File, bindings: &imports::Bindings) -> HashSet<&'a str> {
+    if !js(&file.language) {
+        return HashSet::new();
+    }
+    file.symbols
+        .iter()
+        .filter(|s| {
+            ((s.kind == "function" || is_type(s)) && bindings.contains_key(&s.name))
+                || (s.kind == "function"
+                    && !s.local
+                    && resolver::ignored_call(s.name.as_bytes(), false))
+        })
+        .map(|s| s.name.as_str())
+        .collect()
+}
+
 pub(super) fn reachable(from: &Symbol, to: &Symbol) -> bool {
     if from.file_path != to.file_path {
         return false;
@@ -18,8 +37,71 @@ pub(super) fn reachable(from: &Symbol, to: &Symbol) -> bool {
 }
 
 impl Calls<'_> {
+    pub(super) fn local_callable(&self, name: &str, start: usize) -> Option<&Symbol> {
+        self.file
+            .get(name)?
+            .iter()
+            .copied()
+            .find(|s| (s.kind == "function" || is_type(s)) && s.source_start_byte == start)
+    }
+
+    pub(super) fn restore_local_calls<'a>(
+        &'a self,
+        from: &Symbol,
+        names: &mut std::collections::BTreeMap<&'a str, bool>,
+    ) {
+        let Some(uses) = self
+            .js
+            .get(self.source.path.as_str())
+            .and_then(|s| s.bare.get(&from.id))
+        else {
+            return;
+        };
+        for (name, sites) in uses {
+            if resolver::ignored_call(name.as_bytes(), false)
+                && sites
+                    .locals
+                    .iter()
+                    .any(|pos| self.local_callable(name, *pos).is_some())
+            {
+                names.insert(name, false);
+            }
+        }
+    }
+
+    pub(super) fn scoped_use(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+    ) -> Option<&crate::syntax::js_scopes::ScopedUse> {
+        let id = from.map_or(&self.source.id, |s| &s.id);
+        self.js
+            .get(self.source.path.as_str())?
+            .bare
+            .get(id)?
+            .get(name)
+    }
+
     pub(super) fn skip_name(&self, from: Option<&Symbol>, name: &str, block: &str) -> bool {
         let Some(s) = from else { return false };
+        // A nested declaration looks like a call in a text scan, even on
+        // a shared line. Prefer real call sites for imported names.
+        if js(&s.language) && self.bindings.contains_key(name) {
+            if self.scoped_use(from, name).is_some() {
+                if s.name != name {
+                    return false;
+                }
+                // Same-named methods still need the imported-call check below.
+            } else if self.file.get(name).is_some_and(|items| {
+                items.iter().any(|target| {
+                    target.kind == "function"
+                        && s.source_start_byte < target.source_start_byte
+                        && target.source_end_byte <= s.source_end_byte
+                })
+            }) {
+                return true;
+            }
+        }
         if self.children.contains(&(s.id.as_str(), name)) {
             return true;
         }
@@ -155,5 +237,40 @@ impl Calls<'_> {
                 true,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn namespace_walk_skips_unrelated_bare_calls() {
+        let file = File {
+            path: "scope.ts".into(),
+            id: "file".into(),
+            language: "TypeScript".into(),
+            content: b"namespace N { function first() {} function second() {} first(); second(); }"
+                .to_vec(),
+            symbols: ["first", "second"]
+                .into_iter()
+                .map(|name| Symbol {
+                    name: name.into(),
+                    kind: "function".into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut bindings = imports::Bindings::new();
+        let scan = |bindings: &imports::Bindings| {
+            Scan::scan(&file, &collisions(&file, bindings), None, &mut Vec::new()).unwrap()
+        };
+        assert!(Scan::needs_namespace_scan(&file));
+        assert!(scan(&bindings).bare.is_empty());
+        bindings.insert("second".into(), imports::Binding::default());
+        let result = scan(&bindings);
+        assert!(result.bare["file"].contains_key("second"));
+        assert!(!result.bare["file"].contains_key("first"));
     }
 }

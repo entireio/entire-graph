@@ -362,18 +362,18 @@ impl<'a> Project<'a> {
                 // Forwarding resolves the terminal call name independently
                 // of module qualifiers, as in the provider's data-flow pass.
                 let body = raw[from.start_line - 1..from.end_line].join("\n");
-                let targets = |n: &str| {
+                let targets = |n: &str, _: &[usize]| {
                     self.resolve(index, from, n, None, true)
                         .into_iter()
                         .collect()
                 };
-                flows::scan(from, &body, targets, &mut |r| {
+                flows::scan(from, &body, |_| false, targets, &mut |r| {
                     pending.add(index_file, from, r, emit)
                 });
                 full_calls::async_calls(
                     from,
                     &body,
-                    |n| {
+                    |n, _| {
                         self.resolve(index, from, n, None, false)
                             .into_iter()
                             .collect()

@@ -46,6 +46,7 @@ type Entity struct {
 	// name. Private, like the other parse metadata, so the frozen schema and the
 	// compound-v1 IDs are unchanged.
 	cLinkage bool
+	vue      *vueDeclaration
 	// sourceStartByte/sourceEndByte are the exact tree-sitter declaration range.
 	// They are internal parse metadata: public schema and stable symbol identity
 	// intentionally remain line based. A zero start is valid when end > start.

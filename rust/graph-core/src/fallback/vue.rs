@@ -152,11 +152,11 @@ pub(crate) fn view(src: &[u8]) -> View {
     }
     v
 }
-fn macro_types(src: &str) -> String {
+fn script_type_arguments(src: &str) -> String {
     let code = crate::edges::resolver::masked(src);
     let mut parts = vec![];
     let mut end = 0;
-    for m in re!(r"\bdefine(?:Props|Emits|Model|Slots)\s*<").find_iter(&code) {
+    for m in re!(r"\b(?:define(?:Props|Emits|Model|Slots)|reactive|ref|shallowRef|shallowReactive|computed)\s*<").find_iter(&code) {
         if m.start() < end {
             continue;
         }
@@ -189,7 +189,8 @@ pub(super) fn component(path: &str, src: &[u8], mut component: Entity) -> Parsed
         } else {
             "JavaScript"
         };
-        let mut scripts = crate::syntax::parse(&format!("{path}.{ext}"), lang, &v.script);
+        let mut scripts =
+            crate::syntax::parse_source(&format!("{path}.{ext}"), lang, &v.script, true);
         for d in scripts.failures.iter_mut().chain(&mut scripts.warnings) {
             d.file_path = path.into();
         }
@@ -198,7 +199,7 @@ pub(super) fn component(path: &str, src: &[u8], mut component: Entity) -> Parsed
         {
             return scripts;
         }
-        let types = macro_types(&String::from_utf8_lossy(&v.script));
+        let types = script_type_arguments(&String::from_utf8_lossy(&v.script));
         if !types.is_empty() {
             component.signature_types = Some(Box::new((types, String::new())));
         }

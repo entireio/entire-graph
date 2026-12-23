@@ -1,10 +1,11 @@
 //! Collect flow facts for one declaration, order them, then merge evidence
 //! per directed edge before passing records to the snapshot-wide deduplicator.
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 mod patterns;
 use patterns::*;
-type Facts = BTreeSet<(String, &'static str, String)>;
+// Identical evidence may occur at several lexically distinct calls.
+type Facts = BTreeMap<(String, &'static str, String), Vec<usize>>;
 fn clean(s: &str) -> &str {
     let s = s.trim();
     s.strip_prefix('$').unwrap_or(s)
@@ -64,7 +65,9 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
     for c in return_call().captures_iter(text) {
         let n = capture(&c, 1);
         if !fallback(line_at(text, c.get(0).unwrap().start())) {
-            out.insert((n.into(), "return_flow", n.into()));
+            out.entry((n.into(), "return_flow", n.into()))
+                .or_default()
+                .push(c.get(1).unwrap().start());
         }
     }
     let mut events = Vec::new();
@@ -113,8 +116,11 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
             continue;
         }
         for c in ret.captures_iter(text) {
-            for n in [capture(&c, 1), capture(&c, 2)] {
-                out.insert((n.into(), kind, n.into()));
+            for i in [1, 2] {
+                let n = capture(&c, i);
+                out.entry((n.into(), kind, n.into()))
+                    .or_default()
+                    .push(c.get(i).unwrap().start());
             }
         }
         for c in assign.captures_iter(text) {
@@ -122,7 +128,10 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
                 c.get(0).unwrap().start(),
                 capture(&c, 1),
                 assigned_kind,
-                [capture(&c, 2), capture(&c, 3)],
+                [
+                    (capture(&c, 2), c.get(2).unwrap().start()),
+                    (capture(&c, 3), c.get(3).unwrap().start()),
+                ],
             ))
         }
     }
@@ -133,10 +142,10 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
     for c in assign_call().captures_iter(text) {
         let pos = c.get(0).unwrap().start();
         let (v, n) = (capture(&c, 1), capture(&c, 2));
-        events.push((pos, v, "", [n, ""]));
+        events.push((pos, v, "", [(n, c.get(2).unwrap().start()), ("", 0)]));
         let line = line_at(text, pos);
         if !fallback(line) && !line.contains('?') {
-            assigned.insert(v, n);
+            assigned.insert(v, (n, c.get(2).unwrap().start()));
         }
     }
     for c in destructured_assign_call().captures_iter(text) {
@@ -156,7 +165,7 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
                     c.get(0).unwrap().start(),
                     v,
                     "destructured_assigned_return_flow",
-                    [capture(&c, 3), ""],
+                    [(capture(&c, 3), c.get(3).unwrap().start()), ("", 0)],
                 ));
             }
         }
@@ -172,19 +181,24 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
                 continue;
             }
             let var = capture(&c, 1);
-            if let Some(&n) = assigned.get(var) {
+            if let Some(&(n, offset)) = assigned.get(var) {
                 if property {
                     simple.insert(
                         (n, true),
                         (
                             "assigned_property_return_flow",
                             format!("{n} -> {var}.{}", capture(&c, 2)),
+                            vec![offset],
                         ),
                     );
                 } else {
                     simple.insert(
                         (n, false),
-                        ("assigned_return_flow", format!("{n} -> {var}")),
+                        (
+                            "assigned_return_flow",
+                            format!("{n} -> {var}"),
+                            vec![offset],
+                        ),
                     );
                 }
             }
@@ -194,9 +208,11 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
                     .filter(|(pos, v, ..)| *v == var && *pos <= m.start())
                     .max_by_key(|(pos, _, k, _)| (*pos, !k.is_empty()))
                 {
-                    for n in callees {
+                    for (n, offset) in callees {
                         if !kind.is_empty() && !n.is_empty() {
-                            out.insert((n.into(), kind, format!("{n} -> {var}")));
+                            out.entry((n.into(), kind, format!("{n} -> {var}")))
+                                .or_default()
+                                .push(offset);
                         }
                     }
                 }
@@ -213,16 +229,21 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
             for part in [1, 2] {
                 for a in assignment.captures_iter(c.get(part).unwrap().as_str()) {
                     let n = capture(&a, 1);
-                    simple.insert(
-                        (n, false),
-                        ("branch_assigned_return_flow", format!("{n} -> {v}")),
-                    );
+                    let kind = "branch_assigned_return_flow";
+                    let detail = format!("{n} -> {v}");
+                    let entry = simple.entry((n, false)).or_default();
+                    if entry.0 != kind || entry.1 != detail {
+                        *entry = (kind, detail, vec![]);
+                    }
+                    entry
+                        .2
+                        .push(c.get(part).unwrap().start() + a.get(1).unwrap().start());
                 }
             }
         }
     }
-    for ((n, _), (kind, detail)) in simple {
-        out.insert((n.into(), kind, detail));
+    for ((n, _), (kind, detail, offsets)) in simple {
+        out.insert((n.into(), kind, detail), offsets);
     }
 }
 fn property(arg: &str, params: &HashSet<&str>) -> Option<(String, String)> {
@@ -364,7 +385,9 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
             continue;
         }
         let mut add = |kind, source: &str| {
-            out.insert((n.into(), kind, format!("{source} -> {n}()")));
+            out.entry((n.into(), kind, format!("{source} -> {n}()")))
+                .or_default()
+                .push(c.get(1).unwrap().start());
         };
         for arg in arguments(capture(&c, 2)) {
             if params.contains(arg) {
@@ -433,11 +456,13 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
         for call in flow_call_site().captures_iter(callback) {
             let n = capture(&call, 1);
             if !ignored(n) && arguments(capture(&call, 2)).any(|a| a == element) {
-                out.insert((
+                out.entry((
                     n.into(),
                     "callback_element_forward_flow",
                     format!("{p}[] -> {element} -> {n}()"),
-                ));
+                ))
+                .or_default()
+                .push(c.get(0).unwrap().end() + call.get(1).unwrap().start());
             }
         }
     }
@@ -445,7 +470,8 @@ fn forwarding(text: &str, s: &Symbol, out: &mut Facts) {
 pub(super) fn scan(
     from: &Symbol,
     block: &str,
-    targets: impl Fn(&str) -> Vec<Relation>,
+    scoped: impl Fn(&str) -> bool,
+    mut targets: impl FnMut(&str, &[usize]) -> Vec<Relation>,
     emit: &mut dyn FnMut(Relation),
 ) {
     if !block.contains('(') {
@@ -458,12 +484,13 @@ pub(super) fn scan(
 
     let mut previous = String::new();
     let mut current = vec![];
-    for (name, kind, detail) in facts {
+    for ((name, kind, detail), offsets) in facts {
         if name == from.name {
             continue;
         }
-        if name != previous {
-            current = targets(&name);
+        // Only scoped names can resolve to different targets at each call site.
+        if name != previous || (js(&from.language) && scoped(&name)) {
+            current = targets(&name, &offsets);
             previous = name
         }
         let forward = kind.ends_with("_forward_flow");
@@ -556,7 +583,8 @@ mod tests {
         scan(
             &s,
             block,
-            |name| {
+            |_| false,
+            |name, _| {
                 vec![Relation {
                     to_id: name.into(),
                     confidence: 0.9,
@@ -568,6 +596,35 @@ mod tests {
         );
         pending.flush(0, &mut |r| rows.push(r));
         rows
+    }
+    #[test]
+    fn only_scoped_names_resolve_again_for_distinct_flow_facts() {
+        let caller = Symbol {
+            name: "caller".into(),
+            language: "JavaScript".into(),
+            parameter_names: Some(Box::new(["a".into(), "b".into()])),
+            ..Default::default()
+        };
+        let block = "ordinary(a); ordinary(b); run(a); run(b);";
+        let mut lookups = vec![];
+        scan(
+            &caller,
+            block,
+            |name| name == "run",
+            |_, offsets| {
+                lookups.push(offsets.to_vec());
+                vec![]
+            },
+            &mut |_| {},
+        );
+        assert_eq!(
+            lookups,
+            [
+                vec![0],
+                vec![block.find("run(a)").unwrap()],
+                vec![block.find("run(b)").unwrap()]
+            ]
+        );
     }
     #[test]
     fn caps_only_distinct_arguments_and_preserves_return_direction() {
