@@ -240,9 +240,11 @@ auto-generated notes on
   without calls crossing between them. Configs may contain comments and
   trailing commas. A leading `${configDir}` in an extended config names the
   extending config's folder. A solution config with `"files": []` defers to
-  the project it lists under `references` that contains the file. A config a
-  source depends on that cannot be parsed is reported as an
+  the project under `references` whose `files`, `include` and `exclude` list
+  the file. Selective builds still read the configs their sources need. A
+  config a source depends on that cannot be parsed is reported as an
   `E_TSCONFIG_PARSE` partial failure naming it, and its aliases are not used.
+  These changes apply to the default Rust engine.
 
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls

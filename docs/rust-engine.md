@@ -29,6 +29,12 @@ follows import aliases and package exports. These files and some
 `IMPORTS` and `CALLS` targets can differ under the Go fallback.
 The Rust snapshot fixtures pin these targets and their evidence.
 
+Rust takes TypeScript and JavaScript path aliases from the nearest
+`tsconfig.json` or `jsconfig.json`, reads them as JSON with comments,
+follows solution-config `references` and reports an unparseable config as
+`E_TSCONFIG_PARSE`. The Go fallback still uses only the repository-root
+config.
+
 Rust filters call-like text in SQL comments and literals, C
 prototypes and unreachable statements, Clojure quoted and discarded forms,
 and PHP first-class callable references. TypeScript dynamic imports in text

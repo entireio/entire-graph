@@ -375,10 +375,13 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send func(string, string) error) error {
 	read := cancellableReader(ctx, sc.read)
 	selected := make(map[string]bool)
-	var goPaths, rustPaths, dartPaths []string
+	var goPaths, rustPaths, dartPaths, jsPaths []string
 	for _, r := range p.pending {
 		if r.file == nil {
 			continue
+		}
+		if jsImporterExtension(filepath.Ext(r.path)) {
+			jsPaths = append(jsPaths, r.path)
 		}
 		switch r.language {
 		case "Go":
@@ -393,5 +396,16 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 			selected[r.path] = true
 		}
 	}
-	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, selected, read, send)
+	sent := make(map[string]bool)
+	once := func(path, source string) error {
+		if selected[path] || sent[path] {
+			return nil
+		}
+		sent[path] = true
+		return send(path, source)
+	}
+	if err := visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, selected, read, once); err != nil {
+		return err
+	}
+	return visitRustTSConfigs(ctx, jsPaths, read, once)
 }

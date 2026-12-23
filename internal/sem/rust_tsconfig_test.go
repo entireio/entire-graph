@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -99,5 +100,60 @@ func TestRustTSConfigUnreadableConfigIsAPartialFailure(t *testing.T) {
 		if r.Type == "IMPORTS" && r.Resolution == "import_resolved" {
 			t.Errorf("alias resolved through an unreadable config: %+v", r)
 		}
+	}
+}
+
+// A selective build keeps the configs out of the inventory. The host still
+// hands Rust every config the sources depend on, including JSONC parents
+// without an extension and referenced projects.
+func TestRustTSConfigSelectiveBuildReceivesConfigs(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	writeFile(t, repo, "tsconfig.json", `{ "files": [], /* solution */ "references": [ { "path": "./packages/admin/tsconfig.app.json" }, ], }`)
+	writeFile(t, repo, "config/base.json", `{ "compilerOptions": { "paths": { "@/*": ["${configDir}/src/*"] } } }`)
+	writeFile(t, repo, "packages/web/tsconfig.json", "{\n  /* web */ \"extends\": \"../../config/base\",\n}")
+	writeFile(t, repo, "packages/admin/tsconfig.app.json", `{ "extends": "../../config/base.json", "include": ["src"] }`)
+	var only []string
+	for _, pkg := range []string{"packages/web/", "packages/admin/"} {
+		writeFile(t, repo, pkg+"src/lib/format.ts", "export function formatMoney() {}\n")
+		writeFile(t, repo, pkg+"src/app/page.ts", "import { formatMoney } from \"@/lib/format\";\nexport function render() { formatMoney(); }\n")
+		only = append(only, pkg+"src/lib/format.ts", pkg+"src/app/page.ts")
+	}
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull, OnlyFiles: only})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := snapshot.Header.RepoKey
+	for _, pkg := range []string{"packages/web/", "packages/admin/"} {
+		importer, target := fileID(key, pkg+"src/app/page.ts"), fileID(key, pkg+"src/lib/format.ts")
+		found := false
+		for _, r := range snapshot.Relations {
+			if r.Type == "IMPORTS" && r.FromID == importer {
+				found = r.ToID == target && r.Resolution == "import_resolved"
+			}
+		}
+		if !found {
+			t.Errorf("%s: alias not resolved in a selective build: %+v", pkg, snapshot.Relations)
+		}
+	}
+}
+
+func TestStripJSONC(t *testing.T) {
+	t.Parallel()
+	for input, want := range map[string]string{
+		"\ufeff{\"a\": 1, // c\n}":            `{"a":1}`,
+		"{/* x\n y */\"a\": [1, 2,],}":        `{"a":[1,2]}`,
+		`{"u": "http://x/*y*/,}", "e": "\""}`: `{"e":"\"","u":"http://x/*y*/,}"}`,
+	} {
+		var value any
+		if err := json.Unmarshal([]byte(stripJSONC(input)), &value); err != nil {
+			t.Fatalf("%q: %v", input, err)
+		}
+		if got, _ := json.Marshal(value); string(got) != want {
+			t.Errorf("%q = %s, want %s", input, got, want)
+		}
+	}
+	if json.Valid([]byte(stripJSONC(`{"a": 1} /* open`))) {
+		t.Error("an unterminated block comment decoded")
 	}
 }

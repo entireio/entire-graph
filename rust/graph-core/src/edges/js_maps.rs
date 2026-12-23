@@ -15,6 +15,10 @@ struct Config {
     conditions: Option<Vec<String>>,
     // A solution-style config owns no sources and defers to these.
     references: Option<Vec<String>>,
+    // The sources the config lists through files, include and exclude.
+    files: Vec<String>,
+    include: Option<regex::Regex>,
+    exclude: Option<regex::Regex>,
     // Configs in the extends chain whose content is not valid JSONC.
     unreadable: Vec<String>,
 }
@@ -66,14 +70,20 @@ fn jsonc(input: &str) -> String {
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
                 let mut prev = ' ';
+                let mut closed = false;
                 for c in chars.by_ref() {
                     if c == '\n' {
                         out.push(c);
                     }
                     if prev == '*' && c == '/' {
+                        closed = true;
                         break;
                     }
                     prev = c;
+                }
+                // Keep an unterminated comment so that parsing fails.
+                if !closed {
+                    out.push_str("/*");
                 }
             }
             '}' | ']' => {
@@ -93,12 +103,45 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-// Whether a config at dir governs path, which it does for its whole subtree.
-fn governs(dir: &str, path: &str) -> bool {
-    dir.is_empty()
-        || path
-            .strip_prefix(dir)
-            .is_some_and(|rest| rest.starts_with('/'))
+// One regular expression for repository-relative tsconfig file patterns.
+// A last segment without a wildcard or a dot names a directory.
+fn globs<'a>(patterns: impl Iterator<Item = &'a str>) -> Option<regex::Regex> {
+    let mut alternatives = Vec::new();
+    for pattern in patterns.filter(|p| !p.is_empty()) {
+        let mut re = String::new();
+        let mut rest = pattern;
+        while let Some(c) = rest.chars().next() {
+            if let Some(tail) = rest.strip_prefix("**/") {
+                re.push_str("(?:[^/]*/)*");
+                rest = tail;
+                continue;
+            }
+            match c {
+                '*' => re.push_str("[^/]*"),
+                '?' => re.push_str("[^/]"),
+                _ => re.push_str(&regex::escape(&c.to_string())),
+            }
+            rest = &rest[c.len_utf8()..];
+        }
+        let last = file_name(pattern);
+        if !last.contains(['*', '?', '.']) {
+            re.push_str("(?:/.*)?");
+        }
+        alternatives.push(re);
+    }
+    if alternatives.is_empty() {
+        return None;
+    }
+    regex::Regex::new(&format!("^(?:{})$", alternatives.join("|"))).ok()
+}
+
+impl Config {
+    // Whether the config's files or include patterns list the source.
+    fn lists(&self, path: &str) -> bool {
+        self.files.iter().any(|f| f == path)
+            || (self.include.as_ref().is_some_and(|r| r.is_match(path))
+                && !self.exclude.as_ref().is_some_and(|r| r.is_match(path)))
+    }
 }
 
 pub(super) fn mapped(map: &Value, spec: &str, conditions: &[String]) -> Option<String> {
@@ -201,8 +244,8 @@ impl Loader<'_> {
                     .iter()
                     .filter_map(|r| r["path"].as_str())
                     .filter_map(|r| {
-                        let path = normalize(leaf_dir, r);
-                        if path.is_empty() {
+                        let path = clean(leaf_dir, r.trim());
+                        if path == ".." || path.starts_with("../") || r.trim().starts_with('/') {
                             None
                         } else if path.ends_with(".json") || self.exists(&path) {
                             Some(path)
@@ -216,6 +259,9 @@ impl Loader<'_> {
         let mut stack = vec![leaf.to_owned()];
         let mut seen = HashSet::new();
         let mut aliases = BTreeMap::new();
+        // files, include and exclude are each inherited whole, relative to
+        // the config that sets them.
+        let (mut files, mut include, mut exclude) = (None, None, None);
         while let Some(path) = stack.pop() {
             if !seen.insert(path.clone()) {
                 continue;
@@ -229,6 +275,21 @@ impl Loader<'_> {
                 None => continue,
             };
             let dir = directory(&path);
+            for (key, list) in [
+                ("files", &mut files),
+                ("include", &mut include),
+                ("exclude", &mut exclude),
+            ] {
+                if list.is_none() {
+                    *list = cfg[key].as_array().map(|values| {
+                        values
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(|s| setting(dir, leaf_dir, s))
+                            .collect::<Vec<_>>()
+                    });
+                }
+            }
             let opts = &cfg["compilerOptions"];
             if config.conditions.is_none() {
                 config.conditions = opts["customConditions"].as_array().map(|values| {
@@ -274,6 +335,13 @@ impl Loader<'_> {
                 stack.push(path);
             }
         }
+        // Without files or include, a config lists everything below it.
+        if files.is_none() && include.is_none() {
+            include = Some(vec![clean(leaf_dir, "**/*")]);
+        }
+        config.include = globs(include.iter().flatten().map(String::as_str));
+        config.exclude = globs(exclude.iter().flatten().map(String::as_str));
+        config.files = files.unwrap_or_default();
         // Resolve aliases only after the effective baseUrl is known.
         for (pat, (dir, targets)) in aliases {
             let root = config.base.as_deref().unwrap_or(&dir);
@@ -387,16 +455,16 @@ impl Maps {
         }
     }
 
-    // The deepest project a solution-style config references that contains
-    // path; the first listed wins a tie.
+    // The project a solution-style config references that lists path. The
+    // deepest config wins, then the first listed.
     fn referenced<'a>(&'a self, config: &'a Config, path: &str) -> Option<(&'a str, &'a Config)> {
         let mut best: Option<(&'a str, &'a Config)> = None;
         for reference in config.references.iter().flatten() {
-            let dir = directory(reference);
-            if !governs(dir, path) || best.is_some_and(|(b, _)| directory(b).len() >= dir.len()) {
+            let depth = directory(reference).len();
+            if best.is_some_and(|(b, _)| directory(b).len() >= depth) {
                 continue;
             }
-            if let Some(next) = self.configs.get(reference) {
+            if let Some(next) = self.configs.get(reference).filter(|c| c.lists(path)) {
                 best = Some((reference, next));
             }
         }
@@ -716,6 +784,12 @@ mod tests {
     }
 
     #[test]
+    fn unterminated_block_comments_are_not_valid_configs() {
+        assert!(parse(br#"{"compilerOptions":{}} /* open"#).is_err());
+        assert!(parse(b"{} /* closed */").is_ok());
+    }
+
+    #[test]
     fn the_nearest_config_governs_each_source() {
         let package = r#"{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#;
         let maps = Maps::new(&inventory(&[
@@ -832,6 +906,50 @@ mod tests {
         ]));
         assert_eq!(
             alias_target(&maps, "src/a.ts", "@/x").as_deref(),
+            Some("src/x")
+        );
+        // Sibling projects in one folder split sources by files, include and
+        // exclude, whatever the order of the references.
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"files":[],"references":[{"path":"./tsconfig.node.json"},{"path":"./tsconfig.app.json"},{"path":"./tsconfig.spec.json"}]}"#,
+            ),
+            (
+                "tsconfig.node.json",
+                r#"{"files":["vite.config.ts"],"compilerOptions":{"paths":{"@/*":["./node/*"]}}}"#,
+            ),
+            (
+                "tsconfig.app.json",
+                r#"{"include":["src"],"exclude":["src/**/*.spec.ts"],"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#,
+            ),
+            (
+                "tsconfig.spec.json",
+                r#"{"extends":"./tsconfig.app.json","include":["src/**/*.spec.ts"],"exclude":[],"compilerOptions":{"paths":{"@/*":["./spec/*"]}}}"#,
+            ),
+        ]));
+        for (path, want) in [
+            ("vite.config.ts", Some("node/x")),
+            ("src/main.ts", Some("src/x")),
+            ("src/deep/view.tsx", Some("src/x")),
+            ("src/main.spec.ts", Some("spec/x")),
+            ("scripts/tool.ts", None),
+        ] {
+            assert_eq!(alias_target(&maps, path, "@/x").as_deref(), want, "{path}");
+        }
+        // A nested solution config may reference the repository-root project.
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#,
+            ),
+            (
+                "apps/web/tsconfig.json",
+                r#"{"files":[],"references":[{"path":"../.."},{"path":"../../.."}]}"#,
+            ),
+        ]));
+        assert_eq!(
+            alias_target(&maps, "apps/web/main.ts", "@/x").as_deref(),
             Some("src/x")
         );
         // Reference cycles end.
