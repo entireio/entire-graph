@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "da565aa68c05",
+  "strategy": "manual-commit",
+  "branch": "codex/3437-verilog",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/sem/companion_install_test.go",
+    "internal/sem/language_matrix_test.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "internal/sem/testdata/rust-provider.ndjson.golden",
+    "internal/sem/testdata/rust-streams.golden",
+    "internal/sem/testdata/rust-vue-helpdesk.ndjson.golden",
+    "internal/sem/verilog_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/da/565aa68c05/0/metadata.json",
+      "transcript": "/da/565aa68c05/0/full.jsonl",
+      "compact_transcript": "/da/565aa68c05/0/transcript.jsonl",
+      "content_hash": "/da/565aa68c05/0/content_hash.txt",
+      "prompt": "/da/565aa68c05/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 39350,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1015144,
+    "output_tokens": 1412,
+    "api_call_count": 8,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 449,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 417,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
