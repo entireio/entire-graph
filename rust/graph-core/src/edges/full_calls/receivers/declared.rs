@@ -7,7 +7,7 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
     python_globals: HashMap<String, Vec<(&'a str, String)>>,
     pub(super) properties: HashMap<&'a str, HashMap<String, String>>,
     constants: HashMap<&'a str, HashSet<String>>,
-    traits: HashMap<&'a str, Vec<String>>,
+    pub(super) traits: HashMap<&'a str, Vec<String>>,
     late_static: HashSet<&'a str>,
     params: HashMap<&'a str, variables::Types>,
 }

@@ -40,6 +40,13 @@ fn check_resolution(
     // pair of IDs. A qualified static call can precede type inference.
     let mut seen = HashSet::new();
     crate::edges::resolve(&inv, &mut |r| {
+        if language == "Kotlin" {
+            assert!(
+                !matches!(r.kind.as_str(), "EXTENDS" | "INHERITS" | "OVERRIDES"),
+                "{}",
+                r.kind
+            );
+        }
         if r.kind == "CALLS" && seen.insert(crate::edge_key(&r)) {
             edges.push((
                 symbols.get(r.from_id.as_str()).copied().unwrap_or(""),
@@ -282,7 +289,8 @@ open class Parent {
 class Wrong {
  fun hit(){}
 }
-class Job(val cb: Wrong = Wrong()): Parent() {
+interface Marker
+class Job(val cb: Wrong = Wrong()): Marker, Parent() {
  override fun hit(){ super.hit() }
 }
 "#,
@@ -460,12 +468,17 @@ fn php_inherited_properties_and_concatenation() {
 <?php
 class Worker { function hit() {} }
 class Wrong { function hit() {} }
+trait HasWorker {
+    protected Worker $member;
+}
 class BaseJob {
+    use HasWorker;
     protected Worker $worker;
     protected WorkerFactory $factory;
 }
 class Job extends BaseJob {
     function inherited(){ $this->worker->hit(); }
+    function fromTrait(){ $this->member->hit(); }
     function generated(){ $this->factory->create()->hit(); }
     function concat(Worker $item){ return "prefix" . $item->hit(); }
 }
@@ -473,6 +486,7 @@ class Job extends BaseJob {
         )],
         &[
             ("Job.inherited", "Worker.hit"),
+            ("Job.fromTrait", "Worker.hit"),
             ("Job.generated", "Worker.hit"),
             ("Job.concat", "Worker.hit"),
         ],

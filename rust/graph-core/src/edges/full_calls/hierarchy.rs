@@ -67,7 +67,10 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
             let signature = strip_generics(&symbol.signature);
             if let Some(pos) = routes::delimiter(&signature, ':') {
                 if let Some((parent, _)) = signature[pos + 1..].split_once('(') {
-                    add(parent, true)
+                    // Interfaces may precede the one superclass constructor.
+                    if let Some(ty) = parent.rsplit(',').next() {
+                        add(ty, true);
+                    }
                 }
             }
         }
@@ -323,6 +326,14 @@ impl<'a> Index<'a> {
                             .find(|s| compatible(&from.language, &s.language))
                             .filter(|s| s.id != from.id)
                     });
+                // Kotlin only needs the superclass for super.method(). Do
+                // not expose delegation as inheritance or override records.
+                if from.language == "Kotlin" {
+                    if let Some(to) = to.filter(|s| s.kind == "class") {
+                        index.parent.entry(&from.id).or_insert(&to.id);
+                    }
+                    continue;
+                }
                 if let Some(to) = to {
                     if from.language != "Rust" {
                         if extends {
