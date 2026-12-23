@@ -50,6 +50,11 @@ var rustSourceExtensions = map[string]string{
 }
 
 func rustExtensions() map[string]string {
+	// Language discovery can run on a cache hit. The pinned release
+	// identity already establishes which companion would run.
+	if pinnedCompanionDigest() != nil {
+		return rustSourceExtensions
+	}
 	if path, err := rustEnginePath(); err == nil && path != "" {
 		return rustSourceExtensions
 	}

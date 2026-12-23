@@ -25,9 +25,7 @@ versions are no longer running.
 Rust recognizes `.mjs`, `.cjs`, `.mts`, `.cts` and `.pyi` files and
 follows import aliases and package exports. These files and some
 `IMPORTS` and `CALLS` targets can differ under the Go fallback.
-`TestRustMixedLanguageWorkerOrder` checks these edges for each engine
-and compares the remaining records.
-
+The Rust snapshot fixtures pin these targets and their evidence.
 
 ## Build and verify
 

@@ -95,13 +95,6 @@ function OverloadApp() { return <Overloaded/> }
 						checkJSXCalls(t, repo, ext, profile)
 					}
 					assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
-					assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile},
-						barrel("barrel.js", "library"+ext),
-						barrel("barrel.js", "other.js"),
-						barrel("forward.js", "library"+ext),
-						barrel("forward.js", "Card"+ext),
-						barrel("inline"+ext, "other.js"),
-					)
 				})
 			}
 		})

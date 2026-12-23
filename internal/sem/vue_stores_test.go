@@ -182,9 +182,6 @@ function blocked(useAccount) { useAccount() }
 		t.Run(string(profile), func(t *testing.T) {
 			opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
 			assertSnapshotWorkerOrder(t, repo, opts)
-			assertRustSnapshotParity(t, repo, opts,
-				barrel("barrel.ts", "cart.ts"),
-			)
 			if profile == ProfileSyntaxOnly {
 				return
 			}

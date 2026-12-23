@@ -286,9 +286,6 @@ export function run() { get(); widget(); absent() }
 		t.Run(string(profile), func(t *testing.T) {
 			opts.Profile = profile
 			assertSnapshotWorkerOrder(t, repo, opts)
-			assertRustSnapshotParity(t, repo, opts,
-				barrel("src/barrel.ts", "src/implementation.ts"),
-			)
 		})
 	}
 }

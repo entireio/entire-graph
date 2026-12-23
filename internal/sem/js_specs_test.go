@@ -12,20 +12,6 @@ func TestVueSpecCoverage(t *testing.T) {
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
 			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
-			assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile},
-				barrel("barrel.ts", "models.ts"),
-				barrel("barrel.ts", "other/models.ts"),
-				barrel("priority.ts", "models.ts"),
-				barrel("priority.ts", "other/models.ts"),
-				barrel("clauses.js", "fallback.js"),
-				barrel("clauses.js", "subject.js"),
-				barrel("renamed.js", "Panel.vue"),
-				barrel("renamed.js", "models.ts"),
-				barrel("renamed.js", "other/models.ts"),
-				barrel("renamed.js", "clauses.js"),
-				barrel("renamed.js", "subject.js"),
-				barrel("renamed.js", "plain.js"),
-			)
 		})
 	}
 	snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})

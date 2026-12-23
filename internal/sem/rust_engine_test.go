@@ -10,6 +10,13 @@ import (
 )
 
 func TestRustSourceExtensions(t *testing.T) {
+	oldDigest, oldCompanion := releaseDigest, releaseCompanion
+	t.Cleanup(func() { releaseDigest, releaseCompanion = oldDigest, oldCompanion })
+	releaseDigest = []byte("release")
+	releaseCompanion = func() (string, error) {
+		t.Fatal("extension discovery tried to install the release companion")
+		return "", nil
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -18,7 +25,14 @@ func TestRustSourceExtensions(t *testing.T) {
 		engine, binary string
 		enabled        bool
 	}{
-		{"", exe, true}, {"go", exe, false}, {"rust", exe, true}, {"rust", filepath.Join(t.TempDir(), "missing"), false}, {"rust", "./standalone-graph", false},
+		{"", "", true},
+		{"rust", "", true},
+		{"go", "", false},
+		{"", exe, true},
+		{"go", exe, false},
+		{"rust", exe, true},
+		{"rust", filepath.Join(t.TempDir(), "missing"), false},
+		{"rust", "./standalone-graph", false},
 	} {
 		engine := tc.engine
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", tc.binary)
