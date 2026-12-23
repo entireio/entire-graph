@@ -204,9 +204,16 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
     };
     if !re!(r"\b(?:HandleFunc|Handle|MethodFunc|Method|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CONNECT|TRACE|Get|Post|Put|Patch|Delete|Head|Options|Connect|Trace|Any|All|Group|Route|Mount|PathPrefix|StripPrefix)\s*\(").is_match(src){return}
     let mut parser = Parser::new(unsafe { tree_sitter_go() });
-    let Some(tree) = parser.parse(&f.content) else {
+    let Some(mut tree) = parser.parse(&f.content) else {
         return;
     };
+    // A grammar gap in new(expr) must not mask unrelated calls as malformed.
+    // Keep the original tree for conservative recovery on real parse errors.
+    if unsafe { ts_tree_root_node(tree.0) }.has_error() {
+        if let Some(retry) = super::go_gap::retry_new_expression(&f.content) {
+            tree = retry;
+        }
+    }
     let mut pending = vec![(unsafe { ts_tree_root_node(tree.0) }, src.len(), 0usize)];
     let mut routers = Routers::default();
     let mut budget = (1usize << 21) + 64 * src.len();

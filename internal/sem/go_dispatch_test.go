@@ -49,6 +49,14 @@ func new(any) Product {return Product{}}
 	writeFile(t, repo, "dispatch/shadow/use.go", `package shadow
 func CustomNew() { p := new(nil); p.Work() }
 `)
+	// The pinned grammar recovers new(2) as an error. Preserve unrelated
+	// builtin calls in this file without treating the parameter as a builtin.
+	writeFile(t, repo, "dispatch/new_expr.go", `package dispatch
+func AlongsideShadow() { p := new(Primary); p.Run(1) }
+// Group also activates the route scanner, which must not mask the file.
+func Group() { new(Primary).Reset() }
+func ShadowedExpr(new func(int) *Backup) { p := new(2); p.Run(1) }
+`)
 	writeFile(t, repo, "dispatch/worker.go", `package dispatch
 type Runner interface { Run(int) error }
 type Source interface { Item() Primary; Pointer() (p *Primary) }
@@ -228,6 +236,7 @@ func TestGoDispatch(t *testing.T) {
 		"GroupedFactory": "Primary.Run", "NestedFactory": "Primary.Run", "QualifiedFactory": "Primary.Run",
 		"GroupedReceiver": "Primary.Run", "GroupedConversion": "Value.Read",
 		"GroupedPointerConversion": "Primary.Reset", "GroupedGeneric": "Box[T.Grow",
+		"AlongsideShadow": "Primary.Run", "Group": "Primary.Reset",
 		"BuiltinNew": "Primary.Run", "BuiltinNewPointer": "Primary.Reset", "CustomNew": "Product.Work",
 		"Local": "Primary.Reset", "Holder.Fields": "Backup.Run",
 		"Many": "Sender.Send", "Qualified": "Primary.Run", "Factory": "Primary.Run",

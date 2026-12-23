@@ -130,15 +130,22 @@ impl Dispatch {
             return;
         };
         let mut parser = Parser::new(unsafe { tree_sitter_go() });
-        let Some(tree) = parser.parse(src.as_bytes()) else {
+        let Some(mut tree) = parser.parse(src.as_bytes()) else {
             return;
         };
+        // The pinned grammar assumes new takes a type, even when shadowed.
+        // Reuse the value scanner's retry so new(expr) cannot hide other calls.
+        if unsafe { ts_tree_root_node(tree.0) }.has_error() {
+            let Some(retry) = go_gap::retry_new_expression(src.as_bytes()) else {
+                return;
+            };
+            tree = retry;
+        }
         let root = unsafe { ts_tree_root_node(tree.0) };
-        if root.has_error()
-            || !root
-                .children()
-                .iter()
-                .any(|node| node.ty() == b"package_clause")
+        if !root
+            .children()
+            .iter()
+            .any(|node| node.ty() == b"package_clause")
         {
             return;
         }
