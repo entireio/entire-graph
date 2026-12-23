@@ -1159,3 +1159,156 @@ begin end.";
         vec![("TChild.Run".into(), "TWorker.Execute".into()); 2]
     );
 }
+
+#[test]
+fn with_fields_precede_outer_receivers_and_respect_scope_exit() {
+    let source = r"program App;
+type
+  TOuter = class procedure Execute; end;
+  TWorker = class procedure Execute; end;
+  TController = class Worker: TWorker; property Service: TWorker read Worker; end;
+  TUnknown = class Worker: Missing; end;
+  TEmpty = class end;
+  TMain = class Worker: TOuter; procedure Run; end;
+procedure TMain.Run;
+var C: TController; Unknown: TUnknown; Empty: TEmpty; Worker: TOuter;
+begin
+  with C do begin
+    Worker.Execute;
+    Self.Worker.Execute;
+    with Empty do Worker.Execute;
+    with Unknown do Worker.Execute;
+    with Worker do Execute;
+    Service.Execute;
+  end;
+  Worker.Execute;
+  with Unknown do Worker.Execute;
+  with Unknown, C do Worker.Execute;
+end;
+begin end.";
+    let mut inv = workspace(&[("app.dpr", source)]);
+    for full in [false, true] {
+        inv.full = full;
+        let calls = links(&inv, "CALLS");
+        let targets = calls
+            .iter()
+            .map(|(_, target)| target.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            targets,
+            [
+                "TWorker.Execute",
+                "TOuter.Execute",
+                "TWorker.Execute",
+                "TWorker.Execute",
+                "TWorker.Execute",
+                "TOuter.Execute",
+                "TWorker.Execute"
+            ],
+            "full={full}"
+        );
+    }
+}
+
+#[test]
+fn with_fields_use_declaring_unit_across_inheritance_and_stop_at_cycles() {
+    let workers =
+        "unit Workers; interface type TWorker = class procedure Execute; end; implementation end.";
+    let base = "unit Base; interface uses Workers; type TBase = class Worker: TWorker; property Service: TWorker read Worker; end; implementation end.";
+    let child = "unit Controllers; interface uses Base; type TController = class(TBase) end; implementation end.";
+    let app = r"program App;
+uses Controllers, Base;
+type TWorker = class procedure Execute; end;
+  TA = class(TB) end;
+  TB = class(TA) end;
+procedure Run(C: TController; B: TBase; Cycle: TA; Worker: TWorker);
+begin
+  with C do Worker.Execute;
+  with B do Service.Execute;
+  with C do with Service do Execute;
+  with Cycle do Worker.Execute;
+  Worker.Execute;
+end;
+begin end.";
+    let inv = workspace(&[
+        ("app.dpr", app),
+        ("controllers.pas", child),
+        ("base.pas", base),
+        ("workers.pas", workers),
+    ]);
+    let project = Project::new(&inv);
+    let mut calls = vec![];
+    project.scan(&inv.files[0], &mut |edge| {
+        if edge.kind == "CALLS" {
+            calls.push(edge.to_id);
+        }
+    });
+    let worker = |i: usize| {
+        inv.files[i]
+            .symbols
+            .iter()
+            .find(|s| s.qualified_name == "TWorker.Execute")
+            .unwrap()
+            .id
+            .clone()
+    };
+    assert_eq!(calls, [worker(3), worker(3), worker(3), worker(0)]);
+}
+
+#[test]
+fn inherited_form_handlers_obey_overrides_ambiguity_and_cycles() {
+    let base = r"unit Base;
+interface
+type TBase = class
+  procedure HandleClick;
+  procedure HandleShow;
+  procedure HandleClose;
+end;
+implementation
+end.";
+    let child = r"unit Views;
+interface
+uses Base;
+type TMiddle = class(TBase) end;
+  TChild = class(TMiddle)
+    procedure HandleShow;
+    procedure HandleClose(i:Integer); overload;
+    procedure HandleClose(s:String); overload;
+  end;
+  TA = class(TB) end;
+  TB = class(TA) end;
+implementation
+end.";
+    let mut inv = workspace(&[
+        ("base.pas",base), ("views.pas",child),
+        ("views.dfm","inherited View: TChild\n OnClick = handleCLICK\n OnShow = HandleShow\n OnClose = HandleClose\nend"),
+        ("cycle.lfm","inherited Cycle: TA\n OnClick = HandleClick\nend"),
+    ]);
+    for full in [false, true] {
+        inv.full = full;
+        let calls = links(&inv, "CALLS");
+        let targets = calls
+            .iter()
+            .map(|(_, target)| target.as_str())
+            .collect::<Vec<_>>();
+        if full {
+            assert_eq!(targets, ["TBase.HandleClick", "TChild.HandleShow"]);
+        } else {
+            assert_eq!(targets, ["TChild.HandleShow"]);
+        }
+    }
+}
+
+#[test]
+fn ambiguous_with_field_type_does_not_fall_back_to_a_local_receiver() {
+    let inv = workspace(&[
+        ("first.pas", "unit First; interface type TWorker = class procedure Execute; end; implementation end."),
+        ("second.pas", "unit Second; interface type TWorker = class procedure Execute; end; implementation end."),
+        ("controller.pas", "unit Controller; interface uses First, Second; type TController = class Worker: TWorker; end; implementation end."),
+        ("app.dpr", "program App; uses Controller; type TOuter = class procedure Execute; end; procedure Test(C: TController; Worker: TOuter); begin with C do Worker.Execute; Worker.Execute; end; begin end."),
+    ]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [("Test".into(), "TOuter.Execute".into())]
+    );
+}

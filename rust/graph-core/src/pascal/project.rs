@@ -8,16 +8,22 @@ pub(crate) struct Project<'a> {
     full: bool,
     units: HashMap<String, Option<&'a File>>,
     classes: HashMap<String, Vec<&'a File>>,
-    base_fields: HashMap<&'a str, HashMap<String, Option<&'a Symbol>>>,
+    field_types: HashMap<&'a str, HashMap<String, Option<&'a Symbol>>>,
     bases: HashMap<&'a str, &'a Symbol>,
     names: HashMap<&'a str, HashMap<String, Option<&'a Symbol>>>,
 }
 
-// Preserve the defining unit for inherited fields. The caller may have
-// its own unrelated type with exactly the same name.
+// Resolve field types in the declaring unit. Locals still use the
+// caller's lexical type scope.
 enum Receiver<'a> {
     Named(String),
-    Inherited(Option<&'a Symbol>),
+    Declared(Option<&'a Symbol>),
+}
+
+enum Member<'a> {
+    Field(Option<&'a Symbol>),
+    Method(&'a Symbol),
+    Hidden,
 }
 
 fn insert_unique<'a, T>(map: &mut HashMap<String, Option<&'a T>>, name: String, item: &'a T) {
@@ -82,10 +88,9 @@ impl<'a> Project<'a> {
             for f in files.clone() {
                 p.index_bases(f);
             }
-            let parents: HashSet<_> = p.bases.values().map(|s| s.id.as_str()).collect();
-            for f in files {
-                p.index_base_fields(f, &parents);
-            }
+        }
+        for f in files {
+            p.index_fields(f);
         }
         p
     }
@@ -133,20 +138,29 @@ impl<'a> Project<'a> {
         }
     }
 
-    fn index_base_fields(&mut self, f: &'a File, parents: &HashSet<&str>) {
+    fn index_fields(&mut self, f: &'a File) {
         let mut imports = None;
-        for class in f.symbols.iter().filter(|s| parents.contains(s.id.as_str())) {
-            let Some(bytes) = f
-                .content
-                .get(class.source_start_byte..class.source_end_byte)
-            else {
+        let text = String::from_utf8_lossy(&f.content);
+        let mut file_tokens = None;
+        for class in f
+            .symbols
+            .iter()
+            .filter(|s| matches!(s.kind.as_str(), "class" | "record" | "interface"))
+        {
+            let ts = file_tokens.get_or_insert_with(|| tokens(&text).collect::<Vec<_>>());
+            let start = ts.partition_point(|t| t.offset < class.source_start_byte);
+            let end = ts.partition_point(|t| t.offset < class.source_end_byte);
+            if start >= end {
                 continue;
-            };
-            let text = String::from_utf8_lossy(bytes);
-            let ts: Vec<_> = tokens(&text).collect();
+            }
             let mut fields = HashMap::new();
-            for (name, ty) in member_bindings(&ts) {
-                let ty = self.base_name(class, ty);
+            for (name, ty) in member_bindings(&ts[start..end]) {
+                let nested = format!("{}.{ty}", class.qualified_name.to_lowercase());
+                let ty = if self.names[f.path.as_str()].contains_key(&nested) {
+                    nested
+                } else {
+                    self.base_name(class, ty)
+                };
                 let ty = if let Some(local) = self.names[f.path.as_str()].get(&ty) {
                     *local
                 } else {
@@ -161,7 +175,7 @@ impl<'a> Project<'a> {
                     ty.filter(|s| matches!(s.kind.as_str(), "class" | "record" | "interface")),
                 );
             }
-            self.base_fields.insert(&class.id, fields);
+            self.field_types.insert(&class.id, fields);
         }
     }
 
@@ -178,40 +192,60 @@ impl<'a> Project<'a> {
             .collect()
     }
 
-    fn inherited_field(&self, mut base: Option<&'a Symbol>, name: &str) -> Option<Receiver<'a>> {
-        let mut seen = HashSet::new();
-        while let Some(class) = base {
-            if !seen.insert(class.id.as_str()) {
-                break;
-            }
-            if let Some(ty) = self.base_fields.get(class.id.as_str())?.get(name) {
-                // An unknown field type still hides names in earlier ancestors.
-                return Some(Receiver::Inherited(*ty));
-            }
-            if self.names[class.file_path.as_str()]
-                .contains_key(&format!("{}.{name}", class.qualified_name.to_lowercase()))
-            {
-                break;
-            }
-            base = self.bases.get(class.id.as_str()).copied();
-        }
-        None
-    }
-
-    fn method(&self, caller: &str, mut class: &'a Symbol, name: &str) -> Option<&'a Symbol> {
+    // A field, an ambiguous override or a cycle blocks fallback to an
+    // unrelated member. Only a genuine miss permits the next WITH scope.
+    fn member(&self, caller: &str, mut class: &'a Symbol, name: &str) -> Option<Member<'a>> {
         let mut seen = HashSet::new();
         loop {
+            if let Some(ty) = self
+                .field_types
+                .get(class.id.as_str())
+                .and_then(|fields| fields.get(name))
+            {
+                return Some(Member::Field(*ty));
+            }
             let key = format!("{}.{name}", class.qualified_name.to_lowercase());
             if let Some(hit) = self.names.get(class.file_path.as_str())?.get(&key) {
-                // An ambiguous override still hides the ancestor's method.
-                return hit.filter(|s| s.kind == "method" && (s.file_path == caller || !s.local));
+                return Some(match hit {
+                    Some(s) if s.kind == "method" && (s.file_path == caller || !s.local) => {
+                        Member::Method(s)
+                    }
+                    _ => Member::Hidden,
+                });
             }
             let base = self.bases.get(class.id.as_str())?;
             if !seen.insert(class.id.as_str()) {
-                return None;
+                return Some(Member::Hidden);
             }
             class = base;
         }
+    }
+
+    fn method(&self, caller: &str, class: &'a Symbol, name: &str) -> Option<&'a Symbol> {
+        match self.member(caller, class, name)? {
+            Member::Method(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    fn with_member(
+        &self,
+        caller: &str,
+        scopes: &[(usize, Option<&'a Symbol>)],
+        name: &str,
+    ) -> Option<Member<'a>> {
+        for (depth, (_, receiver)) in scopes.iter().rev().enumerate() {
+            if depth >= 64 {
+                return Some(Member::Hidden);
+            }
+            let Some(class) = receiver else {
+                return Some(Member::Hidden);
+            };
+            if let Some(member) = self.member(caller, class, name) {
+                return Some(member);
+            }
+        }
+        None
     }
 
     fn visible(
@@ -277,12 +311,8 @@ impl<'a> Project<'a> {
         }
         for w in ts.windows(3) {
             if w[0].text.to_ascii_lowercase().starts_with("on") && w[1].is("=") && w[2].ident() {
-                if let Some(to) =
-                    self.lookup(&file.path, &format!("{class}.{}", w[2].text.to_lowercase()))
-                {
-                    if to.kind == "method" {
-                        emit(link(form, to, "CALLS", w[0], "Pascal form event handler"));
-                    }
+                if let Some(to) = self.method(&file.path, target, &w[2].text.to_lowercase()) {
+                    emit(link(form, to, "CALLS", w[0], "Pascal form event handler"));
                 }
             }
         }
@@ -332,16 +362,9 @@ impl<'a> Project<'a> {
             emit(r);
         }
         let find = |name: &str| self.visible(&f.path, &imports, name);
-        let member = |ty: &str, method: &str| {
-            if let Some(class) = find(ty).filter(|s| s.kind == "class") {
-                self.method(&f.path, class, method)
-            } else {
-                find(&format!("{ty}.{method}"))
-            }
-        };
         // A class field belongs only to that class. Parameter and local
         // declarations shadow fields and file globals in their own routine.
-        let mut fields = HashMap::new();
+        let mut local_types = HashSet::new();
         let mut globals = HashMap::new();
         let mut bodies = vec![];
         let mut root = None;
@@ -368,7 +391,7 @@ impl<'a> Project<'a> {
                     continue;
                 }
                 "class" | "interface" | "record" => {
-                    fields.insert(s.qualified_name.to_lowercase(), member_bindings(block));
+                    local_types.insert(s.qualified_name.to_lowercase());
                     if let Some(open) = base_start(block).filter(|_| self.full) {
                         let mut j = open + 2;
                         while j < block.len() && block[j].ident() {
@@ -441,36 +464,45 @@ impl<'a> Project<'a> {
             let local = |name: &str| scopes.iter().rev().find_map(|(_, vars)| vars.get(name));
             let scope = from.qualified_name.to_lowercase();
             let mut owner = scope.as_str();
-            while !owner.is_empty() && !fields.contains_key(owner) {
+            while !owner.is_empty() && !local_types.contains(owner) {
                 owner = owner.rsplit_once('.').map_or("", |p| p.0);
             }
             // Resolve a short nested type relative to the current class
             // before trying unit-level types with the same spelling.
-            let member = |ty: &str, name: &str| {
+            let class = |ty: &str| {
                 let mut parent = owner;
                 while !parent.is_empty() && !ty.contains('.') {
                     let qualified = format!("{parent}.{ty}");
-                    if fields.contains_key(&qualified) {
-                        return member(&qualified, name);
+                    if local_types.contains(&qualified) {
+                        return find(&qualified);
                     }
                     parent = parent.rsplit_once('.').map_or("", |p| p.0);
                 }
-                member(ty, name)
+                find(ty).filter(|s| matches!(s.kind.as_str(), "class" | "interface" | "record"))
             };
-            let base = self
-                .lookup(&f.path, owner)
-                .and_then(|class| self.bases.get(class.id.as_str()));
-            let field = |name: &str| {
-                fields
-                    .get(owner)?
-                    .get(name)
-                    .cloned()
-                    .map(Receiver::Named)
-                    .or_else(|| self.inherited_field(base.copied(), name))
+            let member = |ty: &str, name: &str| {
+                if let Some(target) = class(ty) {
+                    self.method(&f.path, target, name)
+                } else {
+                    find(&format!("{ty}.{name}"))
+                }
             };
-            let receiver = |name: &str| {
+            let enclosing = self.lookup(&f.path, owner);
+            let base = enclosing.and_then(|class| self.bases.get(class.id.as_str()));
+            let field = |name: &str| match self.member(&f.path, enclosing?, name)? {
+                Member::Field(ty) => Some(Receiver::Declared(ty)),
+                Member::Hidden => Some(Receiver::Declared(None)),
+                Member::Method(_) => None,
+            };
+            let receiver = |name: &str, scopes: &[(usize, Option<&'a Symbol>)]| {
                 if let Some(name) = name.strip_prefix("self.") {
                     return field(name);
+                }
+                if let Some(hit) = self.with_member(&f.path, scopes, name) {
+                    return Some(Receiver::Declared(match hit {
+                        Member::Field(ty) => ty,
+                        _ => None,
+                    }));
                 }
                 local(name)
                     .cloned()
@@ -480,9 +512,9 @@ impl<'a> Project<'a> {
             };
             let resolve = |ty: &Receiver<'a>, name: &str| match ty {
                 Receiver::Named(ty) => member(ty, name),
-                Receiver::Inherited(ty) => ty.and_then(|class| self.method(&f.path, class, name)),
+                Receiver::Declared(ty) => ty.and_then(|class| self.method(&f.path, class, name)),
             };
-            let mut withs = Vec::<(usize, Option<Receiver>)>::new();
+            let mut withs = Vec::new();
             let mut limits = None;
             let mut pending_with = None;
             let mut i = begin + 1;
@@ -522,9 +554,20 @@ impl<'a> Project<'a> {
                             } else if raw == "self" {
                                 Some(Receiver::Named(owner.to_owned()))
                             } else {
-                                receiver(&raw)
+                                receiver(&raw, &withs)
                             };
-                            withs.push((limit, ty));
+                            let target = ty.and_then(|receiver| match receiver {
+                                Receiver::Named(name) => class(&name),
+                                Receiver::Declared(ty) => ty,
+                            });
+                            // A nested receiver of the same type contributes
+                            // exactly the same members as the active scope.
+                            // Do not spend the lookup budget on duplicates.
+                            if !withs.last().is_some_and(|(end, previous)| {
+                                *end >= limit && previous.map(|s| &s.id) == target.map(|s| &s.id)
+                            }) {
+                                withs.push((limit, target));
+                            }
                         }
                         continue;
                     }
@@ -566,38 +609,18 @@ impl<'a> Project<'a> {
                 } else if let Some((object, method)) = name.rsplit_once('.') {
                     if object == "self" {
                         member(owner, method)
-                    } else if let Some(ty) = receiver(object) {
+                    } else if let Some(ty) = receiver(object, &withs) {
                         resolve(&ty, method)
                     } else if object.starts_with("self.") {
                         None
                     } else {
                         member(object, method)
                     }
-                } else if let Some(target) =
-                    withs.iter().rev().enumerate().find_map(|(depth, (_, ty))| {
-                        // Bound lookup as well as statement discovery. Beyond the
-                        // parser's nesting budget, leave a miss unresolved.
-                        if depth >= 64 {
-                            return Some(None);
-                        }
-                        // A known receiver without this member permits lookup in
-                        // the next scope. An unknown receiver or field blocks it.
-                        let Some(ty) = ty else { return Some(None) };
-                        if let Some(target) = resolve(ty, &name) {
-                            return Some(Some(target));
-                        }
-                        let Receiver::Named(ty) = ty else {
-                            return Some(None);
-                        };
-                        if self.names[f.path.as_str()].contains_key(&format!("{ty}.{name}"))
-                            || !fields.get(ty).is_some_and(|vars| !vars.contains_key(&name))
-                        {
-                            return Some(None);
-                        }
-                        None
-                    })
-                {
-                    target
+                } else if let Some(hit) = self.with_member(&f.path, &withs, &name) {
+                    match hit {
+                        Member::Method(s) => Some(s),
+                        _ => None,
+                    }
                 } else if local(&name).is_some() {
                     None
                 } else {
