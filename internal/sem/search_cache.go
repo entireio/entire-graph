@@ -82,7 +82,10 @@ import (
 // v55 retires snapshots with missing or incorrect Jest and Vitest TESTS edges.
 // v56 retires false calls to shadowed JavaScript and TypeScript imports.
 // v57 includes corrected Go dispatch paths and the TESTS feature in the header.
-const searchSnapshotCacheVersion = "search-snapshot-v57-" + IdentityRevision
+// v58 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules,
+// marks every function in such a module as a test or test support, and limits
+// an inner #![cfg(test)] in an inline module to that module.
+const searchSnapshotCacheVersion = "search-snapshot-v58-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`

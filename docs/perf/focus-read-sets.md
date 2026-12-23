@@ -40,9 +40,11 @@ Load at `:155-161`; answer built by `buildNeighborResponseFromReader` `:335-499`
 | `--depth 2` | `:475-490` | **no second hop**: paths are the product of the focus's hop-1 incoming and outgoing edges |
 | Call sites | `annotateNeighborCallSites` `:532-563`, `callEvidenceSpan` `callsite.go:276` | incoming call-family edges' `Evidence` (span and written callee), source through the reader |
 
-Hop walk: hop 1 only, the requested relation type (plus `CONSTRUCTS` for
-`CALLS`), `In` unless `--direction out`, `Out` unless `--direction in`. No
-containment reads.
+Hop walk: hop 1, the requested relation type (plus `CONSTRUCTS` for
+`CALLS`), `In` unless `--direction out`, `Out` unless `--direction in`; then
+a terminal hop of outgoing `TESTS` from the symbols hop 1 reached, which
+`markTestScopedEndpoints` reads to classify test-scope endpoints (a Rust
+`#[cfg(test)]` module). No containment reads.
 
 ## impact (`impact.go`)
 
@@ -62,6 +64,9 @@ Load at `:183`; answer built by `buildImpactResponseFromReader` `:367-633`.
 
 Hop walk: hop 1 is call family + type family + `DATA_FLOWS`, both directions.
 Hop 2 (depth 2 only) is incoming call family only, from the hop-1 callers.
+Each caller hop is followed by a terminal hop of outgoing `TESTS` from the
+callers it reached, which `markTestScopedEndpoints` reads to tell test callers
+from production callers.
 `FILE_CHANGES_WITH` is never a hop: the focus file's co-change edges come from
 the post-load history splice, which covers every file.
 

@@ -93,11 +93,16 @@ func symbolResolvesExactly(snapshot sem.ProviderSnapshot, symbol, file string, l
 var (
 	impactCallTypes  = []string{"CALLS", "CONSTRUCTS", "ASYNC_CALLS"}
 	impactTouchTypes = []string{"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "DATA_FLOWS"}
+	// testScopeHop reads the outgoing TESTS edges of the symbols the previous
+	// hop reached, so a caller that is test code only by scope (a Rust
+	// #[cfg(test)] module) is classified as a test. See markTestScopedEndpoints.
+	testScopeHop = sem.FocusHop{Types: []string{"TESTS"}, Out: true, Terminal: true}
 )
 
 // neighborLookupFocus reads one hop of the requested relation, in the
-// requested directions, from the symbols --file and --kind select. --depth 2
-// pairs the focus's own incoming and outgoing edges, so it needs no second hop.
+// requested directions, from the symbols --file and --kind select, and the
+// outgoing TESTS edges of the symbols it reaches. --depth 2 pairs the focus's
+// own incoming and outgoing edges, so it needs no second hop.
 // repo is the repository the verb loads.
 func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 	types := []string{flags.Relation}
@@ -108,7 +113,7 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 	return lookupFocus{
 		focus: sem.SnapshotFocus{
 			Names: []string{flags.Symbol},
-			Hops:  []sem.FocusHop{{Types: types, In: flags.Direction != "out", Out: flags.Direction != "in"}},
+			Hops:  []sem.FocusHop{{Types: types, In: flags.Direction != "out", Out: flags.Direction != "in"}, testScopeHop},
 			File:  file,
 			Kind:  kind,
 		},
@@ -136,9 +141,10 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 		{Types: impactTouchTypes, In: true, Out: true, Terminal: true},
 		{Types: impactCallTypes, Out: true, Terminal: true},
 		{Types: impactCallTypes, In: true},
+		testScopeHop,
 	}
 	for depth := 2; depth <= flags.Depth; depth++ {
-		hops = append(hops, sem.FocusHop{Types: impactCallTypes, In: true})
+		hops = append(hops, sem.FocusHop{Types: impactCallTypes, In: true}, testScopeHop)
 	}
 	file, kind := focusSelectors(repo, flags.File, flags.Kind)
 	return lookupFocus{
