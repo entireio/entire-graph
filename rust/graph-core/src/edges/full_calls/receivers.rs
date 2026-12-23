@@ -292,6 +292,57 @@ impl<'a> Calls<'a> {
         )
         .unwrap_or(method)
     }
+    fn commonjs_visible(&self, name: &str, pos: usize) -> bool {
+        self.source.language != "JavaScript"
+            || self
+                .js
+                .get(self.source.path.as_str())
+                .is_some_and(|scan| scan.require_visible(name, pos))
+    }
+
+    pub(super) fn commonjs_top_level(
+        &self,
+        idx: &Index<'a>,
+        block: &str,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        if !self.bindings.keys().any(|name| {
+            self.commonjs_object(idx, name)
+                .is_some_and(|methods| !methods.is_empty())
+        }) {
+            return;
+        }
+        let source = resolver::masked(block);
+        let file = Symbol {
+            id: self.source.id.clone(),
+            ..Default::default()
+        };
+        for c in js_receiver_calls().captures_iter(&source) {
+            let receiver = c.get(1).unwrap();
+            let Some(to) = self
+                .commonjs_object(idx, receiver.as_str())
+                .and_then(|m| m.get(&c[2]))
+            else {
+                continue;
+            };
+            if selector_prefix(&source[..receiver.start()])
+                || !self.commonjs_visible(receiver.as_str(), receiver.start())
+            {
+                continue;
+            }
+            let mut r = resolved_call(
+                &file,
+                to,
+                0.84,
+                "receiver call resolved through imported module path",
+                "module",
+                "import_resolved",
+            );
+            self.call_site(&mut r, None, &format!("{}.{}", &c[1], &c[2]));
+            emit(r);
+        }
+    }
+
     pub(in crate::edges) fn receivers(
         &self,
         idx: &Index<'_>,
@@ -352,6 +403,7 @@ impl<'a> Calls<'a> {
                 .map(String::as_str)
         };
         let mut calls = Vec::new();
+        let mut object_calls = Vec::new();
         let javascript = from.language == "JavaScript";
         let python = from.language == "Python";
         let pattern = if javascript {
@@ -473,6 +525,21 @@ impl<'a> Calls<'a> {
                 if !vars.methods.contains_key(receiver) && capture(open).is_none() {
                     continue;
                 }
+            }
+            // A require of an object literal cannot refer to a private class
+            // just because the importing alias has that class's name.
+            if js(&from.language) && self.commonjs_object(idx, receiver).is_some() {
+                if self.commonjs_visible(receiver, offset + raw.start())
+                    && seen.insert((receiver, method, None))
+                {
+                    object_calls.push(Site {
+                        receiver,
+                        method,
+                        arg_open: Some(open),
+                        resolved: false,
+                    });
+                }
+                continue;
             }
             if !receiver.is_empty()
                 && (vars.shadows.contains_key(receiver)
@@ -923,7 +990,11 @@ impl<'a> Calls<'a> {
                 extension(&from.file_path).to_ascii_lowercase().as_str(),
                 "py" | "pyi"
             );
-        for call in calls.iter().filter(|_| imports_enabled) {
+        for call in calls
+            .iter()
+            .chain(&object_calls)
+            .filter(|_| imports_enabled)
+        {
             if self.shadows_module(from, call.receiver, call.method) {
                 continue;
             }
@@ -935,6 +1006,21 @@ impl<'a> Calls<'a> {
             if javascript && self.js_singleton(idx, call.receiver).is_some()
                 || python && self.python_object_name(idx, call.receiver)
             {
+                continue;
+            }
+            if let Some(to) = self
+                .commonjs_object(idx, call.receiver)
+                .and_then(|m| m.get(call.method))
+            {
+                if to.id != from.id {
+                    emit(call.call(
+                        from,
+                        to,
+                        0.84,
+                        "receiver call resolved through imported module path",
+                        "import_resolved",
+                    ));
+                }
                 continue;
             }
             let namespace = self.js_namespace(idx, binding);
@@ -988,7 +1074,15 @@ impl<'a> Calls<'a> {
                         .take_while(|s| s.name == call.method),
                 )
                 .copied()
-                .filter(|s| !namespace || s.kind != "method")
+                .filter(|s| {
+                    s.kind != "method"
+                        || !namespace
+                            && !(binding.js_whole_require
+                                && idx
+                                    .declared
+                                    .replaced_methods
+                                    .contains(&(s.file_path.as_str(), s.source_start_byte)))
+                })
                 .filter(|s| {
                     s.id != from.id
                         && !(binding.module && s.kind == "method" && !s.container_id.is_empty())

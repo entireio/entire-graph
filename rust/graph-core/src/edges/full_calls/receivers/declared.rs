@@ -18,7 +18,8 @@ fn rust_variant_prefix(prefix: &str) -> bool {
 
 #[derive(Default)]
 pub(in crate::edges::full_calls) struct Declarations<'a> {
-    commonjs_objects: HashSet<&'a str>,
+    pub(super) replaced_methods: HashSet<(&'a str, usize)>,
+    commonjs_objects: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
     js_instances: HashMap<String, Vec<(&'a str, String)>>,
     js_constructors: HashMap<&'a str, imports::Bindings<'a>>,
     python_globals: HashMap<String, Vec<(&'a str, String, String)>>,
@@ -37,8 +38,22 @@ impl<'a> Index<'a> {
         modules: &modules::Modules<'a>,
         summary: crate::syntax::js_scopes::ExportSummary,
     ) {
-        if summary.commonjs_object {
-            self.declared.commonjs_objects.insert(&file.path);
+        self.declared.replaced_methods.extend(
+            summary
+                .replaced_methods
+                .into_iter()
+                .map(|pos| (file.path.as_str(), pos)),
+        );
+        if let Some(starts) = summary.commonjs_object {
+            let mut methods = HashMap::new();
+            if !starts.is_empty() {
+                for symbol in &file.symbols {
+                    if symbol.kind == "method" && starts.contains(&symbol.source_start_byte) {
+                        methods.insert(symbol.name.trim_matches(['\'', '"']), symbol);
+                    }
+                }
+            }
+            self.declared.commonjs_objects.insert(&file.path, methods);
         }
         if summary.instances.is_empty() {
             return;
@@ -236,7 +251,21 @@ impl<'a> Calls<'a> {
                 && binding
                     .resolved
                     .iter()
-                    .any(|path| idx.declared.commonjs_objects.contains(path))
+                    .any(|path| idx.declared.commonjs_objects.contains_key(path))
+    }
+
+    pub(super) fn commonjs_object<'s>(
+        &self,
+        idx: &'s Index<'a>,
+        receiver: &str,
+    ) -> Option<&'s HashMap<&'a str, &'a Symbol>> {
+        let binding = self.bindings.get(receiver)?;
+        if !binding.js_whole_require || binding.resolved.len() != 1 {
+            return None;
+        }
+        idx.declared
+            .commonjs_objects
+            .get(binding.resolved.iter().next()?)
     }
 
     // The declaration must be unique within the imported module. An alias

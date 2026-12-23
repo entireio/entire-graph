@@ -371,7 +371,10 @@ impl<'a> ScopeRequest<'a> {
 #[derive(Default)]
 pub(crate) struct ExportSummary {
     pub(crate) instances: Vec<(String, String)>,
-    pub(crate) commonjs_object: bool,
+    // Only direct methods surviving the final object write are callable
+    // through a whole-module require. Keep positions, not syntax trees.
+    pub(crate) commonjs_object: Option<HashSet<usize>>,
+    pub(crate) replaced_methods: Vec<usize>,
 }
 
 pub(crate) struct AliasBinding {
@@ -388,6 +391,7 @@ pub(crate) struct Scan {
     pub(crate) renders: Vec<Render>,
     pub(crate) exports: ExportSummary,
     shadows: HashMap<String, Vec<Span>>,
+    requires: HashMap<String, Vec<(Span, usize)>>,
     pub(crate) bare: HashMap<String, HashMap<String, ScopedUse>>,
     pub(crate) namespace: HashMap<String, String>,
     pub(crate) calls: HashMap<String, BTreeSet<String>>,
@@ -868,6 +872,7 @@ impl<'a> InlineBindings<'a> {
 }
 
 struct LexicalScopes<'a> {
+    requires: HashMap<String, Vec<(Span, usize)>>,
     namespaces: Vec<Namespace>,
     initializers: HashMap<usize, (usize, &'a str, Option<usize>)>,
     dynamic_this: HashSet<usize>,
@@ -910,6 +915,7 @@ impl<'a> LexicalScopes<'a> {
         )];
         let mut namespaces = Vec::new();
         let mut initializers = HashMap::new();
+        let mut requires = HashMap::<String, Vec<_>>::new();
         let mut dynamic_this = HashSet::new();
         let mut hidden = Vec::new();
         let mut truncated = false;
@@ -1015,7 +1021,26 @@ impl<'a> LexicalScopes<'a> {
                                         }
                                     }
                                 }
-                                hidden.push((text(src, id), scope, Some(child.start())));
+                                let local = text(src, id);
+                                if request.receivers
+                                    && collisions.contains(local)
+                                    && child.field(b"value").is_some_and(|value| {
+                                        let call = if value.ty() == b"await_expression" {
+                                            value.child(b"call_expression")
+                                        } else {
+                                            Some(value)
+                                        };
+                                        call.filter(|c| c.ty() == b"call_expression")
+                                            .and_then(|c| c.field(b"function"))
+                                            .is_some_and(|f| text(src, f) == "require")
+                                    })
+                                {
+                                    requires
+                                        .entry(local.into())
+                                        .or_default()
+                                        .push((scope, child.end()));
+                                }
+                                hidden.push((local, scope, Some(child.start())));
                             } else {
                                 let first = hidden.len();
                                 bindings(src, name, scope, &mut hidden);
@@ -1118,6 +1143,7 @@ impl<'a> LexicalScopes<'a> {
             );
         }
         Self {
+            requires,
             namespaces,
             initializers,
             dynamic_this,
@@ -1170,6 +1196,25 @@ impl Scan {
             .is_some_and(|ranges| ranges.iter().any(|range| range.contains(at)))
     }
 
+    // A require can be local to a function. Its own declaration is also
+    // recorded as a shadow, so only narrower bindings hide that require.
+    pub(crate) fn require_visible(&self, name: &str, at: usize) -> bool {
+        let Some((scope, ready)) = self.requires.get(name).and_then(|entries| {
+            entries
+                .iter()
+                .filter(|(span, _)| span.contains(at))
+                .max_by_key(|(span, _)| span.0)
+        }) else {
+            return false;
+        };
+        at >= *ready
+            && !self.shadows.get(name).is_some_and(|shadows| {
+                shadows
+                    .iter()
+                    .any(|other| other.0 > scope.0 && other.contains(at))
+            })
+    }
+
     // The same module-level constructor can produce different instances
     // before and after a write. Keep an unknown object after a write so
     // the namespace fallback cannot invent a method on the exporter.
@@ -1178,6 +1223,8 @@ impl Scan {
         let mut exported = HashMap::new();
         let mut common = HashMap::new();
         let mut object_export = false;
+        let mut methods = HashMap::new();
+        let mut replaced_methods = Vec::new();
         let constructor = |value: Node| {
             if value.ty() != b"new_expression" {
                 return None;
@@ -1261,6 +1308,7 @@ impl Scan {
                     let whole = module_exports(left);
                     if whole {
                         common.clear();
+                        methods.clear();
                         object_export = right.is_some_and(|n| n.ty() == b"object");
                     }
                     if !object_export
@@ -1280,8 +1328,20 @@ impl Scan {
                         });
                         let Some(key) = key else {
                             common.values_mut().for_each(|ty| *ty = "");
+                            methods.clear();
                             return;
                         };
+                        methods.remove(key);
+                        if let Some(method) = value.filter(|n| n.ty() == b"method_definition") {
+                            // Accessors declare values, not callable properties.
+                            if !method
+                                .all_children()
+                                .iter()
+                                .any(|n| matches!(n.ty(), b"get" | b"set"))
+                            {
+                                methods.insert(key, method.start());
+                            }
+                        }
                         let ty = value.and_then(|v| match v.ty() {
                             b"identifier" | b"shorthand_property_identifier" => {
                                 candidates.get(text(src, v)).copied()
@@ -1302,7 +1362,12 @@ impl Scan {
                                 }
                                 b"spread_element" => write(None, None),
                                 b"pair" => write(property.field(b"key"), property.field(b"value")),
-                                b"method_definition" => write(property.field(b"name"), None),
+                                b"method_definition" => {
+                                    // If exports is later replaced by a class or instance,
+                                    // the direct require path must not revive stale methods.
+                                    replaced_methods.push(property.start());
+                                    write(property.field(b"name"), Some(property))
+                                }
                                 _ => {}
                             }
                         }
@@ -1328,7 +1393,12 @@ impl Scan {
         );
         ExportSummary {
             instances,
-            commonjs_object: object_export,
+            commonjs_object: object_export.then(|| methods.into_values().collect()),
+            replaced_methods: if object_export {
+                Vec::new()
+            } else {
+                replaced_methods
+            },
         }
     }
 
@@ -1491,6 +1561,7 @@ impl Scan {
                 .unwrap_or(Span(-1, src.len()))
         });
         let LexicalScopes {
+            requires,
             initializers,
             dynamic_this,
             namespaces,
@@ -1514,7 +1585,10 @@ impl Scan {
             jsx,
             request,
         );
-        let mut result = Self::default();
+        let mut result = Self {
+            requires,
+            ..Default::default()
+        };
         let ScopeRequest {
             aliases,
             receivers,
@@ -1600,7 +1674,7 @@ impl Scan {
             && result.dynamic_this.is_empty()
             && result.shadows.is_empty()
             && result.exports.instances.is_empty()
-            && !result.exports.commonjs_object
+            && result.exports.commonjs_object.is_none()
             && namespaces.is_empty()
             && renders.is_empty()
             && stores.is_none()
@@ -1935,7 +2009,7 @@ mod tests {
                 ("before".to_owned(), "Worker".to_owned()),
             ]
         );
-        assert!(!summary.commonjs_object);
+        assert!(summary.commonjs_object.is_none());
     }
 
     #[test]

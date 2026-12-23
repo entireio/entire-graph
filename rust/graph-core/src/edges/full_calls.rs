@@ -103,6 +103,9 @@ impl Calls<'_> {
             return self.scan(from, block, emit);
         };
         let lang = self.source.language.as_str();
+        if from.is_none() && js(lang) {
+            self.commonjs_top_level(index, block, emit);
+        }
         if matches!(lang, "C" | "C++" | "Go") {
             return self.scan(from, block, emit);
         }

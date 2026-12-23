@@ -1692,6 +1692,99 @@ function known(){ restored.hit(); }
 }
 
 #[test]
+fn commonjs_object_methods_bind_to_the_exported_definition() {
+    let exporter = r#"
+class Private { hit() {} }
+function hit() {}
+const hidden = { hit() {} };
+module.exports = { nested: { hit() {} }, hit() {} };
+"#;
+    let user = r#"
+const api = require('./api');
+const Private = require('./api');
+api.hit();
+function run(){ api.hit(); }
+function collision(){ Private.hit(); }
+function shadow(api){ api.hit(); }
+function nested(){ other.api.hit(); }
+function local(){ const inner = require('./api'); inner.hit(); }
+function sibling(){ inner.hit(); }
+"#;
+    for reverse in [false, true] {
+        let mut inv = Inventory {
+            files: [("api.js", exporter), ("use.js", user)]
+                .into_iter()
+                .map(|(path, src)| File {
+                    path: path.into(),
+                    id: format!("file:{path}"),
+                    language: "JavaScript".into(),
+                    content: src.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        if reverse {
+            inv.files.reverse();
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let target = inv
+            .files
+            .iter()
+            .find(|f| f.path == "api.js")
+            .unwrap()
+            .symbols
+            .iter()
+            .find(|s| s.kind == "method" && s.source_start_byte == exporter.rfind("hit()").unwrap())
+            .unwrap();
+        for full in [false, true] {
+            inv.full = full;
+            let mut callers = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" && r.from_id.contains("use.js") {
+                    assert_eq!(r.to_id, target.id, "{r:?}");
+                    assert_eq!(r.resolution, "import_resolved");
+                    callers.push(r.from_id.rsplit(':').next().unwrap().to_owned());
+                }
+            });
+            callers.sort_unstable();
+            if full {
+                assert_eq!(callers, ["collision", "local", "run", "use.js"]);
+            } else {
+                assert!(callers.is_empty(), "{callers:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn commonjs_methods_follow_property_and_object_replacements() {
+    for source in [
+        "module.exports = { nested: { hit(){} } };",
+        "module.exports = { get hit(){} };",
+        "module.exports = { hit(){} }; delete module.exports.hit;",
+        "module.exports = { hit(){} }; module.exports.hit = other;",
+        "module.exports = { hit(){}, ...unknown };",
+        "module.exports = { hit(){} }; module.exports = {};",
+        "module.exports = { hit(){} }; module.exports = null;",
+        "class Private { hit(){} } module.exports = {};",
+    ] {
+        check(
+            "JavaScript",
+            &[
+                ("api.js", source),
+                (
+                    "use.js",
+                    "const Private = require('./api'); function unknown() { Private.hit(); }",
+                ),
+            ],
+            &[],
+        );
+    }
+}
+
+#[test]
 fn commonjs_object_without_constructors_still_excludes_class_methods() {
     check_resolution(
         "JavaScript",
