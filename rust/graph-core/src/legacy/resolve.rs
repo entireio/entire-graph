@@ -2,13 +2,33 @@ use super::*;
 
 // Keep collisions ambiguous. An unrelated same-named program, module or
 // copybook must never win simply because its file sorts first.
-type Unique<'a, T> = HashMap<String, Option<&'a T>>;
-fn add<'a, T>(map: &mut Unique<'a, T>, name: &str, target: &'a T) {
+type Unique<T> = HashMap<String, Option<T>>;
+fn add<T>(map: &mut Unique<T>, name: &str, target: T) {
     map.entry(name.to_ascii_lowercase())
         .and_modify(|v| *v = None)
         .or_insert(Some(target));
 }
-type Members<'a> = HashMap<&'a str, Unique<'a, Symbol>>;
+type Members<'a> = HashMap<&'a str, Unique<&'a Symbol>>;
+
+#[derive(Clone, Copy)]
+struct Module<'a> {
+    symbol: &'a Symbol,
+    refs: &'a References,
+    owner: usize,
+}
+
+impl Module<'_> {
+    fn exports(self, name: &str) -> bool {
+        let Some(access) = self.refs.access.get(&self.owner) else {
+            return true;
+        };
+        access
+            .public_names
+            .get(name)
+            .copied()
+            .unwrap_or(!access.private)
+    }
+}
 
 pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut copies = Unique::new();
@@ -28,7 +48,15 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     let root = ancestors(refs, i).last().unwrap();
                     add(members.entry(&f.symbols[root].id).or_default(), &s.name, s);
                 }
-                ("Fortran", "module") => add(&mut modules, &s.name, s),
+                ("Fortran", "module") => add(
+                    &mut modules,
+                    &s.name,
+                    Module {
+                        symbol: s,
+                        refs,
+                        owner: i,
+                    },
+                ),
                 ("Fortran", "subroutine" | "function" | "interface") => {
                     add(members.entry(&s.container_id).or_default(), &s.name, s);
                 }
@@ -56,7 +84,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 f,
                 u.line,
                 &u.module,
-                module.map(|s| (s.id.as_str(), "symbol")),
+                module.map(|m| (m.symbol.id.as_str(), "symbol")),
             ));
         }
         for call in &refs.calls {
@@ -107,7 +135,7 @@ fn procedure<'a>(
     f: &File,
     refs: &References,
     call: &Call,
-    modules: &Unique<'a, Symbol>,
+    modules: &Unique<Module<'a>>,
     members: &Members<'a>,
 ) -> Option<&'a Symbol> {
     let callable = |target: &&Symbol| target.kind == call.kind || target.kind == "interface";
@@ -121,30 +149,43 @@ fn procedure<'a>(
         {
             return local.filter(callable);
         }
+        // Follow USE-associated public names through any number of modules.
+        // Track (module, name) pairs so cycles and diamond imports terminate
+        // without hiding distinct names for the same module.
+        let mut pending = vec![(refs, i, call.name.as_str())];
+        let mut visited = HashSet::new();
         let mut found: Option<&Symbol> = None;
-        for u in refs.uses.iter().filter(|u| u.owner == i) {
-            let name = match u.names.get(&call.name) {
-                Some(remote) => remote,
-                None if u.only || u.names.values().any(|n| n == &call.name) => continue,
-                None => &call.name,
-            };
-            let member = modules
-                .get(&u.module)
-                .copied()
-                .flatten()
-                .and_then(|m| members.get(m.id.as_str()))
-                .and_then(|m| m.get(name));
-            if let Some(target) = member {
-                let target = target.filter(callable)?;
-                if found.is_some_and(|s| s.id != target.id) {
-                    return None;
+        let mut explicit = false;
+        while let Some((scope, owner, local)) = pending.pop() {
+            for u in scope.uses.iter().filter(|u| u.owner == owner) {
+                let name = match u.names.get(local) {
+                    Some(remote) => {
+                        explicit = true;
+                        remote.as_str()
+                    }
+                    None if u.only || u.names.values().any(|n| n == local) => continue,
+                    None => local,
+                };
+                let Some(module) = modules.get(&u.module) else {
+                    continue;
+                };
+                let module = (*module)?;
+                let id = module.symbol.id.as_str();
+                if !module.exports(name) || !visited.insert((id, name)) {
+                    continue;
                 }
-                found = Some(target);
-            } else if u.names.contains_key(&call.name) {
-                return None;
+                if let Some(target) = members.get(id).and_then(|m| m.get(name)) {
+                    let target = target.filter(callable)?;
+                    if found.is_some_and(|s| s.id != target.id) {
+                        return None;
+                    }
+                    found = Some(target);
+                } else {
+                    pending.push((module.refs, module.owner, name));
+                }
             }
         }
-        if found.is_some() {
+        if found.is_some() || explicit {
             return found;
         }
     }

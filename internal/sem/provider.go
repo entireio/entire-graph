@@ -949,7 +949,7 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	if spec.inventoryOnly {
 		return false
 	}
-	if spec.grammar != nil || spec.language == "COBOL" || spec.language == "Fortran" {
+	if spec.grammar != nil || spec.rustRelations != nil {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -1019,8 +1019,8 @@ func supportedLanguageSpecs() map[string]languageSpec {
 		specs[ext] = spec
 	}
 	if RustEngineEnabled() {
-		for ext, language := range rustSourceLanguages {
-			specs[ext] = languageSpec{language: language}
+		for ext, spec := range rustSourceLanguages {
+			specs[ext] = spec
 		}
 	}
 	return specs
@@ -1043,9 +1043,8 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
 	}
-	if !spec.inventoryOnly && (language == "COBOL" || language == "Fortran") {
-		set["CALLS"] = true
-		set["IMPORTS"] = true
+	for _, relation := range spec.rustRelations {
+		set[relation] = true
 	}
 	if importCapable {
 		set["IMPORTS"] = true

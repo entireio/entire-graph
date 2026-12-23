@@ -56,6 +56,7 @@ type languageSpec struct {
 	language      string
 	grammar       *sitter.Language
 	inventoryOnly bool
+	rustRelations []string // Non-nil for companion-only semantic extraction.
 }
 
 var treeSitterLanguages = map[string]languageSpec{
@@ -3919,8 +3920,8 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	if language, ok := rustSourceLanguages[ext]; ok && RustEngineEnabled() {
-		return languageSpec{language: language}, true
+	if spec, ok := rustSourceLanguages[ext]; ok && RustEngineEnabled() {
+		return spec, true
 	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true

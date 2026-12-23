@@ -45,7 +45,6 @@ fn label(word: &str) -> bool {
 
 pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     let mut procedure = false;
-    let mut pending = None;
     let mut first = None;
     if path.to_ascii_lowercase().ends_with(".cpy") {
         let name = path.rsplit('/').next().unwrap();
@@ -53,80 +52,101 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
             src.open("copybook", &name[..name.len() - 4], name, 1);
         }
     }
-    for (i, line) in lines.iter().enumerate() {
-        let n = i + 1;
-        let text = code(line).trim();
-        let tokens: Vec<_> = re!(r#"\*>.*|'(?:''|[^'])*'|"(?:""|[^"])*"|[A-Za-z0-9_-]+|\."#)
-            .find_iter(text)
-            .map(|m| m.as_str())
-            .take_while(|s| !s.starts_with("*>"))
-            .collect();
-        if tokens.is_empty() {
+    // A period ends the sentence, not a line break. Keep each token's line
+    // so multiline calls have evidence at the verb, not at its operand.
+    let mut tokens = lines
+        .iter()
+        .enumerate()
+        .flat_map(|(i, line)| {
+            re!(r#"\*>.*|'(?:''|[^'])*'|"(?:""|[^"])*"|[A-Za-z0-9_-]+|\."#)
+                .find_iter(code(line))
+                .map(|m| m.as_str())
+                .take_while(|s| !s.starts_with("*>"))
+                .map(move |text| (text, i + 1))
+        })
+        .peekable();
+    let mut sentence = Vec::new();
+    while let Some((head, start)) = tokens.next() {
+        if head == "." {
             continue;
         }
-        first.get_or_insert(n);
-        let words: Vec<_> = tokens.iter().map(|w| w.to_ascii_lowercase()).collect();
-        let word = |i: usize| words.get(i).map_or("", String::as_str);
-        if word(0) == "program-id" {
-            pending = Some(n);
+        first.get_or_insert(start);
+        sentence.clear();
+        sentence.push((head, start));
+        if head.eq_ignore_ascii_case("program-id") {
+            tokens.next_if(|t| t.0 == ".");
         }
-        if let Some(start) = pending {
-            let j = if word(0) == "program-id" {
-                1 + usize::from(word(1) == ".")
-            } else {
-                0
-            };
-            if let Some(name) = tokens.get(j).filter(|s| **s != ".") {
-                src.close_to(0, start - 1);
-                src.open(
-                    "program",
-                    name.trim_matches(['\'', '"']),
-                    &lines[start - 1..n].join(" "),
-                    start,
-                );
-                procedure = false;
-                pending = None;
+        for token in tokens.by_ref() {
+            sentence.push(token);
+            if token.0 == "." {
+                break;
             }
-            continue;
         }
-        if word(0) == "end" && word(1) == "program" {
-            src.close_to(1, i);
-            src.close_to(0, n);
+        let word = |i: usize| sentence.get(i).map_or("", |t| t.0);
+        let end = sentence.last().unwrap().1;
+        let signature = || lines[start - 1..end].join(" ");
+        if head.eq_ignore_ascii_case("program-id") {
+            if word(1).is_empty() || word(1) == "." {
+                src.error.get_or_insert(start);
+                continue;
+            }
+            src.close_to(0, start - 1);
+            src.open(
+                "program",
+                word(1).trim_matches(['\'', '"']),
+                &signature(),
+                start,
+            );
             procedure = false;
             continue;
         }
-        if word(0) == "procedure" && word(1) == "division" {
+        if head.eq_ignore_ascii_case("end") && word(1).eq_ignore_ascii_case("program") {
+            src.close_to(1, start - 1);
+            src.close_to(0, end);
+            procedure = false;
+            continue;
+        }
+        if head.eq_ignore_ascii_case("procedure") && word(1).eq_ignore_ascii_case("division") {
             procedure = !src.stack.is_empty();
             continue;
         }
-        if procedure && label(word(0)) {
-            if word(1) == "section" && word(2) == "." {
-                src.close_to(1, i);
-                src.open("section", tokens[0], text, n);
+        if procedure && label(&head.to_ascii_lowercase()) && !head.starts_with(['\'', '"']) {
+            if word(1).eq_ignore_ascii_case("section") && word(2) == "." {
+                src.close_to(1, start - 1);
+                src.open("section", head, &signature(), start);
             } else if word(1) == "." {
                 if src
                     .stack
                     .last()
                     .is_some_and(|&j| src.entities[j].kind == "paragraph")
                 {
-                    src.close_to(src.stack.len() - 1, i);
+                    src.close_to(src.stack.len() - 1, start - 1);
                 }
-                src.open("paragraph", tokens[0], text, n);
+                src.open("paragraph", head, &signature(), start);
             }
         }
-        for (j, pair) in tokens.windows(2).enumerate() {
-            let name = pair[1].trim_matches(['\'', '"']);
-            match word(j) {
-                "copy" if !name.is_empty() && name != "." => src.refs.copies.push((n, name.into())),
-                "call" if procedure && pair[1].starts_with(['\'', '"']) => {
-                    src.call("program", name, n)
+        for (j, pair) in sentence.windows(2).enumerate() {
+            let (verb, line) = pair[0];
+            let name = pair[1].0.trim_matches(['\'', '"']);
+            match verb.to_ascii_lowercase().as_str() {
+                "copy" if !name.is_empty() && name != "." => {
+                    src.refs.copies.push((line, name.into()))
                 }
-                "perform" if procedure && label(word(j + 1)) && word(j + 2) != "times" => {
-                    src.call("perform", name, n)
+                "call" if procedure && pair[1].0.starts_with(['\'', '"']) => {
+                    src.call("program", name, line)
+                }
+                "perform"
+                    if procedure
+                        && label(&name.to_ascii_lowercase())
+                        && !word(j + 2).eq_ignore_ascii_case("times") =>
+                {
+                    src.call("perform", name, line)
                 }
                 _ => {}
             }
         }
     }
-    src.error = pending.or_else(|| first.filter(|_| src.entities.is_empty()));
+    if src.entities.is_empty() {
+        src.error = first;
+    }
 }

@@ -98,14 +98,18 @@ reports `.f90` as unsupported.
 COBOL (`.cbl`, `.cob`, `.cobol`, `.cpy`) indexes programs, procedure sections,
 paragraphs and copybooks. `COPY` imports a matching copybook file. A literal
 `CALL` resolves by program ID, and `PERFORM` by section or paragraph in the
-current program. Calls through data names, preprocessor dialects and embedded
-SQL are outside the scanner's scope.
+current program. These statements can span multiple lines. Calls through data
+names, preprocessor dialects and embedded SQL are outside the scanner's scope.
 
 Fortran supports fixed form (`.f`) and free form (`.f90`, `.f95`, `.f03`, `.f08`),
 including uppercase extensions. Symbols include programs, modules, subroutines,
-functions, derived types and interfaces. `use` imports a module symbol.
-Procedure calls respect enclosing scopes, `only` lists and renames. Both
-scanners match names without regard to case and leave ambiguous calls unresolved.
+functions, derived types and interfaces. An unnamed main program appears as
+`anonymous`. Generic interface names like `operator(.plus.)` appear as
+`operator(plus)` so the dots do not split a qualified name. The signature
+preserves the original spelling. `use` imports a module symbol. Procedure calls
+respect enclosing scopes, `only` lists, renames and public re-exports through
+other modules. Both scanners match names without regard to case and leave
+ambiguous calls unresolved.
 
 ## Inventory-Only Languages
 

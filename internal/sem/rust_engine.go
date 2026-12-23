@@ -51,10 +51,14 @@ func RustEngineEnabled() bool {
 }
 
 // The host selects files and reports capabilities. Only the companion parses them.
-var rustSourceLanguages = map[string]string{
-	".cbl": "COBOL", ".cob": "COBOL", ".cobol": "COBOL", ".cpy": "COBOL",
-	".f": "Fortran", ".f90": "Fortran", ".f95": "Fortran", ".f03": "Fortran", ".f08": "Fortran",
-}
+var (
+	rustCOBOL           = languageSpec{language: "COBOL", rustRelations: []string{"CALLS", "IMPORTS"}}
+	rustFortran         = languageSpec{language: "Fortran", rustRelations: []string{"CALLS", "IMPORTS"}}
+	rustSourceLanguages = map[string]languageSpec{
+		".cbl": rustCOBOL, ".cob": rustCOBOL, ".cobol": rustCOBOL, ".cpy": rustCOBOL,
+		".f": rustFortran, ".f90": rustFortran, ".f95": rustFortran, ".f03": rustFortran, ".f08": rustFortran,
+	}
+)
 
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.

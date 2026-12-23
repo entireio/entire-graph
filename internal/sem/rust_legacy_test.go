@@ -86,7 +86,7 @@ func TestCOBOLFortranBodyOverlay(t *testing.T) {
 	write(t, repo, "unrelated.go", "package app\nfunc Label() string { return \"old\" }\n")
 	write(t, repo, "check.cob", "PROGRAM-ID. CHECKER.\nPROCEDURE DIVISION.\nGOBACK.\n")
 	write(t, repo, "app.cbl", "PROGRAM-ID. STARTER.\nPROCEDURE DIVISION.\nCALL 'CHECKER'.\n")
-	write(t, repo, "module.f90", "module arithmetic\ncontains\nsubroutine add()\nend\nend module\n")
+	write(t, repo, "module.f90", "module arithmetic\ncontains\nsubroutine add()\nend\ninteger function handle_tool()\nhandle_tool = 1\nend\nend module\n")
 	write(t, repo, "app.f95", "program calc\nuse arithmetic\ncall add()\nend\n")
 	ancestorTestCommit(t, repo, "mixed source")
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}

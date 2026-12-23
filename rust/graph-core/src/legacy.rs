@@ -20,9 +20,16 @@ pub use resolve::resolve;
 pub struct References {
     copies: Vec<(usize, String)>,
     uses: Vec<Use>,
+    access: HashMap<usize, Access>,
     calls: Vec<Call>,
     parents: Vec<Option<usize>>,
     arrays: HashSet<(usize, String)>,
+}
+
+#[derive(Default, Debug)]
+struct Access {
+    private: bool,
+    public_names: HashMap<String, bool>,
 }
 
 #[derive(Debug)]
@@ -103,7 +110,8 @@ fn scan(file: &File, lines: &[&str]) -> Source {
 pub fn cached_references(file: &File) -> std::io::Result<Box<References>> {
     let text = String::from_utf8_lossy(&file.content);
     let src = scan(file, &text.lines().collect::<Vec<_>>());
-    if src.entities.len() != file.symbols.len()
+    // Boundary symbols such as tool handlers follow the scanned declarations.
+    if src.entities.len() > file.symbols.len()
         || src
             .entities
             .iter()

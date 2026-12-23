@@ -139,3 +139,200 @@ fn ambiguous_or_unparseable_inputs_never_invent_targets() {
     assert_eq!(inv.failures.len(), 2);
     assert!(inv.failures.iter().all(|f| f.code == "E_PARSE_ERROR"));
 }
+
+#[test]
+fn cobol_continuations_keep_the_verb_line_and_paragraph() {
+    let (inv, edges) = graph(&[
+        (
+            "COBOL",
+            "caller.cob",
+            r#"       PROGRAM-ID. APP.
+       COPY
+           DATA-ITEMS.
+       PROCEDURE DIVISION.
+       FIRST-PARA.
+           DISPLAY
+               WS-NAME.
+           CALL
+      * comment
+               "CHECKER" USING
+               WS-AREA.
+           MOVE 1 TO
+               WS-TOTAL.
+           PERFORM
+               NEXT-PARA.
+       NEXT-PARA.
+           EXIT.
+"#,
+        ),
+        ("COBOL", "data-items.cpy", "01 WS-NAME PIC X."),
+        ("COBOL", "checker.cbl", "PROGRAM-ID. CHECKER."),
+    ]);
+    let caller = &inv.files[0];
+    assert!(inv.failures.is_empty());
+    assert_eq!(caller.symbols.len(), 3);
+    assert_eq!(caller.symbols[1].name, "FIRST-PARA");
+    assert_eq!(caller.symbols[1].end_line, 15);
+    assert_eq!(edges.len(), 3, "{edges:?}");
+    assert_eq!(edges[0].to_id, inv.files[1].id);
+    assert_eq!(edges[0].evidence[0].start_line, 2);
+    assert_eq!(edges[1].from_id, caller.symbols[1].id);
+    assert_eq!(edges[1].to_id, inv.files[2].symbols[0].id);
+    assert_eq!(edges[1].evidence[0].start_line, 8);
+    assert_eq!(edges[2].from_id, caller.symbols[1].id);
+    assert_eq!(edges[2].to_id, caller.symbols[2].id);
+    assert_eq!(edges[2].evidence[0].start_line, 14);
+}
+
+#[test]
+fn fortran_public_use_association_preserves_renames_and_visibility() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "caller.f90",
+            r#"program run
+use api, only: send => record
+use wrapper
+call send
+call hidden
+call post
+call blocked
+end program"#,
+        ),
+        (
+            "Fortran",
+            "api.f90",
+            r#"module api
+use wrapper, only: record
+private
+public :: record
+end module"#,
+        ),
+        (
+            "Fortran",
+            "wrapper.f90",
+            r#"module wrapper
+use implementation, record => post
+private :: hidden
+end module"#,
+        ),
+        (
+            "Fortran",
+            "impl.f90",
+            r#"module implementation
+private :: blocked
+contains
+subroutine post
+end
+subroutine hidden
+end
+subroutine blocked
+end
+end module"#,
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let calls: Vec<_> = edges.iter().filter(|e| e.kind == "CALLS").collect();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].to_id, inv.files[3].symbols[1].id);
+    assert_eq!(calls[0].evidence[0].detail, "send");
+}
+
+#[test]
+fn fortran_diamond_imports_deduplicate_but_distinct_targets_conflict() {
+    let (inv, edges) = graph(&[(
+        "Fortran",
+        "all.f90",
+        r#"module a
+contains
+subroutine post
+end
+end module
+module b
+contains
+subroutine post
+end
+end module
+module first
+use a
+end module
+module second
+use a
+end module
+module ring
+use loop
+end module
+module loop
+use ring
+end module
+program run
+use first
+use second
+call post
+end
+subroutine ambiguous
+use first
+use b
+call post
+end
+subroutine cyclic
+use ring
+call post
+end"#,
+    )]);
+    assert!(inv.failures.is_empty());
+    let calls: Vec<_> = edges.iter().filter(|e| e.kind == "CALLS").collect();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].to_id, inv.files[0].symbols[1].id);
+}
+
+#[test]
+fn anonymous_fixed_main_and_generic_interface_containment() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "main.f",
+            "C example\n      INTEGER I\n      CALL AUDIT(I)\n      END\n",
+        ),
+        ("Fortran", "audit.f90", "subroutine audit(i)\nend\n"),
+        (
+            "Fortran",
+            "ops.f90",
+            r#"module ops
+interface operator(.plus.)
+end interface operator(.plus.)
+interface assignment (=)
+end interface assignment (=)
+end module"#,
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let main = &inv.files[0].symbols[0];
+    assert_eq!(main.kind.as_str(), "program");
+    assert_eq!(
+        (main.name.as_str(), main.start_line, main.end_line),
+        ("anonymous", 2, 4)
+    );
+    assert_eq!(edges[0].from_id, main.id);
+    let ops = &inv.files[2].symbols;
+    assert_eq!(ops[1].qualified_name, "ops.operator(plus)");
+    assert_eq!(ops[2].qualified_name, "ops.assignment(=)");
+    assert_eq!(ops[1].container_id.as_str(), ops[0].id);
+    assert_eq!(ops[2].container_id.as_str(), ops[0].id);
+}
+
+#[test]
+fn cached_references_allow_boundary_suffix_but_require_declared_prefix() {
+    let (mut inv, _) = graph(&[(
+        "Fortran",
+        "tool.f90",
+        "integer function handle_tool()\nend\n",
+    )]);
+    let f = &mut inv.files[0];
+    assert_eq!(f.symbols[1].kind.as_str(), "tool");
+    assert!(cached_references(f).is_ok());
+    f.symbols.remove(0);
+    assert!(cached_references(f).is_err());
+    f.symbols.clear();
+    assert!(cached_references(f).is_err());
+}

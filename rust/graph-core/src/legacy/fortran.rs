@@ -65,12 +65,15 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
     let text = re!(r"^\d+\s+").replace(text, "");
     let text = text.as_ref();
     if let Some(c) =
-        re!(r"(?i)^end\s*(program|module|subroutine|function|type|interface)?(?:\s+[a-z]\w*)?$")
+        re!(r"(?i)^end\s*(program|module|subroutine|function|type|interface)?(?:\s+[a-z]\w*(?:\s*\([^)]*\))?)?$")
             .captures(text)
     {
         if c.get(1).is_none() && !text.eq_ignore_ascii_case("end") {
             return;
         } // END IF, END DO...
+        if src.stack.is_empty() && (text.eq_ignore_ascii_case("end") || text.eq_ignore_ascii_case("end program")) {
+            src.open("program", "anonymous", "program", line);
+        }
         if let Some(&open) = src.stack.last() {
             if c.get(1)
                 .is_some_and(|m| !m.as_str().eq_ignore_ascii_case(&src.entities[open].kind))
@@ -81,19 +84,47 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         }
         return;
     }
-    if let Some((kind, name)) = declaration(text) {
+    let decl = declaration(text);
+    // The PROGRAM statement is optional. A specification or executable
+    // statement outside any unit begins an unnamed main program.
+    if src.stack.is_empty() && matches!(decl, None | Some(("type" | "interface", _))) {
+        src.open("program", "anonymous", "program", line);
+    }
+    if let Some((kind, name)) = decl {
         // Bound nested name growth and repeated body hashing on malformed input.
         if src.stack.len() >= 16 {
             src.error.get_or_insert(line);
             return;
         }
-        src.open(kind, name, text, line);
+        if kind == "interface" && name.contains('(') {
+            // A dot in operator(.plus.) would split the qualified name.
+            // Keep the original spelling in the signature.
+            let mut generic = name.to_ascii_lowercase();
+            generic.retain(|c| !c.is_whitespace() && c != '.');
+            src.open(kind, &generic, text, line);
+        } else {
+            src.open(kind, name, text, line);
+        }
         return;
     }
     let Some(&owner) = src.stack.last() else {
         return;
     };
     let lower = text.to_ascii_lowercase();
+    if src.entities[owner].kind == "module" {
+        if let Some(access) = re!(r"^(public|private)\b\s*(?:::\s*)?(.*)$").captures(&lower) {
+            let public = &access[1] == "public";
+            let rule = src.refs.access.entry(owner).or_default();
+            if access[2].is_empty() {
+                rule.private = !public;
+            } else {
+                for name in access[2].split(',') {
+                    rule.public_names.insert(name.trim().into(), public);
+                }
+            }
+            return;
+        }
+    }
     let use_stmt = re!(
         r"^use\b\s*(?:,\s*(non_intrinsic|intrinsic)\s*)?(?:::\s*)?([a-z]\w*)\s*(?:,\s*(only\s*:)?(.*))?$"
     );

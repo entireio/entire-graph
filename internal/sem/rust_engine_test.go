@@ -31,7 +31,10 @@ func TestEngineSelection(t *testing.T) {
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", test.binary)
 		wantRust := test.want != ""
 		caps := Capabilities()
-		for ext, lang := range rustSourceLanguages {
+		for ext, lang := range map[string]string{
+			".cbl": "COBOL", ".cob": "COBOL", ".cobol": "COBOL", ".cpy": "COBOL",
+			".f": "Fortran", ".f90": "Fortran", ".f95": "Fortran", ".f03": "Fortran", ".f08": "Fortran",
+		} {
 			if Supported("source"+strings.ToUpper(ext)) != (wantRust || ext == ".cob") ||
 				slices.Contains(caps.SupportedFileExtensions, ext) != (wantRust || ext == ".cob") ||
 				slices.Contains(caps.SemanticLanguages, lang) != wantRust ||
