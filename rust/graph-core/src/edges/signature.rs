@@ -447,9 +447,16 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     };
                     // A bare name a declaration binds is the type parameter, but
                     // `module.Name` beside it still names the imported type, and
-                    // a TypeScript `typeof Name` reads the value of that name.
+                    // a TypeScript `typeof Name` reads the value of that name. A
+                    // nearer Python binding, such as a function-local import,
+                    // decides before a module TypeVar.
                     let bound: Vec<_>;
-                    if !test && !apex && name == spelling && type_parameter(f, s, name, scopes) {
+                    if !test
+                        && !apex
+                        && name == spelling
+                        && annotation.is_none()
+                        && type_parameter(f, s, name, scopes)
+                    {
                         bound = qualifiers(text, bindings)
                             .into_iter()
                             .filter(|(n, _)| *n == name)
@@ -627,3 +634,6 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
         emit(r)
     }
 }
+
+#[cfg(test)]
+mod tests;

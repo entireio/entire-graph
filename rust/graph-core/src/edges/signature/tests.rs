@@ -179,6 +179,19 @@ fn go_generic_receivers_name_the_receiver_type() {
         .map(|e| e.name.as_str())
         .collect();
     assert_eq!(methods, ["Box.Get", "Queue.Push", "Queue.Peek"]);
+    // A comment in the receiver list is not the receiver type.
+    let parsed = crate::syntax::parse(
+        "box.go",
+        "Go",
+        b"package g\ntype Box struct{}\nfunc (b /* see [Box] */ *Box) Get() {}\nfunc (b *Box /* (x) */) Put() {}\nfunc (b *pkg.Box) Ext() {}\n",
+    );
+    let methods: Vec<_> = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "method")
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(methods, ["Box.Get", "Box.Put", "Box.Ext"]);
 }
 
 #[test]
@@ -453,10 +466,16 @@ export class Box<T> {
 "#,
         )],
     );
-    // Inside `make` the local class shadows Box's parameter; `get` still sees the parameter.
-    let mut want = control("T.use", "T", "T");
-    want.dedup();
-    assert_eq!(edges, want);
+    // Inside `make` the local class shadows Box's parameter; `get` still sees
+    // the parameter. The local class's own edges match a nongeneric Box.
+    let plain = type_edges(
+        "TypeScript",
+        &[(
+            "box.ts",
+            "export class T {}\nexport class Box {\n  make() {\n    class T { use(x: T): T { return x } }\n    return new T()\n  }\n}\n",
+        )],
+    );
+    assert_eq!(edges, plain);
     let edges = type_edges(
         "Java",
         &[(
@@ -499,5 +518,30 @@ export class Box<T> {
         "Box.mixed USES_TYPE T".to_string(),
     ];
     want.sort();
+    assert_eq!(edges, want);
+}
+
+#[test]
+fn python_local_imports_shadow_module_type_vars() {
+    let edges = type_edges(
+        "Python",
+        &[
+            ("models.py", "class T: pass\n"),
+            (
+                "box.py",
+                r#"from typing import TypeVar
+from models import T as Model
+T = TypeVar("T")
+def outer():
+    from models import T
+    def inner(x: T) -> T: ...
+def free(x: T) -> T: ...
+"#,
+            ),
+        ],
+    );
+    // `inner` sees the nearer import; `free` sees the module TypeVar.
+    let mut want = control("inner", "T", "T");
+    want.dedup();
     assert_eq!(edges, want);
 }
