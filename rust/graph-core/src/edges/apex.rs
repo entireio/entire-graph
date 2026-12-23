@@ -346,10 +346,17 @@ impl<'a> Index<'a> {
         if !matches!(s.kind.as_str(), "field" | "property") {
             return None;
         }
-        let decl = tokens(&s.signature).ok()?;
-        decl.windows(2)
-            .position(|w| w[0].ident() && w[1].is(name))
-            .map(|i| self.type_at(&decl, i))
+        // A known field still shadows a type if its own type is a
+        // collection or another unsupported declaration.
+        let Ok(decl) = tokens(&s.signature) else {
+            return Some("");
+        };
+        Some(
+            decl.windows(2)
+                .position(|w| w[1].is(name) && (w[0].ident() || w[0].is(">") || w[0].is("]")))
+                .filter(|&i| decl[i].ident())
+                .map_or("", |i| self.type_at(&decl, i)),
+        )
     }
 }
 
@@ -451,14 +458,14 @@ mod tests {
             (
                 "Child.cls",
                 "class Child extends Outer.Base implements Outer.I, vendor.External {
-                Worker value;
+                Worker value; List<String> worker = new List<String>();
                 void run(String value, Worker w, Outer.Worker nested, Missing.Worker missing) {
                     value.length();
                     this.value.length();
                     { String w; w.length(); }
                     w.work(new Map<Id, Account>(), Math.max(1, 2));
                     w.work('ambiguous');
-                    nested.length(); missing.length();
+                    nested.length(); missing.length(); worker.length(); this.worker.length();
                 }
             }",
             ),
