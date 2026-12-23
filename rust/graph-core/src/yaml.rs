@@ -767,7 +767,7 @@ spec:
     fn rbac_subjects_use_explicit_namespaces_and_cluster_targets_are_global() {
         let bindings = fixture(
             "k8s/bindings.yml",
-            r#"kind: ClusterRoleBinding
+            r#"kind: "ClusterRoleBinding" # RBAC
 metadata: {name: admin}
 subjects:
 - kind: ServiceAccount
@@ -779,7 +779,7 @@ roleRef:
   kind: ClusterRole
   name: reader
 ---
-kind: RoleBinding
+kind: RoleBinding # RBAC
 metadata: {name: limited, namespace: red}
 roleRef: {kind: ClusterRole, name: reader}
 subjects:

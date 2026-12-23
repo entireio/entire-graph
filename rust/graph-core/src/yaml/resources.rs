@@ -238,7 +238,7 @@ fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, &str, f64, &'stati
     let lines = content.lines().collect::<Vec<_>>();
     let kinds = lines
         .iter()
-        .filter_map(|s| s.trim().split_once(':'))
+        .filter_map(|s| pair(s))
         .filter(|(k, _)| k.eq_ignore_ascii_case("kind"))
         .map(|(_, v)| v.trim().to_ascii_lowercase())
         .collect::<BTreeSet<_>>();
