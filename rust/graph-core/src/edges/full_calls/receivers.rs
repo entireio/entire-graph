@@ -89,29 +89,38 @@ impl<'a> Index<'a> {
         None
     }
     fn implementation(&self, owner: &str, name: &str) -> Option<&'a Symbol> {
-        let mut stack = vec![(owner, 0)];
-        let mut seen = HashSet::new();
-        let mut result: Option<&Symbol> = None;
-        while let Some((o, depth)) = stack.pop() {
-            if depth > 16 || !seen.insert(o) {
-                continue;
-            }
-            for &child in self.children.get(o).into_iter().flatten() {
-                if let Some((m, _)) = self.lookup(child, name) {
-                    if result.is_some_and(|s| s.id != m.id) {
-                        return None;
-                    }
-                    result = Some(m);
-                }
-                stack.push((child, depth + 1));
-            }
+        match self.descendant_methods(owner, name)[..] {
+            [only] => Some(only),
+            _ => None,
         }
-        result
     }
     /// Every distinct method a call through the interface `owner` can
     /// dispatch to, excluding `declared`. Empty past the fan-out cap, where
-    /// a guess at the target is worth less than no edge.
-    fn implementations(&self, owner: &str, name: &str, declared: &str) -> Vec<&'a Symbol> {
+    /// a guess at the target is worth less than no edge, and for a static
+    /// method, which does not dispatch.
+    fn implementations(
+        &self,
+        owner: &str,
+        name: &str,
+        declared: Option<&Symbol>,
+    ) -> Vec<&'a Symbol> {
+        if declared.is_some_and(is_static) {
+            return Vec::new();
+        }
+        let mut result: Vec<&Symbol> = self
+            .descendant_methods(owner, name)
+            .into_iter()
+            .filter(|m| declared.is_none_or(|d| d.id != m.id) && !m.bodyless && !is_static(m))
+            .collect();
+        if result.len() > INTERFACE_FANOUT_CAP {
+            return Vec::new();
+        }
+        result.sort_by(|a, b| a.id.cmp(&b.id));
+        result
+    }
+    /// The distinct methods named `name` that the subtypes of `owner`
+    /// declare or inherit.
+    fn descendant_methods(&self, owner: &str, name: &str) -> Vec<&'a Symbol> {
         let mut stack = vec![(owner, 0)];
         let mut seen = HashSet::new();
         let mut result: Vec<&Symbol> = Vec::new();
@@ -121,17 +130,13 @@ impl<'a> Index<'a> {
             }
             for &child in self.children.get(o).into_iter().flatten() {
                 if let Some((m, _)) = self.lookup(child, name) {
-                    if m.id != declared && !m.bodyless && result.iter().all(|s| s.id != m.id) {
+                    if result.iter().all(|s| s.id != m.id) {
                         result.push(m);
                     }
                 }
                 stack.push((child, depth + 1));
             }
         }
-        if result.len() > INTERFACE_FANOUT_CAP {
-            return Vec::new();
-        }
-        result.sort_by(|a, b| a.id.cmp(&b.id));
         result
     }
     /// A Java or Kotlin interface method with a body that `owner` inherits
@@ -169,6 +174,9 @@ impl<'a> Index<'a> {
 // Past this many implementations an interface call is left at the
 // interface method, as the Go resolver does.
 const INTERFACE_FANOUT_CAP: usize = 8;
+fn is_static(method: &Symbol) -> bool {
+    re!(r"(?:^|\s)static\s").is_match(&method.signature)
+}
 #[derive(Clone, Copy)]
 struct Site<'a> {
     receiver: &'a str,
@@ -1012,7 +1020,7 @@ impl<'a> Calls<'a> {
                 // TypeScript records no method for an interface member, so a
                 // call through it can only land on the implementations.
                 if resolved.is_none() && idx.interfaces.contains(container) {
-                    let targets = idx.implementations(container, call.method, "");
+                    let targets = idx.implementations(container, call.method, None);
                     for &to in targets.iter().filter(|to| to.id != from.id) {
                         emit(call.call(
                             from,
@@ -1053,7 +1061,7 @@ impl<'a> Calls<'a> {
                 "Java" | "Kotlin" | "C#" | "Python" | "TypeScript"
             ) && idx.interfaces.contains(container)
             {
-                for to in idx.implementations(container, call.method, &method.id) {
+                for to in idx.implementations(container, call.method, Some(method)) {
                     if to.id != from.id {
                         emit(call.call(
                             from,

@@ -27,8 +27,11 @@ type impactThrough struct {
 	steps  []impactPathStep
 }
 
-// Bounds the override chain. Every level is a separate OVERRIDES edge.
-const impactMaxOverrideDepth = 32
+// impactOverrideLevels bounds the override chain impact follows up from a
+// method, one OVERRIDES edge per level. The focused store read
+// (impactLookupFocus) loads exactly these levels, so both stop at the same
+// place.
+const impactOverrideLevels = 8
 
 func impactThroughSymbols(snapshot sem.ProviderSnapshot, focus sem.SymbolRecord, endpoints map[string]neighborEndpoint) []impactThrough {
 	overrides := map[string][]sem.RelationRecord{}
@@ -42,7 +45,7 @@ func impactThroughSymbols(snapshot sem.ProviderSnapshot, focus sem.SymbolRecord,
 	// A caller through the base type may reach another override instead, so
 	// such a caller is never better than partial evidence.
 	frontier := []impactThrough{{id: focus.ID, state: sem.EvidencePartial}}
-	for depth := 0; depth < impactMaxOverrideDepth && len(frontier) > 0; depth++ {
+	for depth := 0; depth < impactOverrideLevels && len(frontier) > 0; depth++ {
 		var next []impactThrough
 		for _, node := range frontier {
 			edges := overrides[node.id]

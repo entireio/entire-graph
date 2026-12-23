@@ -269,3 +269,67 @@ def use_some(s: SomeClass) -> int:
 		}
 	}
 }
+
+// Break caught: seeds with longer paths in one FIFO queue reached x through
+// Base.run (three steps) before its two-step route through mid, so x was
+// expanded only at depth three and --depth 3 lost outer.
+func TestImpactPathsStayBreadthFirstWithLongerSeeds(t *testing.T) {
+	t.Parallel()
+	snapshot := impactThroughSnapshot()
+	snapshot.Symbols = append(snapshot.Symbols,
+		sem.SymbolRecord{ID: "mid", Name: "mid", QualifiedName: "mid", Kind: "function", FilePath: "use.py", StartLine: 20},
+		sem.SymbolRecord{ID: "x", Name: "x", QualifiedName: "x", Kind: "function", FilePath: "use.py", StartLine: 23},
+		sem.SymbolRecord{ID: "top", Name: "top", QualifiedName: "top", Kind: "function", FilePath: "use.py", StartLine: 26},
+	)
+	snapshot.Relations = append(snapshot.Relations,
+		sem.RelationRecord{FromID: "mid", ToID: "sub.run", Type: "CALLS", Resolution: "exact", Confidence: 0.9},
+		sem.RelationRecord{FromID: "x", ToID: "mid", Type: "CALLS", Resolution: "exact", Confidence: 0.9},
+		sem.RelationRecord{FromID: "x", ToID: "base.run", Type: "CALLS", Resolution: "exact", Confidence: 0.9},
+		sem.RelationRecord{FromID: "top", ToID: "x", Type: "CALLS", Resolution: "exact", Confidence: 0.9},
+	)
+	flags, err := parseImpactFlags([]string{"--symbol", "Sub.run", "--depth", "3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := buildImpactAnalysis(t.Context(), snapshot, flags, nil)
+	if err != nil || response.Traversal == nil {
+		t.Fatalf("impact: %v, %#v", err, response)
+	}
+	for _, result := range response.Traversal.Results {
+		switch result.Endpoint.ID {
+		case "x":
+			if len(result.Paths[0].Steps) != 2 {
+				t.Fatalf("x first reached by %d steps, want 2: %#v", len(result.Paths[0].Steps), result.Paths[0].Steps)
+			}
+		case "top":
+			return
+		}
+	}
+	t.Fatalf("top, three steps from Sub.run through mid and x, is missing: %#v", response.Traversal.Results)
+}
+
+// Break caught: OVERRIDES is an exact edge, so a dependent found only through
+// a base method read as confirmed in the path report.
+func TestImpactPathsThroughABaseAreNotConfirmed(t *testing.T) {
+	t.Parallel()
+	flags, err := parseImpactFlags([]string{"--symbol", "Sub.run", "--depth", "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := buildImpactAnalysis(t.Context(), impactThroughSnapshot(), flags, nil)
+	if err != nil || response.Traversal == nil {
+		t.Fatalf("impact: %v, %#v", err, response)
+	}
+	if response.Traversal.EvidenceState == sem.EvidenceConfirmed {
+		t.Fatalf("path report through a base is %q", response.Traversal.EvidenceState)
+	}
+	// Control: a focus with only exact direct callers stays confirmed.
+	flags.Symbol = "call_base"
+	response, err = buildImpactAnalysis(t.Context(), impactThroughSnapshot(), flags, nil)
+	if err != nil || response.Traversal == nil {
+		t.Fatalf("impact: %v, %#v", err, response)
+	}
+	if response.Traversal.EvidenceState != sem.EvidenceConfirmed {
+		t.Fatalf("exact direct path report is %q", response.Traversal.EvidenceState)
+	}
+}

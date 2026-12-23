@@ -233,101 +233,115 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, through []
 		limits = defaultImpactPathLimits()
 	}
 	r := impactPathReport{Limits: limits, Results: []impactPathResult{}, CoveringTests: []impactPathResult{}, VisitedNodes: 1, EvidenceState: sem.EvidenceConfirmed}
+	// A node's state is the weakest evidence along its path, so a result
+	// reached through a partial hop never reads as confirmed.
 	type node struct {
-		id   string
-		path impactPath
+		id    string
+		path  impactPath
+		state sem.EvidenceState
 	}
-	queue := []node{{focus, impactPath{WeakestConfidence: 1}}}
+	// Work is taken in order of path length. A seed's path already has
+	// steps, so it waits for its level: in one FIFO queue it could reach a
+	// node by a longer path first, and the shorter path is never expanded.
+	levels := [][]node{{{focus, impactPath{WeakestConfidence: 1}, sem.EvidenceConfirmed}}}
+	push := func(n node) {
+		for len(levels) <= len(n.path.Steps) {
+			levels = append(levels, nil)
+		}
+		levels[len(n.path.Steps)] = append(levels[len(n.path.Steps)], n)
+	}
 	// Index into the two sections by ID. Mark the focus separately so
 	// a self-call or a back edge never turns it into its own dependent.
 	positions := map[string]int{}
 	skip := map[string]bool{focus: true}
 	for _, t := range through {
 		skip[t.id] = true
-		queue = append(queue, node{t.id, t.path()})
+		push(node{t.id, t.path(), t.state})
 		r.Through = append(r.Through, endpoints[t.id])
 	}
-	for len(queue) > 0 {
-		if err := ctx.Err(); err != nil {
-			return r, err
-		}
-		current := queue[0]
-		queue = queue[1:]
-		if flags.Depth > 0 && len(current.path.Steps) >= flags.Depth {
-			r.DepthReached = true
-			continue
-		}
-		depth := len(current.path.Steps) + 1
-		var edges []sem.RelationRecord
-		for _, index := range g.incoming[current.id] {
-			if g.allowed(g.edges[index]) {
-				edges = append(edges, g.edges[index])
-			}
-		}
-		for i, edge := range canonicalImpactEdges(edges) {
+	for level := 0; level < len(levels); level++ {
+		for next := 0; next < len(levels[level]); next++ {
 			if err := ctx.Err(); err != nil {
 				return r, err
 			}
-			if r.ExaminedEdges >= limits.MaxEdges {
-				r.stop("edge_bound")
-				return r, nil
-			}
-			r.ExaminedEdges++
-			id := edge.FromID
-			endpoint, ok := endpoints[id]
-			if !ok || skip[id] || endpoint.External || impactNonCodeMention(edge, endpoint, header) {
+			current := levels[level][next]
+			if flags.Depth > 0 && len(current.path.Steps) >= flags.Depth {
+				r.DepthReached = true
 				continue
 			}
-			// Jest and Vitest callbacks use the spec file as the TESTS source.
-			// Keep that terminal endpoint without following other file edges.
-			if endpoint.Kind == "file" && edge.Type != "TESTS" {
-				continue
-			}
-			section := &r.Results
-			if g.tests[id] {
-				section = &r.CoveringTests
-			}
-			pos, seen := positions[id]
-			if seen && len((*section)[pos].Paths[0].Steps) < depth {
-				continue
-			}
-			if i > 0 && compareImpactEdges(edges[i-1], edge) == 0 {
-				continue
-			}
-			if !seen && r.VisitedNodes >= limits.MaxNodes {
-				r.stop("node_bound")
-				return r, nil
-			}
-			if r.RetainedPaths >= limits.MaxPaths {
-				r.stop("path_bound")
-				return r, nil
-			}
-			if depth > limits.MaxSteps-r.RetainedSteps {
-				r.stop("path_step_bound")
-				return r, nil
-			}
-			step := impactPathStep{
-				FromID: id, ToID: edge.ToID, Relation: edge.Type, Direction: "in", Resolution: edge.Resolution,
-				Confidence: edge.Confidence, Evidence: edge.Evidence, EvidenceDropped: edge.EvidenceDropped,
-				WarningCodes: edge.WarningCodes,
-			}
-			path := impactPath{Steps: make([]impactPathStep, depth), WeakestConfidence: math.Min(current.path.WeakestConfidence, edge.Confidence)}
-			copy(path.Steps, current.path.Steps)
-			path.Steps[depth-1] = step
-			if !seen {
-				pos = len(*section)
-				positions[id] = pos
-				*section = append(*section, impactPathResult{Endpoint: endpoint})
-				r.VisitedNodes++
-				if !g.tests[id] {
-					queue = append(queue, node{id, path})
+			depth := len(current.path.Steps) + 1
+			var edges []sem.RelationRecord
+			for _, index := range g.incoming[current.id] {
+				if g.allowed(g.edges[index]) {
+					edges = append(edges, g.edges[index])
 				}
 			}
-			result := &(*section)[pos]
-			result.Paths = append(result.Paths, path)
-			r.RetainedPaths++
-			r.RetainedSteps += depth
-			r.EvidenceState = sem.WorstEvidenceState(r.EvidenceState, sem.RelationEvidenceState(edge))
+			for i, edge := range canonicalImpactEdges(edges) {
+				if err := ctx.Err(); err != nil {
+					return r, err
+				}
+				if r.ExaminedEdges >= limits.MaxEdges {
+					r.stop("edge_bound")
+					return r, nil
+				}
+				r.ExaminedEdges++
+				id := edge.FromID
+				endpoint, ok := endpoints[id]
+				if !ok || skip[id] || endpoint.External || impactNonCodeMention(edge, endpoint, header) {
+					continue
+				}
+				// Jest and Vitest callbacks use the spec file as the TESTS source.
+				// Keep that terminal endpoint without following other file edges.
+				if endpoint.Kind == "file" && edge.Type != "TESTS" {
+					continue
+				}
+				section := &r.Results
+				if g.tests[id] {
+					section = &r.CoveringTests
+				}
+				pos, seen := positions[id]
+				if seen && len((*section)[pos].Paths[0].Steps) < depth {
+					continue
+				}
+				if i > 0 && compareImpactEdges(edges[i-1], edge) == 0 {
+					continue
+				}
+				if !seen && r.VisitedNodes >= limits.MaxNodes {
+					r.stop("node_bound")
+					return r, nil
+				}
+				if r.RetainedPaths >= limits.MaxPaths {
+					r.stop("path_bound")
+					return r, nil
+				}
+				if depth > limits.MaxSteps-r.RetainedSteps {
+					r.stop("path_step_bound")
+					return r, nil
+				}
+				step := impactPathStep{
+					FromID: id, ToID: edge.ToID, Relation: edge.Type, Direction: "in", Resolution: edge.Resolution,
+					Confidence: edge.Confidence, Evidence: edge.Evidence, EvidenceDropped: edge.EvidenceDropped,
+					WarningCodes: edge.WarningCodes,
+				}
+				path := impactPath{Steps: make([]impactPathStep, depth), WeakestConfidence: math.Min(current.path.WeakestConfidence, edge.Confidence)}
+				copy(path.Steps, current.path.Steps)
+				path.Steps[depth-1] = step
+				state := sem.WorstEvidenceState(current.state, sem.RelationEvidenceState(edge))
+				if !seen {
+					pos = len(*section)
+					positions[id] = pos
+					*section = append(*section, impactPathResult{Endpoint: endpoint})
+					r.VisitedNodes++
+					if !g.tests[id] {
+						push(node{id, path, state})
+					}
+				}
+				result := &(*section)[pos]
+				result.Paths = append(result.Paths, path)
+				r.RetainedPaths++
+				r.RetainedSteps += depth
+				r.EvidenceState = sem.WorstEvidenceState(r.EvidenceState, state)
+			}
 		}
 	}
 	return r, nil

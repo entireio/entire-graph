@@ -351,3 +351,68 @@ class Callers { String call(Both b) { return b.greet(); } }
     let all = relations("Java", &[("App.java", source)]);
     assert!(edges(&all, "CALLS", "Callers.call").is_empty());
 }
+
+#[test]
+fn static_interface_calls_do_not_fan_out() {
+    let source = r#"
+interface I { static void f() {} }
+class C implements I { public static void f() {} }
+class Callers { void call() { I.f(); } }
+"#;
+    let all = relations("Java", &[("App.java", source)]);
+    let calls = edges(&all, "CALLS", "Callers.call");
+    assert!(calls.iter().all(|(to, _)| *to != "C.f"), "{calls:?}");
+}
+
+#[test]
+fn abstract_base_classes_count_as_interfaces_in_python() {
+    for header in [
+        "from abc import ABC\n\n\nclass Pet(ABC):",
+        "import abc\n\n\nclass Pet(metaclass=abc.ABCMeta):",
+    ] {
+        let source = format!(
+            r#"{header}
+    def owner(self) -> str:
+        raise NotImplementedError
+
+
+class Dog(Pet):
+    def owner(self) -> str:
+        return "a"
+
+
+class Cat(Pet):
+    def owner(self) -> str:
+        return "b"
+
+
+def call_pet(p: Pet) -> str:
+    return p.owner()
+"#
+        );
+        assert_interface_fanout("Python", "app.py", &source, "call_pet", Some("Pet.owner"));
+    }
+}
+
+#[test]
+fn kotlin_interface_methods_with_a_body_are_reached_through_an_implementing_class() {
+    let source = r#"
+interface Pet {
+    fun owner(): String
+    fun greet(): String = "hi"
+}
+class Dog : Pet {
+    override fun owner(): String = "a"
+}
+fun callGreet(d: Dog): String = d.greet()
+fun callOwner(d: Dog): String = d.owner()
+"#;
+    let all = relations("Kotlin", &[("App.kt", source)]);
+    let greet = edges(&all, "CALLS", "callGreet");
+    assert_eq!(greet.len(), 1, "{greet:?}");
+    assert_eq!(greet[0].0, "Pet.greet");
+    // Control: a method the class defines resolves to its own declaration.
+    let owner = edges(&all, "CALLS", "callOwner");
+    assert_eq!(owner.len(), 1, "{owner:?}");
+    assert_eq!(owner[0].0, "Dog.owner");
+}
