@@ -583,6 +583,7 @@ type Evidence struct {
 }
 
 type CapabilityReport struct {
+	Engine                          string              `json:"engine"`
 	SchemaVersion                   string              `json:"schema_version"`
 	Provider                        string              `json:"provider"`
 	SupportedFileExtensions         []string            `json:"supported_file_extensions"`
@@ -892,6 +893,7 @@ func Capabilities() CapabilityReport {
 	inventoryOnlyLanguages := sortedSetKeys(inventoryOnlyLanguageSet)
 
 	return CapabilityReport{
+		Engine:                          selectedGraphEngine(),
 		SchemaVersion:                   SchemaVersion,
 		Provider:                        ProviderName,
 		SupportedFileExtensions:         extensions,

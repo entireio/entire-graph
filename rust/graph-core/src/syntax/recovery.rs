@@ -338,31 +338,45 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         REFERENCE,
         r"^([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*)*(?:\s*\([^{};]*\))?\s*$"
     );
-    pattern!(KEY, r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*([:(])");
+    pattern!(KEY, r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*([:(]|$)");
     let base = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
-    let relevant = ["resolver", "schema", "graphql"]
-        .iter()
-        .any(|s| base.contains(s));
+    let resolver_path =
+        base.contains("resolver") || path.split('/').any(|s| s.eq_ignore_ascii_case("resolvers"));
+    let relevant = resolver_path || base.contains("schema") || base.contains("graphql");
     if !relevant && !CONTEXT.is_match(src) {
         return;
     }
+    // A shorthand registration is stronger evidence than the path. It
+    // also covers unexported bindings assembled in an application module.
+    pattern!(REGISTRATIONS, r"\bresolvers\s*[:=]\s*\{([^{}]*)\}");
+    let registered: HashSet<_> = REGISTRATIONS
+        .captures_iter(src)
+        .flat_map(|m| m.get(1).unwrap().as_bytes().split(|&b| b == b',').map(trim))
+        .collect();
     let mut seen = HashSet::new();
-    let modular = EXPORTED.captures_iter(src).filter(|root| {
-        // A capitalized binding in a resolver file can also be an ordinary
-        // constant. Require a root operation or a matching type module
-        // (e.g. User in user.resolvers.ts) for stand-alone declarations.
-        matches!(&root[1], b"Query" | b"Mutation" | b"Subscription")
-            || base
-                .split('.')
-                .next()
-                .is_some_and(|stem| stem.as_bytes().eq_ignore_ascii_case(&root[1]))
-    });
-    for root in ROOT.captures_iter(src).chain(modular) {
+    for root in ROOT.captures_iter(src).chain(EXPORTED.captures_iter(src)) {
         let m = root.get(0).unwrap();
+        // Standalone type maps can be exported together in a shared resolver
+        // file. Require a resolver context and callable-looking fields there.
+        let type_map = m.as_bytes().contains(&b'=')
+            && !matches!(&root[1], b"Query" | b"Mutation" | b"Subscription");
+        let registered_type = registered.contains(&root[1]);
+        if type_map
+            && !registered_type
+            && !(resolver_path
+                && (m.as_bytes().starts_with(b"export")
+                    || base
+                        .split('.')
+                        .next()
+                        .is_some_and(|stem| stem.as_bytes().eq_ignore_ascii_case(&root[1]))))
+        {
+            continue;
+        }
         let Some(end) = delimiter(src, m.end() - 1, b'{', b'}') else {
             continue;
         };
         if !relevant
+            && !registered_type
             && !CONTEXT.is_match(
                 &src[m.start().saturating_sub(300)..end.saturating_add(80).min(src.len())],
             )
@@ -408,7 +422,10 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
             let key = cap.get(1).unwrap();
             let field = String::from_utf8_lossy(key.as_bytes());
             let value = trim(&raw[cap.get(0).unwrap().end()..]);
-            let eligible = if &cap[2] == b"("
+            let eligible = if cap[2].is_empty() {
+                // Object shorthand forwards the field's own binding.
+                trim(raw) == key.as_bytes() && key.as_bytes()[0].is_ascii_lowercase()
+            } else if &cap[2] == b"("
                 || value.starts_with(b"function")
                 || value.starts_with(b"async function")
             {
@@ -418,9 +435,10 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
             } else if value.windows(2).take(80).any(|s| s == b"=>") {
                 true
             } else {
-                REFERENCE
-                    .captures(value)
-                    .is_some_and(|r| !matches!(&r[1], b"false" | b"null" | b"true" | b"undefined"))
+                REFERENCE.captures(value).is_some_and(|r| {
+                    !matches!(&r[1], b"false" | b"null" | b"true" | b"undefined")
+                        && (!type_map || !r[1][0].is_ascii_uppercase())
+                })
             };
             if !eligible {
                 continue;

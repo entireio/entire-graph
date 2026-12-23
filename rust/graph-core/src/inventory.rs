@@ -288,6 +288,33 @@ pub(crate) fn classify_content<'a>(language: &'a str, data: &[u8]) -> &'a str {
     }
 }
 
+// Both Go import indexes and the module symbol use the same path and
+// one-based declaration line. In a directive block the path is on its own line.
+pub(crate) fn go_module(content: &[u8]) -> Option<(usize, &str)> {
+    let mut block = false;
+    for (i, line) in std::str::from_utf8(content).ok()?.lines().enumerate() {
+        let mut fields = line.split("//").next()?.split_whitespace();
+        let Some(first) = fields.next() else {
+            continue;
+        };
+        let token = if block {
+            first
+        } else if first == "module" {
+            let next = fields.next()?;
+            if next == "(" {
+                block = true;
+                continue;
+            }
+            next
+        } else {
+            continue;
+        };
+        let name = token.trim_matches(['"', '`']);
+        return (!matches!(name, "" | "(" | ")")).then_some((i + 1, name));
+    }
+    None
+}
+
 fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     let Contents {
         mut data,
@@ -508,6 +535,21 @@ mod tests {
         assert_eq!(symbols[0].kind, "module");
         assert_eq!(symbols[0].name, "example.org/a.b");
         assert_eq!(symbols[0].start_line, 2);
+    }
+
+    #[test]
+    fn go_module_block_skips_comments_and_empty_lines() {
+        let src = b"module (\n  // comment\n\n  \"example.org/a.b\" // module\n)\n";
+        let parsed = crate::fallback::parse("go.mod", "Go Module", src);
+        assert_eq!(go_module(src), Some((4, "example.org/a.b")));
+        assert_eq!(parsed.entities.len(), 1);
+        assert_eq!(parsed.entities[0].name, "example.org/a.b");
+        assert_eq!(parsed.entities[0].start_line, 4);
+        assert_eq!(go_module(b"module (\n)"), None);
+        assert_eq!(
+            go_module(b"module\texample.org/test // comment"),
+            Some((1, "example.org/test"))
+        );
     }
 
     #[test]

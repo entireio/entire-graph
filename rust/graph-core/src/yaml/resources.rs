@@ -39,6 +39,13 @@ fn namespaced(kind: &str) -> bool {
         kind,
         "" | "namespace"
             | "node"
+            | "clusterrole"
+            | "clusterrolebinding"
+            | "ingressclass"
+            | "gatewayclass"
+            | "volumesnapshotclass"
+            | "volumesnapshotcontent"
+            | "compositionrevision"
             | "persistentvolume"
             | "storageclass"
             | "runtimeclass"
@@ -175,13 +182,6 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
         (
             "",
-            r"(?is)\broleRef:\s*\n(?:\s+(?:-\s*)?[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+(?:-\s*)?kind:\s*([A-Za-z][A-Za-z0-9_.-]+)\s*\n(?:\s+(?:-\s*)?[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+name:\s*([A-Za-z0-9_.-]+)",
-            0.82,
-            "",
-            "kubernetes_rbac_role_ref",
-        ),
-        (
-            "",
             r"(?is)\bscaleTargetRef:\s*\n(?:\s+(?:-\s*)?[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+(?:-\s*)?kind:\s*([A-Za-z][A-Za-z0-9_.-]+)\s*\n(?:\s+(?:-\s*)?[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+name:\s*([A-Za-z0-9_.-]+)",
             0.84,
             "",
@@ -199,13 +199,6 @@ static OWNER_AND_SERVICE_RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             0.78,
             "",
             "kubernetes_owner_reference",
-        ),
-        (
-            "serviceaccount",
-            r"(?is)\bsubjects:\s*\n(?:\s+-\s*)?kind:\s*ServiceAccount\s*\n(?:\s+[A-Za-z0-9_-]+:\s*[^\n]*\n)*\s+name:\s*([A-Za-z0-9_.-]+)",
-            0.82,
-            "",
-            "kubernetes_rbac_subject",
         ),
         (
             "service",
@@ -241,7 +234,7 @@ fn compile<const N: usize>(
 
 // A list entry begins a new reference. As in the provider, only indented
 // children belong to a named block and explicit kinds take precedence.
-fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, f64, &'static str)) {
+fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, &str, f64, &'static str)) {
     let lines = content.lines().collect::<Vec<_>>();
     let kinds = lines
         .iter()
@@ -253,11 +246,17 @@ fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, f64, &'static str)
     for (i, &line) in lines.iter().enumerate() {
         let trimmed = line.trim();
         let key = trimmed.strip_prefix("- ").unwrap_or(trimmed);
-        let Some((key, _)) = pair(key) else { continue };
+        let Some((key, inline)) = pair(key) else {
+            continue;
+        };
         if trimmed.starts_with("- ") && key != "backendRefs" {
             continue;
         }
         let (default, confidence, evidence) = match key {
+            "subjects" if has(&["rolebinding", "clusterrolebinding"]) => {
+                ("", 0.82, "kubernetes_rbac_subject")
+            }
+            "roleRef" => ("", 0.82, "kubernetes_rbac_role_ref"),
             "dependsOn" if has(&["helmrelease"]) => {
                 ("helmrelease", 0.82, "kubernetes_flux_depends_on")
             }
@@ -356,7 +355,10 @@ fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, f64, &'static str)
             "ref" if has(&["trigger"]) => ("service", 0.82, "kubernetes_knative_subscriber_ref"),
             _ => continue,
         };
-        let mut flush = |kind: &str, name: &str| {
+        let mut flush = |kind: &str, name: &str, namespace: &str| {
+            if key == "subjects" && !kind.eq_ignore_ascii_case("serviceaccount") {
+                return;
+            }
             let kind = if kind.is_empty() { default } else { kind };
             if kind.is_empty() || name.is_empty() {
                 return;
@@ -369,38 +371,44 @@ fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, f64, &'static str)
             if key == "valuesFrom" && !matches!(&*kind.to_lowercase(), "secret" | "configmap") {
                 return;
             }
-            emit(kind, name, confidence, evidence);
+            emit(kind, name, namespace, confidence, evidence);
         };
-        let mut kind = "";
-        let mut name = "";
-        for l in lines[i + 1..]
+        let (mut kind, mut name, mut namespace) = ("", "", "");
+        let body = lines[i + 1..]
             .iter()
+            .copied()
             .filter(|l| !ignored(l))
-            .take_while(|l| indent(l) > indent(line))
-        {
+            .take_while(|l| {
+                indent(l) > indent(line)
+                    || (indent(l) == indent(line) && l.trim_start().starts_with("- "))
+            });
+        for l in std::iter::once(inline).chain(body) {
             let mut trimmed = l.trim();
             if let Some(t) = trimmed.strip_prefix("- ") {
-                flush(kind, name);
-                kind = "";
-                name = "";
+                flush(kind, name, namespace);
+                (kind, name, namespace) = ("", "", "");
                 trimmed = t.trim();
             }
-            match pair(trimmed) {
-                Some(("name", v)) => name = clean(v),
-                Some(("kind", v)) => kind = clean(v),
-                _ => (),
+            let fields = trimmed.trim_matches(['{', '}']);
+            for field in fields.split(',') {
+                match pair(field) {
+                    Some(("name", v)) => name = clean(v),
+                    Some(("kind", v)) => kind = clean(v),
+                    Some(("namespace", v)) => namespace = clean(v),
+                    _ => (),
+                }
             }
         }
-        flush(kind, name);
+        flush(kind, name, namespace);
     }
 }
-type References = BTreeMap<(String, String), (f64, &'static str)>;
+type References = BTreeMap<(String, String, String), (f64, &'static str)>;
 fn references(content: &str) -> References {
     let mut refs = References::new();
     let mut add = |kind: &str, name: &str, confidence: f64, evidence: &'static str| {
         let name = clean(name);
         if !name.is_empty() {
-            refs.entry((kind.to_lowercase(), name.into()))
+            refs.entry((kind.to_lowercase(), name.into(), String::new()))
                 .or_insert((confidence, evidence));
         }
     };
@@ -425,9 +433,19 @@ fn references(content: &str) -> References {
         }
     };
     scan(&RULES, &mut add);
-    named_refs(content, &mut add);
+    let mut scoped = References::new();
+    named_refs(content, |kind, name, namespace, confidence, evidence| {
+        if namespace.is_empty() || !namespaced(&kind.to_lowercase()) {
+            add(kind, name, confidence, evidence);
+        } else {
+            scoped
+                .entry((kind.to_lowercase(), name.into(), namespace.into()))
+                .or_insert((confidence, evidence));
+        }
+    });
     controllers::references(content, &mut add);
     scan(&OWNER_AND_SERVICE_RULES, &mut add);
+    refs.append(&mut scoped);
     refs
 }
 fn first<'a>(symbols: &'a [Symbol], names: &[&str]) -> Option<&'a Symbol> {
@@ -520,6 +538,77 @@ fn labels<'a>(kind: &str, src: &'a str) -> Labels<'a> {
         map
     }
 }
+// An omitted namespace may be set later by kubectl or Kustomize.
+// Explicit monitor selectors override the default of the monitor's namespace.
+enum Namespaces<'a> {
+    Same(&'a str),
+    Any,
+    Named(Vec<&'a str>),
+}
+
+impl<'a> Namespaces<'a> {
+    fn matches(&self, target: &str) -> bool {
+        target.is_empty()
+            || match self {
+                Self::Same(source) => source.is_empty() || *source == target,
+                Self::Any => true,
+                Self::Named(names) => names.contains(&target),
+            }
+    }
+
+    fn for_selector(kind: &str, namespace: &'a str, src: &'a str) -> Self {
+        let fallback = Self::Same(namespace);
+        if !matches!(kind, "servicemonitor" | "podmonitor") || !src.contains("namespaceSelector") {
+            return fallback;
+        }
+        let lines: Vec<_> = src.lines().collect();
+        let Some(selector) = blocks(&lines, 0, lines.len(), 0)
+            .iter()
+            .find(|b| b.key == "spec")
+            .and_then(|spec| {
+                children(&lines, spec)
+                    .into_iter()
+                    .find(|b| b.key == "namespaceSelector")
+            })
+        else {
+            return fallback;
+        };
+        let mut names = vec![];
+        let mut read_names = false;
+        let source = std::iter::once(selector.value.trim_matches(['{', '}']))
+            .chain(lines[selector.start + 1..selector.end].iter().copied());
+        for line in source {
+            let line = line[..separator(line, b'#').unwrap_or(line.len())].trim();
+            if read_names {
+                if let Some(name) = line.strip_prefix("- ") {
+                    names.push(unquote(name));
+                    continue;
+                }
+            }
+            match pair(line) {
+                Some(("any", "true")) => return Self::Any,
+                Some(("matchNames", value)) => {
+                    read_names = value.is_empty();
+                    names.extend(
+                        value
+                            .trim_matches(['[', ']'])
+                            .split(',')
+                            .map(unquote)
+                            .filter(|n| !n.is_empty()),
+                    );
+                }
+                Some(_) => read_names = false,
+                None => (),
+            }
+        }
+        if names.is_empty() {
+            fallback
+        } else {
+            Self::Named(names)
+        }
+    }
+}
+
 fn selector<'a>(kind: &str, src: &'a str) -> Option<(Labels<'a>, f64, &'static str)> {
     let common = &["spec", "selector", "matchLabels"][..];
     let (keys, weight, reason) = match kind {
@@ -644,12 +733,17 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             let mut deps = references(src);
             if !namespace.is_empty() {
                 deps.insert(
-                    ("namespace".into(), namespace.into()),
+                    ("namespace".into(), namespace.into(), String::new()),
                     (0.84, "kubernetes_metadata_namespace"),
                 );
             }
             if let Some(source) = first(symbols, &["spec", "template", "metadata"]) {
-                for ((kind, name), &(confidence, evidence)) in &deps {
+                for ((kind, name, explicit), &(confidence, evidence)) in &deps {
+                    let namespace = if explicit.is_empty() {
+                        namespace
+                    } else {
+                        explicit
+                    };
                     for prefix in ["", namespace].into_iter().take(
                         if !namespace.is_empty() && namespaced(kind) {
                             2
@@ -679,12 +773,26 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 };
                 let kind = kind.trim().to_lowercase();
                 let scope = if namespaced(&kind) { namespace } else { "" };
-                resources.insert((scope, kind.clone(), clean(name)), symbol);
+                resources
+                    .entry((kind.clone(), clean(name)))
+                    .or_insert_with(HashMap::new)
+                    .entry(scope)
+                    .and_modify(|target| *target = None)
+                    .or_insert(Some(symbol));
                 if let Some(sel) = controllers::Selector::parse(&kind, src) {
-                    expressions.push((symbol, namespace, kind == "servicemonitor", sel));
-                }
-                if let Some(sel) = selector(&kind, src) {
-                    selectors.push((symbol, namespace, kind == "servicemonitor", sel));
+                    expressions.push((
+                        symbol,
+                        Namespaces::for_selector(&kind, namespace, src),
+                        kind == "servicemonitor",
+                        sel,
+                    ));
+                } else if let Some(sel) = selector(&kind, src) {
+                    selectors.push((
+                        symbol,
+                        Namespaces::for_selector(&kind, namespace, src),
+                        kind == "servicemonitor",
+                        sel,
+                    ));
                 }
                 if matches!(
                     kind.as_str(),
@@ -714,11 +822,27 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             .filter(|s| s.kind == "resource" && s.qualified_name.contains('.'))
         {
             for (key, (confidence, evidence)) in &deps {
-                let scope = if namespaced(&key.0) { namespace } else { "" };
-                if let Some(target) = resources
-                    .get(&(scope, key.0.clone(), key.1.as_str()))
-                    .filter(|t| t.id != source.id)
-                {
+                let scope = if !namespaced(&key.0) {
+                    ""
+                } else if key.2.is_empty() {
+                    namespace
+                } else {
+                    key.2.as_str()
+                };
+                let Some(candidates) = resources.get(&(key.0.clone(), key.1.as_str())) else {
+                    continue;
+                };
+                // Prefer a literal match. An unknown source namespace can only
+                // resolve a named dependency if the target is unambiguous.
+                let target = if scope.is_empty() && namespaced(&key.0) {
+                    if candidates.len() != 1 {
+                        continue;
+                    }
+                    candidates.values().next()
+                } else {
+                    candidates.get(scope).or_else(|| candidates.get(""))
+                };
+                if let Some(target) = target.copied().flatten().filter(|t| t.id != source.id) {
                     emit(local(
                         source,
                         target,
@@ -733,7 +857,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     }
     for (source, namespace, service, (sel, confidence, reason)) in selectors {
         for (target, target_namespace, is_service, labels) in &workloads {
-            if namespace == *target_namespace
+            if namespace.matches(target_namespace)
                 && service == *is_service
                 && target.id != source.id
                 && sel.iter().all(|(k, v)| labels.get(k) == Some(v))
@@ -751,7 +875,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     }
     for (source, namespace, service, selector) in expressions {
         for (target, target_namespace, is_service, labels) in &workloads {
-            if namespace == *target_namespace
+            if namespace.matches(target_namespace)
                 && service == *is_service
                 && target.id != source.id
                 && selector.matches(labels)
@@ -799,7 +923,7 @@ mod tests {
         let refs=references("kind: PersistentVolumeClaim\nmetadata:\n  ownerReferences:\n    - kind: Pod\n      name: example\nspec:\n  dataSource:\n    name: example\n    kind: Pod\n");
         assert_eq!(refs.len(), 1);
         assert_eq!(
-            refs[&("pod".into(), "example".into())],
+            refs[&("pod".into(), "example".into(), String::new())],
             (0.82, "kubernetes_pvc_data_source_ref")
         );
     }

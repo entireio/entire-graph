@@ -499,6 +499,8 @@ mod tests {
             r#"jobs:
   build:
     steps:
+      - uses: ./.github/actions/setup
+      - uses: ./missing
       - uses: actions/checkout@v4
       - name: setup
         uses: actions/setup-node@v4
@@ -514,11 +516,20 @@ mod tests {
   notify:
     needs:
       - deploy # finish
+  publish:
+    needs: [
+      build, # run first
+      "check"
+    ]
 "#,
         );
         let inv = Inventory {
             files: vec![
                 file,
+                fixture(
+                    ".github/actions/setup/action.yaml",
+                    "name: Setup\nruns:\n  using: composite\n",
+                ),
                 fixture(".github/workflows/check.yml", "on: workflow_call\n"),
             ],
             ..Default::default()
@@ -534,6 +545,7 @@ mod tests {
         assert_eq!(
             edges,
             [
+                ("jobs.build", "runs"),
                 ("jobs.build", "github-actions/uses/actions/checkout@v4"),
                 ("jobs.build", "github-actions/uses/actions/setup-node@v4"),
                 ("jobs.check", "jobs.build"),
@@ -541,6 +553,8 @@ mod tests {
                 ("jobs.deploy", "jobs.build"),
                 ("jobs.deploy", "jobs.check"),
                 ("jobs.notify", "jobs.deploy"),
+                ("jobs.publish", "jobs.build"),
+                ("jobs.publish", "jobs.check"),
             ]
             .map(|(a, b)| (a.to_owned(), b.to_owned()))
         );
@@ -638,6 +652,151 @@ spec:
             [
                 "external:config:kubernetes/serviceaccount/bot",
                 "external:config:kubernetes/serviceaccount/blue/bot"
+            ]
+        );
+    }
+
+    fn local_dependencies(files: Vec<File>) -> Vec<(String, String)> {
+        let mut edges = vec![];
+        resolve(
+            &Inventory {
+                files,
+                ..Default::default()
+            },
+            &mut |edge| {
+                if edge.target_kind == "symbol" {
+                    edges.push((
+                        edge.from_id.rsplit(':').next().unwrap().to_owned(),
+                        edge.to_id.rsplit(':').next().unwrap().to_owned(),
+                    ));
+                }
+            },
+        );
+        edges
+    }
+
+    #[test]
+    fn omitted_namespace_can_be_supplied_at_deployment_time() {
+        let pod = "kind: Pod\nmetadata:\n  name: client\n  labels: {app: foo}\nspec:\n  serviceAccountName: bot\n";
+        let targets = "kind: ServiceAccount\nmetadata: {name: bot, namespace: default}\n---\nkind: Service\nmetadata: {name: api, namespace: default}\nspec:\n  selector: {app: foo}\n";
+        let expected = [
+            ("Pod.client".to_owned(), "ServiceAccount.bot".to_owned()),
+            ("Service.api".to_owned(), "Pod.client".to_owned()),
+        ];
+        assert_eq!(
+            local_dependencies(vec![fixture(
+                "k8s/mixed.yml",
+                &format!("{pod}---\n{targets}")
+            )]),
+            expected
+        );
+        assert_eq!(
+            local_dependencies(vec![
+                fixture(
+                    "k8s/client.yml",
+                    &pod.replace("name: client", "name: client\n  namespace: blue")
+                ),
+                fixture(
+                    "k8s/targets.yml",
+                    &targets.replace(", namespace: default", "")
+                ),
+            ]),
+            expected
+        );
+        let ambiguous = format!("{pod}---\n{targets}---\nkind: ServiceAccount\nmetadata: {{name: bot, namespace: blue}}\n");
+        assert_eq!(
+            local_dependencies(vec![fixture("k8s/ambiguous.yml", &ambiguous)]),
+            expected[1..]
+        );
+    }
+
+    #[test]
+    fn monitor_namespace_selectors_apply_to_labels_and_expressions() {
+        let services = "kind: Service\nmetadata:\n  name: api\n  namespace: blue\n  labels: {app: web}\n---\nkind: Service\nmetadata:\n  name: other\n  namespace: red\n  labels: {app: web}\n";
+        for (scope, want) in [
+            ("", vec![]),
+            (
+                "  namespaceSelector:\n    matchNames:\n      - blue\n",
+                vec!["Service.api"],
+            ),
+            (
+                "  namespaceSelector: {matchNames: [red]}\n",
+                vec!["Service.other"],
+            ),
+            (
+                "  namespaceSelector:\n    any: true\n",
+                vec!["Service.api", "Service.other"],
+            ),
+        ] {
+            for selector in ["    matchLabels: {app: web}", "    matchExpressions:\n      - key: app\n        operator: In\n        values: [web]"] {
+                let monitor = format!("kind: ServiceMonitor\nmetadata: {{name: health, namespace: ops}}\nspec:\n{scope}  selector:\n{selector}\n");
+                let edges = local_dependencies(vec![fixture("k8s/services.yml",services), fixture("k8s/monitor.yml",&monitor)]);
+                assert_eq!(edges.iter().map(|(_,target)| target.as_str()).collect::<Vec<_>>(),want,"{monitor}");
+            }
+        }
+    }
+
+    #[test]
+    fn rbac_subjects_use_explicit_namespaces_and_cluster_targets_are_global() {
+        let bindings = fixture(
+            "k8s/bindings.yml",
+            r#"kind: ClusterRoleBinding
+metadata: {name: admin}
+subjects:
+- kind: ServiceAccount
+  name: worker
+  namespace: blue
+- kind: User
+  name: worker
+roleRef:
+  kind: ClusterRole
+  name: reader
+---
+kind: RoleBinding
+metadata: {name: limited, namespace: red}
+roleRef: {kind: ClusterRole, name: reader}
+subjects:
+  - namespace: blue
+    kind: ServiceAccount
+    name: worker
+---
+kind: Ingress
+metadata: {name: app, namespace: blue}
+spec:
+  ingressClassName: nginx
+"#,
+        );
+        let inv = Inventory {
+            files: vec![
+                bindings,
+                fixture("k8s/blue.yml", "kind: ServiceAccount\nmetadata: {name: worker, namespace: blue}\n"),
+                fixture("k8s/red.yml", "kind: ServiceAccount\nmetadata: {name: worker, namespace: red}\n"),
+                fixture("k8s/global.yml", "kind: ClusterRole\nmetadata: {name: reader}\n---\nkind: IngressClass\nmetadata: {name: nginx}\n"),
+            ],
+            ..Default::default()
+        };
+        let mut targets = vec![];
+        resolve(&inv, &mut |e| {
+            if e.target_kind == "symbol" {
+                targets.push(e.to_id);
+            } else {
+                assert!(
+                    !e.to_id.contains("serviceaccount/red/")
+                        && !e.to_id.contains("clusterrole/red/")
+                        && !e.to_id.contains("ingressclass/blue/"),
+                    "{}",
+                    e.to_id
+                );
+            }
+        });
+        assert_eq!(
+            targets,
+            [
+                "test:YAML:k8s/global.yml:resource:ClusterRole.reader",
+                "test:YAML:k8s/blue.yml:resource:ServiceAccount.worker",
+                "test:YAML:k8s/global.yml:resource:ClusterRole.reader",
+                "test:YAML:k8s/blue.yml:resource:ServiceAccount.worker",
+                "test:YAML:k8s/global.yml:resource:IngressClass.nginx",
             ]
         );
     }

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 pub(super) fn resolve(files: &[&File], emit: &mut dyn FnMut(Relation)) {
     let workflows = files.iter().filter(|file| workflow(&file.path));
-    let local: BTreeMap<_, _> = workflows
+    let mut local: BTreeMap<_, _> = workflows
         .clone()
         .filter_map(|file| {
             Some((
@@ -14,6 +14,18 @@ pub(super) fn resolve(files: &[&File], emit: &mut dyn FnMut(Relation)) {
             ))
         })
         .collect();
+    for file in files {
+        let Some((dir, "action.yml" | "action.yaml")) = file.path.rsplit_once('/') else {
+            continue;
+        };
+        if let Some(runs) = file
+            .symbols
+            .iter()
+            .find(|s| s.kind == "section" && s.name == "runs")
+        {
+            local.insert(dir, runs);
+        }
+    }
     for file in workflows {
         let src = String::from_utf8_lossy(&file.content);
         let lines: Vec<_> = src.split('\n').collect();
@@ -45,8 +57,15 @@ pub(super) fn resolve(files: &[&File], emit: &mut dyn FnMut(Relation)) {
                         }
                     }
                     "needs" => {
-                        for name in field.value.trim_matches(['[', ']']).split(',') {
-                            needs.insert(unquote(name));
+                        // A flow sequence may span several lines, with comments.
+                        for part in std::iter::once(field.value).chain(body.iter().copied()) {
+                            let part = &part[..separator(part, b'#').unwrap_or(part.len())];
+                            for name in part.trim().trim_matches(['[', ']']).split(',') {
+                                needs.insert(unquote(name));
+                            }
+                            if !field.value.starts_with('[') || part.trim_end().ends_with(']') {
+                                break;
+                            }
                         }
                     }
                     "uses" => {
@@ -69,13 +88,16 @@ pub(super) fn resolve(files: &[&File], emit: &mut dyn FnMut(Relation)) {
                 }
             }
             for action in uses {
-                if let Some(target) = action.strip_prefix("./").and_then(|path| local.get(path)) {
+                if let Some(path) = action.strip_prefix("./") {
+                    let Some(target) = local.get(path.trim_end_matches('/')) else {
+                        continue;
+                    };
                     emit(resources::local(
                         job,
                         target,
                         "workspace",
                         1.0,
-                        "Workflow job calls a local reusable workflow",
+                        "Workflow job uses a local action or reusable workflow",
                         Evidence::symbol("github_actions_uses", job, action),
                     ));
                 } else if !action.is_empty() && !action.contains("${{") {

@@ -1,7 +1,8 @@
 # Language Support
 
 This document separates semantic extraction support from deterministic filetype
-inventory support. The `capabilities --json` output exposes both tiers:
+inventory support. The `engine` field of `capabilities --json` identifies
+which engine (`go` or `rust`) the reported language lists describe.
 
 - `supported_languages`: combined language/filetype names recognized by the
   provider.

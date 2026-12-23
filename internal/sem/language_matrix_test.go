@@ -321,7 +321,11 @@ func TestGoModuleRoutingAndCapabilities(t *testing.T) {
 		if _, ok := languageForPath("other.mod"); ok {
 			t.Fatalf("%s treated unrelated .mod file as a manifest", engine)
 		}
-		if slices.Contains(Capabilities().InventoryOnlyLanguages, "Go Module") != want {
+		if _, eligible := sourceFileLanguage("sub/go.mod", ""); eligible {
+			t.Fatalf("%s counted go.mod as source in graph health", engine)
+		}
+		report := Capabilities()
+		if report.Engine != engine || slices.Contains(report.InventoryOnlyLanguages, "Go Module") != want {
 			t.Fatalf("%s Go Module capability disagrees with routing", engine)
 		}
 	}
@@ -345,7 +349,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		{"## Inventory-Only Languages", capabilities.InventoryOnlyLanguages},
 	} {
 		documented := documentedLanguages(t, tier.heading)
-		if selectedGraphEngine() != "rust" {
+		if capabilities.Engine != "rust" && tier.heading == "## Inventory-Only Languages" {
 			delete(documented, "Go Module") // Rust-only filename support.
 		}
 		if len(documented) == 0 {

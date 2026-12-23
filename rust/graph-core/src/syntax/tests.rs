@@ -213,6 +213,50 @@ fn graphql_constants_do_not_become_resolver_maps() {
 }
 
 #[test]
+fn graphql_type_maps_in_shared_resolver_modules() {
+    for path in [
+        "resolvers.ts",
+        "UserResolver.ts",
+        "userResolvers.ts",
+        "resolvers/user/index.ts",
+        "resolvers/types.ts",
+    ] {
+        let parsed = parse(path, "TypeScript",
+            b"export const Settings = { url: API_URL, now: Date.now };\nexport const User = { posts, id: getId, name: user.name };");
+        let names = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "graphql_resolver")
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["User.id", "User.name", "User.posts"], "{path}");
+    }
+}
+
+#[test]
+fn graphql_registered_type_map_preserves_shorthand_registration() {
+    for (path, source) in [
+        (
+            "src/resolvers.ts",
+            "export const User = { id: user => user.id }; export const resolvers = { User };",
+        ),
+        (
+            "src/server.ts",
+            "const User = { id: user => user.id }; const resolvers = { Query, User };",
+        ),
+    ] {
+        let parsed = parse(path, "TypeScript", source.as_bytes());
+        assert!(
+            parsed
+                .entities
+                .iter()
+                .any(|e| e.kind == "graphql_resolver" && e.name == "User.id"),
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn sql_ddl_between_policies_and_copy_rows() {
     let parsed=parse("schema.sql","SQL",b"CREATE POLICY read ON x USING (v = 'a;b');\nCOPY data FROM stdin;\n1\t'unterminated\n\\.\nCREATE TABLE tail (id integer);\n");
     assert!(parsed.failures.is_empty(), "{parsed:?}");
