@@ -32,7 +32,7 @@ pub(crate) enum Kind {
     Base,
     Using(String),
     Modifier,
-    Emit,
+    Emit(usize),
     Call {
         local_type: Option<String>,
         args: usize,
@@ -159,7 +159,10 @@ fn callable(node: Node, src: &[u8], facts: &mut Facts) {
     let children = node.children();
     facts.arity.insert(
         node.start(),
-        children.iter().filter(|n| n.ty() == b"parameter").count(),
+        children
+            .iter()
+            .filter(|n| matches!(n.ty(), b"parameter" | b"event_parameter"))
+            .count(),
     );
     let mut locals: Vec<(String, String, usize)> = Vec::new();
     let mut pending = vec![(node, node.end())];
@@ -193,7 +196,15 @@ fn callable(node: Node, src: &[u8], facts: &mut Facts) {
                 let Some(name) = n.field(b"name").and_then(|id| static_path(id, src)) else {
                     continue;
                 };
-                (name, Kind::Emit)
+                (
+                    name,
+                    Kind::Emit(
+                        children
+                            .iter()
+                            .filter(|n| n.ty() == b"call_argument")
+                            .count(),
+                    ),
+                )
             }
             b"call_expression" => {
                 let Some(name) = n
@@ -310,7 +321,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         let container = matches!(entity.kind.as_str(), "contract" | "interface" | "library");
         parsed.entities.push(entity);
         if !container {
-            if node.ty() == b"function_definition" {
+            if matches!(node.ty(), b"function_definition" | b"event_definition") {
                 callable(node, src, &mut facts);
             }
             continue;
@@ -345,7 +356,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         String::from_utf8_lossy(item.field_type(src)).into_owned(),
                     );
                 }
-                "method" | "modifier" => callable(item, src, &mut facts),
+                "method" | "modifier" | "event" => callable(item, src, &mut facts),
                 _ => {}
             }
             parsed.entities.push(member);

@@ -265,7 +265,7 @@ impl<'a> Index<'a> {
             .split_once('.')
             .and_then(|(name, _)| self.scopes[path].symbol(name, "container", None));
         let (kind, args, local_type) = match &site.kind {
-            Kind::Emit => ("event", None, None),
+            Kind::Emit(n) => ("event", Some(*n), None),
             Kind::Modifier => ("modifier", None, None),
             Kind::Call { local_type, args } => ("method", Some(*args), local_type.as_deref()),
             _ => return None,
@@ -397,7 +397,7 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             continue;
                         };
                         match site.kind {
-                            Kind::Emit => (target, "EMITS", "Solidity emit statement"),
+                            Kind::Emit(_) => (target, "EMITS", "Solidity emit statement"),
                             Kind::Modifier => (target, "CALLS", "Solidity modifier invocation"),
                             _ => (target, "CALLS", "Solidity function call"),
                         }
@@ -602,6 +602,14 @@ mod tests {
                 "E.run CALLS A.g"
             ]
         );
+    }
+
+    #[test]
+    fn overloaded_event_emission_uses_argument_count() {
+        let rows = edges(vec![source("Log.sol", "contract Log { event E(); event E(uint indexed n); function zero() public { emit E(); } function one() public { emit E(1); } function two() public { emit E(1,2); } }")]);
+        assert!(rows.iter().any(|r| r == "Log.zero EMITS Log.E"), "{rows:?}");
+        assert!(rows.iter().any(|r| r == "Log.one EMITS Log.E"), "{rows:?}");
+        assert!(!rows.iter().any(|r| r == "Log.two EMITS Log.E"), "{rows:?}");
     }
 
     #[test]
