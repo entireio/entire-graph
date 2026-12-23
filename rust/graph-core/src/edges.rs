@@ -140,6 +140,24 @@ fn scans(language: &str) -> bool {
             | "Zsh"
     )
 }
+// PHP symbol and namespace spans use raw byte offsets. In legacy files
+// a replacement character can expand a single byte, shifting every later
+// block. Mask only malformed bytes and preserve the rest of the source.
+fn edge_source(file: &File) -> std::borrow::Cow<'_, str> {
+    if file.language != "PHP" {
+        return String::from_utf8_lossy(&file.content);
+    }
+    if let Ok(text) = std::str::from_utf8(&file.content) {
+        return text.into();
+    }
+    let mut text = String::with_capacity(file.content.len());
+    for chunk in file.content.utf8_chunks() {
+        text.push_str(chunk.valid());
+        text.extend(chunk.invalid().iter().map(|_| ' '));
+    }
+    text.into()
+}
+
 fn is_type(s: &Symbol) -> bool {
     resolver::type_like(s.kind.as_bytes())
 }
@@ -230,8 +248,7 @@ pub fn resolve_masked(
             || vue_scripts.contains_key(f.path.as_str());
         if !namespace {
             if inv.full && !f.skip && full_calls::has_bases(f) {
-                let declarations =
-                    imports::declarations(f, &String::from_utf8_lossy(&f.content), &modules, true);
+                let declarations = imports::declarations(f, &edge_source(f), &modules, true);
                 if !declarations.0.is_empty() {
                     deferred.insert(f.path.as_str(), declarations);
                 }
@@ -242,12 +259,7 @@ pub fn resolve_masked(
             continue;
         }
         let mut imports = Vec::new();
-        let bindings = imports::scan(
-            f,
-            &String::from_utf8_lossy(&f.content),
-            &modules,
-            &mut |r| imports.push(r),
-        );
+        let bindings = imports::scan(f, &edge_source(f), &modules, &mut |r| imports.push(r));
         let (stores, tests, scan) = prepare(
             f,
             &bindings,
@@ -303,7 +315,7 @@ pub fn resolve_masked(
         if f.skip {
             continue;
         }
-        let source = String::from_utf8_lossy(&f.content);
+        let source = edge_source(f);
         let (bindings, mut stores, tests) =
             if let Some((bindings, stores, tests, imports)) = prepared.remove(f.path.as_str()) {
                 imports.into_iter().for_each(&mut *emit);

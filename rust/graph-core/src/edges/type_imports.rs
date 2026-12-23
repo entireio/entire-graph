@@ -114,7 +114,7 @@ impl Scope {
             ..Default::default()
         };
         let php = file.language == "PHP";
-        let source = String::from_utf8_lossy(&file.content);
+        let source = edge_source(file);
         let text = if php {
             full_calls::php_mask(&source)
         } else {
@@ -460,7 +460,7 @@ impl<'a> Index<'a> {
                     Unconstrained => {}
                 }
             }
-            if matches!(lang, "Java" | "C#") && !spelling.contains('.') {
+            if matches!(lang, "Java" | "C#" | "Swift") && !spelling.contains('.') {
                 let enclosing = candidates
                     .clone()
                     .filter(|s| s.file_path == file.path)

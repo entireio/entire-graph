@@ -1640,3 +1640,86 @@ namespace Other { use Bad\Item as Entry; new entry(); }",
         );
     }
 }
+
+#[test]
+fn php_invalid_utf8_keeps_method_and_namespace_byte_offsets() {
+    let caller = [
+        "<?php // café ".as_bytes(),
+        &[0xe9; 26],
+        br"
+namespace Client; use Good\Item;
+class Service {
+    function first() { new Item(); }
+    function later() { new Item(); }
+}
+namespace Other; use Bad\Item;
+new Item();",
+    ]
+    .concat();
+    for full in [false, true] {
+        let mut inv = Inventory {
+            full,
+            ..Default::default()
+        };
+        for (path, content) in [
+            (
+                "Good.php",
+                b"<?php namespace Good; class Item {}".as_slice(),
+            ),
+            ("Bad.php", b"<?php namespace Bad; class Item {}".as_slice()),
+            ("Caller.php", caller.as_slice()),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "PHP".into(),
+                content: content.to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = vec![];
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        targets(&edges, "Service.first", "CONSTRUCTS", "Good.php");
+        targets(&edges, "Service.later", "CONSTRUCTS", "Good.php");
+        targets(&edges, "file:Caller.php", "CONSTRUCTS", "Bad.php");
+        if full {
+            let top = edges
+                .iter()
+                .find(|r| r.kind == "CONSTRUCTS" && r.from_id == "file:Caller.php")
+                .unwrap();
+            assert_eq!(top.evidence[0].start_line, 8);
+        }
+    }
+}
+
+#[test]
+fn swift_enclosing_type_precedes_module_type_only_inside_the_owner() {
+    let outer = r"struct Outer {
+    struct Item { func ping() {} }
+    func run(_ x: Item) -> Item { x.ping(); return Item() }
+}
+func outside(_ x: Item) -> Item { x.ping(); return Item() }";
+    let nested = "Sources/App/Outer.swift";
+    let module = "Sources/App/Item.swift";
+    both_orders(
+        &[
+            (nested, "Swift", outer),
+            (module, "Swift", "struct Item { func ping() {} }"),
+        ],
+        |files| {
+            for full in [false, true] {
+                let edges = fixture(full, files);
+                for (name, path) in [("Outer.run", nested), ("outside", module)] {
+                    targets(&edges, name, "CONSTRUCTS", path);
+                    if full {
+                        for kind in ["PARAM_TYPE", "RETURNS_TYPE", "CALLS"] {
+                            targets(&edges, name, kind, path);
+                        }
+                    }
+                }
+            }
+        },
+    );
+}

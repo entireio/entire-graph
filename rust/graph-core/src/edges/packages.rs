@@ -124,7 +124,7 @@ impl Packages {
                     "JVM package import resolved through package declaration",
                 ));
             } else if f.language == "PHP" {
-                let content = String::from_utf8_lossy(&f.content);
+                let content = edge_source(f);
                 let mut register = |name: String, target: Target| {
                     this.php
                         .entry(name)
