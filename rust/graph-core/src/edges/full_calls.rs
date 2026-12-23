@@ -144,6 +144,8 @@ impl Calls<'_> {
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
+        } else if lang == "PHP" && block.contains('\\') {
+            resolver::scan_php_names(block)
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", false)
         };

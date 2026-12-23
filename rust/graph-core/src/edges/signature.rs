@@ -150,9 +150,17 @@ fn qualified<'a, 'b>(
     }
     result
 }
-// Keep each C# occurrence intact until its own relation pass. A signature
-// can use a bare Item, A.Item and B.Item in different positions.
-fn references(text: &str, types: bool, csharp: bool) -> BTreeSet<&str> {
+// A single signature can use several different types with the same leaf.
+// Keep each qualified spelling until its own relation pass.
+fn references(text: &str, types: bool, csharp: bool, php: bool) -> BTreeSet<&str> {
+    if php {
+        return text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '\\')))
+            .filter(|path| {
+                !path.is_empty() && (!types || likely_type(path.rsplit('\\').next().unwrap()))
+            })
+            .collect();
+    }
     if !csharp || !(text.contains('.') || text.contains("::")) {
         return names(text, types);
     }
@@ -170,12 +178,16 @@ fn select<'a>(
     name: &str,
     all: &ByName<'a>,
     bindings: &imports::Bindings<'_>,
-    annotation: Option<&str>,
+    annotation: Option<&crate::syntax::python_scopes::Annotation>,
     qualified: Option<&[&str]>,
     test: bool,
 ) -> Option<(&'a Symbol, &'static str)> {
     let lookup = if test {
         name
+    } else if let Some(annotation) = annotation {
+        &annotation.member
+    } else if file.language == "PHP" {
+        type_imports.lookup_name(file, Some(s), qualified.map_or(name, |q| q[0]))
     } else {
         type_imports.lookup_name(file, Some(s), name)
     };
@@ -189,7 +201,7 @@ fn select<'a>(
     });
     if !test {
         let spelling = qualified.map_or(name, |q| q[0]);
-        let scoped = annotation.map(|module| imports::Binding::python(module, name));
+        let scoped = annotation.map(|a| imports::Binding::python(&a.module, &a.member));
         match type_imports.choose(
             file,
             Some(s),
@@ -279,7 +291,8 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 let csharp = !test
                     && f.language == "C#"
                     && (s.signature.contains('.') || s.signature.contains("::"));
-                let q = if test || csharp {
+                let php = !test && f.language == "PHP" && s.signature.contains('\\');
+                let q = if test || csharp || php {
                     HashMap::new()
                 } else {
                     qualified(
@@ -297,12 +310,14 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     } else {
                         raw
                     };
-                    let name = if csharp {
+                    let name = if php {
+                        spelling.rsplit('\\').next().unwrap()
+                    } else if csharp {
                         spelling.rsplit(['.', ':']).next().unwrap()
                     } else {
                         raw
                     };
-                    let qualified = if csharp && name != spelling {
+                    let qualified = if (csharp || php) && name != spelling {
                         Some(std::slice::from_ref(&spelling))
                     } else {
                         q.get(name).map(Vec::as_slice)
@@ -314,17 +329,14 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                         name,
                         &all,
                         bindings,
-                        annotations
-                            .get(&s.id)
-                            .and_then(|m| m.get(name))
-                            .map(String::as_str),
+                        annotations.get(&s.id).and_then(|m| m.get(name)),
                         qualified,
                         test,
                     ) else {
                         return;
                     };
                     // Both Item and B.Item can denote the same target.
-                    if csharp && !seen.insert((kind, to.id.as_str())) {
+                    if (csharp || php) && !seen.insert((kind, to.id.as_str())) {
                         return;
                     }
                     let confidence = if test {
@@ -350,7 +362,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 };
                 match pass {
                     0 => {
-                        for n in references(&s.signature, false, csharp) {
+                        for n in references(&s.signature, false, csharp, php) {
                             if n != s.name {
                                 visit(n, "USES_TYPE", "type referenced in signature")
                             }
@@ -358,11 +370,22 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                     1 => {
                         let (params, ret) = parts(s);
-                        for n in references(params, true, csharp) {
-                            visit(n, "PARAM_TYPE", "parameter type referenced in signature")
-                        }
-                        for n in references(ret, true, csharp) {
-                            visit(n, "RETURNS_TYPE", "return type referenced in signature")
+                        for (text, kind, reason) in [
+                            (
+                                params,
+                                "PARAM_TYPE",
+                                "parameter type referenced in signature",
+                            ),
+                            (ret, "RETURNS_TYPE", "return type referenced in signature"),
+                        ] {
+                            // An explicit annotation import is stronger than
+                            // the common-name filter (e.g. an alias Result).
+                            let imports = annotations.get(&s.id);
+                            for n in references(text, imports.is_none(), csharp, php) {
+                                if imports.is_none_or(|m| m.contains_key(n) || likely_type(n)) {
+                                    visit(n, kind, reason);
+                                }
+                            }
                         }
                     }
                     _ => {

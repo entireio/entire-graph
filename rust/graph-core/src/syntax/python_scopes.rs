@@ -12,10 +12,15 @@ pub(crate) struct AttributeCall {
     pub(crate) same_method: bool,
 }
 
+pub(crate) struct Annotation {
+    pub(crate) member: String,
+    pub(crate) module: String,
+}
+
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
-    pub(crate) annotations: HashMap<String, HashMap<String, String>>,
+    pub(crate) annotations: HashMap<String, HashMap<String, Annotation>>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
@@ -49,20 +54,36 @@ impl Scopes {
         state.attribute_calls = walker.attribute_calls();
         // A method annotation is evaluated in the definition scope. An
         // import in the method body cannot retroactively bind its header.
-        for (from, params, header) in walker.frames.iter().filter_map(|f| f.method) {
-            for param in params.children() {
-                let Some(ty) = param.field(b"type") else {
-                    continue;
-                };
+        for (from, definition, header) in walker.frames.iter().filter_map(|f| f.method) {
+            let params = definition
+                .field(b"parameters")
+                .into_iter()
+                .flat_map(Node::children)
+                .filter_map(|param| param.field(b"type"));
+            let mut types: Vec<_> = params.chain(definition.field(b"return_type")).collect();
+            while let Some(ty) = types.pop() {
+                match ty.ty() {
+                    // The leaf of pkg.Item does not refer to a local Item.
+                    b"attribute" => continue,
+                    b"identifier" => {}
+                    _ => {
+                        types.extend(ty.children());
+                        continue;
+                    }
+                }
                 let name = walker.text(ty);
                 if let (Some((member, module)), _) = walker.lookup(header, name, ty.start()) {
-                    if member == name {
-                        state
-                            .annotations
-                            .entry(from.id.clone())
-                            .or_default()
-                            .insert(name.to_owned(), module.to_owned());
-                    }
+                    state
+                        .annotations
+                        .entry(from.id.clone())
+                        .or_default()
+                        .insert(
+                            name.to_owned(),
+                            Annotation {
+                                member: member.to_owned(),
+                                module: module.to_owned(),
+                            },
+                        );
                 }
             }
         }
@@ -308,7 +329,10 @@ impl<'a> Walker<'a> {
         let mut types = HashMap::new();
         let mut calls = Vec::new();
         for (frame_id, frame) in self.frames.iter().enumerate() {
-            let Some((from, params, header)) = frame.method else {
+            let Some((from, definition, header)) = frame.method else {
+                continue;
+            };
+            let Some(params) = definition.field(b"parameters") else {
                 continue;
             };
             let params = params.children();
@@ -454,7 +478,7 @@ impl<'a> Walker<'a> {
                         id = &f.id;
                         header = self.child(scope, Kind::Header, id);
                         if f.kind == "method" {
-                            method = n.field(b"parameters").map(|p| (f, p, header));
+                            method = Some((f, n, header));
                         }
                     }
                     let child = self.child(self.parent(scope), Kind::Function, id);

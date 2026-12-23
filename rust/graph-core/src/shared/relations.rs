@@ -631,6 +631,34 @@ pub unsafe extern "C" fn rust_free_names(spans: *mut Text, count: usize) {
     }
 }
 
+// Keep each qualified PHP constructor intact before deduplicating bare
+// calls. A single block can instantiate both Item and namespace\\Item.
+#[cfg(feature = "standalone")]
+pub(crate) fn scan_php_names(content: &str) -> std::collections::BTreeMap<&str, bool> {
+    let mut bytes = content.as_bytes().to_vec();
+    mask_calls(&mut bytes);
+    let mut spans = Vec::new();
+    bare_calls(&bytes, false, &mut spans);
+    let mut names = std::collections::BTreeMap::new();
+    for token in spans {
+        let mut start = token.start;
+        if start > 0 && bytes[start - 1] == b'\\' {
+            while start > 0 && (word(bytes[start - 1]) || bytes[start - 1] == b'\\') {
+                start -= 1;
+            }
+            let end = skip_back(&bytes, start);
+            if end < 3
+                || !bytes[end - 3..end].eq_ignore_ascii_case(b"new")
+                || (end > 3 && word(bytes[end - 4]))
+            {
+                start = token.start;
+            }
+        }
+        names.insert(&content[start..token.start + token.size], false);
+    }
+    names
+}
+
 // Safe, allocation-bounded scanner entry point for the standalone provider.
 // Spans refer to the unmasked source. Masking preserves byte positions.
 #[cfg(feature = "standalone")]

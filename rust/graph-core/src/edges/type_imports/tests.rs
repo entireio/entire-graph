@@ -424,6 +424,26 @@ fn python_annotations_use_definition_scope() {
 }
 
 #[test]
+fn python_method_results_use_the_class_import_visible_at_definition() {
+    for (primary, backup) in [("a", "z"), ("z", "a")] {
+        let code = format!("class Owner:\n    from {primary} import Item\n    def run(self) -> Item:\n        from {backup} import Item\n    from {backup} import Item\n    def later(self) -> Item: pass\n    from {primary} import Item as Result\n    def many(self) -> list[Result]: pass\n");
+        let edges = fixture(
+            true,
+            &[
+                ("a.py", "Python", "class Item: pass"),
+                ("caller.py", "Python", &code),
+                ("z.py", "Python", "class Item: pass"),
+            ],
+        );
+        for kind in ["RETURNS_TYPE", "USES_TYPE"] {
+            targets(&edges, "Owner.run", kind, &format!("{primary}.py"));
+            targets(&edges, "Owner.later", kind, &format!("{backup}.py"));
+            targets(&edges, "Owner.many", kind, &format!("{primary}.py"));
+        }
+    }
+}
+
+#[test]
 fn module_receivers_do_not_call_same_named_class_members() {
     for (language, ext, definitions, consumer) in [
         (
@@ -1084,11 +1104,32 @@ fn php_non_type_imports_are_preserved_without_shadowing_types() {
 }
 
 #[test]
-fn php_namespace_relative_calls_bypass_leaf_aliases() {
+fn php_qualified_types_bypass_leaf_aliases() {
     for (good, other) in [("a.php", "z.php"), ("z.php", "a.php")] {
-        for (caller, decl) in [("namespace Client;", "namespace Client;"), ("", "")] {
+        for (caller, decl, spelling) in [
+            ("namespace Client;", "namespace Client;", r"namespace\Item"),
+            ("", "", r"namespace\Item"),
+            ("namespace Client;", r"namespace Client\Sub;", r"Sub\Item"),
+            ("namespace Client;", "namespace Target;", r"\Target\Item"),
+            ("namespace Client;", "", r"\Item"),
+            (
+                r"namespace Client; use Target as Sub;",
+                "namespace Target;",
+                r"Sub\Item",
+            ),
+        ] {
             let consumer = format!(
-                r"<?php {caller} use Other\Different as Item; function run() {{ namespace\Item::ping(); }}"
+                r"<?php {caller}
+                use Other\Different as Item;
+                class Child extends {spelling} {{ static function ping() {{}} }}
+                function run({spelling} $x): {spelling} {{
+                    {spelling}::ping();
+                    return new {spelling}();
+                }}
+                class Bare extends Item {{}}
+                function plain() {{ return new Item(); }}
+                function both() {{ new Item(); new {spelling}(); }}
+                function missing() {{ new Missing\Item(); }}"
             );
             let chosen = format!("<?php {decl} class Item {{ static function ping() {{}} }}");
             let mut files = [
@@ -1101,7 +1142,29 @@ fn php_namespace_relative_calls_bypass_leaf_aliases() {
                 ("consumer.php", "PHP", consumer.as_str()),
             ];
             files.sort_by_key(|f| f.0);
-            targets(&fixture(true, &files), "run", "CALLS", good);
+            for full in [true, false] {
+                let edges = fixture(full, &files);
+                if full {
+                    for child in ["EXTENDS", "INHERITS"] {
+                        targets(&edges, "Child", child, good);
+                        targets(&edges, "Bare", child, other);
+                    }
+                    targets(&edges, "Child.ping", "OVERRIDES", good);
+                    for kind in ["CALLS", "PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+                        targets(&edges, "run", kind, good);
+                    }
+                }
+                targets(&edges, "run", "CONSTRUCTS", good);
+                targets(&edges, "plain", "CONSTRUCTS", other);
+                for path in [good, other] {
+                    assert!(edges.iter().any(|r| r.from_id.ends_with("both")
+                        && r.kind == "CONSTRUCTS"
+                        && r.to_id.contains(path)));
+                }
+                assert!(!edges
+                    .iter()
+                    .any(|r| r.from_id.ends_with("missing") && r.kind == "CONSTRUCTS"));
+            }
         }
     }
 }

@@ -83,7 +83,10 @@ impl Scope {
         let php = file.language == "PHP";
         if php || file.language == "C#" || extension(&file.path) == "cs" {
             let token = if php {
-                re!(r"(?i)\bnamespace\s*([\w\\]*)\s*[;{]|\buse\s+([^;{}()]+);|[{}]")
+                // A relative reference such as "extends namespace\\Item {"
+                // is not a new namespace block. Named declarations start
+                // with an identifier, anonymous blocks have an empty name.
+                re!(r"(?i)\bnamespace\b\s*((?:\w[\w\\]*)?)\s*[;{]|\buse\s+([^;{}()]+);|[{}]")
             } else {
                 re!(r"\bnamespace\s+([\w.]+)\s*[;{]|\busing\s+((?:global::)?[\w.]+)\s*;|[{}]")
             };
@@ -199,6 +202,11 @@ impl<'a> Index<'a> {
     ) -> &'s str {
         if file.language != "PHP" {
             return name;
+        }
+        // Imports apply to the first segment. The last segment of a
+        // qualified spelling is already the declaration name.
+        if let Some((_, leaf)) = name.rsplit_once('\\') {
+            return leaf;
         }
         self.scopes
             .get(file.path.as_str())
