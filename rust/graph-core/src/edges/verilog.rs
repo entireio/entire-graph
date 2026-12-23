@@ -1,7 +1,7 @@
 //! Resolve HDL references only against HDL definitions. Reuse the token view
 //! on both fresh and cached symbols so an overlay sees the same call sites.
 use super::*;
-use crate::syntax::verilog::{block_boundary, identifier, tokens, Token, MAX_BLOCK_DEPTH};
+use crate::syntax::verilog::{identifier, tokens, Token};
 
 fn unique<'a>(mut candidates: impl Iterator<Item = &'a Symbol>) -> Option<&'a Symbol> {
     let first = candidates.next()?;
@@ -16,12 +16,19 @@ struct Imports<'a> {
     includes: HashSet<&'a str>,
 }
 
+#[derive(PartialEq)]
+enum Block {
+    Begin,
+    Fork,
+}
+
 #[derive(Default)]
 struct Scope<'a> {
     imports: Imports<'a>,
-    // Blocks introduce lexical visibility but do not own symbols or edges.
-    blocks: Vec<(&'static str, Imports<'a>)>,
-    overflow: usize,
+    // Each declaration owns its block stack. Only blocks that introduce
+    // imports need a table or take part in name lookup.
+    blocks: Vec<Block>,
+    block_imports: Vec<(usize, Imports<'a>)>,
     instances: HashMap<&'a str, &'a str>,
     instance_names: HashSet<usize>,
     constructs: HashMap<usize, &'a Symbol>,
@@ -29,9 +36,27 @@ struct Scope<'a> {
 
 impl<'a> Scope<'a> {
     fn active_imports(&mut self) -> &mut Imports<'a> {
-        self.blocks
-            .last_mut()
-            .map_or(&mut self.imports, |(_, imports)| imports)
+        let depth = self.blocks.len();
+        if depth == 0 {
+            return &mut self.imports;
+        }
+        if self.block_imports.last().is_none_or(|(d, _)| *d != depth) {
+            self.block_imports.push((depth, Imports::default()));
+        }
+        &mut self.block_imports.last_mut().unwrap().1
+    }
+
+    fn close_block(&mut self, kind: Block) {
+        if self.blocks.last() == Some(&kind) {
+            if self
+                .block_imports
+                .last()
+                .is_some_and(|(depth, _)| *depth == self.blocks.len())
+            {
+                self.block_imports.pop();
+            }
+            self.blocks.pop();
+        }
     }
 
     // A parameter group may precede several instances, each with optional
@@ -109,7 +134,7 @@ impl<'a> Index<'a> {
         };
         for (level, scope) in scopes.iter().enumerate().rev() {
             if let Some(result) = scope
-                .blocks
+                .block_imports
                 .iter()
                 .rev()
                 .find_map(|(_, block)| imported(block))
@@ -275,7 +300,6 @@ impl<'a> Index<'a> {
         let word = |i: usize| ts.get(i).map_or("", |t| t.text);
         let mut bindings = self.instances(file, &ts);
         let mut scopes = vec![Scope::default()];
-        let mut block_depth = 0;
         let mut owners = Vec::<&Symbol>::new();
         let mut declarations = file.symbols.iter().peekable();
         let mut header = false;
@@ -291,8 +315,7 @@ impl<'a> Index<'a> {
                 .is_some_and(|s| s.source_end_byte <= token.start)
             {
                 owners.pop();
-                let scope = scopes.pop().unwrap();
-                block_depth -= scope.blocks.len() + scope.overflow;
+                scopes.pop();
             }
             if declarations
                 .peek()
@@ -332,30 +355,14 @@ impl<'a> Index<'a> {
             };
             i += 1;
             let scope = scopes.last_mut().unwrap();
-            // The parser diagnoses excessive nesting. Count extra opens
-            // without allocating or letting skipped imports escape their block.
-            if let Some((kind, open)) = block_boundary(prev, name) {
-                if open {
-                    block_depth += 1;
-                    if block_depth <= MAX_BLOCK_DEPTH {
-                        scope.blocks.push((kind, Imports::default()));
-                    } else {
-                        scope.overflow += 1;
-                    }
-                } else if scope.overflow > 0 {
-                    scope.overflow -= 1;
-                    block_depth -= 1;
-                } else if scope.blocks.last().is_some_and(|(top, _)| *top == kind) {
-                    scope.blocks.pop();
-                    block_depth -= 1;
-                }
-                continue;
-            }
-            if name == ";" {
-                header = false;
-            }
-            if block_depth > MAX_BLOCK_DEPTH {
-                continue;
+            match name {
+                "begin" => scope.blocks.push(Block::Begin),
+                "fork" if matches!(prev, "disable" | "wait") => continue,
+                "fork" => scope.blocks.push(Block::Fork),
+                "end" => scope.close_block(Block::Begin),
+                "join" | "join_any" | "join_none" => scope.close_block(Block::Fork),
+                ";" => header = false,
+                _ => {}
             }
             if name == "`include" {
                 if let Some(f) = self.include(file, next) {
@@ -1070,7 +1077,7 @@ module top; initial begin C::f(); C::g(); end endmodule"#
     }
 
     #[test]
-    fn excessive_blocks_skip_imports_and_recover_outer_visibility() {
+    fn deep_blocks_keep_imports_and_recover_outer_visibility() {
         let src = format!(
             "package p; task tick; endtask endpackage
              package q; task tick; endtask endpackage
@@ -1081,8 +1088,8 @@ module top; initial begin C::f(); C::g(); end endmodule"#
                 {}
                 initial tick();
              endmodule",
-            "begin ".repeat(MAX_BLOCK_DEPTH),
-            "end ".repeat(MAX_BLOCK_DEPTH),
+            "begin ".repeat(128),
+            "end ".repeat(128),
         );
         let mut inv = Inventory {
             files: vec![File {
@@ -1095,10 +1102,7 @@ module top; initial begin C::f(); C::g(); end endmodule"#
             ..Default::default()
         };
         crate::populate(&mut inv);
-        assert!(inv
-            .failures
-            .iter()
-            .any(|f| f.code == "E_PARSE_DEPTH_EXCEEDED"));
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
         let names: HashMap<_, _> = inv.files[0]
             .symbols
             .iter()
@@ -1111,7 +1115,10 @@ module top; initial begin C::f(); C::g(); end endmodule"#
                 edges.push(names[&r.to_id]);
             }
         });
-        assert_eq!(edges, ["q", "p", "p.tick", "q.tick"]);
+        assert_eq!(
+            edges,
+            ["q", "p", "q", "q.tick", "q.tick", "p.tick", "q.tick"]
+        );
     }
 
     #[test]

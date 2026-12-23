@@ -107,42 +107,21 @@ fn header(tokens: &[Token<'_>], i: usize, kind: &str) -> Option<(usize, usize)> 
     }
 }
 
-pub(crate) const MAX_BLOCK_DEPTH: usize = 64;
-
-// Keep the parser and lexical import resolver in agreement. The fork in
-// wait/disable statements refers to an existing group of processes.
-pub(crate) fn block_boundary(prev: &str, name: &str) -> Option<(&'static str, bool)> {
-    match name {
-        "begin" => Some(("begin", true)),
-        "end" => Some(("begin", false)),
-        "fork" if !matches!(prev, "disable" | "wait") => Some(("fork", true)),
-        "join" | "join_any" | "join_none" => Some(("fork", false)),
-        _ => None,
-    }
-}
-
 pub(crate) fn parse(file: &File) -> Parsed {
     let src = &file.content;
     let (tokens, mut error) = tokens(src);
     let mut parsed = Parsed::default();
     let mut stack = Vec::<usize>::new();
-    let mut block_depth = 0usize;
-    let mut depth_exceeded = false;
     let mut i = 0;
     while i < tokens.len() {
         let start = tokens[i];
         let prev = if i > 0 { tokens[i - 1].text } else { "" };
-        if let Some((_, opening)) = block_boundary(prev, start.text) {
-            if opening {
-                block_depth += 1;
-                depth_exceeded |= block_depth > MAX_BLOCK_DEPTH;
-            } else {
-                block_depth = block_depth.saturating_sub(1);
-            }
-        }
         let kind = match start.text {
             "macromodule" => "module",
-            "class" if prev == "typedef" => {
+            "class"
+                if prev == "typedef"
+                    || (prev == "interface" && i >= 2 && tokens[i - 2].text == "typedef") =>
+            {
                 i += 1;
                 continue;
             }
@@ -250,15 +229,7 @@ pub(crate) fn parse(file: &File) -> Parsed {
             ..Default::default()
         });
     }
-    // Raw parsing accepts at most one diagnostic. Keep the enclosing
-    // symbols available when only deeply nested references were skipped.
-    if depth_exceeded {
-        parsed.failures.push(diagnostic(
-            &file.path,
-            "E_PARSE_DEPTH_EXCEEDED",
-            format!("HDL block nesting exceeded {MAX_BLOCK_DEPTH} levels"),
-        ));
-    } else if error || !stack.is_empty() {
+    if error || !stack.is_empty() {
         parsed.failures.push(diagnostic(
             &file.path,
             "E_PARSE_ERROR",
@@ -373,6 +344,42 @@ module Board; endmodule"
             spans,
             [("Bus", 1, 4), ("Bus.sample", 3, 3), ("Board", 5, 5)]
         );
+    }
+
+    #[test]
+    fn alternative_preprocessor_branches_do_not_exhaust_declaration_depth() {
+        let mut file = File {
+            path: "clocks.sv".into(),
+            language: "SystemVerilog".into(),
+            content: (0..80)
+                .map(|i| format!("module clock{i};\n`ifdef A\nalways @(posedge clk) begin\n`else\nalways @(negedge clk) begin\n`endif\nend\nendmodule\n"))
+                .collect::<String>()
+                .into_bytes(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        assert_eq!(parsed.entities.len(), 80);
+
+        file.content.extend_from_slice(b"module broken; initial ");
+        file.content.extend_from_slice(&b"begin ".repeat(128));
+        let broken = parse(&file);
+        assert_eq!(broken.failures.len(), 1);
+        assert_eq!(broken.failures[0].code, "E_PARSE_ERROR");
+    }
+
+    #[test]
+    fn forward_interface_classes_leave_the_package_scope_intact() {
+        let file = File {
+            path: "types.sv".into(),
+            language: "SystemVerilog".into(),
+            content: b"package p; typedef interface class I; interface class I; endclass endpackage module top; endmodule".to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let names: Vec<_> = parsed.entities.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["p", "p.I", "top"]);
     }
 
     #[test]
