@@ -1,6 +1,6 @@
 {
   "helpdesk": {
-    "found": 267,
+    "found": 269,
     "total": 316,
     "tags": {
       "baseline": {
@@ -60,7 +60,7 @@
         "total": 7
       },
       "store-members": {
-        "found": 20,
+        "found": 22,
         "total": 22
       },
       "template-edges": {
@@ -281,6 +281,7 @@
       "symbol src/mixins/slaTimerMixin.js#slaTimerMixin",
       "symbol src/mixins/slaTimerMixin.js#tickSla",
       "symbol src/router/index.js#authGuard",
+      "symbol src/store/modules/agents.js#agentName",
       "symbol src/store/modules/auth.js#isAuthenticated",
       "symbol src/store/modules/auth.js#isSupervisor",
       "symbol src/store/modules/auth.js#logout",
@@ -302,6 +303,7 @@
       "symbol src/store/modules/tickets.js#postReply",
       "symbol src/store/modules/tickets.js#sortedTickets",
       "symbol src/store/modules/tickets.js#state",
+      "symbol src/store/modules/tickets.js#ticketById",
       "symbol src/store/modules/tickets.js#updateStatus",
       "symbol src/utils/date.js#formatDate",
       "symbol src/utils/debounce.js#debounce",
@@ -343,7 +345,7 @@
     ]
   },
   "taskboard": {
-    "found": 234,
+    "found": 248,
     "total": 306,
     "tags": {
       "baseline": {
@@ -391,7 +393,7 @@
         "total": 40
       },
       "store-members": {
-        "found": 0,
+        "found": 14,
         "total": 19
       },
       "template-edges": {
@@ -422,6 +424,7 @@
       "relation CALLS src/components/AppHeader.vue#AppHeader:component -\u003e src/stores/auth.ts#useAuthStore",
       "relation CALLS src/components/BoardColumn.vue#BoardColumn:component -\u003e src/composables/useDragDrop.ts#useDragDrop",
       "relation CALLS src/components/BoardColumn.vue#countLabel -\u003e src/utils/format.ts#pluralize",
+      "relation CALLS src/components/BoardColumn.vue#onDragStart -\u003e src/composables/useDragDrop.ts#startDrag",
       "relation CALLS src/components/CommentItem.vue#postedAt -\u003e src/utils/format.ts#formatDate",
       "relation CALLS src/components/CommentList.vue#CommentList:component -\u003e src/components/CommentList.vue#load",
       "relation CALLS src/components/LabelBadge.vue#badgeStyle -\u003e src/components/LabelBadge.vue#contrastColor",
@@ -439,14 +442,26 @@
       "relation CALLS src/composables/usePagination.ts#next -\u003e src/composables/usePagination.ts#goTo",
       "relation CALLS src/composables/usePagination.ts#prev -\u003e src/composables/usePagination.ts#goTo",
       "relation CALLS src/router/index.ts -\u003e src/router/index.ts#authGuard",
+      "relation CALLS src/router/index.ts#authGuard -\u003e src/stores/auth.ts#useAuthStore",
       "relation CALLS src/stores/auth.ts#login -\u003e src/stores/auth.ts#applySession",
       "relation CALLS src/stores/tasks.ts#moveTask -\u003e src/stores/tasks.ts#findTask",
+      "relation CALLS src/views/BoardView.vue#BoardView:component -\u003e src/composables/useFilters.ts#setQuery",
       "relation CALLS src/views/BoardView.vue#BoardView:component -\u003e src/composables/useFilters.ts#useFilters",
       "relation CALLS src/views/LoginView.vue#handleLogin -\u003e src/views/LoginView.vue#redirectTarget",
       "relation CALLS src/views/ProjectsView.vue#ProjectsView:component -\u003e src/composables/usePagination.ts#usePagination",
+      "relation CALLS src/views/SettingsView.vue#onDensityChange -\u003e src/stores/settings.ts#setDensity",
       "relation CALLS src/views/TaskView.vue#TaskView:component -\u003e src/views/TaskView.vue#ensureLoaded",
+      "relation CALLS|ACCESSES|READS_FIELD src/router/index.ts#authGuard -\u003e src/stores/auth.ts#isAuthenticated",
+      "relation CALLS|ASYNC_CALLS src/components/AppHeader.vue#signOut -\u003e src/stores/auth.ts#logout",
       "relation CALLS|ASYNC_CALLS src/components/CommentList.vue#load -\u003e src/api/comments.ts#fetchComments",
+      "relation CALLS|ASYNC_CALLS src/components/ProjectSwitcher.vue#onChange -\u003e src/stores/projects.ts#selectProject",
+      "relation CALLS|ASYNC_CALLS src/components/TaskDetailPanel.vue#deleteCurrent -\u003e src/stores/tasks.ts#removeTask",
+      "relation CALLS|ASYNC_CALLS src/main.ts#bootstrap -\u003e src/stores/auth.ts#restoreSession",
       "relation CALLS|ASYNC_CALLS src/stores/tasks.ts#addTask -\u003e src/api/tasks.ts#createTask",
+      "relation CALLS|ASYNC_CALLS src/views/BoardView.vue#createFromDraft -\u003e src/stores/tasks.ts#addTask",
+      "relation CALLS|ASYNC_CALLS src/views/BoardView.vue#onTaskMoved -\u003e src/stores/tasks.ts#moveTask",
+      "relation CALLS|ASYNC_CALLS src/views/LoginView.vue#handleLogin -\u003e src/stores/auth.ts#login",
+      "relation CALLS|ASYNC_CALLS src/views/TaskView.vue#ensureLoaded -\u003e src/stores/tasks.ts#loadTasks",
       "relation CONTAINS src/components/LabelBadge.vue#LabelBadge:component -\u003e src/components/LabelBadge.vue#contrastColor",
       "relation CONTAINS src/components/ProjectSwitcher.vue#ProjectSwitcher:component -\u003e src/components/ProjectSwitcher.vue#onChange",
       "relation CONTAINS src/components/ProjectSwitcher.vue#ProjectSwitcher:component -\u003e src/components/ProjectSwitcher.vue#toOption",
@@ -589,6 +604,7 @@
       "symbol src/main.ts#bootstrap",
       "symbol src/router/index.ts#authGuard",
       "symbol src/stores/auth.ts#applySession",
+      "symbol src/stores/auth.ts#isAuthenticated",
       "symbol src/stores/auth.ts#login",
       "symbol src/stores/auth.ts#logout",
       "symbol src/stores/auth.ts#restoreSession",

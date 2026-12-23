@@ -173,31 +173,45 @@ pub fn resolve_masked(
     });
     let c = inv.full.then(|| full_c::Index::new(inv));
     let mut failures = Vec::new();
-    // Namespace members can be needed by earlier files. Scan these files
-    // once up front, retaining their import edges for the ordered file pass.
-    let mut namespace_imports = HashMap::new();
+    use crate::syntax::js_scopes::Scan;
+    // Reopened namespaces need a workspace-wide index before the first
+    // file emits calls. Keep their imports until that file's turn so its
+    // namespace and store bindings share one scope walk, even on timeout.
+    let mut prepare =
+        |f: &File, source: &str, namespace: bool, output: &mut dyn FnMut(Relation)| {
+            let bindings = imports::scan(f, source, &modules, output);
+            let mut stores = vue.store_imports(f, &bindings);
+            let collisions = js_calls::collisions(f, &bindings);
+            let scan = if namespace || !collisions.is_empty() || !stores.factories.is_empty() {
+                let track = (!stores.factories.is_empty()).then_some(&mut stores);
+                Scan::scan(
+                    f,
+                    &collisions,
+                    inv.scope_timeout.as_ref(),
+                    &mut failures,
+                    track,
+                )
+            } else {
+                None
+            };
+            (bindings, stores, scan)
+        };
     let mut js_scans = js_calls::Scans::new();
-    for f in &inv.files {
-        if f.skip || !crate::syntax::js_scopes::Scan::needs_namespace_scan(f) {
-            continue;
-        }
-        let mut edges = Vec::new();
-        let bindings = imports::scan(
-            f,
-            &String::from_utf8_lossy(&f.content),
-            &modules,
-            &mut |r| edges.push(r),
-        );
-        let collisions = js_calls::collisions(f, &bindings);
-        if let Some(scan) = crate::syntax::js_scopes::Scan::scan(
-            f,
-            &collisions,
-            inv.scope_timeout.as_ref(),
-            &mut failures,
-        ) {
+    let mut prepared = HashMap::new();
+    for f in inv
+        .files
+        .iter()
+        .filter(|f| !f.skip && Scan::needs_namespace_scan(f))
+    {
+        let mut imports = Vec::new();
+        let (bindings, stores, scan) =
+            prepare(f, &String::from_utf8_lossy(&f.content), true, &mut |r| {
+                imports.push(r)
+            });
+        if let Some(scan) = scan {
             js_scans.insert(f.path.as_str(), scan);
         }
-        namespace_imports.insert(f.path.as_str(), (bindings, edges));
+        prepared.insert(f.path.as_str(), (bindings, stores, imports));
     }
 
     let fsharp = fsharp::Project::new(inv);
@@ -236,26 +250,17 @@ pub fn resolve_masked(
             continue;
         }
         let source = String::from_utf8_lossy(&f.content);
-        let bindings = if let Some((bindings, edges)) = namespace_imports.remove(f.path.as_str()) {
-            for edge in edges {
-                emit(edge)
-            }
-            bindings
-        } else {
-            let bindings = imports::scan(f, &source, &modules, emit);
-            let collisions = js_calls::collisions(f, &bindings);
-            if !collisions.is_empty() {
-                if let Some(scan) = crate::syntax::js_scopes::Scan::scan(
-                    f,
-                    &collisions,
-                    inv.scope_timeout.as_ref(),
-                    &mut failures,
-                ) {
+        let (bindings, mut stores) =
+            if let Some((bindings, stores, imports)) = prepared.remove(f.path.as_str()) {
+                imports.into_iter().for_each(&mut *emit);
+                (bindings, stores)
+            } else {
+                let (bindings, stores, scan) = prepare(f, &source, false, emit);
+                if let Some(scan) = scan {
                     js_scans.insert(f.path.as_str(), scan);
                 }
-            }
-            bindings
-        };
+                (bindings, stores)
+            };
         let store = vue.bindings(f);
         if f.language == "F#" {
             fsharp.scan(f, &source, index_file, &mut pending, emit);
@@ -277,7 +282,11 @@ pub fn resolve_masked(
             .iter()
             .map(|s| (s.container_id.as_str(), s.name.as_str()))
             .collect();
+        if !stores.factories.is_empty() {
+            vue.store_uses(f, &mut stores, emit);
+        }
         let calls = Calls {
+            stores: &stores,
             js: &js_scans,
             file,
             global: &global,
@@ -500,9 +509,6 @@ pub fn resolve_masked(
                     vue.calls(component.unwrap_or(&file_symbol), &top, bindings, emit);
                 }
             }
-            if let Some(owner) = component {
-                vue.setup(owner, &calls, &top, &bindings, emit)
-            }
             calls.scan_profile(extra.as_ref(), None, &top, 0, &mut |mut r| {
                 if let Some(owner) = component.filter(|_| r.from_id == f.id) {
                     r.from_id = owner.id.clone();
@@ -533,6 +539,7 @@ pub fn resolve_masked(
 }
 
 struct Calls<'a> {
+    stores: &'a crate::syntax::js_scopes::stores::Stores<'a>,
     js: &'a js_calls::Scans<'a>,
     py: Option<crate::syntax::python_scopes::Scopes>,
     source: &'a File,
@@ -719,6 +726,10 @@ impl Calls<'_> {
                 }
                 continue;
             }
+            if self.stores.pinia(name) {
+                // The local binding shadows the import; no external fallback.
+                continue;
+            }
             let local_name = name;
             let member = self.bindings.get(name).and_then(|b| b.js_member.as_deref());
             let name = member.unwrap_or(name);
@@ -864,6 +875,33 @@ mod tests {
             ..Default::default()
         })
     }
+    #[test]
+    fn namespace_with_store_import_reports_one_scope_timeout() {
+        let mut factory = file(
+            "store.ts",
+            "TypeScript",
+            "export const useCart = defineStore('cart', {})",
+        );
+        function(&mut factory, "useCart", 1);
+        factory.symbols[0].vue = Some(Box::new(VueDeclaration::Factory {
+            pinia: true,
+            members: HashMap::new(),
+        }));
+        let source = format!(
+            "import {{ useCart }} from './store'\nnamespace Tools {{}}\nconst cart = useCart()\n{}",
+            "cart.reset()\n".repeat(2000)
+        );
+        let inv = Inventory {
+            files: vec![factory, file("app.ts", "TypeScript", &source)],
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        let failures = resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new());
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert_eq!(failures[0].code, "E_PARSE_TIMEOUT");
+        assert_eq!(failures[0].file_path, "app.ts");
+    }
+
     #[test]
     fn resolves_workspace_named_reexport_and_top_level_call() {
         let mut target = file("pkg/src/lib.ts", "TypeScript", "function run() {}");

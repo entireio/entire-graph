@@ -542,7 +542,7 @@ func vueComponentParents(files []FileRecord, recordsByFile map[string][]SymbolRe
 		}
 		if optionsPath != file.Path {
 			for _, member := range recordsByFile[optionsPath] {
-				if member.vue != nil && !member.vue.store {
+				if member.vue != nil && member.vue.members == nil {
 					external(component, member)
 				}
 			}

@@ -211,8 +211,14 @@ impl Calls<'_> {
                     }
                 }
             }
-            let targets = self.targets(from, name, false);
-            if targets.is_empty() {
+            let shadowed = self.stores.pinia(name);
+            let targets = if shadowed && self.scoped_use(from, name).is_none() {
+                // Resolve the local spelling even for a renamed import.
+                self.bound_targets(from, name, false, None, Some(name))
+            } else {
+                self.targets(from, name, false)
+            };
+            if targets.is_empty() && !shadowed {
                 if let (Some(from), Some(binding)) = (from, self.bindings.get(name)) {
                     for module in &binding.raw {
                         external(from, module, name, name, emit)

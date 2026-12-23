@@ -26,7 +26,7 @@ func TestJSBareCallCollisions(t *testing.T) {
 			t.Fatalf("%s: ordinary scan retained bare calls or merged bindings", path)
 		}
 		collisions := newJSCallCollisions(symbols, map[string][]string{"run": {"./lib"}})
-		scan, err := scanJSWithBindings(ctx, path, src, collisions)
+		scan, err := scanJSWithStores(ctx, path, src, nil, collisions)
 		if err != nil {
 			t.Fatal(err)
 		}

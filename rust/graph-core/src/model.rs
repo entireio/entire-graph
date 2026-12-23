@@ -22,7 +22,10 @@ pub enum VueDeclaration {
     Method,
     Computed,
     Watch(String),
-    Store,
+    Factory {
+        pinia: bool,
+        members: std::collections::HashMap<String, usize>,
+    },
 }
 
 #[derive(Default, Debug, Clone, Serialize)]
