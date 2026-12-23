@@ -53,13 +53,17 @@ fn external(
     if module.is_empty() || module.starts_with('.') || member.is_empty() {
         return;
     }
+    let target = format!(
+        "external:symbol:{}.{member}",
+        module.strip_suffix('/').unwrap_or(module)
+    );
+    external_call(from, target, detail, emit);
+}
+
+fn external_call(from: &Symbol, to_id: String, detail: &str, emit: &mut dyn FnMut(Relation)) {
     let mut r = Relation {
         from_id: from.id.clone(),
-        to_id: format!(
-            "external:symbol:{}.{}",
-            module.strip_suffix('/').unwrap_or(module),
-            member
-        ),
+        to_id,
         kind: "CALLS".into(),
         confidence: 0.78,
         reason: "call expression resolved to imported external symbol".into(),
@@ -70,6 +74,20 @@ fn external(
     };
     evidence(&mut r, from, "imported_call_site", detail);
     emit(r)
+}
+
+// A PHP function import applies only to bare calls. Use the masked source
+// so a comment between a receiver operator and the name cannot hide it.
+pub(super) fn php_bare_call(text: &str, site: usize) -> bool {
+    let prefix = text[..site].trim_end();
+    !prefix.ends_with(['\\', '$'])
+        && !prefix.ends_with("->")
+        && !prefix.ends_with("::")
+        && text.as_bytes().get(site) != Some(&b'$')
+        && !prefix
+            .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("new"))
 }
 
 fn compatible(source: &str, target: &str) -> bool {
@@ -185,24 +203,30 @@ impl Calls<'_> {
                 };
                 to
             } else {
-                let prefix = masked[..site].trim_end();
-                let spec = self
+                let Some(spec) = self
                     .type_imports
-                    .php_function_import(&self.source.path, at, name);
-                let Some(spec) = spec.filter(|_| {
-                    !prefix.ends_with(['\\', '$'])
-                        && !prefix.ends_with("->")
-                        && !prefix.ends_with("::")
-                }) else {
+                    .php_function_import(&self.source.path, at, name)
+                else {
                     names.insert(name, false);
                     continue;
                 };
-                if !imported.insert((name, spec)) || self.skip_name(from, name, block) {
+                // Do not send a qualified use back to direct name resolution:
+                // it would see the same import without the site's qualifier.
+                if !php_bare_call(&masked, site)
+                    || !imported.insert((name, spec))
+                    || self.skip_name(from, name, block)
+                {
                     continue;
                 }
                 let Some(to) = self.modules.php_function(spec) else {
-                    if let Some(from) = from.filter(|_| full) {
-                        external(from, spec, name, name, emit);
+                    if let (Some(from), Some(path)) =
+                        (from.filter(|_| full), imports::php_function_path(spec))
+                    {
+                        if let Some((namespace, member)) = path.rsplit_once('\\') {
+                            external(from, namespace, member, name, emit);
+                        } else {
+                            external_call(from, format!("external:symbol:{path}"), name, emit);
+                        }
                     }
                     continue;
                 };
@@ -214,41 +238,7 @@ impl Calls<'_> {
             {
                 continue;
             }
-            // An unqualified global class in this file needs no import
-            // resolution. Keep the ordinary direct call's exact confidence.
-            let local = kind == "CONSTRUCTS"
-                && to.file_path == self.source.path
-                && name.eq_ignore_ascii_case(&to.name)
-                && self
-                    .type_imports
-                    .namespace(&to.file_path, to.source_start_byte)
-                    .is_empty();
-            let (confidence, reason, scope, resolution) = if local {
-                (0.92, call_forms::local_reason("PHP", to), "file", "exact")
-            } else {
-                (
-                    0.86,
-                    "direct call expression resolved through import path",
-                    "module",
-                    "import_resolved",
-                )
-            };
-            let mut relation = Relation {
-                from_id: from.map_or(&self.source.id, |s| &s.id).clone(),
-                to_id: to.id.clone(),
-                kind: kind.into(),
-                confidence: if from.is_some() { confidence } else { 0.8 },
-                reason: if from.is_some() {
-                    reason
-                } else {
-                    "top-level call expression resolved to symbol"
-                }
-                .into(),
-                relation_scope: scope.into(),
-                resolution: resolution.into(),
-                target_kind: "symbol".into(),
-                ..Default::default()
-            };
+            let mut relation = self.php_target(from, name, to, kind);
             if full {
                 if let Some(from) = from {
                     evidence(&mut relation, from, "call_site", name);
@@ -266,6 +256,86 @@ impl Calls<'_> {
             emit(relation);
         }
         names
+    }
+
+    fn php_target(&self, from: Option<&Symbol>, name: &str, to: &Symbol, kind: &str) -> Relation {
+        // An unqualified global class in this file needs no import
+        // resolution. Keep the ordinary direct call's exact confidence.
+        let local = kind == "CONSTRUCTS"
+            && to.file_path == self.source.path
+            && name.eq_ignore_ascii_case(&to.name)
+            && self
+                .type_imports
+                .namespace(&to.file_path, to.source_start_byte)
+                .is_empty();
+        let (confidence, reason, scope, resolution) = if local {
+            (0.92, call_forms::local_reason("PHP", to), "file", "exact")
+        } else {
+            (
+                0.86,
+                "direct call expression resolved through import path",
+                "module",
+                "import_resolved",
+            )
+        };
+        Relation {
+            from_id: from.map_or(&self.source.id, |s| &s.id).clone(),
+            to_id: to.id.clone(),
+            kind: kind.into(),
+            confidence: if from.is_some() { confidence } else { 0.8 },
+            reason: if from.is_some() {
+                reason
+            } else {
+                "top-level call expression resolved to symbol"
+            }
+            .into(),
+            relation_scope: scope.into(),
+            resolution: resolution.into(),
+            target_kind: "symbol".into(),
+            ..Default::default()
+        }
+    }
+
+    // Multiple occurrences with the same argument and terminal name can
+    // contribute to one fact, even if they construct different types or
+    // include a bare call bound through a separate function import.
+    pub(super) fn php_flow_targets(
+        &self,
+        from: &Symbol,
+        name: &str,
+        offsets: &[usize],
+        masked: &str,
+    ) -> Vec<Relation> {
+        let mut targets = Vec::new();
+        let mut direct = false;
+        let mut seen = HashSet::new();
+        for &site in offsets {
+            if let Some(start) = resolver::php_constructor_start(masked.as_bytes(), site) {
+                let Some(spelling) = masked.get(start..site + name.len()) else {
+                    continue;
+                };
+                let type_imports::Choice::Bound(to) =
+                    self.type_imports
+                        .php_type(self.source, from.source_start_byte, spelling)
+                else {
+                    continue;
+                };
+                if seen.insert(&to.id) {
+                    targets.push(self.php_target(Some(from), spelling, to, "CONSTRUCTS"));
+                }
+            } else if php_bare_call(masked, site)
+                || self
+                    .type_imports
+                    .php_function_import(&self.source.path, from.source_start_byte, name)
+                    .is_none()
+            {
+                direct = true;
+            }
+        }
+        if direct {
+            targets.extend(self.targets_at(Some(from), name, true, None));
+        }
+        targets
     }
 
     fn direct(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
@@ -391,7 +461,11 @@ pub(super) fn async_calls(
     {
         return;
     }
-    let stripped = resolver::masked(block);
+    let stripped = if from.language == "PHP" {
+        php_mask(block)
+    } else {
+        resolver::masked(block)
+    };
     let mut names = BTreeMap::<_, Vec<usize>>::new();
     for pattern in [
         re!(r"(?-u)\bawait\s+([A-Za-z_$][\w$]*)\s*\("),
@@ -402,6 +476,9 @@ pub(super) fn async_calls(
     ] {
         for c in pattern.captures_iter(&stripped) {
             let site = c.get(1).unwrap();
+            if from.language == "PHP" && !php_bare_call(&stripped, site.start()) {
+                continue;
+            }
             let n = site.as_str();
             names
                 .entry(n.strip_prefix('$').unwrap_or(n))

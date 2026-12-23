@@ -640,7 +640,10 @@ pub fn resolve_masked(
                         from,
                         executable,
                         |name| calls.scoped_use(Some(from), name).is_some(),
-                        |name, offsets| {
+                        |name, offsets, masked| {
+                            if from.language == "PHP" {
+                                return calls.php_flow_targets(from, name, offsets, masked);
+                            }
                             if let Some(go) = go {
                                 go.targets(from, name)
                             } else if let Some(c) = c {
