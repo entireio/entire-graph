@@ -1580,6 +1580,7 @@ begin
   Total := Total + 1;
   Result := Total();
   WriteLn('not a directive: {$mode Delphi}', '(*$mode fpc*)');
+  WriteLn('{$ifdef FPC}{$mode delphi}{$endif}');
   Add;
 end;
 begin end.";
@@ -1598,6 +1599,40 @@ begin end.";
         ("app.pas", "(* {$mode delphi} *) // {$mode tp}", false),
         ("app.dpr", "{ (*$mode fpc*) } // {$mode objfpc}", true),
         ("app.pas", "{$ifdef IGNORE}{$mode tp}{$endif}", false),
+        ("app.pas", "{$IFDEF FPC}{$MODE DELPHI}{$ENDIF}", true),
+        (
+            "app.pas",
+            "(*$IfDef   fpc*)\n{$mode Delphi} (*$endif*)",
+            true,
+        ),
+        (
+            "app.pas",
+            "{$mode objfpc}{$ifdef FPC}{$mode delphi}{$endif}",
+            false,
+        ),
+        (
+            "app.pas",
+            "{$ifdef FPC}{$mode delphi}{$endif}{$mode fpc}",
+            false,
+        ),
+        (
+            "app.pas",
+            "{$ifdef OTHER}{$ifdef FPC}{$mode delphi}{$endif}{$endif}",
+            false,
+        ),
+        (
+            "app.pas",
+            "{$ifdef FPC}{$mode delphi}{$else}{$endif}",
+            false,
+        ),
+        ("app.pas", "{$ifdef FPC}{$mode tp}{$endif}", false),
+        ("app.pas", "{$ifdef FPCX}{$mode delphi}{$endif}", false),
+        (
+            "app.pas",
+            "{$ifdef FPC}{$mode delphi}var X: Integer;{$endif}",
+            false,
+        ),
+        ("app.pas", "// {$ifdef FPC}{$mode delphi}{$endif}", false),
         ("app.dpr", "{$ifdef IGNORE}{$mode objfpc}{$endif}", true),
         (
             "app.pas",
@@ -1736,4 +1771,123 @@ begin end.";
             ("Use".into(), "TA.Run".into()),
         ]
     );
+}
+
+#[test]
+fn delphi_forms_hint_at_bare_recursion_only_for_the_matching_unit() {
+    let form = "object MainForm: TMainForm\nend";
+    for (unit, sibling, mode, recursive) in [
+        ("src/Main.pas", "src/Main.dfm", "", true),
+        ("src/Main.PAS", "src/main.DFM", "", true),
+        ("src/Main.pas", "other/Main.dfm", "", false),
+        ("src/Main.pas", "src/Other.dfm", "", false),
+        ("src/Main.pas", "src/Main.lfm", "", false),
+        ("src/Main.pp", "src/Main.dfm", "", false),
+        ("src/Main.pas", "src/Main.dfm", "{$mode objfpc}", false),
+        ("src/Main.pas", "src/Main.dfm", "{$mode fpc}", false),
+        (
+            "src/Main.pas",
+            "src/Main.dfm",
+            "{$ifdef OTHER}{$mode fpc}{$endif}",
+            true,
+        ),
+    ] {
+        let source = format!(
+            r"unit Main; {mode}
+interface
+function Value: Integer;
+implementation
+function Value: Integer;
+  procedure Deep; begin Value := Value + Result; end;
+begin Value := 1; WriteLn(Value); Result := Value(); end;
+end."
+        );
+        let mut inv = workspace(&[(unit, &source), (sibling, form)]);
+        let mut expected = vec![("Value".into(), "Value".into())];
+        if recursive {
+            expected.push(("Value".into(), "Value".into()));
+            expected.push(("Value.Deep".into(), "Value".into()));
+        }
+        for full in [false, true] {
+            inv.full = full;
+            assert_eq!(
+                links(&inv, "CALLS"),
+                expected,
+                "{unit} {sibling} {mode} full={full}"
+            );
+        }
+    }
+}
+
+#[test]
+fn interface_members_and_bases_ignore_implementation_only_names_and_imports() {
+    let workers = r"unit Workers; interface
+type TWorker = class procedure Run; end;
+     TService = class procedure Check; end;
+implementation end.";
+    let extra = r"unit Extra; interface
+type TService = class procedure Check; end;
+     TPrivate = class procedure Hide; end;
+implementation end.";
+    let ui = r"unit UI; interface uses Workers;
+type TView = class(TWorker)
+  Worker: TWorker;
+  Service: TService;
+  Hidden: TPrivate;
+  property Current: TWorker read Worker;
+  procedure Draw;
+end;
+var View: TView;
+implementation uses Extra;
+type TWorker = class procedure Run; end;
+     TInternal = class(TWorker)
+       Worker: TWorker;
+       Hidden: TPrivate;
+       procedure Draw;
+     end;
+procedure TView.Draw;
+begin Worker.Run; Self.Current.Run; Service.Check; Hidden.Hide; inherited Run; end;
+procedure TInternal.Draw;
+begin Worker.Run; Hidden.Hide; inherited Run; end;
+end.";
+    let app = r"program App; uses UI;
+begin View.Worker.Run; View.Service.Check; View.Hidden.Hide; end.";
+    let mut inv = workspace(&[
+        ("ui.pas", ui),
+        ("app.dpr", app),
+        ("workers.pas", workers),
+        ("extra.pas", extra),
+    ]);
+    for full in [false, true] {
+        inv.full = full;
+        let p = Project::new(&inv);
+        let mut calls = Vec::new();
+        let mut bases = Vec::new();
+        for file in &inv.files[..2] {
+            p.scan(file, &mut |edge| {
+                let target = inv
+                    .files
+                    .iter()
+                    .find(|f| f.symbols.iter().any(|s| s.id == edge.to_id));
+                if edge.kind == "CALLS" {
+                    calls.push(target.unwrap().path.as_str());
+                } else if edge.kind == "EXTENDS" {
+                    bases.push(target.unwrap().path.as_str());
+                }
+            });
+        }
+        let mut expected = vec!["workers.pas"; 3];
+        if full {
+            expected.push("workers.pas");
+            assert_eq!(bases, ["workers.pas", "ui.pas"]);
+        } else {
+            assert!(bases.is_empty());
+        }
+        expected.extend(["ui.pas", "extra.pas"]);
+        if full {
+            expected.push("ui.pas");
+        }
+        expected.extend(["workers.pas", "workers.pas"]);
+        assert_eq!(calls, expected, "full={full}");
+    }
 }

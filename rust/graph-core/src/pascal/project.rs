@@ -6,6 +6,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(crate) struct Project<'a> {
     full: bool,
+    delphi_forms: HashSet<(&'a str, String)>,
     units: HashMap<String, Option<&'a File>>,
     classes: HashMap<String, Vec<&'a File>>,
     field_types: HashMap<&'a str, HashMap<String, Option<&'a Symbol>>>,
@@ -58,6 +59,12 @@ fn link(from: &Symbol, to: &Symbol, kind: &str, site: Token, reason: &str) -> Re
     }
 }
 
+// Match filenames case-insensitively within the same inventory directory.
+fn form_key(stem: &str) -> (&str, String) {
+    let (dir, name) = stem.rsplit_once('/').unwrap_or(("", stem));
+    (dir, name.to_lowercase())
+}
+
 impl<'a> Project<'a> {
     pub(crate) fn new(inv: &'a Inventory) -> Self {
         let mut p = Self {
@@ -69,6 +76,11 @@ impl<'a> Project<'a> {
             .iter()
             .filter(|f| f.language == "Pascal" && !f.skip);
         for f in files.clone() {
+            if let Some((stem, ext)) = f.path.rsplit_once('.') {
+                if ext.eq_ignore_ascii_case("dfm") {
+                    p.delphi_forms.insert(form_key(stem));
+                }
+            }
             let mut names = HashMap::new();
             for s in &f.symbols {
                 let key = s.qualified_name.to_lowercase();
@@ -86,13 +98,8 @@ impl<'a> Project<'a> {
             }
             p.names.insert(&f.path, names);
         }
-        if p.full {
-            for f in files.clone() {
-                p.index_bases(f);
-            }
-        }
         for f in files {
-            p.index_fields(f);
+            p.index_declarations(f);
         }
         p
     }
@@ -111,101 +118,74 @@ impl<'a> Project<'a> {
         name
     }
 
-    // Resolve the parent in the class's own unit. A caller can import a
-    // subclass without importing every unit that defines its ancestors.
-    fn index_bases(&mut self, f: &'a File) {
-        let mut imports = None;
-        for class in f
+    // Resolve fields, properties, bases and exported variables in their
+    // declaring section. Implementation-only uses may add homonyms.
+    fn index_declarations(&mut self, f: &'a File) {
+        if !f
             .symbols
             .iter()
-            .filter(|s| s.kind == "class" && s.signature.contains('('))
+            .any(|s| matches!(s.kind.as_str(), "unit" | "class" | "record" | "interface"))
         {
-            let header: Vec<_> = tokens(&class.signature).collect();
-            let Some(open) = base_start(&header) else {
-                continue;
-            };
-            let name = self.base_name(
-                class,
-                declared_name(&header, &mut (open + 2)).to_lowercase(),
-            );
-            let parent = if let Some(local) = self.names[f.path.as_str()].get(&name) {
-                *local
-            } else {
-                let imports = imports.get_or_insert_with(|| self.unit_imports(f));
-                self.visible(&f.path, imports, &name)
-            };
-            if let Some(base) = parent.filter(|s| s.kind == "class") {
-                self.bases.insert(&class.id, base);
-            }
+            return;
         }
-    }
-
-    fn index_fields(&mut self, f: &'a File) {
-        let mut imports = None;
         let text = String::from_utf8_lossy(&f.content);
-        let mut file_tokens = None;
+        let ts: Vec<_> = tokens(&text).collect();
+        let boundary = implementation_start(&ts);
+        let mut imports = self.imports(&ts[..boundary]);
+        let public_count = imports.len();
+        imports.extend(self.imports(&ts[boundary..]));
         for class in f
             .symbols
             .iter()
             .filter(|s| matches!(s.kind.as_str(), "class" | "record" | "interface"))
         {
-            let ts = file_tokens.get_or_insert_with(|| tokens(&text).collect::<Vec<_>>());
             let start = ts.partition_point(|t| t.offset < class.source_start_byte);
             let end = ts.partition_point(|t| t.offset < class.source_end_byte);
             if start >= end {
                 continue;
             }
+            let interface = (start < boundary).then_some(public_count);
+            let block = &ts[start..end];
+            if self.full && class.kind == "class" {
+                if let Some(open) = base_start(block) {
+                    let name =
+                        self.base_name(class, declared_name(block, &mut (open + 2)).to_lowercase());
+                    if let Some(base) = self
+                        .visible(&f.path, &imports, &name, interface)
+                        .filter(|s| s.kind == "class")
+                    {
+                        self.bases.insert(&class.id, base);
+                    }
+                }
+            }
             let mut fields = HashMap::new();
-            for (name, ty) in member_bindings(&ts[start..end]) {
+            for (name, ty) in member_bindings(block) {
                 let nested = format!("{}.{ty}", class.qualified_name.to_lowercase());
                 let ty = if self.names[f.path.as_str()].contains_key(&nested) {
                     nested
                 } else {
                     self.base_name(class, ty)
                 };
-                let ty = if let Some(local) = self.names[f.path.as_str()].get(&ty) {
-                    *local
-                } else {
-                    self.visible(
-                        &f.path,
-                        imports.get_or_insert_with(|| self.unit_imports(f)),
-                        &ty,
-                    )
-                };
+                let target = self.visible(&f.path, &imports, &ty, interface);
                 fields.insert(
                     name,
-                    ty.filter(|s| matches!(s.kind.as_str(), "class" | "record" | "interface")),
+                    target.filter(|s| matches!(s.kind.as_str(), "class" | "record" | "interface")),
                 );
             }
             self.field_types.insert(&class.id, fields);
         }
-        if f.symbols.iter().any(|s| s.kind == "unit") {
-            let ts = file_tokens.get_or_insert_with(|| tokens(&text).collect::<Vec<_>>());
-            self.index_exports(f, ts);
+        if !f.symbols.iter().any(|s| s.kind == "unit") {
+            return;
         }
-    }
-
-    // The interface may import types the consumer never imports. Exclude
-    // implementation-only declarations and uses from the exported bindings.
-    fn index_exports(&mut self, f: &'a File, ts: &[Token]) {
-        let Some(interface) = ts.iter().position(|t| t.is("interface")) else {
+        let Some(interface) = ts[..boundary].iter().position(|t| t.is("interface")) else {
             return;
         };
-        let public = &ts[interface + 1..];
-        let end = public
-            .iter()
-            .position(|t| t.is("implementation"))
-            .unwrap_or(public.len());
-        let public = &public[..end];
-        let imports = self.imports(public);
+        let public = &ts[interface + 1..boundary];
         let mut exports = HashMap::new();
         for (name, ty) in declaration_bindings(public, true) {
-            let target = match self.names[f.path.as_str()].get(&ty) {
-                Some(Some(s)) if !s.local => Some(*s),
-                Some(None) => None,
-                _ => self.imported_symbol(&imports, &ty),
-            }
-            .filter(|s| matches!(s.kind.as_str(), "class" | "interface" | "record"));
+            let target = self
+                .visible(&f.path, &imports, &ty, Some(public_count))
+                .filter(|s| matches!(s.kind.as_str(), "class" | "interface" | "record"));
             exports.insert(name, target);
         }
         if !exports.is_empty() {
@@ -240,12 +220,6 @@ impl<'a> Project<'a> {
             }
         }
         found
-    }
-
-    fn unit_imports(&self, f: &'a File) -> Vec<(String, &'a File)> {
-        let text = String::from_utf8_lossy(&f.content);
-        let ts: Vec<_> = tokens(&text).collect();
-        self.imports(&ts)
     }
 
     fn imports(&self, ts: &[Token]) -> Vec<(String, &'a File)> {
@@ -322,14 +296,14 @@ impl<'a> Project<'a> {
         path: &str,
         imports: &[(String, &'a File)],
         name: &str,
+        interface_imports: Option<usize>,
     ) -> Option<&'a Symbol> {
-        if let Some(s) = self.names.get(path)?.get(name) {
-            return *s;
+        match self.names.get(path)?.get(name) {
+            Some(Some(s)) if interface_imports.is_some() && s.local => {}
+            Some(s) => return *s,
+            None => {}
         }
-        self.imported_symbol(imports, name)
-    }
-
-    fn imported_symbol(&self, imports: &[(String, &'a File)], name: &str) -> Option<&'a Symbol> {
+        let imports = interface_imports.map_or(imports, |count| &imports[..count]);
         let mut found = None;
         for (unit, file) in imports {
             let key = name
@@ -397,15 +371,22 @@ impl<'a> Project<'a> {
         let text = String::from_utf8_lossy(&f.content);
         // Delphi and TP interpret a bare function name on the RHS as
         // recursion. Keep the Free Pascal default for unmarked shared files.
-        let mut bare_calls = f.path.rsplit_once('.').is_some_and(|(_, ext)| {
-            ext.eq_ignore_ascii_case("dpr") || ext.eq_ignore_ascii_case("dpk")
+        let mut delphi_hint = f.path.rsplit_once('.').is_some_and(|(stem, ext)| {
+            ext.eq_ignore_ascii_case("dpr")
+                || ext.eq_ignore_ascii_case("dpk")
+                || (ext.eq_ignore_ascii_case("pas") && self.delphi_forms.contains(&form_key(stem)))
         });
-        let ts: Vec<_> = tokens_with_mode(&text, |mode| match mode.to_ascii_lowercase().as_str() {
-            "delphi" | "delphiunicode" | "tp" => bare_calls = true,
-            "fpc" | "objfpc" => bare_calls = false,
-            _ => {}
+        let mut explicit = None;
+        let ts: Vec<_> = tokens_with_mode(&text, |hint| match hint {
+            ModeHint::GuardedDelphi => delphi_hint = true,
+            ModeHint::Active(mode) => match mode.to_ascii_lowercase().as_str() {
+                "delphi" | "delphiunicode" | "tp" => explicit = Some(true),
+                "fpc" | "objfpc" => explicit = Some(false),
+                _ => {}
+            },
         })
         .collect();
+        let bare_calls = explicit.unwrap_or(delphi_hint);
         if let Some(form) = f
             .symbols
             .first()
@@ -413,7 +394,9 @@ impl<'a> Project<'a> {
         {
             return self.form(form, &ts, emit);
         }
+        let boundary = implementation_start(&ts);
         let mut imports = vec![];
+        let mut public_count = 0;
         for (site, name) in uses(&ts) {
             let key = name.to_lowercase();
             let unit = self.units.get(&key).copied().flatten();
@@ -435,6 +418,9 @@ impl<'a> Project<'a> {
                 r.resolution = "import_resolved".into();
                 r.target_kind = "file".into();
                 imports.push((key, unit));
+                if ts.get(boundary).is_none_or(|t| site.offset < t.offset) {
+                    public_count = imports.len();
+                }
             } else {
                 r.to_id = format!("external:import:{name}");
                 r.confidence = 0.8;
@@ -444,7 +430,7 @@ impl<'a> Project<'a> {
             }
             emit(r);
         }
-        let find = |name: &str| self.visible(&f.path, &imports, name);
+        let find = |name: &str| self.visible(&f.path, &imports, name, None);
         // A class field belongs only to that class. Parameter and local
         // declarations shadow fields and file globals in their own routine.
         let mut local_types = HashSet::new();
@@ -476,12 +462,14 @@ impl<'a> Project<'a> {
                 "class" | "interface" | "record" => {
                     local_types.insert(s.qualified_name.to_lowercase());
                     if let Some(open) = base_start(block).filter(|_| self.full) {
+                        let interface = (start < boundary).then_some(public_count);
                         let mut j = open + 2;
                         while j < block.len() && block[j].ident() {
                             let site = block[j];
                             let name =
                                 self.base_name(s, declared_name(block, &mut j).to_lowercase());
-                            if let Some(to) = find(&name)
+                            if let Some(to) = self
+                                .visible(&f.path, &imports, &name, interface)
                                 .filter(|to| matches!(to.kind.as_str(), "class" | "interface"))
                             {
                                 if s.kind == "class" && to.kind == "interface" {
@@ -889,6 +877,12 @@ fn base_start(ts: &[Token]) -> Option<usize> {
     let at = ts.iter().position(|t| t.is("="))? + 1;
     let kind = ts.get(at)?;
     ((kind.is("class") || kind.is("interface")) && ts.get(at + 1)?.is("(")).then_some(at)
+}
+
+fn implementation_start(ts: &[Token]) -> usize {
+    ts.iter()
+        .position(|t| t.is("implementation"))
+        .unwrap_or(ts.len())
 }
 
 fn uses<'s>(ts: &[Token<'s>]) -> Vec<(Token<'s>, String)> {

@@ -35,11 +35,16 @@ fn tokens(source: &str) -> impl Iterator<Item = Token<'_>> {
     tokens_with_mode(source, |_| {})
 }
 
-// Report active MODE directives during the normal lexical pass. Quoted
-// strings, ordinary comments and disabled branches cannot switch dialects.
+enum ModeHint<'a> {
+    Active(&'a str),
+    GuardedDelphi,
+}
+
+// Track the exact IFDEF FPC / MODE DELPHI / ENDIF idiom. Both compilers
+// use Delphi semantics here, without enabling the inactive source branch.
 fn tokens_with_mode(
     source: &str,
-    mut on_mode: impl FnMut(&str),
+    mut on_mode: impl FnMut(ModeHint<'_>),
 ) -> impl Iterator<Item = Token<'_>> {
     static LEX: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
@@ -48,6 +53,11 @@ fn tokens_with_mode(
         ))
         .unwrap()
     });
+    enum Guard {
+        IfdefFpc,
+        ModeDelphi,
+    }
+    let mut guard = None;
     let mut conditions = vec![];
     let mut enabled = true;
     let mut line = 1;
@@ -59,26 +69,38 @@ fn tokens_with_mode(
             .count();
         prev = m.start();
         let text = m.as_str();
+        // Only whitespace may separate the three directives.
+        let pending = guard.take();
         if let Some(comment) = text.strip_prefix('{').or_else(|| text.strip_prefix("(*")) {
             let directive = comment
                 .split(|c: char| c != '$' && !c.is_ascii_alphabetic())
                 .next()
                 .unwrap();
+            let close = if text.starts_with('{') { "}" } else { "*)" };
+            let body = comment.strip_suffix(close).map(str::trim_end);
+            let argument = body
+                .and_then(|s| s.strip_prefix(directive))
+                .and_then(|s| s.strip_prefix(char::is_whitespace))
+                .map(str::trim_start);
             match directive.to_ascii_lowercase().as_str() {
-                "$mode" if enabled => {
-                    let close = if text.starts_with('{') { "}" } else { "*)" };
-                    if let Some(body) = comment.strip_suffix(close) {
-                        let mut words = body.split_ascii_whitespace();
-                        if let (Some(key), Some(mode), None) =
-                            (words.next(), words.next(), words.next())
+                "$mode" => {
+                    if let Some(mode) = argument {
+                        if enabled {
+                            on_mode(ModeHint::Active(mode));
+                        } else if matches!(pending, Some(Guard::IfdefFpc))
+                            && mode.eq_ignore_ascii_case("delphi")
                         {
-                            if key.eq_ignore_ascii_case("$mode") {
-                                on_mode(mode);
-                            }
+                            guard = Some(Guard::ModeDelphi);
                         }
                     }
                 }
                 "$ifndef" | "$ifdef" | "$if" | "$ifopt" => {
+                    if enabled
+                        && directive.eq_ignore_ascii_case("$ifdef")
+                        && argument.is_some_and(|s| s.eq_ignore_ascii_case("fpc"))
+                    {
+                        guard = Some(Guard::IfdefFpc);
+                    }
                     conditions.push(enabled);
                     enabled &= directive.eq_ignore_ascii_case("$ifndef");
                 }
@@ -88,6 +110,11 @@ fn tokens_with_mode(
                     }
                 }
                 "$endif" | "$ifend" => {
+                    if matches!(pending, Some(Guard::ModeDelphi))
+                        && body.is_some_and(|s| s.eq_ignore_ascii_case("$endif"))
+                    {
+                        on_mode(ModeHint::GuardedDelphi);
+                    }
                     if let Some(parent) = conditions.pop() {
                         enabled = parent
                     }
