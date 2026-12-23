@@ -516,7 +516,7 @@ pub(crate) fn view(file: &File) -> View {
                 })
             };
             let Some(end) = end else {
-                v.unterminated = svelte;
+                v.unterminated = true;
                 break;
             };
             if svelte {
@@ -539,7 +539,7 @@ pub(crate) fn view(file: &File) -> View {
         }
         if rest.starts_with("</") {
             let Some(end) = rest.find('>') else {
-                v.unterminated = svelte;
+                v.unterminated = true;
                 break;
             };
             let closing = rest[2..end].trim();
@@ -554,7 +554,7 @@ pub(crate) fn view(file: &File) -> View {
         };
         let attrs = &rest[name.end()..];
         let Some(stop) = template_end(attrs, b'>', None) else {
-            v.unterminated = svelte;
+            v.unterminated = true;
             break;
         };
         let end = pos + name.end() + stop + 1;
@@ -604,7 +604,9 @@ pub(crate) fn view(file: &File) -> View {
         }
         pos = end;
     }
-    if v.unsupported || v.unterminated {
+    // Astro front matter is complete before the first render site. A broken
+    // template tail does not invalidate that script or earlier render sites.
+    if v.unsupported || (svelte && v.unterminated) {
         v.script.clear();
         v.tags.clear();
     }
@@ -640,11 +642,16 @@ pub(crate) fn parse(file: &File) -> (Parsed, View) {
             file_path: file.path.clone(),
             severity: "warning".into(),
             effect_scope: "file".into(),
-            effect_on_semantic_completeness: "component inventory retained, but script declarations and relations are unavailable".into(),
+            effect_on_semantic_completeness: if file.language == "Astro" {
+                "component inventory retained, but the unterminated region was skipped"
+            } else {
+                "component inventory retained, but script declarations and relations are unavailable"
+            }.into(),
             detail: format!("{} {reason}", file.language),
             ..Default::default()
         });
-    } else if !v.script.trim_ascii().is_empty() {
+    }
+    if !v.script.trim_ascii().is_empty() {
         let mut parse_scope = |src: &[u8], typed: bool| {
             let (lang, ext) = if typed {
                 ("TypeScript", "ts")
@@ -971,6 +978,19 @@ mod tests {
 <Card/>"#;
         let result = view(&file("Page.astro", "Astro", src));
         assert_eq!(result.tags, [(src.rfind('<').unwrap(), 3, "Card".into())]);
+    }
+
+    #[test]
+    fn unterminated_astro_markup_reports_partial_coverage_and_keeps_front_matter() {
+        for tail in ["{visible && <Card />", "<Card value={visible}", "</Card"] {
+            let src = format!("---\nfunction save() {{}}\n---\n<Other/>\n{tail}");
+            let (parsed, view) = parse(&file("Page.astro", "Astro", &src));
+            assert!(parsed.entities.iter().any(|s| s.name == "save"));
+            assert_eq!(parsed.failures.len(), 1, "{tail}");
+            assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+            assert_eq!(parsed.failures[0].file_path, "Page.astro");
+            assert_eq!(view.tags, [(src.find('<').unwrap(), 4, "Other".into())]);
+        }
     }
 
     #[test]
