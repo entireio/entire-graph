@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "4519dc79d618",
+  "strategy": "manual-commit",
+  "branch": "codex/3420-non-calls",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/syntax/call_sites.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/45/19dc79d618/0/metadata.json",
+      "transcript": "/45/19dc79d618/0/full.jsonl",
+      "compact_transcript": "/45/19dc79d618/0/transcript.jsonl",
+      "content_hash": "/45/19dc79d618/0/content_hash.txt",
+      "prompt": "/45/19dc79d618/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 46400,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2230589,
+    "output_tokens": 6914,
+    "api_call_count": 40
+  },
+  "redaction": {
+    "replacements": 44,
+    "layers": {
+      "betterleaks": 12,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 32,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
