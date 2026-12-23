@@ -121,7 +121,11 @@ fn php_returns(source: &str) -> HashMap<&str, String> {
     out
 }
 impl<'a> Index<'a> {
-    pub(in crate::edges) fn new(inv: &'a Inventory, vue: &vue::Vue<'a>) -> Self {
+    pub(in crate::edges) fn new(
+        inv: &'a Inventory,
+        vue: &vue::Vue<'a>,
+        modules: &modules::Modules<'a>,
+    ) -> Self {
         let mut index = Self::default();
         let mut ambiguous = HashSet::new();
         let mut types: ByName<'a> = HashMap::new();
@@ -141,7 +145,7 @@ impl<'a> Index<'a> {
                     index.properties.insert(&file.path, properties);
                 }
             }
-            for s in &file.symbols {
+            for s in modules.workspace_symbols(file) {
                 if s.language == "Swift" && s.kind == "field" {
                     index.swift_fields.entry(&s.name).or_default().push(s);
                 }

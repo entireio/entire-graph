@@ -201,8 +201,8 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         })
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
-    let all = index(inv.files.iter().flat_map(|f| &f.symbols));
     let modules = modules::Modules::new(inv);
+    let all = index(inv.files.iter().flat_map(|f| modules.workspace_symbols(f)));
     let imports: Vec<_> = files
         .iter()
         .map(|f| {

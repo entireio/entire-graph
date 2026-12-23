@@ -695,6 +695,55 @@ async function shadow(work){ work() }"#,
     }
 
     #[test]
+    fn python_workspace_candidates_prefer_implementations_but_keep_stub_only_names() {
+        let mut files = [
+            ("mod.pyi", "def f() -> None: ...\ndef stub_only() -> None: ...\nclass Box:\n    def save(self) -> None: ..."),
+            ("mod.py", "def f(): pass\nclass Box:\n    def save(self): pass"),
+            ("app.py", "from mod import *\ndef run():\n    f()\n    stub_only()\n    box = Box()\n    box.save()"),
+        ];
+        for _ in 0..2 {
+            for full in [false, true] {
+                let rows = snapshot(&files, full);
+                let from = "app.py:function:run";
+                if !full {
+                    assert!(
+                        !rows
+                            .iter()
+                            .any(|r| r.from_id.ends_with(from) && r.resolution == "name_only"),
+                        "{rows:?}"
+                    );
+                    continue;
+                }
+                assert!(
+                    rows.iter().any(|r| r.from_id.ends_with(from)
+                        && r.to_id.ends_with("mod.py:function:f")
+                        && r.confidence == 0.68),
+                    "{rows:?}"
+                );
+                assert!(
+                    has_edge(&rows, "CALLS", from, "mod.pyi:function:stub_only"),
+                    "{rows:?}"
+                );
+                assert!(
+                    has_edge(&rows, "CONSTRUCTS", from, "mod.py:class:Box"),
+                    "{rows:?}"
+                );
+                assert!(
+                    has_edge(&rows, "CALLS", from, "mod.py:method:Box.save"),
+                    "{rows:?}"
+                );
+                assert!(
+                    !rows.iter().any(|r| r.from_id.ends_with(from)
+                        && r.to_id.contains("mod.pyi:")
+                        && !r.to_id.ends_with("stub_only")),
+                    "{rows:?}"
+                );
+            }
+            files.swap(0, 1);
+        }
+    }
+
+    #[test]
     fn python_dotted_calls_prefer_implementation_over_stub() {
         for app in ["app.py", "app.pyi"] {
             let files = [

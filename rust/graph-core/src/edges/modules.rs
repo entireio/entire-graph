@@ -24,6 +24,8 @@ pub(super) fn local_export_lists(code: &str) -> impl Iterator<Item = &str> {
         })
 }
 
+type PythonExports = HashMap<String, Option<(usize, String)>>;
+
 pub struct Modules<'a> {
     local: structure::Index,
     inv: &'a Inventory,
@@ -31,8 +33,7 @@ pub struct Modules<'a> {
     packages_by_name: packages::Packages,
     python: python_modules::Registry,
     // None is a package attribute defined here, Some forwards to another module.
-    python_exports: HashMap<usize, HashMap<String, Option<(usize, String)>>>,
-    pub(super) initializers: HashMap<usize, crate::syntax::python_scopes::Scopes>,
+    python_exports: HashMap<usize, std::sync::OnceLock<PythonExports>>,
     python_suffixes: HashSet<&'a str>,
     csharp: csharp::Registry,
     rust: rust_modules::Registry,
@@ -177,16 +178,27 @@ pub(super) fn manifest_sources(inv: &Inventory) -> impl Iterator<Item = (&str, &
 }
 
 impl<'a> Modules<'a> {
-    pub(super) fn python_stub_shadowed(&self, target: &Symbol) -> bool {
-        target
-            .file_path
+    // Keep stub-only declarations, but do not let a duplicate stub
+    // displace an implementation in the workspace call and type indexes.
+    // Build one temporary set per paired stub, not a scan per declaration.
+    pub(super) fn workspace_symbols(&self, file: &'a File) -> impl Iterator<Item = &'a Symbol> {
+        let implemented = file
+            .path
             .strip_suffix(".pyi")
-            .and_then(|path| self.file(&format!("{path}.py")))
-            .is_some_and(|file| {
-                file.symbols
+            .and_then(|stem| self.file(&format!("{stem}.py")))
+            .map(|source| {
+                source
+                    .symbols
                     .iter()
-                    .any(|s| !s.local && s.name == target.name && s.kind == target.kind)
-            })
+                    .filter(|s| !s.local)
+                    .map(|s| (&s.qualified_name, &s.kind))
+                    .collect::<HashSet<_>>()
+            });
+        file.symbols.iter().filter(move |s| {
+            !implemented
+                .as_ref()
+                .is_some_and(|known| known.contains(&(&s.qualified_name, &s.kind)))
+        })
     }
 
     pub(super) fn python_module_exists(&self, spec: &str) -> bool {
@@ -210,7 +222,6 @@ impl<'a> Modules<'a> {
             packages_by_name: packages::Packages::new(inv),
             python: python_modules::Registry::new(inv),
             python_exports: HashMap::new(),
-            initializers: HashMap::new(),
             python_suffixes: HashSet::new(),
             csharp: csharp::Registry::new(inv),
             rust: rust_modules::Registry::new(inv),
@@ -225,6 +236,9 @@ impl<'a> Modules<'a> {
         let roots = go_roots(inv);
         for (i, f) in inv.files.iter().enumerate() {
             this.local.push_file(&f.path, i);
+            if f.language == "Python" && stem(&f.path).ends_with("/__init__") {
+                this.python_exports.insert(i, Default::default());
+            }
             // Strict dotted Python calls accept any source root. Index
             // borrowed suffixes once instead of rescanning all repository
             // paths for each "from pkg import sub" binding.
@@ -260,31 +274,6 @@ impl<'a> Modules<'a> {
                 if let Some(root) = key.strip_suffix("/index") {
                     this.javascript.entry(root).or_insert(i);
                 }
-            }
-        }
-        for (i, file) in inv.files.iter().enumerate().filter(|(_, file)| {
-            file.language == "Python" && stem(&file.path).ends_with("/__init__")
-        }) {
-            let mut exports = HashMap::new();
-            let content = String::from_utf8_lossy(&file.content);
-            let scopes = crate::syntax::python_scopes::Scopes::with_module_bindings(
-                &content,
-                &file.symbols,
-                |public, binding| {
-                    // "from . import util" exposes the submodule itself.
-                    if binding.is_some_and(|(member, module)| module == "." && public == member) {
-                        return;
-                    }
-                    let forwarded = binding.and_then(|(member, module)| {
-                        let (to, ..) = this.resolve(&file.path, module)?;
-                        Some((to, member.to_owned()))
-                    });
-                    exports.insert(public.to_owned(), forwarded);
-                },
-            );
-            this.initializers.insert(i, scopes);
-            if !exports.is_empty() {
-                this.python_exports.insert(i, exports);
             }
         }
         for (path, content) in manifest_sources(inv) {
@@ -547,9 +536,57 @@ impl<'a> Modules<'a> {
             .any(|name| self.local.file(&clean(dir, name)).is_some())
     }
 
+    fn scan_python_initializer(
+        &self,
+        i: usize,
+    ) -> (PythonExports, crate::syntax::python_scopes::Scopes) {
+        let file = &self.inv.files[i];
+        let mut exports = HashMap::new();
+        let content = String::from_utf8_lossy(&file.content);
+        let scopes = crate::syntax::python_scopes::Scopes::with_module_bindings(
+            &content,
+            &file.symbols,
+            |public, binding| {
+                // "from . import util" exposes the submodule itself.
+                if binding.is_some_and(|(member, module)| module == "." && public == member) {
+                    return;
+                }
+                let forwarded = binding.and_then(|(member, module)| {
+                    let (to, ..) = self.resolve(&file.path, module)?;
+                    Some((to, member.to_owned()))
+                });
+                exports.insert(public.to_owned(), forwarded);
+            },
+        );
+        (exports, scopes)
+    }
+
+    // Call resolution consumes each scope when it reaches the file. Other
+    // indexes (notably signatures) only need exports for queried packages.
+    pub(super) fn python_initializers(
+        &self,
+    ) -> HashMap<usize, crate::syntax::python_scopes::Scopes> {
+        let mut initializers = HashMap::new();
+        for (&i, slot) in &self.python_exports {
+            slot.get_or_init(|| {
+                let (exports, scopes) = self.scan_python_initializer(i);
+                initializers.insert(i, scopes);
+                exports
+            });
+        }
+        initializers
+    }
+
+    fn python_bindings(&self, i: usize) -> Option<&PythonExports> {
+        Some(
+            self.python_exports
+                .get(&i)?
+                .get_or_init(|| self.scan_python_initializer(i).0),
+        )
+    }
+
     pub(super) fn python_attribute(&self, i: usize, name: &str) -> bool {
-        self.python_exports
-            .get(&i)
+        self.python_bindings(i)
             .is_some_and(|exports| exports.contains_key(name))
     }
 
@@ -562,10 +599,9 @@ impl<'a> Modules<'a> {
         let (mut i, ..) = self.resolve(path, module)?;
         let mut member = name;
         for _ in 0..8 {
-            let (to, original) = self.python_exports.get(&i)?.get(member)?.as_ref()?;
+            let (to, original) = self.python_bindings(i)?.get(member)?.as_ref()?;
             if !self
-                .python_exports
-                .get(to)
+                .python_bindings(*to)
                 .is_some_and(|exports| exports.get(original).is_some_and(Option::is_some))
             {
                 return Some((self.path(*to), original));
@@ -634,4 +670,35 @@ impl<'a> Modules<'a> {
             }
         }
     }
+}
+
+#[test]
+fn python_exports_only_scan_requested_packages_outside_call_resolution() {
+    let inv = Inventory {
+        files: ["pkg/__init__.py", "other/__init__.pyi"]
+            .into_iter()
+            .map(|path| File {
+                path: path.into(),
+                language: "Python".into(),
+                content: b"value = 1\n".to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let modules = Modules::new(&inv);
+    assert!(modules
+        .python_exports
+        .values()
+        .all(|slot| slot.get().is_none()));
+    assert!(modules.python_attribute(0, "value"));
+    assert!(modules.python_exports[&0].get().is_some());
+    assert!(modules.python_exports[&1].get().is_none());
+
+    let calls = Modules::new(&inv);
+    assert_eq!(calls.python_initializers().len(), 2);
+    assert!(calls
+        .python_exports
+        .values()
+        .all(|slot| slot.get().is_some()));
 }

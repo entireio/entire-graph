@@ -417,9 +417,16 @@ func parseStoppedStatus(ctx context.Context, where string) ParseStatus {
 // rawParserLanguage resolves the content-sensitive language of a raw parse.
 // Both change-analysis engines use it, including on an absent side of a diff.
 func rawParserLanguage(path, content string) (languageSpec, bool) {
-	spec, ok := languageForContent(path, content)
+	return rawParserLanguageWithEngine(path, content, RustEngineEnabled)
+}
+
+func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, rustEnabled)
 	if !ok {
-		return languageSpec{}, false
+		spec, ok = languageForShebang(content)
+		if !ok {
+			return languageSpec{}, false
+		}
 	}
 	if spec.language == "Kustomize" && looksLikeFluxKustomizationManifest(content) {
 		spec = treeSitterLanguages[".yaml"]
@@ -3834,8 +3841,7 @@ func maskLineText(text string) string {
 }
 
 func Supported(path string) bool {
-	_, ok := languageForPath(path)
-	return ok
+	return languageRouter(RustEngineEnabled).supports(path)
 }
 
 var (
@@ -3905,6 +3911,16 @@ func looksLikeCPlusPlusHeader(content string) bool {
 }
 
 func languageForPath(path string) (languageSpec, bool) {
+	return languageRouter(RustEngineEnabled).forPath(path)
+}
+
+func (r languageRouter) forPath(path string) (languageSpec, bool) {
+	return languageForPathWithEngine(path, r)
+}
+
+// Snapshot workers already have a verified engine. Standalone lookups need
+// that verification only for extensions specific to the Rust engine.
+func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
 	base := strings.ToLower(filepath.Base(path))
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
 		return languageSpec{language: "Dockerfile"}, true
@@ -3919,7 +3935,7 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	if canonical, ok := rustSourceExtensions[ext]; ok && rustExtensions() != nil {
+	if canonical, ok := rustSourceExtensions[ext]; ok && rustEnabled() {
 		ext = canonical
 	}
 	if spec, ok := treeSitterLanguages[ext]; ok {

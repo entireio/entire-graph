@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 )
 
 // Only release builds carry an embedded copy for single-file plugin installers.
@@ -49,13 +50,29 @@ var rustSourceExtensions = map[string]string{
 	".mjs": ".js", ".cjs": ".js", ".mts": ".ts", ".cts": ".ts", ".pyi": ".py",
 }
 
-func rustExtensions() map[string]string {
-	// Language discovery can run on a cache hit. The pinned release
-	// identity already establishes which companion would run.
+// RustEngineEnabled reports whether Rust is available for file routing.
+// Release metadata is sufficient until an operation needs the worker.
+func RustEngineEnabled() bool {
 	if pinnedCompanionDigest() != nil {
-		return rustSourceExtensions
+		return true
 	}
-	if path, err := rustEnginePath(); err == nil && path != "" {
+	path, err := rustEnginePath()
+	return err == nil && path != ""
+}
+
+// A scan can visit thousands of paths concurrently. Verify the executable only
+// on the first Rust candidate and never reuse that choice across scans.
+type languageRouter func() bool
+
+func newLanguageRouter() languageRouter { return sync.OnceValue(RustEngineEnabled) }
+
+func (r languageRouter) supports(path string) bool {
+	_, ok := languageForPathWithEngine(path, r)
+	return ok
+}
+
+func rustExtensions() map[string]string {
+	if RustEngineEnabled() {
 		return rustSourceExtensions
 	}
 	return nil

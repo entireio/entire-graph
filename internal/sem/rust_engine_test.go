@@ -47,6 +47,32 @@ func TestRustSourceExtensions(t *testing.T) {
 	}
 }
 
+func TestRustLanguageRouterPerScan(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	binary := filepath.Join(t.TempDir(), "standalone-graph")
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", binary)
+	first := newLanguageRouter()
+	if first.supports("example.pyi") {
+		t.Fatal("missing companion enabled Rust routing")
+	}
+	if err := os.WriteFile(binary, []byte("test"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if first.supports("example.mjs") || !newLanguageRouter().supports("example.mjs") {
+		t.Fatal("install should take effect on the next scan")
+	}
+	second := newLanguageRouter()
+	if !second.supports("example.pyi") {
+		t.Fatal("installed companion was ignored")
+	}
+	if err := os.Remove(binary); err != nil {
+		t.Fatal(err)
+	}
+	if !second.supports("example.mjs") || newLanguageRouter().supports("example.mjs") || Supported("example.mjs") {
+		t.Fatal("removal should affect new scans and standalone lookups")
+	}
+}
+
 func TestEngineSelection(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {

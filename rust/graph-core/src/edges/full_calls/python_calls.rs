@@ -242,7 +242,6 @@ impl Calls<'_> {
                 .chain(index.other_named.get(name).into_iter().flatten())
             {
                 if to.language != "Python"
-                    || self.modules.python_stub_shadowed(to)
                     || from.id == to.id
                     || to.local
                         && !(from.file_path == to.file_path

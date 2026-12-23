@@ -163,8 +163,8 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
-    let mut modules = modules::Modules::new(inv);
-    let mut initializers = std::mem::take(&mut modules.initializers);
+    let modules = modules::Modules::new(inv);
+    let mut initializers = modules.python_initializers();
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
     let mut vue_scripts = std::mem::take(&mut vue.scripts);
@@ -243,7 +243,9 @@ pub fn resolve_masked(
         prepared.insert(f.path.as_str(), (bindings, stores, tests, imports));
     }
 
-    let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
+    let extra = inv
+        .full
+        .then(|| full_calls::Index::new(inv, &vue, &modules));
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -257,7 +259,7 @@ pub fn resolve_masked(
         inv.files
             .iter()
             .filter(|f| scans(&f.language) || inv.full && f.language == "C++")
-            .flat_map(|f| f.symbols.iter()),
+            .flat_map(|f| modules.workspace_symbols(f)),
     );
     // Explicit imports and full-profile Clang interoperability can reach
     // declarations excluded from the fast call scan. Keep the index flat

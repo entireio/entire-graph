@@ -192,7 +192,6 @@ impl Calls<'_> {
                     || to.kind == "method"
                     || from.is_some_and(|s| to.id == s.id)
                     || to.local
-                    || self.modules.python_stub_shadowed(to)
                 {
                     continue;
                 }
