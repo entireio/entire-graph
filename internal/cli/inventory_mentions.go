@@ -40,18 +40,32 @@ const inventoryMentionShown = 5
 
 var jsIdentifierPattern = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 
-// This bounded disclosure searches text only. Exclude complete script ranges
-// from semantic components so resolved script calls do not count as possible
-// template callers. An incomplete or unsupported script stays visible.
+// The snapshot doesn't carry script byte ranges. Suppress only unambiguous
+// leading Svelte JS/TS scripts. After markup starts a script may be nested
+// browser code, so leave it visible, as well as any unrecognized script type.
+const (
+	svelteLanguage  = `(?:js|javascript|ts|typescript)`
+	svelteMIME      = `(?:module|(?:text|application)/(?:javascript|ecmascript|typescript))`
+	svelteAttribute = `(?:module|context\s*=\s*(?:"module"|'module'|module)` +
+		`|lang\s*=\s*(?:"` + svelteLanguage + `"|'` + svelteLanguage + `'|` + svelteLanguage + `)` +
+		`|type\s*=\s*(?:"` + svelteMIME + `"|'` + svelteMIME + `'|` + svelteMIME + `))`
+)
+
 var (
-	svelteScript     = regexp.MustCompile(`(?is)<script(?:\s+(?:[^'"><]|'[^']*'|"[^"]*")*)?>.*?</script\s*>`)
+	svelteScript     = regexp.MustCompile(`(?s)\A\x{FEFF}?\s*<script(?:\s+` + svelteAttribute + `)*\s*>.*?</script\s*>`)
 	astroFrontMatter = regexp.MustCompile(`(?ms)\A\x{FEFF}?---[ \t]*\r?\n.*?^---[ \t]*\r?$`)
 )
 
 func componentMentionText(language string, lines []string) string {
 	source := strings.Join(lines, "\n")
 	if language == "Svelte" {
-		return svelteScript.ReplaceAllString(source, "\n")
+		for {
+			script := svelteScript.FindString(source)
+			if script == "" {
+				return source
+			}
+			source = source[len(script):]
+		}
 	}
 	return astroFrontMatter.ReplaceAllString(source, "\n")
 }
@@ -82,7 +96,9 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 		}
 	}
 	unsupportedScripts := map[string]bool{}
+	partialFiles := map[string]bool{}
 	for _, failure := range snapshot.Header.PartialFailures {
+		partialFiles[failure.FilePath] = true
 		if failure.Code == "E_UNSUPPORTED_LANGUAGE" {
 			unsupportedScripts[failure.FilePath] = true
 		}
@@ -135,7 +151,7 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 		if file.Language == "Vue" && !unsupportedScripts[file.Path] {
 			label = "Vue template"
 			found = mention.MatchString(sem.VueTemplateBody(strings.Join(lines, "\n")))
-		} else if (file.Language == "Svelte" || file.Language == "Astro") && snapshot.Header.LanguageTiers[file.Language] == "semantic" && !unsupportedScripts[file.Path] {
+		} else if (file.Language == "Svelte" || file.Language == "Astro") && snapshot.Header.LanguageTiers[file.Language] == "semantic" && !partialFiles[file.Path] {
 			label += " template"
 			found = mention.MatchString(componentMentionText(file.Language, lines))
 		} else {

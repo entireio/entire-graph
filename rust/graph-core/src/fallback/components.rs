@@ -120,12 +120,62 @@ fn void_element(name: &str) -> bool {
 // A template expression may contain delimiters inside JS strings, comments or
 // regular expressions. Only opening tags in Astro expressions are render sites.
 // Never pass the surrounding expression to the script call scanner.
-fn template_end(src: &str, separator: u8, mut tag: impl FnMut(usize, &str)) -> Option<usize> {
+fn template_end(
+    src: &str,
+    separator: u8,
+    mut astro: Option<&mut dyn FnMut(usize, &str)>,
+) -> Option<usize> {
+    // JSX text is not JS. Remember the delimiter depth for each open tag
+    // so a child expression can temporarily re-enter JS and nest more tags.
+    let mut children = Vec::new();
     let bytes = src.as_bytes();
     let (mut i, mut depth, mut operand) = (0, 0usize, true);
     while i < bytes.len() {
         let b = bytes[i];
         let js = separator == b'}' || depth > 0;
+        let child = children.last() == Some(&depth);
+        if b == b'<' && (child || operand) {
+            if let Some(tag) = astro.as_deref_mut() {
+                let rest = &src[i..];
+                if child && rest.starts_with("</") {
+                    i += rest.find('>')? + 1;
+                    children.pop();
+                    operand = false;
+                    continue;
+                }
+                if child && rest.starts_with("<!--") {
+                    i = vue::comment(src, i);
+                    continue;
+                }
+                if rest.starts_with("<>") {
+                    children.push(depth);
+                    i += 2;
+                    continue;
+                }
+                if let Some(m) = re!(r"^<([A-Za-z_$][\w$.:\-]*)[\s/>]").captures(rest) {
+                    let name = &m[1];
+                    let attrs = &rest[1 + name.len()..];
+                    // Attribute scanning has no JSX callback, so this call
+                    // cannot recurse further.
+                    let end = template_end(attrs, b'>', None)?;
+                    if name.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
+                        || name.contains('.')
+                    {
+                        tag(i, name);
+                    }
+                    if !attrs[..end].trim_end().ends_with('/') && !void_element(name) {
+                        children.push(depth);
+                    }
+                    i += 2 + name.len() + end;
+                    operand = false;
+                    continue;
+                }
+            }
+        }
+        if child && b != b'{' {
+            i += 1;
+            continue;
+        }
         if depth == 0 && b == separator {
             return Some(i);
         }
@@ -172,12 +222,6 @@ fn template_end(src: &str, separator: u8, mut tag: impl FnMut(usize, &str)) -> O
                 depth = depth.saturating_sub(1);
                 operand = false;
             }
-            b'<' if js && operand => {
-                if let Some(m) = re!(r"^<([A-Z][\w$.]*)(?:[\s/>])").captures(&src[i..]) {
-                    tag(i, &m[1]);
-                }
-                operand = true;
-            }
             b if b.is_ascii_whitespace() => (),
             _ => operand = !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'$' | b'.'),
         }
@@ -206,6 +250,18 @@ fn optional_end(name: &str) -> bool {
             | "th"
             | "colgroup"
     )
+}
+
+fn close_parent(parents: &mut Vec<&str>, closing: &str) {
+    while parents
+        .last()
+        .is_some_and(|&name| name != closing && optional_end(name))
+    {
+        parents.pop();
+    }
+    if parents.last() == Some(&closing) {
+        parents.pop();
+    }
 }
 
 // A front matter fence occupies its own line. A later horizontal rule in
@@ -265,17 +321,24 @@ pub(crate) fn view(file: &File) -> View {
             // A closing Svelte control block starts with a slash but is not a regex.
             let closing = svelte && re!(r"^\{/(?:if|each|await|key|snippet)\s*\}").is_match(rest);
             let end = if closing {
-                parents.pop();
+                close_parent(&mut parents, "#");
                 rest[1..].find('}')
-            } else {
-                if svelte && rest.starts_with("{#") {
+            } else if svelte {
+                if rest.starts_with("{#") {
                     parents.push("#");
                 }
-                template_end(&rest[1..], b'}', |offset, name| {
-                    if !svelte {
-                        add_tag(pos + 1 + offset, name);
-                    }
-                })
+                // A directive's first operand can be a regex literal.
+                let prefix =
+                    re!(r"^(?:#(?:if|each|await|key)|:else\s+if|@(?:html|render|debug))\s+")
+                        .find(&rest[1..])
+                        .map_or(0, |m| m.end());
+                template_end(&rest[1 + prefix..], b'}', None).map(|end| prefix + end)
+            } else {
+                template_end(
+                    &rest[1..],
+                    b'}',
+                    Some(&mut |offset, name| add_tag(pos + 1 + offset, name)),
+                )
             };
             let Some(end) = end else {
                 v.unterminated = svelte;
@@ -290,15 +353,7 @@ pub(crate) fn view(file: &File) -> View {
                 break;
             };
             let closing = rest[2..end].trim();
-            while parents
-                .last()
-                .is_some_and(|&name| name != closing && optional_end(name))
-            {
-                parents.pop();
-            }
-            if parents.last() == Some(&closing) {
-                parents.pop();
-            }
+            close_parent(&mut parents, closing);
             pos += end + 1;
             continue;
         }
@@ -307,7 +362,7 @@ pub(crate) fn view(file: &File) -> View {
             continue;
         };
         let attrs = &rest[name.end()..];
-        let Some(stop) = template_end(attrs, b'>', |_, _| {}) else {
+        let Some(stop) = template_end(attrs, b'>', None) else {
             v.unterminated = svelte;
             break;
         };
@@ -599,6 +654,10 @@ mod tests {
             r#"<p>{/"/.test(value)}</p>"#,
             r#"<div class:active={/["}/]/.test(value)}></div>"#,
             r#"{#if ready}<p>content</p>{/if}"#,
+            r#"{#if /"/.test(value)}<p>x{/if}"#,
+            "{#if a}<p>x{/if}",
+            "<ul>{#each xs as x}<li>{x}{/each}</ul>",
+            "{#if a}{#if b}<p>x{/if}{/if}",
             "<p>text",
             "<ul><li>one<li>two</ul>",
             "<li>item",
@@ -631,7 +690,13 @@ mod tests {
             "{visible() && <Card />}\n",
             "{true ? (<Card />) : null}\n",
             "{\"<Card />\"}\n{/* <Card /> */}\n",
-            "{/\\<Card/.test(name)}"
+            "{/\\<Card/.test(name)}\n",
+            "{visible() && <p>Don't</p>}\n",
+            "<Card />\n",
+            "{visible() && <><p title='text'>Don't // <Card /></p></>}\n",
+            "{visible() && <section>It's {true && <Card />}</section>}\n",
+            "{visible() && <p>Don't {\"<Card />\"}</p>}\n",
+            "<Card />"
         );
         let mut inv = Inventory {
             full: true,
@@ -661,7 +726,7 @@ mod tests {
                 .iter()
                 .map(|e| e.start_line)
                 .collect::<Vec<_>>(),
-            [5, 6]
+            [5, 6, 11, 12, 13, 15]
         );
     }
 

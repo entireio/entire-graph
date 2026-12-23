@@ -220,4 +220,24 @@ func TestInventoryMentionSemanticComponentTemplates(t *testing.T) {
 	if warning, found := inventoryMentionDisclosure(snapshot, focus, read); found {
 		t.Fatalf("script-only mentions: %+v", warning)
 	}
+
+	snapshot.Files = snapshot.Files[:1]
+	for _, source := range []string{
+		"<svelte:head><script>render()</script></svelte:head>",
+		"<script>setup()</script><div><script>render()</script></div>",
+		"{#if active}<script>render()</script>{/if}",
+		`<script type="application/ld+json">{"render":true}</script>`,
+		"<script type='text/plain'>render()</script>",
+		"<script lang='coffee'>render item</script>",
+	} {
+		sources["Only.svelte"] = source
+		if warning, found := inventoryMentionDisclosure(snapshot, focus, read); !found || warning.Detail != "files: Only.svelte" {
+			t.Errorf("skipped script in %q: %+v", source, warning)
+		}
+	}
+	sources["Only.svelte"] = "<script>render()</script><p>{"
+	snapshot.Header.PartialFailures = []sem.PartialFailure{{FilePath: "Only.svelte", Code: "E_PARSE_ERROR"}}
+	if warning, found := inventoryMentionDisclosure(snapshot, focus, read); !found || warning.Detail != "files: Only.svelte" {
+		t.Fatalf("discarded script in malformed component: %+v", warning)
+	}
 }
