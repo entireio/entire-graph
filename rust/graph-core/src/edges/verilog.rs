@@ -15,6 +15,7 @@ struct Scope<'a> {
     wildcards: HashSet<&'a str>,
     includes: HashSet<&'a str>,
     instances: HashMap<&'a str, &'a str>,
+    instance_names: HashSet<usize>,
     constructs: HashMap<usize, &'a Symbol>,
 }
 
@@ -29,7 +30,7 @@ impl<'a> Scope<'a> {
         }
         let mut bound = false;
         while identifier(word(j)) {
-            let instance = word(j);
+            let instance = ts[j];
             j += 1;
             while word(j) == "[" {
                 j = after(j);
@@ -37,7 +38,8 @@ impl<'a> Scope<'a> {
             if word(j) != "(" {
                 break;
             }
-            self.instances.insert(instance, &target.id);
+            self.instances.insert(instance.text, &target.id);
+            self.instance_names.insert(instance.start);
             bound = true;
             j = after(j);
             if word(j) != "," {
@@ -345,7 +347,13 @@ impl<'a> Index<'a> {
             if header && !extends {
                 continue;
             }
-            if let Some(target) = scopes.last().unwrap().constructs.get(&token.start) {
+            // Skip only the instance identifier. Parameter and port
+            // expressions can contain calls, even to the same spelling.
+            let scope = scopes.last().unwrap();
+            if scope.instance_names.contains(&token.start) {
+                continue;
+            }
+            if let Some(target) = scope.constructs.get(&token.start) {
                 edge(
                     "CONSTRUCTS",
                     &target.id,
@@ -687,6 +695,64 @@ package other; class C; static function int make(); return 1; endfunction endcla
                     ("preferred", "q.C.run"),
                     ("nested", "nested.C.run"),
                     ("sibling", "C.run"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn instance_names_are_declarations_but_port_expressions_still_call_functions() {
+        let mut inv = Inventory {
+            files: vec![File {
+                path: "board.sv".into(),
+                id: "board.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"package lib;
+                    task start; endtask
+                    function int stop(); return 0; endfunction
+                    function int seed(); return 1; endfunction
+                    function int wrap(int n); return n; endfunction
+                endpackage
+                module Child #(parameter N=1)(input int x); task tick; endtask endmodule
+                module Board;
+                    import lib::*;
+                    Child #(.N(seed())) start(.x(wrap(seed()))), stop(seed());
+                    initial start.tick();
+                    initial lib::start();
+                endmodule
+                module Control; import lib::*; initial start(); endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            let mut constructs = Vec::new();
+            resolve(&inv, &mut |r| match r.kind.as_str() {
+                "CALLS" => calls.push((names[&r.from_id], names[&r.to_id])),
+                "CONSTRUCTS" => constructs.push((names[&r.from_id], names[&r.to_id])),
+                _ => {}
+            });
+            assert_eq!(constructs, [("Board", "Child")]);
+            assert_eq!(
+                calls,
+                [
+                    ("Board", "lib.seed"),
+                    ("Board", "lib.wrap"),
+                    ("Board", "lib.seed"),
+                    ("Board", "lib.seed"),
+                    ("Board", "Child.tick"),
+                    ("Board", "lib.start"),
+                    ("Control", "lib.start"),
                 ]
             );
         }

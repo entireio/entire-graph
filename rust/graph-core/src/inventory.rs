@@ -281,6 +281,7 @@ pub(crate) fn verilog_source(data: &[u8]) -> bool {
         Package,
         Colon,
         Standalone,
+        PossibleVFunction(usize),
         Body,
     }
 
@@ -328,7 +329,11 @@ pub(crate) fn verilog_source(data: &[u8]) -> bool {
 
         // A leading directive or in-module macro is a single token, not
         // the start of a quoted span ending at a later `endif.
-        let hdl = in_define || matches!(state, State::Body | State::Standalone);
+        let hdl = in_define
+            || matches!(
+                state,
+                State::Body | State::Standalone | State::PossibleVFunction(_)
+            );
         if byte == b'`' && (line_start || hdl) && data.get(i).is_some_and(ident) {
             while data.get(i).is_some_and(ident) {
                 i += 1;
@@ -441,9 +446,26 @@ pub(crate) fn verilog_source(data: &[u8]) -> bool {
                     return true;
                 }
             }
+            // After "module name;" both a V function and an HDL
+            // instantiation can start with "fn name(...)". Braces in
+            // port expressions are concatenations, not a function body.
+            State::PossibleVFunction(depth) => match token {
+                b"(" => state = State::PossibleVFunction(depth + 1),
+                b")" => state = State::PossibleVFunction(depth.saturating_sub(1)),
+                b"{" if depth == 0 => return false,
+                b";" | b"=" if depth == 0 => {
+                    state = State::Body;
+                    can_end = token == b";";
+                }
+                _ => {}
+            },
             State::Body => {
+                if can_end && token == b"pub" {
+                    continue;
+                }
                 if can_end && token == b"fn" {
-                    return false;
+                    state = State::PossibleVFunction(0);
+                    continue;
                 }
                 if matches!(token, b"endmodule" | b"endprimitive") && token != terminator {
                     return false;
@@ -1087,6 +1109,13 @@ fn main() { println(`hello \` endmodule`) }"#,
             ),
             ("ident.v", "module main\nfn endmodule() {}", "V"),
             ("func.v", "module main;\nfn endmodule() {}", "V"),
+            ("simple-fn.v", "module main;\nfn main() { println('; endmodule') }", "V"),
+            ("public-fn.v", "module main;\npub fn run[T](x T) T { return x }", "V"),
+            ("method.v", "module main;\nfn (r Reader) read() string { return 'ok' }", "V"),
+            ("fn-child.v", "module Board; fn child(); endmodule module fn; endmodule", "Verilog"),
+            ("fn-ports.v", "module Board; fn /* gap */ #(.N(1)) child(.x({a,b})), peer(); endmodule", "Verilog"),
+            ("fn-concat.v", "module Board; fn child({a, b}); endmodule", "Verilog"),
+            ("fn-broken.v", "module Board; fn child();", "Verilog"),
             ("identifier.v", "module main\nconst endtask = 1", "V"),
             ("reserved.v", "module chip; wire fn; endmodule", "Verilog"),
             ("broken.v", "module chip(input logic clk);", "Verilog"),
