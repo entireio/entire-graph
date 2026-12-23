@@ -395,6 +395,9 @@ fn valid_syntax_keeps_declarations() {
         ("SQL", "CREATE PROC [dbo].[Rank] AS BEGIN SELECT 1; END\nGO", &["dbo.Rank"]),
         ("SQL", "CREATE PROC [dbo].[Read] AS SELECT 1\nGO\n", &["dbo.Read"]),
         ("SQL", "CREATE OR REPLACE PACKAGE BODY util AS FUNCTION id(x VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN x; END id; END util;\n/", &["util","util.id"]),
+        ("SQL", "CREATE TABLE varchar2 (id INT);", &["varchar2"]),
+        ("SQL", "CREATE PROC p AS BEGIN SELECT CASE WHEN 1=1 THEN 1 ELSE 0 END; END;", &["p"]),
+        ("SQL", "CREATE PROC nested AS BEGIN BEGIN SELECT 1; END; SELECT 2; END;", &["nested"]),
         ("SQL", "CREATE TABLE people (name VARCHAR2(50));", &["people"]),
         ("SQL", "CREATE TABLE dst (id INT); MERGE INTO dst d USING src s ON d.id = s.id WHEN MATCHED THEN UPDATE SET name = s.name WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id);", &["dst"]),
         ("SQL", "CREATE TABLE [dbo].[Foo] ([id] INT);\nGO\nCREATE PROCEDURE [dbo].[GetFoo] AS BEGIN SELECT * FROM [dbo].[Foo]; END;\nGO\n", &["dbo.Foo","dbo.GetFoo"]),
@@ -426,6 +429,7 @@ fn valid_syntax_does_not_hide_invalid_neighbors() {
         ("Kotlin", "class K { val x = }"),
         ("Dart", "extension type Id(int value) { int get next => ; }"),
         ("Dart", "(int,int) pair() => (1, 2 +);"),
+        ("Dart", "void f() { final (a b, c) = pair(); }"),
         (
             "C#",
             "static class E { extension(string s) { public int Run() => ; } }",

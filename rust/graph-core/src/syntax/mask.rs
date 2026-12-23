@@ -54,7 +54,7 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
     );
     pattern!(
         BIND,
-        r"\b(?:var|final)\s+(\(\s*[\w:$ ]+(?:,\s*[\w:$ ]+)+,?\s*\)|\[\s*[\w. ]+(?:,\s*[\w. ]+)*,?\s*\])\s*="
+        r"\b(?:var|final)\s+(\(\s*:?\s*[A-Za-z_$][\w$]*\s*(?:,\s*:?\s*[A-Za-z_$][\w$]*\s*)+,?\s*\)|\[\s*[A-Za-z_$][\w$]*\s*(?:,\s*[A-Za-z_$][\w$]*\s*)*,?\s*\])\s*="
     );
     pattern!(
         IF_CASE,

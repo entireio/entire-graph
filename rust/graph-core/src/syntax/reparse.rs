@@ -26,13 +26,30 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
     if matches!(lang, Language::Kotlin | Language::Dart) {
         let mut masked = src.to_vec();
         if lang == Language::Kotlin {
-            // A trailing property or companion can be wrapped in an ERROR
-            // rather than followed by a missing separator. Reuse whitespace
-            // before the closing brace so extraction keeps source offsets.
+            // Reuse only existing whitespace at a verified member end.
+            // Offsets must continue to refer to the original source.
+            // Older grammars can wrap an entire one-line companion in
+            // ERROR, leaving no class_body nodes to inspect. In that
+            // case the inner member and companion each need a separator.
             let code = crate::c::strip(src);
-            for (i, bytes) in code.windows(2).enumerate() {
-                if matches!(bytes, b" }" | b"\t}") && src[i].is_ascii_whitespace() {
-                    masked[i] = b';';
+            static COMPANION: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(
+                || {
+                    regex::bytes::Regex::new(
+                r"\bcompanion[ \t]+object[ \t]*(?:\w+[ \t]*)?\{[ \t]*(?:fun|val|var)\b[^{}\n]+?([ \t])\}[ \t]*([ \t])\}"
+            ).unwrap()
+                },
+            );
+            for cap in COMPANION.captures_iter(&code) {
+                for i in [1, 2] {
+                    let at = cap.get(i).unwrap().start();
+                    if src[at].is_ascii_whitespace() {
+                        masked[at] = b';';
+                    }
+                }
+            }
+            for at in kotlin_member_ends(root, src) {
+                if matches!(src.get(at), Some(b' ' | b'\t')) {
+                    masked[at] = b';';
                 }
             }
         } else {
@@ -148,7 +165,7 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
 // Kotlin expects a hidden separator after a final member on the same
 // line as the class brace. Validate just those insertions, never extracting
 // symbols from the shifted copy.
-pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u8]) -> bool {
+fn kotlin_member_ends(root: Node, src: &[u8]) -> Vec<usize> {
     let mut pending = vec![(root, 0)];
     let mut offsets = Vec::new();
     while let Some((n, depth)) = pending.pop() {
@@ -186,6 +203,11 @@ pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u
             }
         }
     }
+    offsets
+}
+
+pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u8]) -> bool {
+    let mut offsets = kotlin_member_ends(root, src);
     if offsets.is_empty() {
         return false;
     }

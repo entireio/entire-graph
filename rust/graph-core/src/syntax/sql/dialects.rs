@@ -20,7 +20,6 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
         )
         .unwrap()
     });
-    static END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bend\s*(?:;|$)").unwrap());
     static PARAM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@\w+").unwrap());
     static NOCOUNT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\bset\s+nocount\s+on\s*;").unwrap());
@@ -57,11 +56,14 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
             .unwrap_or(code.len());
         let (body_start, body_end, decl_end) = if keyword.as_bytes().eq_ignore_ascii_case(b"begin")
         {
-            let Some(end) = END.find_at(&code[..limit], head.end()) else {
+            let Some((end, nested)) = procedure_end(&code[..limit], head.end()) else {
                 continue;
             };
             if code[head.end()..end.start()].trim_ascii().is_empty() {
                 continue;
+            }
+            for span in nested {
+                blank(&mut masked[span]);
             }
             blank(&mut masked[end.start()..end.start() + 3]);
             if code[head.end()..end.start()]
@@ -99,6 +101,51 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
         }
     }
     packages(src, masked, &code, result);
+}
+
+// Match the procedure's outer END in the literal-free batch. Keep CASE
+// expressions for the SQL parser. Project nested statement blocks only
+// after finding the closing delimiter of the entire procedure.
+fn procedure_end(
+    code: &[u8],
+    start: usize,
+) -> Option<(regex::bytes::Match<'_>, Vec<std::ops::Range<usize>>)> {
+    static BLOCK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:begin|case|end)\b").unwrap());
+    static CLOSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bend\s*(?:;|$)").unwrap());
+    let mut blocks = Vec::new();
+    let mut nested = Vec::new();
+    for token in BLOCK.find_iter(&code[start..]) {
+        let range = start + token.start()..start + token.end();
+        if token.as_bytes().eq_ignore_ascii_case(b"case") {
+            blocks.push(false);
+        } else if token.as_bytes().eq_ignore_ascii_case(b"begin") {
+            blocks.push(true);
+            nested.push(range);
+        } else {
+            match blocks.pop() {
+                None => {
+                    return CLOSE
+                        .find_at(code, range.start)
+                        .filter(|m| m.start() == range.start)
+                        .map(|m| (m, nested))
+                }
+                Some(false) => (),
+                Some(true) => {
+                    let mut end = range.end;
+                    let tail = &code[end..];
+                    let next = tail.trim_ascii_start();
+                    if code[..range.start].trim_ascii_end().ends_with(b";")
+                        && next.starts_with(b";")
+                    {
+                        end += tail.len() - next.len() + 1;
+                    }
+                    nested.push(range.start..end);
+                }
+            }
+        }
+    }
+    None
 }
 
 // The Oracle package grammar has no corresponding tree-sitter node. Only

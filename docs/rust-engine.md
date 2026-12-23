@@ -22,6 +22,16 @@ hard link support. For a read-only installation, unpack the full archive.
 After an upgrade, older digest-named copies can be removed when those
 versions are no longer running.
 
+## Syntax recovery
+
+Rust accepts unnamed C bitfields, Kotlin one-line members and Dart extension
+types. The Go fallback can report syntax errors for these inputs.
+`TestRustUnnamedBitfieldCacheParity` checks each engine’s diagnostics on
+cold, warm and focused reads and verifies that the symbols agree. The global
+identity revision accounts for Dart extension members and invalidates older
+caches for both engines.
+
+
 ## Build and verify
 
 Use Go 1.27.5 or newer with CGO, stable Rust and Cargo, Python 3.9 or

@@ -237,7 +237,6 @@ fn project_do(masked: &mut [u8]) {
 fn clauses(masked: &mut [u8]) -> Option<usize> {
     static RULES: LazyLock<Vec<(regex::bytes::Regex, &'static [u8])>> = LazyLock::new(|| {
         let rules: &[(&str, &[u8])] = &[
-            (r"\bvarchar2\b", b"varchar"),
             (r"\bvector\s*\([^)]*\)", b"text"),
             (r"\btimestamptz\b", b"timestamp"),
             (r"\bbigserial\b", b"bigint"),
@@ -296,6 +295,15 @@ fn clauses(masked: &mut [u8]) -> Option<usize> {
             .collect()
     });
     let search = scan(masked, true);
+    // Match sized Oracle types in column declarations, never the table
+    // or column identifier itself.
+    static ORACLE: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+        regex::bytes::Regex::new(r#"(?i)(?:\(|,)\s*(?:\w+|"\s+")\s+(varchar2)\s*\(\s*\d+\s*\)"#)
+            .unwrap()
+    });
+    for cap in ORACLE.captures_iter(&search) {
+        replacement(&mut masked[cap.get(1).unwrap().range()], b"varchar");
+    }
     // MERGE requires its USING source. The USING mask below is for
     // index methods, not the join clause in a MERGE statement.
     static MERGE: LazyLock<regex::bytes::Regex> =
