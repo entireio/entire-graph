@@ -411,33 +411,48 @@ impl Calls<'_> {
     /// Report whether a name with no binding in the caller's file can still
     /// see `s`. Python reaches another file only through an import, and a
     /// star import is the only one that leaves no binding. A JavaScript or
-    /// TypeScript module never exposes its top-level names globally, but a
-    /// classic script does. Builtins and undeclared names stay unresolved.
+    /// TypeScript module or component never exposes its top-level names
+    /// globally, but a classic script does. Builtins and undeclared names stay unresolved.
     fn unbound_visible(&self, s: &Symbol) -> bool {
         if s.file_path == self.source.path {
             return true;
         }
         match self.source.language.as_str() {
-            "Python" => self
-                .python_stars
-                .get_or_init(|| self.star_imported())
-                .contains(python_stem(&s.file_path)),
-            "JavaScript" | "TypeScript" => {
-                !matches!(s.language.as_str(), "JavaScript" | "TypeScript")
-                    || self
-                        .modules
-                        .js_source(&s.file_path)
-                        .is_some_and(|source| !js_module(source))
+            "Python" => {
+                let stars = self.python_stars.get_or_init(|| self.star_imported());
+                stars.modules.contains(python_stem(&s.file_path))
+                    || stars.imports.iter().any(|(path, module)| {
+                        self.modules
+                            .python_origin(path, module, &s.name)
+                            .is_some_and(|(to, original)| {
+                                to == s.file_path.as_str() && original == s.name.as_str()
+                            })
+                    })
             }
+            "JavaScript" | "TypeScript" => match s.language.as_str() {
+                // A component's script is always module scoped.
+                "Vue" | "Svelte" | "Astro" => false,
+                "JavaScript" | "TypeScript" => *self
+                    .js_modules
+                    .borrow_mut()
+                    .entry(s.file_path.to_string())
+                    .or_insert_with(|| {
+                        self.modules
+                            .js_source(&s.file_path)
+                            .is_some_and(|source| !js_module(source))
+                    }),
+                _ => true,
+            },
             _ => true,
         }
     }
 
     /// Modules whose names reach this Python file through `from m import *`,
     /// followed through star imports in the modules they name. A module is
-    /// keyed by its path stem so that its `.pyi` stub is included.
-    fn star_imported(&self) -> HashSet<String> {
-        let mut seen = HashSet::new();
+    /// keyed by its path stem so that its `.pyi` stub is included. Each star
+    /// import is also kept, so that a name it re-exports can be followed.
+    fn star_imported(&self) -> PythonStars {
+        let mut stars = PythonStars::default();
         let mut pending = vec![self.source.path.clone()];
         while let Some(path) = pending.pop() {
             let Some(file) = self.modules.file(&path) else {
@@ -448,16 +463,23 @@ impl Calls<'_> {
                 if items.trim() != "*" {
                     return;
                 }
+                stars.imports.push((path.to_string(), module.to_owned()));
                 if let Some((i, ..)) = self.modules.resolve(&path, module) {
                     let target = self.modules.path(i);
-                    if seen.insert(python_stem(target).to_owned()) {
+                    if stars.modules.insert(python_stem(target).to_owned()) {
                         pending.push(target.to_owned());
                     }
                 }
             });
         }
-        seen
+        stars
     }
+}
+
+#[derive(Default)]
+pub(in crate::edges) struct PythonStars {
+    modules: HashSet<String>,
+    imports: Vec<(String, String)>,
 }
 
 fn python_stem(path: &str) -> &str {
@@ -470,5 +492,48 @@ fn python_stem(path: &str) -> &str {
 /// module rather than a classic script sharing one global scope.
 fn js_module(source: &str) -> bool {
     re!(r#"(?m)^[ \t]*(?:import[ \t]*[\w{*'"]|export\b)|\brequire[ \t]*\(|\bmodule\.exports\b|\bexports\.\w+[ \t]*="#)
-        .is_match(source)
+        .is_match(&js_code(source))
+}
+
+/// Blank comments and the contents of string and template literals, so
+/// that only code can mark a file as a module. Delimiters stay in place.
+fn js_code(source: &str) -> String {
+    let mut out = source.as_bytes().to_vec();
+    let mut i = 0;
+    while i < out.len() {
+        let rest = &out[i..];
+        let end = if rest.starts_with(b"//") {
+            rest.iter()
+                .position(|&b| b == b'\n')
+                .map_or(out.len(), |n| i + n)
+        } else if rest.starts_with(b"/*") {
+            rest[2..]
+                .windows(2)
+                .position(|w| w == b"*/")
+                .map_or(out.len(), |n| i + n + 4)
+        } else if let Some(&quote @ (b'\'' | b'"' | b'`')) = rest.first() {
+            let mut j = i + 1;
+            while j < out.len() && out[j] != quote && (quote == b'`' || out[j] != b'\n') {
+                j += if out[j] == b'\\' { 2 } else { 1 };
+            }
+            let close = j.min(out.len());
+            for b in &mut out[i + 1..close] {
+                if *b != b'\n' {
+                    *b = b' ';
+                }
+            }
+            i = close + 1;
+            continue;
+        } else {
+            i += 1;
+            continue;
+        };
+        for b in &mut out[i..end] {
+            if *b != b'\n' {
+                *b = b' ';
+            }
+        }
+        i = end;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }

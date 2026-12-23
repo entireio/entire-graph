@@ -10,6 +10,7 @@ mod nominal;
 mod python_calls;
 mod receivers;
 pub(super) mod sql;
+pub(in crate::edges) use direct::PythonStars;
 pub(in crate::edges) use receivers::{php_mask, rank};
 pub(super) mod variables;
 
@@ -549,6 +550,7 @@ mod tests {
                     "pm" => "Perl",
                     "swift" => "Swift",
                     "ml" => "OCaml",
+                    "vue" => "Vue",
                     _ => "TypeScript",
                 }
                 .into(),
@@ -931,6 +933,15 @@ async function shadow(work){ work() }"#,
             ("app/main2.js", "const { used } = require(\"../lib/arr\");\nfunction runjs() { used(1); return validate(3); }\nmodule.exports = { runjs };"),
             ("web/a.js", "function helperGlobal() { return 1; }"),
             ("web/b.js", "function useGlobal() { return helperGlobal(); }"),
+            ("W.vue", "<script>\nexport default { name: \"W\" }\nfunction vueOnly() { return 1; }\n</script>\n"),
+            ("web/c.js", "function useVue() { return vueOnly(); }"),
+            ("pkg2/__init__.py", "from .core import exported"),
+            ("pkg2/core.py", "def exported(): return 1\ndef private_core(): return 2"),
+            ("reexp.py", "from pkg2 import *\ndef via():\n    exported()\n    return private_core()"),
+            ("web/d.js", "// require(\"x\")\nfunction mentioned() { return \"module.exports\"; }"),
+            ("web/e.js", "function useMentioned() { return mentioned(); }"),
+            ("spec/named.spec.ts", "export function it() {}"),
+            ("spec/a.spec.ts", "import { describe } from \"vitest\";\nit(\"x\", () => {});\nexport function local() { it(\"y\"); }"),
         ];
         for full in [false, true] {
             let rows = snapshot(&files, full);
@@ -944,27 +955,39 @@ async function shadow(work){ work() }"#,
                 "{full} {rows:?}"
             );
             assert!(
+                !calls("c.js:function:useVue", "W.vue:function:vueOnly"),
+                "{full} {rows:?}"
+            );
+            assert!(
                 !calls("main2.js:function:runjs", "arr.ts:function:validate"),
                 "{full} {rows:?}"
             );
-            // Imports, star imports and classic script globals still resolve.
+            // A star import reaches only the names a package re-exports.
+            assert!(
+                !calls("reexp.py:function:via", "core.py:function:private_core"),
+                "{full} {rows:?}"
+            );
+            // Test-runner globals do not link to a same-named function.
+            for from in ["file:spec/a.spec.ts", "a.spec.ts:function:local"] {
+                assert!(!calls(from, "named.spec.ts:function:it"), "{full} {rows:?}");
+            }
+            // An imported name still resolves.
             assert!(
                 calls("main.ts:function:main", "arr.ts:function:used"),
                 "{full} {rows:?}"
             );
-            if full {
-                assert!(
-                    calls("star.py:function:starred", "shadow.py:function:open"),
-                    "{rows:?}"
-                );
-                assert!(
-                    calls("deep.py:function:deep", "shadow.py:function:helper"),
-                    "{rows:?}"
-                );
-                assert!(
-                    calls("b.js:function:useGlobal", "a.js:function:helperGlobal"),
-                    "{rows:?}"
-                );
+            // Star imports, re-exports through them and classic script
+            // globals resolve in the full profile. The fast profile has no
+            // workspace fallback and leaves them unresolved, as before.
+            // Strings and comments do not make d.js a module.
+            for (from, to) in [
+                ("star.py:function:starred", "shadow.py:function:open"),
+                ("deep.py:function:deep", "shadow.py:function:helper"),
+                ("reexp.py:function:via", "core.py:function:exported"),
+                ("b.js:function:useGlobal", "a.js:function:helperGlobal"),
+                ("e.js:function:useMentioned", "d.js:function:mentioned"),
+            ] {
+                assert_eq!(calls(from, to), full, "{from} -> {to} {rows:?}");
             }
         }
     }

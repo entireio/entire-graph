@@ -560,6 +560,7 @@ pub fn resolve_masked(
             children,
             bindings: &bindings,
             python_stars: Default::default(),
+            js_modules: Default::default(),
             source: f,
             py: (f.language == "Python"
                 && (inv.full
@@ -910,7 +911,9 @@ struct Calls<'a> {
     global: &'a ByName<'a>,
     foreign: &'a [&'a Symbol],
     bindings: &'a imports::Bindings<'a>,
-    python_stars: std::cell::OnceCell<HashSet<String>>,
+    python_stars: std::cell::OnceCell<full_calls::PythonStars>,
+    // Whether a JavaScript or TypeScript file is a classic script.
+    js_modules: std::cell::RefCell<HashMap<String, bool>>,
 }
 
 impl Calls<'_> {

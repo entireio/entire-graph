@@ -237,11 +237,12 @@ auto-generated notes on
 - Python, JavaScript and TypeScript bare calls no longer link to a function
   in another file just because no other declaration has that name. Python
   builtins such as `open`, `range` and `str` stay unresolved unless the file
-  defines or imports them, including through `from module import *`. A
-  JavaScript or TypeScript call to a name the file does not import still
-  reaches a top-level function of a classic script, but never one in an ES
-  or CommonJS module. Callback parameters and test-runner globals such as
-  `it` and `test` no longer link to same-named functions elsewhere.
+  defines or imports them, including through `from module import *` and
+  the names that module re-exports. A JavaScript or TypeScript call to a
+  name the file does not import still reaches a top-level function of a
+  classic script, but never one in an ES or CommonJS module or a Vue,
+  Svelte or Astro component. Callback parameters and test-runner globals
+  such as `it` and `test` no longer link to same-named functions elsewhere.
 
 - `diff A B` now compares the two revisions, as `--base A --head B` does.
   It used to read them as path filters that matched nothing, and printed
