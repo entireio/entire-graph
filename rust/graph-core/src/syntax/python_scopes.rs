@@ -88,6 +88,66 @@ fn walk<'a, T: Default>(
     finish(walker, root.has_error(), root)
 }
 
+// A local class is not a module. Follow each attribute in that class's
+// own namespace, never by the leaf name in a sibling class or another file.
+fn local_class_line(
+    classes: &HashMap<usize, &Frame<'_>>,
+    line: usize,
+    spelling: &str,
+) -> Option<usize> {
+    spelling.split('.').skip(1).try_fold(line, |owner, member| {
+        let (line, competing) = classes.get(&owner)?.last_class(member)?;
+        (!competing || !classes.get(&line)?.conditional_class).then_some(line)
+    })
+}
+
+// Keep the module separate from the attributes read through the imported
+// name. An attribute may be a submodule or a class in the original module.
+impl<'a> Binding<'a> {
+    pub(crate) fn imported_type(self, spelling: &str) -> Option<(&'a str, String)> {
+        let root = spelling.split('.').next()?;
+        match self {
+            Binding::Import((name, module)) => {
+                Some((module, format!("{name}{}", &spelling[root.len()..])))
+            }
+            Binding::Module(module) => Some((module, spelling.split_once('.')?.1.to_owned())),
+            _ => None,
+        }
+    }
+}
+
+// Class frames follow their parents, so adding only final bindings below
+// an exported owner excludes function locals and rebound classes.
+pub(crate) fn exported_classes(source: &str, symbols: &[Symbol]) -> HashMap<String, usize> {
+    // A syntax error elsewhere in the module need not invalidate recovered
+    // classes. Each segment still needs a matching declaration and owner.
+    walk(source, symbols, |walker, _, _| {
+        let mut paths = HashMap::new();
+        let mut exports = HashMap::new();
+        for (i, frame) in walker.frames.iter().enumerate() {
+            let (Some((name, _)), Some(parent)) = (frame.class_name, frame.parent) else {
+                continue;
+            };
+            let Some((line, competing)) = walker.frames[parent].last_class(name) else {
+                continue;
+            };
+            if line != frame.class_line || (competing && frame.conditional_class) {
+                continue;
+            }
+            let path = if parent == 0 {
+                name.to_owned()
+            } else if let Some(owner) = paths.get(&parent) {
+                format!("{owner}.{name}")
+            } else {
+                continue;
+            };
+            paths.insert(i, path.clone());
+            exports.insert(path, frame.class_line);
+        }
+        exports
+    })
+}
+
 // Base expressions are evaluated before entering the class body. Keep
 // just the binding for each queried header during hierarchy construction.
 pub(crate) fn base_bindings<'a, 'b>(
@@ -102,17 +162,22 @@ pub(crate) fn base_bindings<'a, 'b>(
         let classes: HashMap<_, _> = walker
             .frames
             .iter()
-            .filter_map(|frame| Some((frame.class_line, (frame.parent?, frame.class_name?))))
+            .filter(|f| f.class_name.is_some())
+            .map(|f| (f.class_line, f))
             .collect();
         queries
-            .map(|(line, name)| {
-                let &(parent, class) = classes.get(&line)?;
-                Some(
-                    walker
-                        .binding(parent, name, class.1, false, Some(class))
-                        .0
-                        .unwrap_or(Binding::Other),
-                )
+            .map(|(line, spelling)| {
+                let frame = classes.get(&line)?;
+                let class = frame.class_name?;
+                let root = spelling.split('.').next()?;
+                let (binding, generic) =
+                    walker.binding(frame.parent?, root, class.1, false, Some(class));
+                Some(match binding {
+                    None if generic => return None,
+                    Some(Binding::Class(line)) => local_class_line(&classes, line, spelling)
+                        .map_or(Binding::Other, Binding::Class),
+                    other => other.unwrap_or(Binding::Other),
+                })
             })
             .collect()
     })
@@ -160,37 +225,17 @@ pub(crate) fn annotations(
                 if !imported(root) && (!spelling.contains('.') || (visible.is_none() && generic)) {
                     continue;
                 }
-                let annotation = match (visible, spelling.rsplit_once('.')) {
-                    (Some(Binding::Import((member, module))), None) => Annotation::Imported {
-                        member: member.to_owned(),
-                        module: module.to_owned(),
-                    },
-                    (Some(Binding::Module(module)), Some((prefix, member))) => {
-                        Annotation::Imported {
-                            member: member.to_owned(),
-                            module: format!("{module}{}", &prefix[root.len()..]),
-                        }
-                    }
-                    (Some(Binding::Import((name, module))), Some((prefix, member))) => {
-                        let sep = if module.ends_with('.') { "" } else { "." };
-                        Annotation::Imported {
-                            member: member.to_owned(),
-                            module: format!("{module}{sep}{name}{}", &prefix[root.len()..]),
-                        }
-                    }
-                    // Follow only members of the visible class. A sibling
-                    // scope may import an unrelated module under this name.
-                    (Some(Binding::Class(line)), _) => spelling
-                        .split('.')
-                        .skip(1)
-                        .try_fold(line, |owner, name| {
-                            match classes.get(&owner)?.bindings.get(name)?.last()?.1 {
-                                Binding::Class(line) => Some(line),
-                                _ => None,
-                            }
-                        })
+                let annotation = match visible {
+                    Some(Binding::Class(line)) => local_class_line(&classes, line, &spelling)
                         .map_or(Annotation::Blocked, Annotation::Local),
-                    _ => Annotation::Blocked,
+                    other => other
+                        .and_then(|binding| binding.imported_type(&spelling))
+                        .map_or(Annotation::Blocked, |(module, member)| {
+                            Annotation::Imported {
+                                module: module.to_owned(),
+                                member,
+                            }
+                        }),
                 };
                 out.entry(from.id.clone())
                     .or_default()
@@ -444,9 +489,26 @@ struct Frame<'a> {
     // skips the class frame and sees the new class.
     class_name: Option<(&'a str, usize)>,
     class_line: usize,
+    conditional_class: bool,
+    conditional_end: usize,
 }
 
 impl<'a> Frame<'a> {
+    // A single guarded definition is still unambiguous. When a previous
+    // binding competes with it, only an unconditional definition wins.
+    fn last_class(&self, name: &str) -> Option<(usize, bool)> {
+        let mut sites = self
+            .bindings
+            .get(name)?
+            .iter()
+            .rev()
+            .filter(|(at, _)| *at != usize::MAX);
+        let (_, Binding::Class(line)) = sites.next()? else {
+            return None;
+        };
+        Some((*line, sites.next().is_some()))
+    }
+
     fn method(&self) -> Option<(&'a Symbol, Node, usize)> {
         self.definition.filter(|(s, _, _)| s.kind == "method")
     }
@@ -916,6 +978,21 @@ impl<'a> Walker<'a> {
             }
             let owner = self.frames[scope].owner;
             let children = n.children();
+            // Each module and class suite tracks its own active conditional
+            // region. The last syntactic branch need not provide the class.
+            if matches!(self.frames[scope].kind, Kind::Class | Kind::Module)
+                && matches!(
+                    n.ty(),
+                    b"if_statement"
+                        | b"try_statement"
+                        | b"match_statement"
+                        | b"for_statement"
+                        | b"while_statement"
+                )
+            {
+                self.frames[scope].conditional_end =
+                    self.frames[scope].conditional_end.max(n.end());
+            }
             match n.ty() {
                 b"function_definition" | b"lambda" => {
                     let Some(body) = n.field(b"body") else {
@@ -1032,6 +1109,8 @@ impl<'a> Walker<'a> {
                     };
                     let child = self.child(scope, Kind::Class, symbol.map_or(owner, |s| &s.id));
                     self.frames[child].class_body = symbol.is_some();
+                    self.frames[child].conditional_class =
+                        n.start() < self.frames[scope].conditional_end;
                     if let Some(name) = n.field(b"name") {
                         let line = unsafe { ts_node_start_point(n).row } as usize + 1;
                         self.bind(scope, self.text(name), n.start(), Binding::Class(line));

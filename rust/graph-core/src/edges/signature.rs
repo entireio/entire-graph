@@ -186,7 +186,7 @@ fn select<'a>(
         name
     } else if let Some(annotation) = annotation {
         match annotation {
-            Annotation::Imported { member, .. } => member,
+            Annotation::Imported { member, .. } => member.rsplit('.').next().unwrap(),
             Annotation::Local(line) => {
                 let to = all.get(name)?.iter().copied().find(|ty| {
                     is_type(ty) && ty.file_path == s.file_path && ty.relation_start() == *line
@@ -210,21 +210,18 @@ fn select<'a>(
     });
     if !test {
         let spelling = qualified.map_or(name, |q| q[0]);
-        let scoped = match annotation {
-            Some(Annotation::Imported { module, member }) => {
-                Some(imports::Binding::python(module, member))
-            }
-            _ => None,
+        let choice = if let Some(Annotation::Imported { module, member }) = annotation {
+            type_imports.python_type(file, module, member, candidates.clone())
+        } else {
+            type_imports.choose(
+                file,
+                Some(s),
+                spelling,
+                bindings.get(spelling.split('.').next().unwrap()),
+                candidates.clone(),
+            )
         };
-        match type_imports.choose(
-            file,
-            Some(s),
-            spelling,
-            scoped
-                .as_ref()
-                .or_else(|| bindings.get(spelling.split('.').next().unwrap())),
-            candidates.clone(),
-        ) {
+        match choice {
             type_imports::Choice::Bound(to) => return Some((to, "import_resolved")),
             type_imports::Choice::Blocked => return None,
             type_imports::Choice::Unconstrained => {}

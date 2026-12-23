@@ -36,6 +36,7 @@ struct Extension<'a> {
 struct Index<'a> {
     scopes: HashMap<&'a str, Scope<'a>>,
     bases: Bases<'a>,
+    incomplete: HashSet<&'a str>,
     extensions: HashMap<&'a str, Vec<Extension<'a>>>,
 }
 
@@ -84,7 +85,7 @@ fn merge_bases<'a>(direct: &[&'a Symbol], orders: &Bases<'a>) -> Option<Vec<&'a 
 
 // Process parents before their children. A cycle or conflicting precedence
 // never supplies an inherited target, even for descendants of that cycle.
-fn linearize<'a>(bases: Bases<'a>) -> Bases<'a> {
+fn linearize<'a>(bases: Bases<'a>, incomplete: &mut HashSet<&'a str>) -> Bases<'a> {
     let mut waiting = HashMap::<&str, Vec<&str>>::new();
     let mut pending = HashMap::new();
     let mut ready = Vec::new();
@@ -103,6 +104,14 @@ fn linearize<'a>(bases: Bases<'a>) -> Bases<'a> {
     }
     let mut orders = Bases::new();
     while let Some(owner) = ready.pop() {
+        // Keep the known ancestors for shadowing, but propagate any
+        // missing base before releasing this contract's children.
+        if bases[owner]
+            .iter()
+            .any(|p| incomplete.contains(p.id.as_str()))
+        {
+            incomplete.insert(owner);
+        }
         let Some(merged) = merge_bases(&bases[owner], &orders) else {
             continue;
         };
@@ -332,6 +341,7 @@ impl<'a> Index<'a> {
     ) -> (bool, Option<&'a Symbol>) {
         let mut declared = false;
         let mut selected = None;
+        let incomplete = self.incomplete.contains(owner.id.as_str());
         for container in lineage(&self.bases, owner)
             .into_iter()
             .skip(usize::from(access == Access::Super))
@@ -363,6 +373,12 @@ impl<'a> Index<'a> {
             let Some(candidate) = unique(matches) else {
                 return (true, None);
             };
+            // A missing base can change the inherited target. Known members
+            // still hide free functions and extensions, and can make a
+            // same-arity local overload ambiguous.
+            if incomplete && container.id != owner.id && selected.is_none() {
+                return (true, None);
+            }
             if kind != "method" {
                 return (true, Some(candidate));
             }
@@ -782,7 +798,7 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     // regardless of file order or declaration order within each contract.
     for declarations in [true, false] {
         if !declarations {
-            index.bases = linearize(std::mem::take(&mut index.bases));
+            index.bases = linearize(std::mem::take(&mut index.bases), &mut index.incomplete);
         }
         for &(f, facts) in &sources {
             let scope = &index.scopes[f.path.as_str()];
@@ -799,6 +815,9 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     Kind::Base | Kind::Using(_) => {
                         let Some(container) = index.visible(&f.path, &site.name, "container", None)
                         else {
+                            if matches!(site.kind, Kind::Base) {
+                                index.incomplete.insert(source);
+                            }
                             continue;
                         };
                         if let Kind::Using(ty) = &site.kind {
@@ -1909,6 +1928,95 @@ mod tests {
         assert!(rows.iter().any(|r| r == "Log.zero EMITS Log.E"), "{rows:?}");
         assert!(rows.iter().any(|r| r == "Log.one EMITS Log.E"), "{rows:?}");
         assert!(!rows.iter().any(|r| r == "Log.two EMITS Log.E"), "{rows:?}");
+    }
+
+    #[test]
+    fn missing_bases_block_inherited_targets_through_descendants() {
+        for full in [false, true] {
+            for reverse in [false, true] {
+                let mut files = vec![
+                    source(
+                        "Known.sol",
+                        r#"
+                        contract Known {
+                            function hit() public virtual {}
+                            function compare(uint n) public {}
+                            event Saved();
+                            modifier allowed() { _; }
+                        }
+                    "#,
+                    ),
+                    source(
+                        "Child.sol",
+                        r#"
+                        import "./Known.sol";
+                        import {Missing} from "./Missing.sol";
+                        function hit() {}
+                        function helper() {}
+                        contract Child is Known, Missing {
+                            function own() public {}
+                            function compare(string memory s) public {}
+                            function ambiguous() public { compare(1); }
+                            function run() public allowed {
+                                super.hit(); hit(); this.hit(); emit Saved();
+                            }
+                            function localCall() public { own(); helper(); }
+                            function explicitCall() public { Known.hit(); }
+                        }
+                        contract Reverse is Missing, Known {
+                            function run() public { super.hit(); }
+                        }
+                        contract Gap is Missing {}
+                        contract Complete is Known {
+                            function run() public { super.hit(); }
+                        }
+                    "#,
+                    ),
+                    source(
+                        "Leaf.sol",
+                        r#"
+                        import "./Child.sol";
+                        contract Leaf is Child {
+                            function runLeaf() public { super.hit(); hit(); }
+                        }
+                        contract Mixed is Known, Gap {
+                            function run() public { super.hit(); }
+                        }
+                        library Extras { function hit(Child c) internal {} }
+                        contract Consumer {
+                            using Extras for Child;
+                            function run(Child c) public { c.hit(); c.own(); }
+                        }
+                    "#,
+                    ),
+                ];
+                if reverse {
+                    files.reverse();
+                }
+                let mut rows = profile_edges(files, full);
+                rows.sort();
+                let mut expected = vec![
+                    "Child.explicitCall CALLS Known.hit",
+                    "Child.localCall CALLS Child.own",
+                    "Child.localCall CALLS helper",
+                    "Complete.run CALLS Known.hit",
+                    "Consumer.run CALLS Child.own",
+                ];
+                if full {
+                    expected.extend([
+                        "Consumer USES_TYPE Extras",
+                        "Child INHERITS Known",
+                        "Reverse INHERITS Known",
+                        "Complete INHERITS Known",
+                        "Leaf INHERITS Child",
+                        "Mixed INHERITS Known",
+                        "Mixed INHERITS Gap",
+                    ]);
+                }
+                expected.sort();
+                assert_eq!(rows, expected, "full={full} reverse={reverse}");
+            }
+        }
     }
 
     #[test]

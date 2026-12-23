@@ -8,6 +8,12 @@ pub(super) struct Index<'a> {
     owners: HashMap<&'a str, std::ops::Range<usize>>,
     names: HashMap<&'a str, String>,
     php_types: HashMap<String, Vec<&'a Symbol>>,
+    python: HashMap<&'a str, PythonModule<'a>>,
+}
+
+struct PythonModule<'a> {
+    file: &'a File,
+    classes: std::sync::OnceLock<HashMap<String, usize>>,
 }
 
 #[derive(Default)]
@@ -363,6 +369,16 @@ impl<'a> Index<'a> {
         };
         let csharp = inv.files.iter().any(|f| f.language == "C#");
         for file in &inv.files {
+            if file.language == "Python" {
+                this.python.insert(
+                    &file.path,
+                    PythonModule {
+                        file,
+                        classes: Default::default(),
+                    },
+                );
+                continue;
+            }
             if csharp && file.language == "F#" {
                 let types = file.symbols.iter().filter(|s| is_type(s));
                 if types.clone().next().is_some() {
@@ -471,6 +487,53 @@ impl<'a> Index<'a> {
         result
     }
 
+    // Resolve a class path against each possible module boundary. With
+    // "from pkg import a", a.Outer.Base may start in pkg/__init__.py or
+    // pkg/a.py. A matching file alone cannot identify its nested Base.
+    pub(super) fn python_type<'s>(
+        &self,
+        file: &File,
+        module: &str,
+        mut member: &str,
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Choice<'s> {
+        let mut module = module.to_owned();
+        loop {
+            let binding = imports::Binding::python(&module, "");
+            // A direct import has no owner to disambiguate. Match its module
+            // as before, including declarations recovered from a partial tree.
+            let Some((part, rest)) = member.split_once('.') else {
+                return best(
+                    &file.path,
+                    candidates.filter(|s| python_module_matches(file, &binding, s)),
+                );
+            };
+            let matches = candidates.clone().filter(|s| {
+                if !python_module_matches(file, &binding, s) {
+                    return false;
+                }
+                let Some(target) = self.python.get(s.file_path.as_str()) else {
+                    return member == s.name;
+                };
+                let classes = target.classes.get_or_init(|| {
+                    crate::syntax::python_scopes::exported_classes(
+                        &edge_source(target.file),
+                        &target.file.symbols,
+                    )
+                });
+                classes.get(member) == Some(&s.relation_start())
+            });
+            if matches.clone().next().is_some() {
+                return best(&file.path, matches);
+            }
+            if !module.ends_with('.') {
+                module.push('.');
+            }
+            module.push_str(part);
+            member = rest;
+        }
+    }
+
     pub(super) fn choose<'s>(
         &self,
         file: &File,
@@ -501,17 +564,7 @@ impl<'a> Index<'a> {
                             return !binding.external_package()
                                 && binding.matches_call(&file.path, &s.file_path);
                         }
-                        let base = stem(&s.file_path);
-                        let base = base.strip_suffix("/__init__").unwrap_or(base);
-                        binding.resolved.contains(s.file_path.as_str())
-                            || binding.raw.iter().any(|spec| {
-                                if spec.starts_with('.') {
-                                    return binding.matches(&file.path, &s.file_path);
-                                }
-                                let suffix = spec.replace('.', "/");
-                                base.strip_suffix(&suffix)
-                                    .is_some_and(|p| p.is_empty() || p.ends_with('/'))
-                            })
+                        python_module_matches(file, binding, s)
                     }),
                 );
             }
@@ -683,6 +736,20 @@ impl<'a> Index<'a> {
         }
         Unconstrained
     }
+}
+
+fn python_module_matches(file: &File, binding: &imports::Binding<'_>, s: &Symbol) -> bool {
+    let base = stem(&s.file_path);
+    let base = base.strip_suffix("/__init__").unwrap_or(base);
+    binding.resolved.contains(s.file_path.as_str())
+        || binding.raw.iter().any(|spec| {
+            if spec.starts_with('.') {
+                return binding.matches(&file.path, &s.file_path);
+            }
+            let suffix = spec.replace('.', "/");
+            base.strip_suffix(&suffix)
+                .is_some_and(|p| p.is_empty() || p.ends_with('/'))
+        })
 }
 
 // An identical import path may exist in separate project trees. Only a
