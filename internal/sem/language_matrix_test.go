@@ -328,7 +328,7 @@ func TestLanguageMatrixCoversEverySemanticLanguage(t *testing.T) {
 // larger of the two, and the tier a language is documented under is what tells
 // a reader whether call/type analysis is claimed for it at all.
 func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
-	t.Parallel()
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	capabilities := Capabilities()
 	for _, tier := range []struct {
 		heading    string
@@ -338,15 +338,6 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		{"## Inventory-Only Languages", capabilities.InventoryOnlyLanguages},
 	} {
 		documented := documentedLanguages(t, tier.heading)
-		if RustEngineEnabled() {
-			for language := range documentedLanguages(t, "## Additional Semantic Languages in the Rust Preview") {
-				if tier.heading == "## Semantic Languages" {
-					documented[language] = true
-				} else {
-					delete(documented, language)
-				}
-			}
-		}
 		if len(documented) == 0 {
 			t.Fatalf("docs/language-support.md has no %q list", tier.heading)
 		}

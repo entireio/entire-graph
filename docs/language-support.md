@@ -13,11 +13,11 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Default engine counts:
+Default Rust engine counts:
 
 - Supported language/filetype names: 185
-- Semantic languages: 37
-- Inventory-only languages: 148
+- Semantic languages: 38
+- Inventory-only languages: 147
 
 ## Semantic Languages
 
@@ -44,6 +44,7 @@ Default engine counts:
 - OCaml
 - Objective-C
 - PHP
+- Pascal
 - Perl
 - Protocol Buffers
 - Python
@@ -85,28 +86,23 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
 
-## Additional Semantic Languages in the Rust Preview
+## Pascal
 
-- Pascal
+The default Rust engine extracts units, programs, packages, classes, records,
+interfaces, procedures, functions and methods from `.pas`, `.dpr`, `.dpk`,
+`.lpr` and `.inc`. It uses declaration syntax to distinguish Free Pascal
+`.pp` files from Puppet manifests and leaves unrelated `.inc` files
+unclassified. The legacy Go engine inventories `.pas` as Pascal and `.pp`
+as Puppet.
 
-The default Go engine inventories `.pas` as Pascal and `.pp` as Puppet.
-Set `ENTIRE_GRAPH_ENGINE=rust` to enable semantic Pascal support. The host
-checks for an executable `standalone-graph` beside the plugin, or at the
-absolute path in `ENTIRE_GRAPH_RUST_BINARY`. If that check fails, capabilities
-retain the default tiers and analysis reports the selection error.
-
-The preview extracts units, programs, packages, classes, records, interfaces,
-procedures, functions and methods from `.pas`, `.dpr`, `.dpk`, `.lpr` and
-`.inc`. It uses declaration syntax to distinguish Free Pascal `.pp` files from
-Puppet manifests and leaves unrelated `.inc` files unclassified. It follows
-`uses` in both sections, including qualified unit names, and resolves calls
-by scope and receiver type. Implementation-only routines stay local to
-their unit. Nested routines and generic methods keep their qualified names.
-The full profile also links classes to bases and interfaces. Text Delphi
-and Lazarus forms (`.dfm`, `.lfm`) reference their class via `USES_TYPE`
-and name their event handlers via `CALLS`. Binary forms are reported as
-partial failures. The scanner assumes no conditional symbols are defined
-and does not expand include files or evaluate compiler expressions.
+Rust follows `uses` in both sections, including qualified unit names, and
+resolves calls by scope and receiver type. Implementation-only routines stay
+local to their unit. Nested routines and generic methods keep their qualified
+names. The full profile also links classes to bases and interfaces. Text
+Delphi and Lazarus forms (`.dfm`, `.lfm`) reference their class via
+`USES_TYPE` and name their event handlers via `CALLS`. Binary forms are
+reported as partial failures. The scanner assumes no conditional symbols
+are defined and does not expand include files or evaluate compiler expressions.
 
 ## Inventory-Only Languages
 
@@ -201,7 +197,6 @@ and does not expand include files or evaluate compiler expressions.
 - Nu
 - Objective-C++
 - OpenSCAD
-- Pascal
 - Patch
 - Pico-8
 - Pip Requirements

@@ -12,12 +12,9 @@ import (
 // each engine against its own expected output instead of relaxing parity.
 func TestPascalEngineSnapshots(t *testing.T) {
 	dir := filepath.Join("testdata", "langmatrix", "pascal")
-	for _, engine := range []string{"go", "rust"} {
+	for _, engine := range []string{"", "rust", "go"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			if engine == "rust" && os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" && !RustEngineEnabled() {
-				t.Skip("set ENTIRE_GRAPH_RUST_BINARY to the built companion")
-			}
 			snap, err := BuildProviderSnapshotWithOptions(t.Context(), dir, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
 			if err != nil {
 				t.Fatal(err)
