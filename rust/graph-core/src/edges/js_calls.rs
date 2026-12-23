@@ -34,6 +34,10 @@ pub(super) fn reachable(from: &Symbol, to: &Symbol) -> bool {
 }
 
 impl Calls<'_> {
+    pub(super) fn destructured(&self, name: &str, start: usize) -> Option<&imports::Binding<'_>> {
+        self.bindings.get(name)?.destructured.as_ref()?.get(&start)
+    }
+
     pub(super) fn local_callable(&self, name: &str, start: usize) -> Option<&Symbol> {
         self.file
             .get(name)?

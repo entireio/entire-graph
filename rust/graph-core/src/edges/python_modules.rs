@@ -16,12 +16,18 @@ impl Registry {
             .files
             .iter()
             .enumerate()
-            .filter_map(|(i, f)| f.path.strip_suffix(".py").map(|path| (path, i)))
+            .filter_map(|(i, f)| {
+                f.path
+                    .strip_suffix(".py")
+                    .or_else(|| f.path.strip_suffix(".pyi"))
+                    .map(|path| (path, i))
+            })
             .collect();
         if paths.is_empty() {
             return result;
         }
-        paths.sort_unstable();
+        // A concrete module wins over an adjacent stub, irrespective of input order.
+        paths.sort_unstable_by_key(|&(path, i)| (path, inv.files[i].path.ends_with(".pyi")));
         let mut roots = HashSet::from(["src".to_owned()]);
         let mut mappings = Vec::new();
         for name in ["pyproject.toml", "setup.cfg"] {

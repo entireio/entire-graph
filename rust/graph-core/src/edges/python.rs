@@ -59,25 +59,115 @@ pub fn mask(source: &str) -> String {
 }
 
 impl Calls<'_> {
+    // "import pkg; pkg.api()" and "from pkg import api; api()" must
+    // follow the same initializer chain. Do not guess across shadowed imports.
+    pub(super) fn python_forwarded<'a>(
+        &'a self,
+        bound: &imports::Binding<'_>,
+        name: &str,
+    ) -> Option<&'a Symbol> {
+        // "from pkg import Client" can expose an ordinary class. Only
+        // imports bound to a module can forward a selector through it.
+        let [module] = bound.python_modules.as_slice() else {
+            return None;
+        };
+        let (path, original) = self
+            .modules
+            .python_origin(&self.source.path, module, name)?;
+        let mut targets = self
+            .global
+            .get(original)?
+            .iter()
+            .copied()
+            .filter(|s| s.file_path == path && s.kind != "method" && !s.local);
+        let target = targets.next()?;
+        targets.next().is_none().then_some(target)
+    }
+
+    pub(super) fn python_module_call(
+        &self,
+        from: Option<&Symbol>,
+        target: &Symbol,
+        name: &str,
+    ) -> Relation {
+        let mut relation = Relation {
+            record_type: "relation",
+            provenance: "EXTRACTED".into(),
+            from_id: from.map_or_else(|| self.source.id.clone(), |s| s.id.clone()),
+            to_id: target.id.clone(),
+            kind: if is_type(target) {
+                "CONSTRUCTS"
+            } else {
+                "CALLS"
+            }
+            .into(),
+            confidence: 0.86,
+            reason: "direct call expression resolved through import path".into(),
+            relation_scope: "module".into(),
+            resolution: "import_resolved".into(),
+            target_kind: "symbol".into(),
+            ..Default::default()
+        };
+        if self.modules.full() || from.is_none() {
+            self.call_site(&mut relation, from, name);
+        }
+        relation
+    }
+
+    pub(super) fn shadows_module(&self, from: &Symbol, name: &str, method: &str) -> bool {
+        from.language == "Python"
+            && from
+                .parameter_names
+                .as_ref()
+                .is_some_and(|params| params.iter().any(|p| p == name))
+            && !self.imported_receiver(from, name, method)
+    }
+    fn imported_receiver(&self, from: &Symbol, name: &str, method: &str) -> bool {
+        self.py
+            .as_ref()
+            .and_then(|py| py.rebound_modules.get(&from.id)?.get(name))
+            .is_some_and(|methods| methods.contains(method))
+    }
+}
+
+impl Calls<'_> {
     /// Dotted module calls use a strict match, independent of the bare-name
     /// matcher. A matching module may be a file or a package initializer.
-    pub fn dotted(&self, from: &Symbol, source: &str, emit: &mut dyn FnMut(Relation)) {
+    pub fn dotted(&self, from: Option<&Symbol>, source: &str, emit: &mut dyn FnMut(Relation)) {
         let mut names = BTreeMap::<&str, BTreeSet<String>>::new();
         let calls = re!(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)+)\s*\(");
         for c in calls.captures_iter(source) {
             let mut pieces = c.get(1).unwrap().as_str().split('.').map(str::trim);
             let alias = pieces.next().unwrap();
+            let name = pieces.next_back().unwrap();
+            if from.is_some_and(|s| self.shadows_module(s, alias, name)) {
+                continue;
+            }
             let Some(bound) = self.bindings.get(alias) else {
                 continue;
             };
-            let name = pieces.next_back().unwrap();
-            if name == from.name
-                || self.bindings.contains_key(name)
-                || self.nested_declaration(from, name)
+            if bound.missing_alias && bound.resolved.is_empty() {
+                continue;
+            }
+            if self.bindings.contains_key(name)
+                || from.is_some_and(|s| name == s.name || self.nested_declaration(s, name))
             {
                 continue;
             }
             let tail = pieces.collect::<Vec<_>>().join("/");
+            if tail.is_empty() {
+                if self
+                    .py
+                    .as_ref()
+                    .is_some_and(|py| !py.imported_selector(from, alias, name))
+                {
+                    continue;
+                }
+                if let Some(target) = self.python_forwarded(bound, name) {
+                    emit(self.python_module_call(from, target, name));
+                    continue;
+                }
+            }
             // os.path delegates to these local stdlib modules. Do not
             // turn those fallback hints into external imports.
             if bound.raw.iter().any(|module| {
@@ -92,19 +182,22 @@ impl Calls<'_> {
             }
             // An unrenamed relative import binds the module itself.
             // Single-selector method calls go through the receiver pass.
-            if tail.is_empty() && bound.raw.iter().all(|s| s.trim_start_matches('.') == alias) {
+            let rebound = from.is_some_and(|s| self.imported_receiver(s, alias, name));
+            if !rebound
+                && tail.is_empty()
+                && bound.raw.iter().all(|s| s.trim_start_matches('.') == alias)
+            {
                 continue;
             }
-            // A single selector after "from pkg import member" targets
-            // pkg, even if pkg/member.py also exists. Longer chains use
-            // the verified submodule as their base.
+            // A verified submodule is already the raw target of a single
+            // selector. Longer chains use the imported module root.
             let bases = if tail.is_empty() {
                 &bound.raw
             } else {
                 &bound.python_modules
             };
             for module in bases {
-                if module == alias && tail.is_empty() {
+                if !rebound && module == alias && tail.is_empty() {
                     continue;
                 }
                 let mut module = module.replace('.', "/");
@@ -117,7 +210,11 @@ impl Calls<'_> {
         }
         for (name, modules) in names {
             for to in self.global.get(name).into_iter().flatten() {
-                if to.language != "Python" || to.kind == "method" || to.id == from.id || to.local {
+                if to.language != "Python"
+                    || to.kind == "method"
+                    || from.is_some_and(|s| to.id == s.id)
+                    || to.local
+                {
                     continue;
                 }
                 let path = stem(&to.file_path);
@@ -128,41 +225,76 @@ impl Calls<'_> {
                 {
                     continue;
                 }
-                emit(Relation {
-                    from_id: from.id.clone(),
-                    to_id: to.id.clone(),
-                    kind: if is_type(to) { "CONSTRUCTS" } else { "CALLS" }.into(),
-                    confidence: 0.86,
-                    reason: "direct call expression resolved through import path".into(),
-                    relation_scope: "module".into(),
-                    resolution: "import_resolved".into(),
-                    target_kind: "symbol".into(),
-                    ..Default::default()
-                });
+                emit(self.python_module_call(from, to, name));
             }
         }
     }
 }
 
-/// Only the owner of the actual call site can use a scoped Python import.
-/// The general same-file scan still sees the complete parent block.
-pub fn owner_block(block: &str, owner: &Symbol, symbols: &[Symbol]) -> Option<String> {
-    let mut nested = symbols
+/// Nested bodies belong to their definitions. Defaults and decorators
+/// remain in the enclosing block, including for single-line definitions.
+pub fn owner_block(
+    block: &str,
+    offset: usize,
+    owner: &Symbol,
+    symbols: &[Symbol],
+    scopes: &crate::syntax::python_scopes::Scopes,
+) -> Option<String> {
+    let mut masked = None;
+    let mut hide = |range: std::ops::Range<usize>| {
+        let bytes = masked.get_or_insert_with(|| block.as_bytes().to_vec());
+        for b in &mut bytes[range] {
+            if !matches!(*b, b'\n' | b'\r') {
+                *b = b' ';
+            }
+        }
+    };
+    if let Some(definition) = scopes.nested_bodies.get(&owner.id) {
+        hide(
+            0..definition
+                .body
+                .start
+                .saturating_sub(offset)
+                .min(block.len()),
+        );
+    }
+    // A local class executes in the outer call. Only the functions and
+    // methods declared inside it have deferred bodies.
+    let mut covered = owner.relation_start();
+    for child in symbols
         .iter()
-        .filter(|s| {
-            matches!(s.kind.as_str(), "function" | "method" | "class")
-                && owner.relation_start() < s.start_line
-                && s.end_line <= owner.end_line
-        })
-        .peekable();
-    nested.peek()?;
-    let mut lines: Vec<_> = block.split('\n').collect();
-    for child in nested {
-        let start = child.relation_start() - owner.relation_start();
-        let end = child.end_line - owner.relation_start();
-        if let Some(span) = lines.get_mut(start..=end) {
-            span.fill("");
+        .take_while(|s| s.relation_start() <= owner.end_line)
+    {
+        if child.start_line <= covered
+            || child.end_line > owner.end_line
+            || !matches!(child.kind.as_str(), "function" | "method")
+        {
+            continue;
+        }
+        covered = child.end_line;
+        if let Some(definition) = scopes.nested_bodies.get(&child.id) {
+            // A method declared in a local class can share its name with
+            // a global function. Its parameter list is not a call site.
+            hide(
+                definition
+                    .name
+                    .start
+                    .saturating_sub(offset)
+                    .min(block.len())
+                    ..definition.name.end.saturating_sub(offset).min(block.len()),
+            );
+            let body = &definition.body;
+            hide(
+                body.start.saturating_sub(offset).min(block.len())
+                    ..body.end.saturating_sub(offset).min(block.len()),
+            );
+        } else {
+            // Preserve the conservative fallback for malformed input.
+            let start = child.relation_start() - owner.relation_start();
+            let end = child.end_line - owner.relation_start() + 1;
+            let line = |n| block.split_inclusive('\n').take(n).map(str::len).sum();
+            hide(line(start)..line(end));
         }
     }
-    Some(lines.join("\n"))
+    masked.and_then(|bytes| String::from_utf8(bytes).ok())
 }
