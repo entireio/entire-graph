@@ -57,6 +57,55 @@ fn qualify(prefix: &str, name: &str) -> String {
     }
 }
 
+// Interpolation expressions can themselves contain strings, comments,
+// object initializers and nested interpolations. None delimit a namespace.
+fn csharp_namespace_tokens(source: &str) -> impl Iterator<Item = regex::Captures<'_>> {
+    let lexer = re!(r#"(?xs)
+        //[^\n]* | /\*.*?\*/ | \$*"{3,} | (?:\$@? | @\$)" |
+        @"(?:""|[^"])*" | "(?:\\.|[^"\\])*" | '(?:\\.|[^'\\])*' |
+        \bnamespace\s+([\w.]+)\s*([;{]) | [}{]"#);
+    let mut pos = 0;
+    // Verbatim flag and expression brace depth. Zero means literal text.
+    let mut strings: Vec<(bool, usize)> = Vec::new();
+    std::iter::from_fn(move || loop {
+        if let Some((verbatim, depth @ 0)) = strings.last_mut() {
+            let delimiter = if *verbatim {
+                re!(r#"""|\{\{|["{]"#)
+            } else {
+                re!(r#"\\.|\{\{|["{]"#)
+            };
+            let next = delimiter.find_at(source, pos)?;
+            pos = next.end();
+            match next.as_str() {
+                "{" => *depth = 1,
+                "\"" => {
+                    strings.pop();
+                }
+                _ => (),
+            }
+            continue;
+        }
+        let token = lexer.captures_at(source, pos)?;
+        pos = token.get(0)?.end();
+        let text = &token[0];
+        // A raw literal closes with a matching run of quotes.
+        let quotes = text.trim_start_matches('$');
+        if quotes.starts_with("\"\"\"") {
+            pos += source[pos..].find(quotes)? + quotes.len();
+        } else if matches!(text, "$\"" | "$@\"" | "@$\"") {
+            strings.push((text.contains('@'), 0));
+        } else if let Some((_, depth)) = strings.last_mut() {
+            match text {
+                "{" => *depth += 1,
+                "}" => *depth -= 1,
+                _ => (),
+            }
+        } else {
+            return Some(token);
+        }
+    })
+}
+
 #[derive(Default)]
 struct Index<'a> {
     // Collisions (including overloads) stay unresolved.
@@ -136,23 +185,7 @@ impl<'a> Index<'a> {
             let source = String::from_utf8_lossy(&file.content);
             // Track file-scoped and nested namespaces at each symbol's
             // byte offset. Braces in comments and literals do not end a scope.
-            let lexer = re!(r#"(?xs)
-                //[^\n]* | /\*.*?\*/ | @"(?:""|[^"])*" | "{3,} | "(?:\\.|[^"\\])*" |
-                '(?:\\.|[^'\\])*' | \bnamespace\s+([\w.]+)\s*([;{]) | [}{]"#);
-            let mut pos = 0;
-            let mut tokens = std::iter::from_fn(|| {
-                let token = lexer.captures_at(&source, pos)?;
-                pos = token.get(0)?.end();
-                // Raw strings allow quotes, braces and namespace keywords.
-                // Only a matching run of quotes closes the literal.
-                if token[0].starts_with("\"\"\"") {
-                    pos = source[pos..]
-                        .find(&token[0])
-                        .map_or(source.len(), |i| pos + i + token[0].len());
-                }
-                Some(token)
-            })
-            .peekable();
+            let mut tokens = csharp_namespace_tokens(&source).peekable();
             let mut prefix = String::new();
             let mut scopes = Vec::new();
             let mut modules = HashSet::new();

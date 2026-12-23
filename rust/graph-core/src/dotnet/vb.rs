@@ -14,6 +14,7 @@ fn statements(text: &str) -> Vec<Statement> {
     let mut out = Vec::new();
     let mut offset = 0;
     let mut pending: Option<Statement> = None;
+    let mut declaration_depth = 0usize;
     for (i, raw) in text.split_inclusive('\n').enumerate() {
         let line = raw.trim_end_matches(['\r', '\n']);
         let masked = re!(r#""(?:""|[^"])*"|'[^\n]*"#).replace_all(line, |m: &regex::Captures| {
@@ -58,7 +59,22 @@ fn statements(text: &str) -> Vec<Statement> {
                     stmt.code.push(' ');
                 }
                 stmt.code.push_str(next.unwrap_or(code));
-                if next.is_some() {
+                // Parameter lists implicitly continue across newlines.
+                // Count only named declarations, so a multiline lambda
+                // passed as an argument still starts a separate body.
+                let header = re!(r"(?ix)
+                    \b(?:sub|function|property|class|structure|interface)
+                    \s+\[?[\w.]+\]?\s*\(");
+                if declaration_depth > 0 || (code.contains('(') && header.is_match(&stmt.code)) {
+                    for byte in code.bytes() {
+                        match byte {
+                            b'(' => declaration_depth += 1,
+                            b')' => declaration_depth = declaration_depth.saturating_sub(1),
+                            _ => (),
+                        }
+                    }
+                }
+                if next.is_some() || declaration_depth > 0 {
                     pending = Some(stmt);
                 } else {
                     out.push(stmt);

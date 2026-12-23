@@ -658,3 +658,54 @@ fn csharp_raw_literals_do_not_move_following_types() {
         "{edges:?}"
     );
 }
+
+#[test]
+fn csharp_interpolation_keeps_nested_literals_out_of_namespaces() {
+    for literal in [
+        r#"$"{("}")}""#,
+        r#"$@"{{escaped}} {("}")}""#,
+        r#"$"{($"inner {("}")}")}""#,
+    ] {
+        let code = format!("namespace App {{ class Data {{ string text = {literal}; }}\n class View {{ void Save() {{}} }} }}");
+        let (inv, edges) = scan(&[
+            ("App.cs", "C#", &code),
+            (
+                "View.xaml",
+                "XAML",
+                r#"<Window x:Class="App.View" Click="Save"/>"#,
+            ),
+        ]);
+        assert!(inv.failures.is_empty(), "{literal} {:?}", inv.failures);
+        assert!(
+            edges
+                .iter()
+                .any(|e| e.kind == "CALLS" && e.to_id.ends_with(":View.Save")),
+            "{literal} {edges:?}"
+        );
+    }
+}
+
+#[test]
+fn vb_implicit_continuation_preserves_overload_identity() {
+    let overloads = |types: &[&str]| {
+        let mut code = String::from("Class View\n");
+        for ty in types {
+            code.push_str(&format!("  Sub Save(\n    value As {ty}, ' ) ignored\n    Optional text As String = \"(\"\n  )\n  End Sub\n"));
+        }
+        code.push_str("End Class");
+        let (inv, _) = scan(&[("View.vb", VB, &code)]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut ids = HashMap::new();
+        for s in inv.files[0].symbols.iter().filter(|s| s.kind == "method") {
+            assert!(s.signature.contains("Optional text"), "{}", s.signature);
+            assert!(ids.insert(s.signature.clone(), s.id.clone()).is_none());
+        }
+        assert_eq!(ids.len(), types.len());
+        ids
+    };
+    let original = overloads(&["Integer", "String"]);
+    let reordered = overloads(&["String", "Long", "Integer"]);
+    for (signature, id) in original {
+        assert_eq!(reordered.get(&signature), Some(&id));
+    }
+}

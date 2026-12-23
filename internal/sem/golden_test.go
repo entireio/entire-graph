@@ -604,6 +604,39 @@ var goldenFixtures = []string{
 	"services-config",
 }
 
+// The fixtures pin graph records, not the cache epoch of unrelated
+// languages. Check the live revision independently and compare every
+// other byte, including header order. An explicit -update writes the
+// current revision. Older snapshots retain their original revision.
+func matchesGoldenSnapshot(got, want string) bool {
+	split := func(snapshot string) (before, revision, after string) {
+		header, _, _ := strings.Cut(snapshot, "\n")
+		const key = `"identity_revision":"`
+		if strings.Count(header, key) != 1 {
+			return "", "", ""
+		}
+		before, rest, _ := strings.Cut(snapshot, key)
+		revision, after, _ = strings.Cut(rest, `"`)
+		return before, revision, after
+	}
+	prefix, live, suffix := split(got)
+	original, stored, records := split(want)
+	return live == IdentityRevision && (stored == "19" || stored == live) &&
+		prefix == original && suffix == records
+}
+
+func TestGoldenSnapshotIdentity(t *testing.T) {
+	snapshot := func(rev string) string {
+		return `{"identity_revision":"` + rev + `","tree":""}` + "\n{}\n"
+	}
+	original, live := snapshot("19"), snapshot(IdentityRevision)
+	if !matchesGoldenSnapshot(live, original) || !matchesGoldenSnapshot(live, live) ||
+		matchesGoldenSnapshot(original, original) || matchesGoldenSnapshot(live, snapshot("unexpected")) ||
+		matchesGoldenSnapshot(live+"{}", original) || matchesGoldenSnapshot(strings.Replace(live, "tree", "changed", 1), original) {
+		t.Fatal("golden comparison must check live identity, metadata and records")
+	}
+}
+
 func TestProviderGoldenSnapshots(t *testing.T) {
 	// Only Rust defines the reference, including when regenerating with -update.
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
@@ -621,7 +654,7 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read golden (run with -update to create): %v", err)
 			}
-			if got != normalizeSnapshotText(string(want)) {
+			if !matchesGoldenSnapshot(got, normalizeSnapshotText(string(want))) {
 				t.Fatalf("snapshot for %s does not match golden; run:\n\tgo test ./internal/sem -run TestProviderGoldenSnapshots -update\n\n--- got ---\n%s", name, got)
 			}
 		})
