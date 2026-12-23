@@ -315,7 +315,7 @@ impl<'a> Vue<'a> {
             return stores;
         }
         for (name, binding) in bindings {
-            let exported = binding.js_member.as_deref().unwrap_or(name);
+            let exported = binding.member.as_deref().unwrap_or(name);
             if exported == "storeToRefs" && binding.raw.iter().any(|m| m == "pinia") {
                 stores.refs.insert(name.clone());
             }

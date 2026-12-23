@@ -43,23 +43,28 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
-// RustEngineEnabled checks the bundled identity before resolving an executable.
-// Reading capabilities must not extract the bundled worker.
-func RustEngineEnabled() bool {
-	if pinnedCompanionDigest() != nil {
-		return true
+// Keep filename routing and capabilities independent of locating or
+// extracting a binary. Only execution needs to resolve the companion.
+func selectedGraphEngine() string {
+	if engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine != "" {
+		return engine
 	}
-	path, err := rustEnginePath()
-	return err == nil && path != ""
+	return "rust"
+}
+
+// RustEngineEnabled reports the selected engine for routing and capabilities.
+// Binary validation belongs to execution and cache identity checks.
+func RustEngineEnabled() bool {
+	return selectedGraphEngine() == "rust"
 }
 
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {
-	switch engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine {
+	switch engine := selectedGraphEngine(); engine {
 	case "go":
 		return "", nil
-	case "", "rust":
+	case "rust":
 	default:
 		return "", fmt.Errorf("unknown ENTIRE_GRAPH_ENGINE %q (want go or rust)", engine)
 	}

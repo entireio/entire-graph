@@ -96,14 +96,17 @@ func TestComponentScriptEngines(t *testing.T) {
 	}
 }
 
-func TestComponentCapabilitiesRequireRustCompanion(t *testing.T) {
+func TestComponentCapabilitiesFollowSelectedEngine(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", t.TempDir())
 	caps := Capabilities()
 	for _, lang := range []string{"Svelte", "Astro"} {
-		if !slices.Contains(caps.InventoryOnlyLanguages, lang) || slices.Contains(caps.SemanticLanguages, lang) {
+		if slices.Contains(caps.InventoryOnlyLanguages, lang) || !slices.Contains(caps.SemanticLanguages, lang) {
 			t.Fatal(lang)
 		}
+	}
+	if _, err := rustEnginePath(); err == nil {
+		t.Fatal("invalid worker path must still fail execution")
 	}
 }
 

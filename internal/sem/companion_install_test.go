@@ -101,7 +101,8 @@ func TestReleaseIdentityDoesNotInstallCompanion(t *testing.T) {
 	}
 	for _, engine := range []string{"", "rust"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		if !RustEngineEnabled() || !slices.Contains(Capabilities().SemanticLanguages, "Svelte") {
+		caps := Capabilities()
+		if !RustEngineEnabled() || !slices.Contains(caps.SemanticLanguages, "Svelte") || len(caps.RelationSupportByLanguage["Verilog"]) == 0 {
 			t.Fatalf("missing release capabilities for engine %q", engine)
 		}
 	}
@@ -114,8 +115,11 @@ func TestReleaseIdentityDoesNotInstallCompanion(t *testing.T) {
 		t.Fatal("status key missed release identity")
 	}
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
-	if RustEngineEnabled() {
-		t.Fatal("release capabilities ignored missing override")
+	if !RustEngineEnabled() {
+		t.Fatal("missing explicit override changed the selected engine")
+	}
+	if _, err := rustEnginePath(); err == nil {
+		t.Fatal("bundled engine masked missing explicit override")
 	}
 	if _, err := cacheEngineDigest(); err == nil {
 		t.Fatal("ignored explicit override")

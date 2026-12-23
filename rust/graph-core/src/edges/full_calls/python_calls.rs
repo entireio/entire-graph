@@ -9,8 +9,36 @@ impl Calls<'_> {
         index: &Index<'_>,
         from: Option<&Symbol>,
         block: &str,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
+        // Keep the CONSTRUCTS edge on the subclass. The code that actually
+        // runs may be an inherited initializer on its base.
+        let emit = &mut |r: Relation| {
+            if r.kind == "CONSTRUCTS" {
+                if let (Some(from), Some((init, true))) = (from, index.lookup(&r.to_id, "__init__"))
+                {
+                    if init.id != from.id {
+                        let scope = if from.file_path == init.file_path {
+                            "file"
+                        } else {
+                            "module"
+                        };
+                        let mut call = resolved_call(
+                            from,
+                            init,
+                            0.82,
+                            "class construction resolved to inherited Python initializer",
+                            scope,
+                            "type_inferred",
+                        );
+                        call.evidence = r.evidence.clone();
+                        emit(call);
+                    }
+                }
+            }
+            emit(r)
+        };
         let block = python::mask(block);
         let names = resolver::scan_names(&block, false, false, true);
         for name in names.keys().copied() {
@@ -20,7 +48,7 @@ impl Calls<'_> {
                         .py
                         .as_ref()
                         .is_some_and(|py| py.method_calls_name(s, name, &self.source.symbols)))
-                    || self.children.contains(&(s.id.as_str(), name))
+                    || self.nested_declaration(s, name)
             }) {
                 continue;
             }
@@ -81,9 +109,13 @@ impl Calls<'_> {
             self.python_attributes(from, emit);
         }
         if let Some(from) = from.filter(|_| {
-            !self.bindings.is_empty() && extension(&self.source.path).eq_ignore_ascii_case("py")
+            !self.bindings.is_empty()
+                && matches!(
+                    extension(&self.source.path).to_ascii_lowercase().as_str(),
+                    "py" | "pyi"
+                )
         }) {
-            self.python_selectors(index, from, &block, emit);
+            self.python_selectors(index, from, &block, offset, emit);
         }
     }
 
@@ -162,33 +194,65 @@ impl Calls<'_> {
         index: &Index<'_>,
         from: &Symbol,
         block: &str,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
         let mut groups = BTreeMap::<&str, Vec<(String, bool)>>::new();
         for c in re!(r"\b([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)+)\s*\(").captures_iter(block) {
             let mut pieces = c.get(1).unwrap().as_str().split('.').map(str::trim);
             let alias = pieces.next().unwrap();
+            let name = pieces.next_back().unwrap();
+            if self.shadows_module(from, alias, name) {
+                continue;
+            }
             let Some(bound) = self.bindings.get(alias) else {
                 continue;
             };
-            let name = pieces.next_back().unwrap();
+            if bound.missing_alias && bound.resolved.is_empty() {
+                continue;
+            }
             if name == from.name
                 || self.bindings.contains_key(name)
-                || self.children.contains(&(from.id.as_str(), name))
+                || self.nested_declaration(from, name)
             {
                 continue;
             }
             let tail = pieces.collect::<Vec<_>>().join(".");
+            if tail.is_empty() {
+                if self
+                    .py
+                    .as_ref()
+                    .is_some_and(|py| !py.imported_selector(Some(from), alias, name))
+                {
+                    continue;
+                }
+                if let Some(target) = self.python_forwarded(bound, name) {
+                    emit(self.python_module_call(Some(from), target, name));
+                    continue;
+                }
+            }
             let group = groups.entry(name).or_default();
-            let bases = if tail.is_empty() {
-                &bound.raw
-            } else {
+            let scoped;
+            let bases: &[String] = if !tail.is_empty() {
                 &bound.python_modules
+            } else if self.python_object_name(index, alias) {
+                let open = offset + c.get(0).unwrap().end() - 1;
+                let Some(("", module)) = self
+                    .py
+                    .as_ref()
+                    .and_then(|py| py.imported_receiver(&from.id, open))
+                else {
+                    continue;
+                };
+                scoped = [module.to_owned()];
+                &scoped
+            } else {
+                &bound.raw
             };
             for module in bases {
                 let target = if !tail.is_empty() {
                     format!("{module}.{tail}")
-                } else if module == alias {
+                } else if module == alias && !self.python_object_name(index, alias) {
                     continue;
                 } else if module == "os" && alias == "path" {
                     "os.path".to_owned()
@@ -250,19 +314,7 @@ impl Calls<'_> {
                 }
                 if matched && to.kind != "method" {
                     local = true;
-                    let mut r = resolved_call(
-                        from,
-                        to,
-                        0.86,
-                        "direct call expression resolved through import path",
-                        "module",
-                        "import_resolved",
-                    );
-                    if is_type(to) {
-                        r.kind = "CONSTRUCTS".into()
-                    }
-                    evidence(&mut r, from, "call_site", name);
-                    emit(r)
+                    emit(self.python_module_call(Some(from), to, name));
                 }
             }
             if !local {
