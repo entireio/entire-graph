@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "555700ef451a",
+  "strategy": "manual-commit",
+  "branch": "codex/3419-aliased-imports",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/full_calls/python_calls.rs",
+    "rust/graph-core/src/edges/python.rs",
+    "rust/graph-core/src/syntax/python_scopes.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/55/5700ef451a/0/metadata.json",
+      "transcript": "/55/5700ef451a/0/full.jsonl",
+      "compact_transcript": "/55/5700ef451a/0/transcript.jsonl",
+      "content_hash": "/55/5700ef451a/0/content_hash.txt",
+      "prompt": "/55/5700ef451a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 155,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 241168,
+    "output_tokens": 201,
+    "api_call_count": 1
+  },
+  "redaction": {
+    "replacements": 124,
+    "layers": {
+      "betterleaks": 31,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 93,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
