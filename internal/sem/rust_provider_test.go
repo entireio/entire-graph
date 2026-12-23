@@ -251,8 +251,7 @@ var rustGoldenMu sync.Mutex
 
 // Pin all records, including evidence, warnings and the summary. Store
 // representative streams verbatim for review and digest the rest.
-// Check the live identity revision separately so unrelated parser revisions
-// do not change every fixture's header and digest.
+// Only the temporary checkout and Git object IDs vary between runs.
 func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	t.Helper()
 	header, _, _ := bytes.Cut(raw, []byte("\n"))
@@ -263,13 +262,7 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	if err := json.Unmarshal(header, &h); err != nil {
 		t.Fatal(err)
 	}
-	const key = `"identity_revision":"`
-	live := key + IdentityRevision + `"`
-	if bytes.Count(header, []byte(key)) != 1 || !bytes.Contains(header, []byte(live)) {
-		t.Fatalf("expected identity revision %s in Rust stream header, got %s", IdentityRevision, header)
-	}
 	stream := normalizeSnapshotRoot(string(raw), repo)
-	stream = strings.Replace(stream, live, key+`19"`, 1)
 	if strings.HasPrefix(h.Key, "local/") {
 		stream = strings.ReplaceAll(stream, h.Key, "local/fixture")
 	}
