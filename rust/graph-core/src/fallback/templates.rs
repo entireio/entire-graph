@@ -210,6 +210,16 @@ fn mask_csharp(text: &str, calls: bool) -> Vec<u8> {
     bytes
 }
 
+// The C# grammar needs complete literal expressions. Only replace Razor
+// trivia, preserving byte offsets for both declarations and bindings.
+pub(crate) fn member_syntax(text: &str) -> std::borrow::Cow<'_, [u8]> {
+    if text.contains("@*") || text.contains("@<") {
+        mask_csharp(text, false).into()
+    } else {
+        text.as_bytes().into()
+    }
+}
+
 pub(crate) fn member_code(text: &str) -> String {
     String::from_utf8(mask_csharp(text, true)).unwrap()
 }
@@ -546,11 +556,7 @@ pub(super) fn razor(path: &str, text: &str, document: Entity) -> Parsed {
         for range in blocks {
             let block = &text[range.clone()];
             let dest = &mut source[prefix.len()..][range.clone()];
-            if block.contains("@<") || block.contains("@*") {
-                dest.copy_from_slice(&mask_csharp(block, false));
-            } else {
-                dest.copy_from_slice(block.as_bytes());
-            }
+            dest.copy_from_slice(&member_syntax(block));
             // Leave an unmatched outer brace visible to tree-sitter.
             if range.end == text.len() {
                 source[prefix.len() + range.start - 1] = b'{';
