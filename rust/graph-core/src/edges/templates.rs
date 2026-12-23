@@ -65,9 +65,11 @@ fn local_functions(code: &str) -> HashMap<usize, Vec<&str>> {
             _ => {
                 let Some(open) = parens.pop() else { continue };
                 let tail = code[pos + 1..].trim_start();
+                // A generic declaration has a constraint (where T : ...).
+                // A LINQ source call can also be followed by the word where.
                 if !tail.starts_with('{')
                     && !tail.starts_with("=>")
-                    && !re!(r"^where\b").is_match(tail)
+                    && !re!(r"^where\s+@?\w+\s*:").is_match(tail)
                 {
                     continue;
                 }
@@ -80,10 +82,25 @@ fn local_functions(code: &str) -> HashMap<usize, Vec<&str>> {
                 else {
                     continue;
                 };
-                // Exclude object initializers and control-flow headers.
+                // The arrow can follow a switch guard or a typed lambda.
+                // In "static Ledger () => ..." Ledger is a return type,
+                // while "static Ledger Make() => ..." declares Make.
                 if matches!(
                     header.get(1).map(|m| m.as_str()),
-                    Some("new" | "else" | "await")
+                    Some(
+                        "new"
+                            | "else"
+                            | "await"
+                            | "in"
+                            | "when"
+                            | "case"
+                            | "static"
+                            | "async"
+                            | "ref"
+                            | "readonly"
+                            | "return"
+                            | "throw"
+                    )
                 ) {
                     continue;
                 }
@@ -767,6 +784,80 @@ else { var text = @"<Ghost />"; }
                 })
                 .collect();
             assert_eq!(calls, ["Explicit", "Nested", "Plain"]);
+        }
+    }
+
+    #[test]
+    fn razor_typed_lambda_return_types_do_not_shadow_static_receivers() {
+        let (inv, edges) = snapshot(&[
+            (
+                "Ledger.cs",
+                "C#",
+                "class Ledger { public static void Add() {} }",
+            ),
+            (
+                "Page.razor",
+                "Razor",
+                r#"@code {
+    void Run() {
+        var factory = static Ledger () => new Ledger();
+        Ledger.Add();
+    }
+}"#,
+            ),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(
+            edges.iter().any(|edge| edge.kind == "CALLS"
+                && edge.from_id.ends_with(":Page.Run")
+                && edge.to_id.ends_with("Ledger.Add")),
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn razor_query_sources_and_switch_guards_are_calls() {
+        let (mut inv, full) = snapshot(&[(
+            "Page.razor",
+            "Razor",
+            r#"@code {
+    int[] Items(int a) => new int[] { a };
+    bool Check(int n) => n > 0;
+    void Query() {
+        Items(0);
+        var q = from x in Items(1) where x > 0 select x;
+        Items(2);
+    }
+    int Guard(object value) => value switch {
+        int n when Check(n) => 1,
+        _ => 0
+    };
+}"#,
+        )]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv.full = false;
+        let mut fast = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| fast.push(r));
+        for edges in [full, fast] {
+            let calls: Vec<_> = edges
+                .iter()
+                .filter(|e| e.kind == "CALLS")
+                .map(|e| {
+                    (
+                        e.from_id.rsplit('.').next().unwrap(),
+                        e.to_id.rsplit('.').next().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    ("Query", "Items"),
+                    ("Query", "Items"),
+                    ("Query", "Items"),
+                    ("Guard", "Check")
+                ]
+            );
         }
     }
 
