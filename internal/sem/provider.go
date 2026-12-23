@@ -54,6 +54,10 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 23: Go methods on generic receivers are named after the
+	// receiver type, so `func (q *Queue[K, V]) Push` is `Queue.Push` rather
+	// than `V.Push`, and `Box[T]` methods are `Box.Get` rather than `Box[T.Get`.
+	//
 	// Revision 22: Dart methods now use the enclosing extension type in their Rust IDs.
 	//
 	// Revision 21: Arduino and Metal documents now yield C++ symbols,
@@ -146,7 +150,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "22"
+	IdentityRevision     = "23"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)

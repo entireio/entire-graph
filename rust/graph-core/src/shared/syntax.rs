@@ -154,11 +154,15 @@ fn receiver(n: Node, src: &[u8]) -> Vec<u8> {
     let Some((raw, _)) = tail.split_once(')') else {
         return vec![];
     };
+    // `q *Queue[K, V]` names Queue. Its type arguments are not the receiver.
     let spelling = raw
+        .split('[')
+        .next()
+        .unwrap_or("")
         .split_whitespace()
         .next_back()
         .unwrap_or("")
-        .trim_matches(['*', '[', ']']);
+        .trim_matches(['*', '(', ')']);
     spelling
         .rsplit('.')
         .next()

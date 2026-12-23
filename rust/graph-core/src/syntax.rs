@@ -6,6 +6,7 @@ pub(crate) mod apex;
 pub(crate) mod c_family;
 mod extra;
 mod flow;
+pub(crate) mod generics;
 pub(crate) mod go_dispatch;
 mod go_gap;
 pub(crate) mod go_values;

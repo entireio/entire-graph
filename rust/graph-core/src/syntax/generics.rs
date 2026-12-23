@@ -1,0 +1,446 @@
+//! Type parameters bound by declarations. A name a declaration binds as a
+//! type parameter refers to that parameter inside the declaration, never to a
+//! repository type of the same name. Only byte ranges and names leave the tree.
+use super::*;
+use std::collections::HashSet;
+
+extern "C" {
+    fn tree_sitter_cpp() -> *const c_void;
+    fn ts_node_parent(n: Node) -> Node;
+}
+
+/// A declaration's byte range and the type parameter names it binds. A
+/// barrier hides the names of enclosing scopes, as a Java static member does.
+pub(crate) struct Scope {
+    start: usize,
+    end: usize,
+    row: (usize, usize),
+    names: Vec<String>,
+    barrier: bool,
+}
+
+/// Where a declaration sits: a byte offset, or a zero-based row when the
+/// symbol carries no byte range.
+#[derive(Clone, Copy)]
+pub(crate) enum At {
+    Byte(usize),
+    Row(usize),
+}
+
+impl Scope {
+    fn contains(&self, at: At) -> bool {
+        match at {
+            At::Byte(b) => self.start <= b && b < self.end,
+            At::Row(r) => self.row.0 <= r && r <= self.row.1,
+        }
+    }
+}
+
+/// Whether `name` is a type parameter in scope at `at`.
+pub(crate) fn binds(scopes: &[Scope], at: At, name: &str) -> bool {
+    let inner = scopes
+        .iter()
+        .filter(|s| s.barrier && s.contains(at))
+        .map(|s| s.start)
+        .max()
+        .unwrap_or(0);
+    scopes
+        .iter()
+        .any(|s| s.start >= inner && s.contains(at) && s.names.iter().any(|n| n == name))
+}
+
+pub(crate) fn supported(language: &str) -> bool {
+    matches!(
+        language,
+        "TypeScript"
+            | "Java"
+            | "C#"
+            | "Go"
+            | "Rust"
+            | "Kotlin"
+            | "Scala"
+            | "C++"
+            | "Swift"
+            | "Python"
+    )
+}
+
+/// Names a file could bind as type parameters, found by one pass over the
+/// source: an identifier that opens or follows a comma inside `<...>` or
+/// `[...]`. Only files with a candidate are parsed.
+pub(crate) fn candidates<'a>(language: &str, src: &'a [u8]) -> Option<HashSet<&'a [u8]>> {
+    if language == "Python" {
+        // TypeVar assignments and PEP 695 lists: any name may be bound.
+        return [&b"TypeVar"[..], b"ParamSpec", b"["]
+            .iter()
+            .any(|n| src.windows(n.len()).any(|w| w == *n))
+            .then(HashSet::new);
+    }
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    let mut out = HashSet::new();
+    let mut open = Vec::new();
+    let (mut previous, mut last) = (&b""[..], 0u8);
+    let mut i = 0;
+    while i < src.len() {
+        let b = src[i];
+        if word(b) {
+            let start = i;
+            while i < src.len() && word(src[i]) {
+                i += 1;
+            }
+            let token = &src[start..i];
+            if matches!(open.last(), Some(b'<' | b'['))
+                && (b"<[,+-".contains(&last)
+                    || matches!(
+                        previous,
+                        b"typename" | b"class" | b"in" | b"out" | b"reified"
+                    ))
+            {
+                out.insert(token);
+            }
+            (previous, last) = (token, b'a');
+            continue;
+        }
+        match b {
+            // `x < y` compares. A type parameter list hugs its first name.
+            b'<' if src.get(i + 1).is_some_and(u8::is_ascii_whitespace) => {}
+            b'<' | b'[' | b'(' | b'{' => open.push(b),
+            b'>' if open.last() == Some(&b'<') => {
+                open.pop();
+            }
+            b')' | b']' | b'}' => {
+                let opener = match b {
+                    b')' => b'(',
+                    b']' => b'[',
+                    _ => b'{',
+                };
+                while open.pop().is_some_and(|o| o != opener) {}
+            }
+            b';' => {
+                while open.last() == Some(&b'<') {
+                    open.pop();
+                }
+            }
+            _ => {}
+        }
+        if !b.is_ascii_whitespace() {
+            (previous, last) = (b"", b);
+        }
+        i += 1;
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
+    let (grammar, masked) = unsafe {
+        match language {
+            "TypeScript" => {
+                let tsx = path.to_ascii_lowercase().ends_with(".tsx");
+                (
+                    if tsx {
+                        tree_sitter_tsx()
+                    } else {
+                        tree_sitter_typescript()
+                    },
+                    mask::typescript(src, tsx),
+                )
+            }
+            "Java" => (tree_sitter_java(), mask::java(src)),
+            "C#" => (tree_sitter_c_sharp(), mask::csharp(src)),
+            "Go" => (tree_sitter_go(), src.to_vec()),
+            "Rust" => (tree_sitter_rust(), mask::rust(src)),
+            "Kotlin" => (
+                tree_sitter_kotlin(),
+                mask::kotlin(src, path.ends_with(".kts")),
+            ),
+            "Scala" => (tree_sitter_scala(), src.to_vec()),
+            "C++" => (tree_sitter_cpp(), c_family::masked(src)),
+            "Swift" => (tree_sitter_swift(), mask::swift(src)),
+            "Python" => (tree_sitter_python(), src.to_vec()),
+            _ => return Vec::new(),
+        }
+    };
+    let mut parser = Parser::new(grammar);
+    let Some(tree) = parser.parse(&masked) else {
+        return Vec::new();
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let mut out = Vec::new();
+    let mut stack = vec![(root, 0)];
+    while let Some((n, depth)) = stack.pop() {
+        if depth >= LIMIT {
+            continue;
+        }
+        let names = bound(n, language, src);
+        let barrier = barrier(n, language, src);
+        if !names.is_empty() || barrier {
+            // `const id = <T,>(x: T) => x` names the function outside its node.
+            let mut node = n;
+            let parent = unsafe { ts_node_parent(n) };
+            if matches!(
+                n.ty(),
+                b"arrow_function" | b"function_expression" | b"function"
+            ) && !parent.id.is_null()
+                && matches!(
+                    parent.ty(),
+                    b"variable_declarator"
+                        | b"public_field_definition"
+                        | b"pair"
+                        | b"assignment_expression"
+                )
+            {
+                node = parent;
+            }
+            let (start, end) = unsafe { (ts_node_start_point(node), ts_node_end_point(node)) };
+            out.push(Scope {
+                start: node.start(),
+                end: node.end(),
+                row: (start.row as usize, end.row as usize),
+                names,
+                barrier,
+            });
+        }
+        stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
+    }
+    if language == "Python" {
+        let names = python_type_vars(root, src);
+        if !names.is_empty() {
+            out.push(Scope {
+                start: 0,
+                end: src.len(),
+                row: (0, usize::MAX),
+                names,
+                barrier: false,
+            });
+        }
+    }
+    out
+}
+
+// Declarations that cannot see the type parameters of enclosing ones: Java
+// static members and nested types, Kotlin nested classes and objects that are
+// not `inner`, and Rust items declared inside a function body.
+fn barrier(n: Node, language: &str, src: &[u8]) -> bool {
+    let parent = unsafe { ts_node_parent(n) };
+    if parent.id.is_null() {
+        return false;
+    }
+    let modifier = |m: &[u8]| {
+        n.children()
+            .into_iter()
+            .filter(|c| c.ty() == b"modifiers")
+            .any(|c| {
+                c.text(src)
+                    .split(|b| !b.is_ascii_alphanumeric())
+                    .any(|w| w == m)
+            })
+    };
+    match language {
+        "Java" => match n.ty() {
+            b"method_declaration" | b"class_declaration" => modifier(b"static"),
+            b"interface_declaration" | b"enum_declaration" | b"record_declaration" => {
+                parent.ty() == b"class_body" || parent.ty() == b"interface_body"
+            }
+            _ => false,
+        },
+        "Kotlin" => match n.ty() {
+            b"companion_object" | b"object_declaration" => true,
+            b"class_declaration" => parent.ty() == b"class_body" && !modifier(b"inner"),
+            _ => false,
+        },
+        "Rust" => n.ty().ends_with(b"_item") && parent.ty() == b"block",
+        _ => false,
+    }
+}
+
+fn identifier(n: Node) -> bool {
+    matches!(
+        n.ty(),
+        b"identifier" | b"type_identifier" | b"simple_identifier"
+    )
+}
+
+fn name(n: Node, src: &[u8]) -> Option<String> {
+    let s = std::str::from_utf8(trim(n.text(src))).ok()?;
+    (!s.is_empty()).then(|| s.to_owned())
+}
+
+// The names a declaration node binds through its own type parameter list.
+fn bound(n: Node, language: &str, src: &[u8]) -> Vec<String> {
+    let mut names = Vec::new();
+    for list in n.children() {
+        match (language, list.ty()) {
+            ("Python", b"type_parameter") => {
+                for p in list.children() {
+                    // `T`, `T: int` and `*Ts` each name the parameter first.
+                    let mut p = Some(p);
+                    for _ in 0..2 {
+                        if let Some(q) = p.filter(|q| !identifier(*q)) {
+                            p = q.children().into_iter().next();
+                        }
+                    }
+                    names.extend(p.filter(|p| identifier(*p)).and_then(|p| name(p, src)));
+                }
+            }
+            ("Python", _) => {}
+            (_, b"type_parameters" | b"type_parameter_list" | b"template_parameter_list") => {
+                for p in list.children() {
+                    names.extend(parameter(p, language, src));
+                }
+            }
+            ("Go", b"parameter_list") if n.ty() == b"method_declaration" => {
+                if n.field(b"receiver")
+                    .is_some_and(|r| r.start() == list.start())
+                {
+                    receiver_arguments(list, src, &mut names);
+                }
+            }
+            _ => {}
+        }
+    }
+    if language == "Kotlin" && names.is_empty() && n.ty() == b"class_declaration" {
+        kotlin_masked(n, src, &mut names);
+    }
+    names
+}
+
+// The Kotlin mask blanks `class Box<T>(` type parameters the grammar cannot
+// parse. Read them from the original source after the class name.
+fn kotlin_masked(n: Node, src: &[u8], names: &mut Vec<String>) {
+    let Some(class) = n
+        .children()
+        .into_iter()
+        .find(|c| c.ty() == b"type_identifier")
+    else {
+        return;
+    };
+    let rest = &src[class.end()..];
+    let Some(list) = rest
+        .trim_ascii_start()
+        .strip_prefix(b"<")
+        .and_then(|r| r.split(|&b| b == b'>').next())
+        .filter(|l| !l.iter().any(|b| b"<(){}\n".contains(b)))
+    else {
+        return;
+    };
+    for part in list.split(|&b| b == b',') {
+        let head = part.split(|&b| b == b':').next().unwrap_or_default();
+        let word = head
+            .split(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
+            .rfind(|w| !w.is_empty());
+        names.extend(
+            word.and_then(|w| std::str::from_utf8(w).ok())
+                .map(str::to_owned),
+        );
+    }
+}
+
+fn parameter(p: Node, language: &str, src: &[u8]) -> Vec<String> {
+    if identifier(p) {
+        return name(p, src).into_iter().collect();
+    }
+    match p.ty() {
+        // C++ value parameters, such as `int N`, and Rust lifetimes are not types.
+        b"parameter_declaration" | b"optional_parameter_declaration" | b"lifetime" => Vec::new(),
+        // Go declares several names before one constraint.
+        b"type_parameter_declaration" if language == "Go" => p
+            .children()
+            .into_iter()
+            .take_while(|c| identifier(*c))
+            .filter_map(|c| name(c, src))
+            .collect(),
+        _ => p
+            .field(b"name")
+            .or_else(|| p.field(b"left"))
+            .filter(|c| identifier(*c))
+            .or_else(|| p.children().into_iter().find(|c| identifier(*c)))
+            .and_then(|c| name(c, src))
+            .into_iter()
+            .collect(),
+    }
+}
+
+// `func (q *Queue[K, V]) Push` binds K and V for the method.
+fn receiver_arguments(list: Node, src: &[u8], names: &mut Vec<String>) {
+    for param in list.children() {
+        let mut typ = param.field(b"type");
+        while let Some(t) =
+            typ.filter(|t| matches!(t.ty(), b"pointer_type" | b"parenthesized_type"))
+        {
+            typ = t.children().into_iter().next();
+        }
+        let Some(args) = typ
+            .filter(|t| t.ty() == b"generic_type")
+            .and_then(|t| t.field(b"type_arguments"))
+        else {
+            continue;
+        };
+        for arg in args.children() {
+            let arg = if arg.ty() == b"type_elem" {
+                arg.children().into_iter().next()
+            } else {
+                Some(arg)
+            };
+            names.extend(arg.filter(|a| identifier(*a)).and_then(|a| name(a, src)));
+        }
+    }
+}
+
+// Module assignments such as `T = TypeVar("T")` bind T for the whole file.
+fn python_type_vars(root: Node, src: &[u8]) -> Vec<String> {
+    let mut names = Vec::new();
+    for statement in root.children() {
+        let Some(assignment) = statement
+            .children()
+            .into_iter()
+            .find(|c| c.ty() == b"assignment")
+        else {
+            continue;
+        };
+        let (Some(left), Some(right)) = (assignment.field(b"left"), assignment.field(b"right"))
+        else {
+            continue;
+        };
+        let Some(function) = right.field(b"function").filter(|_| right.ty() == b"call") else {
+            continue;
+        };
+        let callee = trim(function.text(src));
+        let callee = callee.rsplit(|&b| b == b'.').next().unwrap_or_default();
+        if identifier(left) && matches!(callee, b"TypeVar" | b"ParamSpec" | b"TypeVarTuple") {
+            names.extend(name(left, src));
+        }
+    }
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::candidates;
+
+    fn has(language: &str, src: &str, want: &[&str]) {
+        let found = candidates(language, src.as_bytes()).unwrap_or_default();
+        for name in want {
+            assert!(found.contains(name.as_bytes()), "{name} in {src}");
+        }
+    }
+
+    #[test]
+    fn candidates_come_from_type_parameter_positions_only() {
+        // Parameter lists, comparisons and plain declarations never trigger a parse.
+        assert!(candidates("Java", b"class A { void f(B b, C c) { if (x < y) g(); } }").is_none());
+        has(
+            "Java",
+            "class Box<T> { <K, V extends Base> V f(K k) {} }",
+            &["T", "K", "V"],
+        );
+        has("C++", "template <typename T, class U> T f();", &["T", "U"]);
+        has("Go", "func (q *Queue[K, V]) Push(k K, v V) {}", &["K", "V"]);
+        has("Kotlin", "class Box<out T>(val x: T)", &["T"]);
+        has("Scala", "trait Repo[+T, -U]", &["T", "U"]);
+        assert!(candidates("Python", b"def f(x: int) -> int: ...").is_none());
+        assert_eq!(
+            candidates("Python", b"T = TypeVar('T')"),
+            Some(Default::default())
+        );
+    }
+}

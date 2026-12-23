@@ -1,0 +1,347 @@
+//! A name a declaration binds as a type parameter is never a repository type.
+//! Each case declares real types named like the parameters, and a control
+//! that uses the real types keeps its edges.
+use crate::model::*;
+
+fn type_edges(language: &str, files: &[(&str, &str)]) -> Vec<String> {
+    let mut inv = Inventory {
+        full: true,
+        ..Default::default()
+    };
+    for (path, text) in files {
+        inv.files.push(File {
+            path: (*path).into(),
+            language: language.into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        });
+    }
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let symbols = || inv.files.iter().flat_map(|f| &f.symbols);
+    let mut edges = Vec::new();
+    super::resolve(&inv, &mut |r| {
+        if !matches!(r.kind.as_str(), "USES_TYPE" | "PARAM_TYPE" | "RETURNS_TYPE") {
+            return;
+        }
+        let from = symbols().find(|s| s.id == r.from_id).unwrap();
+        let to = symbols().find(|s| s.id == r.to_id).unwrap();
+        edges.push(format!("{} {} {}", from.qualified_name, r.kind, to.name));
+    });
+    edges.sort();
+    edges.dedup();
+    edges
+}
+
+// The control's edges, as `type_edges` reports them.
+fn control(from: &str, param: &str, result: &str) -> Vec<String> {
+    let mut edges = vec![
+        format!("{from} PARAM_TYPE {param}"),
+        format!("{from} RETURNS_TYPE {result}"),
+        format!("{from} USES_TYPE {param}"),
+        format!("{from} USES_TYPE {result}"),
+    ];
+    edges.sort();
+    edges
+}
+
+#[test]
+fn typescript_type_parameters() {
+    let edges = type_edges(
+        "TypeScript",
+        &[
+            (
+                "types.ts",
+                "export class T {}\nexport class K {}\nexport class V {}\nexport class U {}\n",
+            ),
+            (
+                "box.ts",
+                r#"import { T, K, V, U } from "./types";
+export class Box<T> {
+  get(): T { return null as any }
+  put(item: T): void {}
+}
+export interface Repo<T> { find(id: string): T }
+export function first<K, V>(key: K, m: Map<K, V>): V { return m.get(key)! }
+export const ident = <U,>(x: U): U => x;
+export function control(t: T): V { return new V() }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(edges, control("control", "T", "V"));
+}
+
+#[test]
+fn java_type_parameters() {
+    let edges = type_edges(
+        "Java",
+        &[
+            ("p/T.java", "package p; public class T {}"),
+            ("p/K.java", "package p; public class K {}"),
+            ("p/V.java", "package p; public class V {}"),
+            (
+                "p/Box.java",
+                r#"package p;
+public class Box<T> {
+  public Box(T seed) {}
+  public T get() { return null; }
+  public void put(T item) {}
+  public <K, V> V lookup(K key) { return null; }
+  static class Nested { V real(K key) { return null; } }
+}
+"#,
+            ),
+            (
+                "p/Control.java",
+                "package p;\npublic class Control {\n  public V use(T t) { return null; }\n}\n",
+            ),
+        ],
+    );
+    // A static nested class cannot see Box's T, so its K and V are the real
+    // types; `lookup` binds its own K and V only for itself.
+    let mut want = control("Control.use", "T", "V");
+    want.extend(control("Nested.real", "K", "V"));
+    want.sort();
+    assert_eq!(edges, want);
+}
+
+#[test]
+fn csharp_type_parameters() {
+    let edges = type_edges(
+        "C#",
+        &[
+            (
+                "Types.cs",
+                "namespace P { public class T {} public class K {} public class V {} }",
+            ),
+            (
+                "Box.cs",
+                r#"namespace P {
+  public class Box<T> {
+    public T Get() { return default; }
+    public void Put(T item) {}
+    public V Lookup<K, V>(K key) { return default; }
+  }
+  public interface IRepo<T> { T Find(); }
+  public class Control { public V Use(T t) { return null; } }
+}
+"#,
+            ),
+        ],
+    );
+    assert_eq!(edges, control("Control.Use", "T", "V"));
+}
+
+#[test]
+fn go_type_parameters_and_generic_receivers() {
+    let files = [
+        (
+            "g/types.go",
+            "package g\ntype T struct{}\ntype K struct{}\ntype V struct{}\n",
+        ),
+        (
+            "g/box.go",
+            r#"package g
+type Box[T any] struct{ item T }
+func (b *Box[T]) Get() T { return b.item }
+type Queue[K comparable, V any] struct{ m map[K]V }
+func (q *Queue[K, V]) Push(k K, v V) {}
+func (q Queue[_, _]) Len() int { return 0 }
+func First[K comparable, V any](k K, m map[K]V) V { return m[k] }
+func Control(t T) V { return V{} }
+"#,
+        ),
+    ];
+    let edges = type_edges("Go", &files);
+    // The receiver type is a real use of Box and Queue.
+    let mut want = control("Control", "T", "V");
+    want.extend([
+        "Box.Get USES_TYPE Box".into(),
+        "Queue.Push USES_TYPE Queue".into(),
+    ]);
+    want.push("Queue.Len USES_TYPE Queue".into());
+    want.sort();
+    assert_eq!(edges, want);
+}
+
+#[test]
+fn go_generic_receivers_name_the_receiver_type() {
+    let parsed = crate::syntax::parse(
+        "box.go",
+        "Go",
+        b"package g\ntype Box[T any] struct{}\nfunc (b *Box[T]) Get() T { var t T; return t }\ntype Queue[K comparable, V any] struct{}\nfunc (q *Queue[K, V]) Push(k K, v V) {}\nfunc (Queue[K, V]) Peek() {}\n",
+    );
+    let methods: Vec<_> = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "method")
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(methods, ["Box.Get", "Queue.Push", "Queue.Peek"]);
+}
+
+#[test]
+fn rust_type_parameters() {
+    let edges = type_edges(
+        "Rust",
+        &[(
+            "lib.rs",
+            r#"pub struct T;
+pub struct K;
+pub struct V;
+pub struct U;
+pub struct Boxed<T> { item: T }
+impl<T> Boxed<T> {
+    pub fn get(&self) -> T { todo!() }
+    pub fn put(&mut self, item: T) {}
+}
+pub trait Repo<T> { fn find(&self) -> T; }
+pub struct Wrap<X>(X);
+impl<U> Repo<U> for Wrap<U> { fn find(&self) -> U { todo!() } }
+pub fn first<K, V>(k: K, m: std::collections::HashMap<K, V>) -> V { todo!() }
+pub fn outer<K>(k: K) { fn inner(k: K) -> V { todo!() } }
+pub fn control(t: T) -> V { V }
+"#,
+        )],
+    );
+    // A nested fn item cannot use the outer item's K, so it names the real K.
+    let mut want = control("control", "T", "V");
+    want.extend(control("inner", "K", "V"));
+    want.sort();
+    assert_eq!(edges, want);
+}
+
+#[test]
+fn kotlin_type_parameters() {
+    let edges = type_edges(
+        "Kotlin",
+        &[
+            ("p/Types.kt", "package p\nclass T\nclass K\nclass V\n"),
+            (
+                "p/Box.kt",
+                r#"package p
+class Box<T> {
+    fun get(): T? = null
+    fun put(item: T) {}
+}
+class Holder<out T>(val x: T) { fun get(): T = x }
+interface Repo<T> { fun find(): T }
+fun <K, V> first(key: K, m: Map<K, V>): V? = m[key]
+fun control(t: T): V = V()
+"#,
+            ),
+        ],
+    );
+    assert_eq!(edges, control("control", "T", "V"));
+}
+
+#[test]
+fn scala_type_parameters() {
+    let edges = type_edges(
+        "Scala",
+        &[
+            ("p/Types.scala", "package p\nclass T\nclass K\nclass V\n"),
+            (
+                "p/Box.scala",
+                r#"package p
+class Box[T] {
+  def get(): T = ???
+  def put(item: T): Unit = ()
+}
+trait Repo[+T] { def find(): T }
+object Fns {
+  def first[K, V](key: K, m: Map[K, V]): V = m(key)
+  def control(t: T): V = new V
+}
+"#,
+            ),
+        ],
+    );
+    assert_eq!(edges, control("Fns.control", "T", "V"));
+}
+
+#[test]
+fn cpp_type_parameters() {
+    let edges = type_edges(
+        "C++",
+        &[
+            ("types.h", "class T {};\nclass K {};\nclass V {};\n"),
+            (
+                "box.cpp",
+                r#"#include "types.h"
+template <typename T>
+class Box {
+public:
+  T get() { return item; }
+  void put(T item) {}
+  T peek();
+  T item;
+};
+template <class T> T Box<T>::peek() { return item; }
+template <typename K, typename V>
+V first(K key) { return V(); }
+template <int N> V fixed(T t) { return V(); }
+V control(T t) { return V(); }
+"#,
+            ),
+        ],
+    );
+    // `int N` is a value parameter, so `fixed` still names the real T. The
+    // out-of-line `Box<T>::peek` really uses Box.
+    let mut want = control("control", "T", "V");
+    want.extend(control("fixed", "T", "V"));
+    want.push("peek USES_TYPE Box".into());
+    want.sort();
+    assert_eq!(edges, want);
+}
+
+#[test]
+fn swift_type_parameters() {
+    let edges = type_edges(
+        "Swift",
+        &[
+            ("Types.swift", "class T {}\nclass K {}\nclass V {}\n"),
+            (
+                "Box.swift",
+                r#"class Box<T> {
+    func get() -> T? { return nil }
+    func put(item: T) {}
+}
+struct Stack<T> { func peek() -> T? { return nil } }
+func first<K, V>(key: K, m: [K: V]) -> V? { return m[key] }
+func control(t: T) -> V { return V() }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(edges, control("control", "T", "V"));
+}
+
+#[test]
+fn python_type_parameters() {
+    let edges = type_edges(
+        "Python",
+        &[
+            ("types_.py", "class T: pass\nclass K: pass\nclass V: pass\n"),
+            (
+                "box.py",
+                r#"from typing import Generic, TypeVar
+from types_ import V
+T = TypeVar("T")
+class Box(Generic[T]):
+    def get(self) -> T: ...
+    def put(self, item: T) -> None: ...
+class Pep695[K]:
+    def get(self) -> K: ...
+def first[K](key: K) -> K: ...
+"#,
+            ),
+            (
+                "control.py",
+                "from types_ import T, V\ndef control(t: T) -> V: ...\n",
+            ),
+        ],
+    );
+    assert_eq!(edges, control("control", "T", "V"));
+}

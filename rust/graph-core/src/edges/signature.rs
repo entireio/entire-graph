@@ -1,6 +1,7 @@
 //! The provider visits every USES_TYPE first, then parameter and result types
 //! per declaration. TESTS follows both passes and uses broader eligibility.
 use super::*;
+use crate::syntax::generics;
 use std::collections::BTreeSet;
 
 pub(super) fn names(text: &str, types: bool) -> BTreeSet<&str> {
@@ -189,6 +190,57 @@ fn select<'a>(
     let target = same.next()?;
     same.next().is_none().then_some((target, "package"))
 }
+
+// Type parameter scopes of one file, computed on first use. A missing
+// candidate set means any name may be bound.
+enum Generics<'a> {
+    Unknown,
+    Absent,
+    Candidates(Option<HashSet<&'a [u8]>>),
+    Parsed(Option<HashSet<&'a [u8]>>, Vec<generics::Scope>),
+}
+
+// A name the symbol's own declaration, or one enclosing it, binds as a type
+// parameter refers to that parameter, never to a repository type.
+fn type_parameter<'a>(f: &'a File, s: &Symbol, name: &str, state: &mut Generics<'a>) -> bool {
+    if s.language != f.language {
+        return false;
+    }
+    if matches!(state, Generics::Unknown) {
+        *state = match generics::supported(&f.language)
+            .then(|| generics::candidates(&f.language, &f.content))
+            .flatten()
+        {
+            Some(names) => Generics::Candidates((!names.is_empty()).then_some(names)),
+            None => Generics::Absent,
+        };
+    }
+    let candidate =
+        |names: &Option<HashSet<&[u8]>>| names.as_ref().is_none_or(|n| n.contains(name.as_bytes()));
+    match state {
+        Generics::Candidates(names) if candidate(names) => {
+            let scopes = generics::scopes(&f.path, &f.language, &f.content);
+            *state = Generics::Parsed(names.take(), scopes);
+        }
+        Generics::Parsed(names, _) if candidate(names) => {}
+        _ => return false,
+    }
+    let Generics::Parsed(_, scopes) = state else {
+        return false;
+    };
+    let (start, end) = (s.source_start_byte, s.source_end_byte);
+    let at = if start < end && end <= f.content.len() {
+        let short = s.name.as_bytes();
+        let offset = f.content[start..end]
+            .windows(short.len().max(1))
+            .position(|w| w == short);
+        generics::At::Byte(start + offset.unwrap_or(0))
+    } else {
+        generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
+    };
+    generics::binds(scopes, at, name)
+}
+
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut files: Vec<_> = inv
         .files
@@ -216,8 +268,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             )
         })
         .collect();
+    let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     for pass in 0..3 {
-        for (f, bindings) in files.iter().zip(&imports) {
+        for ((f, bindings), scopes) in files.iter().zip(&imports).zip(&mut scopes) {
             for s in &f.symbols {
                 if !matches!(s.kind.as_str(), "function" | "method")
                     && !(pass == 1 && s.kind == "component" && s.signature_types.is_some())
@@ -236,6 +289,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     qualified(&s.signature, bindings)
                 };
                 let mut visit = |name: &str, kind: &'static str, reason: &str| {
+                    if !test && !apex && type_parameter(f, s, name, scopes) {
+                        return;
+                    }
                     let target = if apex {
                         let owner = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
                         apex_types.find(owner, name).map(|to| {
@@ -379,3 +435,6 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
         emit(r)
     }
 }
+
+#[cfg(test)]
+mod tests;

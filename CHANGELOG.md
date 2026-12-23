@@ -234,6 +234,17 @@ auto-generated notes on
 
 ### Fixed
 
+- A type parameter no longer resolves to a repository type of the same
+  name. In `class Box<T> { get(): T }`, `get` used to get `USES_TYPE` and
+  `RETURNS_TYPE` edges to an unrelated class `T` elsewhere in the
+  repository. Parameters declared by the declaration itself or by one
+  enclosing it no longer produce these edges in TypeScript, Java, C#, Go,
+  Rust, Kotlin, Scala, C++, Swift and Python, including Go receivers such
+  as `Queue[K, V]` and Python `TypeVar` names. Go methods on generic types
+  are named after the receiver type: `func (q *Queue[K, V]) Push` is
+  `Queue.Push`, not `V.Push`, and `Box[T]` methods are `Box.Get`, not
+  `Box[T.Get`. Their symbol IDs change, so cached snapshots are rebuilt.
+
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls
   to functions that share a method’s name and constructors captured by
