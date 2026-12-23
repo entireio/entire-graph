@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "e58977766fb6",
+  "strategy": "manual-commit",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "rust/graph-core/src/edges/powershell.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/e5/8977766fb6/0/metadata.json",
+      "transcript": "/e5/8977766fb6/0/full.jsonl",
+      "compact_transcript": "/e5/8977766fb6/0/transcript.jsonl",
+      "content_hash": "/e5/8977766fb6/0/content_hash.txt",
+      "prompt": "/e5/8977766fb6/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 15167,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2994751,
+    "output_tokens": 3824,
+    "api_call_count": 23,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 1236,
+    "layers": {
+      "betterleaks": 34,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1202,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "d216062573ea4ee367caf50815f256115a17b9d4"
+  ]
+}
