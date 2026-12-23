@@ -13,11 +13,11 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Generated counts and language lists below reflect the Go engine.
+Generated counts and language lists below reflect the default Rust engine.
 
-- Supported language/filetype names: 185
+- Supported language/filetype names: 184
 - Semantic languages: 37
-- Inventory-only languages: 148
+- Inventory-only languages: 147
 
 ## Semantic Languages
 
@@ -73,7 +73,7 @@ idiomatic call site are pinned in `languageMatrix` with the reason. That list is
 enforced in both directions: a language going dark fails, and so does a fix
 landing without the audited gap being retired.
 
-With `ENTIRE_GRAPH_ENGINE=rust`, Luau (`.luau`) uses the Lua grammar, ArkTS
+By default, Luau (`.luau`) uses the Lua grammar, ArkTS
 (`.ets`) uses TypeScript, and CUDA (`.cu`, `.cuh`), Arduino (`.ino`) and Metal
 (`.metal`) use C++. The full profile reports syntax the host grammar rejects
 as a partial failure and keeps recovered symbols. Rust inventories Verilog
@@ -94,16 +94,14 @@ do not count as calls.
 
 ## Inventory-Only Languages
 
-The list below describes the Go engine. The Rust preview uses C++ for
-Arduino and Metal and adds Verilog to inventory coverage. The two lists
-at the end of this page record these differences.
+The Go fallback inventories Arduino and Metal separately and omits Verilog.
+It reports 185 languages, including 148 inventory-only languages.
 
 - ABAP
 - ANTLR
 - ActionScript
 - Agda
 - AppleScript
-- Arduino
 - Assembly
 - Astro
 - Augeas
@@ -179,7 +177,6 @@ at the end of this page record these differences.
 - Make
 - Markdown
 - Mermaid
-- Metal
 - Mint
 - MoonScript
 - Mustache
@@ -229,6 +226,7 @@ at the end of this page record these differences.
 - Thrift
 - Twig
 - V
+- Verilog
 - VCL
 - VHDL
 - Vala
@@ -246,12 +244,3 @@ at the end of this page record these differences.
 - jq
 - reStructuredText
 - sed
-
-## Additional Inventory Languages in the Rust Preview
-
-- Verilog
-
-## Inventory Languages Using a Host Grammar in the Rust Preview
-
-- Arduino
-- Metal

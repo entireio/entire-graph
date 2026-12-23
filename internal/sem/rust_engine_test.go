@@ -11,7 +11,7 @@ import (
 
 func TestEngineDialectRouting(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", "unavailable")
-	for _, engine := range []string{"go", "rust"} {
+	for _, engine := range []string{"", "go", "rust"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 		caps := Capabilities()
 		for _, tc := range []struct {
@@ -27,7 +27,7 @@ func TestEngineDialectRouting(t *testing.T) {
 			{".v", "V", "V"}, // Rust checks the contents before assigning Verilog.
 		} {
 			want := tc.goLang
-			if engine == "rust" {
+			if engine != "go" {
 				want = tc.rustLang
 			}
 			spec, ok := languageForPath("example" + tc.ext)
@@ -36,7 +36,7 @@ func TestEngineDialectRouting(t *testing.T) {
 			}
 		}
 		for lang, rustOnly := range map[string]bool{"Arduino": false, "Metal": false, "Verilog": true} {
-			if slices.Contains(caps.InventoryOnlyLanguages, lang) != (rustOnly == (engine == "rust")) {
+			if slices.Contains(caps.InventoryOnlyLanguages, lang) != (rustOnly == (engine != "go")) {
 				t.Errorf("%s: unexpected inventory tier for %s", engine, lang)
 			}
 		}

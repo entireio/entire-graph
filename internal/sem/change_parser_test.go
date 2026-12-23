@@ -113,10 +113,7 @@ func TestRustChangeParserGolden(t *testing.T) {
 }
 
 func TestRustChangeParserVerilog(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("requires Rust companion")
-	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	p, err := newChangeParser(t.Context(), time.Time{})
 	if err != nil {
 		t.Fatal(err)
