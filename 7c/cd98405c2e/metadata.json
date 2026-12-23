@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "7ccd98405c2e",
+  "strategy": "manual-commit",
+  "branch": "codex/3470-exit-codes",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "bench/memory/benchmarks/common/entire_client.py",
+    "internal/cli/argnorm.go",
+    "internal/cli/exitcodes_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/7c/cd98405c2e/0/metadata.json",
+      "transcript": "/7c/cd98405c2e/0/full.jsonl",
+      "compact_transcript": "/7c/cd98405c2e/0/transcript.jsonl",
+      "content_hash": "/7c/cd98405c2e/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 17909,
+    "cache_read_tokens": 5068895,
+    "output_tokens": 6979,
+    "api_call_count": 15
+  },
+  "redaction": {
+    "replacements": 20,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 18,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "81e307dd2d91bc1dde8b83db4fae3bf3a50d6db2"
+  ]
+}
