@@ -13,11 +13,11 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Default Go engine counts:
+Default Rust engine counts:
 
-- Supported language/filetype names: 185
-- Semantic languages: 37
-- Inventory-only languages: 148
+- Supported language/filetype names: 186
+- Semantic languages: 39
+- Inventory-only languages: 147
 
 ## Semantic Languages
 
@@ -25,6 +25,7 @@ Default Go engine counts:
 - C
 - C#
 - C++
+- COBOL
 - CUE
 - Clojure
 - ClojureScript
@@ -32,6 +33,7 @@ Default Go engine counts:
 - Elixir
 - Erlang
 - F#
+- Fortran
 - Go
 - Groovy
 - HCL
@@ -85,15 +87,10 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
 
-## Additional Semantic Languages in the Rust Preview
+## COBOL and Fortran
 
-- COBOL
-- Fortran
-
-Select the Rust companion with `ENTIRE_GRAPH_ENGINE=rust`. With a valid
-companion, the preview lists 186 languages and filetypes, including 39 semantic
-and 147 inventory-only. The default engine still inventories `.cob` files and
-reports `.f90` as unsupported.
+The default Rust engine indexes both languages. The legacy Go engine
+inventories `.cob` files and reports `.f90` as unsupported.
 
 COBOL (`.cbl`, `.cob`, `.cobol`, `.cpy`) indexes programs, procedure sections,
 paragraphs and copybooks. `COPY` imports a matching copybook file. A literal
@@ -136,7 +133,6 @@ ambiguous calls unresolved.
 - Brainfuck
 - Bundler
 - CMake
-- COBOL
 - CSS
 - Cabal
 - Ceylon

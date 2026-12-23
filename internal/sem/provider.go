@@ -55,7 +55,7 @@ const (
 	// all languages. Change it when corrections re-key existing symbols.
 	//
 	// Revision 33 invalidates cached Rust snapshots that list .cob files
-	// as inventory only or report Fortran as unsupported. The Rust preview
+	// as inventory only or report Fortran as unsupported. The Rust engine
 	// extracts COBOL and Fortran symbols and relations from unchanged source.
 	//
 	// Revision 19: the Rust preview now uses the same quoted and unnamed

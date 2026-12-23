@@ -24,7 +24,7 @@ func TestCOBOLFortranEngines(t *testing.T) {
 			writeFile(t, repo, filepath.Base(name), string(data))
 		}
 	}
-	for _, engine := range overlayEngines() {
+	for _, engine := range []string{"", "rust", "go"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
