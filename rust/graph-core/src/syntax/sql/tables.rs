@@ -15,9 +15,9 @@ pub(crate) fn declaration_text(signature: &str) -> std::borrow::Cow<'_, str> {
 pub(crate) struct Site {
     pub offset: usize,
     pub line: usize,
-    pub table: String,
+    pub table: Vec<String>,
     pub kind: &'static str,
-    pub alter: Option<String>,
+    pub alter: Option<Vec<String>>,
 }
 
 // Expose only static SQL in a quoted SQL/PLpgSQL routine, keeping file offsets
@@ -71,20 +71,20 @@ fn project_routine(block: &mut [u8]) {
 fn identifier(n: Node, src: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(n.text(src)).ok()?;
     Some(if text.starts_with(['"', '`']) {
-        text.trim_matches(['"', '`']).to_owned()
+        text.get(1..text.len() - 1)?.to_owned()
     } else {
         text.to_ascii_lowercase()
     })
 }
 
-fn object(n: Node, src: &[u8]) -> Option<String> {
+fn object(n: Node, src: &[u8]) -> Option<Vec<String>> {
     let parts: Vec<_> = n
         .children()
         .into_iter()
         .filter(|c| matches!(c.ty(), b"identifier" | b"literal"))
         .filter_map(|c| identifier(c, src))
         .collect();
-    (!parts.is_empty()).then(|| parts.join("."))
+    (!parts.is_empty()).then_some(parts)
 }
 
 fn reference_timeout(path: &str) -> Diagnostic {
@@ -164,9 +164,9 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
                     continue;
                 };
                 if kind == "sql_read"
-                    && aliases
-                        .iter()
-                        .any(|(start, _, name)| *start <= child.start() && *name == table)
+                    && aliases.iter().any(|(start, _, name)| {
+                        *start <= child.start() && table.len() == 1 && *name == table[0]
+                    })
                 {
                     continue;
                 }

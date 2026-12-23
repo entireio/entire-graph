@@ -3,41 +3,45 @@
 //! File endpoints own standalone statements, as for package initializers.
 use super::*;
 
-fn table_key(table: &Symbol) -> String {
-    // Only a quoted identifier in the declaration name preserves case.
-    // A column with the same spelling must not affect the table lookup.
+fn table_key(table: &Symbol) -> Vec<String> {
+    // Keep identifier boundaries until we emit evidence. "Sales.Orders"
+    // is one table name, distinct from a schema-qualified "Sales"."Orders".
     let signature = crate::syntax::sql_tables::declaration_text(&table.signature);
+    let fallback = || {
+        table
+            .qualified_name
+            .split('.')
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
     let Some(header) = re!(r"(?i)\btable\s+(?:if\s+not\s+exists\s+)?").find(&signature) else {
-        return table.qualified_name.to_ascii_lowercase();
+        return fallback();
     };
     let mut spelling = signature[header.end()..].trim_start();
-    table
-        .qualified_name
-        .split('.')
-        .map(|part| {
-            let quote = spelling.chars().next().filter(|c| matches!(c, '"' | '`'));
-            let token = spelling.trim_start_matches(['"', '`']);
-            spelling = token
-                .strip_prefix(part)
-                .unwrap_or_default()
-                .trim_start_matches(['"', '`'])
-                .trim_start()
-                .trim_start_matches('.')
-                .trim_start();
-            if quote.is_some() {
-                part.to_owned()
-            } else {
-                part.to_ascii_lowercase()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(".")
+    let mut parts = Vec::new();
+    loop {
+        let Some(token) = re!(r#"^(?:"(?:""|[^"])*"|`(?:``|[^`])*`|[^\s.("`]+)"#).find(spelling)
+        else {
+            return fallback();
+        };
+        let part = token.as_str();
+        parts.push(if part.starts_with(['"', '`']) {
+            part[1..part.len() - 1].to_owned()
+        } else {
+            part.to_ascii_lowercase()
+        });
+        let Some(next) = spelling[token.end()..].trim_start().strip_prefix('.') else {
+            break;
+        };
+        spelling = next.trim_start();
+    }
+    parts
 }
 
 #[derive(Default)]
 pub(super) struct Tables<'a> {
     // None means ambiguous. Do not guess a search_path across schema files.
-    names: HashMap<String, Option<&'a Symbol>>,
+    names: HashMap<Vec<String>, Option<&'a Symbol>>,
 }
 
 impl<'a> Tables<'a> {
@@ -68,10 +72,10 @@ impl<'a> Tables<'a> {
                 .or_insert((migration, Some(table)));
         }
         for (name, (_, candidate)) in definitions {
-            if let Some((_, short)) = name.rsplit_once('.') {
+            if name.len() > 1 {
                 index
                     .names
-                    .entry(short.into())
+                    .entry(name[name.len() - 1..].to_vec())
                     .and_modify(|s| *s = None)
                     .or_insert(candidate);
             }
@@ -126,7 +130,7 @@ impl<'a> Tables<'a> {
                 return;
             }
             let index = *seen.entry((from, &target.id)).or_insert_with(|| {
-                let qualified = site.table.contains('.');
+                let qualified = site.table.len() > 1;
                 edges.push(Relation {
                     record_type: "relation",
                     from_id: from.clone(),
@@ -151,7 +155,13 @@ impl<'a> Tables<'a> {
             });
             append_evidence(
                 &mut edges[index],
-                Evidence::new(site.kind, &f.path, site.line, site.line, &site.table),
+                Evidence::new(
+                    site.kind,
+                    &f.path,
+                    site.line,
+                    site.line,
+                    &site.table.join("."),
+                ),
             );
         })?;
         edges.into_iter().for_each(emit);
@@ -388,6 +398,31 @@ CREATE VIEW orders_view AS SELECT * FROM "Sales"."Orders";"#,
         assert!(edges
             .iter()
             .any(|e| e.from_id.ends_with(":orders_view") && e.to_id.ends_with(":Sales.Orders")));
+    }
+
+    #[test]
+    fn quoted_dots_are_not_schema_separators() {
+        let edges = dependencies(
+            true,
+            &[(
+                "dotted.sql",
+                r#"CREATE TABLE "Sales.Orders" (id int);
+CREATE VIEW matched AS SELECT * FROM "Sales.Orders";
+CREATE VIEW wrong_schema AS SELECT * FROM "Sales"."Orders";
+CREATE VIEW wrong_short AS SELECT * FROM "Orders";
+CREATE VIEW wrong_case AS SELECT * FROM "Sales.orders";"#,
+            )],
+        );
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert!(edges[0].from_id.ends_with(":matched"));
+        assert_eq!(edges[0].resolution, "name_only");
+    }
+
+    #[test]
+    fn backticks_are_case_sensitive_on_both_sides() {
+        let edges = dependencies(true, &[("quoted.sql", "CREATE TABLE `Accounts` (id int); CREATE VIEW matched AS SELECT * FROM `Accounts`; CREATE VIEW wrong AS SELECT * FROM accounts;")]);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert!(edges[0].from_id.ends_with(":matched"));
     }
 
     #[test]
