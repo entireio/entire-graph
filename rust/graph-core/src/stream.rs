@@ -415,15 +415,19 @@ fn level(fail: usize, n: usize, parsed: usize, syms: usize) -> &'static str {
 fn tier(l: &str) -> &'static str {
     if matches!(
         l,
-        "Go" | "JavaScript"
+        "Apex"
+            | "Go"
+            | "JavaScript"
             | "TypeScript"
             | "C"
             | "C++"
             | "Verilog"
             | "SystemVerilog"
             | "YAML"
+            | "Markdown"
             | "Rust"
             | "Python"
+            | "PowerShell"
             | "Protocol Buffers"
             | "Bash"
             | "Perl"
@@ -432,8 +436,12 @@ fn tier(l: &str) -> &'static str {
             | "Java"
             | "Ruby"
             | "SQL"
+            | "Solidity"
             | "Zsh"
             | "C#"
+            | "Razor"
+            | "Blade"
+            | "Liquid"
             | "CUE"
             | "Clojure"
             | "ClojureScript"
@@ -461,7 +469,8 @@ fn tier(l: &str) -> &'static str {
 fn eligible(l: &str) -> bool {
     !matches!(
         l,
-        "" | "Markdown"
+        "" | "Go Module"
+            | "Markdown"
             | "reStructuredText"
             | "Textile"
             | "TeX"
@@ -508,6 +517,12 @@ fn eligible(l: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn go_modules_are_inventory_only() {
+        assert!(!eligible("Go Module"));
+        assert!(eligible("Go"));
+    }
+
     #[test]
     fn escaped_strings_and_integral_confidence() {
         let mut out = Stream::new(Vec::new());

@@ -134,11 +134,19 @@ pub(crate) fn run() -> io::Result<()> {
                     symbols.push(row.restore());
                 }
             }
+            // Preserve frame order through the file response. An unclassified
+            // .cls has no public file record and must not enter any resolver.
+            let unclassified = !src.skip
+                && src.cached.is_none()
+                && src.language == "Apex"
+                && crate::syntax::apex::unrelated_class(&src.path, &content);
             inv.files.push(File {
                 symbols,
                 id: src.id,
                 path: src.path,
-                language: if src.skip || src.cached.is_some() {
+                language: if unclassified {
+                    String::new()
+                } else if src.skip || src.cached.is_some() {
                     src.language
                 } else {
                     crate::inventory::classify_content(&src.language, &content).to_owned()
@@ -146,7 +154,8 @@ pub(crate) fn run() -> io::Result<()> {
                 record_type: "file",
                 bytes: src.size,
                 content,
-                skip: src.skip || src.cached.is_some(),
+                skip: unclassified || (src.skip && src.cached.is_none()),
+                cached: src.cached.is_some(),
                 ..Default::default()
             });
         }
@@ -156,13 +165,25 @@ pub(crate) fn run() -> io::Result<()> {
     // parser was skipped. Diagnostics for cached parses stay with the host.
     for &index in &cached {
         let f = &mut inv.files[index];
-        f.skip = false;
+        // The host caches declarations, but command nodes belong to the source view.
+        if !syntax_only && f.language == "PowerShell" {
+            f.powershell = crate::parse(f).powershell;
+        }
         if f.language == "Vue" {
             let view = crate::fallback::vue::view(&f.content);
             f.content = view.script;
             f.script_sources = view.sources;
         }
         if !syntax_only {
+            if f.language == "Solidity" {
+                // Import bindings and call sites are private to the AST walk,
+                // outside the provider's cached declaration metadata.
+                let parsed = crate::syntax::solidity::parse(&f.path, &f.content);
+                f.solidity = parsed.solidity;
+                if f.solidity.is_none() {
+                    f.failures.extend(parsed.failures);
+                }
+            }
             crate::syntax::js_scopes::check_truncation(f);
             inv.failures.append(&mut f.failures);
         }
@@ -177,6 +198,13 @@ pub(crate) fn run() -> io::Result<()> {
     for f in &mut inv.files {
         if syntax_only {
             f.content = Vec::new();
+        }
+        if f.language.is_empty() {
+            row(
+                &mut out,
+                serde_json::json!({"id":f.id,"unclassified":true,"count":0}),
+            )?;
+            continue;
         }
         row(
             &mut out,
@@ -207,6 +235,7 @@ pub(crate) fn run() -> io::Result<()> {
             s.release_wire_fields();
         }
     }
+    inv.files.retain(|f| !f.language.is_empty());
     out.flush()?;
     let mut status = Ok(());
     let mut emit = |mut r: Relation| {

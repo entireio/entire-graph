@@ -3,6 +3,7 @@ package sem
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -55,8 +56,17 @@ class Child extends Base {
 	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Base._parseSync", "Base._parse") {
 		t.Fatalf("abstract declaration call target missing: %#v", relationsOfType(snapshot.Relations, "CALLS"))
 	}
-	if !hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Child._parse", "Base._parseSync", "name_only") {
-		t.Fatalf("polymorphic receiver call to inherited unique method missing: %#v", relationsOfType(snapshot.Relations, "CALLS"))
+	// Rust follows the lexical alias "const option = this" to Child and
+	// then to its base. Go keeps the original unique-name fallback.
+	wantResolution := "name_only"
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
+		wantResolution = "type_inferred"
+		if hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Child._parse", "Base._parseSync", "name_only") {
+			t.Fatal("unexpected name-only fallback for a typed alias of this")
+		}
+	}
+	if !hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Child._parse", "Base._parseSync", wantResolution) {
+		t.Fatalf("expected inherited call resolved via %s: %#v", wantResolution, relationsOfType(snapshot.Relations, "CALLS"))
 	}
 	for _, relation := range relationsOfType(snapshot.Relations, "CONSTRUCTS") {
 		if lastSegment(relation.FromID) == "_parseSync" && lastSegment(relation.ToID) == "input" {

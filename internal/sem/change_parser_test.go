@@ -113,10 +113,7 @@ func TestRustChangeParserGolden(t *testing.T) {
 }
 
 func TestRustChangeParserVerilog(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("requires Rust companion")
-	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	p, err := newChangeParser(t.Context(), time.Time{})
 	if err != nil {
 		t.Fatal(err)
@@ -127,6 +124,9 @@ func TestRustChangeParserVerilog(t *testing.T) {
 		if err != nil || language != tc.want {
 			t.Fatalf("got %q err=%v want %q", language, err, tc.want)
 		}
+	}
+	if _, language, status, err := p.parse(t.Context(), "broken.V", "module chip(input clk);"); err != nil || language != "Verilog" || !status.ParseError || status.Code != "E_PARSE_ERROR" {
+		t.Fatalf("incomplete module: language=%s status=%+v err=%v", language, status, err)
 	}
 	if err := p.finish(); err != nil {
 		t.Fatal(err)

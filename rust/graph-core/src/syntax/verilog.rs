@@ -5,58 +5,23 @@ use regex::bytes::Regex;
 use std::sync::LazyLock;
 
 // Comments, strings, numeric constants and continued macro definitions are
-// indivisible. V also has single-quoted strings, but HDL uses quotes in casts.
-fn lexer(v_strings: bool) -> Regex {
-    let quote = if v_strings {
-        r"|'(?:\\.|[^'\\\n])*'"
-    } else {
-        ""
-    };
-    Regex::new(&format!(
+// indivisible. HDL also uses apostrophes in casts.
+fn lexer() -> Regex {
+    Regex::new(
         r#"(?sx-u)
         //[^\n]*
         | /\*.*?(?:\*/|\z)
         | "(?:\\.|[^"\\])*(?:"|\z)
         | [0-9_]*'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_?]+
-        {quote}
         | `define\b(?:\\\r?\n|[^\n])*
         | [`$a-zA-Z_][\w$]*
         | \\\S+
+        | [0-9][\w$]*
         | ::
         | \S
-    "#
-    ))
+    "#,
+    )
     .unwrap()
-}
-
-// V also starts with "module name", but lacks a Verilog module header.
-pub(crate) fn is_hdl(src: &[u8]) -> bool {
-    static TOKEN: LazyLock<Regex> = LazyLock::new(|| lexer(true));
-    let mut words = TOKEN
-        .find_iter(src)
-        .map(|m| m.as_bytes())
-        .filter(|w| !w.starts_with(b"/*") && !w.starts_with(b"//"));
-    while let Some(word) = words.next() {
-        match word {
-            b"module" | b"macromodule" | b"primitive" => {
-                let mut name = words.next();
-                if matches!(name, Some(b"automatic" | b"static")) {
-                    name = words.next();
-                }
-                return name.is_some()
-                    && match words.next() {
-                        Some(b";" | b"(" | b"#") => true,
-                        Some(b"import") => words.next().is_some() && words.next() == Some(b"::"),
-                        _ => false,
-                    };
-            }
-            b"endpackage" | b"endfunction" | b"endtask" | b"endclass" | b"endinterface"
-            | b"`timescale" | b"`include" => return true,
-            b"fn" => return false,
-            _ => {}
-        }
-    }
-    false
 }
 
 #[derive(Clone, Copy)]
@@ -78,7 +43,7 @@ pub(crate) fn tokens(src: &[u8]) -> (Vec<Token<'_>>, bool) {
     let mut stack = Vec::new();
     let mut error = false;
     let (mut last, mut line) = (0, 1);
-    static TOKEN: LazyLock<Regex> = LazyLock::new(|| lexer(false));
+    static TOKEN: LazyLock<Regex> = LazyLock::new(lexer);
     for m in TOKEN.find_iter(src) {
         let text = std::str::from_utf8(m.as_bytes()).unwrap_or("?");
         if text.starts_with("/*") {
@@ -280,7 +245,10 @@ mod tests {
             "// module x; endmodule\nmodule main\nfn main() {}",
             "/* module fake; endmodule */\nconst s = 'module chip; endmodule'",
         ] {
-            assert!(!is_hdl(source.as_bytes()), "{source}");
+            assert!(
+                !crate::inventory::verilog_source(source.as_bytes()),
+                "{source}"
+            );
         }
         for source in [
             "module /* comment */ chip(input clk); endmodule",
@@ -289,7 +257,10 @@ mod tests {
             "primitive gate1(out,in); endprimitive",
             "task tick; endtask",
         ] {
-            assert!(is_hdl(source.as_bytes()), "{source}");
+            assert!(
+                crate::inventory::verilog_source(source.as_bytes()),
+                "{source}"
+            );
         }
     }
 

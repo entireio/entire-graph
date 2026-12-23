@@ -20,6 +20,7 @@ fn type_like(kind: &str) -> bool {
             | "record"
             | "object"
             | "protocol"
+            | "union"
     )
 }
 
@@ -113,7 +114,14 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         let [defs, decls] = counts[&(e.kind.as_str(), e.name.as_str())];
         if defs > 1 || e.bodyless && (defs + decls > 1 || lang == "C++") {
             id.push_str("#sig:");
-            id.push_str(&hash(&e.signature));
+            // Rendered Markdown titles preserve multiple spaces for links.
+            // Compound IDs still use their normalized signature.
+            let digest = if lang == "Markdown" && e.kind == "section" {
+                hash(&normalize(&e.signature))
+            } else {
+                hash(&e.signature)
+            };
+            id.push_str(&digest);
             let ord = ordinals.entry(id.clone()).or_default();
             *ord += 1;
             if *ord > 1 {
@@ -151,18 +159,55 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             lexical = open.last().copied();
             open.push(i);
         }
-        let owner = match parent(&e.name) {
-            Some(p) if !hdl => names.get(p).copied(),
-            // SystemVerilog permits definitions outside their class.
-            // Escaped identifiers may contain literal dots.
-            Some(p) if matches!(e.kind.as_str(), "function" | "task") && !e.name.contains('\\') => {
-                names
-                    .get(p)
-                    .copied()
-                    .filter(|&j| entities[j].kind == "class")
-                    .or(lexical)
-            }
-            _ => lexical,
+        let (owner, name) = if let Some(&owner) = file
+            .powershell
+            .as_ref()
+            .and_then(|script| script.owners.get(i))
+        {
+            // Remove only the enclosing declaration's qualification. Both
+            // the command itself and its parent can contain literal dots.
+            let name = owner
+                .and_then(|j| {
+                    e.name
+                        .strip_prefix(entities[j].name.as_str())?
+                        .strip_prefix('.')
+                })
+                .unwrap_or(&e.name);
+            (owner, name)
+        } else if lang == "Blade" && e.kind == "document" {
+            // Keep the inventory compound ID and display the view name,
+            // including literal dots preceding the compound extension.
+            let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
+            (lexical, view)
+        } else if matches!(lang.as_str(), "Go Module" | "Markdown") {
+            // Dots are literal in module paths and headings. Markdown
+            // sections follow their lexical nesting.
+            (lexical, e.name.as_str())
+        } else if hdl {
+            let owner = match parent(&e.name) {
+                // SystemVerilog permits definitions outside their class.
+                // Escaped identifiers may contain literal dots.
+                Some(p)
+                    if matches!(e.kind.as_str(), "function" | "task") && !e.name.contains('\\') =>
+                {
+                    names
+                        .get(p)
+                        .copied()
+                        .filter(|&j| entities[j].kind == "class")
+                        .or(lexical)
+                }
+                _ => lexical,
+            };
+            let name = owner
+                .and_then(|j| e.name.strip_prefix(&entities[j].name)?.strip_prefix('.'))
+                .unwrap_or(&e.name);
+            (owner, name)
+        } else {
+            let owner = match parent(&e.name) {
+                Some(p) => names.get(p).copied(),
+                None => lexical,
+            };
+            (owner, e.name.rsplit('.').next().unwrap())
         };
         let container_id = owner
             .map(|j| {
@@ -172,13 +217,6 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                     .clone()
             })
             .unwrap_or_default();
-        let name = if hdl {
-            owner
-                .and_then(|j| e.name.strip_prefix(&entities[j].name)?.strip_prefix('.'))
-                .unwrap_or(&e.name)
-        } else {
-            e.name.rsplit('.').next().unwrap()
-        };
         let aliases = if !matches!(lang.as_str(), "C" | "C++") {
             Vec::new()
         } else if type_like(&e.kind) {
@@ -309,11 +347,12 @@ fn emit_structure(
         ..Default::default()
     });
     if !container.is_empty() {
-        let reason = if syntax_only || parent(&s.qualified_name).is_some() {
-            "symbol qualified name is nested in container"
-        } else {
-            "symbol is lexically nested in container"
-        };
+        let reason =
+            if f.language != "Markdown" && (syntax_only || parent(&s.qualified_name).is_some()) {
+                "symbol qualified name is nested in container"
+            } else {
+                "symbol is lexically nested in container"
+            };
         emit(Relation {
             from_id: container.into(),
             to_id: s.id.clone(),

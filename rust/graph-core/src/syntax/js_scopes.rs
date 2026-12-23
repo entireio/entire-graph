@@ -49,7 +49,7 @@ fn scope_truncated(file: &File) -> Option<bool> {
     let mut src = Cow::Borrowed(file.content.as_slice());
     let grammar = unsafe {
         match file.path.rsplit('.').next()?.to_ascii_lowercase().as_str() {
-            "ts" | "vue" => {
+            "ets" | "ts" | "mts" | "cts" | "vue" => {
                 src = Cow::Owned(super::mask::typescript(&src, false));
                 tree_sitter_typescript()
             }
@@ -348,9 +348,50 @@ impl ScopedUse {
     }
 }
 
+// Fast scans still resolve bare import collisions, but only the full
+// receiver pass consumes writes, nested shadows and exported instances.
+#[derive(Clone, Copy)]
+pub(crate) struct ScopeRequest<'a> {
+    pub collisions: &'a HashSet<&'a str>,
+    pub aliases: bool,
+    pub receivers: bool,
+    pub instances: bool,
+}
+impl<'a> ScopeRequest<'a> {
+    fn bare(collisions: &'a HashSet<&'a str>) -> Self {
+        Self {
+            collisions,
+            aliases: false,
+            receivers: false,
+            instances: false,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ExportSummary {
+    pub(crate) instances: Vec<(String, String)>,
+    // Only direct methods surviving the final object write are callable
+    // through a whole-module require. Keep positions, not syntax trees.
+    pub(crate) commonjs_object: Option<HashSet<usize>>,
+    pub(crate) replaced_methods: Vec<usize>,
+}
+
+pub(crate) struct AliasBinding {
+    pub this_owner: Option<usize>,
+    pub scope: std::ops::Range<usize>,
+    pub initialized: usize,
+    pub ty: String,
+}
+
 #[derive(Default)]
 pub(crate) struct Scan {
+    pub(crate) aliases: HashMap<String, Vec<AliasBinding>>,
+    pub(crate) dynamic_this: HashSet<usize>,
     pub(crate) renders: Vec<Render>,
+    pub(crate) exports: ExportSummary,
+    shadows: HashMap<String, Vec<Span>>,
+    requires: HashMap<String, Vec<(Span, usize)>>,
     pub(crate) bare: HashMap<String, HashMap<String, ScopedUse>>,
     pub(crate) namespace: HashMap<String, String>,
     pub(crate) calls: HashMap<String, BTreeSet<String>>,
@@ -370,6 +411,7 @@ impl Span {
 
 #[derive(Clone)]
 struct Context {
+    this_owner: Option<usize>,
     lexical: Span,
     function: Span,
     prefix: String,
@@ -516,6 +558,20 @@ fn jsx_imports<'a>(
     }
 }
 
+fn write_target(n: Node) -> Option<Node> {
+    let mut target = match n.ty() {
+        b"assignment_expression" | b"augmented_assignment_expression" | b"for_in_statement" => {
+            n.field(b"left")
+        }
+        b"update_expression" => n.field(b"argument"),
+        _ => return None,
+    };
+    while let Some(value) = target.filter(|n| n.ty() == b"parenthesized_expression") {
+        target = value.children().into_iter().next();
+    }
+    target
+}
+
 // A conditional or captured write may replace an exposed callable. Use the
 // binding pattern so property writes cannot invalidate the receiver itself.
 pub(super) fn remove_reassigned(body: Node, src: &[u8], locals: &mut HashMap<String, usize>) {
@@ -527,17 +583,9 @@ pub(super) fn remove_reassigned(body: Node, src: &[u8], locals: &mut HashMap<Str
             break;
         }
         stack.extend(n.children());
-        let mut target = match n.ty() {
-            b"assignment_expression" | b"augmented_assignment_expression" | b"for_in_statement" => {
-                n.field(b"left")
-            }
-            b"update_expression" => n.field(b"argument"),
-            _ => continue,
+        let Some(target) = write_target(n) else {
+            continue;
         };
-        while let Some(value) = target.filter(|n| n.ty() == b"parenthesized_expression") {
-            target = value.children().into_iter().next();
-        }
-        let Some(target) = target else { continue };
         bindings(src, Some(target), Span::new(n), &mut names);
         for (name, _, _) in names.drain(..) {
             if !locals.contains_key(name) {
@@ -557,10 +605,16 @@ pub(super) fn remove_reassigned(body: Node, src: &[u8], locals: &mut HashMap<Str
 // Collect shadows before resolving any write, including declarations below
 // the assignment. A var belongs to its function, not the nearest block.
 fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
-    let outer = Span::new(body);
+    // A nested function can start at byte zero of the program.
+    let outer = if body.ty() == b"program" {
+        Span(-1, src.len())
+    } else {
+        Span::new(body)
+    };
     let mut stack = vec![(
         body,
         Context {
+            this_owner: None,
             lexical: outer,
             function: outer,
             prefix: String::new(),
@@ -628,6 +682,14 @@ impl Context {
                     hidden.push((text(src, id), Span::new(n), Some(n.start())));
                 }
             }
+            // Field initializers have the receiver of the instance (or
+            // class for static fields). An arrow inherits that receiver.
+            b"field_definition" | b"public_field_definition" | b"class_static_block" => {
+                self.this_owner = Some(n.start());
+                if n.ty() == b"class_static_block" {
+                    self.function = Span::new(n);
+                }
+            }
             b"lexical_declaration" => return Binding::Variables(self.lexical),
             b"variable_declaration" => return Binding::Variables(self.function),
             b"for_in_statement" => {
@@ -658,6 +720,11 @@ impl Context {
                 | b"arrow_function"
                 | b"method_definition"
         ) {
+            // An arrow captures the current this. Ordinary functions get
+            // their receiver at invocation, even inside a class method.
+            if n.ty() != b"arrow_function" {
+                self.this_owner = (n.ty() == b"method_definition").then(|| n.start());
+            }
             self.function = Span::new(n);
             bindings(
                 src,
@@ -762,8 +829,15 @@ impl<'a> InlineBindings<'a> {
         let mut parser = Parser::new(unsafe { tree_sitter_typescript() });
         let tree = parser.parse(&super::mask::typescript(src, false))?;
         let root = unsafe { ts_tree_root_node(tree.0) };
-        let mut scopes =
-            LexicalScopes::collect::<INLINE>(root, src, None, None, None, false, &HashSet::new());
+        let mut scopes = LexicalScopes::collect::<INLINE>(
+            root,
+            src,
+            None,
+            None,
+            None,
+            false,
+            ScopeRequest::bare(&HashSet::new()),
+        );
         if scopes.truncated {
             return None;
         }
@@ -798,12 +872,16 @@ impl<'a> InlineBindings<'a> {
 }
 
 struct LexicalScopes<'a> {
+    requires: HashMap<String, Vec<(Span, usize)>>,
     namespaces: Vec<Namespace>,
+    initializers: HashMap<usize, (usize, &'a str, Option<usize>)>,
+    dynamic_this: HashSet<usize>,
     hidden: Vec<(&'a str, Span, Option<usize>)>,
     declarations: Vec<(&'a str, String, Span, usize)>,
     template_refs: HashMap<(&'a str, Span), (usize, &'a str)>,
     calls: Vec<(usize, Vec<&'a str>, bool)>,
     bare: Vec<(&'a str, usize)>,
+    writes: Vec<(&'a str, Span, Option<usize>)>,
     inline_calls: HashSet<usize>,
     imports: HashMap<&'a str, Vec<(&'a str, &'a str)>>,
     methods: HashMap<(usize, String), Option<usize>>,
@@ -820,26 +898,32 @@ impl<'a> LexicalScopes<'a> {
         ref_scope: Option<Span>,
         mut specs: Option<&mut specs::Specs>,
         jsx: bool,
-        collisions: &HashSet<&str>,
+        request: ScopeRequest<'_>,
     ) -> Self {
+        let collisions = request.collisions;
         let scope = Span(-1, src.len());
         let mut stack = vec![(
             root,
             root,
             0,
             Context {
+                this_owner: None,
                 lexical: scope,
                 function: scope,
                 prefix: String::new(),
             },
         )];
         let mut namespaces = Vec::new();
+        let mut initializers = HashMap::new();
+        let mut requires = HashMap::<String, Vec<_>>::new();
+        let mut dynamic_this = HashSet::new();
         let mut hidden = Vec::new();
         let mut truncated = false;
         let mut template_refs = HashMap::new();
         let mut declarations = Vec::new();
         let mut calls = Vec::new();
         let mut bare = vec![];
+        let mut writes = vec![];
         let mut inline_calls = HashSet::new();
         let mut imports = HashMap::new();
         let mut methods = HashMap::new();
@@ -849,6 +933,14 @@ impl<'a> LexicalScopes<'a> {
             if depth >= super::LIMIT {
                 truncated = true;
                 continue;
+            }
+            if request.aliases && n.ty() == b"this" && ctx.this_owner.is_none() {
+                dynamic_this.insert(n.start());
+            }
+            if request.receivers {
+                if let Some(target) = write_target(n) {
+                    bindings(src, Some(target), Span::new(target), &mut writes);
+                }
             }
             if let Some(stores) = stores.as_deref_mut() {
                 stores.visit(n, parent, src);
@@ -909,9 +1001,67 @@ impl<'a> LexicalScopes<'a> {
                                 if jsx {
                                     jsx_methods(*child, child.field(b"value"), &mut methods, src);
                                 }
-                                hidden.push((text(src, id), scope, Some(child.start())));
+                                if request.aliases && scope.0 >= 0 {
+                                    if let Some(value) = child.field(b"value") {
+                                        let ty = match value.ty() {
+                                            b"this" if n.text(src).starts_with(b"const") => {
+                                                Some("this")
+                                            }
+                                            b"new_expression" => value
+                                                .field(b"constructor")
+                                                .filter(|n| n.ty() == b"identifier")
+                                                .map(|n| text(src, n)),
+                                            _ => None,
+                                        };
+                                        if let Some(ty) = ty {
+                                            initializers.insert(
+                                                child.start(),
+                                                (child.end(), ty, ctx.this_owner),
+                                            );
+                                        }
+                                    }
+                                }
+                                let local = text(src, id);
+                                if request.receivers
+                                    && collisions.contains(local)
+                                    && child.field(b"value").is_some_and(|value| {
+                                        let call = if value.ty() == b"await_expression" {
+                                            value.child(b"call_expression")
+                                        } else {
+                                            Some(value)
+                                        };
+                                        call.filter(|c| c.ty() == b"call_expression")
+                                            .and_then(|c| c.field(b"function"))
+                                            .is_some_and(|f| text(src, f) == "require")
+                                    })
+                                {
+                                    requires
+                                        .entry(local.into())
+                                        .or_default()
+                                        .push((scope, child.end()));
+                                }
+                                hidden.push((local, scope, Some(child.start())));
                             } else {
+                                let first = hidden.len();
                                 bindings(src, name, scope, &mut hidden);
+                                if name.is_some_and(|n| n.ty() == b"object_pattern")
+                                    && child
+                                        .field(b"value")
+                                        .filter(|v| v.ty() == b"await_expression")
+                                        .and_then(|v| {
+                                            v.children()
+                                                .into_iter()
+                                                .find(|n| n.ty() == b"call_expression")
+                                        })
+                                        .and_then(|v| v.field(b"function"))
+                                        .is_some_and(|n| n.ty() == b"import")
+                                {
+                                    // Retain the declaration offset so a destructured
+                                    // import can resolve only in its lexical scope.
+                                    for (_, _, decl) in &mut hidden[first..] {
+                                        *decl = Some(child.start());
+                                    }
+                                }
                             }
                             if ref_scope.is_some_and(|body| scope.0 < 0 || scope == body) {
                                 if let Some(id) = name.filter(|id| id.ty() == b"identifier") {
@@ -993,12 +1143,16 @@ impl<'a> LexicalScopes<'a> {
             );
         }
         Self {
+            requires,
             namespaces,
+            initializers,
+            dynamic_this,
             hidden,
             declarations,
             template_refs,
             calls,
             bare,
+            writes,
             inline_calls,
             imports,
             methods,
@@ -1010,6 +1164,285 @@ impl<'a> LexicalScopes<'a> {
 }
 
 impl Scan {
+    pub(crate) fn needs_instances(file: &File) -> bool {
+        if !matches!(file.language.as_str(), "JavaScript" | "TypeScript") {
+            return false;
+        }
+        // Local export clauses and CommonJS objects may have no exported
+        // variable symbol. Test the raw bytes without decoding the file.
+        static NEW: std::sync::LazyLock<regex::bytes::Regex> =
+            std::sync::LazyLock::new(|| regex::bytes::Regex::new(r"(?-u:\bnew\b)").unwrap());
+        static EXPORT: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+            regex::bytes::Regex::new(
+                r"(?-u:\bexport(?:\s*\{|\s+default\b|\s+const\b|\s*/)|\bmodule\s*\.\s*exports\b)",
+            )
+            .unwrap()
+        });
+        // Even without a constructor, a CommonJS object literal exposes
+        // module members, not methods belonging to a private class.
+        static OBJECT: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+            regex::bytes::Regex::new(r"(?-u:\bmodule\s*\.\s*exports\s*=\s*(?:\{|/))").unwrap()
+        });
+        if NEW.is_match(&file.content) {
+            EXPORT.is_match(&file.content)
+        } else {
+            OBJECT.is_match(&file.content)
+        }
+    }
+
+    pub(crate) fn shadows_receiver(&self, name: &str, at: usize) -> bool {
+        self.shadows
+            .get(name)
+            .is_some_and(|ranges| ranges.iter().any(|range| range.contains(at)))
+    }
+
+    // A require can be local to a function. Its own declaration is also
+    // recorded as a shadow, so only narrower bindings hide that require.
+    pub(crate) fn require_visible(&self, name: &str, at: usize) -> bool {
+        let Some((scope, ready)) = self.requires.get(name).and_then(|entries| {
+            entries
+                .iter()
+                .filter(|(span, _)| span.contains(at))
+                .max_by_key(|(span, _)| span.0)
+        }) else {
+            return false;
+        };
+        at >= *ready
+            && !self.shadows.get(name).is_some_and(|shadows| {
+                shadows
+                    .iter()
+                    .any(|other| other.0 > scope.0 && other.contains(at))
+            })
+    }
+
+    // The same module-level constructor can produce different instances
+    // before and after a write. Keep an unknown object after a write so
+    // the namespace fallback cannot invent a method on the exporter.
+    fn instances(root: Node, src: &[u8], shadowed: impl Fn(&str, usize) -> bool) -> ExportSummary {
+        let mut candidates = HashMap::new();
+        let mut exported = HashMap::new();
+        let mut common = HashMap::new();
+        let mut object_export = false;
+        let mut methods = HashMap::new();
+        let mut replaced_methods = Vec::new();
+        let constructor = |value: Node| {
+            if value.ty() != b"new_expression" {
+                return None;
+            }
+            let ctor = value
+                .field(b"constructor")
+                .filter(|n| n.ty() == b"identifier")?;
+            let ty = text(src, ctor);
+            Some(if shadowed(ty, ctor.start()) { "" } else { ty })
+        };
+        let module_exports = |n: Node| {
+            n.ty() == b"member_expression"
+                && n.field(b"object").is_some_and(|o| text(src, o) == "module")
+                && n.field(b"property")
+                    .is_some_and(|p| text(src, p) == "exports")
+        };
+        for stmt in root.children() {
+            let export = stmt.ty() == b"export_statement";
+            let decl = if !export {
+                stmt
+            } else if let Some(decl) = stmt.field(b"declaration") {
+                decl
+            } else {
+                // A re-export with a source refers to a different module,
+                // even when this file defines the same local spelling.
+                if stmt.field(b"source").is_some() || text(src, stmt).starts_with("export type ") {
+                    continue;
+                }
+                if let Some(id) = stmt.field(b"value").filter(|n| n.ty() == b"identifier") {
+                    exported.insert("default", text(src, id));
+                }
+                for clause in stmt
+                    .children()
+                    .into_iter()
+                    .filter(|n| n.ty() == b"export_clause")
+                {
+                    for item in clause.children() {
+                        let Some(local) = item.field(b"name").filter(|n| n.ty() == b"identifier")
+                        else {
+                            continue;
+                        };
+                        if src[item.start()..local.start()]
+                            .trim_ascii()
+                            .starts_with(b"type")
+                        {
+                            continue;
+                        }
+                        let public = item.field(b"alias").unwrap_or(local);
+                        exported.insert(text(src, public), text(src, local));
+                    }
+                }
+                continue;
+            };
+            if decl.ty() == b"lexical_declaration" && text(src, decl).starts_with("const") {
+                for item in decl.children() {
+                    let Some(id) = item.field(b"name").filter(|n| n.ty() == b"identifier") else {
+                        continue;
+                    };
+                    let Some(ty) = item.field(b"value").and_then(constructor) else {
+                        continue;
+                    };
+                    let name = text(src, id);
+                    candidates.insert(name, ty);
+                    if export {
+                        exported.insert(name, name);
+                    }
+                }
+            } else if stmt.ty() == b"expression_statement" {
+                for expr in stmt.children() {
+                    let target = if expr.ty() == b"unary_expression"
+                        && text(src, expr).starts_with("delete")
+                    {
+                        expr.field(b"argument")
+                    } else {
+                        write_target(expr)
+                    };
+                    let Some(left) = target else { continue };
+                    let right = expr
+                        .field(b"right")
+                        .filter(|_| expr.ty() == b"assignment_expression");
+                    let whole = module_exports(left);
+                    if whole {
+                        common.clear();
+                        methods.clear();
+                        object_export = right.is_some_and(|n| n.ty() == b"object");
+                    }
+                    if !object_export
+                        || !whole && !left.field(b"object").is_some_and(module_exports)
+                    {
+                        continue;
+                    }
+                    // Preserve the unknown marker when a later write makes a
+                    // previously known instance unsafe to resolve.
+                    let mut write = |key: Option<Node>, value: Option<Node>| {
+                        let key = key.and_then(|k| match k.ty() {
+                            b"property_identifier" | b"shorthand_property_identifier" => {
+                                Some(text(src, k))
+                            }
+                            b"string" => Some(text(src, k).trim_matches(['\'', '"'])),
+                            _ => None,
+                        });
+                        let Some(key) = key else {
+                            common.values_mut().for_each(|ty| *ty = "");
+                            methods.clear();
+                            return;
+                        };
+                        methods.remove(key);
+                        if let Some(method) = value.filter(|n| n.ty() == b"method_definition") {
+                            // Accessors declare values, not callable properties.
+                            if !method
+                                .all_children()
+                                .iter()
+                                .any(|n| matches!(n.ty(), b"get" | b"set"))
+                            {
+                                methods.insert(key, method.start());
+                            }
+                        }
+                        let ty = value.and_then(|v| match v.ty() {
+                            b"identifier" | b"shorthand_property_identifier" => {
+                                candidates.get(text(src, v)).copied()
+                            }
+                            _ => constructor(v),
+                        });
+                        if let Some(ty) = ty {
+                            common.insert(key, ty);
+                        } else if let Some(previous) = common.get_mut(key) {
+                            *previous = "";
+                        }
+                    };
+                    if whole {
+                        for property in right.unwrap().children() {
+                            match property.ty() {
+                                b"shorthand_property_identifier" => {
+                                    write(Some(property), Some(property))
+                                }
+                                b"spread_element" => write(None, None),
+                                b"pair" => write(property.field(b"key"), property.field(b"value")),
+                                b"method_definition" => {
+                                    // If exports is later replaced by a class or instance,
+                                    // the direct require path must not revive stale methods.
+                                    replaced_methods.push(property.start());
+                                    write(property.field(b"name"), Some(property))
+                                }
+                                _ => {}
+                            }
+                        }
+                    } else {
+                        write(
+                            left.field(b"property").or_else(|| left.field(b"index")),
+                            right,
+                        );
+                    }
+                }
+            }
+        }
+        let mut instances = Vec::new();
+        for (key, name) in exported {
+            if let Some(ty) = candidates.get(name) {
+                instances.push((key.to_owned(), (*ty).to_owned()));
+            }
+        }
+        instances.extend(
+            common
+                .into_iter()
+                .map(|(key, ty)| (key.to_owned(), ty.to_owned())),
+        );
+        ExportSummary {
+            instances,
+            commonjs_object: object_export.then(|| methods.into_values().collect()),
+            replaced_methods: if object_export {
+                Vec::new()
+            } else {
+                replaced_methods
+            },
+        }
+    }
+
+    // Most candidate exporters have no top-level instance. Check the root
+    // first, walking the scope tree only if a constructor can be affected by
+    // an earlier write. Never retain file-local scopes in the summary.
+    pub(crate) fn export_summary(
+        file: &File,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+    ) -> Option<ExportSummary> {
+        let tree = Self::scope_tree(file, budget, failures)?;
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        let src = &file.content;
+        let writes = std::cell::OnceCell::new();
+        Some(Self::instances(root, src, |name, at| {
+            let writes = writes.get_or_init(|| {
+                let mut first = HashMap::new();
+                let mut stack = vec![root];
+                let mut names = vec![];
+                let mut shadows = None;
+                while let Some(node) = stack.pop() {
+                    stack.extend(node.children());
+                    let Some(target) = write_target(node) else {
+                        continue;
+                    };
+                    bindings(src, Some(target), Span::new(target), &mut names);
+                    for (key, _, _) in names.drain(..) {
+                        let inner = shadows.get_or_insert_with(|| nested_bindings(root, src));
+                        if !inner
+                            .get(key)
+                            .is_some_and(|ranges| ranges.iter().any(|s| s.contains(target.start())))
+                        {
+                            let pos = first.entry(key).or_insert(target.start());
+                            *pos = (*pos).min(target.start());
+                        }
+                    }
+                }
+                first
+            });
+            writes.get(name).is_some_and(|&pos| pos < at)
+        }))
+    }
+
     pub(crate) fn is_jsx(file: &File) -> bool {
         file.path.rsplit_once('.').is_some_and(|(_, ext)| {
             ext.eq_ignore_ascii_case("jsx") || ext.eq_ignore_ascii_case("tsx")
@@ -1052,23 +1485,17 @@ impl Scan {
         let masked = if flow {
             Some(super::flow::mask(src))
         } else {
-            (file.language == "Vue" || file.path.ends_with(".ts"))
+            (file.language == "Vue" || (file.language == "TypeScript" && !Self::is_jsx(file)))
                 .then(|| super::mask::typescript(src, false))
         };
         parser.parse(masked.as_deref().unwrap_or(src))
     }
 
-    pub(crate) fn new(
+    fn scope_tree(
         file: &File,
-        collisions: &HashSet<&str>,
         budget: Option<&(u64, String)>,
         failures: &mut Vec<crate::model::Diagnostic>,
-        mut stores: Option<&mut stores::Stores>,
-        mut specs: Option<&mut specs::Specs>,
-        mut vue: Option<&mut VueScript>,
-    ) -> Option<Self> {
-        let src = &file.content;
-        let jsx = Self::is_jsx(file);
+    ) -> Option<super::Tree> {
         let Some(tree) = Self::parse_tree(file, budget.map(|(micros, _)| *micros)) else {
             let duration = budget.map_or("5s", |(_, label)| label.as_str());
             let mut d = super::diagnostic(
@@ -1080,6 +1507,21 @@ impl Scan {
             failures.push(d);
             return None;
         };
+        Some(tree)
+    }
+
+    pub(crate) fn new(
+        file: &File,
+        request: ScopeRequest<'_>,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+        mut stores: Option<&mut stores::Stores>,
+        mut specs: Option<&mut specs::Specs>,
+        mut vue: Option<&mut VueScript>,
+    ) -> Option<Self> {
+        let src = &file.content;
+        let jsx = Self::is_jsx(file);
+        let tree = Self::scope_tree(file, budget, failures)?;
         let root = unsafe { ts_tree_root_node(tree.0) };
         let mut setup = None;
         if let Some(script) = vue.as_deref_mut() {
@@ -1119,12 +1561,16 @@ impl Scan {
                 .unwrap_or(Span(-1, src.len()))
         });
         let LexicalScopes {
+            requires,
+            initializers,
+            dynamic_this,
             namespaces,
             mut hidden,
             declarations,
             template_refs,
             calls,
             bare,
+            writes,
             imports,
             methods,
             signatures,
@@ -1137,9 +1583,98 @@ impl Scan {
             ref_scope,
             specs.as_deref_mut(),
             jsx,
-            collisions,
+            request,
         );
+        let mut result = Self {
+            requires,
+            ..Default::default()
+        };
+        let ScopeRequest {
+            aliases,
+            receivers,
+            instances,
+            collisions,
+        } = request;
+        if aliases {
+            result.dynamic_this = dynamic_this;
+            let names = hidden
+                .iter()
+                .filter_map(|&(name, _, pos)| {
+                    (initializers.get(&pos?)?.1 == "this").then_some(name)
+                })
+                .collect::<HashSet<_>>();
+            // Include untyped locals and parameters: they hide an alias even
+            // though they cannot supply a replacement receiver type.
+            for (name, scope, pos) in hidden.iter().copied().chain(
+                declarations
+                    .iter()
+                    .map(|&(name, _, scope, start)| (name, scope, Some(start))),
+            ) {
+                if scope.0 < 0 || !names.contains(name) {
+                    continue;
+                }
+                let (initialized, ty, this_owner) = pos
+                    .and_then(|p| initializers.get(&p).copied())
+                    .unwrap_or_default();
+                result
+                    .aliases
+                    .entry(name.to_owned())
+                    .or_default()
+                    .push(AliasBinding {
+                        this_owner,
+                        scope: scope.0 as usize..scope.1,
+                        initialized,
+                        ty: ty.to_owned(),
+                    });
+            }
+            for entries in result.aliases.values_mut() {
+                entries.sort_by_key(|entry| entry.scope.start);
+            }
+        }
+        if receivers {
+            // A module-level require itself binds the import. Only inner
+            // declarations hide it. Record writes after collecting shadows.
+            let locals = hidden.iter().map(|&(name, scope, _)| (name, scope)).chain(
+                declarations
+                    .iter()
+                    .map(|&(name, _, scope, _)| (name, scope)),
+            );
+            for (name, scope) in locals {
+                if scope.0 >= 0 && (instances || collisions.contains(name)) {
+                    result
+                        .shadows
+                        .entry(name.to_owned())
+                        .or_default()
+                        .push(scope);
+                }
+            }
+            for (name, span, _) in writes {
+                if (instances || collisions.contains(name))
+                    && !result.shadows_receiver(name, span.0 as usize)
+                {
+                    result
+                        .shadows
+                        .entry(name.to_owned())
+                        .or_default()
+                        .push(Span(span.0, src.len()));
+                }
+            }
+            if instances {
+                result.exports =
+                    Self::instances(root, src, |name, at| result.shadows_receiver(name, at));
+                result
+                    .shadows
+                    .retain(|name, _| collisions.contains(name.as_str()));
+                result.shadows.shrink_to_fit();
+            }
+        }
         if bare.is_empty()
+            && (!receivers || collisions.is_empty())
+            && result.aliases.is_empty()
+            && result.dynamic_this.is_empty()
+            && result.shadows.is_empty()
+            && result.exports.instances.is_empty()
+            && result.exports.commonjs_object.is_none()
             && namespaces.is_empty()
             && renders.is_empty()
             && stores.is_none()
@@ -1307,7 +1842,6 @@ impl Scan {
             }
             Some(path)
         };
-        let mut result = Self::default();
         for (pos, line, parts) in renders {
             let root = parts[0];
             let matches = hidden.iter().chain(&merged).filter(|(name, scope, decl)| {
@@ -1458,6 +1992,172 @@ impl Scan {
 mod tests {
     use super::*;
     #[test]
+    fn exporter_summary_omits_nested_receivers_and_preserves_write_order() {
+        let source = format!("function reset(Worker){{ Worker = Other; }}\nexport const before = new Worker();\nWorker = Other;\nexport const after = new Worker();\n{}", "function helper(){ let local = new Other(); }\n".repeat(500));
+        let file = File {
+            path: "demo.js".into(),
+            language: "JavaScript".into(),
+            content: source.into_bytes(),
+            ..Default::default()
+        };
+        let mut summary = Scan::export_summary(&file, None, &mut vec![]).unwrap();
+        summary.instances.sort();
+        assert_eq!(
+            summary.instances,
+            [
+                ("after".to_owned(), String::new()),
+                ("before".to_owned(), "Worker".to_owned()),
+            ]
+        );
+        assert!(summary.commonjs_object.is_none());
+    }
+
+    #[test]
+    fn class_field_and_static_block_this_owners() {
+        let source = "class Job { static { const that = this; that.hit(); } }";
+        for (language, path) in [("JavaScript", "job.js"), ("TypeScript", "job.ts")] {
+            let file = File {
+                path: path.into(),
+                language: language.into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let scan = Scan::new(
+                &file,
+                ScopeRequest {
+                    aliases: true,
+                    ..ScopeRequest::bare(&HashSet::new())
+                },
+                None,
+                &mut vec![],
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(scan.aliases["that"][0].this_owner, source.find("static"));
+            assert!(scan.dynamic_this.is_empty());
+        }
+    }
+
+    #[test]
+    fn non_full_scans_skip_instances_and_receiver_shadows() {
+        let file = File {
+            path: "api.js".into(),
+            id: "api".into(),
+            language: "JavaScript".into(),
+            content: b"export const client = new Worker(); function f(){ let Worker; Worker(); }"
+                .to_vec(),
+            ..Default::default()
+        };
+        assert!(Scan::needs_instances(&file));
+        let collisions = HashSet::from(["Worker"]);
+        let run =
+            |request| Scan::new(&file, request, None, &mut Vec::new(), None, None, None).unwrap();
+        let fast = run(ScopeRequest::bare(&collisions));
+        assert!(fast.exports.instances.is_empty() && fast.shadows.is_empty());
+        let full = run(ScopeRequest {
+            collisions: &collisions,
+            aliases: false,
+            receivers: true,
+            instances: true,
+        });
+        assert_eq!(
+            full.exports.instances,
+            [("client".to_owned(), "Worker".to_owned())]
+        );
+        assert!(full.shadows.contains_key("Worker"));
+    }
+
+    #[test]
+    fn only_destructured_dynamic_imports_keep_declaration_offsets() {
+        for (language, ext) in [("JavaScript", "mjs"), ("TypeScript", "mts")] {
+            let file = File {
+                path: format!("main.{ext}"),
+                language: language.into(),
+                id: "file".into(),
+                content: br#"const { data } = await useFetch();
+                    const { action } = await import('./impl');
+                    data(); action();"#
+                    .to_vec(),
+                ..Default::default()
+            };
+            let scan = Scan::new(
+                &file,
+                ScopeRequest::bare(&HashSet::from(["data", "action"])),
+                None,
+                &mut Vec::new(),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(scan.bare["file"]["data"].locals.is_empty());
+            assert_eq!(scan.bare["file"]["action"].locals.len(), 1);
+        }
+    }
+
+    #[test]
+    fn module_extensions_use_typescript_for_the_relation_depth_check() {
+        let content = format!(
+            "type Deep = number{};",
+            "[]".repeat(super::super::LIMIT as usize)
+        );
+        for ext in ["ts", "mts", "cts"] {
+            let file = File {
+                path: format!("deep.{ext}"),
+                language: "TypeScript".into(),
+                content: content.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            assert_eq!(scope_truncated(&file), Some(true), "{ext}");
+        }
+    }
+
+    #[test]
+    fn arkts_scope_mask_and_truncation_match_typescript() {
+        let deep = format!("a{}", ".member".repeat(super::super::LIMIT as usize + 4));
+        // The TS recovery mask blanks the multiline generic until the
+        // empty line. Without it the chain exceeds the scope depth limit.
+        let masked = format!(
+            "const n = 1\n<\n{deep}\n\nnamespace Api {{ export function hit() {{}} }}\nApi.hit();"
+        );
+        let js = File {
+            path: "app.js".into(),
+            language: "JavaScript".into(),
+            content: masked.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(scope_truncated(&js), Some(true));
+        for path in ["app.ts", "app.ets", "app.ETS"] {
+            let mut file = File {
+                path: path.into(),
+                language: "TypeScript".into(),
+                id: "file".into(),
+                content: masked.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let tree = Scan::parse_tree(&file, None).unwrap();
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            assert_eq!(root.children()[0].end(), "const n = 1".len(), "{path}");
+            assert_eq!(scope_truncated(&file), Some(false), "{path}");
+            let scan = Scan::new(
+                &file,
+                ScopeRequest::bare(&HashSet::new()),
+                None,
+                &mut vec![],
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(scan.calls["file"].contains("Api.hit"), "{path}");
+            file.content = deep.as_bytes().to_vec();
+            assert_eq!(scope_truncated(&file), Some(true), "{path}");
+        }
+    }
+
+    #[test]
     fn lexical_receivers_beat_outer_bindings_and_respect_parameters() {
         let file = File {
             path: "src/example.ts".into(),
@@ -1479,7 +2179,7 @@ mod tests {
         };
         let scan = Scan::new(
             &file,
-            &HashSet::new(),
+            ScopeRequest::bare(&HashSet::new()),
             None,
             &mut Vec::new(),
             None,

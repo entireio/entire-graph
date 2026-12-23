@@ -124,6 +124,23 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                 callable = false;
             }
         }
+        // A semicolon package declaration governs subsequent siblings up
+        // to the next package or the end of this lexical block. A braced
+        // package only owns its own children and does not change siblings.
+        if lang == Language::Perl && children.iter().any(|c| c.ty() == b"package_statement") {
+            let begin = stack.len();
+            for child in children {
+                stack.push((child, depth + 1, scope, callable, local, false));
+                if child.ty() == b"package_statement" && child.text(src).ends_with(b";") {
+                    if let Some(name) = child.field(b"name") {
+                        scope = Some(scopes.len());
+                        scopes.push(name.text(src).to_vec());
+                    }
+                }
+            }
+            stack[begin..].reverse();
+            continue;
+        }
         let overload = n.ty() == b"decorated_definition" && overloaded(&children, src);
         stack.extend(
             children

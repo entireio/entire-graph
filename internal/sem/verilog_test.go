@@ -56,8 +56,8 @@ func TestVerilogEngineRouting(t *testing.T) {
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(repo, "missing"))
-	if Supported("chip.sv") || Capabilities().OptionalLocalOnlyFeatures["rust_verilog"] || slices.Contains(Capabilities().SemanticLanguages, "Verilog") {
-		t.Fatal("invalid companion advertised HDL support")
+	if !Supported("chip.sv") || !Capabilities().OptionalLocalOnlyFeatures["rust_verilog"] || !slices.Contains(Capabilities().SemanticLanguages, "Verilog") {
+		t.Fatal("binary availability changed the selected engine’s HDL capabilities")
 	}
 }
 
@@ -68,6 +68,12 @@ func TestVerilogUsesSnapshotEngine(t *testing.T) {
 	file := readProviderFile(t.Context(), sc, resolveProfile(ProfileFull), defaultMaxParseBytes, 0, "chip.sv", true)
 	if file.file == nil || file.language != "SystemVerilog" {
 		t.Fatalf("lost scan selection: %+v", file)
+	}
+	languages := map[string]struct{}{"SystemVerilog": {}, "Solidity": {}, "Markdown": {}}
+	for language, tier := range languageTiersForEngine(languages, true) {
+		if tier != "semantic" {
+			t.Fatalf("lost Rust tier for %s: %s", language, tier)
+		}
 	}
 }
 

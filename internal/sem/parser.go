@@ -416,8 +416,12 @@ func parseStoppedStatus(ctx context.Context, where string) ParseStatus {
 
 // rawParserLanguage resolves the content-sensitive language of a raw parse.
 // Both change-analysis engines use it, including on an absent side of a diff.
-func rawParserLanguage(path, content string, forRust bool) (languageSpec, bool) {
-	spec, ok := languageForPathWithEngine(path, func() bool { return forRust })
+func rawParserLanguage(path, content string) (languageSpec, bool) {
+	return rawParserLanguageWithEngine(path, content, RustEngineEnabled)
+}
+
+func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, rustEnabled)
 	if !ok {
 		spec, ok = languageForShebang(content)
 	}
@@ -447,7 +451,7 @@ func rawParserLanguage(path, content string, forRust bool) (languageSpec, bool) 
 // larger term — it is superlinear in nesting depth and, before ctx reached it,
 // could run for minutes on one pathological file with nothing able to stop it.
 func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content string) ([]Entity, string, ParseStatus) {
-	spec, ok := rawParserLanguage(path, content, false)
+	spec, ok := rawParserLanguage(path, content)
 	if !ok {
 		return nil, "", ParseStatus{}
 	}
@@ -3907,21 +3911,51 @@ func looksLikeCPlusPlusHeader(content string) bool {
 		strings.Contains(content, "::")
 }
 
-// .v starts as V. The Rust companion checks source before assigning Verilog.
-var rustHDLExtensions = map[string]languageSpec{
+// The host filters paths before dispatch. Reuse the host language's tier
+// for Rust dialects without changing the Go engine's extension tables.
+var rustLanguageExtensions = map[string]languageSpec{
+	".mjs": treeSitterLanguages[".js"],
+	".cjs": treeSitterLanguages[".js"],
+	".mts": treeSitterLanguages[".ts"],
+	".cts": treeSitterLanguages[".ts"],
+	".pyi": treeSitterLanguages[".py"],
+	// Rust inspects .cls content before emitting a file or parsing a change.
+	".cls":       {language: "Apex"},
+	".trigger":   {language: "Apex"},
+	".ps1":       {language: "PowerShell"},
+	".psm1":      {language: "PowerShell"},
+	".psd1":      {language: "PowerShell"},
+	".razor":     {language: "Razor"},
+	".cshtml":    {language: "Razor"},
+	".blade.php": {language: "Blade"},
+	".liquid":    {language: "Liquid"},
+	".luau":      treeSitterLanguages[".lua"],
+	".ets":       treeSitterLanguages[".ts"],
+	".cu":        treeSitterLanguages[".cpp"],
+	".cuh":       treeSitterLanguages[".cpp"],
+	".ino":       treeSitterLanguages[".cpp"],
+	".metal":     treeSitterLanguages[".cpp"],
+	// .v starts as V. The Rust companion checks the source for HDL.
 	".vh":  {language: "Verilog"},
 	".sv":  {language: "SystemVerilog"},
 	".svh": {language: "SystemVerilog"},
+}
+
+func rustTemplateLanguage(language string) bool {
+	return language == "Razor" || language == "Blade" || language == "Liquid"
 }
 
 func languageForPath(path string) (languageSpec, bool) {
 	return languageForPathWithEngine(path, RustEngineEnabled)
 }
 
-// A snapshot supplies its already validated engine selection. Standalone
-// lookups check the companion only for a Rust-only extension.
+// Providers reuse the engine selected for this snapshot.
 func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
-	base := strings.ToLower(filepath.Base(path))
+	base := filepath.Base(path)
+	if base == "go.mod" && rustEnabled() {
+		return languageSpec{language: "Go Module"}, true
+	}
+	base = strings.ToLower(base)
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
 		return languageSpec{language: "Dockerfile"}, true
 	}
@@ -3932,11 +3966,17 @@ func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSp
 		return languageSpec{language: "Kustomize"}, true
 	}
 	if spec, ok := inventoryLanguageForSuffix(base); ok {
+		if rustTemplateLanguage(spec.language) && rustEnabled() {
+			spec.inventoryOnly = false
+		}
 		return spec, true
 	}
-	ext := strings.ToLower(filepath.Ext(path))
-	if spec, ok := rustHDLExtensions[ext]; ok && rustEnabled() {
+	ext := filepath.Ext(base)
+	if spec, ok := rustLanguageExtensions[ext]; ok && rustEnabled() {
 		return spec, true
+	}
+	if ext == ".mdx" && rustEnabled() {
+		return treeSitterLanguages[".md"], true
 	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true

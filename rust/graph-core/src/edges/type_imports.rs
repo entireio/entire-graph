@@ -1,0 +1,712 @@
+//! Type lookup shared by signature, inheritance, constructor and receiver edges.
+//! A constrained lookup that misses must not fall back to a workspace namesake.
+use super::*;
+
+#[derive(Default)]
+pub(super) struct Index<'a> {
+    scopes: HashMap<&'a str, Vec<Scope>>,
+    owners: HashMap<&'a str, std::ops::Range<usize>>,
+    names: HashMap<&'a str, String>,
+    php_types: HashMap<String, Vec<&'a Symbol>>,
+}
+
+#[derive(Default)]
+struct Scope {
+    span: std::ops::Range<usize>,
+    specs: Vec<String>,
+    namespace: String,
+    imports: HashMap<String, Vec<String>>,
+    // Index into specs. Function and type aliases have independent name tables.
+    php_functions: HashMap<String, usize>,
+    opened: HashSet<String>,
+    shadowed_usings: Vec<String>,
+}
+
+pub(super) enum Choice<'a> {
+    Unconstrained,
+    Bound(&'a Symbol),
+    Blocked,
+}
+
+impl<'a> Choice<'a> {
+    // A blocked import consumes the call too. Only an unconstrained name
+    // can fall through to lexical and overload resolution.
+    pub(super) fn emit_constructor(self, add: impl FnOnce(&'a Symbol, f64, &str, &str)) -> bool {
+        match self {
+            Self::Bound(to) => add(
+                to,
+                0.86,
+                "direct call expression resolved through import path",
+                "import_resolved",
+            ),
+            Self::Blocked => {}
+            Self::Unconstrained => return false,
+        }
+        true
+    }
+
+    pub(super) fn or_else(
+        self,
+        otherwise: impl FnOnce() -> Option<&'a Symbol>,
+    ) -> Option<&'a Symbol> {
+        match self {
+            Self::Bound(s) => Some(s),
+            Self::Blocked => None,
+            Self::Unconstrained => otherwise(),
+        }
+    }
+}
+
+impl Scope {
+    fn add_import(&mut self, raw: &str, open: bool, alias: Option<&str>) {
+        self.specs.push(raw.to_owned());
+        let path = raw.trim_start_matches('\\').replace('\\', ".");
+        if open || path.ends_with(".*") {
+            self.opened.insert(path.trim_end_matches(".*").to_owned());
+        } else {
+            let name = alias.unwrap_or_else(|| path.rsplit('.').next().unwrap());
+            self.imports.entry(name.to_owned()).or_default().push(path);
+        }
+    }
+
+    fn add_php_import(&mut self, raw: &str, alias: Option<&str>) {
+        // A PHP type import binds the name after `as` in this namespace.
+        // Ignoring that spelling would misbind an unrelated local type.
+        // Keep the original spelling for IMPORTS evidence.
+        let name = alias.unwrap_or_else(|| raw.rsplit('\\').next().unwrap());
+        self.add_import(raw, false, Some(&name.to_ascii_lowercase()));
+    }
+
+    fn php_imports(&mut self, raw: &str) {
+        // A leading kind covers the entire list. Mixed groups may also
+        // qualify individual members with function or const.
+        let kind = re!(r"(?i)^(function|const)\s+");
+        let common = kind.find(raw);
+        let list = common.map_or(raw, |m| &raw[m.end()..]);
+        let (prefix, list) = list
+            .split_once('{')
+            .map_or(("", list), |(prefix, members)| {
+                (prefix.trim_end(), members.trim_end_matches('}'))
+            });
+        for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let member = kind.find(item);
+            let name = member.map_or(item, |m| &item[m.end()..]);
+            let path = format!("{prefix}{name}");
+            if let Some(marker) = common.or(member) {
+                if marker.as_str().trim().eq_ignore_ascii_case("function") {
+                    let local = path.split_whitespace().last().unwrap_or_default();
+                    let alias = local.rsplit('\\').next().unwrap();
+                    self.php_functions
+                        .insert(alias.to_ascii_lowercase(), self.specs.len());
+                }
+                self.specs.push(format!("{}{path}", marker.as_str()));
+            } else if let Some(alias) = re!(r"(?i)^([\w\\]+)\s+as\s+(\w+)$").captures(&path) {
+                self.add_php_import(&alias[1], Some(&alias[2]));
+            } else if !path.contains(char::is_whitespace) {
+                self.add_php_import(&path, None);
+            } else {
+                self.specs.push(path);
+            }
+        }
+    }
+
+    // A using is relative to the namespace containing the directive, even
+    // when its types are referenced from a more deeply nested scope.
+    fn resolve_usings(&mut self, namespaces: &HashSet<String>) {
+        for spec in &mut self.specs {
+            if let Some(absolute) = spec.strip_prefix("global::") {
+                *spec = absolute.to_owned();
+            } else {
+                let mut level = self.namespace.as_str();
+                while !level.is_empty() {
+                    let path = format!("{level}.{spec}");
+                    if namespaces.contains(&path) {
+                        self.shadowed_usings.push(std::mem::replace(spec, path));
+                        break;
+                    }
+                    level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
+                }
+            }
+            self.opened.insert(spec.clone());
+        }
+    }
+
+    // Match directives on byte-preserving masked text. A namespace block
+    // ends at its matching brace; a file-scoped declaration lasts until
+    // the following namespace. PHP trait uses occur at greater depth.
+    fn parse(file: &File) -> Vec<Self> {
+        let mut root = Scope {
+            span: 0..file.content.len() + 1,
+            ..Default::default()
+        };
+        let php = file.language == "PHP";
+        let source = edge_source(file);
+        let text = if php {
+            full_calls::php_mask(&source)
+        } else {
+            resolver::masked(&source)
+        };
+        if php || file.language == "C#" || extension(&file.path) == "cs" {
+            let token = if php {
+                // A relative reference such as "extends namespace\\Item {"
+                // is not a new namespace block. Named declarations start
+                // with an identifier, anonymous blocks have an empty name.
+                re!(
+                    r"(?i)\bnamespace\b\s*((?:\w[\w\\]*)?)\s*[;{]|\buse\s+([^;{}()]*\\\s*\{[^;{}()]+\}\s*|[^;{}()]+);|[{}]"
+                )
+            } else {
+                re!(r"\bnamespace\s+([\w.]+)\s*[;{]|\busing\s+((?:global::)?[\w.]+)\s*;|[{}]")
+            };
+            let mut scopes = vec![root];
+            let mut stack = vec![(0, 0)];
+            let mut depth = 0usize;
+            for c in token.captures_iter(&text) {
+                let at = c.get(0).unwrap().start();
+                let &(index, level) = stack.last().unwrap();
+                if let Some(ns) = c.get(1) {
+                    if level == 0 && index != 0 {
+                        scopes[index].span.end = at;
+                        stack.pop();
+                    }
+                    let parent = &scopes[stack.last().unwrap().0];
+                    let mut namespace = ns.as_str().replace('\\', ".");
+                    if !php && !parent.namespace.is_empty() {
+                        namespace = format!("{}.{namespace}", parent.namespace);
+                    }
+                    let scope = Scope {
+                        namespace,
+                        span: at..text.len() + 1,
+                        ..Default::default()
+                    };
+                    if c[0].ends_with('{') {
+                        depth += 1;
+                    }
+                    stack.push((scopes.len(), depth));
+                    scopes.push(scope);
+                } else if let Some(import) = c.get(2) {
+                    if depth == level {
+                        let raw = import.as_str().trim();
+                        if php {
+                            scopes[index].php_imports(raw);
+                        } else {
+                            scopes[index].specs.push(raw.to_owned());
+                        }
+                    }
+                } else if &c[0] == "{" {
+                    depth += 1;
+                } else {
+                    if depth == level && level > 0 {
+                        scopes[index].span.end = at;
+                        stack.pop();
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+            }
+            return scopes;
+        }
+        if file.language == "Swift" {
+            if let Some(target) = swift_target(&file.path) {
+                root.namespace = target.to_owned();
+            }
+            for c in re!(r"(?m)^\s*(?:@testable\s+)?import\s+(\w+)").captures_iter(&text) {
+                root.add_import(&c[1], true, None);
+            }
+        } else {
+            if let Some(c) = re!(r"\bpackage\s+([\w.]+)").captures(&text) {
+                root.namespace = c[1].to_owned();
+            }
+            if file.language == "Java" {
+                for c in re!(r"\bimport\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;").captures_iter(&text)
+                {
+                    root.add_import(&c[1], false, None);
+                }
+            }
+        }
+        vec![root]
+    }
+}
+
+fn swift_target(path: &str) -> Option<&str> {
+    let mut parts = directory(path).split('/');
+    parts.find(|s| matches!(*s, "Sources" | "Tests"))?;
+    parts.next()
+}
+
+fn scope_at(scopes: &[Scope], offset: usize) -> &Scope {
+    // Scopes are in source order. Skip later namespaces in one lookup
+    // before checking the enclosing scopes of a nested declaration.
+    let end = scopes.partition_point(|s| s.span.start <= offset);
+    scopes[..end]
+        .iter()
+        .rev()
+        .find(|s| s.span.contains(&offset))
+        .unwrap_or(&scopes[0])
+}
+
+impl<'a> Index<'a> {
+    // Candidate indexes use the declaration name. Keep the source spelling
+    // for choose(), which checks the entire import path in the caller's scope.
+    pub(super) fn lookup_name<'s>(
+        &'s self,
+        file: &File,
+        from: Option<&Symbol>,
+        name: &'s str,
+    ) -> &'s str {
+        if file.language != "PHP" {
+            return name;
+        }
+        match self.php_type(file, from.map_or(0, |s| s.source_start_byte), name) {
+            Choice::Bound(ty) => &ty.name,
+            _ => name.rsplit('\\').next().unwrap(),
+        }
+    }
+
+    // PHP type names, namespace segments and type aliases ignore ASCII
+    // case. Resolve the full path before consulting case-sensitive leaf
+    // indexes, so case variants compete even when one is an exact match.
+    pub(super) fn php_type(&self, file: &File, at: usize, spelling: &str) -> Choice<'a> {
+        use Choice::*;
+        let Some(scopes) = self.scopes.get(file.path.as_str()) else {
+            return Unconstrained;
+        };
+        let scope = scope_at(scopes, at);
+        let mut full = spelling
+            .trim_start_matches('\\')
+            .replace('\\', ".")
+            .to_ascii_lowercase();
+        let (prefix, tail) = full.split_once('.').unwrap_or((&full, ""));
+        let mut constrained = spelling.contains('\\');
+        if !spelling.starts_with('\\') {
+            let mut relative = true;
+            if prefix == "namespace" && !tail.is_empty() {
+                full = tail.to_owned();
+            } else if let Some(paths) = scope.imports.get(prefix) {
+                if paths.iter().any(|p| !p.eq_ignore_ascii_case(&paths[0])) {
+                    return Blocked;
+                }
+                constrained = true;
+                relative = false;
+                full.replace_range(..prefix.len(), &paths[0].to_ascii_lowercase());
+            }
+            if relative && !scope.namespace.is_empty() {
+                full = format!("{}.{full}", scope.namespace.to_ascii_lowercase());
+            }
+        }
+        match self.php_types.get(&full) {
+            Some(types) => best(&file.path, types.iter().copied()),
+            None if constrained => Blocked,
+            None => Unconstrained,
+        }
+    }
+
+    pub(super) fn php_function_import(
+        &self,
+        path: &str,
+        offset: usize,
+        name: &str,
+    ) -> Option<&str> {
+        let scope = scope_at(self.scopes.get(path)?, offset);
+        if scope.php_functions.is_empty() {
+            return None;
+        }
+        let index = scope.php_functions.get(&name.to_ascii_lowercase())?;
+        Some(&scope.specs[*index])
+    }
+
+    pub(super) fn namespace(&self, path: &str, offset: usize) -> &str {
+        self.scopes
+            .get(path)
+            .map_or("", |ss| &scope_at(ss, offset).namespace)
+    }
+    pub(super) fn namespaces(&self, path: &str) -> impl Iterator<Item = &str> {
+        self.scopes
+            .get(path)
+            .into_iter()
+            .flatten()
+            .map(|s| s.namespace.as_str())
+            .filter(|n| !n.is_empty())
+    }
+    pub(super) fn specs(&self, path: &str) -> impl Iterator<Item = &String> {
+        self.scopes
+            .get(path)
+            .into_iter()
+            .flatten()
+            .flat_map(|s| &s.specs)
+    }
+
+    pub(super) fn new(inv: &'a Inventory) -> Self {
+        let mut this = Self::default();
+        let mut namespaces = HashSet::new();
+        let mut using_files = vec![];
+        let mut register_namespace = |mut level: &str| {
+            while !level.is_empty() && namespaces.insert(level.to_owned()) {
+                level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
+            }
+        };
+        let csharp = inv.files.iter().any(|f| f.language == "C#");
+        for file in &inv.files {
+            if csharp && file.language == "F#" {
+                let types = file.symbols.iter().filter(|s| is_type(s));
+                if types.clone().next().is_some() {
+                    fsharp::visit_scopes(file, types, |ty, namespace, mut path, _| {
+                        register_namespace(namespace);
+                        if !path.is_empty() {
+                            path.push('.');
+                        }
+                        path.push_str(&ty.name);
+                        this.names.insert(&ty.id, path);
+                    });
+                }
+                continue;
+            }
+            if !matches!(
+                file.language.as_str(),
+                "Java" | "Kotlin" | "Groovy" | "Scala" | "Clojure" | "C#" | "PHP" | "Swift"
+            ) && extension(&file.path) != "cs"
+            {
+                continue;
+            }
+            let scopes = Scope::parse(file);
+            if file.language == "C#" || extension(&file.path) == "cs" {
+                for scope in &scopes {
+                    register_namespace(&scope.namespace);
+                }
+                if scopes.iter().any(|s| !s.specs.is_empty()) {
+                    using_files.push(file.path.as_str());
+                }
+            }
+            // A nested class's emitted short name omits its outer type. Use
+            // declaration spans, including when both are on the same line.
+            let mut types: Vec<_> = file.symbols.iter().filter(|s| is_type(s)).collect();
+            types.sort_unstable_by_key(|s| s.source_start_byte);
+            let mut owners: Vec<(&Symbol, String)> = vec![];
+            for ty in types {
+                while owners
+                    .last()
+                    .is_some_and(|(owner, _)| owner.source_end_byte <= ty.source_start_byte)
+                {
+                    owners.pop();
+                }
+                if let Some((owner, _)) = owners.last() {
+                    this.owners
+                        .insert(&ty.id, owner.source_start_byte..owner.source_end_byte);
+                }
+                let scope = scope_at(&scopes, ty.source_start_byte);
+                let prefix = owners.last().map_or(&scope.namespace, |(_, name)| name);
+                let name = if prefix.is_empty() {
+                    ty.name.clone()
+                } else {
+                    format!("{prefix}.{}", ty.name)
+                };
+                owners.push((ty, name.clone()));
+                if file.language == "PHP" {
+                    this.php_types
+                        .entry(name.to_ascii_lowercase())
+                        .or_default()
+                        .push(ty);
+                } else {
+                    this.names.insert(&ty.id, name);
+                }
+            }
+            this.scopes.insert(&file.path, scopes);
+        }
+        // Bind only after the complete namespace inventory is known.
+        for path in using_files {
+            for scope in this.scopes.get_mut(path).unwrap() {
+                scope.resolve_usings(&namespaces);
+            }
+        }
+        this
+    }
+
+    pub(super) fn partial_class<'s>(
+        &self,
+        mut candidates: impl Iterator<Item = &'s Symbol>,
+    ) -> bool {
+        let Some(first) = candidates.next() else {
+            return false;
+        };
+        let path = self.names.get(first.id.as_str());
+        path.is_some()
+            && std::iter::once(first).chain(candidates).all(|s| {
+                s.language == "C#"
+                    && s.signature.split_whitespace().any(|word| word == "partial")
+                    && self.names.get(s.id.as_str()) == path
+            })
+    }
+
+    // Resolve the namespace before grouping partial declarations. A namesake
+    // from an unrelated namespace must neither join nor split the group.
+    fn scoped_target<'s>(
+        &self,
+        file: &File,
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Choice<'s> {
+        let result = best(&file.path, candidates.clone());
+        if matches!(result, Choice::Blocked) && self.partial_class(candidates.clone()) {
+            // Prefer the declaring part for local references. From another
+            // file use a stable representative, independent of inventory order.
+            return candidates
+                .min_by_key(|s| (s.file_path != file.path, &s.file_path, &s.id))
+                .map_or(Choice::Blocked, Choice::Bound);
+        }
+        result
+    }
+
+    pub(super) fn choose<'s>(
+        &self,
+        file: &File,
+        from: Option<&Symbol>,
+        spelling: &str,
+        binding: Option<&imports::Binding<'_>>,
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Choice<'s> {
+        use Choice::*;
+        let lang = file.language.as_str();
+        if !matches!(
+            lang,
+            "Java" | "C#" | "PHP" | "Swift" | "TypeScript" | "Python"
+        ) {
+            return Unconstrained;
+        }
+        let root = spelling.split('.').next().unwrap();
+        if let Some(binding) = binding {
+            if matches!(lang, "TypeScript" | "Python") {
+                if binding.module && spelling == root {
+                    return Blocked;
+                }
+                return best(
+                    &file.path,
+                    candidates.filter(|s| {
+                        if lang == "TypeScript" {
+                            // A bare npm specifier is not a local filename suffix.
+                            return !binding.external_package()
+                                && binding.matches_call(&file.path, &s.file_path);
+                        }
+                        let base = stem(&s.file_path);
+                        let base = base.strip_suffix("/__init__").unwrap_or(base);
+                        binding.resolved.contains(s.file_path.as_str())
+                            || binding.raw.iter().any(|spec| {
+                                if spec.starts_with('.') {
+                                    return binding.matches(&file.path, &s.file_path);
+                                }
+                                let suffix = spec.replace('.', "/");
+                                base.strip_suffix(&suffix)
+                                    .is_some_and(|p| p.is_empty() || p.ends_with('/'))
+                            })
+                    }),
+                );
+            }
+        }
+        if let Some(scopes) = self.scopes.get(file.path.as_str()) {
+            let at = from.map_or(0, |s| s.source_start_byte);
+            let scope = scope_at(scopes, at);
+            let path = |s: &'s Symbol| self.names.get(s.id.as_str()).map(String::as_str);
+            if lang == "C#" {
+                if let Some(full) = spelling.strip_prefix("global::") {
+                    return self.scoped_target(file, candidates.filter(|s| path(s) == Some(full)));
+                }
+            }
+            if lang == "PHP" {
+                match self.php_type(file, at, spelling) {
+                    Bound(ty) => {
+                        let mut candidates = candidates;
+                        return candidates.find(|s| s.id == ty.id).map_or(Blocked, Bound);
+                    }
+                    Blocked => return Blocked,
+                    Unconstrained => {}
+                }
+            }
+            if matches!(lang, "Java" | "C#" | "Swift") && !spelling.contains('.') {
+                let enclosing = candidates
+                    .clone()
+                    .filter(|s| s.file_path == file.path)
+                    .filter_map(|s| {
+                        self.owners
+                            .get(s.id.as_str())
+                            .filter(|r| r.contains(&at))
+                            .map(|r| (r.len(), s))
+                    })
+                    .min_by_key(|(len, _)| *len);
+                if let Some((_, ty)) = enclosing {
+                    return Bound(ty);
+                }
+            }
+            if let Some(imports) = scope.imports.get(root) {
+                if imports.iter().any(|i| i != &imports[0]) {
+                    return Blocked;
+                }
+                return best(
+                    &file.path,
+                    candidates.filter(|s| {
+                        path(s).is_some_and(|p| {
+                            imports
+                                .iter()
+                                .any(|i| p.strip_prefix(i) == Some(&spelling[root.len()..]))
+                        })
+                    }),
+                );
+            }
+            if lang != "C#" && spelling.contains('.') {
+                // A Java nested constructor can omit its package (and even
+                // the import in an incomplete example). Require one complete
+                // owner suffix, never a unique leaf name.
+                if lang == "Java" && root.starts_with(char::is_uppercase) && scope.opened.is_empty()
+                {
+                    let mut nested = candidates.clone().filter(|s| {
+                        path(s).is_some_and(|p| {
+                            p == spelling
+                                || p.strip_suffix(spelling)
+                                    .is_some_and(|prefix| prefix.ends_with('.'))
+                        })
+                    });
+                    if let (Some(to), None) = (nested.next(), nested.next()) {
+                        return Bound(to);
+                    }
+                }
+                return best(
+                    &file.path,
+                    candidates.filter(|s| {
+                        path(s).is_some_and(|p| {
+                            p == spelling
+                                || p.strip_suffix(spelling)
+                                    .and_then(|p| p.strip_suffix('.'))
+                                    .is_some_and(|prefix| {
+                                        prefix == scope.namespace || scope.opened.contains(prefix)
+                                    })
+                        })
+                    }),
+                );
+            }
+            let csharp = lang == "C#";
+            if !scope.opened.is_empty()
+                || !scope.namespace.is_empty()
+                || csharp && (spelling.contains('.') || candidates.clone().nth(1).is_some())
+            {
+                // A complete type name can include a nested type or a
+                // relative namespace. Only a whole suffix can match.
+                let in_ns = |s: &'s Symbol| {
+                    let prefix = path(s)?.strip_suffix(spelling)?;
+                    if prefix.is_empty() {
+                        Some("")
+                    } else {
+                        prefix.strip_suffix('.')
+                    }
+                };
+                let mut active = scopes
+                    .iter()
+                    .rev()
+                    .filter(|s| s.span.contains(&at))
+                    .peekable();
+                let mut namespace = scope.namespace.as_str();
+                let mut shadowed = false;
+                loop {
+                    let same = candidates.clone().filter(|s| in_ns(s) == Some(namespace));
+                    if same.clone().next().is_some() {
+                        return self.scoped_target(file, same);
+                    }
+                    // Each C# namespace contributes its own usings *after*
+                    // its declarations. A.B includes an implicit A scope,
+                    // which has no directives unless lexically present.
+                    if let Some(level) = active.next_if(|s| s.namespace == namespace) {
+                        let imported = candidates
+                            .clone()
+                            .filter(|s| in_ns(s).is_some_and(|n| level.opened.contains(n)));
+                        if let Some(first) = imported.clone().next() {
+                            if imported.clone().any(|s| in_ns(s) != in_ns(first)) {
+                                return Blocked;
+                            }
+                            return self.scoped_target(file, imported);
+                        }
+                        // If using B bound to A.B, a miss there cannot
+                        // authorize a name-only fallback to global B.
+                        if !level.shadowed_usings.is_empty() {
+                            shadowed |= candidates.clone().any(|s| {
+                                in_ns(s).is_some_and(|n| {
+                                    level.shadowed_usings.iter().any(|raw| raw == n)
+                                })
+                            });
+                        }
+                    }
+                    if !csharp || namespace.is_empty() {
+                        break;
+                    }
+                    namespace = namespace.rsplit_once('.').map_or("", |(parent, _)| parent);
+                }
+                if shadowed || spelling.contains('.') {
+                    return Blocked;
+                }
+            }
+        }
+        if candidates.clone().nth(1).is_some() {
+            // In an incomplete C# file (for example, an omitted global
+            // using), all parts of one class still denote a unique type.
+            if lang == "C#" && self.partial_class(candidates.clone()) {
+                return self.scoped_target(file, candidates);
+            }
+            let mut local = candidates.filter(|s| s.file_path == file.path);
+            return match (local.next(), local.next()) {
+                (Some(_), None) => Unconstrained,
+                _ => Blocked,
+            };
+        }
+        Unconstrained
+    }
+}
+
+// An identical import path may exist in separate project trees. Only a
+// strictly longer shared directory prefix can break that tie.
+fn best<'s>(from: &str, candidates: impl Iterator<Item = &'s Symbol>) -> Choice<'s> {
+    let mut result = Choice::Blocked;
+    let mut depth = None;
+    for s in candidates {
+        let common = directory(from)
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .zip(directory(&s.file_path).split('/'))
+            .take_while(|(a, b)| a == b)
+            .count();
+        if depth == Some(common) {
+            result = Choice::Blocked;
+        } else if depth.is_none_or(|d| common > d) {
+            depth = Some(common);
+            result = Choice::Bound(s);
+        }
+    }
+    result
+}
+
+impl<'a> Calls<'a> {
+    // Only constrain a constructor when the name actually denotes a type.
+    // Function calls retain their lexical and overload rules in both profiles.
+    pub(super) fn constructor(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        binding: Option<&imports::Binding<'_>>,
+        eligible: impl Fn(&&Symbol) -> bool + Clone,
+    ) -> Choice<'a> {
+        // PHP's explicit new expressions are resolved separately.
+        if self.source.language == "PHP" {
+            return Choice::Unconstrained;
+        }
+        let candidates = self
+            .global
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(eligible)
+            .filter(|s| {
+                s.language == self.source.language || js(&s.language) && js(&self.source.language)
+            });
+        if candidates.clone().next().is_none() || candidates.clone().any(|s| !is_type(s)) {
+            return Choice::Unconstrained;
+        }
+        self.type_imports
+            .choose(self.source, from, name, binding, candidates)
+    }
+}
+
+#[cfg(test)]
+mod tests;

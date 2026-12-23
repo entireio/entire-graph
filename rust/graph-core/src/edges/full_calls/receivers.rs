@@ -1,14 +1,28 @@
 use super::*;
+mod declared;
+pub(super) use declared::Declarations;
 mod dynamic;
 mod extensions;
 mod idioms;
 mod swift;
+pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
 pub(super) use swift::swift_annotations;
 use variables::{Source, Variables};
 
 const UNIQUE_IMPL: &str =
     "interface-typed receiver call resolved to the unique TypeScript implementation";
+// Both scans operate on byte-preserving masked text. A dot before a
+// receiver selects a property (including optional access), except for spread.
+fn selector_prefix(prefix: &str) -> bool {
+    let before = prefix.trim_end();
+    before.ends_with('#') || before.ends_with('.') && !before.ends_with("...")
+}
+
+fn js_receiver_calls() -> &'static regex::Regex {
+    re!(r"([\w$]+)\s*\??\.\s*([\w$]+)\s*(?:<[^>\n;{}()]*>)?\s*(?:\?\.\s*)?\(")
+}
+
 // Read only the adjacent tokens, never the entire body before each call.
 fn python_self_prefix(prefix: &str) -> bool {
     let Some(left) = prefix.trim_end().strip_suffix('.') else {
@@ -46,11 +60,28 @@ pub(in crate::edges) fn rank(a: &str, b: &str) -> usize {
     2 + a.split('/').count() + b.split('/').count() - 2 * common
 }
 impl<'a> Index<'a> {
-    fn lookup(&self, owner: &str, name: &str) -> Option<(&'a Symbol, bool)> {
+    pub(super) fn lookup(&self, owner: &str, name: &str) -> Option<(&'a Symbol, bool)> {
         let mut owner = owner;
         for depth in 0..32 {
             if let Some(s) = self.methods.get(owner).and_then(|m| m.get(name)) {
                 return Some((*s, depth > 0));
+            }
+            // A single parent chain is not Python's multiple-inheritance
+            // MRO. Keep direct initializers, but never guess across a fork.
+            if name == "__init__" && self.python_multiple_bases.contains(owner) {
+                return None;
+            }
+            owner = self.parent.get(owner)?;
+        }
+        None
+    }
+    // Follow the same order and bound as typed_members when recovering
+    // the declaration of an inherited property.
+    fn field_declaration(&self, owner: &str, name: &str) -> Option<&'a Symbol> {
+        let mut owner = owner;
+        for _ in 0..32 {
+            if let Some(field) = self.fields.get(owner).and_then(|fields| fields.get(name)) {
+                return Some(*field);
             }
             owner = self.parent.get(owner)?;
         }
@@ -81,6 +112,7 @@ impl<'a> Index<'a> {
 struct Site<'a> {
     receiver: &'a str,
     method: &'a str,
+    // Byte offset of the opening parenthesis or Objective-C message bracket.
     arg_open: Option<usize>,
     resolved: bool,
 }
@@ -95,6 +127,9 @@ impl Site<'_> {
         candidates: impl Iterator<Item = &'s Symbol>,
     ) -> Option<&'s Symbol> {
         let open = self.arg_open?;
+        if block.as_bytes().get(open) != Some(&b'(') {
+            return None;
+        }
         let returns = idx.returns.get(from.file_path.as_str())?;
         let end = idioms::after_args(block, open)?;
         let mut args = &block[open + 1..end - 1];
@@ -142,6 +177,29 @@ impl Site<'_> {
     }
 }
 impl<'a> Calls<'a> {
+    fn qualified_receiver<'s>(&self, block: &'s str, token: regex::Match<'s>) -> &'s str {
+        let short = variables::receiver_name(&self.source.language, token.as_str());
+        let before = &block[..token.start()];
+        if matches!(
+            self.source.language.as_str(),
+            "Java" | "Swift" | "TypeScript"
+        ) && short.starts_with(char::is_uppercase)
+            && before.ends_with('.')
+        {
+            let prefix = before
+                .rsplit(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '_' | '.'))
+                .next()
+                .unwrap();
+            if prefix.starts_with(char::is_uppercase)
+                || self
+                    .bindings
+                    .contains_key(prefix.split('.').next().unwrap())
+            {
+                return &block[before.len() - prefix.len()..token.end()];
+            }
+        }
+        short
+    }
     fn named<'s>(&'s self, name: &str) -> impl Iterator<Item = &'a Symbol> + Clone + 's {
         self.global
             .get(name)
@@ -150,20 +208,147 @@ impl<'a> Calls<'a> {
             .copied()
             .filter(|s| compatible(&self.source.language, &s.language))
     }
-    fn nearest(&self, idx: &Index<'_>, name: &str, method: Option<&str>) -> Option<&'a Symbol> {
-        self.named(name).filter(|s| is_type(s)).min_by_key(|s| {
-            (
-                method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
-                rank(&s.file_path, &self.source.path),
-            )
-        })
+    fn receiver_types<'s>(
+        &'s self,
+        source: &File,
+        from: &Symbol,
+        name: &str,
+    ) -> (
+        type_imports::Choice<'a>,
+        impl Iterator<Item = &'a Symbol> + Clone + 's,
+    ) {
+        let candidates = self
+            .named(hierarchy::last_segment(self.type_imports.lookup_name(
+                source,
+                Some(from),
+                name,
+            )))
+            .filter(|s| is_type(s));
+        let choice = self.type_imports.choose(
+            source,
+            Some(from),
+            name,
+            if source.path == self.source.path {
+                self.bindings.get(name.split('.').next().unwrap())
+            } else {
+                None
+            },
+            candidates.clone(),
+        );
+        (choice, candidates)
     }
+    fn nearest(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        name: &str,
+        method: Option<&str>,
+    ) -> Option<&'a Symbol> {
+        // A field's spelling belongs to its declaration, which can be in a
+        // different file from the call. Never apply the caller's imports
+        // or proximity ranking to that type.
+        let source = if from.file_path == self.source.path {
+            self.source
+        } else {
+            self.modules.file(&from.file_path)?
+        };
+        let (choice, candidates) = self.receiver_types(source, from, name);
+        let owner = choice.or_else(|| {
+            candidates.clone().min_by_key(|s| {
+                (
+                    method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
+                    rank(&s.file_path, &source.path),
+                )
+            })
+        })?;
+        // Lookup chose a type. Its member may live in a different partial
+        // declaration of that same type, even if another namespace has a
+        // namesake with a matching method.
+        if from.language == "C#" {
+            if let Some(member) = method {
+                let mut parts = candidates.filter(|s| {
+                    self.type_imports.partial_class([owner, *s].into_iter())
+                        && idx.lookup(&s.id, member).is_some()
+                });
+                if let (Some(part), None) = (parts.next(), parts.next()) {
+                    return Some(part);
+                }
+            }
+        }
+        Some(owner)
+    }
+    fn definition<'s>(&self, method: &'s Symbol) -> &'s Symbol
+    where
+        'a: 's,
+    {
+        if method.language != "C++" || !method.bodyless {
+            return method;
+        }
+        super::super::full_c::definition(
+            method,
+            self.global
+                .get(method.name.as_str())
+                .map_or(&[][..], Vec::as_slice),
+        )
+        .unwrap_or(method)
+    }
+    fn commonjs_visible(&self, name: &str, pos: usize) -> bool {
+        self.source.language != "JavaScript"
+            || self
+                .js
+                .get(self.source.path.as_str())
+                .is_some_and(|scan| scan.require_visible(name, pos))
+    }
+
+    pub(super) fn commonjs_top_level(
+        &self,
+        idx: &Index<'a>,
+        block: &str,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        if !self.bindings.keys().any(|name| {
+            self.commonjs_object(idx, name)
+                .is_some_and(|methods| !methods.is_empty())
+        }) {
+            return;
+        }
+        let source = resolver::masked(block);
+        let file = Symbol {
+            id: self.source.id.clone(),
+            ..Default::default()
+        };
+        for c in js_receiver_calls().captures_iter(&source) {
+            let receiver = c.get(1).unwrap();
+            let Some(to) = self
+                .commonjs_object(idx, receiver.as_str())
+                .and_then(|m| m.get(&c[2]))
+            else {
+                continue;
+            };
+            if selector_prefix(&source[..receiver.start()])
+                || !self.commonjs_visible(receiver.as_str(), receiver.start())
+            {
+                continue;
+            }
+            let mut r = resolved_call(
+                &file,
+                to,
+                0.84,
+                "receiver call resolved through imported module path",
+                "module",
+                "import_resolved",
+            );
+            self.call_site(&mut r, None, &format!("{}.{}", &c[1], &c[2]));
+            emit(r);
+        }
+    }
+
     pub(in crate::edges) fn receivers(
         &self,
         idx: &Index<'_>,
         from: &Symbol,
         block: &str,
-        _offset: usize,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
         if is_type(from)
@@ -187,7 +372,7 @@ impl<'a> Calls<'a> {
             let mut factories = HashMap::new();
             for c in re!(r"\b(?:let\s+(?:mut\s+)?)?([A-Za-z_]\w*)\s*(?::[^=\n]+)?=\s*([A-Za-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\s*\(").captures_iter(&stripped) {
                 let Some((ty,_))=vars.methods.get(&c[2])else{continue};
-                let Some(owner)=self.nearest(idx,ty,None)else{continue};
+                let Some(owner)=self.nearest(idx, from,ty,None)else{continue};
                 let Some((factory,_))=idx.lookup(&owner.id,&c[3])else{continue};
                 let Some(ret)=idx.returns.get(factory.file_path.as_str()).and_then(|m|m.get(factory.name.as_str())).and_then(|v|v.first())else{continue};
                 let entry=factories.entry(c.get(1).unwrap().as_str()).or_insert(Some(ret));
@@ -208,29 +393,187 @@ impl<'a> Calls<'a> {
         if matches!(from.language.as_str(), "Kotlin" | "C#") {
             self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
+        self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
         let mut seen = HashSet::new();
+        let capture = |open: usize| {
+            self.py
+                .as_ref()?
+                .captures
+                .get(&(offset + open))
+                .map(String::as_str)
+        };
         let mut calls = Vec::new();
-        for c in re!(r"([A-Za-z_$][a-zA-Z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n;{}()]*>)?\(").captures_iter(&stripped) {
-            // Never treat the tail of self.field.method() as a local Python
-            // receiver. The scope walker types the attribute separately.
-            if from.language == "Python" && python_self_prefix(&stripped[..c.get(1).unwrap().start()]) {
+        let mut object_calls = Vec::new();
+        let javascript = from.language == "JavaScript";
+        let python = from.language == "Python";
+        let pattern = if javascript {
+            js_receiver_calls()
+        } else if from.language == "C++"
+            && stripped.contains("::")
+            && idx.properties.contains_key(from.file_path.as_str())
+        {
+            re!(
+                r"((?:::\s*)?(?:[A-Za-z_]\w*\s*::\s*)*[A-Za-z_$][a-zA-Z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n;{}()]*>)?\("
+            )
+        } else {
+            re!(
+                r"([A-Za-z_$][a-zA-Z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n;{}()]*>)?\("
+            )
+        };
+        for c in pattern.captures_iter(&stripped) {
+            let raw = c.get(1).unwrap();
+            if javascript || from.language == "TypeScript" {
+                // The TS property scanner also sees the suffix in
+                // this.field.method(). Consult the owner of the same this.
+                let this = if raw.as_str() == "this" {
+                    Some(raw.start())
+                } else {
+                    stripped[..raw.start()]
+                        .trim_end()
+                        .strip_suffix('.')
+                        .and_then(|prefix| {
+                            prefix
+                                .strip_suffix('?')
+                                .unwrap_or(prefix)
+                                .trim_end()
+                                .strip_suffix("this")
+                        })
+                        .map(str::len)
+                };
+                if this.is_some_and(|pos| {
+                    self.js.get(from.file_path.as_str()).is_some_and(|scan| {
+                        scan.dynamic_this.contains(&(from.source_start_byte + pos))
+                    })
+                }) {
+                    continue;
+                }
+            }
+            // TypeScript also resolves this.field.method() through typed properties.
+            // Keep those local receivers while excluding import-name suffixes.
+            if (javascript
+                || matches!(from.language.as_str(), "TypeScript" | "Vue" | "Python")
+                    && self.bindings.contains_key(raw.as_str()))
+                && selector_prefix(&stripped[..raw.start()])
+            {
                 continue;
             }
-            if from.language=="C#"&&stripped[..c.get(1).unwrap().start()].trim_end().ends_with(['.','?',')',']']) {continue}
-            let raw=c.get(1).unwrap().as_str();
-            let receiver=raw.strip_prefix('$').unwrap_or(raw);
-            let method=c.get(2).unwrap().as_str();
-            if !receiver.is_empty() && seen.insert((receiver,method)) {
-                calls.push(Site { receiver, method, arg_open: Some(c.get(0).unwrap().end()-1), resolved: false });
+            // Never treat the tail of self.field.method() as a local Python
+            // receiver. The scope walker types the attribute separately.
+            if from.language == "Python" && python_self_prefix(&stripped[..raw.start()]) {
+                continue;
+            }
+            if matches!(from.language.as_str(), "Java" | "C++" | "Rust" | "PHP") {
+                let before = stripped[..raw.start()].trim_end();
+                // Do not treat an attribute as a free variable. Rust ranges
+                // and PHP concatenation are not selectors. A qualified Java
+                // type can still be the receiver of a static call.
+                let dot =
+                    before.ends_with('.') && !before.ends_with("..") && from.language != "PHP";
+                if from.language == "Java" && stripped[raw.end()..].trim_start().starts_with("->") {
+                    // Java uses -> to introduce a lambda body.
+                    continue;
+                }
+                if dot || from.language != "Java" && before.ends_with("->") {
+                    if from.language != "Java"
+                        || self
+                            .nearest(idx, from, self.qualified_receiver(&stripped, raw), None)
+                            .is_none()
+                    {
+                        continue;
+                    }
+                }
+            }
+            if from.language == "C#"
+                && stripped[..raw.start()]
+                    .trim_end()
+                    .ends_with(['.', '?', ')', ']'])
+            {
+                continue;
+            }
+            let receiver = self.qualified_receiver(&stripped, raw);
+            let method = c.get(2).unwrap().as_str();
+            let open = c.get(0).unwrap().end() - 1;
+            if python && self.python_object_name(idx, receiver) {
+                // Never use the merged module fallback for a name that
+                // denotes an object in another scope. Module calls are
+                // handled by python_selectors, instances by declared_calls.
+                if let Some((member, module)) = self
+                    .py
+                    .as_ref()
+                    .and_then(|py| py.imported_receiver(&from.id, offset + open))
+                {
+                    if let Some(to) = self
+                        .python_imported_class(idx, from, member, module, method)
+                        .filter(|s| s.id != from.id)
+                    {
+                        let site = Site {
+                            receiver,
+                            method,
+                            arg_open: Some(open),
+                            resolved: true,
+                        };
+                        emit(site.call(
+                            from,
+                            to,
+                            0.84,
+                            "receiver call resolved through imported module path",
+                            "import_resolved",
+                        ));
+                    }
+                    continue;
+                }
+                if !vars.methods.contains_key(receiver) && capture(open).is_none() {
+                    continue;
+                }
+            }
+            // A require of an object literal cannot refer to a private class
+            // just because the importing alias has that class's name.
+            if js(&from.language) && self.commonjs_object(idx, receiver).is_some() {
+                if self.commonjs_visible(receiver, offset + raw.start())
+                    && seen.insert((receiver, method, None))
+                {
+                    object_calls.push(Site {
+                        receiver,
+                        method,
+                        arg_open: Some(open),
+                        resolved: false,
+                    });
+                }
+                continue;
+            }
+            if !receiver.is_empty()
+                && (vars.shadows.contains_key(receiver)
+                    || seen.insert((receiver, method, capture(open))))
+            {
+                calls.push(Site {
+                    receiver,
+                    method,
+                    arg_open: Some(open),
+                    resolved: false,
+                });
+            }
+        }
+        if from.language == "PHP" {
+            for c in re!(r"\$(\w+)\s*\?->\s*(\w+)\s*\(").captures_iter(&stripped) {
+                let receiver = c.get(1).unwrap().as_str();
+                let method = c.get(2).unwrap().as_str();
+                if seen.insert((receiver, method, None)) {
+                    calls.push(Site {
+                        receiver,
+                        method,
+                        arg_open: Some(c.get(0).unwrap().end() - 1),
+                        resolved: false,
+                    });
+                }
             }
         }
         if from.language == "Swift" {
             for c in
                 re!(r"\b([A-Za-z_]\w*)\s*[!?]?\.\s*([A-Za-z_]\w*)\s*\(").captures_iter(&stripped)
             {
-                let receiver = c.get(1).unwrap().as_str();
+                let receiver = self.qualified_receiver(&stripped, c.get(1).unwrap());
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method)) {
+                if seen.insert((receiver, method, None)) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -267,11 +610,13 @@ impl<'a> Calls<'a> {
                 ) {
                     continue;
                 }
-                if seen.insert((receiver, method)) {
+                if (!dart && vars.shadows.contains_key(receiver))
+                    || seen.insert((receiver, method, None))
+                {
                     calls.push(Site {
                         receiver,
                         method,
-                        arg_open: None,
+                        arg_open: (!dart).then_some(whole.start()),
                         resolved: false,
                     });
                 }
@@ -283,7 +628,7 @@ impl<'a> Calls<'a> {
             {
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method)) {
+                if seen.insert((receiver, method, None)) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -301,7 +646,7 @@ impl<'a> Calls<'a> {
                 if after.starts_with('=') && !after.starts_with("==") {
                     continue;
                 }
-                if seen.insert((receiver, method)) {
+                if seen.insert((receiver, method, None)) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -314,6 +659,18 @@ impl<'a> Calls<'a> {
         // Qualified calls take precedence over inferred types, including for
         // static methods whose receiver also names a type.
         for call in &mut calls {
+            if matches!(from.language.as_str(), "Java" | "C++")
+                && call
+                    .arg_open
+                    .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
+            {
+                continue;
+            }
+            let (choice, mut types) = self.receiver_types(self.source, from, call.receiver);
+            if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained) {
+                // The typed pass below must choose the owner before looking up a method.
+                continue;
+            }
             let qualified = call.detail();
             let candidates = self.named(call.method).filter(|s| {
                 s.kind == "method"
@@ -358,70 +715,135 @@ impl<'a> Calls<'a> {
             }
         }
         let properties = idx.properties.get(self.source.path.as_str());
-        let variable = |name: &str| {
-            vars.methods
-                .get(name)
-                .map(|(ty, s)| (ty.as_str(), *s))
+        let namespace = if from.language == "C++" && properties.is_some() {
+            idx.cpp_namespace(&from.file_path, from.source_start_byte)
+        } else {
+            ""
+        };
+        let variable = |name: &str, open: Option<usize>| {
+            // A constructor assignment at this Python call site is
+            // stronger evidence than an earlier parameter annotation.
+            open.and_then(capture)
+                .map(|ty| (ty, Source::Local))
+                .or_else(|| vars.methods.get(name).map(|(ty, s)| (ty.as_str(), *s)))
                 .or_else(|| {
-                    properties?
-                        .get(name)
-                        .map(|t| (t.as_str(), Source::Property))
+                    let properties = properties?;
+                    let compact;
+                    let name = if from.language == "C++" && name.contains("::") {
+                        compact = name.split_whitespace().collect::<String>();
+                        if let Some(global) = compact.strip_prefix("::") {
+                            return properties
+                                .get(global)
+                                .map(|t| (t.as_str(), Source::Property));
+                        }
+                        &compact
+                    } else {
+                        name
+                    };
+                    let mut scope = namespace.trim_end_matches("::");
+                    while !scope.is_empty() {
+                        if let Some(ty) = properties.get(&format!("{scope}::{name}")) {
+                            return Some((ty.as_str(), Source::Property));
+                        }
+                        scope = scope.rsplit_once("::").map_or("", |(parent, _)| parent);
+                    }
+                    properties.get(name).map(|t| (t.as_str(), Source::Property))
                 })
         };
         for call in &mut calls {
             let name = call.receiver;
             let mut protocol = false;
-            let (container, mut confidence, mut reason): (&str, f64, &str) =
-                if matches!(name, "this" | "self") {
-                    if from.container_id.is_empty() {
-                        continue;
-                    }
-                    (
-                        &from.container_id,
-                        0.9,
-                        "method call on this/self resolved to the enclosing type",
-                    )
-                } else if let Some((ty, source)) = variable(name) {
-                    let Some(owner) = self.nearest(idx, ty, Some(call.method)) else {
-                        continue;
-                    };
-                    protocol = owner.kind == "protocol";
-                    let (score, why) = match source {
-                        Source::Parameter => {
-                            (0.83, "method call resolved via typed parameter receiver")
-                        }
-                        Source::Factory => (
-                            0.77,
-                            "method call resolved via assigned returned receiver type",
-                        ),
-                        Source::Property => {
-                            (0.8, "method call resolved via typed property receiver")
-                        }
-                        Source::Local => (0.85, "method call resolved via inferred receiver type"),
-                    };
-                    (&owner.id, score, why)
-                } else if let Some(ty) = self.nearest(idx, name, Some(call.method)) {
-                    (
-                        &ty.id,
-                        0.82,
-                        "static method call resolved to the named type",
-                    )
-                } else if !from.container_id.is_empty()
-                    && from
-                        .container_id
-                        .rsplit([':', '.'])
-                        .next()
-                        .is_some_and(|s| s.eq_ignore_ascii_case(name))
-                {
-                    (
-                        &from.container_id,
-                        0.62,
-                        "method call receiver named after the enclosing type",
-                    )
-                } else {
+            let base = matches!(
+                (from.language.as_str(), name),
+                ("C#", "base") | ("Kotlin", "super")
+            );
+            let (container, mut confidence, mut reason): (&str, f64, &str) = if base {
+                let Some(parent) = idx.parent.get(from.container_id.as_str()) else {
                     continue;
                 };
+                (
+                    parent,
+                    0.88,
+                    "base call resolved to the declared parent type",
+                )
+            } else if matches!(name, "this" | "self") {
+                if from.container_id.is_empty() {
+                    continue;
+                }
+                (
+                    &from.container_id,
+                    0.9,
+                    "method call on this/self resolved to the enclosing type",
+                )
+            } else if let Some((ty, source)) = call
+                .arg_open
+                .and_then(|pos| vars.shadow_at(name, pos))
+                .or_else(|| variable(name, call.arg_open))
+            {
+                let origin = if matches!(source, Source::Property)
+                    && matches!(from.language.as_str(), "C#" | "Kotlin")
+                {
+                    idx.field_declaration(&from.container_id, name)
+                        .unwrap_or(from)
+                } else {
+                    from
+                };
+                let Some(owner) = self.nearest(idx, origin, ty, Some(call.method)) else {
+                    continue;
+                };
+                protocol = owner.kind == "protocol";
+                let (score, why) = match source {
+                    Source::Parameter => {
+                        (0.83, "method call resolved via typed parameter receiver")
+                    }
+                    Source::Factory => (
+                        0.77,
+                        "method call resolved via assigned returned receiver type",
+                    ),
+                    Source::Property => (0.8, "method call resolved via typed property receiver"),
+                    Source::Local => (0.85, "method call resolved via inferred receiver type"),
+                };
+                (&owner.id, score, why)
+            } else if let Some(ty) = self.nearest(idx, from, name, Some(call.method)) {
+                (
+                    &ty.id,
+                    0.82,
+                    "static method call resolved to the named type",
+                )
+            } else if !from.container_id.is_empty()
+                && from
+                    .container_id
+                    .rsplit([':', '.'])
+                    .next()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(name))
+            {
+                (
+                    &from.container_id,
+                    0.62,
+                    "method call receiver named after the enclosing type",
+                )
+            } else {
+                continue;
+            };
             let mut resolved = idx.lookup(container, call.method);
+            if resolved.is_none() && from.language == "PHP" {
+                resolved = self
+                    .trait_method(idx, container, call.method)
+                    .map(|m| (m, false));
+                reason = "method call resolved via PHP trait used by the receiver";
+            }
+            if from.language == "Java" {
+                let methods = self
+                    .named(call.method)
+                    .filter(|s| s.kind == "method" && s.container_id == container);
+                if methods.clone().nth(1).is_some() {
+                    if let Some(target) = call.overload(idx, from, &stripped, methods) {
+                        resolved = Some((target, false));
+                        reason = "receiver call overload resolved from nested argument return type";
+                        confidence = 0.8;
+                    }
+                }
+            }
             if resolved.is_some() && setters.contains(&(call.receiver, call.method)) {
                 let mut owner = container;
                 for depth in 0..32 {
@@ -439,15 +861,19 @@ impl<'a> Calls<'a> {
                     owner = parent;
                 }
             }
-            if resolved.is_none() && protocol && from.language == "Swift" {
-                let mut candidates = self.named(call.method).filter(|s| s.kind == "method");
+            if protocol && from.language == "Swift" && resolved.is_none_or(|(s, _)| s.bodyless) {
+                let mut candidates = self
+                    .named(call.method)
+                    .filter(|s| s.language == "Swift" && s.kind == "method" && !s.bodyless);
                 if let (Some(to), None) = (candidates.next(), candidates.next()) {
                     if to.id != from.id {
                         emit(call.call(from,to,confidence.min(0.7),"protocol-typed receiver call resolved to the unique implementing method","name_only"));
                         call.resolved = true;
+                        continue;
                     }
                 }
-                continue;
+                // Without a unique implementation, retain the protocol
+                // requirement itself when one was declared.
             }
             if resolved.is_none() && from.language == "Ruby" && call.method == "new" {
                 resolved = idx.lookup(container, "initialize");
@@ -466,15 +892,7 @@ impl<'a> Calls<'a> {
             if method.id == from.id {
                 continue;
             }
-            let method = if from.language == "C++" {
-                super::super::full_c::definition(
-                    method,
-                    self.global.get(call.method).map_or(&[][..], Vec::as_slice),
-                )
-                .unwrap_or(method)
-            } else {
-                method
-            };
+            let method = self.definition(method);
             let inherited_reason;
             if inherited {
                 confidence = confidence.min(0.82);
@@ -500,7 +918,12 @@ impl<'a> Calls<'a> {
         }
         if from.language == "TypeScript" && !from.container_id.is_empty() {
             for call in &calls {
-                if call.resolved || self.bindings.contains_key(call.receiver) {
+                if call.resolved
+                    || self.bindings.contains_key(call.receiver)
+                    || call
+                        .arg_open
+                        .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
+                {
                     continue;
                 }
                 let Some((method, _)) = idx.lookup(&from.container_id, call.method) else {
@@ -509,7 +932,7 @@ impl<'a> Calls<'a> {
                 if method.id == from.id || method.file_path != from.file_path {
                     continue;
                 }
-                if let Some((ty, _)) = variable(call.receiver) {
+                if let Some((ty, _)) = variable(call.receiver, call.arg_open) {
                     if self.type_resolves_elsewhere(idx, from, ty) {
                         continue;
                     }
@@ -562,12 +985,77 @@ impl<'a> Calls<'a> {
         self.chains(idx, from, &stripped, emit);
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
-        let imports_enabled =
-            from.language != "Python" || extension(&from.file_path).eq_ignore_ascii_case("py");
-        for call in calls.iter().filter(|_| imports_enabled) {
+        let imports_enabled = from.language != "Python"
+            || matches!(
+                extension(&from.file_path).to_ascii_lowercase().as_str(),
+                "py" | "pyi"
+            );
+        for call in calls
+            .iter()
+            .chain(&object_calls)
+            .filter(|_| imports_enabled)
+        {
+            if self.shadows_module(from, call.receiver, call.method) {
+                continue;
+            }
             let Some(binding) = self.bindings.get(call.receiver) else {
                 continue;
             };
+            // An imported object is not a namespace. Only methods on its
+            // constructed type are candidates, even for unresolved calls.
+            if javascript && self.js_singleton(idx, call.receiver).is_some()
+                || python && self.python_object_name(idx, call.receiver)
+            {
+                continue;
+            }
+            if let Some(to) = self
+                .commonjs_object(idx, call.receiver)
+                .and_then(|m| m.get(call.method))
+            {
+                if to.id != from.id {
+                    emit(call.call(
+                        from,
+                        to,
+                        0.84,
+                        "receiver call resolved through imported module path",
+                        "import_resolved",
+                    ));
+                }
+                continue;
+            }
+            let namespace = self.js_namespace(idx, binding);
+            if from.language == "Python"
+                && (self.python_forwarded(binding, call.method).is_some()
+                    || self.py.as_ref().is_some_and(|py| {
+                        !py.imported_selector(Some(from), call.receiver, call.method)
+                    }))
+            {
+                continue;
+            }
+            if !binding.module && matches!(from.language.as_str(), "TypeScript" | "Python") {
+                let types = self.named(call.receiver).filter(|s| is_type(s));
+                if types.clone().next().is_some()
+                    && matches!(
+                        self.type_imports.choose(
+                            self.source,
+                            Some(from),
+                            call.receiver,
+                            self.bindings.get(call.receiver.split('.').next().unwrap()),
+                            types
+                        ),
+                        type_imports::Choice::Bound(_)
+                    )
+                {
+                    // The typed receiver pass owns methods of imported classes.
+                    continue;
+                }
+            }
+            if from.language == "TypeScript" && binding.external_package() {
+                for module in &binding.raw {
+                    external(from, module, call.method, &call.detail(), emit);
+                }
+                continue;
+            }
             let mut found = false;
             let mut single = None;
             let mut count = 0;
@@ -586,7 +1074,20 @@ impl<'a> Calls<'a> {
                         .take_while(|s| s.name == call.method),
                 )
                 .copied()
-                .filter(|s| s.id != from.id && binding.matches(&from.file_path, &s.file_path))
+                .filter(|s| {
+                    s.kind != "method"
+                        || !namespace
+                            && !(binding.js_whole_require
+                                && idx
+                                    .declared
+                                    .replaced_methods
+                                    .contains(&(s.file_path.as_str(), s.source_start_byte)))
+                })
+                .filter(|s| {
+                    s.id != from.id
+                        && !(binding.module && s.kind == "method" && !s.container_id.is_empty())
+                        && binding.matches_call(&from.file_path, &s.file_path)
+                })
             {
                 count += 1;
                 single = Some(to);
@@ -637,7 +1138,7 @@ impl<'a> Calls<'a> {
                 None => {}
             }
         }
-        if self.bindings.contains_key(name) {
+        if self.bindings.contains_key(name.split('.').next().unwrap()) {
             return true;
         }
         self.file
@@ -672,7 +1173,7 @@ impl<'a> Calls<'a> {
             from,
             block,
             &vars.fields,
-            |ty| self.nearest(idx, ty, None),
+            |ty| self.nearest(idx, from, ty, None),
             |container, name| idx.fields.get(container).and_then(|m| m.get(name)).copied(),
             emit,
         );
@@ -725,7 +1226,13 @@ impl<'a> Calls<'a> {
                 continue;
             }
             for c in pattern.captures_iter(block) {
-                let receiver = c.get(1).unwrap().as_str().trim_start_matches('$');
+                if from.language == "JavaScript"
+                    && !new
+                    && selector_prefix(&block[..c.get(1).unwrap().start()])
+                {
+                    continue;
+                }
+                let receiver = self.qualified_receiver(block, c.get(1).unwrap());
                 if receiver == "new"
                     || receiver.is_empty()
                     || (!ctor && receiver.as_bytes()[0].is_ascii_uppercase())
@@ -743,7 +1250,7 @@ impl<'a> Calls<'a> {
             }
         }
         let method = |name: &str, member: &str| {
-            let ty = self.named(name).find(|s| is_type(s))?;
+            let ty = self.nearest(idx, from, name, Some(member))?;
             idx.methods.get(ty.id.as_str())?.get(member).copied()
         };
         let returns = |file: &str, name: &str| {
@@ -777,51 +1284,36 @@ impl<'a> Calls<'a> {
                 }
                 types = next
             }
-            let (to, confidence, reason, resolution) =
-                if from.language == "Rust" && depth == 0 && !ctor && types.is_empty() {
-                    let mut choices = self.named(last).filter(|s| s.kind == "method");
-                    let (Some(m), None) = (choices.next(), choices.next()) else {
-                        continue;
-                    };
-                    if m.id == from.id {
-                        continue;
-                    }
-                    (
-                        m,
-                        0.66,
-                        "Rust returned receiver call matched globally unique method name",
-                        "name_only",
-                    )
-                } else {
-                    let Some(m) = types
-                        .into_iter()
-                        .filter_map(|ty| method(ty, last))
-                        .find(|m| m.id != from.id)
-                    else {
-                        continue;
-                    };
-                    let (confidence, reason) = match (ctor, depth) {
-                        (true, 0) => (0.8, "method call resolved via chained constructor type"),
-                        (true, 1) => (
-                            0.74,
-                            "method call resolved via chained constructor-return type",
-                        ),
-                        (true, _) => (
-                            0.71,
-                            "method call resolved via deep chained constructor-return type",
-                        ),
-                        (false, 0) => (0.78, "method call resolved via returned receiver type"),
-                        (false, 1) => (
-                            0.73,
-                            "method call resolved via chained returned receiver type",
-                        ),
-                        (false, _) => (
-                            0.7,
-                            "method call resolved via deep chained returned receiver type",
-                        ),
-                    };
-                    (m, confidence, reason, "type_inferred")
+            let (to, confidence, reason, resolution) = {
+                let Some(m) = types
+                    .into_iter()
+                    .filter_map(|ty| method(ty, last))
+                    .find(|m| m.id != from.id)
+                else {
+                    continue;
                 };
+                let (confidence, reason) = match (ctor, depth) {
+                    (true, 0) => (0.8, "method call resolved via chained constructor type"),
+                    (true, 1) => (
+                        0.74,
+                        "method call resolved via chained constructor-return type",
+                    ),
+                    (true, _) => (
+                        0.71,
+                        "method call resolved via deep chained constructor-return type",
+                    ),
+                    (false, 0) => (0.78, "method call resolved via returned receiver type"),
+                    (false, 1) => (
+                        0.73,
+                        "method call resolved via chained returned receiver type",
+                    ),
+                    (false, _) => (
+                        0.7,
+                        "method call resolved via deep chained returned receiver type",
+                    ),
+                };
+                (self.definition(m), confidence, reason, "type_inferred")
+            };
             let detail = format!(
                 "{}{receiver}().{}",
                 if new { "new " } else { "" },
@@ -847,7 +1339,7 @@ impl<'a> Index<'a> {
         for c in re!(r"(&?)\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)")
             .captures_iter(block)
         {
-            let receiver = c[2].trim_start_matches('$');
+            let receiver = variables::receiver_name(&from.language, &c[2]);
             let name = &c[3];
             let after = block[c.get(3).unwrap().end()..].trim_start_matches([' ', '\t']);
             if after.starts_with('(') {
@@ -918,3 +1410,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod declared_tests;
