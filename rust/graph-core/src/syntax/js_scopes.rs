@@ -786,6 +786,21 @@ impl<'a> InlineBindings<'a> {
         let src = source.as_bytes();
         let mut parser = Parser::new(unsafe { tree_sitter_typescript() });
         let tree = parser.parse(&super::mask::typescript(src, false))?;
+        Self::from_tree::<INLINE>(src, tree)
+    }
+
+    pub(crate) fn tsx(source: &'a str) -> Result<Self, &'static str> {
+        // Simple conditional renders have no scope in which to bind a name.
+        if !source.contains(['(', '{']) && !source.contains("=>") {
+            return Ok(Self::default());
+        }
+        let src = source.as_bytes();
+        let mut parser = Parser::new(unsafe { tree_sitter_tsx() });
+        let tree = parser.parse(src).ok_or("E_PARSE_TIMEOUT")?;
+        Self::from_tree::<false>(src, tree).ok_or("E_PARSE_DEPTH_EXCEEDED")
+    }
+
+    fn from_tree<const INLINE: bool>(src: &'a [u8], tree: super::Tree) -> Option<Self> {
         let root = unsafe { ts_tree_root_node(tree.0) };
         let mut scopes =
             LexicalScopes::collect::<INLINE>(root, src, None, None, None, false, &HashSet::new());

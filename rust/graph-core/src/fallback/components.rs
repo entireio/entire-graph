@@ -13,6 +13,7 @@ pub(crate) struct View {
     instance: bool,
     unsupported: bool,
     unterminated: bool,
+    expression_failure: Option<&'static str>,
 }
 
 impl View {
@@ -120,10 +121,10 @@ fn void_element(name: &str) -> bool {
 // A template expression may contain delimiters inside JS strings, comments or
 // regular expressions. Only opening tags in Astro expressions are render sites.
 // Never pass the surrounding expression to the script call scanner.
-fn template_end(
-    src: &str,
+fn template_end<'a>(
+    src: &'a str,
     separator: u8,
-    mut astro: Option<&mut dyn FnMut(usize, &str)>,
+    mut astro: Option<&mut Vec<(usize, &'a str)>>,
 ) -> Option<usize> {
     // JSX text is not JS. Remember the delimiter depth for each open tag
     // so a child expression can temporarily re-enter JS and nest more tags.
@@ -136,7 +137,7 @@ fn template_end(
         let js = separator == b'}' || depth > 0;
         let child = children.last() == Some(&depth);
         if b == b'<' && (child || operand) {
-            if let Some(tag) = astro.as_deref_mut() {
+            if let Some(tags) = astro.as_deref_mut() {
                 let rest = &src[i..];
                 if child && rest.starts_with("</") {
                     i += rest.find('>')? + 1;
@@ -154,15 +155,15 @@ fn template_end(
                     continue;
                 }
                 if let Some(m) = re!(r"^<([A-Za-z_$][\w$.:\-]*)[\s/>]").captures(rest) {
-                    let name = &m[1];
+                    let name = m.get(1).unwrap().as_str();
                     let attrs = &rest[1 + name.len()..];
-                    // Attribute scanning has no JSX callback, so this call
+                    // Attribute scanning collects no JSX tags, so this call
                     // cannot recurse further.
                     let end = template_end(attrs, b'>', None)?;
                     if name.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
                         || name.contains('.')
                     {
-                        tag(i, name);
+                        tags.push((i, name));
                     }
                     if !attrs[..end].trim_end().ends_with('/') && !void_element(name) {
                         children.push(depth);
@@ -251,6 +252,32 @@ fn template_end(
         i += 1;
     }
     None
+}
+
+// The front-matter scope cannot see a callback's parameters or locals.
+// Check those in the expression without indexing calls or declarations.
+fn astro_expression(
+    src: &str,
+    failure: &mut Option<&'static str>,
+    mut add_tag: impl FnMut(usize, &str),
+) -> Option<usize> {
+    let mut sites = Vec::new();
+    let end = template_end(src, b'}', Some(&mut sites))?;
+    if sites.is_empty() {
+        return Some(end);
+    }
+    match crate::syntax::js_scopes::InlineBindings::tsx(&src[..end]) {
+        Ok(bindings) => {
+            for (offset, name) in sites {
+                let root = name.split_once('.').map_or(name, |(root, _)| root);
+                if !bindings.shadows(root, offset) {
+                    add_tag(offset, name);
+                }
+            }
+        }
+        Err(code) => *failure = Some(code),
+    }
+    Some(end)
 }
 
 // Only names introduced by the active branch hide an imported tag.
@@ -453,11 +480,9 @@ pub(crate) fn view(file: &File) -> View {
                         .map_or(0, |m| m.end());
                 template_end(&rest[1 + prefix..], b'}', None).map(|end| prefix + end)
             } else {
-                template_end(
-                    &rest[1..],
-                    b'}',
-                    Some(&mut |offset, name| add_tag(pos + 1 + offset, name)),
-                )
+                astro_expression(&rest[1..], &mut v.expression_failure, |offset, name| {
+                    add_tag(pos + 1 + offset, name)
+                })
             };
             let Some(end) = end else {
                 v.unterminated = svelte;
@@ -610,6 +635,18 @@ pub(crate) fn parse(file: &File) -> (Parsed, View) {
         } else {
             parse_scope(&v.script, v.typed || v.module_typed);
         }
+    }
+    if let Some(code) = v.expression_failure {
+        result.failures.push(Diagnostic {
+            code: code.into(),
+            file_path: file.path.clone(),
+            severity: "warning".into(),
+            effect_scope: "file".into(),
+            effect_on_semantic_completeness:
+                "render sites in incomplete Astro expressions were skipped".into(),
+            detail: "Astro expression binding scan exceeded its parser limit".into(),
+            ..Default::default()
+        });
     }
     (result, v)
 }
@@ -826,6 +863,76 @@ mod tests {
                 "{markup}"
             );
         }
+    }
+
+    #[test]
+    fn incomplete_astro_bindings_keep_front_matter_and_sibling_renders() {
+        let src = format!(
+            "---\nfunction save() {{}}\n---\n{{{}<Card/>{}}}\n<Other/>",
+            "(".repeat(5100),
+            ")".repeat(5100),
+        );
+        let (parsed, view) = parse(&file("Page.astro", "Astro", &src));
+        assert!(parsed.entities.iter().any(|s| s.name == "save"));
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].code, "E_PARSE_DEPTH_EXCEEDED");
+        assert_eq!(view.tags, [(src.rfind('<').unwrap(), 5, "Other".into())]);
+    }
+
+    #[test]
+    fn astro_expression_bindings_shadow_only_their_own_render_sites() {
+        let shadowed = concat!(
+            "---\nimport Card from './Card.astro'\n---\n",
+            "{items.map(Card => <Card />)}\n",
+            "{items.map(({ renderer: Card }) => <div><Card /></div>)}\n",
+            "{items.map(function (Card) { return <Card /> })}\n",
+            "{items.map(item => { const Card = item.view; return <Card /> })}\n",
+            "{items.map((Card: Widget) => other.map(x => <Card />))}\n",
+        );
+        let mixed = concat!(
+            "<Card />\n",
+            "{items.map(Card => <Card />).concat(items.map(item => <Card />))}\n",
+            "{items.map(({ Card: Other }) => <><Other /><Card /></>)}\n",
+            "{items.map(item => <div>{item.views.map(Card => <Card />)}<Card /></div>)}\n",
+            "<Card />",
+        );
+        for full in [false, true] {
+            for body in ["", mixed] {
+                let mut inv = Inventory {
+                    full,
+                    files: vec![
+                        file("Page.astro", "Astro", &format!("{shadowed}{body}")),
+                        file("Card.astro", "Astro", "<span/>"),
+                    ],
+                    ..Default::default()
+                };
+                crate::populate(&mut inv);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let mut calls = vec![];
+                crate::edges::resolve(&inv, &mut |r| {
+                    if r.kind == "CALLS" {
+                        calls.push(r)
+                    }
+                });
+                if body.is_empty() {
+                    assert!(calls.is_empty(), "{calls:?}");
+                    continue;
+                }
+                assert_eq!(calls.len(), 1, "{calls:?}");
+                assert!(calls[0].to_id.ends_with(":component:Card"));
+                assert_eq!(calls[0].resolution, "import_resolved");
+                if full {
+                    let lines: Vec<_> = calls[0].evidence.iter().map(|e| e.start_line).collect();
+                    assert_eq!(lines, [9, 10, 11, 12, 13]);
+                }
+            }
+        }
+        let dotted = "{items.map(UI => <UI.Card />)}{items.map(item => <UI.Card />)}";
+        let result = view(&file("Page.astro", "Astro", dotted));
+        assert_eq!(
+            result.tags,
+            [(dotted.rfind('<').unwrap(), 1, "UI.Card".into())]
+        );
     }
 
     #[test]
