@@ -15,7 +15,7 @@ import (
 	"github.com/entireio/entire-graph/internal/gitutil"
 )
 
-const searchReplayPolicyVersion = "search-replay-policy-v4"
+const searchReplayPolicyVersion = "search-replay-policy-v5"
 
 const (
 	searchReplayViewHead = "head"
@@ -145,9 +145,6 @@ func (p SearchReplayPolicy) AllowsReplayPaths(paths []string) bool {
 	for _, value := range paths {
 		rel, _ := cleanSearchReplayPath(value)
 		cleaned = append(cleaned, rel)
-		if p.ignores.Ignored(rel, false) {
-			return false
-		}
 	}
 	if p.ctx == nil {
 		// Fail closed rather than root a fresh context here. The Git probes
@@ -201,8 +198,10 @@ func (p SearchReplayPolicy) allowsHeadReplayPaths(ctx context.Context, paths []s
 	if err != nil {
 		return false
 	}
+	ignores := p.ignores
+	ignores.nested = vendorRules.levels
 	for _, rel := range paths {
-		if vendoredPath(rel, vendorRules) {
+		if ignores.Ignored(rel, false) || vendoredPath(rel, vendorRules) {
 			return false
 		}
 	}
@@ -212,11 +211,11 @@ func (p SearchReplayPolicy) allowsHeadReplayPaths(ctx context.Context, paths []s
 func selectedSearchReplayAncestorIgnores(ancestors, selected []string) []string {
 	wanted := make(map[string]struct{}, len(ancestors))
 	for _, candidate := range ancestors {
-		wanted[candidate] = struct{}{}
+		wanted[path.Dir(candidate)] = struct{}{}
 	}
 	result := make([]string, 0, len(ancestors))
 	for _, candidate := range selected {
-		if _, exists := wanted[candidate]; exists {
+		if _, exists := wanted[path.Dir(candidate)]; exists {
 			result = append(result, candidate)
 		}
 	}

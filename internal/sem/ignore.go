@@ -17,10 +17,12 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode"
 	"unicode/utf8"
 )
 
 type ignoreMatcher struct {
+	nested          []nestedIgnoreLevel
 	rules           []ignoreRule
 	parsedRuleCount int
 }
@@ -722,7 +724,7 @@ const (
 	ignoreSelfMatch
 )
 
-// graphIgnoreFileName is a repo-root ignore list the graph honors in addition to
+// graphIgnoreFileName is a per-directory ignore list the graph honors in addition to
 // .gitignore, using the same gitignore syntax. It exists for paths that are
 // tracked in git on purpose (so .gitignore cannot exclude them) yet should be
 // kept out of the code graph — e.g. vendored or generated sources such as the
@@ -1564,7 +1566,7 @@ func readWorktreeNestedIgnore(root *os.Root, repo, candidate string) (string, bo
 	candidate = filepath.ToSlash(candidate)
 	if candidate == "" || path.IsAbs(candidate) || path.Clean(candidate) != candidate ||
 		candidate == ".." || strings.HasPrefix(candidate, "../") ||
-		!strings.HasSuffix(candidate, "/.gitignore") {
+		(!strings.HasSuffix(candidate, "/.gitignore") && !strings.HasSuffix(candidate, "/"+graphIgnoreFileName)) {
 		return "", false, fmt.Errorf("invalid nested ignore path %q", candidate)
 	}
 	name := filepath.FromSlash(candidate)
@@ -1648,9 +1650,19 @@ func ignoreFileLabel(includeMode bool) string {
 	return "ignore file"
 }
 
+// A final space preceded by an odd run of backslashes is pattern data.
+func trimIgnoreRule(line string) string {
+	line = strings.TrimLeftFunc(line, unicode.IsSpace)
+	trimmed := strings.TrimRightFunc(line, unicode.IsSpace)
+	if strings.HasPrefix(line[len(trimmed):], " ") && (len(trimmed)-len(strings.TrimRight(trimmed, "\\")))%2 == 1 {
+		return line[:len(trimmed)+1]
+	}
+	return trimmed
+}
+
 func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignoreRule, bool) {
 	line = strings.TrimRight(line, "\r")
-	line = strings.TrimSpace(line)
+	line = trimIgnoreRule(line)
 	if line == "" || strings.HasPrefix(line, "#") {
 		return ignoreRule{}, false
 	}
@@ -1660,19 +1672,19 @@ func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignore
 	negated := false
 	if strings.HasPrefix(line, "!") {
 		negated = true
-		line = strings.TrimSpace(line[1:])
+		line = trimIgnoreRule(line[1:])
 		if line == "" {
 			return ignoreRule{}, false
 		}
 	}
-	line = filepath.ToSlash(line)
+	// Ignore syntax uses forward slashes on every platform. Preserve escapes.
 	line = strings.TrimPrefix(line, "./")
 	anchored := strings.HasPrefix(line, "/")
 	line = strings.TrimLeft(line, "/")
 	directory := strings.HasSuffix(line, "/")
 	line = strings.TrimRight(line, "/")
-	line = cleanIgnorePath(line)
-	if line == "" {
+	line = path.Clean(line)
+	if line == "." {
 		return ignoreRule{}, false
 	}
 
@@ -1716,7 +1728,50 @@ func (m ignoreMatcher) decide(rel string, isDir bool) (bool, bool) {
 // the verdict cannot drift apart. Attributing an exclusion to the wrong file
 // would be worse than not attributing it, so the two share one traversal.
 func (m ignoreMatcher) decideRule(rel string, isDir bool) (ignoreRule, bool) {
+	return m.scopedRule(rel, isDir, m.nested, false, false)
+}
+
+// Nested policy is relative to its directory. Git's listing already applied
+// nested .gitignore exclusions to untracked files. Keep its listed files, but
+// respect a nested negation when rechecking a root .gitignore exclusion.
+// A filesystem walk must apply the exclusions itself. Nested .graphignore
+// applies in both views, below caller policy and the built-in secret rules.
+func (m ignoreMatcher) scopedRule(rel string, isDir bool, levels []nestedIgnoreLevel, walk, gitOnly bool) (ignoreRule, bool) {
 	rel = cleanIgnorePath(rel)
+	winner, matched := m.localRule(rel, isDir)
+	if len(levels) == 0 || (matched && winner.origin.callerControlled && !winner.origin.localExclude) {
+		return winner, matched
+	}
+	var git, graph ignoreRule
+	var gitDepth, graphDepth int
+	for _, level := range levels {
+		if (level.graph && gitOnly) || (!level.graph && !walk && (!matched || winner.origin.gitInvisible)) {
+			continue
+		}
+		sub, ok := pathUnder(level.dir, rel)
+		if !ok {
+			continue
+		}
+		rule, ok := level.matcher.localRule(sub, isDir)
+		if !ok {
+			continue
+		}
+		if level.graph && len(level.dir) > graphDepth {
+			graph, graphDepth = rule, len(level.dir)
+		} else if !level.graph && len(level.dir) > gitDepth {
+			git, gitDepth = rule, len(level.dir)
+		}
+	}
+	if graphDepth > 0 {
+		return graph, true
+	}
+	if gitDepth > 0 && !winner.origin.gitInvisible && (walk || !git.ignore) {
+		return git, true
+	}
+	return winner, matched
+}
+
+func (m ignoreMatcher) localRule(rel string, isDir bool) (ignoreRule, bool) {
 	if rel == "" {
 		return ignoreRule{}, false
 	}
@@ -1859,6 +1914,7 @@ type nestedIgnoreStack struct {
 }
 
 type nestedIgnoreLevel struct {
+	graph   bool
 	dir     string
 	matcher ignoreMatcher
 }
@@ -1998,7 +2054,15 @@ func (s *nestedIgnoreStack) enterCharged(ledger *repoIgnoreLedger, dir string) (
 	if err := s.ensureRoot(); err != nil {
 		return false, err
 	}
-	candidate := path.Join(dir, ".gitignore")
+	for _, name := range []string{".gitignore", graphIgnoreFileName} {
+		if ok, err := s.loadLevel(ledger, dir, path.Join(dir, name)); !ok || err != nil {
+			return ok, err
+		}
+	}
+	return true, nil
+}
+
+func (s *nestedIgnoreStack) loadLevel(ledger *repoIgnoreLedger, dir, candidate string) (bool, error) {
 	full := filepath.Join(s.repo, filepath.FromSlash(candidate))
 	// Charge BEFORE reading, not after. The size is repository-controlled, so an
 	// accounting that only counted what it had already read would let the tree it
@@ -2046,7 +2110,7 @@ func (s *nestedIgnoreStack) enterCharged(ledger *repoIgnoreLedger, dir string) (
 	if s.filesSeen > maxNestedIgnoreFiles {
 		return false, tooManyNestedIgnoreFilesError()
 	}
-	matcher, err := loadNestedIgnoreMatcher(content, s.budget, repoIgnoreOrigin(candidate))
+	level, err := parseNestedLevel(dir, candidate, content, s.budget)
 	if err != nil {
 		if ledger != nil {
 			s.noteUnreadablePath(ledger, full, dir)
@@ -2058,54 +2122,24 @@ func (s *nestedIgnoreStack) enterCharged(ledger *repoIgnoreLedger, dir string) (
 		return false, fmt.Errorf("%w: read nested ignore file %q: %w",
 			errNestedIgnorePolicyUnreadable, candidate, err)
 	}
-	s.levels = append(s.levels, nestedIgnoreLevel{dir: dir, matcher: matcher})
+	s.levels = append(s.levels, level)
 	return true, nil
 }
 
-// Ignored reports the stack's verdict for a repo-relative path.
-//
-// Precedence, most specific first: a rule that names the path itself (from the
-// root .gitignore, .git/info/exclude, or an explicit ignore/include file), then
-// the deepest nested .gitignore with an opinion, then the remaining
-// directory-level rules of the root set. That ordering is what lets a project
-// ignore `cache/` and still name `cache/skip.py`, while a nested
-// `backend/.gitignore` keeps its own subtree's verdict.
-func (s *nestedIgnoreStack) Ignored(rel string, isDir bool) bool {
-	if matched, ignored := s.base.decideSelf(rel, isDir); matched {
-		return ignored
-	}
-	rel = cleanIgnorePath(rel)
-	for i := len(s.levels) - 1; i >= 0; i-- {
-		level := s.levels[i]
-		sub, ok := pathUnder(level.dir, rel)
-		if !ok {
-			continue
-		}
-		if matched, ignored := level.matcher.decide(sub, isDir); matched {
-			return ignored
-		}
-	}
-	return s.base.Ignored(rel, isDir)
+func parseNestedLevel(dir, file, content string, budget *ignoreRuleBudget) (nestedIgnoreLevel, error) {
+	origin := repoIgnoreOrigin(file)
+	origin.gitInvisible = path.Base(file) == graphIgnoreFileName
+	matcher, err := loadNestedIgnoreMatcher(content, budget, origin)
+	return nestedIgnoreLevel{dir: dir, matcher: matcher, graph: origin.gitInvisible}, err
 }
 
-// decidingRule returns the rule behind Ignored's verdict, under exactly the same
-// precedence, so a walk can attribute an exclusion to the file that caused it.
+func (s *nestedIgnoreStack) Ignored(rel string, isDir bool) bool {
+	rule, matched := s.decidingRule(rel, isDir)
+	return matched && rule.ignore
+}
+
 func (s *nestedIgnoreStack) decidingRule(rel string, isDir bool) (ignoreRule, bool) {
-	if rule, matched := s.base.decideSelfRule(rel, isDir); matched {
-		return rule, true
-	}
-	rel = cleanIgnorePath(rel)
-	for i := len(s.levels) - 1; i >= 0; i-- {
-		level := s.levels[i]
-		sub, ok := pathUnder(level.dir, rel)
-		if !ok {
-			continue
-		}
-		if rule, matched := level.matcher.decideRule(sub, isDir); matched {
-			return rule, true
-		}
-	}
-	return s.base.decideRule(rel, isDir)
+	return s.base.scopedRule(rel, isDir, s.levels, true, false)
 }
 
 // noteRepoExclusion records rel in the ledger when a repository-controlled rule
@@ -2629,27 +2663,30 @@ func (s *nestedIgnoreStack) noteUnreadablePath(ledger *repoIgnoreLedger, current
 // ignoredByGit reports whether the rules Git itself applies already exclude rel,
 // under the same precedence Ignored uses over that subset.
 func (s *nestedIgnoreStack) ignoredByGit(rel string, isDir bool) bool {
-	if matched, ignored := s.gitBase.decideSelf(rel, isDir); matched {
-		return ignored
-	}
-	rel = cleanIgnorePath(rel)
-	for i := len(s.levels) - 1; i >= 0; i-- {
-		level := s.levels[i]
-		sub, ok := pathUnder(level.dir, rel)
-		if !ok {
-			continue
-		}
-		if matched, ignored := level.matcher.decide(sub, isDir); matched {
-			return ignored
-		}
-	}
-	return s.gitBase.Ignored(rel, isDir)
+	rule, matched := s.gitBase.scopedRule(rel, isDir, s.levels, true, true)
+	return matched && rule.ignore
 }
 
-// MayIncludeDescendant defers to the explicit include files: only they can pull a
-// path back out of an ignored directory, so only they can keep one walked.
+// A graph rule can reopen a child of a graph-ignored directory. Git
+// exclusions still require an explicit caller include to enter a pruned tree.
 func (s *nestedIgnoreStack) MayIncludeDescendant(rel string) bool {
-	return s.base.MayIncludeDescendant(rel)
+	if s.base.MayIncludeDescendant(rel) {
+		return true
+	}
+	winner, _ := s.decidingRule(rel, true)
+	if winner.origin.callerControlled || !winner.origin.gitInvisible {
+		return false
+	}
+	for _, level := range s.levels {
+		if level.graph && level.dir == rel {
+			for _, rule := range level.matcher.rules {
+				if !rule.ignore {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // ReincludesDescendant answers the vendored-directory heuristic over the whole
@@ -2742,11 +2779,11 @@ func (r *nestedIgnoreRules) addFile(file, content string) error {
 	if len(r.levels) >= maxNestedIgnoreFiles {
 		return tooManyNestedIgnoreFilesError()
 	}
-	matcher, err := loadNestedIgnoreMatcher(content, r.budget, repoIgnoreOrigin(path.Join(dir, ".gitignore")))
+	level, err := parseNestedLevel(dir, file, content, r.budget)
 	if err != nil {
 		return fmt.Errorf("read nested ignore file %q: %w", file, err)
 	}
-	r.levels = append(r.levels, nestedIgnoreLevel{dir: dir, matcher: matcher})
+	r.levels = append(r.levels, level)
 	return nil
 }
 
@@ -2989,7 +3026,7 @@ func (r ignoreRule) matchFileOnly(rel string, isDir bool) ignoreMatchKind {
 func (r *ignoreRule) matchesCandidate(candidate string) bool {
 	if len(r.pattern) != 0 && len(candidate) != 0 {
 		want, got := r.pattern[len(r.pattern)-1], candidate[len(candidate)-1]
-		if want < utf8.RuneSelf && got < utf8.RuneSelf && want != '*' && want != '?' &&
+		if want < utf8.RuneSelf && got < utf8.RuneSelf && want != '*' && want != '?' && want != ']' &&
 			want|0x20 != got|0x20 { // ASCII case pairs differ only in this bit.
 			return false
 		}
@@ -3075,11 +3112,70 @@ func globPatternExpression(pattern string) string {
 		case '?':
 			out.WriteString(`[^/]`)
 			i++
+		case '[':
+			expr, consumed := globClass(pattern[i:])
+			out.WriteString(expr)
+			i += consumed
 		default:
-			out.WriteString(regexp.QuoteMeta(string(pattern[i])))
-			i++
+			if pattern[i] == '\\' && i+1 < len(pattern) {
+				i++
+			}
+			c, size := utf8.DecodeRuneInString(pattern[i:])
+			out.WriteString(regexp.QuoteMeta(string(c)))
+			i += size
 		}
 	}
 	out.WriteString("$")
 	return out.String()
+}
+
+// globClass translates one bracket expression. Encode all data as literal
+// codepoints so malformed patterns cannot inject regexp syntax. A range
+// crossing '/' must not turn a single component into a path match.
+func globClass(pattern string) (string, int) {
+	i := 1
+	negated := i < len(pattern) && (pattern[i] == '!' || pattern[i] == '^')
+	if negated {
+		i++
+	}
+	var out strings.Builder
+	out.WriteByte('[')
+	if negated {
+		out.WriteString("^/")
+	}
+	read := func() rune {
+		if pattern[i] == '\\' && i+1 < len(pattern) {
+			i++
+		}
+		c, size := utf8.DecodeRuneInString(pattern[i:])
+		i += size
+		return c
+	}
+	for first := true; i < len(pattern); first = false {
+		if pattern[i] == ']' && !first {
+			out.WriteByte(']')
+			return out.String(), i + 1
+		}
+		if pattern[i] == '/' {
+			break
+		}
+		lo := read()
+		hi := lo
+		if i+1 < len(pattern) && pattern[i] == '-' && pattern[i+1] != ']' {
+			i++
+			hi = read()
+		}
+		if hi < lo || lo == '/' || hi == '/' {
+			break
+		}
+		fmt.Fprintf(&out, `\x{%x}`, lo)
+		if hi != lo {
+			if lo < '/' && hi > '/' {
+				out.WriteString(`-\x{2e}\x{30}`)
+			}
+			fmt.Fprintf(&out, `-\x{%x}`, hi)
+		}
+	}
+	// Consume the invalid group once, even for a long run of unmatched '['.
+	return regexp.QuoteMeta(pattern[:i]), i
 }

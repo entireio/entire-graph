@@ -489,7 +489,7 @@ func ListIndexFiles(ctx context.Context, repo string) ([]string, error) {
 // order with duplicates removed; a non-git directory returns an error so callers
 // can fall back to a filesystem walk.
 func ListWorktreeFiles(ctx context.Context, repo string) ([]string, error) {
-	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"))
+	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", scopedWorktreeArgs(ctx, repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")...))
 }
 
 // ListIgnoredWorktreeFiles lists the untracked working-tree files Git's exclude
@@ -498,7 +498,7 @@ func ListWorktreeFiles(ctx context.Context, repo string) ([]string, error) {
 // paths the project gitignores. Nothing else should enumerate ignored content —
 // that is the tree whose size is the reason the exclude rules exist.
 func ListIgnoredWorktreeFiles(ctx context.Context, repo string) ([]string, error) {
-	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard"))
+	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", scopedWorktreeArgs(ctx, repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")...))
 }
 
 const (

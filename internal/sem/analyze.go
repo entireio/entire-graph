@@ -1408,6 +1408,7 @@ func (p diffIndexPolicy) resolvedForTree(ctx context.Context, repo, tree string)
 		return diffIndexPolicy{}, err
 	}
 	p.vendorRules = rules
+	p.ignores.nested = rules.levels
 	p.vendorRulesLoaded = true
 	return p, nil
 }
@@ -1546,23 +1547,13 @@ func indexPolicyChangeWarnings(changed []gitutil.ChangedFile, policy diffIndexPo
 // membership, anchored at the repository root so a caller's cwd cannot narrow
 // them. Git matches a wildcard pathspec at any depth, which is what nested
 // .gitignore files need.
-var indexPolicyPathspecs = []string{":(top)*.gitignore", ":(top)" + graphIgnoreFileName}
+var indexPolicyPathspecs = []string{":(top)*.gitignore", ":(top)*" + graphIgnoreFileName}
 
 // isIndexPolicyFile reports whether a path is one of the committed files whose
 // contents decide what the graph indexes.
-//
-// The two files are scoped differently, and the warning must follow that rather
-// than match on name alone. Git applies a .gitignore to its own directory and
-// below, and the vendored-tree rules read every one of them in the tree, so any
-// of them can change membership. A .graphignore is only ever read from the
-// repository root (loadExplicitIgnoreMatcher), so `pkg/.graphignore` decides
-// nothing and warning about it would be a false report of incompleteness.
 func isIndexPolicyFile(rel string) bool {
-	rel = filepath.ToSlash(rel)
-	if rel == graphIgnoreFileName {
-		return true
-	}
-	return path.Base(rel) == ".gitignore"
+	name := path.Base(filepath.ToSlash(rel))
+	return name == graphIgnoreFileName || name == ".gitignore"
 }
 
 func indexPolicyChangedWarning(rel string) ProviderWarning {
@@ -1606,13 +1597,14 @@ func newDiffIndexPolicies(
 	// below is proved against.
 	base := diffIndexPolicy{ignores: ignores, vendorRules: ignoreMatcher{}, enabled: true}
 	head := base
-	if !changedFilesMayBeVendored(changed) {
+	if !changedFilesNeedNestedRules(changed) {
 		return base, head, nil
 	}
 	baseRules, err := treeVendorIgnoreRules(ctx, repo, baseTree, ignores)
 	if err != nil {
 		return diffIndexPolicy{}, diffIndexPolicy{}, err
 	}
+	base.ignores.nested = baseRules.levels
 	base.vendorRules = baseRules
 	base.vendorRulesLoaded = true
 	if overBudget() {
@@ -1621,6 +1613,7 @@ func newDiffIndexPolicies(
 		return diffIndexPolicy{}, diffIndexPolicy{}, nil
 	}
 	if headTree == baseTree {
+		head.ignores.nested = baseRules.levels
 		head.vendorRules = baseRules
 		head.vendorRulesLoaded = true
 		return base, head, nil
@@ -1629,27 +1622,20 @@ func newDiffIndexPolicies(
 	if err != nil {
 		return diffIndexPolicy{}, diffIndexPolicy{}, err
 	}
+	head.ignores.nested = headRules.levels
 	head.vendorRules = headRules
 	head.vendorRulesLoaded = true
 	return base, head, nil
 }
 
-// changedFilesMayBeVendored reports whether any changed path could be excluded by
-// the vendored-tree heuristic, evaluated against EMPTY re-inclusion rules.
-//
-// The probe is exact rather than approximate. Rules reach the heuristic only
-// through ReincludesDescendant in skipVendoredDir, which can only ever
-// un-vendor a path, so empty rules yield the maximal candidate set and "no
-// candidate here" proves that loading the real rules would change no verdict.
-// That keeps the two tree listings they cost off the overwhelmingly common range
-// that touches nothing vendorable.
-func changedFilesMayBeVendored(changed []gitutil.ChangedFile) bool {
+// Root files cannot be affected by nested policy. For every other path
+// a nested .graphignore can decide membership, even outside vendor trees.
+func changedFilesNeedNestedRules(changed []gitutil.ChangedFile) bool {
 	for _, file := range changed {
-		if vendoredPath(filepath.ToSlash(file.Path), ignoreMatcher{}) {
-			return true
-		}
-		if file.OldPath != "" && vendoredPath(filepath.ToSlash(file.OldPath), ignoreMatcher{}) {
-			return true
+		for _, name := range []string{file.Path, file.OldPath} {
+			if strings.Contains(filepath.ToSlash(name), "/") {
+				return true
+			}
 		}
 	}
 	return false
@@ -1659,8 +1645,8 @@ func changedFilesMayBeVendored(changed []gitutil.ChangedFile) bool {
 // the snapshot loads its own: from that exact tree, through the same bounded
 // reader, so the diff and a snapshot of the same revision cannot disagree about
 // which vendored trees a project meant to keep.
-func treeVendorIgnoreRules(ctx context.Context, repo, tree string, policyBase ignoreMatcher) (vendorIgnoreRules, error) {
-	paths, err := gitutil.ListFiles(ctx, repo, tree)
+func treeVendorIgnoreRules(ctx context.Context, repo, tree string, policyBase ignoreMatcher) (*nestedIgnoreRules, error) {
+	paths, err := gitutil.ListRegularFiles(ctx, repo, tree)
 	if err != nil {
 		return nil, err
 	}

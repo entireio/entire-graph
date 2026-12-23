@@ -14203,6 +14203,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		if err != nil {
 			return openedSource{}, err
 		}
+		ignores.nested = vendorRules.levels
 		paths = filterVendoredPaths(paths, vendorRules)
 		// Every path in a committed-tree listing is tracked by construction, so
 		// anything the ignore rules drop here is source Git itself would show the
@@ -20787,6 +20788,7 @@ func worktreeSourceListingWithLister(
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	finalIgnores.nested = vendorRules.levels
 	// Every `gitdir:` pointer this listing can reach is resolved before any
 	// verdict is asked, so the answer cannot depend on listing order.
 	// One lstat per listed path. Git lists index entries for files staged as
@@ -21553,7 +21555,7 @@ func nestedIgnorePathsFromListing(paths []string) ([]string, error) {
 	candidates := make([]string, 0, min(len(paths), maxNestedIgnoreFiles))
 	for _, entry := range paths {
 		rel := filepath.ToSlash(entry)
-		if path.Base(rel) != ".gitignore" || !strings.Contains(rel, "/") {
+		if (path.Base(rel) != ".gitignore" && path.Base(rel) != graphIgnoreFileName) || !strings.Contains(rel, "/") {
 			continue
 		}
 		if len(candidates) >= maxNestedIgnoreFiles {

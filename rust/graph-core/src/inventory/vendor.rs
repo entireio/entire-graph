@@ -3,14 +3,13 @@
 use regex::Regex;
 
 // Both file formats support single-component and recursive wildcards.
-// Graph rules treat character classes and backslashes as literal text.
-fn append_glob(pattern: &mut String, pat: &str, git_syntax: bool) {
-    let mut chars = pat.chars().peekable();
+fn append_glob(pattern: &mut String, pat: &str) {
+    let mut chars = pat.chars();
     while let Some(c) = chars.next() {
         match c {
-            '*' if chars.peek() == Some(&'*') => {
+            '*' if chars.as_str().starts_with('*') => {
                 chars.next();
-                if chars.peek() == Some(&'/') {
+                if chars.as_str().starts_with('/') {
                     chars.next();
                     pattern.push_str("(?:.*/)?");
                 } else {
@@ -19,27 +18,78 @@ fn append_glob(pattern: &mut String, pat: &str, git_syntax: bool) {
             }
             '*' => pattern.push_str("[^/]*"),
             '?' => pattern.push_str("[^/]"),
-            '\\' if git_syntax => {
-                if let Some(c) = chars.next() {
-                    pattern.push_str(&regex::escape(&c.to_string()))
-                }
-            }
-            '[' if git_syntax => {
-                let mut group = "[".to_owned();
-                if chars.peek() == Some(&'!') {
+            '\\' => pattern.push_str(&regex::escape(&chars.next().unwrap_or('\\').to_string())),
+            '[' => {
+                let start = chars.as_str();
+                let mut group = String::from("[");
+                if start.starts_with(['!', '^']) {
                     chars.next();
-                    group.push('^');
+                    group.push_str("^/");
                 }
-                for c in chars.by_ref() {
-                    group.push(c);
-                    if c == ']' {
+                let mut first = true;
+                let mut valid = false;
+                while let Some(ch) = chars.clone().next() {
+                    if ch == '/' {
                         break;
                     }
+                    if ch == ']' && !first {
+                        chars.next();
+                        group.push(']');
+                        valid = true;
+                        break;
+                    }
+                    first = false;
+                    let lo = class_char(&mut chars);
+                    let mut hi = lo;
+                    if chars.as_str().starts_with('-')
+                        && !matches!(chars.clone().nth(1), None | Some(']'))
+                    {
+                        chars.next();
+                        hi = class_char(&mut chars);
+                    }
+                    if hi < lo || lo == '/' || hi == '/' {
+                        break;
+                    }
+                    group.extend(lo.escape_unicode());
+                    if hi != lo {
+                        if lo < '/' && hi > '/' {
+                            group.push_str(r"-\x2e\x30");
+                        }
+                        group.push('-');
+                        group.extend(hi.escape_unicode());
+                    }
                 }
-                pattern.push_str(&group)
+                if valid {
+                    pattern.push_str(&group);
+                } else {
+                    // Quote a malformed group once without re-scanning its contents.
+                    pattern.push_str(r"\[");
+                    let consumed = start.len() - chars.as_str().len();
+                    pattern.push_str(&regex::escape(&start[..consumed]));
+                }
             }
             _ => pattern.push_str(&regex::escape(&c.to_string())),
         }
+    }
+}
+
+fn trim_rule(line: &str) -> &str {
+    let line = line.trim_start();
+    let trimmed = line.trim_end();
+    if line[trimmed.len()..].starts_with(' ')
+        && trimmed.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1
+    {
+        &line[..trimmed.len() + 1]
+    } else {
+        trimmed
+    }
+}
+
+fn class_char(chars: &mut impl Iterator<Item = char>) -> char {
+    match chars.next() {
+        Some('\\') => chars.next().unwrap_or('\\'),
+        Some(c) => c,
+        None => unreachable!(),
     }
 }
 
@@ -60,7 +110,7 @@ impl Rules {
                 continue;
             }
             let mut pattern = String::from(if basename { r"(?:^|/)" } else { "^" });
-            append_glob(&mut pattern, pat.trim_start_matches('/'), true);
+            append_glob(&mut pattern, pat.trim_start_matches('/'));
             pattern.push_str(if directory { "/" } else { "(?:/|$)" });
             if let Ok(re) = Regex::new(&pattern) {
                 self.0.push((dir.into(), re))
@@ -134,11 +184,14 @@ impl Rules {
     }
 }
 
-/// Committed snapshots apply the repository's current root .graphignore to
-/// the tracked path list. This is separate from the vendor opt-in rules in
+/// The root .graphignore is a checkout override. Nested scopes are pinned
+/// to the same committed tree as the files they govern. This is separate from the vendor opt-in rules in
 /// committed .gitignore files, which do not hide already tracked paths.
 #[derive(Default)]
-pub(super) struct GraphIgnore(Vec<GraphRule>);
+pub(super) struct GraphIgnore {
+    scopes: std::collections::HashMap<String, Vec<GraphRule>>,
+    count: usize,
+}
 
 struct GraphRule {
     pattern: Regex,
@@ -210,13 +263,19 @@ impl GraphIgnore {
     }
 
     fn parse(source: &str) -> std::io::Result<Self> {
+        let mut rules = Self::default();
+        rules.add("", source)?;
+        Ok(rules)
+    }
+
+    pub(super) fn add(&mut self, dir: &str, source: &str) -> std::io::Result<()> {
         use std::io;
-        let mut rules = Vec::new();
+        let rules = self.scopes.entry(dir.to_string()).or_default();
         for line in source.strip_prefix('\u{feff}').unwrap_or(source).lines() {
             if line.len() > 64 * 1024 {
                 return Err(io::Error::other(".graphignore rule exceeds 64 KiB"));
             }
-            let line = line.trim();
+            let line = trim_rule(line);
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
@@ -226,7 +285,7 @@ impl GraphIgnore {
                 line
             };
             let exclude = !line.starts_with('!');
-            let line = line.strip_prefix('!').unwrap_or(line).trim();
+            let line = trim_rule(line.strip_prefix('!').unwrap_or(line));
             let line = line.strip_prefix("./").unwrap_or(line);
             let anchored = line.starts_with('/');
             let directory = line.ends_with('/');
@@ -243,15 +302,16 @@ impl GraphIgnore {
             if parts.is_empty() {
                 continue;
             }
-            if rules.len() >= 16 * 1024 {
+            if self.count >= 16 * 1024 {
                 return Err(io::Error::other("too many .graphignore rules"));
             }
             let basename = !anchored && parts.len() == 1;
             let source = parts.join("/");
             let mut expression = "^".to_owned();
-            append_glob(&mut expression, &source, false);
+            append_glob(&mut expression, &source);
             expression.push('$');
             let pattern = Regex::new(&expression).map_err(io::Error::other)?;
+            self.count += 1;
             rules.push(GraphRule {
                 pattern,
                 directory,
@@ -259,14 +319,25 @@ impl GraphIgnore {
                 exclude,
             });
         }
-        Ok(Self(rules))
+        Ok(())
     }
 
     pub(super) fn keep(&self, path: &str) -> bool {
+        let mut parent = path;
+        while let Some((dir, _)) = parent.rsplit_once('/') {
+            if let Some(keep) = self.decide(dir, &path[dir.len() + 1..]) {
+                return keep;
+            }
+            parent = dir;
+        }
+        self.decide("", path).unwrap_or(true)
+    }
+
+    fn decide(&self, dir: &str, path: &str) -> Option<bool> {
         // A direct match beats one on a directory ancestor, then the last
         // matching rule wins. A trailing slash matches directories only.
         let mut ancestor = None;
-        for rule in self.0.iter().rev() {
+        for rule in self.scopes.get(dir)?.iter().rev() {
             let matches = |p: &str| {
                 rule.pattern.is_match(if rule.basename {
                     p.rsplit('/').next().unwrap_or(p)
@@ -275,13 +346,13 @@ impl GraphIgnore {
                 })
             };
             if !rule.directory && matches(path) {
-                return !rule.exclude;
+                return Some(!rule.exclude);
             }
             if ancestor.is_none() && path.match_indices('/').any(|(i, _)| matches(&path[..i])) {
                 ancestor = Some(!rule.exclude);
             }
         }
-        ancestor.unwrap_or(true)
+        ancestor
     }
 }
 
@@ -313,6 +384,41 @@ mod tests {
         let rules = super::GraphIgnore::parse("\u{feff}\u{feff}zzcustom/\nzzcontrol/\n").unwrap();
         assert!(rules.keep("zzcustom/lib.js"));
         assert!(!rules.keep("zzcontrol/lib.js"));
+    }
+
+    #[test]
+    fn scoped_graph_patterns() {
+        let mut rules = super::GraphIgnore::parse(
+            "*.gen.go\ngen[0-3].go\nfile[!x].go\n\\!literal.go\nfoo\\[bar\\].go\nx\\*.go\nspace\\ \nend[ab]\n[broken\n",
+        ).unwrap();
+        rules.add("pkg", "/drop.go\n!keep.gen.go\n").unwrap();
+        rules.add("pkg/lib", "keep.gen.go\n").unwrap();
+        for path in [
+            "pkg/drop.go",
+            "keep.gen.go",
+            "pkg/lib/keep.gen.go",
+            "gen1.go",
+            "filea.go",
+            "!literal.go",
+            "foo[bar].go",
+            "x*.go",
+            "space ",
+            "enda",
+            "[broken",
+        ] {
+            assert!(!rules.keep(path), "{path}");
+        }
+        for path in [
+            "drop.go",
+            "pkg/lib/drop.go",
+            "pkg/keep.gen.go",
+            "gen4.go",
+            "filex.go",
+            "x2.go",
+            "endc",
+        ] {
+            assert!(rules.keep(path), "{path}");
+        }
     }
 
     #[test]

@@ -457,17 +457,27 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
     }
     let policies: Vec<_> = paths
         .iter()
-        .filter(|b| b.path.rsplit('/').next() == Some(".gitignore"))
+        .filter(|b| {
+            b.path.rsplit('/').next() == Some(".gitignore") || b.path.ends_with("/.graphignore")
+        })
         .collect();
+    if policies.iter().filter(|b| b.path.contains('/')).count() > 512 {
+        return Err(io::Error::other("too many nested ignore files"));
+    }
+    let mut graph_ignore = vendor::GraphIgnore::load(&root)?;
     let mut rules = vendor::Rules::default();
     batch(&root, &policies, |file, blob| {
-        if blob.size > LIMIT {
-            return Err(io::Error::other("oversize .gitignore"));
+        if blob.size > 1 << 20 {
+            return Err(io::Error::other(format!("oversize ignore file {file}")));
         }
-        rules.add(file, &String::from_utf8_lossy(&blob.data));
+        let content = String::from_utf8_lossy(&blob.data);
+        if let Some(dir) = file.strip_suffix("/.graphignore") {
+            graph_ignore.add(dir, &content)?;
+        } else {
+            rules.add(file, &content);
+        }
         Ok(())
     })?;
-    let graph_ignore = vendor::GraphIgnore::load(&root)?;
     let selected: Vec<_> = paths
         .iter()
         .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path))

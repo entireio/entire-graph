@@ -115,6 +115,18 @@ applied after `.gitignore` and `--ignore-file`, so they can reopen otherwise
 ignored paths. Configuration-derived `core.excludesFile` is deliberately empty
 at the Git subprocess boundary and is not part of the effective ignore policy.
 
+A `.graphignore` applies to its own directory and descendants. Patterns can
+use `*`, `**`, `?`, character classes such as `[a-z]` or `[!0-9]`, and backslash
+escapes such as `\!` and `\*`. A leading slash anchors a pattern at the file's
+directory. A deeper matching `.graphignore` can reopen a path with `!`. Built-in
+credential exclusions and caller policy still take precedence.
+
+The root `.graphignore` remains a checkout override in both views. Nested
+policies come from the selected revision for committed listings and from disk
+for working-tree listings. An explicit `--repo` below an ignored directory
+reopens the path to that directory for untracked discovery. Rules inside it
+still apply.
+
 ## Schema Contract
 
 Provider output uses `schema_version` in `major.minor` form.

@@ -446,8 +446,7 @@ func TestAnalyzeGitRangeWarnsWhenAnIndexPolicyFileChanges(t *testing.T) {
 		t.Fatalf("warnings = %#v, want W_INDEX_POLICY_CHANGED for .gitignore", result.Warnings)
 	}
 
-	// A .graphignore outside the repository root decides nothing: the matcher only
-	// ever reads <repo>/.graphignore, so warning about it would be a false report.
+	// Nested graph policy also controls the membership of unchanged files.
 	write(t, repo, "pkg/.graphignore", "generated/\n")
 	git(t, repo, "add", "-A", "-f")
 	git(t, repo, "commit", "-m", "add a nested graphignore")
@@ -455,10 +454,14 @@ func TestAnalyzeGitRangeWarnsWhenAnIndexPolicyFileChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	found = false
 	for _, warning := range nested.Warnings {
-		if warning.Code == "W_INDEX_POLICY_CHANGED" {
-			t.Fatalf("a non-root .graphignore warned about an index policy change: %#v", nested.Warnings)
+		if warning.Code == "W_INDEX_POLICY_CHANGED" && warning.FilePath == "pkg/.graphignore" {
+			found = true
 		}
+	}
+	if !found {
+		t.Fatalf("missing nested policy warning: %#v", nested.Warnings)
 	}
 	head = rev(t, repo, "HEAD")
 
