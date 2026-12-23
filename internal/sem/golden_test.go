@@ -604,10 +604,9 @@ var goldenFixtures = []string{
 	"services-config",
 }
 
-// The fixtures pin graph records, not the cache epoch of unrelated
-// languages. Check the live revision independently and compare every
-// other byte, including header order. An explicit -update writes the
-// current revision. Older snapshots retain their original revision.
+// These fixtures predate VB support. Permit only the 19 -> 32 header
+// transition, comparing every other byte and requiring the live revision.
+// A later change must update or explicitly review the fixture headers.
 func matchesGoldenSnapshot(got, want string) bool {
 	split := func(snapshot string) (before, revision, after string) {
 		header, _, _ := strings.Cut(snapshot, "\n")
@@ -621,7 +620,7 @@ func matchesGoldenSnapshot(got, want string) bool {
 	}
 	prefix, live, suffix := split(got)
 	original, stored, records := split(want)
-	return live == IdentityRevision && (stored == "19" || stored == live) &&
+	return live == IdentityRevision && (stored == live || live == "32" && stored == "19") &&
 		prefix == original && suffix == records
 }
 

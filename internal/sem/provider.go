@@ -55,6 +55,11 @@ const (
 	// all languages. Change it when corrections re-key existing symbols.
 	//
 	// Revision 32: VB overload identities include continued parameter lists.
+	// Earlier preview builds indexed both Save(Integer) and Save(String) as
+	// "Sub Save(" when the list began on the next line. Existing snapshots
+	// of that same tree must not serve those IDs. Parallel preview branches
+	// use distinct revisions to avoid sharing incompatible records.
+	//
 	// Revision 19: the Rust preview now uses the same quoted and unnamed
 	// SQL index IDs as Go. Rebuild snapshots with CockroachDB syntax support.
 	//
