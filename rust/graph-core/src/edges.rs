@@ -653,6 +653,7 @@ impl Calls<'_> {
         );
         let eligible = |s: &&Symbol| {
             (methods || s.kind != "method")
+                && (lang != "PHP" || !is_type(s))
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
         };
@@ -666,8 +667,8 @@ impl Calls<'_> {
         let block = ruby.as_deref().unwrap_or(block);
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
-        } else if lang == "PHP" && block.contains('\\') {
-            resolver::scan_php_names(block)
+        } else if lang == "PHP" {
+            self.php_names(from, block, false, emit)
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
         };

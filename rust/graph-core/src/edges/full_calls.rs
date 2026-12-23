@@ -133,6 +133,79 @@ impl Calls<'_> {
         }
     }
 
+    // PHP imports bind types independently of functions. Resolve explicit
+    // constructors in both profiles before passing bare calls to the scanner.
+    pub(super) fn php_names<'b>(
+        &self,
+        from: Option<&Symbol>,
+        block: &'b str,
+        full: bool,
+        emit: &mut dyn FnMut(Relation),
+    ) -> BTreeMap<&'b str, bool> {
+        let masked = receivers::php_mask(block);
+        let (names, mut constructors) = resolver::scan_php_names(block, &masked);
+        // Parentheses are optional when there are no arguments. Require a
+        // complete literal type followed by an expression delimiter, so
+        // dynamic names like new Item::$class never bind the prefix.
+        for cap in re!(r"(?i)\bnew\s+(\\?[A-Z_]\w*(?:\\[A-Z_]\w*)*)\s*(?:[;,)\]]|\?>|$)")
+            .captures_iter(&masked)
+        {
+            let spelling = &block[cap.get(1).unwrap().range()];
+            if !spelling.eq_ignore_ascii_case("class") {
+                constructors.insert(spelling);
+            }
+        }
+        for name in constructors {
+            let type_imports::Choice::Bound(to) =
+                self.type_imports.php_type(self.source, from, name)
+            else {
+                continue;
+            };
+            if self.skip_name(from, name, block) || from.is_some_and(|s| s.id == to.id) {
+                continue;
+            }
+            // An unqualified global class in this file needs no import
+            // resolution. Keep the ordinary direct call's exact confidence.
+            let local = to.file_path == self.source.path
+                && name.eq_ignore_ascii_case(&to.name)
+                && self
+                    .type_imports
+                    .namespace(&to.file_path, to.source_start_byte)
+                    .is_empty();
+            let (confidence, reason, scope, resolution) = if local {
+                (0.92, call_forms::local_reason("PHP", to), "file", "exact")
+            } else {
+                (
+                    0.86,
+                    "direct call expression resolved through import path",
+                    "module",
+                    "import_resolved",
+                )
+            };
+            let mut relation = Relation {
+                from_id: from.map_or(&self.source.id, |s| &s.id).clone(),
+                to_id: to.id.clone(),
+                kind: "CONSTRUCTS".into(),
+                confidence: if from.is_some() { confidence } else { 0.8 },
+                reason: if from.is_some() {
+                    reason
+                } else {
+                    "top-level call expression resolved to symbol"
+                }
+                .into(),
+                relation_scope: scope.into(),
+                resolution: resolution.into(),
+                target_kind: "symbol".into(),
+                ..Default::default()
+            };
+            if full {
+                self.call_site(&mut relation, from, name);
+            }
+            emit(relation);
+        }
+        names
+    }
+
     fn direct(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
         let lang = self.source.language.as_str();
         let id = from.map_or(&self.source.id, |s| &s.id);
@@ -144,8 +217,8 @@ impl Calls<'_> {
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
-        } else if lang == "PHP" && block.contains('\\') {
-            resolver::scan_php_names(block)
+        } else if lang == "PHP" {
+            self.php_names(from, block, true, emit)
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", false)
         };

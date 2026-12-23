@@ -15,7 +15,7 @@ fn class_name(spec: &str) -> String {
     re!(r"[./\\]+")
         .replace_all(name.trim(), "\\")
         .trim_matches('\\')
-        .to_owned()
+        .to_ascii_lowercase()
 }
 
 impl Packages {
@@ -147,8 +147,9 @@ impl Packages {
                     parsed.chain(fallback.then_some(recovered).into_iter().flatten())
                 {
                     let ns = scopes.namespace(&f.path, offset);
+                    let ty = ty.to_ascii_lowercase();
                     let name = if ns.is_empty() {
-                        ty.into()
+                        ty
                     } else {
                         format!("{}\\{ty}", class_name(ns))
                     };

@@ -142,6 +142,7 @@ impl Calls<'_> {
         let eligible = |s: &&Symbol| {
             s.kind != "macro"
                 && (methods || s.kind != "method")
+                && (lang != "PHP" || !is_type(s))
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
         };

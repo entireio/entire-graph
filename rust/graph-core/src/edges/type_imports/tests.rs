@@ -1144,7 +1144,7 @@ fn php_inferred_receivers_keep_constructor_and_annotation_paths() {
         files.sort_by_key(|f| f.0);
         for full in [false, true] {
             let edges = fixture(full, &files);
-            for name in ["local", "chain"] {
+            for name in ["local", "chain", "alias"] {
                 targets(&edges, name, "CONSTRUCTS", caller);
             }
             targets(&edges, "unqualified", "CONSTRUCTS", other);
@@ -1240,4 +1240,277 @@ fn php_qualified_types_bypass_leaf_aliases() {
             }
         }
     }
+}
+
+#[test]
+fn php_case_insensitive_types_share_imports_and_qualified_references() {
+    for full in [false, true] {
+        let edges = fixture(
+            full,
+            &[(
+                "both.php",
+                "PHP",
+                r"<?php namespace Good { class Item {} } namespace Client { use good\Item; function run() { new Item(); } }",
+            )],
+        );
+        targets(&edges, "run", "CONSTRUCTS", "both.php");
+        for (directive, spelling) in [
+            (r"use gOOD\iTEM;", "item"),
+            (r"use gOOD\iTEM as Entry;", "eNtRy"),
+            (r"use gOOD as Prefix;", r"pRefix\iTeM"),
+            ("", r"\GOOD\item"),
+            ("", r"NaMeSpAcE\ITEM"),
+            ("", "item"),
+        ] {
+            let namespace = if directive.is_empty() && !spelling.starts_with('\\') {
+                "gOoD"
+            } else {
+                "Client"
+            };
+            let code = format!(
+                r"<?php namespace {namespace}; {directive}
+class Child extends {spelling} {{}}
+function run({spelling} $x): {spelling} {{
+  {spelling}::ping();
+  return new {spelling}();
+}}"
+            );
+            both_orders(
+                &[
+                    (
+                        "Chosen.php",
+                        "PHP",
+                        "<?php namespace Good; class Item { static function ping() {} }",
+                    ),
+                    (
+                        "Other.php",
+                        "PHP",
+                        "<?php namespace Other; class item { static function ping() {} }",
+                    ),
+                    ("Caller.php", "PHP", &code),
+                ],
+                |files| {
+                    let edges = fixture(full, files);
+                    targets(&edges, "run", "CONSTRUCTS", "Chosen.php");
+                    if directive.contains('\\') {
+                        targets(&edges, "Caller.php", "IMPORTS", "Chosen.php");
+                    }
+                    if full {
+                        for kind in ["USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "CALLS"] {
+                            targets(&edges, "run", kind, "Chosen.php");
+                        }
+                        for kind in ["EXTENDS", "INHERITS"] {
+                            targets(&edges, "Child", kind, "Chosen.php");
+                        }
+                    }
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn php_folded_names_do_not_choose_among_collisions() {
+    for (namespace, directive, spelling) in [
+        ("gOOD", r"use Good\Item;", "Item"),
+        ("gOOD", "", r"\Good\Item"),
+        (
+            "Other",
+            r"use Good\Item as Entry, Other\ITEM as entry;",
+            "Entry",
+        ),
+        (
+            "Other",
+            r"use Good as Prefix, Other as prefix;",
+            r"Prefix\Item",
+        ),
+    ] {
+        let code = format!(
+            r"<?php namespace Client; {directive}
+class Child extends {spelling} {{}}
+function run({spelling} $x): {spelling} {{ new {spelling}; return new {spelling}(); }}"
+        );
+        let duplicate = format!("<?php namespace {namespace}; class ITEM {{}}");
+        both_orders(
+            &[
+                ("First.php", "PHP", "<?php namespace Good; class Item {}"),
+                ("Second.php", "PHP", &duplicate),
+                ("Caller.php", "PHP", &code),
+            ],
+            |files| {
+                for full in [true, false] {
+                    let edges = fixture(full, files);
+                    assert!(
+                        !edges.iter().any(|e| (e.from_id.ends_with("run")
+                            || e.from_id.ends_with("Child"))
+                            && matches!(
+                                e.kind.as_str(),
+                                "CONSTRUCTS"
+                                    | "PARAM_TYPE"
+                                    | "RETURNS_TYPE"
+                                    | "USES_TYPE"
+                                    | "EXTENDS"
+                                    | "INHERITS"
+                            )
+                            && (e.to_id.contains("First.php") || e.to_id.contains("Second.php"))),
+                        "{code}: {edges:?}"
+                    );
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn php_case_insensitive_aliases_apply_to_interfaces_and_traits() {
+    both_orders(
+        &[
+            (
+                "Chosen.php",
+                "PHP",
+                "<?php namespace Good; trait Helper {} interface Api {}",
+            ),
+            (
+                "Other.php",
+                "PHP",
+                "<?php namespace Other; trait fEAture {} interface acCEss {}",
+            ),
+            (
+                "Caller.php",
+                "PHP",
+                r"<?php namespace Client;
+use good\HELPER as Feature, GOOD\aPi as Access;
+class Child implements acCEss {
+    use fEAture;
+}",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            targets(&edges, "Child", "INHERITS", "Chosen.php");
+            targets(&edges, "Child", "IMPLEMENTS", "Chosen.php");
+        },
+    );
+}
+
+#[test]
+fn php_case_insensitive_type_alias_does_not_capture_a_function_call() {
+    for full in [false, true] {
+        let edges = fixture(
+            full,
+            &[
+                ("Chosen.php", "PHP", "<?php namespace Good; class Item {}"),
+                (
+                    "Caller.php",
+                    "PHP",
+                    r"<?php namespace Client;
+use good\ITEM as Entry;
+function entry() {}
+function run() { entry(); new entry(); }
+function plain() { entry(); }",
+                ),
+            ],
+        );
+        targets(&edges, "run", "CONSTRUCTS", "Chosen.php");
+        for name in ["run", "plain"] {
+            targets(&edges, name, "CALLS", "Caller.php");
+        }
+        assert!(!edges
+            .iter()
+            .any(|e| e.from_id.ends_with("plain") && e.kind == "CONSTRUCTS"));
+    }
+}
+
+#[test]
+fn php_local_constructors_keep_exact_confidence_and_source_spelling() {
+    for full in [false, true] {
+        for (spelling, args) in [("Item", "()"), ("iTeM", "()"), ("iTeM", "")] {
+            let code = format!("<?php class Item {{}}\nfunction run() {{ new {spelling}{args}; }}");
+            let edges = fixture(full, &[("Caller.php", "PHP", &code)]);
+            targets(&edges, "run", "CONSTRUCTS", "Caller.php");
+            let edge = edges
+                .iter()
+                .find(|r| r.from_id.ends_with("run") && r.kind == "CONSTRUCTS")
+                .unwrap();
+            assert_eq!(edge.resolution, "exact");
+            assert_eq!(edge.relation_scope, "file");
+            assert_eq!(edge.confidence, 0.92);
+            assert_eq!(
+                edge.reason,
+                "direct call expression resolved to same-file symbol"
+            );
+            if full {
+                assert_eq!(edge.evidence[0].kind, "call_site");
+                assert_eq!(edge.evidence[0].detail, spelling);
+                assert_eq!(edge.evidence[0].file_path, "Caller.php");
+                assert_eq!(edge.evidence[0].start_line, 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn php_parenthesis_free_constructors_preserve_aliases_and_evidence() {
+    let code = r#"<?php namespace Client;
+use good\Item as Entry, GOOD as Tools;
+function entry() {}
+function run() {
+    # résumé: preserve source byte offsets
+    entry(); return NEW /* type */ entry;
+}
+function qualified() { return new \good\ITEM; }
+function prefix() { return (new tOols\itEm); }
+function relative() { return new namespace\item; }
+function dynamic($entry) { new $entry; new ($entry); new Entry::$entry; }
+function missing() { return new Missing\item; }
+function anonymous() { return new class extends Entry {}; }
+function ignored() {
+    $unused = 'new Entry;'; // new Entry;
+    /* new Entry; */
+    # new Entry;
+    $text = <<<TXT
+new Entry;
+TXT;
+}
+"#;
+    both_orders(
+        &[
+            ("Chosen.php", "PHP", "<?php namespace Good; class Item {}"),
+            (
+                "Local.php",
+                "PHP",
+                "<?php namespace Client; class Item {} class entry {}",
+            ),
+            ("Caller.php", "PHP", code),
+        ],
+        |files| {
+            for full in [false, true] {
+                let edges = fixture(full, files);
+                targets(&edges, "run", "CALLS", "Caller.php");
+                for (name, spelling, dest) in [
+                    ("run", "entry", "Chosen.php"),
+                    ("qualified", r"\good\ITEM", "Chosen.php"),
+                    ("prefix", r"tOols\itEm", "Chosen.php"),
+                    ("relative", r"namespace\item", "Local.php"),
+                ] {
+                    targets(&edges, name, "CONSTRUCTS", dest);
+                    if full {
+                        assert!(edges.iter().any(|r| r.from_id.ends_with(name)
+                            && r.kind == "CONSTRUCTS"
+                            && r.evidence.iter().any(|e| e.kind == "call_site"
+                                && e.detail == spelling
+                                && e.file_path == "Caller.php")));
+                    }
+                }
+                for name in ["dynamic", "anonymous", "ignored", "missing"] {
+                    assert!(
+                        !edges
+                            .iter()
+                            .any(|r| r.from_id.ends_with(name) && r.kind == "CONSTRUCTS"),
+                        "{name}: {edges:?}"
+                    );
+                }
+            }
+        },
+    );
 }

@@ -429,17 +429,19 @@ impl<'a> Index<'a> {
                     if name.is_empty() || !seen.insert(name) {
                         continue;
                     }
+                    let lookup =
+                        last_segment(calls.type_imports.lookup_name(file, Some(anchor), spelling));
                     let candidates = calls
                         .global
-                        .get(name)
+                        .get(lookup)
                         .into_iter()
                         .flatten()
                         .copied()
-                        .chain(self.other_named.get(name).into_iter().flatten().copied())
+                        .chain(self.other_named.get(lookup).into_iter().flatten().copied())
                         .filter(|t| {
                             t.language == anchor.language
                                 && t.id != anchor.id
-                                && t.name == name
+                                && t.name == lookup
                                 && (is_type(t) || t.kind == "module")
                         });
                     let to = calls

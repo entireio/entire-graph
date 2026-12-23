@@ -7,6 +7,7 @@ pub(super) struct Index<'a> {
     scopes: HashMap<&'a str, Vec<Scope>>,
     owners: HashMap<&'a str, std::ops::Range<usize>>,
     names: HashMap<&'a str, String>,
+    php_types: HashMap<String, Vec<&'a Symbol>>,
 }
 
 #[derive(Default)]
@@ -48,6 +49,12 @@ impl Scope {
             let name = alias.unwrap_or_else(|| path.rsplit('.').next().unwrap());
             self.imports.entry(name.to_owned()).or_default().push(path);
         }
+    }
+
+    fn add_php_import(&mut self, raw: &str, alias: Option<&str>) {
+        // Keep the original spelling for IMPORTS evidence.
+        let name = alias.unwrap_or_else(|| raw.rsplit('\\').next().unwrap());
+        self.add_import(raw, false, Some(&name.to_ascii_lowercase()));
     }
 
     // A using is relative to the namespace containing the directive, even
@@ -132,9 +139,9 @@ impl Scope {
                                 } else if let Some(alias) =
                                     re!(r"(?i)^([\w\\]+)\s+as\s+(\w+)$").captures(item)
                                 {
-                                    scopes[index].add_import(&alias[1], false, Some(&alias[2]));
+                                    scopes[index].add_php_import(&alias[1], Some(&alias[2]));
                                 } else if !item.contains(char::is_whitespace) {
-                                    scopes[index].add_import(item, false, None);
+                                    scopes[index].add_php_import(item, None);
                                 } else {
                                     scopes[index].specs.push(item.to_owned());
                                 }
@@ -203,21 +210,53 @@ impl<'a> Index<'a> {
         if file.language != "PHP" {
             return name;
         }
-        // Imports apply to the first segment. The last segment of a
-        // qualified spelling is already the declaration name.
-        if let Some((_, leaf)) = name.rsplit_once('\\') {
-            return leaf;
+        match self.php_type(file, from, name) {
+            Choice::Bound(ty) => &ty.name,
+            _ => name.rsplit('\\').next().unwrap(),
         }
-        self.scopes
-            .get(file.path.as_str())
-            .and_then(|scopes| {
-                scope_at(scopes, from.map_or(0, |s| s.source_start_byte))
-                    .imports
-                    .get(name)
-            })
-            .and_then(|paths| paths.first())
-            .and_then(|p| p.rsplit('.').next())
-            .unwrap_or(name)
+    }
+
+    // PHP type names, namespace segments and type aliases ignore ASCII
+    // case. Resolve the full path before consulting case-sensitive leaf
+    // indexes, so case variants compete even when one is an exact match.
+    pub(super) fn php_type(
+        &self,
+        file: &File,
+        from: Option<&Symbol>,
+        spelling: &str,
+    ) -> Choice<'a> {
+        use Choice::*;
+        let Some(scopes) = self.scopes.get(file.path.as_str()) else {
+            return Unconstrained;
+        };
+        let scope = scope_at(scopes, from.map_or(0, |s| s.source_start_byte));
+        let mut full = spelling
+            .trim_start_matches('\\')
+            .replace('\\', ".")
+            .to_ascii_lowercase();
+        let (prefix, tail) = full.split_once('.').unwrap_or((&full, ""));
+        let mut constrained = spelling.contains('\\');
+        if !spelling.starts_with('\\') {
+            let mut relative = true;
+            if prefix == "namespace" && !tail.is_empty() {
+                full = tail.to_owned();
+            } else if let Some(paths) = scope.imports.get(prefix) {
+                if paths.iter().any(|p| !p.eq_ignore_ascii_case(&paths[0])) {
+                    return Blocked;
+                }
+                constrained = true;
+                relative = false;
+                full.replace_range(..prefix.len(), &paths[0].to_ascii_lowercase());
+            }
+            if relative && !scope.namespace.is_empty() {
+                full = format!("{}.{full}", scope.namespace.to_ascii_lowercase());
+            }
+        }
+        match self.php_types.get(&full) {
+            Some(types) => best(&file.path, types.iter().copied()),
+            None if constrained => Blocked,
+            None => Unconstrained,
+        }
     }
 
     pub(super) fn namespace(&self, path: &str, offset: usize) -> &str {
@@ -289,7 +328,14 @@ impl<'a> Index<'a> {
                     format!("{prefix}.{}", ty.name)
                 };
                 owners.push((ty, name.clone()));
-                this.names.insert(&ty.id, name);
+                if file.language == "PHP" {
+                    this.php_types
+                        .entry(name.to_ascii_lowercase())
+                        .or_default()
+                        .push(ty);
+                } else {
+                    this.names.insert(&ty.id, name);
+                }
             }
             this.scopes.insert(&file.path, scopes);
         }
@@ -390,31 +436,15 @@ impl<'a> Index<'a> {
                     return self.scoped_target(file, candidates.filter(|s| path(s) == Some(full)));
                 }
             }
-            if lang == "PHP" && spelling.contains('\\') {
-                let full = spelling.trim_start_matches('\\').replace('\\', ".");
-                let (prefix, tail) = full.split_once('.').unwrap_or((&full, ""));
-                let full = if spelling.starts_with('\\') {
-                    full
-                } else if prefix.eq_ignore_ascii_case("namespace") {
-                    if scope.namespace.is_empty() {
-                        tail.to_owned()
-                    } else {
-                        format!("{}.{tail}", scope.namespace)
+            if lang == "PHP" {
+                match self.php_type(file, from, spelling) {
+                    Bound(ty) => {
+                        let mut candidates = candidates;
+                        return candidates.find(|s| s.id == ty.id).map_or(Blocked, Bound);
                     }
-                } else if let Some(paths) = scope.imports.get(prefix) {
-                    if paths.iter().any(|p| p != &paths[0]) {
-                        return Blocked;
-                    }
-                    format!("{}.{tail}", paths[0])
-                } else if scope.namespace.is_empty() {
-                    full
-                } else {
-                    format!("{}.{}", scope.namespace, full)
-                };
-                return best(
-                    &file.path,
-                    candidates.filter(|s| path(s) == Some(full.as_str())),
-                );
+                    Blocked => return Blocked,
+                    Unconstrained => {}
+                }
             }
             if matches!(lang, "Java" | "C#") && !spelling.contains('.') {
                 let enclosing = candidates
@@ -585,10 +615,13 @@ impl<'a> Calls<'a> {
         binding: Option<&imports::Binding<'_>>,
         eligible: impl Fn(&&Symbol) -> bool + Clone,
     ) -> Choice<'a> {
-        let lookup = self.type_imports.lookup_name(self.source, from, name);
+        // PHP's explicit new expressions are resolved separately.
+        if self.source.language == "PHP" {
+            return Choice::Unconstrained;
+        }
         let candidates = self
             .global
-            .get(lookup)
+            .get(name)
             .into_iter()
             .flatten()
             .copied()
@@ -596,15 +629,6 @@ impl<'a> Calls<'a> {
             .filter(|s| {
                 s.language == self.source.language || js(&s.language) && js(&self.source.language)
             });
-        if lookup != name {
-            return self.type_imports.choose(
-                self.source,
-                from,
-                name,
-                binding,
-                candidates.filter(|s| is_type(s)),
-            );
-        }
         if candidates.clone().next().is_none() || candidates.clone().any(|s| !is_type(s)) {
             return Choice::Unconstrained;
         }

@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn php_mask(source: &str) -> String {
+pub(in crate::edges::full_calls) fn php_mask(source: &str) -> String {
     let mut masked = String::with_capacity(source.len());
     let mut delim: Option<&str> = None;
     for line in source.split_inclusive('\n') {
@@ -20,8 +20,12 @@ pub(super) fn php_mask(source: &str) -> String {
             masked.push_str(line);
         }
     }
-    re!(r"#[^\n\r]*")
-        .replace_all(&resolver::masked(&masked), " ")
+    // Preserve offsets into the original source, including after non-ASCII
+    // comments. PHP's #[...] attributes do not start line comments.
+    re!(r"#(?:[^\[\n\r][^\n\r]*)?")
+        .replace_all(&resolver::masked(&masked), |c: &regex::Captures| {
+            " ".repeat(c[0].len())
+        })
         .into_owned()
 }
 

@@ -3,7 +3,7 @@ mod dynamic;
 mod extensions;
 mod idioms;
 mod swift;
-pub(super) use dynamic::php_properties;
+pub(super) use dynamic::{php_mask, php_properties};
 pub(super) use swift::swift_annotations;
 use variables::{Source, Variables};
 
@@ -276,6 +276,11 @@ impl<'a> Calls<'a> {
             // Never treat the tail of self.field.method() as a local Python
             // receiver. The scope walker types the attribute separately.
             if from.language == "Python" && python_self_prefix(&stripped[..c.get(1).unwrap().start()]) {
+                continue;
+            }
+            // php_calls resolves property chains from their declared type.
+            // The property name can also spell an unrelated class.
+            if from.language == "PHP" && stripped[..c.get(1).unwrap().start()].trim_end().ends_with("->") {
                 continue;
             }
             if from.language=="C#"&&stripped[..c.get(1).unwrap().start()].trim_end().ends_with(['.','?',')',']']) {continue}
