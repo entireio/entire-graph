@@ -1,0 +1,32 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "c5fc69aacc8e",
+  "session_id": "01a29b57-a5c4-7062-82d7-741919555c80",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T02:01:30.255579Z",
+  "branch": "codex/3441-review-fixes",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "ee8a7ae9db98",
+  "compact_transcript_start": 0,
+  "redaction": {
+    "replacements": 4383,
+    "layers": {
+      "betterleaks": 30,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 26,
+      "credentialed_uri": 0,
+      "entropy": 4367,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 28
+  }
+}
