@@ -2,8 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "64f5699a2dd9",
   "strategy": "manual-commit",
-  "branch": "codex/3454-risk-not-assessed",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "CHANGELOG.md",
     "docs/language-support.md",
@@ -23,14 +22,21 @@
       "compact_transcript": "/64/f5699a2dd9/0/transcript.jsonl",
       "content_hash": "/64/f5699a2dd9/0/content_hash.txt",
       "prompt": "/64/f5699a2dd9/0/prompt.txt"
+    },
+    {
+      "metadata": "/64/f5699a2dd9/1/metadata.json",
+      "transcript": "/64/f5699a2dd9/1/full.jsonl",
+      "compact_transcript": "/64/f5699a2dd9/1/transcript.jsonl",
+      "content_hash": "/64/f5699a2dd9/1/content_hash.txt",
+      "prompt": "/64/f5699a2dd9/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 137,
-    "cache_creation_tokens": 151036,
-    "cache_read_tokens": 7791352,
-    "output_tokens": 30540,
-    "api_call_count": 69
+    "input_tokens": 243,
+    "cache_creation_tokens": 279841,
+    "cache_read_tokens": 12223459,
+    "output_tokens": 52046,
+    "api_call_count": 122
   },
   "redaction": {
     "replacements": 0,
@@ -48,5 +54,6 @@
   },
   "written_by_commits": [
     "856627797ed4783a6e7c6b707319c92e681d44cb"
-  ]
+  ],
+  "has_review": true
 }
