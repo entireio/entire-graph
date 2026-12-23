@@ -54,6 +54,12 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 32: VB overload identities include continued parameter lists.
+	// Earlier preview builds indexed both Save(Integer) and Save(String) as
+	// "Sub Save(" when the list began on the next line. Existing snapshots
+	// of that same tree must not serve those IDs. Parallel preview branches
+	// use distinct revisions to avoid sharing incompatible records.
+	//
 	// Revision 30: Rust script declarations replace inventory and change
 	// package-qualified Lisp IDs. Parallel language branches reserve
 	// distinct revisions because the same source tree can be indexed
@@ -162,7 +168,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "30"
+	IdentityRevision     = "32"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -988,13 +994,16 @@ func RustComponentLanguage(language string) bool {
 // additional relations when the Rust engine is selected.
 var rustSemanticSupport = func() map[string][]string {
 	support := map[string][]string{
-		"Common Lisp":     {"CALLS", "IMPORTS"},
-		"DreamMaker":      {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
-		"GDScript":        {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
-		"Robot Framework": {"CALLS", "IMPORTS"},
-		"Verilog":         {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
-		"SystemVerilog":   {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
-		"Solidity":        {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
+		"Visual Basic .NET": {"CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},
+		"XAML":              {"CALLS", "USES_TYPE"},
+		"MSBuild Project":   {"IMPORTS"},
+		"Common Lisp":       {"CALLS", "IMPORTS"},
+		"DreamMaker":        {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		"GDScript":          {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		"Robot Framework":   {"CALLS", "IMPORTS"},
+		"Verilog":           {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
+		"SystemVerilog":     {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
+		"Solidity":          {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
 	}
 	for _, language := range rustComponentLanguages {
 		support[language] = []string{"IMPORTS", "CALLS", "CONSTRUCTS"}

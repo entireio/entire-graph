@@ -3913,6 +3913,13 @@ func looksLikeCPlusPlusHeader(content string) bool {
 // The host filters paths before dispatch. Reuse the host language's tier
 // for Rust dialects without changing the Go engine's extension tables.
 var rustLanguageExtensions = map[string]languageSpec{
+	".vb":       {language: "Visual Basic .NET"},
+	".xaml":     {language: "XAML"},
+	".csproj":   {language: "MSBuild Project"},
+	".vbproj":   {language: "MSBuild Project"},
+	".fsproj":   {language: "MSBuild Project"},
+	".sln":      {language: "MSBuild Project"},
+	".slnx":     {language: "MSBuild Project"},
 	".lisp":     {language: "Common Lisp"},
 	".cl":       {language: "Common Lisp"},
 	".lsp":      {language: "Common Lisp"},

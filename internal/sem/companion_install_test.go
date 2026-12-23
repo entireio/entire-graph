@@ -102,7 +102,8 @@ func TestReleaseIdentityDoesNotInstallCompanion(t *testing.T) {
 	for _, engine := range []string{"", "rust"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 		caps := Capabilities()
-		if !RustEngineEnabled() || !slices.Contains(caps.SemanticLanguages, "Svelte") || len(caps.RelationSupportByLanguage["Verilog"]) == 0 {
+		if !RustEngineEnabled() || !slices.Contains(caps.SemanticLanguages, "Svelte") || len(caps.RelationSupportByLanguage["Verilog"]) == 0 ||
+			len(caps.RelationSupportByLanguage["Visual Basic .NET"]) == 0 {
 			t.Fatalf("missing release capabilities for engine %q", engine)
 		}
 	}

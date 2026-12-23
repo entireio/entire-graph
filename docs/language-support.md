@@ -14,13 +14,14 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 190 languages and filetypes, including
-52 semantic and 138 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, Common Lisp, GDScript, Markdown, Razor, Solidity and Svelte
-move to inventory-only coverage. Go lists Arduino and Metal separately,
-uses DM for DreamMaker inventory and omits Apex, Go Module, Liquid,
-PowerShell, Robot Framework, SystemVerilog and Verilog. This leaves 37
-semantic and 148 inventory-only languages for the Go engine.
+The default Rust engine supports 191 languages and filetypes, including
+55 semantic and 136 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, Common Lisp, GDScript, Markdown, MSBuild Project, Razor,
+Solidity, Svelte and Visual Basic .NET move to inventory-only coverage.
+Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
+and omits Apex, Go Module, Liquid, PowerShell, Robot Framework, SystemVerilog,
+Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
+for the Go engine.
 
 ## Semantic Languages
 
@@ -51,6 +52,7 @@ semantic and 148 inventory-only languages for the Go engine.
 - Kotlin
 - Liquid
 - Lua
+- MSBuild Project
 - Markdown
 - OCaml
 - Objective-C
@@ -72,7 +74,9 @@ semantic and 148 inventory-only languages for the Go engine.
 - SystemVerilog
 - TypeScript
 - Verilog
+- Visual Basic .NET
 - Vue
+- XAML
 - YAML
 - Zig
 - Zsh
@@ -269,6 +273,34 @@ Rust engine requires a recognized Robot Framework section header.
 All four parsers resolve direct calls in fast and full profiles. Dynamic
 dispatch, generated names and runtime path expressions can remain unresolved.
 
+## Visual Basic .NET, XAML and MSBuild
+
+The default Rust engine analyzes these .NET formats. The host selects
+the [Rust companion](rust-engine.md) and `capabilities --json` advertises
+semantic coverage for the selected engine. The legacy Go
+engine inventories `.vb` and `.csproj` and does not route the other extensions.
+
+VB.NET declarations include modules, classes, structures, interfaces, enums,
+methods and properties. The structural scanner follows Imports, Inherits,
+Implements and calls to VB.NET and C# declarations in the repository.
+For VB.NET files, the scanner uses a literal, unconditional `RootNamespace`
+from the nearest directory with a single `.vbproj`. An explicit
+`Namespace Global.X` bypasses that prefix. The prefix affects lookups only,
+so public symbol names and IDs stay stable. The scanner leaves ambiguous
+overloads unresolved. Use the full profile for inheritance and type edges.
+
+XAML links `x:Class` and local element types to classes with `USES_TYPE`.
+Event attributes produce `CALLS` when their values name unique methods
+on the code-behind class. This heuristic excludes directives and common
+literal properties. Compatible partial classes share one type target.
+
+MSBuild Project covers `.csproj`, `.vbproj`, `.fsproj` and Visual Studio
+solutions (`.sln`, `.slnx`). Project symbols link to referenced projects
+with `IMPORTS`. Solution symbols also use `IMPORTS` for member projects
+so that `CONTAINS` remains scoped to a single file.
+Only literal paths in the indexed repository resolve. The parser does
+not execute builds, evaluate MSBuild expressions or resolve NuGet packages.
+
 ## Inventory-Only Languages
 
 The Rust engine records the module declaration in each `go.mod` file as
@@ -347,7 +379,6 @@ The Go engine uses these files only to resolve imports.
 - M4
 - MATLAB
 - MCFunction
-- MSBuild Project
 - Make
 - Mermaid
 - Mint
@@ -400,7 +431,6 @@ The Go engine uses these files only to resolve imports.
 - VHDL
 - Vala
 - Vim Script
-- Visual Basic .NET
 - VuePress
 - WebAssembly
 - Wolfram Language

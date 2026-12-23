@@ -152,11 +152,19 @@ var languageMatrixLanguages = map[string]string{
 	"zsh": "Zsh", "verilog": "Verilog", "systemverilog": "SystemVerilog",
 	"blade": "Blade", "liquid": "Liquid", "razor": "Razor",
 	"common-lisp": "Common Lisp", "dreammaker": "DreamMaker", "robot": "Robot Framework", "gdscript": "GDScript",
+	"vbnet": "Visual Basic .NET", "xaml": "XAML", "msbuild": "MSBuild Project",
 }
 
 func engineLanguageMatrix() []languageFixture {
 	if RustEngineEnabled() {
-		return append(languageMatrix, languageFixture{
+		return append(slices.Clone(languageMatrix), languageFixture{
+			dir: "vbnet", symbols: []string{"module:Runner", "method:Run", "class:Worker", "interface:IWorker", "struct:Item", "enum:State", "property:Count"},
+			relations: []string{"DEFINES", "IMPORTS", "CALLS", "CONSTRUCTS", "EXTENDS", "IMPLEMENTS"},
+		}, languageFixture{
+			dir: "xaml", symbols: []string{"document:View", "method:OnClick"}, relations: []string{"DEFINES", "USES_TYPE", "CALLS"},
+		}, languageFixture{
+			dir: "msbuild", symbols: []string{"solution:App", "project:App", "project:Library"}, relations: []string{"DEFINES", "IMPORTS"},
+		}, languageFixture{
 			dir: "common-lisp", symbols: []string{"package:ledger", "function:add", "macro:twice", "generic:total", "method:total", "class:account", "struct:entry", "system:ledger", "function:double", "function:report"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
 		}, languageFixture{
 			dir: "dreammaker", symbols: []string{"type:/datum/ledger", "proc:add", "verb:show", "proc:double"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
@@ -408,6 +416,9 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		}
 		if !RustEngineEnabled() {
 			if tier.heading == "## Semantic Languages" {
+				delete(documented, "Visual Basic .NET")
+				delete(documented, "MSBuild Project")
+				delete(documented, "XAML")
 				delete(documented, "Astro")
 				delete(documented, "Svelte")
 				delete(documented, "Markdown")
@@ -423,6 +434,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 					delete(documented, language)
 				}
 			} else {
+				documented["Visual Basic .NET"], documented["MSBuild Project"] = true, true
 				documented["Astro"], documented["Svelte"] = true, true
 				documented["Markdown"] = true
 				documented["Solidity"] = true

@@ -4,6 +4,7 @@ mod boundaries;
 mod c;
 #[cfg(test)]
 mod declaration_tests;
+mod dotnet;
 mod edges;
 mod fallback;
 mod hcl;

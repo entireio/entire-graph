@@ -128,6 +128,10 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
                 lines.len(),
                 &text,
             ));
+            if matches!(lang, "Visual Basic .NET" | "MSBuild Project" | "XAML") {
+                crate::dotnet::parse(path, lang, &text, &mut result);
+                return result;
+            }
             if lang == "Razor" {
                 return templates::razor(path, &text, out.pop().unwrap());
             }

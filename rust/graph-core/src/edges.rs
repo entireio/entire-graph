@@ -196,6 +196,7 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    crate::dotnet::resolve(inv, emit);
     crate::fallback::scripts::resolve(inv, emit);
     verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
