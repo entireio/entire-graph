@@ -309,7 +309,7 @@ impl<'a> Modules<'a> {
 
     fn javascript_target(&self, pkg: &Package, module: &str) -> Option<usize> {
         let module = module.trim().strip_prefix("./").unwrap_or(module);
-        let module = if matches!(extension(module), "js" | "jsx" | "ts" | "tsx") {
+        let module = if matches!(extension(module), "js" | "jsx" | "ts" | "tsx" | "ets") {
             stem(module)
         } else {
             module

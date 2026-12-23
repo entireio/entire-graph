@@ -273,7 +273,7 @@ fn verilog_source(data: &[u8]) -> bool {
     use regex::bytes::Regex;
     use std::sync::LazyLock;
     static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?s-u)//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'|\b(?:module|endmodule|primitive|endprimitive)\b"#).unwrap()
+        Regex::new(r#"(?s-u)//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|[0-9][0-9_]*'[sS]?[bBoOdDhH]|'(?:\\.|[^'\\\n])*'|\b(?:module|endmodule|primitive|endprimitive)\b"#).unwrap()
     });
     let mut module = false;
     let mut primitive = false;
@@ -591,11 +591,38 @@ mod tests {
     }
 
     #[test]
+    fn dialect_extensions_resolve_imports() {
+        for (path, source, target) in [
+            ("main.luau", "local api = require('./api')\n", "api.luau"),
+            ("main.ets", "import { run } from './api';\n", "api.ets"),
+            ("main.cu", "#include \"api.cuh\"\n", "api.cuh"),
+            ("main.cuh", "#include \"api.h\"\n", "api.h"),
+            ("main.ino", "#include \"api.h\"\n", "api.h"),
+            ("main.metal", "#include \"api.h\"\n", "api.h"),
+        ] {
+            let mut inv = fixture(path, source);
+            inv.files.extend(fixture(target, "\n").files);
+            let mut targets = Vec::new();
+            crate::resolve_base_relations(&mut inv, |r| {
+                if r.kind == "IMPORTS" {
+                    targets.push(r.to_id.to_string());
+                }
+            });
+            assert_eq!(targets, [format!("fixture:file:{target}")], "{path}");
+        }
+    }
+
+    #[test]
     fn verilog_shares_extension_with_v() {
         for (path, source, expected) in [
             (
                 "chip.v",
                 "module chip(input a); wire b = 1'b0; endmodule",
+                "Verilog",
+            ),
+            (
+                "sized.v",
+                "module chip; assign a = 1'b0; endmodule // 'x'",
                 "Verilog",
             ),
             ("defs.vh", "parameter WIDTH = 4;", "Verilog"),

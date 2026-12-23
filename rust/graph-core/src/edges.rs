@@ -96,7 +96,7 @@ fn stem(path: &str) -> &str {
 // Match the host's jsImporterExtension, including uppercase extensions.
 fn js_importer(path: &str) -> bool {
     let ext = extension(path);
-    ["js", "jsx", "ts", "tsx", "vue"]
+    ["js", "jsx", "ts", "tsx", "ets", "vue"]
         .iter()
         .any(|s| ext.eq_ignore_ascii_case(s))
 }
