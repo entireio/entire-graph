@@ -3,12 +3,17 @@
 use super::*;
 use crate::syntax::powershell::{Invocation, ModuleImport};
 
+type Names<'a> = HashMap<String, Option<&'a Symbol>>;
+type Loader<'a> = (&'a File, usize);
+
 #[derive(Default)]
 pub(super) struct Index<'a> {
     paths: HashMap<String, Option<&'a File>>,
     modules: HashMap<String, Option<String>>,
     scope_ids: HashMap<&'a str, Option<usize>>,
-    scopes: Vec<HashMap<String, Option<&'a Symbol>>>,
+    scopes: Vec<Names<'a>>,
+    loaders: Vec<Option<Loader<'a>>>,
+    frames: HashMap<&'a str, HashMap<Option<usize>, Names<'a>>>,
 }
 
 fn bind<'a, K: std::hash::Hash + Eq>(
@@ -345,7 +350,7 @@ impl<'a> Index<'a> {
     fn index_scopes(&mut self) {
         let mut sourced = HashSet::new();
         let mut roots = HashSet::new();
-        let mut local_roots = HashSet::new();
+        let mut local_roots = HashMap::<&str, Option<Loader>>::new();
         for file in self.paths.values().flatten().copied() {
             let Some(script) = &file.powershell else {
                 continue;
@@ -356,14 +361,20 @@ impl<'a> Index<'a> {
                     continue;
                 }
                 if let Some(target) = self.target(file, &cmd.kind) {
-                    if cmd.scope.is_none() {
+                    if let Some(scope) = cmd.scope {
+                        // Only inherit a loader when all sites agree on a scope.
+                        local_roots
+                            .entry(target.path.as_str())
+                            .and_modify(|prior| {
+                                if prior.is_some_and(|(p, i)| p.path != file.path || i != scope) {
+                                    *prior = None;
+                                }
+                            })
+                            .or_insert(Some((file, scope)));
+                        roots.insert(target.path.as_str());
+                    } else {
                         sourced.insert(target.path.as_str());
                         loads = true;
-                    } else {
-                        // The loaded files share the function's scope with
-                        // one another, not the loader's file scope.
-                        local_roots.insert(target.path.as_str());
-                        roots.insert(target.path.as_str());
                     }
                 }
             }
@@ -375,7 +386,7 @@ impl<'a> Index<'a> {
             if !roots.contains(root.path.as_str())
                 || sourced.contains(root.path.as_str())
                     && !root.path.to_ascii_lowercase().ends_with(".psm1")
-                    && !local_roots.contains(root.path.as_str())
+                    && !local_roots.contains_key(root.path.as_str())
             {
                 continue;
             }
@@ -390,7 +401,111 @@ impl<'a> Index<'a> {
                     bind(&mut names, name, symbol)
                 });
             }
+            let loader = local_roots.get(root.path.as_str()).copied().flatten();
+            if let Some((file, scope)) = loader {
+                if !self.frames.contains_key(file.path.as_str()) {
+                    let frames = self.loader_frames(file);
+                    self.frames.insert(&file.path, frames);
+                }
+                // Dot-sourcing runs in this exact frame, including private
+                // commands. Its ancestors are consulted only for missing names.
+                if let Some(frame) = self.frames[file.path.as_str()].get(&Some(scope)) {
+                    for (name, symbol) in frame {
+                        if let Some(s) = symbol {
+                            bind(&mut names, name.clone(), s);
+                        } else {
+                            names.insert(name.clone(), None);
+                        }
+                    }
+                }
+            }
+            self.loaders.push(loader);
             self.scopes.push(names);
+        }
+    }
+
+    fn loader_frames(&self, file: &'a File) -> HashMap<Option<usize>, Names<'a>> {
+        let mut frames = HashMap::<Option<usize>, Names>::new();
+        let Some(script) = &file.powershell else {
+            return frames;
+        };
+        for (symbol, &body) in file.symbols.iter().zip(&script.body_scopes) {
+            if symbol.kind == "function" {
+                let (_, name) = function_binding(&symbol.name);
+                bind(
+                    frames.entry(script.parents[body]).or_default(),
+                    name.to_lowercase(),
+                    symbol,
+                );
+            }
+        }
+        for cmd in &script.commands {
+            if let Some(target) = self.target(file, &cmd.kind) {
+                let frame = frames.entry(cmd.scope).or_default();
+                self.install(target, &cmd.kind, false, |name, symbol, _| {
+                    bind(frame, name, symbol)
+                });
+            }
+        }
+        frames
+    }
+
+    fn inherited(&self, mut group: usize, name: &str) -> Option<&'a Symbol> {
+        // Each hop follows one unique loading scope. A cycle cannot add
+        // new candidates after the number of registered groups.
+        for _ in 0..self.loaders.len() {
+            let (file, scope) = self.loaders[group]?;
+            let frames = self.frames.get(file.path.as_str())?;
+            let script = file.powershell.as_ref()?;
+            let mut outer = script.parents[scope];
+            let visible = |s: &&Option<&Symbol>| {
+                !s.is_some_and(|v| function_binding(&v.name).0 == Visibility::Private)
+            };
+            loop {
+                let binding = frames
+                    .get(&outer)
+                    .and_then(|names| names.get(name))
+                    .filter(visible);
+                if let Some(i) = outer {
+                    if let Some(found) = binding {
+                        return *found;
+                    }
+                    outer = script.parents[i];
+                    continue;
+                }
+                let parent = self.scope_ids.get(file.path.as_str()).copied().flatten();
+                let shared = parent
+                    .and_then(|id| self.scopes[id].get(name))
+                    .filter(visible);
+                if let Some(found) = shared.or(binding) {
+                    return *found;
+                }
+                group = parent?;
+                break;
+            }
+        }
+        None
+    }
+
+    fn install(
+        &self,
+        target: &'a File,
+        kind: &Invocation,
+        default_global: bool,
+        mut install: impl FnMut(String, &'a Symbol, bool),
+    ) {
+        match kind {
+            Invocation::Source(_) => {
+                for member in self.scope_files(target) {
+                    self.sourced_bindings(member, default_global, &mut install);
+                }
+            }
+            Invocation::Module(import) => {
+                self.imported_functions(target, import, |name, symbol| {
+                    install(name, symbol, import.global.unwrap_or(default_global));
+                });
+            }
+            Invocation::Call(_) => {}
         }
     }
 
@@ -398,12 +513,8 @@ impl<'a> Index<'a> {
         let Some(script) = file.powershell.as_ref() else {
             return;
         };
-        let shared = self
-            .scope_ids
-            .get(file.path.as_str())
-            .copied()
-            .flatten()
-            .map(|id| &self.scopes[id]);
+        let group = self.scope_ids.get(file.path.as_str()).copied().flatten();
+        let shared = group.map(|id| &self.scopes[id]);
         // Import-Module defaults to global scope in a script, and to
         // the caller's scope inside a script module.
         let default_global = file.path.to_ascii_lowercase().ends_with(".ps1");
@@ -469,7 +580,7 @@ impl<'a> Index<'a> {
                     ..Default::default()
                 });
             }
-            let mut install = |name: String, symbol, global: bool| {
+            let install = |name: String, symbol, global: bool| {
                 if let Some(owner) = cmd.owner.filter(|_| global) {
                     globals
                         .entry(owner)
@@ -478,19 +589,7 @@ impl<'a> Index<'a> {
                 }
                 bind(&mut bindings, (cmd.scope, name), symbol);
             };
-            match &cmd.kind {
-                Invocation::Source(_) => {
-                    for member in self.scope_files(target) {
-                        self.sourced_bindings(member, default_global, &mut install);
-                    }
-                }
-                Invocation::Module(import) => {
-                    self.imported_functions(target, import, |name, symbol| {
-                        install(name, symbol, import.global.unwrap_or(default_global));
-                    });
-                }
-                Invocation::Call(_) => {}
-            }
+            self.install(target, &cmd.kind, default_global, install);
         }
         for cmd in &script.commands {
             let Invocation::Call(name) = &cmd.kind else {
@@ -516,6 +615,7 @@ impl<'a> Index<'a> {
                         .copied()
                         .filter(visible);
                     break match (bound, common) {
+                        (None, None) => group.and_then(|id| self.inherited(id, &key.1)),
                         (Some(None), _) | (_, Some(None)) => None,
                         (Some(Some(a)), Some(Some(b))) if a.id != b.id => None,
                         _ => bound.or(common).flatten(),
@@ -1021,6 +1121,81 @@ function Run {
         assert!(!edges
             .iter()
             .any(|e| e.from_id == "src/Public.ps1" && e.kind == "IMPORTS"));
+    }
+
+    #[test]
+    fn local_dot_source_inherits_its_unique_callers_scope_chain() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                r#"function Helper {}
+function private:OuterSecret {}
+function Run {
+    function Local {}
+    function private:Secret {}
+    Import-Module ./Tools.psm1 -Scope Local
+    . ./lib.ps1
+}
+Run
+"#,
+            ),
+            (
+                "lib.ps1",
+                "Helper; Local; Secret; OuterSecret; Tool\n. ./nested.ps1",
+            ),
+            (
+                "nested.ps1",
+                "function Inner { Helper; Local; Secret; Tool }",
+            ),
+            ("Tools.psm1", "function Tool {}"),
+        ]);
+        let mut calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| {
+                (
+                    r.from_id.rsplit(':').next().unwrap(),
+                    r.to_id.rsplit(':').next().unwrap(),
+                )
+            })
+            .collect();
+        calls.sort_unstable();
+        assert_eq!(
+            calls,
+            [
+                ("Inner", "Helper"),
+                ("Inner", "Run.Local"),
+                ("Inner", "Tool"),
+                ("lib.ps1", "Helper"),
+                ("lib.ps1", "Run.Local"),
+                ("lib.ps1", "Secret"),
+                ("lib.ps1", "Tool"),
+                ("main.ps1", "Run"),
+            ]
+        );
+    }
+
+    #[test]
+    fn local_dot_sources_respect_shadowing_ambiguity_and_cycles() {
+        let edges = run(&[
+            ("main.ps1", "function Pick {}\nfunction Run { function Pick {}; . ./one.ps1; . ./shared.ps1 }\nfunction Other { . ./shared.ps1 }"),
+            ("one.ps1", "Pick\nfunction Nested { . ./two.ps1 }"),
+            ("two.ps1", "Pick\nfunction Cycle { . ./one.ps1 }"),
+            ("shared.ps1", "Pick"),
+        ]);
+        assert!(!edges.iter().any(|r| r.kind == "CALLS"), "{edges:?}");
+
+        let edges = run(&[
+            (
+                "main.ps1",
+                "function Pick {}\nfunction Run { function Pick {}; . ./one.ps1 }",
+            ),
+            ("one.ps1", "Pick\nfunction Nested { . ./two.ps1 }"),
+            ("two.ps1", "Pick"),
+        ]);
+        let calls: Vec<_> = edges.iter().filter(|r| r.kind == "CALLS").collect();
+        assert_eq!(calls.len(), 2, "{edges:?}");
+        assert!(calls.iter().all(|r| r.to_id.ends_with(":Run.Pick")));
     }
 
     #[test]
