@@ -27,6 +27,7 @@ pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
 mod secondary;
+pub(crate) mod solidity;
 mod sql;
 
 const LIMIT: u32 = 5000;
@@ -465,6 +466,7 @@ pub fn supports(language: &str) -> bool {
             | "R"
             | "Scala"
             | "SQL"
+            | "Solidity"
             | "Swift"
             | "Zig"
             | "Zsh"
@@ -475,6 +477,9 @@ pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
     parse_source(path, language, src, false)
 }
 pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: bool) -> Parsed {
+    if language == "Solidity" {
+        return solidity::parse(path, src);
+    }
     if language == "Groovy" {
         return groovy::parse(path, src);
     }

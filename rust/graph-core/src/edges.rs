@@ -28,6 +28,7 @@ mod julia;
 mod ocaml;
 pub(crate) mod services;
 pub(crate) mod signature;
+mod solidity;
 mod swift_exposure;
 mod vue;
 
@@ -163,6 +164,7 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    solidity::resolve(inv, emit);
     let modules = modules::Modules::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);

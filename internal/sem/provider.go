@@ -54,6 +54,8 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 26: Rust Solidity declarations replace generic inventory symbols.
+	//
 	// Revision 19: the Rust preview now uses the same quoted and unnamed
 	// SQL index IDs as Go. Rebuild snapshots with CockroachDB syntax support.
 	//
@@ -138,7 +140,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "19"
+	IdentityRevision     = "26"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -944,6 +946,9 @@ func sortedSetKeys(set map[string]struct{}) []string {
 }
 
 func supportsSemanticExtraction(spec languageSpec) bool {
+	if spec.language == "Solidity" {
+		return RustEngineEnabled()
+	}
 	if spec.inventoryOnly {
 		return false
 	}
@@ -1035,6 +1040,11 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	if language == "Solidity" && RustEngineEnabled() {
+		for _, relation := range []string{"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"} {
+			set[relation] = true
+		}
 	}
 	if importCapable {
 		set["IMPORTS"] = true

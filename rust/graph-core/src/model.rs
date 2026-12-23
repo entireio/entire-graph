@@ -72,12 +72,15 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
     pub entities: Vec<Entity>,
     pub failures: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
 }
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    #[serde(skip)]
+    pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
     pub record_type: &'static str,
     pub id: String,
     pub path: String,

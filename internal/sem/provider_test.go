@@ -12799,7 +12799,10 @@ func TestCapabilitiesAdvertiseExpandedLanguageSet(t *testing.T) {
 			t.Fatalf("capabilities should classify %q as semantic, got semantic=%#v inventory=%#v", want, caps.SemanticLanguages, caps.InventoryOnlyLanguages)
 		}
 	}
-	for _, want := range []string{"Bicep", "Solidity", "Nix", "Blade"} {
+	if semanticSeen["Solidity"] != RustEngineEnabled() || inventorySeen["Solidity"] == RustEngineEnabled() {
+		t.Fatalf("wrong Solidity tier for selected engine: semantic=%v inventory=%v", semanticSeen["Solidity"], inventorySeen["Solidity"])
+	}
+	for _, want := range []string{"Bicep", "Nix", "Blade"} {
 		if !inventorySeen[want] {
 			t.Fatalf("capabilities should classify %q as inventory-only, got semantic=%#v inventory=%#v", want, caps.SemanticLanguages, caps.InventoryOnlyLanguages)
 		}

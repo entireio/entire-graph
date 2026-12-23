@@ -1,0 +1,316 @@
+//! Solidity declarations and file-local bindings. Keep byte offsets until the
+//! symbol table has assigned compound IDs, including overload disambiguators.
+use super::*;
+use std::collections::HashMap;
+
+#[derive(Default, Debug)]
+pub(crate) struct Facts {
+    pub imports: Vec<Import>,
+    pub sites: Vec<Site>,
+    pub fields: HashMap<String, String>,
+    pub arity: HashMap<usize, usize>,
+}
+
+#[derive(Default, Debug)]
+pub(crate) struct Import {
+    pub path: String,
+    pub line: usize,
+    pub namespace: Option<String>,
+    pub names: Vec<(String, String)>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Site {
+    pub from: usize,
+    pub line: usize,
+    pub name: String,
+    pub kind: Kind,
+}
+
+#[derive(Debug)]
+pub(crate) enum Kind {
+    Base,
+    Using(String),
+    Modifier,
+    Emit,
+    Call {
+        local_type: Option<String>,
+        args: usize,
+    },
+}
+
+fn line(node: Node) -> usize {
+    unsafe { ts_node_start_point(node).row as usize + 1 }
+}
+
+fn text(node: Node, src: &[u8]) -> String {
+    String::from_utf8_lossy(node.text(src)).into_owned()
+}
+
+fn import(node: Node, src: &[u8]) -> Option<Import> {
+    let mut result = Import {
+        path: text(node.field(b"source")?, src)
+            .trim_matches(['\'', '"'])
+            .into(),
+        line: line(node),
+        ..Default::default()
+    };
+    let mut alias = false;
+    for child in node.all_children() {
+        match child.ty() {
+            b"as" => alias = true,
+            b"identifier" if alias => {
+                let name = text(child, src);
+                if let Some((local, _)) = result.names.last_mut() {
+                    *local = name;
+                } else {
+                    result.namespace = Some(name);
+                }
+                alias = false;
+            }
+            b"identifier" => {
+                let name = text(child, src);
+                result.names.push((name.clone(), name));
+            }
+            _ => {}
+        }
+    }
+    Some(result)
+}
+
+fn declaration(node: Node, src: &[u8], owner: &str) -> Option<Entity> {
+    let kind = match node.ty() {
+        b"contract_declaration" => "contract",
+        b"interface_declaration" => "interface",
+        b"library_declaration" => "library",
+        b"struct_declaration" => "struct",
+        b"enum_declaration" => "enum",
+        b"event_definition" => "event",
+        b"error_declaration" => "error",
+        b"modifier_definition" => "modifier",
+        b"state_variable_declaration" => "field",
+        b"constant_variable_declaration" => "variable",
+        b"user_defined_type_definition" => "type",
+        b"function_definition" if owner.is_empty() => "function",
+        b"function_definition" | b"constructor_definition" | b"fallback_receive_definition" => {
+            "method"
+        }
+        _ => return None,
+    };
+    let id = match node.ty() {
+        b"constructor_definition" | b"fallback_receive_definition" => {
+            node.all_children().first().copied()?
+        }
+        _ => node.field(b"name")?,
+    };
+    let mut name = text(id, src);
+    if name.is_empty() {
+        return None;
+    }
+    if !owner.is_empty() {
+        name = format!("{owner}.{name}");
+    }
+    let block = String::from_utf8_lossy(node.text(src));
+    let mut entity = Entity {
+        kind: kind.into(),
+        name,
+        signature: node.signature(src),
+        start_line: line(node),
+        name_line: line(id),
+        end_line: unsafe { ts_node_end_point(node).row as usize + 1 },
+        bodyless: matches!(kind, "method" | "function" | "modifier")
+            && node.field(b"body").is_none(),
+        source_start_byte: node.start(),
+        source_end_byte: node.end(),
+        body_hash: hash(&normalize(&block)),
+        ..Default::default()
+    };
+    entity.fingerprint = fingerprint(&entity, &block);
+    Some(entity)
+}
+
+// Resolve only a bare identifier or a dotted path, at most a namespace,
+// receiver and method. In particular, never copy every nested call's
+// complete receiver expression when walking a long dynamic call chain.
+fn static_path(mut node: Node, src: &[u8]) -> Option<String> {
+    let mut parts = Vec::new();
+    loop {
+        match node.ty() {
+            b"expression" => {
+                node = node.children().into_iter().find(|n| n.ty() != b"comment")?;
+            }
+            b"member_expression" if parts.len() < 2 => {
+                parts.push(text(node.field(b"property")?, src));
+                node = node.field(b"object")?;
+            }
+            b"identifier" => {
+                parts.push(text(node, src));
+                parts.reverse();
+                return Some(parts.join("."));
+            }
+            _ => return None,
+        }
+    }
+}
+
+// Use lexical block ends to retire shadowing locals. A field declared later
+// in the contract remains visible and is looked up during resolution.
+fn callable(node: Node, src: &[u8], facts: &mut Facts) {
+    let children = node.children();
+    facts.arity.insert(
+        node.start(),
+        children.iter().filter(|n| n.ty() == b"parameter").count(),
+    );
+    let mut locals: Vec<(String, String, usize)> = Vec::new();
+    let mut pending = vec![(node, node.end())];
+    while let Some((n, end)) = pending.pop() {
+        while locals.last().is_some_and(|l| l.2 <= n.start()) {
+            locals.pop();
+        }
+        let children = n.children();
+        let end = match n.ty() {
+            b"block_statement" | b"for_statement" | b"catch_clause" => n.end(),
+            _ => end,
+        };
+        pending.extend(children.iter().rev().map(|&c| (c, end)));
+        let (name, kind) = match n.ty() {
+            b"parameter" | b"variable_declaration" => {
+                if let (Some(id), Some(ty)) = (n.field(b"name"), n.field(b"type")) {
+                    locals.push((text(id, src), text(ty, src), end));
+                }
+                continue;
+            }
+            b"modifier_invocation" => (
+                children
+                    .iter()
+                    .filter(|n| n.ty() == b"identifier")
+                    .map(|n| text(*n, src))
+                    .collect::<Vec<_>>()
+                    .join("."),
+                Kind::Modifier,
+            ),
+            b"emit_statement" => {
+                let Some(name) = n.field(b"name").and_then(|id| static_path(id, src)) else {
+                    continue;
+                };
+                (name, Kind::Emit)
+            }
+            b"call_expression" => {
+                let Some(name) = n
+                    .field(b"function")
+                    .and_then(|target| static_path(target, src))
+                else {
+                    continue;
+                };
+                let local_type = name.rsplit_once('.').and_then(|(receiver, _)| {
+                    locals
+                        .iter()
+                        .rev()
+                        .find(|l| l.0 == receiver)
+                        .map(|l| l.1.clone())
+                });
+                let args = children
+                    .iter()
+                    .filter(|n| n.ty() == b"call_argument")
+                    .count();
+                (name, Kind::Call { local_type, args })
+            }
+            _ => continue,
+        };
+        facts.sites.push(Site {
+            from: node.start(),
+            line: line(n),
+            name,
+            kind,
+        });
+    }
+}
+
+pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
+    let mut parsed = Parsed::default();
+    let mut parser = Parser::new(unsafe { tree_sitter_solidity::LANGUAGE.into_raw()().cast() });
+    let Some(tree) = parser.parse(src) else {
+        parsed.failures.push(diagnostic(
+            path,
+            "E_PARSE_TIMEOUT",
+            "tree-sitter parse exceeded 5s".into(),
+        ));
+        return parsed;
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        parsed.failures.push(diagnostic(
+            path,
+            "E_PARSE_ERROR",
+            syntax_errors(root, src, 0),
+        ));
+    }
+    let mut facts = Box::<Facts>::default();
+    for node in root.children() {
+        if node.ty() == b"import_directive" {
+            facts.imports.extend(import(node, src));
+            continue;
+        }
+        let Some(entity) = declaration(node, src, "") else {
+            continue;
+        };
+        let owner = entity.name.clone();
+        let container = matches!(entity.kind.as_str(), "contract" | "interface" | "library");
+        parsed.entities.push(entity);
+        if !container {
+            if node.ty() == b"function_definition" {
+                callable(node, src, &mut facts);
+            }
+            continue;
+        }
+        for base in node
+            .children()
+            .into_iter()
+            .filter_map(|n| n.field(b"ancestor"))
+        {
+            facts.sites.push(Site {
+                from: node.start(),
+                line: line(base),
+                name: text(base, src),
+                kind: Kind::Base,
+            });
+        }
+        let Some(body) = node.field(b"body") else {
+            continue;
+        };
+        for item in body.children() {
+            if item.ty() == b"using_directive" {
+                if let (Some(lib), Some(ty)) = (
+                    item.children()
+                        .into_iter()
+                        .find(|c| c.ty() == b"type_alias"),
+                    item.field(b"source"),
+                ) {
+                    facts.sites.push(Site {
+                        from: node.start(),
+                        line: line(item),
+                        name: text(lib, src),
+                        kind: Kind::Using(text(ty, src)),
+                    });
+                }
+                continue;
+            }
+            let Some(member) = declaration(item, src, &owner) else {
+                continue;
+            };
+            match member.kind.as_str() {
+                "field" => {
+                    facts.fields.insert(
+                        member.name.clone(),
+                        String::from_utf8_lossy(item.field_type(src)).into_owned(),
+                    );
+                }
+                "method" | "modifier" => callable(item, src, &mut facts),
+                _ => {}
+            }
+            parsed.entities.push(member);
+        }
+    }
+    parsed.solidity = Some(facts);
+    parsed
+}

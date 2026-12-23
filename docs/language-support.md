@@ -13,7 +13,7 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts:
+Current generated counts for the Go engine:
 
 - Supported language/filetype names: 185
 - Semantic languages: 37
@@ -84,6 +84,23 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
+
+## Additional Semantic Languages in the Rust Preview
+
+- Solidity
+
+With the Rust companion selected, Solidity moves from inventory to semantic
+extraction (38 semantic languages and 147 inventory-only languages). The
+bundled grammar recognizes contracts, interfaces, libraries, structs, enums,
+events, custom errors, modifiers, functions, methods and state fields.
+
+The fast and full profiles resolve file imports, including named and aliased
+imports, and emit `CALLS` for function and modifier invocations. Targets can
+include internal and inherited methods, `super`, typed receivers and library
+extensions. Full analysis adds `INHERITS` for `is`, `USES_TYPE` for
+`using Library for Type`, and `EMITS` for emitted events. Resolution uses
+source declarations and repository paths. External remappings, bytecode and
+ABI analysis are outside its scope.
 
 ## Inventory-Only Languages
 

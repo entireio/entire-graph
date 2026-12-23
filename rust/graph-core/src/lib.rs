@@ -72,6 +72,7 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                             f.vue_template = view.markup;
                         }
                     }
+                    f.solidity = parsed.solidity;
                     f.failures.extend(parsed.failures);
                     if !syntax_only {
                         syntax::js_scopes::check_truncation(f);
