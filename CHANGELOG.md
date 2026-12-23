@@ -249,8 +249,9 @@ auto-generated notes on
   `direct_callers` and `transitive_callers` now count production callers only,
   and the direct test callers the graph resolves are discounted from the
   short-name dependent count `risk` classifies by.
-  `neighbors` lists them under `Test callers`, `impact` under `Tests`, and
-  both drop them with `--exclude-tests`. JSON endpoints carry `test: true`.
+  `neighbors` lists them under `Test callers` (marked `[test]` in its
+  byte-limited agent form), `impact` under `Tests`, and both drop them with
+  `--exclude-tests`. JSON endpoints carry `test: true`.
   Rust functions inside a `#[cfg(test)]` module (or the module an inner
   `#![cfg(test)]` sits in) and files named `*_tests.rs` or `*_test.rs` are now
   test code, whatever they call. In the full profile

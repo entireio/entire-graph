@@ -74,10 +74,10 @@ import (
 // v50 retires snapshots with missing or incorrect Jest and Vitest TESTS edges.
 // v51 retires false calls to shadowed JavaScript and TypeScript imports.
 // v52 includes corrected Go dispatch paths and the TESTS feature in the header.
-// v53 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules.
-// v54 marks every function in a Rust #[cfg(test)] module as a test or test support.
-// v55 limits an inner #![cfg(test)] in an inline module to that module.
-const providerRecordsCacheVersion = "provider-records-v55-" + IdentityRevision
+// v53 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules,
+// marks every function in such a module as a test or test support, and limits
+// an inner #![cfg(test)] in an inline module to that module.
+const providerRecordsCacheVersion = "provider-records-v53-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+

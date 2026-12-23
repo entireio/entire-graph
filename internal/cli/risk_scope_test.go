@@ -312,6 +312,45 @@ func TestRustTestCallersAreTestsInNeighborsAndImpact(t *testing.T) {
 	}
 }
 
+// Under a byte budget neighbors switches to its compact form, which has no
+// "Test callers:" header, so each test caller carries a [test] mark and comes
+// after the production callers.
+func TestRustTestCallersAreMarkedInCompactNeighbors(t *testing.T) {
+	repo := newRiskScopeRepo(t, rustTestScopeFiles)
+	for _, mode := range [][]string{{"--head"}, {}} {
+		args := append([]string{"neighbors", "--symbol", "target", "--direction", "in", "--format", "agent", "--max-context-bytes", "600"}, mode...)
+		text, err := runCLIInRepo(t, repo, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(text, "!output-truncated") || strings.Contains(text, "Test callers:") {
+			t.Fatalf("%v neighbors did not use the compact form:\n%s", mode, text)
+		}
+		var order []string
+		for _, line := range strings.Split(text, "\n") {
+			if !strings.HasPrefix(line, "< ") {
+				continue
+			}
+			name := strings.Fields(line)[1]
+			isTest := name == "inline_test" || name == "file_test"
+			if strings.HasSuffix(line, " [test]") != isTest {
+				t.Errorf("%v compact line %q: test mark should be %v", mode, line, isTest)
+			}
+			order = append(order, name)
+		}
+		if len(order) != 4 || slices.Index(order, "inline_test") < 2 || slices.Index(order, "file_test") < 2 {
+			t.Fatalf("%v compact callers = %q, want the two production callers before the two tests:\n%s", mode, order, text)
+		}
+		text, err = runCLIInRepo(t, repo, append(args, "--exclude-tests")...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(text, "[test]") || strings.Contains(text, "inline_test") || !strings.Contains(text, "< prod_caller") {
+			t.Fatalf("%v compact neighbors --exclude-tests:\n%s", mode, text)
+		}
+	}
+}
+
 func TestTestScopedSymbolIDsRequiresScopeEvidence(t *testing.T) {
 	ids := sem.TestScopedSymbolIDs([]sem.RelationRecord{
 		{FromID: "scoped", ToID: "target", Type: "TESTS", Evidence: []sem.Evidence{{Kind: sem.TestScopeEvidenceKind}, {Kind: "call_site"}}},

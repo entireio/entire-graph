@@ -1024,7 +1024,9 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		if note := inventoryMentionNote(response.Warnings); note != "" && neighborDirectionQueried(response.Direction, "in") {
 			appendVariant(note+"\n", "!unparsed-mentions\n")
 		}
-		for _, edge := range match.Incoming {
+		// Production callers first, as in the full form's "Test callers" split.
+		production, tests := splitTestEdges(match.Incoming)
+		for _, edge := range append(production, tests...) {
 			appendVariant(compactNeighborEdge("<", edge))
 		}
 		for _, edge := range match.Outgoing {
@@ -1056,6 +1058,10 @@ func compactNeighborEdge(direction string, edge neighborEdge) string {
 	// human/test check earns a visible flag, even at this tightest byte budget.
 	if edge.EvidenceState == sem.EvidenceRequiresVerification {
 		annotation += " [requires_verification]"
+	}
+	// There is no "Test callers" header here, so each test caller is marked.
+	if direction == "<" && endpointIsTest(edge.Endpoint) {
+		annotation += " [test]"
 	}
 	// The call site is the location a reader needs; the definition line is
 	// still reported so the caller can be found as a symbol.
