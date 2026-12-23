@@ -31,6 +31,37 @@ fn literal(text: &str) -> Option<String> {
     .then_some(path)
 }
 
+fn literal_prefix(text: &str) -> Option<&str> {
+    let prefix = match text.chars().next() {
+        Some(quote @ ('\'' | '"')) => text[1..].strip_suffix(quote)?,
+        _ => text,
+    };
+    prefix
+        .chars()
+        .all(|c| c.is_alphanumeric() || "_-.".contains(c))
+        .then_some(prefix)
+}
+
+fn module_prefix<'a>(raw: &'a str, target: &'a File) -> Option<&'a str> {
+    let prefix = literal_prefix(raw)?;
+    if prefix.is_empty() {
+        literal_prefix(&target.powershell.as_ref()?.default_prefix)
+    } else {
+        Some(prefix)
+    }
+}
+
+fn binding_name(name: &str, prefix: &str) -> String {
+    if prefix.is_empty() {
+        return name.to_lowercase();
+    }
+    match name.split_once('-') {
+        Some((verb, noun)) => format!("{verb}-{prefix}{noun}"),
+        None => format!("{prefix}{name}"),
+    }
+    .to_lowercase()
+}
+
 impl<'a> Index<'a> {
     pub(super) fn new(inv: &'a Inventory) -> Self {
         let mut index = Self::default();
@@ -60,7 +91,7 @@ impl<'a> Index<'a> {
     fn target(&self, from: &File, invocation: &Invocation) -> Option<&'a File> {
         let (spec, module) = match invocation {
             Invocation::Source(path) => (literal(path)?, false),
-            Invocation::Module(path) => (literal(path)?, true),
+            Invocation::Module(import) => (literal(&import.path)?, true),
             Invocation::Call(_) => return None,
         };
         let path = modules::clean(&directory(&from.path).to_lowercase(), &spec);
@@ -142,30 +173,43 @@ impl<'a> Index<'a> {
             let Some(target) = self.target(file, &cmd.kind) else {
                 continue;
             };
-            let module = matches!(cmd.kind, Invocation::Module(_));
-            if target.id == file.id || !imported.insert((cmd.owner, &target.path, module)) {
+            if target.id == file.id {
                 continue;
             }
-            emit(Relation {
-                record_type: "relation",
-                from_id: file.id.clone(),
-                to_id: target.id.clone(),
-                kind: "IMPORTS".into(),
-                confidence: 0.95,
-                reason: "PowerShell command resolved to repository file".into(),
-                relation_scope: "module".into(),
-                resolution: "import_resolved".into(),
-                target_kind: "file".into(),
-                evidence: vec![Evidence::new(
-                    "import",
-                    &file.path,
-                    cmd.line,
-                    cmd.line,
-                    &target.path,
-                )],
-                provenance: "EXTRACTED".into(),
-                ..Default::default()
-            });
+            // Distinct imports of the same file can install different names.
+            if imported.insert(&target.path) {
+                emit(Relation {
+                    record_type: "relation",
+                    from_id: file.id.clone(),
+                    to_id: target.id.clone(),
+                    kind: "IMPORTS".into(),
+                    confidence: 0.95,
+                    reason: "PowerShell command resolved to repository file".into(),
+                    relation_scope: "module".into(),
+                    resolution: "import_resolved".into(),
+                    target_kind: "file".into(),
+                    evidence: vec![Evidence::new(
+                        "import",
+                        &file.path,
+                        cmd.line,
+                        cmd.line,
+                        &target.path,
+                    )],
+                    provenance: "EXTRACTED".into(),
+                    ..Default::default()
+                });
+            }
+            let (prefix, filter) = if let Invocation::Module(import) = &cmd.kind {
+                let Some(prefix) = module_prefix(&import.prefix, target) else {
+                    continue;
+                };
+                if import.functions.as_ref().is_some_and(|set| set.is_empty()) {
+                    continue;
+                }
+                (prefix, import.functions.as_ref())
+            } else {
+                ("", None)
+            };
             let Some(source) = self.implementation(target) else {
                 continue;
             };
@@ -184,14 +228,16 @@ impl<'a> Index<'a> {
                 .flat_map(|f| &f.symbols)
                 .filter(|s| s.kind == "function" && !s.local)
             {
-                if module
-                    && ((!exports.is_empty() && !exports.iter().any(|set| set.is_match(&s.name)))
+                if matches!(cmd.kind, Invocation::Module(_))
+                    && (filter.is_some_and(|set| !set.is_match(&s.name))
+                        || (!exports.is_empty()
+                            && !exports.iter().any(|set| set.is_match(&s.name)))
                         || manifest_exports.is_some_and(|set| !set.is_match(&s.name)))
                 {
                     continue;
                 }
                 bindings
-                    .entry((cmd.owner, s.name.to_lowercase()))
+                    .entry((cmd.owner, binding_name(&s.name, prefix)))
                     .and_modify(|v| {
                         if v.is_some_and(|bound| bound.id != s.id) {
                             *v = None
@@ -594,5 +640,111 @@ function Setup { . ./private.ps1 }
                 ("main.ps1", ":PowerShell:sub/items.ps1:function:Extra"),
             ]
         );
+    }
+
+    #[test]
+    fn prefix_before_and_after_the_path_only_installs_prefixed_names() {
+        for import in [
+            "Import-Module ./Tools.psm1 -Prefix Repo",
+            "Import-Module -Prefix 'Repo' ./Tools.psm1",
+            "Import-Module -Name ./Tools.psm1 -Prefix \"Repo\" -Force",
+            "Import-Module -prefix Repo -Name Tools",
+            "Import-Module -Prefix 'Repo' -Name $PSScriptRoot/Tools.psm1",
+        ] {
+            let caller = format!("{import}\nGet-Thing\nGet-RepoThing\nHelper\nrepoHelper\n");
+            let edges = run(&[
+                ("main.ps1", &caller),
+                ("Tools.psm1", "function Get-Thing {}; function Helper {}"),
+            ]);
+            let calls: Vec<_> = edges
+                .iter()
+                .filter(|r| r.kind == "CALLS")
+                .map(|r| (r.evidence[0].start_line, r.to_id.as_str()))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    (3, ":PowerShell:Tools.psm1:function:Get-Thing"),
+                    (5, ":PowerShell:Tools.psm1:function:Helper"),
+                ],
+                "{import}"
+            );
+        }
+    }
+
+    #[test]
+    fn separate_imports_filter_original_names_before_applying_prefixes() {
+        let edges = run(&[
+            ("main.ps1", r#"Import-Module ./Tools.psd1 -Function Get-Thing, Get-Other -Prefix Repo
+Import-Module -Prefix Alt -Function 'Set-*' -Name ./Tools.psd1
+Get-RepoThing
+Get-RepoOther
+Set-RepoThing
+Set-AltThing
+Get-AltThing
+Set-AltPrivate
+Set-AltHidden
+Get-Thing
+"#),
+            ("Tools.psd1", "@{ RootModule = 'Tools.psm1'; FunctionsToExport = @('Get-*','Set-Thing','Set-Private') }"),
+            ("Tools.psm1", r#"function Get-Thing {}
+function Get-Other {}
+function Set-Thing {}
+function Set-Private {}
+function Set-Hidden {}
+Export-ModuleMember -Function 'Get-*','Set-Thing','Set-Hidden'
+"#),
+        ]);
+        assert_eq!(edges.iter().filter(|r| r.kind == "IMPORTS").count(), 1);
+        let lines: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| r.evidence[0].start_line)
+            .collect();
+        assert_eq!(lines, [3, 4, 6], "{edges:?}");
+    }
+
+    #[test]
+    fn explicit_prefix_overrides_a_manifest_default() {
+        let edges = run(&[
+            (
+                "default.ps1",
+                "Import-Module ./Tools.psd1\nGet-DefaultThing\nGet-Thing",
+            ),
+            (
+                "override.ps1",
+                "Import-Module ./Tools.psd1 -Prefix New\nGet-NewThing\nGet-DefaultThing",
+            ),
+            (
+                "Tools.psd1",
+                "@{ RootModule = 'Tools.psm1'; DefaultCommandPrefix = 'Default' }",
+            ),
+            ("Tools.psm1", "function Get-Thing {}"),
+        ]);
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| (r.from_id.as_str(), r.evidence[0].start_line))
+            .collect();
+        assert_eq!(calls, [("default.ps1", 2), ("override.ps1", 2)]);
+    }
+
+    #[test]
+    fn dynamic_or_unsupported_bindings_do_not_expose_unprefixed_functions() {
+        for options in [
+            "-Prefix $dynamic",
+            "-Function $wanted",
+            "-Alias *",
+            "-Cmdlet *",
+            "-NoClobber",
+        ] {
+            let caller = format!("Import-Module ./Tools.psm1 {options}\nGet-Thing\n");
+            let edges = run(&[
+                ("main.ps1", &caller),
+                ("Tools.psm1", "function Get-Thing {}"),
+            ]);
+            assert_eq!(edges.len(), 1, "{options}: {edges:?}");
+            assert_eq!(edges[0].kind, "IMPORTS");
+        }
     }
 }

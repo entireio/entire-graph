@@ -6,6 +6,7 @@ use super::*;
 pub(crate) struct Script {
     pub commands: Vec<Command>,
     pub root_module: Option<String>,
+    pub default_prefix: String,
     // None means default exports. An explicit empty list exports nothing.
     pub exports: Option<regex::RegexSet>,
 }
@@ -20,8 +21,16 @@ pub(crate) struct Command {
 #[derive(Debug)]
 pub(crate) enum Invocation {
     Source(String),
-    Module(String),
+    Module(Box<ModuleImport>),
     Call(String),
+}
+
+#[derive(Debug)]
+pub(crate) struct ModuleImport {
+    pub path: String,
+    pub prefix: String,
+    // None means all functions. An empty set keeps only the IMPORTS edge.
+    pub functions: Option<regex::RegexSet>,
 }
 
 // Export-ModuleMember commands are additive. Keep only static names and
@@ -63,6 +72,7 @@ fn manifest(body: Node, src: &[u8], script: &mut Script, exports: &mut Option<Ve
         let value = String::from_utf8_lossy(value.text(src));
         match key.trim_matches(['\'', '"']).to_ascii_lowercase().as_str() {
             "rootmodule" | "moduletoprocess" => script.root_module = Some(value.into_owned()),
+            "defaultcommandprefix" => script.default_prefix = value.into_owned(),
             "functionstoexport" => add_exports(&value, exports.get_or_insert_with(Vec::new)),
             _ => {}
         }
@@ -86,34 +96,77 @@ fn invocation(node: Node, src: &[u8], exports: &mut Option<Vec<String>>) -> Opti
     if export {
         exports.get_or_insert_with(Vec::new);
     }
-    let mut args = node
+    let args = node
         .field(b"command_elements")?
         .children()
         .into_iter()
         .filter(|arg| !matches!(arg.ty(), b"command_argument_sep" | b"comment"))
         .filter_map(|arg| std::str::from_utf8(arg.text(src)).ok());
-    let mut functions = true;
-    while let Some(token) = args.next() {
-        if export {
+    if export {
+        let mut functions = true;
+        for token in args {
             if token.starts_with('-') {
                 functions = token.eq_ignore_ascii_case("-Function");
             } else if functions {
                 add_exports(token, exports.as_mut()?);
             }
-            continue;
         }
+        return None;
+    }
+
+    module_import(args).map(|module| Invocation::Module(Box::new(module)))
+}
+
+// -Name and the positional module path can both precede binding options.
+fn module_import<'a>(mut args: impl Iterator<Item = &'a str>) -> Option<ModuleImport> {
+    let mut path = None;
+    let mut prefix = None;
+    let mut functions = None;
+    let mut bind = true;
+    while let Some(token) = args.next() {
         match token.to_ascii_lowercase().as_str() {
-            "-name" => return Some(Invocation::Module(args.next()?.into())),
+            "-name" => path = Some(args.next()?),
+            "-prefix" => {
+                if prefix.replace(args.next()?).is_some() {
+                    bind = false;
+                }
+            }
+            "-function" => {
+                let mut patterns = Vec::new();
+                add_exports(args.next()?, &mut patterns);
+                functions = Some(
+                    regex::RegexSet::new(patterns).unwrap_or_else(|_| regex::RegexSet::empty()),
+                );
+            }
+            // Specifying a member kind suppresses implicit function imports.
+            "-cmdlet" | "-alias" | "-variable" => {
+                args.next()?;
+                functions.get_or_insert_with(regex::RegexSet::empty);
+            }
             "-scope" | "-erroraction" | "-warningaction" | "-informationaction"
             | "-minimumversion" | "-maximumversion" | "-requiredversion" => {
                 args.next()?;
             }
             "-force" | "-verbose" | "-global" | "-passthru" | "-disablenamechecking" => {}
-            other if other.starts_with('-') => return None,
-            _ => return Some(Invocation::Module(token.into())),
+            "-noclobber" => bind = false,
+            other if other.starts_with('-') => {
+                // Unknown options may consume a positional value. Retain
+                // only a path already known or supplied explicitly by -Name.
+                bind = false;
+                path.get_or_insert("");
+            }
+            _ if path.is_none() => path = Some(token),
+            _ => bind = false,
         }
     }
-    None
+    if !bind {
+        functions = Some(regex::RegexSet::empty());
+    }
+    Some(ModuleImport {
+        path: path?.into(),
+        prefix: prefix.unwrap_or_default().into(),
+        functions,
+    })
 }
 
 pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
@@ -128,7 +181,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     // bare words without changing byte offsets. Extract text from src.
     static ROOT_PATH: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
         regex::bytes::Regex::new(concat!(
-            r"(?im)(?:^|[;{|])[ \t]*(?:\.|import-module(?:[ \t]+-?[a-z]+)*)[ \t]+",
+            r"(?im)(?:^|[;{|])[ \t]*(?:\.|import-module(?:[ \t]+[^ \t\r\n;|{}]+)*)[ \t]+",
             r"(\$(?:psscriptroot|\{psscriptroot\}))[/\\]"
         ))
         .unwrap()
@@ -137,12 +190,13 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     for captures in ROOT_PATH.captures_iter(src) {
         masked.to_mut()[captures.get(1).unwrap().range()].fill(b'_');
     }
-    // The grammar also rejects comma-separated bare export names.
+    // The grammar also rejects comma-separated bare function lists.
     // Treat the list as one argument and split the original text above.
     static BARE_EXPORTS: std::sync::LazyLock<regex::bytes::Regex> =
         std::sync::LazyLock::new(|| {
             regex::bytes::Regex::new(concat!(
-                r"(?im)(?:^|[;{|])[ \t]*export-modulemember[ \t]+(?:-function[ \t]+)?",
+                r"(?im)(?:^|[;{|])[ \t]*(?:export-modulemember[ \t]+(?:-function[ \t]+)?",
+                r"|import-module[ \t]+(?:[^\r\n;|{}]*?[ \t]+)?-function[ \t]+)",
                 r"([a-z0-9_.?*-]+(?:[ \t]*,[ \t]*[a-z0-9_.?*-]+)+)"
             ))
             .unwrap()
