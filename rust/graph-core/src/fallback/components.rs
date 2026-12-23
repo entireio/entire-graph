@@ -144,6 +144,10 @@ fn astro_raw_end(src: &str, name: &str, mut pos: usize) -> Option<Range<usize>> 
             continue;
         };
         let end = pos + tag[0].len();
+        if tag[1].is_empty() && vue::raw_text(&tag[2]) && !tag[0].ends_with("/>") {
+            pos = vue::raw_text_close(src, &tag[2], end)?.end;
+            continue;
+        }
         if &tag[2] == name {
             if &tag[1] == "/" {
                 depth -= 1;
@@ -232,8 +236,12 @@ fn template_end<'a>(
                     }
                     i += 2 + name.len() + end;
                     if !attrs[..end].trim_end().ends_with('/') && !void_element(name) {
-                        if raw {
-                            let close = astro_raw_end(src, name, i)?;
+                        if raw || vue::raw_text(name) {
+                            let close = if vue::raw_text(name) {
+                                vue::raw_text_close(src, name, i)?
+                            } else {
+                                astro_raw_end(src, name, i)?
+                            };
                             sites.raw.push(i..close.start);
                             i = close.end;
                         } else {
@@ -656,8 +664,11 @@ pub(crate) fn view(file: &File) -> View {
                     }
                 }
                 pos = close.end();
+            } else if let Some(close) = vue::raw_text_close(&text, name, end) {
+                pos = close.end;
             } else {
-                pos = vue::raw_text_end(&text, name, end);
+                v.unterminated = !svelte;
+                break;
             }
             continue;
         }
@@ -1051,6 +1062,75 @@ mod tests {
     }
 
     #[test]
+    fn astro_native_raw_text_in_expressions_preserves_only_real_renders() {
+        let src = concat!(
+            "---\nimport Card from './Card.astro'; import Next from './Next.astro'\n---\n",
+            "{true && <script is:inline>window.html = '<Card />';</script>}\n",
+            "{show && <section>{ready && <style>.a{content:'<Card/>'}</style>}<Next/></section>}\n",
+            "{items.map(Next => <><script>const raw = 'é { <Card/>';</script><Next/></>)}\n",
+            "{show && <><script is:raw>let tag = '<script><Card/>';</script><Next/></>}\n",
+            "<div is:raw><script>let text = '</div>';</script><Card/></div>\n",
+            "<Next/>"
+        );
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![
+                    file("Page.astro", "Astro", src),
+                    file("Card.astro", "Astro", "<div/>"),
+                    file("Next.astro", "Astro", "<div/>"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut calls = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r);
+                }
+            });
+            assert_eq!(calls.len(), 1, "{calls:?}");
+            assert!(calls[0].to_id.ends_with(":component:Next"), "{calls:?}");
+            if full {
+                let lines: Vec<_> = calls[0].evidence.iter().map(|e| e.start_line).collect();
+                assert_eq!(lines, [5, 7, 9]);
+            }
+        }
+    }
+
+    #[test]
+    fn astro_raw_text_uses_native_tag_boundaries_inside_and_outside_expressions() {
+        for name in [
+            "script", "style", "textarea", "title", "iframe", "noscript", "xmp", "noembed",
+            "noframes",
+        ] {
+            let close = name.to_ascii_uppercase();
+            let markup = format!(
+                "<{name} data-limit={{a > b}}></{name}More>{{'<Ghost/>'</{close} ><{name}/><Live/>"
+            );
+            for src in [markup.clone(), format!("{{ready && <>{markup}</>}}")] {
+                let v = view(&file("Page.astro", "Astro", &src));
+                assert!(!v.unterminated, "{src}");
+                assert_eq!(
+                    v.tags,
+                    [(src.find("<Live").unwrap(), 1, "Live".into())],
+                    "{src}"
+                );
+            }
+        }
+        let src = "{ready && <><Script><Card/></Script><Style/><UI.Title/></>}";
+        let v = view(&file("Page.astro", "Astro", src));
+        assert_eq!(
+            v.tags
+                .iter()
+                .map(|(_, _, name)| name.as_str())
+                .collect::<Vec<_>>(),
+            ["Script", "Card", "Style", "UI.Title"]
+        );
+    }
+
+    #[test]
     fn astro_raw_children_do_not_render_or_disrupt_following_expressions() {
         let src = concat!(
             "---\nimport Card from './Card.astro'; import Ghost from './Ghost.astro'\n---\n",
@@ -1134,6 +1214,8 @@ mod tests {
             "<Card value={visible}",
             "</Card",
             "<div is:raw><Card/>",
+            "<script is:inline>let card = '<Card/>';",
+            "{ready && <style>.card { content: '<Card/>' }</styleMore>}",
         ] {
             let src = format!("---\nfunction save() {{}}\n---\n<Other/>\n{tail}");
             let (parsed, view) = parse(&file("Page.astro", "Astro", &src));
