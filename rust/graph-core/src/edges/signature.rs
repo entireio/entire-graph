@@ -270,9 +270,10 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         })
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
-    let all = index(inv.files.iter().flat_map(|f| &f.symbols));
+    let apex_types = apex::Types::new(inv);
     let modules = modules::Modules::new(inv);
     let type_imports = &modules.type_imports;
+    let all = index(inv.files.iter().flat_map(|f| modules.workspace_symbols(f)));
     let imports: Vec<_> = files
         .iter()
         .map(|f| {
@@ -314,6 +315,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     continue;
                 }
                 let test = pass == 2;
+                let apex = !test && s.language == "Apex";
                 let csharp = !test
                     && f.language == "C#"
                     && (s.signature.contains('.') || s.signature.contains("::"));
@@ -324,7 +326,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 // Match both the qualified path and bare-name boundaries
                 // against the same spelling, including "Outer . Item".
                 let normalized;
-                let q = if test || dotted || php {
+                let q = if test || apex || dotted || php {
                     HashMap::new()
                 } else {
                     let nested = matches!(f.language.as_str(), "Java" | "Swift");
@@ -367,21 +369,36 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     } else {
                         q.get(name).map(Vec::as_slice)
                     };
-                    let Some((to, res)) = select(
-                        s,
-                        f,
-                        type_imports,
-                        name,
-                        &all,
-                        if untracked { &no_bindings } else { bindings },
-                        annotation,
-                        qualified,
-                        test,
-                    ) else {
+                    let target = if apex {
+                        let owner = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+                        apex_types.find(owner, name).map(|to| {
+                            (
+                                to,
+                                if to.file_path == s.file_path {
+                                    "exact"
+                                } else {
+                                    "package"
+                                },
+                            )
+                        })
+                    } else {
+                        select(
+                            s,
+                            f,
+                            type_imports,
+                            name,
+                            &all,
+                            if untracked { &no_bindings } else { bindings },
+                            annotation,
+                            qualified,
+                            test,
+                        )
+                    };
+                    let Some((to, res)) = target else {
                         return;
                     };
                     // Both Item and B.Item can denote the same target.
-                    if (dotted || php) && !seen.insert((kind, to.id.as_str())) {
+                    if (apex || dotted || php) && !seen.insert((kind, to.id.as_str())) {
                         return;
                     }
                     let confidence = if test {
@@ -405,6 +422,28 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     ));
                     emit(r)
                 };
+                if apex {
+                    // Preserve dotted names inside nested generics. Parameter
+                    // names, method names and annotation text are not types.
+                    let (params, ret) = parts(s);
+                    for (text, kind, reason) in [
+                        (
+                            params,
+                            "PARAM_TYPE",
+                            "parameter type referenced in signature",
+                        ),
+                        (ret, "RETURNS_TYPE", "return type referenced in signature"),
+                    ] {
+                        for ident in re!(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*").find_iter(text) {
+                            if pass == 0 {
+                                visit(ident.as_str(), "USES_TYPE", "type referenced in signature")
+                            } else {
+                                visit(ident.as_str(), kind, reason)
+                            }
+                        }
+                    }
+                    continue;
+                }
                 match pass {
                     0 => {
                         for n in references(&s.signature, false, dotted, php) {

@@ -2001,6 +2001,19 @@ TXT;
 }
 
 #[test]
+fn php_grouped_imports_separate_functions_and_types_with_the_same_alias() {
+    check(
+        "PHP",
+        r"<?php namespace Client;
+use Good\{Item as Entry, function make as Entry};
+function run() { Entry(); Entry::load(); return new Entry(); }",
+        r"<?php namespace Good; function make() {} class Item { public static function load() {} }",
+        r"<?php namespace Other; function make() {} class Item { public static function load() {} }",
+        &[("CALLS", "make"), ("CALLS", "load"), ("CONSTRUCTS", "Item")],
+    );
+}
+
+#[test]
 fn php_grouped_imports_expand_types_and_preserve_non_type_dependencies() {
     let caller = r"<?php namespace Client {
 use Good\{

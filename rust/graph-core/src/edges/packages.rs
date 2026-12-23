@@ -7,11 +7,10 @@ type Target = (usize, f64, &'static str);
 pub(super) struct Packages {
     jvm: HashMap<String, Target>,
     php: HashMap<String, Option<Target>>,
+    php_functions: HashMap<String, Option<Target>>,
 }
 
 fn class_name(spec: &str) -> String {
-    // Keep function and const markers. Those imports cannot resolve to
-    // a same-named declaration in the type-only PHP package index.
     let name = re!(r"(?i)\s+as\s+").split(spec.trim()).next().unwrap();
     re!(r"[./\\]+")
         .replace_all(name.trim(), "\\")
@@ -125,6 +124,26 @@ impl Packages {
                 ));
             } else if f.language == "PHP" {
                 let content = edge_source(f);
+                for symbol in f
+                    .symbols
+                    .iter()
+                    .filter(|s| s.kind == "function" && !s.local)
+                {
+                    let ns = scopes.namespace(&f.path, symbol.source_start_byte);
+                    let key = if ns.is_empty() {
+                        symbol.name.to_ascii_lowercase()
+                    } else {
+                        format!("{}\\{}", class_name(ns), symbol.name.to_ascii_lowercase())
+                    };
+                    this.php_functions
+                        .entry(key)
+                        .and_modify(|t| *t = None)
+                        .or_insert(Some((
+                            i,
+                            0.87,
+                            "PHP namespace import resolved through local function declaration",
+                        )));
+                }
                 let mut register = |name: String, target: Target| {
                     this.php
                         .entry(name)
@@ -141,7 +160,7 @@ impl Packages {
                 let parsed = f
                     .symbols
                     .iter()
-                    .filter(|s| is_type(s))
+                    .filter(|s| !s.local && is_type(s))
                     .map(|s| (s.source_start_byte, s.name.as_str()));
                 let recovered = re!(r"(?im)^\s*(?:abstract\s+|final\s+)?(?:class|interface|trait|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b").captures_iter(&content).map(|c| (c.get(0).unwrap().start(),c.get(1).unwrap().as_str()));
                 for (offset, ty) in
@@ -184,6 +203,16 @@ impl Packages {
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<Target> {
         if extension(path) == "php" {
+            if let Some(marker) = re!(r"(?i)^function\s+").find(spec) {
+                return self
+                    .php_functions
+                    .get(&class_name(&spec[marker.end()..]))
+                    .copied()
+                    .flatten();
+            }
+            if re!(r"(?i)^const\s+").is_match(spec) {
+                return None;
+            }
             return self.php.get(&class_name(spec)).copied().flatten();
         }
         if spec.ends_with(".*") {

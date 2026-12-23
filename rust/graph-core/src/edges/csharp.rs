@@ -35,6 +35,39 @@ fn project_prefixes(file: &File, prefixes: &mut HashSet<String>) {
     }
 }
 
+pub(crate) fn namespace_changes(source: &str) -> Vec<(usize, String)> {
+    let mut changes = Vec::new();
+    if !source.contains("namespace") {
+        return changes;
+    }
+    let code = crate::fallback::templates::member_code(source);
+    let mut parents = Vec::new();
+    let mut prefix = String::new();
+    for token in re!(r"\bnamespace\s+([A-Za-z_][\w.]*)\s*([;{])|[{}]").captures_iter(&code) {
+        let pos = token.get(0).unwrap().end();
+        match &token[0] {
+            "{" => parents.push(prefix.len()),
+            "}" => {
+                if let Some(len) = parents.pop().filter(|&len| len < prefix.len()) {
+                    prefix.truncate(len);
+                    changes.push((pos, prefix.clone()));
+                }
+            }
+            _ => {
+                if &token[2] == "{" {
+                    parents.push(prefix.len());
+                }
+                if !prefix.is_empty() {
+                    prefix.push('.');
+                }
+                prefix.push_str(&token[1]);
+                changes.push((pos, prefix.clone()));
+            }
+        }
+    }
+    changes
+}
+
 impl Registry {
     pub fn new(inv: &Inventory, scopes: &type_imports::Index<'_>) -> Self {
         let mut registry = Self::default();

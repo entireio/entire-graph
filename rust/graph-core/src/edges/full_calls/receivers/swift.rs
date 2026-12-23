@@ -239,6 +239,8 @@ impl Calls<'_> {
             let candidates = self.named(method).filter(|s| {
                 s.kind == "method"
                     && s.language == "Swift"
+                    // A protocol requirement is not a second implementation.
+                    && !s.bodyless
                     && re!(r"[(,]\s*(\w+)(?:\s+\w+)?\s*:")
                         .captures_iter(&s.signature)
                         .any(|l| labels.contains(&l[1]))

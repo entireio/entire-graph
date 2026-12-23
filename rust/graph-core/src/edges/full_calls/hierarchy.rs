@@ -67,7 +67,27 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
             let signature = strip_generics(&symbol.signature);
             if let Some(c) = re!(r"(?is)\bextends\b(.*?)(?:\bimplements\b|$)").captures(&signature)
             {
-                add(&c[1], true)
+                if lang == "TypeScript" && signature.starts_with("class extends ") {
+                    // An anonymous mixin extends its factory parameter. The
+                    // concrete base is known at the application site below.
+                    return out;
+                }
+                if lang == "TypeScript" && c[1].contains('(') && !c[1].contains(',') {
+                    // Each unary mixin application contributes a base.
+                    let mut tail = c[1].trim();
+                    while let Some((factory, arg)) = tail.split_once('(') {
+                        let Some(inner) = arg.strip_suffix(')') else {
+                            break;
+                        };
+                        add(factory, true);
+                        tail = inner.trim();
+                    }
+                    if !tail.contains(',') {
+                        add(tail, true);
+                    }
+                } else {
+                    add(&c[1], true)
+                }
             }
             if let Some(c) = re!(r"(?is)\bimplements\b(.*)$").captures(&signature) {
                 add(&c[1], false)
@@ -84,7 +104,7 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
                 add(&strip_generics(&c[1]), true)
             }
         }
-        _ => {}
+        _ => return nominal::bases(symbol),
     }
     out
 }
@@ -137,9 +157,10 @@ impl<'a> Index<'a> {
     pub(in crate::edges) fn new<'b>(
         inv: &'a Inventory,
         vue: &vue::Vue<'a>,
-        type_imports: &type_imports::Index<'a>,
+        modules: &modules::Modules<'a>,
         bindings: impl Fn(&str) -> Option<&'b imports::Bindings<'b>>,
     ) -> Self {
+        let type_imports = &modules.type_imports;
         let mut index = Self::default();
         let mut ambiguous = HashSet::new();
         let mut types: ByName<'a> = HashMap::new();
@@ -159,7 +180,7 @@ impl<'a> Index<'a> {
                     index.properties.insert(&file.path, properties);
                 }
             }
-            for s in &file.symbols {
+            for s in modules.workspace_symbols(file) {
                 if s.language == "Swift" && s.kind == "field" {
                     index.swift_fields.entry(&s.name).or_default().push(s);
                 }
@@ -332,6 +353,12 @@ impl<'a> Index<'a> {
                         .find(|s| s.file_path == from.file_path)
                         .or_else(|| candidates.into_iter().next())
                 });
+                let extends = extends
+                    && !(matches!(from.language.as_str(), "Swift" | "Kotlin" | "Scala")
+                        && !matches!(from.kind.as_str(), "interface" | "protocol" | "trait")
+                        && to.is_some_and(|t| {
+                            matches!(t.kind.as_str(), "protocol" | "interface" | "trait")
+                        }));
                 if let Some(to) = to {
                     if from.language != "Rust" {
                         if extends {

@@ -220,10 +220,16 @@ pub(in crate::edges) fn field_types(
     for c in constructor.captures_iter(block) {
         local.insert(c[1].trim_start_matches('$').to_owned(), c[2].to_owned());
     }
-    for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block) {
-        local
-            .entry(c[1].trim_start_matches('$').to_owned())
-            .or_insert_with(|| c[2].to_owned());
+    // Python constructor bindings come from the syntax walker. A
+    // keyword argument is not an assignment, even at a line boundary.
+    if from.language != "Python" {
+        for c in
+            re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block)
+        {
+            local
+                .entry(c[1].trim_start_matches('$').to_owned())
+                .or_insert_with(|| c[2].to_owned());
+        }
     }
     for pat in [
         re!(r"\bout\s+([A-Z][A-Za-z0-9_]*)(?:<[^;()<>]*>)?\s*\??\s+([A-Za-z_]\w*)\b"),
@@ -233,6 +239,28 @@ pub(in crate::edges) fn field_types(
             local
                 .entry(c[2].to_owned())
                 .or_insert_with(|| c[1].to_owned());
+        }
+    }
+    // Nested definition headers execute in the enclosing function.
+    // The body still inherits the types of its own parameter defaults.
+    if from.language == "Python" {
+        let signature = crate::edges::python::mask(&from.signature);
+        if let Some((_, mut params)) = signature.split_once('(') {
+            // A keyword argument inside another default is not a parameter.
+            while !params.is_empty() {
+                let end = routes::delimiter(params, ',').unwrap_or(params.len());
+                if let Some(c) =
+                    re!(r"^\s*([A-Za-z_]\w*)\s*=\s*([A-Z]\w*)\s*\(").captures(&params[..end])
+                {
+                    local
+                        .entry(c[1].to_owned())
+                        .or_insert_with(|| c[2].to_owned());
+                }
+                if end == params.len() {
+                    break;
+                }
+                params = &params[end + 1..];
+            }
         }
     }
     fields.extend(
