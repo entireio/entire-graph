@@ -13,7 +13,7 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts:
+Current generated counts for the default Go engine:
 
 - Supported language/filetype names: 185
 - Semantic languages: 37
@@ -84,6 +84,22 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
+
+## Additional Semantic Languages in the Rust Preview
+
+- Markdown
+
+With `ENTIRE_GRAPH_ENGINE=rust`, Markdown moves from inventory-only to semantic
+coverage. Each heading in a `.md`, `.markdown` or `.mdx` file spans its section,
+including nested headings. The full profile emits `X-ENTIRE:REFERENCES` from
+the innermost section to a linked heading or, for a link without a fragment,
+the first heading in the destination. An inline code span must match exactly
+one code symbol by name or qualified name. External links, unknown anchors
+and ambiguous names produce no edge. MDX support covers Markdown syntax only.
+
+To find sections that mention a function, run
+`entire graph neighbors --repo . --profile full --symbol LedgerAdd --direction in --relation X-ENTIRE:REFERENCES`.
+Use `entire graph def --repo . --file guide.md Ledger` to read a section.
 
 ## Inventory-Only Languages
 

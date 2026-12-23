@@ -138,9 +138,10 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             lexical = open.last().copied();
             open.push(i);
         }
+        // Markdown headings use lexical nesting even when their text has dots.
         let owner = match parent(&e.name) {
-            Some(p) => names.get(p).copied(),
-            None => lexical,
+            Some(p) if lang != "Markdown" => names.get(p).copied(),
+            _ => lexical,
         };
         let container_id = owner
             .map(|j| {
@@ -150,7 +151,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                     .clone()
             })
             .unwrap_or_default();
-        let name = e.name.rsplit('.').next().unwrap();
+        let name = if lang == "Markdown" {
+            e.name.as_str()
+        } else {
+            e.name.rsplit('.').next().unwrap()
+        };
         let aliases = if !matches!(lang.as_str(), "C" | "C++") {
             Vec::new()
         } else if type_like(&e.kind) {
@@ -281,11 +286,12 @@ fn emit_structure(
         ..Default::default()
     });
     if !container.is_empty() {
-        let reason = if syntax_only || parent(&s.qualified_name).is_some() {
-            "symbol qualified name is nested in container"
-        } else {
-            "symbol is lexically nested in container"
-        };
+        let reason =
+            if f.language != "Markdown" && (syntax_only || parent(&s.qualified_name).is_some()) {
+                "symbol qualified name is nested in container"
+            } else {
+                "symbol is lexically nested in container"
+            };
         emit(Relation {
             from_id: container.into(),
             to_id: s.id.clone(),

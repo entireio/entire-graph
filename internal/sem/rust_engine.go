@@ -43,6 +43,11 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
+// File routing and capabilities must agree even before launching the companion.
+func rustMarkdownEnabled() bool {
+	return os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust"
+}
+
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {
