@@ -52,8 +52,7 @@ fn fragment(text: &str) -> Option<usize> {
     None
 }
 
-// Braces inside C# strings and comments are not block boundaries.
-fn trivia(text: &str) -> Option<usize> {
+fn non_string_trivia(text: &str) -> Option<usize> {
     if let Some(rest) = text.strip_prefix("@*") {
         return Some(2 + after(rest, "*@"));
     }
@@ -73,33 +72,114 @@ fn trivia(text: &str) -> Option<usize> {
     if let Some(rest) = text.strip_prefix("/*") {
         return Some(2 + after(rest, "*/"));
     }
-    if text.starts_with("\"\"\"") {
-        let n = text.bytes().take_while(|&b| b == b'"').count();
-        return Some(n + after(&text[n..], &text[..n]));
-    }
-    let verbatim = text.starts_with("@\"") || text.starts_with("@$\"");
-    let start = if verbatim { text.find('"')? } else { 0 };
-    let quote = text.as_bytes()[start];
-    if quote != b'"' {
-        return None;
-    }
-    let mut i = start + 1;
-    while i < text.len() {
-        let b = text.as_bytes()[i];
-        i += 1;
-        if !verbatim && b == b'\n' {
+    None
+}
+
+struct Literal {
+    quotes: usize,
+    verbatim: bool,
+    dollars: usize,
+    depth: usize,
+}
+
+impl Literal {
+    fn open(text: &str, i: usize) -> Option<(Self, usize)> {
+        let tail = &text[i..];
+        let prefix = if tail.starts_with("@$\"") {
+            2
+        } else if tail.starts_with("@\"") {
+            1
+        } else if tail.starts_with('"') {
+            0
+        } else {
             return None;
-        }
-        if b == quote {
-            if !verbatim || text.as_bytes().get(i) != Some(&quote) {
-                return Some(i);
+        };
+        let verbatim = prefix != 0;
+        let dollars = if prefix == 2 {
+            1
+        } else {
+            text[..i].bytes().rev().take_while(|&b| b == b'$').count()
+        };
+        let quotes = if tail.starts_with("\"\"\"") {
+            tail.bytes().take_while(|&b| b == b'"').count()
+        } else {
+            1
+        };
+        Some((
+            Self {
+                quotes,
+                verbatim,
+                dollars,
+                depth: 0,
+            },
+            i + prefix + quotes,
+        ))
+    }
+}
+
+// Interpolation holes contain C# again, including nested strings and
+// comments. Track suspended literals explicitly so nesting uses no recursion.
+fn trivia(text: &str, start: usize) -> Option<usize> {
+    if let Some(n) = non_string_trivia(&text[start..]) {
+        return Some(n);
+    }
+    let (mut literal, mut i) = Literal::open(text, start)?;
+    let mut parents = Vec::new();
+    let bytes = text.as_bytes();
+    while i < bytes.len() {
+        if literal.depth > 0 {
+            let Some(next) = text[i..].find(['{', '}', '\'', '"', '/', '@']) else {
+                break;
+            };
+            i += next;
+            if let Some(n) = non_string_trivia(&text[i..]) {
+                i += n;
+            } else if let Some((child, body)) = Literal::open(text, i) {
+                parents.push(literal);
+                literal = child;
+                i = body;
+            } else {
+                match bytes[i] {
+                    b'{' => literal.depth += 1,
+                    b'}' => literal.depth -= 1,
+                    _ => {}
+                }
+                i += 1;
             }
-            i += 1;
-        } else if b == b'\\' && !verbatim {
-            i += 1;
+            continue;
+        }
+        let regular = !literal.verbatim && literal.quotes == 1;
+        match bytes[i] {
+            b'\n' if regular => return None,
+            b'\\' if regular => i += 2,
+            b'"' if literal.verbatim && bytes.get(i + 1) == Some(&b'"') => i += 2,
+            b'"' => {
+                let n = bytes[i..].iter().take_while(|&&b| b == b'"').count();
+                if n < literal.quotes {
+                    i += n;
+                    continue;
+                }
+                i += literal.quotes;
+                let Some(parent) = parents.pop() else {
+                    return Some(i - start);
+                };
+                literal = parent;
+            }
+            b'{' if literal.dollars > 0 => {
+                let n = bytes[i..].iter().take_while(|&&b| b == b'{').count();
+                i += n;
+                // Ordinary and verbatim strings escape braces in pairs.
+                // Raw strings require as many braces as leading dollars.
+                if (literal.quotes == 1 && n % 2 == 1)
+                    || (literal.quotes > 1 && n >= literal.dollars)
+                {
+                    literal.depth = literal.dollars;
+                }
+            }
+            _ => i += 1,
         }
     }
-    Some(text.len())
+    Some(text.len() - start)
 }
 
 // Preserve offsets while removing Razor comments and replacing inline
@@ -110,7 +190,7 @@ fn mask_csharp(text: &str, calls: bool) -> Vec<u8> {
     let mut i = 0;
     while let Some(next) = text[i..].find(['\'', '"', '/', '@']) {
         i += next;
-        let Some(n) = trivia(&text[i..]) else {
+        let Some(n) = trivia(text, i) else {
             i += 1;
             continue;
         };
@@ -145,7 +225,7 @@ fn block_end(text: &str, mut i: usize) -> usize {
     let mut depth = 1;
     while let Some(next) = text[i..].find([open, close, '\'', '"', '/', '@']) {
         i += next;
-        if let Some(n) = trivia(&text[i..]) {
+        if let Some(n) = trivia(text, i) {
             i += n;
             continue;
         }
@@ -227,7 +307,7 @@ fn block_markup<'a>(
             continue;
         }
         if markup == 0 || tail.starts_with("@*") {
-            if let Some(n) = trivia(tail) {
+            if let Some(n) = trivia(text, pos) {
                 if !tail.starts_with('/') && !tail.starts_with("@*") {
                     boundary = false;
                 }

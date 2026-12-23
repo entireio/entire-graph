@@ -687,6 +687,54 @@ else { var text = @"<Ghost />"; }
     }
 
     #[test]
+    fn razor_interpolation_keeps_following_members_and_markup() {
+        let (mut inv, full) = snapshot(&[
+            (
+                "Page.razor",
+                "Razor",
+                r#"@code {
+    string Text() => $"{string.Concat("}")}";
+    string Nested() => $@"{{escaped}} {string.Concat($"{string.Concat("} Load()")}")}";
+    void Run() { Load(); }
+    void Load() {}
+}
+@{ var sample = @$"{string.Concat("} <Ghost />")}"; <Card /> }
+@(string.Concat($"{string.Concat(") <Ghost />")}"))
+@{ var sample = $$"""raw { text {{string.Concat("""} <Ghost />""")}}"""; }
+@{ var sample = $"{new[] { string.Concat('}', /* } */ @"} <Ghost />") }[0]}"; }
+<Footer />"#,
+            ),
+            ("Card.razor", "Razor", ""),
+            ("Footer.razor", "Razor", ""),
+            ("Ghost.razor", "Razor", ""),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let methods: Vec<_> = inv.files[0]
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "method")
+            .map(|s| (s.name.as_str(), s.start_line))
+            .collect();
+        assert_eq!(
+            methods,
+            [("Text", 2), ("Nested", 3), ("Run", 4), ("Load", 5)]
+        );
+        inv.full = false;
+        let mut fast = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| fast.push(r));
+        assert_eq!(fast.len(), 1, "{fast:?}");
+        assert_eq!(full.len(), 3, "{full:?}");
+        for file in &inv.files[1..3] {
+            assert!(full.iter().any(|e| e.to_id == file.symbols[0].id));
+        }
+        for edges in [full, fast] {
+            assert!(edges
+                .iter()
+                .any(|e| e.from_id.ends_with(":Page.Run") && e.to_id.ends_with(":Page.Load")));
+        }
+    }
+
+    #[test]
     fn razor_shadowing_and_multiline_strings_do_not_create_calls() {
         let (inv, edges) = snapshot(&[
             (
