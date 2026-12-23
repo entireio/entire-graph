@@ -10,12 +10,23 @@ import (
 )
 
 func TestRustSourceExtensions(t *testing.T) {
-	for _, engine := range []string{"go", "rust"} {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		engine, binary string
+		enabled        bool
+	}{
+		{"go", exe, false}, {"rust", exe, true}, {"rust", filepath.Join(t.TempDir(), "missing"), false}, {"rust", "./standalone-graph", false},
+	} {
+		engine := tc.engine
+		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", tc.binary)
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 		reported := Capabilities().SupportedFileExtensions
 		for ext, want := range map[string]string{".mjs": "JavaScript", ".cjs": "JavaScript", ".mts": "TypeScript", ".cts": "TypeScript", ".pyi": "Python"} {
 			spec, ok := languageForPath("example" + ext)
-			if ok != (engine == "rust") || ok && spec.language != want || ok != slices.Contains(reported, ext) {
+			if ok != tc.enabled || ok && spec.language != want || ok != slices.Contains(reported, ext) {
 				t.Errorf("%s routing %s: language=%q supported=%t", engine, ext, spec.language, ok)
 			}
 		}

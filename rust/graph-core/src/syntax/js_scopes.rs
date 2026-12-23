@@ -49,7 +49,7 @@ fn scope_truncated(file: &File) -> Option<bool> {
     let mut src = Cow::Borrowed(file.content.as_slice());
     let grammar = unsafe {
         match file.path.rsplit('.').next()?.to_ascii_lowercase().as_str() {
-            "ts" | "vue" => {
+            "ts" | "mts" | "cts" | "vue" => {
                 src = Cow::Owned(super::mask::typescript(&src, false));
                 tree_sitter_typescript()
             }
@@ -916,7 +916,14 @@ impl<'a> LexicalScopes<'a> {
                                 if name.is_some_and(|n| n.ty() == b"object_pattern")
                                     && child
                                         .field(b"value")
-                                        .is_some_and(|v| v.ty() == b"await_expression")
+                                        .filter(|v| v.ty() == b"await_expression")
+                                        .and_then(|v| {
+                                            v.children()
+                                                .into_iter()
+                                                .find(|n| n.ty() == b"call_expression")
+                                        })
+                                        .and_then(|v| v.field(b"function"))
+                                        .is_some_and(|n| n.ty() == b"import")
                                 {
                                     // Retain the declaration offset so a destructured
                                     // import can resolve only in its lexical scope.
@@ -1472,6 +1479,51 @@ impl Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_destructured_dynamic_imports_keep_declaration_offsets() {
+        for (language, ext) in [("JavaScript", "mjs"), ("TypeScript", "mts")] {
+            let file = File {
+                path: format!("main.{ext}"),
+                language: language.into(),
+                id: "file".into(),
+                content: br#"const { data } = await useFetch();
+                    const { action } = await import('./impl');
+                    data(); action();"#
+                    .to_vec(),
+                ..Default::default()
+            };
+            let scan = Scan::new(
+                &file,
+                &HashSet::from(["data", "action"]),
+                None,
+                &mut Vec::new(),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(scan.bare["file"]["data"].locals.is_empty());
+            assert_eq!(scan.bare["file"]["action"].locals.len(), 1);
+        }
+    }
+
+    #[test]
+    fn module_extensions_use_typescript_for_the_relation_depth_check() {
+        let content = format!(
+            "type Deep = number{};",
+            "[]".repeat(super::super::LIMIT as usize)
+        );
+        for ext in ["ts", "mts", "cts"] {
+            let file = File {
+                path: format!("deep.{ext}"),
+                language: "TypeScript".into(),
+                content: content.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            assert_eq!(scope_truncated(&file), Some(true), "{ext}");
+        }
+    }
+
     #[test]
     fn lexical_receivers_beat_outer_bindings_and_respect_parameters() {
         let file = File {

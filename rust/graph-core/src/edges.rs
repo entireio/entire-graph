@@ -163,7 +163,8 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
-    let modules = modules::Modules::new(inv);
+    let mut modules = modules::Modules::new(inv);
+    let mut initializers = std::mem::take(&mut modules.initializers);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
     let mut vue_scripts = std::mem::take(&mut vue.scripts);
@@ -343,7 +344,11 @@ pub fn resolve_masked(
                 && (inv.full
                     || source.contains("import")
                     || f.symbols.iter().any(|s| s.kind == "method")))
-            .then(|| crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)),
+            .then(|| {
+                initializers.remove(&index_file).unwrap_or_else(|| {
+                    crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)
+                })
+            }),
         };
         let mut renders = js_scans
             .get(f.path.as_str())
@@ -929,7 +934,7 @@ impl Calls<'_> {
             }
         }
         if let (Some(from), Some(source)) = (from, python) {
-            self.dotted(from, &source, emit);
+            self.dotted(Some(from), &source, emit);
         }
     }
 }

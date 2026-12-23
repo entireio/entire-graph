@@ -26,7 +26,8 @@ impl Registry {
         if paths.is_empty() {
             return result;
         }
-        paths.sort_unstable();
+        // A concrete module wins over an adjacent stub, irrespective of input order.
+        paths.sort_unstable_by_key(|&(path, i)| (path, inv.files[i].path.ends_with(".pyi")));
         let mut roots = HashSet::from(["src".to_owned()]);
         let mut mappings = Vec::new();
         for name in ["pyproject.toml", "setup.cfg"] {

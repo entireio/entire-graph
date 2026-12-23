@@ -296,6 +296,35 @@ mod tests {
     use crate::model::File;
 
     #[test]
+    fn active_conditions_follow_manifest_order() {
+        let conditions = ["source".into(), "dev".into()];
+        for (manifest, expected) in [
+            (
+                r#"{"import":"normal.ts","source":"source.ts"}"#,
+                "normal.ts",
+            ),
+            (
+                r#"{"source":"source.ts","import":"normal.ts"}"#,
+                "source.ts",
+            ),
+            (
+                r#"{"default":"normal.ts","source":"source.ts"}"#,
+                "normal.ts",
+            ),
+            (
+                r#"{"inactive":"other.ts","dev":{"import":"dev.ts","source":"source.ts"},"source":"source.ts"}"#,
+                "dev.ts",
+            ),
+        ] {
+            let value = serde_json::from_str(manifest).unwrap();
+            assert_eq!(
+                crate::edges::modules::target(&value, &conditions),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
     fn inherited_aliases_choose_exact_then_longest_prefix() {
         let inv = Inventory {
             files: vec![

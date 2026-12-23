@@ -22,6 +22,14 @@ pub(crate) struct Scopes {
 
 impl Scopes {
     pub(crate) fn new(source: &str, symbols: &[Symbol]) -> Self {
+        Self::with_module_bindings(source, symbols, |_, _| {})
+    }
+
+    pub(crate) fn with_module_bindings(
+        source: &str,
+        symbols: &[Symbol],
+        mut visit: impl FnMut(&str, Option<(&str, &str)>),
+    ) -> Self {
         let mut state = Self::default();
         let mut parser = Parser::new(unsafe { tree_sitter_python() });
         let Some(tree) = parser.parse(source.as_bytes()) else {
@@ -45,6 +53,19 @@ impl Scopes {
             calls: Vec::new(),
         };
         walker.collect(root);
+        // Package attribute lookup uses the final binding in the module
+        // frame. A later assignment or declaration replaces an import.
+        for (&name, events) in &walker.frames[0].bindings {
+            if let Some((_, binding)) = events.iter().rev().find(|(at, _)| *at != usize::MAX) {
+                visit(
+                    name,
+                    match binding {
+                        Binding::Import(pair) => Some(*pair),
+                        _ => None,
+                    },
+                );
+            }
+        }
         state.attribute_calls = walker.attribute_calls();
         for (frame, name, pos) in &walker.calls {
             let (binding, generic) = walker.lookup(*frame, name, *pos);

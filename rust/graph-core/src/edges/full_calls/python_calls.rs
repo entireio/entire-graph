@@ -171,6 +171,9 @@ impl Calls<'_> {
             let Some(bound) = self.bindings.get(alias) else {
                 continue;
             };
+            if bound.missing_alias && bound.resolved.is_empty() {
+                continue;
+            }
             let name = pieces.next_back().unwrap();
             if name == from.name
                 || self.bindings.contains_key(name)
@@ -181,19 +184,7 @@ impl Calls<'_> {
             let tail = pieces.collect::<Vec<_>>().join(".");
             if tail.is_empty() {
                 if let Some(target) = self.python_forwarded(bound, name) {
-                    let mut r = resolved_call(
-                        from,
-                        target,
-                        0.86,
-                        "direct call expression resolved through import path",
-                        "module",
-                        "import_resolved",
-                    );
-                    if is_type(target) {
-                        r.kind = "CONSTRUCTS".into();
-                    }
-                    evidence(&mut r, from, "call_site", name);
-                    emit(r);
+                    emit(self.python_module_call(Some(from), target, name));
                     continue;
                 }
             }
@@ -240,6 +231,7 @@ impl Calls<'_> {
                 .chain(index.other_named.get(name).into_iter().flatten())
             {
                 if to.language != "Python"
+                    || self.modules.python_stub_shadowed(to)
                     || from.id == to.id
                     || to.local
                         && !(from.file_path == to.file_path
@@ -268,19 +260,7 @@ impl Calls<'_> {
                 }
                 if matched && to.kind != "method" {
                     local = true;
-                    let mut r = resolved_call(
-                        from,
-                        to,
-                        0.86,
-                        "direct call expression resolved through import path",
-                        "module",
-                        "import_resolved",
-                    );
-                    if is_type(to) {
-                        r.kind = "CONSTRUCTS".into()
-                    }
-                    evidence(&mut r, from, "call_site", name);
-                    emit(r)
+                    emit(self.python_module_call(Some(from), to, name));
                 }
             }
             if !local {

@@ -82,9 +82,39 @@ impl Calls<'_> {
         targets.next().is_none().then_some(target)
     }
 
+    pub(super) fn python_module_call(
+        &self,
+        from: Option<&Symbol>,
+        target: &Symbol,
+        name: &str,
+    ) -> Relation {
+        let mut relation = Relation {
+            record_type: "relation",
+            provenance: "EXTRACTED".into(),
+            from_id: from.map_or_else(|| self.source.id.clone(), |s| s.id.clone()),
+            to_id: target.id.clone(),
+            kind: if is_type(target) {
+                "CONSTRUCTS"
+            } else {
+                "CALLS"
+            }
+            .into(),
+            confidence: 0.86,
+            reason: "direct call expression resolved through import path".into(),
+            relation_scope: "module".into(),
+            resolution: "import_resolved".into(),
+            target_kind: "symbol".into(),
+            ..Default::default()
+        };
+        if self.modules.full() || from.is_none() {
+            self.call_site(&mut relation, from, name);
+        }
+        relation
+    }
+
     /// Dotted module calls use a strict match, independent of the bare-name
     /// matcher. A matching module may be a file or a package initializer.
-    pub fn dotted(&self, from: &Symbol, source: &str, emit: &mut dyn FnMut(Relation)) {
+    pub fn dotted(&self, from: Option<&Symbol>, source: &str, emit: &mut dyn FnMut(Relation)) {
         let mut names = BTreeMap::<&str, BTreeSet<String>>::new();
         let calls = re!(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)+)\s*\(");
         for c in calls.captures_iter(source) {
@@ -93,28 +123,21 @@ impl Calls<'_> {
             let Some(bound) = self.bindings.get(alias) else {
                 continue;
             };
+            if bound.missing_alias && bound.resolved.is_empty() {
+                continue;
+            }
             let name = pieces.next_back().unwrap();
-            if name == from.name
-                || self.bindings.contains_key(name)
-                || self.children.contains(&(from.id.as_str(), name))
+            if self.bindings.contains_key(name)
+                || from.is_some_and(|s| {
+                    name == s.name || self.children.contains(&(s.id.as_str(), name))
+                })
             {
                 continue;
             }
             let tail = pieces.collect::<Vec<_>>().join("/");
             if tail.is_empty() {
                 if let Some(target) = self.python_forwarded(bound, name) {
-                    let mut r = resolved_call(
-                        from,
-                        target,
-                        0.86,
-                        "direct call expression resolved through import path",
-                        "module",
-                        "import_resolved",
-                    );
-                    if is_type(target) {
-                        r.kind = "CONSTRUCTS".into();
-                    }
-                    emit(r);
+                    emit(self.python_module_call(from, target, name));
                     continue;
                 }
             }
@@ -156,7 +179,12 @@ impl Calls<'_> {
         }
         for (name, modules) in names {
             for to in self.global.get(name).into_iter().flatten() {
-                if to.language != "Python" || to.kind == "method" || to.id == from.id || to.local {
+                if to.language != "Python"
+                    || to.kind == "method"
+                    || from.is_some_and(|s| to.id == s.id)
+                    || to.local
+                    || self.modules.python_stub_shadowed(to)
+                {
                     continue;
                 }
                 let path = stem(&to.file_path);
@@ -167,17 +195,7 @@ impl Calls<'_> {
                 {
                     continue;
                 }
-                emit(Relation {
-                    from_id: from.id.clone(),
-                    to_id: to.id.clone(),
-                    kind: if is_type(to) { "CONSTRUCTS" } else { "CALLS" }.into(),
-                    confidence: 0.86,
-                    reason: "direct call expression resolved through import path".into(),
-                    relation_scope: "module".into(),
-                    resolution: "import_resolved".into(),
-                    target_kind: "symbol".into(),
-                    ..Default::default()
-                });
+                emit(self.python_module_call(from, to, name));
             }
         }
     }

@@ -92,12 +92,7 @@ impl Calls<'_> {
         emit: &mut dyn FnMut(Relation),
     ) {
         if from.is_none() && self.source.language == "Python" && !self.bindings.is_empty() {
-            let module = Symbol {
-                id: self.source.id.clone(),
-                file_path: self.source.path.as_str().into(),
-                ..Default::default()
-            };
-            self.dotted(&module, &python::mask(block), emit);
+            self.dotted(None, &python::mask(block), emit);
         }
         let Some(index) = index else {
             return self.scan(from, block, emit);
@@ -124,7 +119,7 @@ impl Calls<'_> {
         }
     }
 
-    fn call_site(&self, r: &mut Relation, from: Option<&Symbol>, name: &str) {
+    pub(super) fn call_site(&self, r: &mut Relation, from: Option<&Symbol>, name: &str) {
         if let Some(from) = from {
             evidence(r, from, "call_site", name)
         } else {
@@ -462,7 +457,7 @@ async function shadow(work){ work() }"#,
             ("pkg/__init__.py","from .helpers import target as api\n"),
             ("pkg/helpers.py","def target(): pass"),
             ("pkg/util.py","def f(): pass"),
-            ("pkg/sibling.py","import util\n"),
+            ("pkg/sibling.py","from . import util\n"),
             ("top.py","import pkg\nfrom pkg import util\nutil.f()\npkg.api()\ndef call(): pkg.api()"),
             ("stubs.pyi","def stub() -> None: ..."),
             ("main.py","from pkg import util, api as renamed\nfrom stubs import stub\ndef run(): util.f(); renamed(); stub()"),
@@ -478,6 +473,15 @@ async function shadow(work){ work() }"#,
                     has_edge(&rows, "CALLS", ":function:run", to),
                     "{to}: {rows:?}"
                 );
+            }
+            for edge in rows
+                .iter()
+                .filter(|r| r.kind == "CALLS" && r.from_id == "file:top.py")
+            {
+                assert_eq!(edge.confidence, 0.8);
+                assert_eq!(edge.reason, "top-level call expression resolved to symbol");
+                assert_eq!(edge.evidence[0].kind, "top_level_call_site");
+                assert_eq!(edge.evidence[0].file_path, "top.py");
             }
             assert!(has_edge(
                 &rows,
@@ -502,6 +506,96 @@ async function shadow(work){ work() }"#,
                 "IMPORTS",
                 "file:pkg/sibling.py",
                 "file:pkg/util.py"
+            ));
+        }
+    }
+
+    #[test]
+    fn python_package_attributes_win_over_submodules_and_replaced_imports() {
+        let files=[
+            ("pkg/__init__.py", "from .helpers import target as api, stale\nstale = None\ndef api(): pass\ndef util(): pass"),
+            ("pkg/helpers.py","def target(): pass\ndef stale(): pass"),
+            ("pkg/util.py","def util(): pass"),
+            ("app.py","from pkg import api, util, stale\ndef run(): api(); util(); stale()"),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            for name in ["api", "util"] {
+                assert!(
+                    has_edge(
+                        &rows,
+                        "CALLS",
+                        "app.py:function:run",
+                        &format!("pkg/__init__.py:function:{name}")
+                    ),
+                    "{rows:?}"
+                );
+            }
+            assert!(!has_edge(
+                &rows,
+                "IMPORTS",
+                "file:app.py",
+                "file:pkg/util.py"
+            ));
+            assert!(!rows.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.ends_with("app.py:function:run")
+                && (r.to_id.contains("pkg/helpers.py") || r.to_id.contains("pkg/util.py"))));
+        }
+    }
+
+    #[test]
+    fn python_implicit_sibling_resolution_is_only_for_scripts() {
+        let files = [
+            ("pkg/__init__.py", ""),
+            ("pkg/logging.py", "def log(): pass"),
+            (
+                "pkg/app.py",
+                "import logging as logger\ndef run(): logger.log()",
+            ),
+            ("scripts/utility.py", "def helper(): pass"),
+            ("scripts/tool.py", "import utility"),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            assert!(!rows.iter().any(|r|r.from_id.contains("pkg/app.py") && r.to_id.contains("pkg/logging.py")),"{rows:?}");
+            assert!(has_edge(
+                &rows,
+                "IMPORTS",
+                "file:scripts/tool.py",
+                "file:scripts/utility.py"
+            ));
+        }
+    }
+
+    #[test]
+    fn python_dotted_calls_prefer_implementation_over_stub() {
+        let files = [
+            ("mod.pyi", "def f() -> None: ...\nclass Box: ..."),
+            ("mod.py", "def f(): pass\nclass Box: pass"),
+            (
+                "app.py",
+                "import mod as m\nm.f()\ndef run(): m.f(); m.Box()",
+            ),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            assert!(
+                !rows
+                    .iter()
+                    .any(|r| r.from_id.contains("app.py") && r.to_id.contains("mod.pyi")),
+                "{rows:?}"
+            );
+            assert!(has_edge(
+                &rows,
+                "CALLS",
+                "app.py:function:run",
+                "mod.py:function:f"
+            ));
+            assert!(has_edge(
+                &rows,
+                "CONSTRUCTS",
+                "app.py:function:run",
+                "mod.py:class:Box"
             ));
         }
     }

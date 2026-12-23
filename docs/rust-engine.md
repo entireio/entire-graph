@@ -22,6 +22,13 @@ hard link support. For a read-only installation, unpack the full archive.
 After an upgrade, older digest-named copies can be removed when those
 versions are no longer running.
 
+Rust recognizes `.mjs`, `.cjs`, `.mts`, `.cts` and `.pyi` files and
+follows import aliases and package exports. These files and some
+`IMPORTS` and `CALLS` targets can differ under the Go fallback.
+`TestRustMixedLanguageWorkerOrder` checks these edges for each engine
+and compares the remaining records.
+
+
 ## Build and verify
 
 Use Go 1.27.5 or newer with CGO, stable Rust and Cargo, Python 3.9 or

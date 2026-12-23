@@ -50,7 +50,7 @@ var rustSourceExtensions = map[string]string{
 }
 
 func rustExtensions() map[string]string {
-	if os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust" {
+	if path, err := rustEnginePath(); err == nil && path != "" {
 		return rustSourceExtensions
 	}
 	return nil

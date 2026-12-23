@@ -30,7 +30,9 @@ pub struct Modules<'a> {
     go: HashMap<String, usize>,
     packages_by_name: packages::Packages,
     python: python_modules::Registry,
+    // None is a package attribute defined here, Some forwards to another module.
     python_exports: HashMap<usize, HashMap<String, Option<(usize, String)>>>,
+    pub(super) initializers: HashMap<usize, crate::syntax::python_scopes::Scopes>,
     python_suffixes: HashSet<&'a str>,
     csharp: csharp::Registry,
     rust: rust_modules::Registry,
@@ -52,13 +54,21 @@ pub(super) fn target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a 
     match value {
         Value::String(s) => Some(s.trim()).filter(|s| !s.is_empty()),
         Value::Array(values) => values.iter().find_map(|v| target(v, conditions)),
-        Value::Object(m) => conditions
+        // Conditional exports and imports are ordered by the manifest.
+        // customConditions only enables additional branches.
+        Value::Object(m) => m
             .iter()
-            .map(String::as_str)
-            .chain(["import", "module", "browser", "default", "types", "require"])
-            .filter_map(|k| m.get(k))
-            .chain(m.values())
-            .find_map(|v| target(v, conditions)),
+            .filter(|(key, _)| {
+                matches!(key.as_str(), "import" | "node" | "types" | "default")
+                    || conditions.contains(key)
+            })
+            .find_map(|(_, value)| target(value, conditions))
+            .or_else(|| {
+                ["module", "browser", "require"]
+                    .iter()
+                    .filter_map(|key| m.get(*key))
+                    .find_map(|v| target(v, conditions))
+            }),
         _ => None,
     }
 }
@@ -159,6 +169,18 @@ pub(super) fn manifest_sources(inv: &Inventory) -> impl Iterator<Item = (&str, &
 }
 
 impl<'a> Modules<'a> {
+    pub(super) fn python_stub_shadowed(&self, target: &Symbol) -> bool {
+        target
+            .file_path
+            .strip_suffix(".pyi")
+            .and_then(|path| self.file(&format!("{path}.py")))
+            .is_some_and(|file| {
+                file.symbols
+                    .iter()
+                    .any(|s| !s.local && s.name == target.name && s.kind == target.kind)
+            })
+    }
+
     pub(super) fn python_module_exists(&self, spec: &str) -> bool {
         self.python_suffixes
             .contains(spec.replace('.', "/").as_str())
@@ -180,6 +202,7 @@ impl<'a> Modules<'a> {
             packages_by_name: packages::Packages::new(inv),
             python: python_modules::Registry::new(inv),
             python_exports: HashMap::new(),
+            initializers: HashMap::new(),
             python_suffixes: HashSet::new(),
             csharp: csharp::Registry::new(inv),
             rust: rust_modules::Registry::new(inv),
@@ -235,21 +258,23 @@ impl<'a> Modules<'a> {
             file.language == "Python" && stem(&file.path).ends_with("/__init__")
         }) {
             let mut exports = HashMap::new();
-            let content = python::mask(&String::from_utf8_lossy(&file.content));
-            imports::python_from(&content, true, |module, items| {
-                let Some((to, ..)) = this.resolve(&file.path, module) else {
-                    return;
-                };
-                for item in items.split(',') {
-                    let (member, public) = imports::names(item);
-                    if !member.is_empty() && member != "*" {
-                        exports
-                            .entry(public.into())
-                            .and_modify(|e| *e = None)
-                            .or_insert(Some((to, member.into())));
+            let content = String::from_utf8_lossy(&file.content);
+            let scopes = crate::syntax::python_scopes::Scopes::with_module_bindings(
+                &content,
+                &file.symbols,
+                |public, binding| {
+                    // "from . import util" exposes the submodule itself.
+                    if binding.is_some_and(|(member, module)| module == "." && public == member) {
+                        return;
                     }
-                }
-            });
+                    let forwarded = binding.and_then(|(member, module)| {
+                        let (to, ..) = this.resolve(&file.path, module)?;
+                        Some((to, member.to_owned()))
+                    });
+                    exports.insert(public.to_owned(), forwarded);
+                },
+            );
+            this.initializers.insert(i, scopes);
             if !exports.is_empty() {
                 this.python_exports.insert(i, exports);
             }
@@ -426,6 +451,9 @@ impl<'a> Modules<'a> {
                 .python
                 .resolve(spec)
                 .or_else(|| {
+                    if self.in_python_package(path) {
+                        return None;
+                    }
                     let sibling = clean(directory(path), &spec.replace('.', "/"));
                     self.python.resolve(&sibling.replace('/', "."))
                 })
@@ -504,6 +532,19 @@ impl<'a> Modules<'a> {
         }
     }
 
+    pub(super) fn in_python_package(&self, path: &str) -> bool {
+        let dir = directory(path);
+        ["__init__.py", "__init__.pyi"]
+            .iter()
+            .any(|name| self.local.file(&clean(dir, name)).is_some())
+    }
+
+    pub(super) fn python_attribute(&self, i: usize, name: &str) -> bool {
+        self.python_exports
+            .get(&i)
+            .is_some_and(|exports| exports.contains_key(name))
+    }
+
     pub(super) fn python_origin(
         &self,
         path: &str,
@@ -517,7 +558,7 @@ impl<'a> Modules<'a> {
             if !self
                 .python_exports
                 .get(to)
-                .is_some_and(|exports| exports.contains_key(original))
+                .is_some_and(|exports| exports.get(original).is_some_and(Option::is_some))
             {
                 return Some((self.path(*to), original));
             }

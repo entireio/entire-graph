@@ -126,14 +126,11 @@ pub fn names(item: &str) -> (&str, &str) {
     (original, local)
 }
 
-pub(super) fn python_from(content: &str, top_only: bool, mut visit: impl FnMut(&str, &str)) {
+fn python_from(content: &str, mut visit: impl FnMut(&str, &str)) {
     let joined = re!(r"\\\r?\n").replace_all(content, " ");
     for c in
         re!(r"(?m)^[ \t]*from[ \t]+([A-Za-z0-9_.]+)[ \t]+import\b[ \t]*").captures_iter(&joined)
     {
-        if top_only && c[0].starts_with(char::is_whitespace) {
-            continue;
-        }
         let module = &c[1];
         let tail = &joined[c.get(0).unwrap().end()..];
         let items = if let Some(list) = tail.strip_prefix('(') {
@@ -177,6 +174,12 @@ fn python<'a>(
         }
         if let Some((i, ..)) = modules.resolve(&f.path, spec) {
             entry.resolved.insert(modules.path(i));
+        } else if !spec.starts_with('.')
+            && modules.in_python_package(&f.path)
+            && modules.resolve(&f.path, &format!(".{spec}")).is_some()
+        {
+            // Prevent suffix matching from restoring an implicit relative import.
+            entry.missing_alias = true;
         }
         if let Some(name) = target {
             if name.starts_with('.') {
@@ -224,7 +227,8 @@ fn python<'a>(
             );
         }
     }
-    python_from(content, false, |module, items| {
+    python_from(content, |module, items| {
+        let parent = modules.resolve(&f.path, module);
         let relative = module.trim_matches('.').is_empty();
         if !relative {
             specs.insert(module.into());
@@ -245,12 +249,14 @@ fn python<'a>(
             } else {
                 format!("{module}.{name}")
             };
-            // Prefer a concrete submodule to the package for a single selector.
+            // Python loads a child only when the initializer does not
+            // already expose an attribute of this name.
+            if parent.is_some_and(|(i, ..)| modules.python_attribute(i, name)) {
+                bind(local, module, None, name);
+                continue;
+            }
             let resolved_child = modules.resolve(&f.path, &child).is_some();
-            if relative
-                || !module.contains('.')
-                || (resolved_child && modules.resolve(&f.path, module).is_some())
-            {
+            if relative || !module.contains('.') || (resolved_child && parent.is_some()) {
                 specs.insert(child.clone());
             }
             let submodule =
