@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "b27a77147161",
+  "strategy": "manual-commit",
+  "branch": "codex/3419-aliased-imports",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/rust-engine.md",
+    "internal/sem/js_specs_test.go",
+    "internal/sem/jsx_render_test.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/rust_engine_test.go",
+    "internal/sem/rust_provider_test.go",
+    "internal/sem/typescript_imports_test.go",
+    "internal/sem/vue_resolution_test.go",
+    "internal/sem/vue_stores_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b2/7a77147161/0/metadata.json",
+      "transcript": "/b2/7a77147161/0/full.jsonl",
+      "compact_transcript": "/b2/7a77147161/0/transcript.jsonl",
+      "content_hash": "/b2/7a77147161/0/content_hash.txt",
+      "prompt": "/b2/7a77147161/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 3709,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 656074,
+    "output_tokens": 518,
+    "api_call_count": 3
+  },
+  "redaction": {
+    "replacements": 422,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 390,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
