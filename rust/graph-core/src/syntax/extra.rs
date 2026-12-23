@@ -9,7 +9,11 @@ extern "C" {
 }
 
 impl Node {
-    fn child(self, ty: &[u8]) -> Option<Node> {
+    pub(super) fn parent(self) -> Option<Node> {
+        let n = unsafe { ts_node_parent(self) };
+        (!n.id.is_null()).then_some(n)
+    }
+    pub(super) fn child(self, ty: &[u8]) -> Option<Node> {
         self.children().into_iter().find(|c| c.ty() == ty)
     }
     fn sibling(self, next: bool) -> Option<Node> {
@@ -267,11 +271,37 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
             if lang == Language::Swift && n.all_children().iter().any(|c| c.ty() == b"extension") {
                 return None;
             }
+            // The C# mask parses extension blocks as nested classes so the
+            // grammar sees their members. Keep the enclosing static owner.
+            if lang == Language::CSharp && n.text(src).starts_with(b"extension") {
+                return None;
+            }
             class_kind(n.text(src))
         }
         b"class" if lang == Language::Haskell => Class,
         b"record_declaration" if matches!(lang, Language::Java | Language::CSharp) => Class,
+        b"delegate_declaration" if lang == Language::CSharp => Type,
+        b"mixin_declaration" if lang == Language::Dart => Trait,
+        b"object_declaration" if lang == Language::Kotlin => Class,
+        b"companion_object" if lang == Language::Kotlin => {
+            return Some((
+                Class,
+                n.child(b"type_identifier")
+                    .map_or(b"Companion", |name| name.text(src)),
+            ))
+        }
+        b"primary_constructor" | b"secondary_constructor" if lang == Language::Kotlin => {
+            return Some((Method, b"constructor"))
+        }
+        b"anonymous_initializer" if lang == Language::Kotlin => return Some((Method, b"init")),
+        b"const_element" if lang == Language::Php => Variable,
         b"protocol_declaration" if lang == Language::Swift => Protocol,
+        b"typealias_declaration" | b"associatedtype_declaration" if lang == Language::Swift => Type,
+        b"protocol_function_declaration" if lang == Language::Swift => {
+            return Some((Method, n.child(b"simple_identifier")?.text(src)))
+        }
+        b"init_declaration" if lang == Language::Swift => return Some((Method, b"init")),
+        b"deinit_declaration" if lang == Language::Swift => return Some((Method, b"deinit")),
         b"interface_declaration" | b"interface_definition" => Interface,
         b"struct_declaration" | b"struct_definition" if lang != Language::Zig => Struct,
         b"enum_declaration" if lang != Language::Zig => Enum,
@@ -328,7 +358,7 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"method_declaration" | b"method_definition" => Method,
         b"constructor_declaration" | b"compact_constructor_declaration"
-            if lang == Language::Java =>
+            if matches!(lang, Language::Java | Language::CSharp) =>
         {
             Method
         }
@@ -404,13 +434,21 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         b"call" if lang == Language::Elixir => match n.child(b"identifier")?.text(src) {
             b"defmodule" => return Some((Module, n.find(&[b"alias"])?.text(src))),
             b"def" | b"defp" => {
-                return Some((
-                    Function,
-                    n.child(b"arguments")?
-                        .child(b"call")?
-                        .child(b"identifier")?
-                        .text(src),
-                ))
+                let args = n.child(b"arguments")?;
+                let mut head = args
+                    .children()
+                    .into_iter()
+                    .find(|child| child.ty() != b"comment")?;
+                if head.ty() == b"binary_operator" && head.field(b"operator")?.text(src) == b"when"
+                {
+                    head = head.field(b"left")?;
+                }
+                let name = match head.ty() {
+                    b"identifier" => head,
+                    b"call" => head.child(b"identifier")?,
+                    _ => return None,
+                };
+                return Some((Function, name.text(src)));
             }
             _ => return None,
         },
@@ -425,17 +463,20 @@ fn sql_declaration(n: Node, src: &[u8]) -> Option<(Kind, Vec<u8>)> {
     use Kind::*;
     let kind = match n.ty() {
         b"create_table" => Table,
-        b"create_function" => Function,
+        b"create_function" | b"create_procedure" => Function,
         b"create_view" | b"create_materialized_view" => View,
         b"create_trigger" => Trigger,
         b"create_index" => Index,
         _ => return None,
     };
     let identifier = |c: Node| {
-        let text = std::str::from_utf8(c.text(src))
-            .ok()?
-            .trim()
-            .trim_matches(['"', 96 as char]);
+        let raw = std::str::from_utf8(c.text(src)).ok()?.trim();
+        // A bracket inside a quoted PostgreSQL identifier is literal.
+        // Remove just the matching delimiter pair from the source token.
+        let text = match raw.as_bytes() {
+            [b'[', .., b']'] | [b'"', .., b'"'] | [96, .., 96] => &raw[1..raw.len() - 1],
+            _ => raw,
+        };
         (matches!(c.ty(), b"identifier" | b"literal") && !text.is_empty())
             .then_some(text.as_bytes())
     };
@@ -470,6 +511,28 @@ fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
                 .filter(|s| !s.is_empty())
                 .collect();
         }
+        b"enum_case" if lang == Language::Php => return vec![n.ident(src)],
+        b"enum_member_declaration" if lang == Language::CSharp => return vec![n.ident(src)],
+        b"enum_entry" if matches!(lang, Language::Kotlin | Language::Swift) => {
+            return n
+                .children()
+                .into_iter()
+                .filter(|c| c.ty() == b"simple_identifier")
+                .map(|c| c.text(src))
+                .take(if lang == Language::Kotlin {
+                    1
+                } else {
+                    usize::MAX
+                })
+                .collect();
+        }
+        b"protocol_property_declaration" if lang == Language::Swift => {
+            return n
+                .child(b"pattern")
+                .and_then(|p| p.child(b"simple_identifier"))
+                .map(|c| vec![c.text(src)])
+                .unwrap_or_default()
+        }
         b"class_parameter" if lang == Language::Kotlin => {
             // The production supplemental scan matches "class Name(" only,
             // excluding generic or explicitly annotated constructors.
@@ -495,10 +558,16 @@ fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
         b"property_declaration"
             if matches!(lang, Language::Swift | Language::CSharp | Language::Kotlin) =>
         {
-            if lang == Language::Kotlin
-                && (local || unsafe { ts_node_parent(n) }.ty() != b"class_body")
-            {
-                return vec![];
+            if lang == Language::Kotlin {
+                let mut parent = unsafe { ts_node_parent(n) };
+                // Without whitespace before the brace, the grammar wraps
+                // the final property in a single error node.
+                if parent.ty() == b"ERROR" && parent.children().len() == 1 {
+                    parent = unsafe { ts_node_parent(parent) };
+                }
+                if local || parent.ty() != b"class_body" {
+                    return vec![];
+                }
             }
             let name = n.field(b"name").or_else(|| {
                 n.child(b"variable_declaration")?
@@ -545,7 +614,7 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
         if ctx.owner.is_some() {
             let names = fields(n, src, lang, ctx.local);
             if !names.is_empty() {
-                for name in names {
+                for name in names.into_iter().filter(|s| !s.is_empty()) {
                     out.emit(n, Field, ctx.owner, name, 0);
                 }
                 ctx.initializer = true;
@@ -608,15 +677,49 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                     kind = Method
                 }
             }
-            let owner = if scoped || n.ty() == b"enum_constant" {
+            let owner = if scoped
+                || matches!(
+                    n.ty(),
+                    b"enum_constant"
+                        | b"companion_object"
+                        | b"const_element"
+                        | b"associatedtype_declaration"
+                        | b"typealias_declaration"
+                        | b"delegate_declaration"
+                        | b"object_declaration"
+                ) {
                 ctx.owner
             } else {
                 None
             };
-            let flags = if callable && ctx.local { LOCAL } else { 0 };
+            let flags = if lang == Language::Swift
+                && callable
+                && n.parent().is_some_and(|p| p.ty() == b"protocol_body")
+            {
+                BODYLESS
+            } else if callable && ctx.local {
+                LOCAL
+            } else {
+                0
+            };
             let id = out.emit(n, kind, owner, name, flags);
-            if matches!(kind, Class | Interface | Struct | Type | Trait | Module)
-                || kind == Enum && lang == Language::Java
+            // Constructor parameters are members of the enclosing class.
+            if lang == Language::Kotlin && n.ty() == b"primary_constructor" {
+                stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
+                continue;
+            }
+            if matches!(
+                kind,
+                Class | Interface | Struct | Type | Trait | Module | Protocol
+            ) || kind == Enum
+                && matches!(
+                    lang,
+                    Language::Java
+                        | Language::Swift
+                        | Language::CSharp
+                        | Language::Kotlin
+                        | Language::Php
+                )
             {
                 ctx.owner = Some(id);
                 ctx.callable = false;
@@ -696,7 +799,9 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
         Language::JavaScript | Language::TypeScript if e.local && row.kind == Kind::Function => {
             e.js_block = enclosing_js_block(n);
         }
-        Language::JavaScript | Language::TypeScript if n.ty() == b"method_definition" => {
+        Language::JavaScript | Language::TypeScript
+            if matches!(n.ty(), b"method_definition" | b"pair") && row.kind == Kind::Method =>
+        {
             // Only a direct object method belongs to the variable binding.
             let body = unsafe { ts_node_parent(n) };
             if !body.id.is_null() && body.ty() == b"object" {

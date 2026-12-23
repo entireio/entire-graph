@@ -139,6 +139,7 @@ var languageMatrix = []languageFixture{
 // language (or to inventory) would otherwise pass its symbol assertions while
 // the language under test is not exercised at all.
 var languageMatrixLanguages = map[string]string{
+	"apex": "Apex",
 	"bash": "Bash", "c": "C", "clojure": "Clojure", "clojurescript": "ClojureScript",
 	"cpp": "C++", "csharp": "C#", "cue": "CUE", "dart": "Dart", "elixir": "Elixir",
 	"erlang": "Erlang", "fsharp": "F#", "go": "Go", "groovy": "Groovy", "haskell": "Haskell",
@@ -153,6 +154,9 @@ var languageMatrixLanguages = map[string]string{
 func engineLanguageMatrix() []languageFixture {
 	if RustEngineEnabled() {
 		return append(languageMatrix, languageFixture{
+			dir: "apex", symbols: []string{"class:Ledger", "interface:Book", "enum:State", "property:Total", "method:add", "trigger:AccountChange"},
+			relations: []string{"DEFINES", "CONTAINS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE", "CALLS", "CONSTRUCTS"},
+		}, languageFixture{
 			dir: "markdown", symbols: []string{"section:Ledger", "section:Débits"},
 			relations: []string{"DEFINES", "X-ENTIRE:REFERENCES"},
 		})
@@ -371,6 +375,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		if !RustEngineEnabled() {
 			if tier.heading == "## Semantic Languages" {
 				delete(documented, "Markdown")
+				delete(documented, "Apex")
 			} else {
 				documented["Markdown"] = true
 			}

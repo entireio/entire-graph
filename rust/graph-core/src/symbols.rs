@@ -20,6 +20,7 @@ fn type_like(kind: &str) -> bool {
             | "record"
             | "object"
             | "protocol"
+            | "union"
     )
 }
 

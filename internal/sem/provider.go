@@ -54,6 +54,10 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 23: Rust now scopes methods under Kotlin objects, JavaScript objects and TypeScript mixins.
+	//
+	// Revision 22: Dart methods now use the enclosing extension type in their Rust IDs.
+	//
 	// Revision 21: Arduino and Metal documents now yield C++ symbols,
 	// and Verilog modules in .v files no longer have V document IDs.
 	//
@@ -144,7 +148,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "21"
+	IdentityRevision     = "23"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -909,7 +913,7 @@ func Capabilities() CapabilityReport {
 		UnsupportedButDetectedLanguages: []string{},
 		ParserVersions:                  parserVersions(),
 		SupportedRelationTypes:          append([]string(nil), relationTypes...),
-		RelationSupportByLanguage:       relationSupportByLanguage(),
+		RelationSupportByLanguage:       relationSupportForSpecs(specs),
 		RelationSupportByProfile:        relationSupportByProfile(),
 		HeuristicRelationTypes:          append([]string(nil), heuristicRelationTypes...),
 		OptionalLocalOnlyFeatures: map[string]bool{
@@ -958,7 +962,7 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	if spec.inventoryOnly {
 		return false
 	}
-	if spec.grammar != nil || (spec.language == "Markdown" && RustEngineEnabled()) {
+	if spec.grammar != nil || spec.language == "Apex" || (spec.language == "Markdown" && RustEngineEnabled()) {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -1000,14 +1004,18 @@ func languageTiers(languageSet map[string]struct{}) map[string]string {
 // they are detected by file-path and body patterns rather than per-language
 // grammar, so they are not attributed to individual languages here.
 func relationSupportByLanguage() map[string][]string {
+	return relationSupportForSpecs(supportedLanguageSpecs())
+}
+
+func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string {
 	importCapable := map[string]bool{}
-	for ext, spec := range supportedLanguageSpecs() {
+	for ext, spec := range specs {
 		if importCapableExtension(ext) {
 			importCapable[spec.language] = true
 		}
 	}
 	support := map[string][]string{}
-	for _, spec := range supportedLanguageSpecs() {
+	for _, spec := range specs {
 		mergeLanguageSupport(support, spec.language, spec, importCapable[spec.language])
 	}
 	for _, spec := range inventoryLanguageFilenames {
@@ -1015,6 +1023,25 @@ func relationSupportByLanguage() map[string][]string {
 	}
 	for _, language := range specialFilenameLanguages() {
 		mergeLanguageSupport(support, language, languageSpec{language: language}, false)
+	}
+	// Rust recognizes additional nominal bases and embedded Go types.
+	// Advertise them only for the active engine. The shared support table
+	// also drives the Go resolver and must stay independent of this choice.
+	if RustEngineEnabled() {
+		for language, extra := range map[string][]string{
+			"Go":          {"EXTENDS", "INHERITS"},
+			"Julia":       {"EXTENDS", "INHERITS"},
+			"C++":         {"EXTENDS", "INHERITS", "OVERRIDES"},
+			"Objective-C": {"EXTENDS", "INHERITS", "IMPLEMENTS"},
+			"Dart":        {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			"Scala":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			"Swift":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+		} {
+			relations := append(support[language], extra...)
+			sort.Strings(relations)
+			support[language] = slices.Compact(relations)
+		}
 	}
 	return support
 }
@@ -1031,8 +1058,6 @@ func supportedLanguageSpecs() map[string]languageSpec {
 		for ext, spec := range rustLanguageExtensions {
 			specs[ext] = spec
 		}
-	}
-	if RustEngineEnabled() {
 		specs[".mdx"] = specs[".md"]
 	}
 	return specs
@@ -1058,6 +1083,13 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	// Apex has its own Rust resolver, independent of the generic Go call scan.
+	// Full-profile PARAM_TYPE, RETURNS_TYPE and TESTS come from edges/signature.rs.
+	if language == "Apex" {
+		for _, relation := range []string{"CALLS", "CONSTRUCTS", "EXTENDS", "IMPLEMENTS", "INHERITS", "PARAM_TYPE", "RETURNS_TYPE", "TESTS", "USES_TYPE"} {
+			set[relation] = true
+		}
 	}
 	if language == "Markdown" && RustEngineEnabled() {
 		set[goValueReference] = true
