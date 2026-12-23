@@ -87,9 +87,15 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
         PATTERN_FIELD,
         r"^\s*(?:\w*:\s*)?(?:(?:var|final|int|double|num|String|bool|Object|[A-Z][\w.]*)\s+)?[\w$]+\s*$"
     );
+    pattern!(
+        BARE_PATTERN,
+        r"^\s*(?:[a-zA-Z_$]\w*(?:\.\w+)*(?:<\w+>)?\??(?:\s+[a-zA-Z_$]\w*)?|\d+(?:\.\d+)?)\s*$"
+    );
     let fields_valid = |value: &[u8]| {
         let Some(open) = value.iter().position(|&b| matches!(b, b'(' | b'[')) else {
-            return true;
+            // Bare switch arms and if-case patterns have no inner list
+            // to check. Do not erase runs of unrelated identifiers.
+            return PATTERN_FIELD.is_match(value) || BARE_PATTERN.is_match(value);
         };
         let fields = value[open + 1..value.len() - 1].trim_ascii();
         fields

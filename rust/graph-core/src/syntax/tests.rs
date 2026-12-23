@@ -440,6 +440,10 @@ fn valid_syntax_does_not_hide_invalid_neighbors() {
             "Dart",
             "Object f(Object x) => switch (x) { [int a int b] => 1, _ => 0 };",
         ),
+        (
+            "Dart",
+            "Object f(Object x) => switch (x) { int n m => 1, _ => 0 };",
+        ),
         ("Dart", "extension type Id(int value) { int get next => ; }"),
         ("Dart", "(int,int) pair() => (1, 2 +);"),
         ("Dart", "(int x int y, int z) pair() => (1, 2);"),
