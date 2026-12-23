@@ -358,3 +358,118 @@ fn r_chains_and_haskell_class_members() {
     tests::lookup(&p, "class", "Renderable");
     tests::lookup(&p, "method", "Renderable.render");
 }
+
+#[test]
+fn dart_alias_extension_and_constructor_names() {
+    let parsed = parse(
+        "model.dart",
+        "Dart",
+        br#"typedef Callback = void Function(int value);
+typedef int Legacy(int value);
+extension Extras on String {
+  String trimExtra() => trim();
+}
+class Model {
+  Model();
+  Model.named();
+  const Model.empty();
+  factory Model.make() => Model.named();
+  Model.init() {}
+}
+"#,
+    );
+    assert!(parsed.failures.is_empty(), "{parsed:?}");
+    for ty in ["Callback", "Legacy", "Extras"] {
+        tests::lookup(&parsed, "type", ty);
+    }
+    for member in [
+        "Extras.trimExtra",
+        "Model.Model",
+        "Model.named",
+        "Model.empty",
+        "Model.make",
+        "Model.init",
+    ] {
+        tests::lookup(&parsed, "method", member);
+    }
+    assert_eq!(parsed.entities.len(), 10);
+}
+
+#[test]
+fn perl_statement_package_ends_at_the_next_declaration_or_block() {
+    let parsed = parse(
+        "lib.pm",
+        "Perl",
+        br#"package Outer::One;
+sub first { 1 }
+package Inner { sub scoped { 2 } }
+sub after { 3 }
+package Outer::Two;
+sub first { 4 }
+"#,
+    );
+    assert!(parsed.failures.is_empty(), "{parsed:?}");
+    for name in [
+        "Outer::One.first",
+        "Inner.scoped",
+        "Outer::One.after",
+        "Outer::Two.first",
+    ] {
+        tests::lookup(&parsed, "function", name);
+    }
+}
+
+#[test]
+fn module_references_require_static_syntax() {
+    for (path, language, source) in [
+        (
+            "main.sh",
+            "Bash",
+            r#"# source bad.sh
+source "$DIR/tool.sh"
+echo './bad.sh'
+"#,
+        ),
+        (
+            "main.ex",
+            "Elixir",
+            r#"# alias Foo.Tools
+IO.puts("alias Bad")
+"#,
+        ),
+        (
+            "main.dart",
+            "Dart",
+            r#"// import 'bad.dart';
+void run() {}
+"#,
+        ),
+        (
+            "main.lua",
+            "Lua",
+            r#"-- require('bad')
+local x = require(name)
+local s = "require 'bad'"
+"#,
+        ),
+        (
+            "main.pl",
+            "Perl",
+            r#"# use Wrong::Package;
+sub f { return 'Foo::ping()' }
+"#,
+        ),
+    ] {
+        let parsed = parse(path, language, source.as_bytes());
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let sites = parsed.module_sites.unwrap();
+        assert!(sites.imports.is_empty(), "{language}: {sites:?}");
+        assert!(
+            !sites
+                .calls
+                .iter()
+                .any(|call| call.script || call.name.contains("ping")),
+            "{language}: {sites:?}"
+        );
+    }
+}

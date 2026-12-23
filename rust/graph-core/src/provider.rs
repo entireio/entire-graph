@@ -163,6 +163,13 @@ pub(crate) fn run() -> io::Result<()> {
             f.script_sources = view.sources;
         }
         if !syntax_only {
+            // Private cached rows retain declarations but no syntax tree.
+            if matches!(
+                f.language.as_str(),
+                "Dart" | "Bash" | "Lua" | "Perl" | "Elixir"
+            ) {
+                f.module_sites = crate::parse(f).module_sites;
+            }
             crate::syntax::js_scopes::check_truncation(f);
             inv.failures.append(&mut f.failures);
         }

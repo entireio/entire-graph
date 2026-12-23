@@ -19,6 +19,7 @@ use parameters::{parameter_names, signature_types};
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
 mod mask;
+pub(crate) mod module_sites;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
 mod proto;
 pub(crate) mod python_scopes;
@@ -633,6 +634,7 @@ fn parse_masked(
             | Language::Yaml => secondary::walk(root, src, lang),
             _ => extra::walk(root, src, lang),
         };
+        parsed.module_sites = module_sites::collect(root, src, lang);
         parsed.entities = out
             .rows
             .iter()

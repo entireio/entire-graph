@@ -74,6 +74,7 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                     }
                     f.failures.extend(parsed.failures);
                     if !syntax_only {
+                        f.module_sites = parsed.module_sites;
                         syntax::js_scopes::check_truncation(f);
                     }
                     warnings.extend(parsed.warnings);
