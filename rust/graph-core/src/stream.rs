@@ -96,6 +96,7 @@ impl<W: Write> Stream<W> {
                 "relation_resolution",
                 "relation_scope",
                 "relation_target_kind",
+                "tests_file_source",
             ],
             language_versions: BTreeMap::from([(
                 "go-tree-sitter",

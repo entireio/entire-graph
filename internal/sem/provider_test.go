@@ -12543,6 +12543,9 @@ func Check(token string) bool {
 	}
 
 	// Header advertises the optional features and a completeness breakdown.
+	if !contains(snapshot.Header.SchemaFeatures, "tests_file_source") {
+		t.Fatalf("schema_features missing tests_file_source: %#v", snapshot.Header.SchemaFeatures)
+	}
 	if !contains(snapshot.Header.SchemaFeatures, "relation_resolution") {
 		t.Fatalf("schema_features missing relation_resolution: %#v", snapshot.Header.SchemaFeatures)
 	}

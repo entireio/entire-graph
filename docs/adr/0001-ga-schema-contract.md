@@ -237,3 +237,11 @@ every code in the source must be classified. Both cache families address the
 exact schema version, so this bump also retires entries written without the
 field. Parser identity revision and stable symbol IDs are unchanged.
 
+## File sources for test relations
+
+The additive `schema_features` entry `tests_file_source` indicates that a
+`TESTS` relation may have a file ID in `from_id`. Resolve that ID against
+both file and symbol records. Jest and Vitest callbacks use the spec file
+as their source and retain the call location in evidence. Named test
+functions can still use a symbol ID. The feature describes support for
+these endpoints even when a particular snapshot has no test relations.

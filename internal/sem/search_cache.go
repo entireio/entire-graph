@@ -69,6 +69,8 @@ import (
 // changed -- only what they mean has -- so nothing else would stop this build
 // serving one.
 // v32 retires DATA_FLOWS edges with evidence from only the first producer.
+// v33 and v35–v47 are skipped here to avoid reusing cache keys from
+// parallel development branches with different parser changes.
 // v34 retires Kotlin separator errors and missing Python calls and Go value references.
 // v48 retires incomplete TypeScript import and call targets.
 // v49 retires entries predating Go method-set and receiver resolution.
@@ -79,7 +81,8 @@ import (
 // v54 adds Vue template calls and events.
 // v55 retires snapshots with missing or incorrect Jest and Vitest TESTS edges.
 // v56 retires false calls to shadowed JavaScript and TypeScript imports.
-const searchSnapshotCacheVersion = "search-snapshot-v56-" + IdentityRevision
+// v57 includes corrected Go dispatch paths and the TESTS feature in the header.
+const searchSnapshotCacheVersion = "search-snapshot-v57-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`
@@ -1499,7 +1502,7 @@ func searchSnapshotKeyForScope(cacheVersion, schemaVersion, absRepo, repositoryK
 	}
 	hash := sha256.New()
 	writeCacheKeyString(hash, "cache-version", cacheVersion)
-	if err := writeCacheEngine(hash); err != nil {
+	if err := writeCacheEngine(hash, options.engineDigest); err != nil {
 		return "", err
 	}
 	writeCacheKeyString(hash, "schema-version", schemaVersion)

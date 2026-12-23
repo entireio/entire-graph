@@ -309,7 +309,7 @@ var ooRelationSupport = map[string][]string{
 	"Make":             {"CONFIGURES"},
 }
 
-// schemaFeatures lists the optional schema 1.1 features this build emits. It
+// schemaFeatures lists the optional schema 1.x features this build emits. It
 // lets consumers detect available fields without inspecting every record. Keep
 // sorted and stable; only add entries when the field is actually populated.
 var schemaFeatures = []string{
@@ -324,6 +324,7 @@ var schemaFeatures = []string{
 	"relation_resolution",
 	"relation_scope",
 	"relation_target_kind",
+	"tests_file_source",
 }
 
 // parserVersions reports the parser/grammar libraries backing extraction. It is
@@ -676,6 +677,9 @@ type ProviderSnapshotOptions struct {
 	// cachePolicy is an immutable, bounded capture of external ignore inputs.
 	// Cache pipelines set it once and carry it through keying and construction.
 	cachePolicy *capturedIgnorePolicy
+	// engineDigest shares one lazy companion hash across cache keys in a
+	// transaction, including different profiles and ancestor trees.
+	engineDigest func() ([]byte, error)
 	// coldComplete carries what a search already knows about whether a cold
 	// selective miss may build the complete snapshot instead (see
 	// loadOrBuildSearchSnapshotPersisting). Internal wiring: it changes no

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -15,11 +16,11 @@ func TestCacheEngineRejectsPreviousRustRevision(t *testing.T) {
 	}
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", exe)
 	var legacy bytes.Buffer
-	writeCacheKeyString(&legacy, "engine", "rust-provider-v3")
+	writeCacheKeyString(&legacy, "engine", "rust-provider-v6")
 	for _, engine := range []string{"go", "rust"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 		var key bytes.Buffer
-		if err := writeCacheEngine(&key); err != nil {
+		if err := writeCacheEngine(&key, nil); err != nil {
 			t.Fatal(err)
 		}
 		if engine == "go" && key.Len() != 0 {
@@ -31,8 +32,44 @@ func TestCacheEngineRejectsPreviousRustRevision(t *testing.T) {
 	}
 }
 
+func TestCacheEngineTracksCompanionContents(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	dir := t.TempDir()
+	type keys struct{ records, search string }
+	keysFor := func(name, contents string) keys {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(contents), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", path)
+		options, err := CaptureProviderCachePolicy(dir, ProviderSnapshotOptions{Profile: ProfileFast})
+		if err != nil {
+			t.Fatal(err)
+		}
+		records, err := providerRecordsKey(dir, "local/example", "dev", "commit", "tree", "symbols", options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		search, err := searchSnapshotKey(dir, "local/example", "dev", "tree", options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return keys{records, search}
+	}
+
+	original := keysFor("engine", "build A")
+	replaced := keysFor("engine", "build B")
+	if replaced.records == original.records || replaced.search == original.search {
+		t.Fatal("replacing the Rust companion in place must invalidate its cache")
+	}
+	if keysFor("copy", "build A") != original {
+		t.Fatal("identical Rust companions should share a cache")
+	}
+}
+
 // Reads must be isolated even before the Rust engine has built anything.
-// The executable is only checked for eligibility here. No Rust build is needed.
+// The executable is hashed but never run. No Rust build is needed.
 func TestCacheEngineIsolation(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {

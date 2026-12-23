@@ -61,6 +61,8 @@ import (
 // before and after the fix, so only the namespace can keep it from being
 // replayed.
 // v27 retires streams missing evidence from a second DATA_FLOWS producer.
+// v28 and v30–v42 are skipped here to avoid reusing cache keys from
+// parallel development branches with different parser changes.
 // v29 retires Kotlin separator errors and missing Python calls and Go value references.
 // v43 retires incomplete TypeScript import and call targets.
 // v44 retires entries predating Go method-set and receiver resolution.
@@ -71,7 +73,8 @@ import (
 // v49 adds Vue template calls and events.
 // v50 retires snapshots with missing or incorrect Jest and Vitest TESTS edges.
 // v51 retires false calls to shadowed JavaScript and TypeScript imports.
-const providerRecordsCacheVersion = "provider-records-v51-" + IdentityRevision
+// v52 includes corrected Go dispatch paths and the TESTS feature in the header.
+const providerRecordsCacheVersion = "provider-records-v52-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+
@@ -143,7 +146,7 @@ func providerRecordsKeyForVersions(cacheVersion, schemaVersion, absRepo, reposit
 	}
 	hash := sha256.New()
 	writeCacheKeyString(hash, "cache-version", cacheVersion)
-	if err := writeCacheEngine(hash); err != nil {
+	if err := writeCacheEngine(hash, options.engineDigest); err != nil {
 		return "", err
 	}
 	// The record bytes are replayed VERBATIM, so the schema that shaped them is

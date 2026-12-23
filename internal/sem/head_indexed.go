@@ -197,7 +197,7 @@ func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
 	}
 
 	hash := sha256.New()
-	if err := writeCacheEngine(hash); err != nil {
+	if err := writeCacheEngine(hash, nil); err != nil {
 		return "", false, false
 	}
 	writeCacheKeyString(hash, "max-files", strconv.Itoa(resolveMaxSourceFiles(0)))

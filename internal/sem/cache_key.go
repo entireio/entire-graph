@@ -1,8 +1,11 @@
 package sem
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"io"
+	"os"
 )
 
 // writeCacheKeyField writes an unambiguous typed field. Both the tag and value
@@ -25,15 +28,35 @@ func writeCacheKeyString(writer io.Writer, tag, value string) {
 // Keep the existing Go key byte-for-byte. During the Rust rollout, a hit
 // must exercise the selected producer's data, including derived snapshots,
 // SQLite sidecars and the status line's memoized paths to those entries.
-// Bump the Rust revision when only the companion's semantics change.
-func writeCacheEngine(writer io.Writer) error {
-	path, err := rustEnginePath()
+func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
+	if digest == nil {
+		digest = cacheEngineDigest
+	}
+	value, err := digest()
 	if err != nil {
 		return err
 	}
-	if path != "" {
-		// v6 adds Go method-set and typed receiver evidence.
-		writeCacheKeyString(writer, "engine", "rust-provider-v6")
+	if value != nil {
+		writeCacheKeyField(writer, "rust-engine-sha256", value)
 	}
 	return nil
+}
+
+// Use the selected companion's bytes so replacing it in place invalidates
+// its caches even if its size and timestamps are unchanged.
+func cacheEngineDigest() ([]byte, error) {
+	path, err := rustEnginePath()
+	if err != nil || path == "" {
+		return nil, err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open Rust graph engine for cache key: %w", err)
+	}
+	defer file.Close()
+	digest := sha256.New()
+	if _, err := io.Copy(digest, file); err != nil {
+		return nil, fmt.Errorf("hash Rust graph engine for cache key: %w", err)
+	}
+	return digest.Sum(nil), nil
 }
