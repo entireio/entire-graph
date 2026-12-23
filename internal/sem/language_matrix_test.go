@@ -143,10 +143,20 @@ var languageMatrixLanguages = map[string]string{
 	"erlang": "Erlang", "fsharp": "F#", "go": "Go", "groovy": "Groovy", "haskell": "Haskell",
 	"hcl": "HCL", "java": "Java", "javascript": "JavaScript", "julia": "Julia",
 	"kotlin": "Kotlin", "lua": "Lua", "objc": "Objective-C", "ocaml": "OCaml",
-	"perl": "Perl", "php": "PHP", "protobuf": "Protocol Buffers", "python": "Python",
+	"perl": "Perl", "php": "PHP", "powershell": "PowerShell", "protobuf": "Protocol Buffers", "python": "Python",
 	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "sql": "SQL",
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
 	"zsh": "Zsh",
+}
+
+func engineLanguageMatrix() []languageFixture {
+	if RustEngineEnabled() {
+		return append(languageMatrix, languageFixture{
+			dir: "powershell", symbols: []string{"function:Invoke-Deploy", "function:Select-Ready", "function:Get-State", "function:Send-Job", "class:Runner", "method:Run", "enum:Stage"},
+			relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
+		})
+	}
+	return languageMatrix
 }
 
 type languageMatrixResult struct {
@@ -204,7 +214,7 @@ func runLanguageFixture(t *testing.T, dir string) languageMatrixResult {
 // `capabilities --json` keeps advertising the language regardless.
 func TestLanguageExtractionMatrix(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range languageMatrix {
+	for _, fixture := range engineLanguageMatrix() {
 		t.Run(fixture.dir, func(t *testing.T) {
 			t.Parallel()
 			got := runLanguageFixture(t, fixture.dir)
@@ -251,7 +261,7 @@ func TestLanguageMatrixCallsGapsAreExactlyAsAudited(t *testing.T) {
 			}
 		}
 	}
-	for _, fixture := range languageMatrix {
+	for _, fixture := range engineLanguageMatrix() {
 		t.Run(fixture.dir, func(t *testing.T) {
 			t.Parallel()
 			language := languageMatrixLanguages[fixture.dir]
@@ -289,7 +299,7 @@ func TestLanguageMatrixCallsGapsAreExactlyAsAudited(t *testing.T) {
 func TestLanguageMatrixCoversEverySemanticLanguage(t *testing.T) {
 	t.Parallel()
 	covered := map[string]bool{}
-	for _, fixture := range languageMatrix {
+	for _, fixture := range engineLanguageMatrix() {
 		language, ok := languageMatrixLanguages[fixture.dir]
 		if !ok {
 			t.Fatalf("fixture %q has no entry in languageMatrixLanguages", fixture.dir)
@@ -328,6 +338,15 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		{"## Inventory-Only Languages", capabilities.InventoryOnlyLanguages},
 	} {
 		documented := documentedLanguages(t, tier.heading)
+		if RustEngineEnabled() {
+			for language := range documentedLanguages(t, "## Additional Semantic Languages in the Rust Preview") {
+				if tier.heading == "## Semantic Languages" {
+					documented[language] = true
+				} else {
+					delete(documented, language)
+				}
+			}
+		}
 		if len(documented) == 0 {
 			t.Fatalf("docs/language-support.md has no %q list", tier.heading)
 		}

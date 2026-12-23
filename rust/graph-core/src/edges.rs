@@ -26,6 +26,7 @@ mod full_go;
 mod haskell;
 mod julia;
 mod ocaml;
+mod powershell;
 pub(crate) mod services;
 pub(crate) mod signature;
 mod swift_exposure;
@@ -243,6 +244,7 @@ pub fn resolve_masked(
     }
 
     let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
+    let powershell = powershell::Index::new(inv);
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -276,6 +278,10 @@ pub fn resolve_masked(
             pending.flush(index_file - 1, emit);
         }
         if f.skip {
+            continue;
+        }
+        if f.language == "PowerShell" {
+            powershell.resolve(f, emit);
             continue;
         }
         let source = String::from_utf8_lossy(&f.content);

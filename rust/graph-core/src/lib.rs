@@ -32,6 +32,7 @@ fn parse(file: &File) -> Parsed {
         },
         "Go" | "JavaScript" | "TypeScript" | "Python" | "Rust" | "Bash" | "Objective-C"
         | "Ruby" | "Perl" => syntax::parse(p, l, s),
+        "PowerShell" => syntax::powershell::parse(p, s),
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         l if syntax::supports(l) => syntax::parse(p, l, s),
@@ -72,6 +73,7 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                             f.vue_template = view.markup;
                         }
                     }
+                    f.powershell = parsed.powershell.into_boxed_slice();
                     f.failures.extend(parsed.failures);
                     if !syntax_only {
                         syntax::js_scopes::check_truncation(f);

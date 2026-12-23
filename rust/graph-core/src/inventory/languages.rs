@@ -128,6 +128,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".pas" => Some("Pascal"),
         ".patch" => Some("Patch"),
         ".pl" | ".pm" => Some("Perl"),
+        ".ps1" | ".psm1" | ".psd1" => Some("PowerShell"),
         ".p8" => Some("Pico-8"),
         ".pony" => Some("Pony"),
         ".pde" => Some("Processing"),

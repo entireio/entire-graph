@@ -43,6 +43,20 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
+// RustEngineEnabled reports whether the selected Rust companion passes the
+// host's executable checks. Analysis still reports selection errors directly.
+func RustEngineEnabled() bool {
+	path, err := rustEnginePath()
+	return err == nil && path != ""
+}
+
+// Only the Rust companion has a PowerShell grammar.
+var rustLanguageExtensions = map[string]languageSpec{
+	".ps1":  {language: "PowerShell"},
+	".psm1": {language: "PowerShell"},
+	".psd1": {language: "PowerShell"},
+}
+
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {

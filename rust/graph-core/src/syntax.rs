@@ -20,6 +20,7 @@ pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
 mod mask;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
+pub(crate) mod powershell;
 mod proto;
 pub(crate) mod python_scopes;
 mod recovery;

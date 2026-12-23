@@ -954,7 +954,7 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	// dedicated parsers (pgsql grammar and the structural Groovy scanner). Vue
 	// single-file components parse their script blocks under the script's own
 	// JavaScript or TypeScript grammar (vue.go).
-	return spec.language == "SQL" || spec.language == "Groovy" || spec.language == "Vue"
+	return spec.language == "SQL" || spec.language == "Groovy" || spec.language == "Vue" || spec.language == "PowerShell"
 }
 
 // languageTiers classifies the languages present in a snapshot as "semantic"
@@ -1016,6 +1016,11 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
+	if RustEngineEnabled() {
+		for ext, spec := range rustLanguageExtensions {
+			specs[ext] = spec
+		}
+	}
 	return specs
 }
 
@@ -1035,6 +1040,12 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	// PowerShell resolves command nodes in the Rust companion independently
+	// of the generic call and import scans. It emits no CONSTRUCTS.
+	if language == "PowerShell" {
+		set["CALLS"] = true
+		set["IMPORTS"] = true
 	}
 	if importCapable {
 		set["IMPORTS"] = true

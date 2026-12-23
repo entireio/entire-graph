@@ -72,6 +72,7 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub powershell: Vec<crate::syntax::powershell::Command>,
     pub entities: Vec<Entity>,
     pub failures: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
@@ -86,6 +87,8 @@ pub struct File {
     pub bytes: usize,
     #[serde(skip)]
     pub content: Vec<u8>,
+    #[serde(skip)]
+    pub powershell: Box<[crate::syntax::powershell::Command]>,
     #[serde(skip)]
     pub script_sources: Vec<String>,
     #[serde(skip)]

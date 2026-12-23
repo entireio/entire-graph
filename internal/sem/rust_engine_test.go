@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -28,6 +29,19 @@ func TestEngineSelection(t *testing.T) {
 	} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", test.engine)
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", test.binary)
+		enabled := test.want != ""
+		caps := Capabilities()
+		for _, ext := range []string{".ps1", ".psm1", ".psd1"} {
+			if Supported("deploy"+strings.ToUpper(ext)) != enabled || slices.Contains(caps.SupportedFileExtensions, ext) != enabled {
+				t.Errorf("engine %q companion %q: expected %s enabled=%t", test.engine, test.binary, ext, enabled)
+			}
+		}
+		if RustEngineEnabled() != enabled || slices.Contains(caps.SemanticLanguages, "PowerShell") != enabled ||
+			slices.Contains(caps.InventoryOnlyLanguages, "PowerShell") ||
+			slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "CALLS") != enabled ||
+			slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "IMPORTS") != enabled {
+			t.Errorf("engine %q companion %q: expected PowerShell enabled=%t", test.engine, test.binary, enabled)
+		}
 		got, err := rustEnginePath()
 		if got != test.want || (err != nil) != test.invalid {
 			t.Errorf("engine %q companion %q resolved to %q, err=%v", test.engine, test.binary, got, err)

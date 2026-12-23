@@ -13,7 +13,7 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts:
+Default Go engine counts:
 
 - Supported language/filetype names: 185
 - Semantic languages: 37
@@ -84,6 +84,18 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
+
+## Additional Semantic Languages in the Rust Preview
+
+- PowerShell
+
+With the Rust engine selected, Graph also recognizes `.ps1`, `.psm1` and
+`.psd1` files. It indexes functions (including filters), classes, methods
+and enums. Fast and full profiles follow static dot-sourcing and
+`Import-Module` paths within the repository, including paths relative to
+`$PSScriptRoot`. Calls resolve case-insensitively to a unique local or
+imported function. Graph skips external cmdlets, dynamic invocations and
+ambiguous targets. It never runs PowerShell or loads installed modules.
 
 ## Inventory-Only Languages
 
