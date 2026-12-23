@@ -170,8 +170,6 @@ fn argument_count(children: &[Node]) -> usize {
         .sum()
 }
 
-// Use lexical block ends to retire shadowing locals. A field declared later
-// in the contract remains visible and is looked up during resolution.
 fn callable(node: Node, src: &[u8], facts: &mut Facts) {
     let children = node.children();
     facts.arity.insert(
@@ -181,6 +179,12 @@ fn callable(node: Node, src: &[u8], facts: &mut Facts) {
             .filter(|n| matches!(n.ty(), b"parameter" | b"event_parameter"))
             .count(),
     );
+    collect_sites(node, node.start(), src, facts);
+}
+
+// An initializer belongs to the field, even if the contract has no explicit
+// constructor. Use the declaring symbol's offset for all nested call sites.
+fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
     // Function-valued locals can hide methods at bare call sites. The map
     // keeps lookups constant-time on average. The stack restores shadowed
     // bindings when their scopes end.
@@ -265,7 +269,7 @@ fn callable(node: Node, src: &[u8], facts: &mut Facts) {
             _ => continue,
         };
         facts.sites.push(Site {
-            from: Some(node.start()),
+            from: Some(owner),
             line: line(n),
             name,
             kind,
@@ -391,6 +395,9 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                         member.name.clone(),
                         String::from_utf8_lossy(item.field_type(src)).into_owned(),
                     );
+                    if let Some(value) = item.field(b"value") {
+                        collect_sites(value, item.start(), src, &mut facts);
+                    }
                 }
                 "method" | "modifier" | "event" => callable(item, src, &mut facts),
                 _ => {}

@@ -580,8 +580,12 @@ mod tests {
     }
 
     fn edges(files: Vec<File>) -> Vec<String> {
+        profile_edges(files, true)
+    }
+
+    fn profile_edges(files: Vec<File>, full: bool) -> Vec<String> {
         let mut inv = Inventory {
-            full: true,
+            full,
             files,
             ..Default::default()
         };
@@ -604,6 +608,51 @@ mod tests {
             }
         });
         edges
+    }
+
+    #[test]
+    fn field_initializers_own_calls_in_both_profiles() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "App.sol",
+                        r#"
+                    import "./Lib.sol";
+                    contract App {
+                        uint x = init();
+                        uint y = Lib.doubleIt(init());
+                        uint z = service.read();
+                        string label = "init()";
+                        uint unused; // init()
+                        Service service;
+                        function init() internal pure returns (uint) { return 1; }
+                        constructor() { x = init(); }
+                    }
+                "#,
+                    ),
+                    source(
+                        "Lib.sol",
+                        r#"
+                    interface Service { function read() external returns (uint); }
+                    library Lib { function doubleIt(uint n) internal pure returns (uint) { return n * 2; } }
+                    function init() pure returns (uint) { return 0; }
+                "#,
+                    ),
+                ],
+                full,
+            );
+            assert_eq!(
+                rows,
+                [
+                    "App.x CALLS App.init",
+                    "App.y CALLS Lib.doubleIt",
+                    "App.y CALLS App.init",
+                    "App.z CALLS Service.read",
+                    "App.constructor CALLS App.init",
+                ]
+            );
+        }
     }
 
     #[test]
