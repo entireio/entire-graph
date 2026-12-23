@@ -159,6 +159,42 @@ fn chain_unknown(obj: &Outer, job: &Job){ obj.job.worker.hit(); }
 }
 
 #[test]
+fn rust_qualified_literals_distinguish_modules_from_variants() {
+    check(
+        "Rust",
+        &[
+            (
+                "models.rs",
+                r#"
+pub struct Worker {}
+impl Worker { pub fn hit(&self){} }
+pub enum Shape { Circle { r: i32 } }
+impl Shape { pub fn hit(&self){} }
+"#,
+            ),
+            (
+                "lib.rs",
+                r#"
+mod models;
+struct Circle {}
+impl Circle { fn hit(&self){} }
+fn local(){ let w = models::Worker {}; w.hit(); }
+fn rooted(){ let mut w = crate::models :: Worker {}; w.hit(); }
+fn direct(){ models::Worker {}.hit(); }
+fn shadow_unknown(){ let w = models::Worker {}; let w = models::Shape::Circle { r: 1 }; w.hit(); }
+fn direct_unknown(){ models::Shape::Circle { r: 1 }.hit(); }
+"#,
+            ),
+        ],
+        &[
+            ("local", "Worker.hit"),
+            ("rooted", "Worker.hit"),
+            ("direct", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
 fn cpp_references_and_out_of_line_members() {
     check(
         "C++",
@@ -586,6 +622,35 @@ fn cpp_extern_from_included_header_only() {
             ("app/other.cpp", "void unknown() {worker.hit();}"),
         ],
         &[("run", "Worker.hit")],
+    );
+}
+
+#[test]
+fn python_singleton_constructor_requires_a_stable_binding_at_creation() {
+    check(
+        "Python",
+        &[
+            ("clients.py", "class Client:\n    def hit(self): pass\nclass Replacement:\n    def hit(self): pass\n"),
+            ("api.py", r#"
+from clients import Client, Replacement
+original = Client()
+Client = Replacement
+client = Client()
+unbound = Missing()
+class Missing:
+    def hit(self): pass
+"#),
+            ("use.py", r#"
+from api import client, original, unbound
+def first_unknown():
+    client.hit()
+def second_unknown():
+    unbound.hit()
+def use():
+    original.hit()
+"#),
+        ],
+        &[("use", "Client.hit")],
     );
 }
 

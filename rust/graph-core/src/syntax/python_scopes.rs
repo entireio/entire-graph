@@ -95,9 +95,26 @@ impl Scopes {
                     .iter()
                     .any(|frame| frame.globals.contains(name) && frame.bindings.contains_key(name))
             {
-                let (import, _) = walker.lookup(0, ty, ctor.start());
-                let (original, module) = import.unwrap_or((ty, ""));
-                emit(name, original, module);
+                // A non-import can also be a reassignment, a function, or
+                // an unbound name. Only export a single class or import
+                // visible at creation. Later writes cannot change the object.
+                let mut visible = walker.frames[0]
+                    .bindings
+                    .get(ty)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(at, _)| *at <= ctor.start())
+                    .map(|(_, binding)| *binding);
+                match (visible.next(), visible.next()) {
+                    (Some(Binding::Class), None) => emit(name, ty, ""),
+                    (Some(Binding::Import((original, module))), None) => {
+                        emit(name, original, module)
+                    }
+                    // An unknown constructor still produces an object.
+                    // Retain that fact so the import resolver cannot treat
+                    // the instance name as a module alias.
+                    _ => emit(name, "", ""),
+                }
             }
         }
         state.attribute_calls = walker.attribute_calls();

@@ -2,6 +2,20 @@
 //! Facts belong to their declaring class or method, never to the member name alone.
 use super::*;
 
+// Rust conventionally uses lowercase modules and uppercase enum names.
+// Only the immediate qualifier matters in models::Shape::Circle { ... }.
+fn rust_variant_prefix(prefix: &str) -> bool {
+    prefix
+        .trim_end()
+        .strip_suffix("::")
+        .and_then(|path| {
+            path.trim_end()
+                .rsplit(|ch: char| !ch.is_alphanumeric() && ch != '_')
+                .next()
+        })
+        .is_some_and(|name| name.starts_with(char::is_uppercase))
+}
+
 #[derive(Default)]
 pub(in crate::edges::full_calls) struct Declarations<'a> {
     js_instances: HashSet<&'a str>,
@@ -273,14 +287,12 @@ impl<'a> Calls<'a> {
                 // Process struct literals and factories together so a
                 // later shadowing declaration wins in either order.
                 for c in re!(
-                    r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*((?:\w+::)*)([A-Z]\w*)\s*(?:(::new)\s*\(|\{)"
+                    r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*((?:\w+\s*::\s*)*)([A-Z]\w*)\s*(?:(::new)\s*\(|\{)"
                 )
                 .captures_iter(block)
                 {
                     if c.get(4).is_none() {
-                        // A qualified literal can be an enum variant.
-                        // Its last path component is not a type binding.
-                        if !c[2].is_empty() {
+                        if rust_variant_prefix(&c[2]) {
                             vars.methods.remove(&c[1]);
                             continue;
                         }
@@ -346,10 +358,16 @@ impl<'a> Calls<'a> {
                     re!(r"\bnew\s+([A-Z]\w*)\s*<[^;{}()]+>\s*\([^()]*\)\s*\.\s*(\w+)\s*\(")
                 };
                 for c in pattern.captures_iter(block) {
+                    let name = c.get(1).unwrap();
+                    let literal =
+                        lang == "Rust" && block[name.end()..].trim_start().starts_with('{');
+                    if literal && rust_variant_prefix(&block[..name.start()]) {
+                        continue;
+                    }
                     let Some(ty) = self.nearest(idx, &c[1], None) else {
                         continue;
                     };
-                    let ty = if lang == "Rust" && c[0].contains("::new") {
+                    let ty = if lang == "Rust" && !literal {
                         let Some(ret) = self.rust_new(idx, ty) else {
                             continue;
                         };
@@ -490,6 +508,10 @@ impl<'a> Calls<'a> {
                     }
                     continue;
                 }
+                // A Python instance can have a shadowed or unbound constructor.
+                if ty.is_empty() {
+                    continue;
+                }
                 if !module.is_empty() {
                     let imported = imports::Binding::python(module, ty);
                     let mut targets = self.named(ty).filter(|s| {
@@ -504,14 +526,10 @@ impl<'a> Calls<'a> {
                     }
                     continue;
                 }
-                let mut classes = self.named(ty).filter(|s| is_type(s));
-                let mut local = classes.clone().filter(|s| s.file_path == path);
-                let target = match (local.next(), local.next()) {
-                    (Some(t), None) => Some(t),
-                    (None, _) => classes.next().filter(|_| classes.next().is_none()),
-                    _ => None,
-                };
-                if let Some(t) = target {
+                let mut local = self.named(ty).filter(|s| {
+                    s.file_path == path && is_type(s) && !s.local && s.container_id.is_empty()
+                });
+                if let (Some(t), None) = (local.next(), local.next()) {
                     send(&t.id, &c[2], c[0].trim_end_matches('('))
                 }
             }
