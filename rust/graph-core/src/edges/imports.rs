@@ -376,18 +376,26 @@ fn scan_with_options<'a>(
         let component = matches!(f.language.as_str(), "Svelte" | "Astro");
         let mut line = 1;
         let mut offset = 0;
+        // A type modifier must precede a binding. In "import type from"
+        // the identifier itself is the default binding.
         let imports = re!(r#"(?mx)
-            (?:(?P<after>;)[\x20\t]*|^\s*)(?P<keyword>import)\s+(?:type\s+)?
+            (?:(?P<after>;)[\x20\t]*|^\s*)(?P<keyword>import)\s+
             (?:
-                (?:(?P<default>[A-Za-z_$][A-Za-z0-9_$]*)\s*(?P<comma>,)?\s*)?
-                (?:\{(?P<named>[^}]+)\}|\*\s+as\s+[\w$]+)?
-                \s*from\s+
+                (?:type\s+)?
+                (?:
+                    (?P<default>[A-Za-z_$][A-Za-z0-9_$]*)\s+
+                  |
+                    (?:(?P<mixed>[A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*)?
+                    (?:\{(?P<named>[^}]+)\}|\*\s+as\s+[\w$]+)\s*
+                )
+                from\s+
             )?
             ['"](?P<module>[^'"]+)['"]
         "#);
         for c in imports.captures_iter(content) {
             let module = c.name("module").unwrap().as_str();
-            let default = c.name("default");
+            let mixed = c.name("mixed");
+            let default = c.name("default").or(mixed);
             let named = c.name("named");
             if component {
                 let start = c.name("keyword").unwrap().start();
@@ -398,7 +406,7 @@ fn scan_with_options<'a>(
                 offset = start;
                 import_lines.entry(module).or_insert(line);
                 specs.insert(module.to_owned());
-            } else if c.name("after").is_some() || c.name("comma").is_some() {
+            } else if c.name("after").is_some() || mixed.is_some() {
                 continue;
             }
             if let Some(default) = default {
@@ -693,6 +701,43 @@ fn scan_with_options<'a>(
 mod tests {
     use super::*;
     #[test]
+    fn type_can_be_the_default_import_identifier() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, source) in [
+            ("api.js", "export default class Api { static run() {} }"),
+            (
+                "main.js",
+                "import type from './api';\nexport function start() { type.run(); }",
+            ),
+            ("other.js", "export default class Other { static run() {} }"),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "JavaScript".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.from_id.ends_with("start") {
+                calls.push(r);
+            }
+        });
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(
+            calls[0].to_id.ends_with("api.js:method:Api.run"),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
     fn mixed_imports_preserve_the_existing_js_contract() {
         let inv = Inventory {
             files: vec![File {
@@ -715,6 +760,16 @@ mod tests {
                 language: language.into(),
                 ..Default::default()
             };
+            if language == "TypeScript" {
+                let typed = scan(
+                    &file,
+                    "import type Panel from './lib'\nimport type { Props } from './lib'",
+                    &modules,
+                    &mut |_| {},
+                );
+                assert!(typed.contains_key("Panel") && typed.contains_key("Props"));
+                assert!(!typed.contains_key("type"));
+            }
             let mut edges = Vec::new();
             let bindings = scan(
                 &file,

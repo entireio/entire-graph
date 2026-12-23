@@ -207,7 +207,7 @@ func (g impactGraphIndex) overview(focus, file string) []sem.RelationRecord {
 // along its first shortest path. A diamond or repeated site contributes
 // additional shortest explanations for that endpoint, without multiplying
 // paths through all downstream nodes. Steps preserve the stored direction.
-func (g impactGraphIndex) traverse(ctx context.Context, focus string, endpoints map[string]neighborEndpoint, languages map[string]string, flags impactFlags) (impactPathReport, error) {
+func (g impactGraphIndex) traverse(ctx context.Context, focus string, endpoints map[string]neighborEndpoint, header *sem.SnapshotHeader, flags impactFlags) (impactPathReport, error) {
 	limits := flags.PathLimits
 	if limits == (impactPathLimits{}) {
 		limits = defaultImpactPathLimits()
@@ -249,7 +249,7 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, endpoints 
 			r.ExaminedEdges++
 			id := edge.FromID
 			endpoint, ok := endpoints[id]
-			if !ok || id == focus || endpoint.External || impactNonCodeMention(edge, endpoint, languages) {
+			if !ok || id == focus || endpoint.External || impactNonCodeMention(edge, endpoint, header) {
 				continue
 			}
 			// Jest and Vitest callbacks use the spec file as the TESTS source.

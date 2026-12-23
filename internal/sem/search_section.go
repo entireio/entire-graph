@@ -101,8 +101,16 @@ var inventoryOnlyLanguages = func() map[string]bool {
 // InventoryOnlyLanguage reports whether a language is parsed for inventory only, i.e. it
 // contributes file records but no semantic relations. A name-only "call" attributed to such
 // a file was matched lexically, never resolved.
-func InventoryOnlyLanguage(language string) bool {
-	return language != "" && inventoryOnlyLanguages[language] && !rustComponentScripts(language)
+func (h *SnapshotHeader) InventoryOnlyLanguage(language string) bool {
+	// A stored snapshot can be read with a different engine selected.
+	// For older snapshots without tiers, retain the inventory baseline.
+	switch h.LanguageTiers[language] {
+	case "semantic":
+		return false
+	case "inventory-only":
+		return true
+	}
+	return language != "" && inventoryOnlyLanguages[language]
 }
 
 // searchRelatedSignalPrefix carries WHY a related site is related in the result's signals, so
