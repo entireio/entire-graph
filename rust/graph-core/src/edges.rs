@@ -628,6 +628,31 @@ struct Calls<'a> {
 }
 
 impl Calls<'_> {
+    // Keep fast and full direct calls on the same declaration target.
+    fn direct_candidate(&self, s: &Symbol) -> bool {
+        // C# constructor overloads share their class's name. A new
+        // expression targets the class, not one of these declarations.
+        if s.language == "C#" && s.kind == "method" {
+            return !s
+                .qualified_name
+                .rsplit_once('.')
+                .is_some_and(|(owner, name)| owner.rsplit('.').next() == Some(name));
+        }
+        // Anonymous mixin classes borrow their factory's name for
+        // type edges. A call invokes the enclosing factory itself.
+        if s.language == "TypeScript" && s.kind == "class" {
+            return !self.global.get(s.name.as_str()).is_some_and(|symbols| {
+                symbols.iter().any(|factory| {
+                    factory.kind == "function"
+                        && factory.file_path == s.file_path
+                        && factory.source_start_byte < s.source_start_byte
+                        && s.source_end_byte <= factory.source_end_byte
+                })
+            });
+        }
+        true
+    }
+
     fn scan(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
         let lang = self.source.language.as_str();
         let id = from.map_or(&self.source.id, |s| &s.id);
@@ -646,7 +671,8 @@ impl Calls<'_> {
                 | "Rust"
         );
         let eligible = |s: &&Symbol| {
-            (methods || s.kind != "method")
+            self.direct_candidate(s)
+                && (methods || s.kind != "method")
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
         };

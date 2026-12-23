@@ -343,11 +343,14 @@ fn python_recovers_class_calls_around_unrelated_errors() {
 
 #[test]
 fn new_call_targets_class_despite_constructor_overloads() {
-    let inv = fixture("C#", "Pool.cs", "class Pool {\n public Pool() {}\n public Pool(int size) {}\n}\nclass Worker {\n public Pool Start() { return new Pool(1); }\n}\n");
-    assert_eq!(
-        relations(&inv, &["CONSTRUCTS"]),
-        ["Worker.Start:CONSTRUCTS:Pool"]
-    );
+    let mut inv = fixture("C#", "Pool.cs", "class Pool {\n public Pool() {}\n public Pool(int size) {}\n}\nclass Worker {\n public Pool Start() { return new Pool(1); }\n}\n");
+    for full in [true, false] {
+        inv.full = full;
+        assert_eq!(
+            relations(&inv, &["CONSTRUCTS"]),
+            ["Worker.Start:CONSTRUCTS:Pool"]
+        );
+    }
 }
 
 #[test]
@@ -374,13 +377,16 @@ function Log(Base) {
 }
 function build() { return Log(Root); }
 "#;
-    let inv = fixture("TypeScript", "types.ts", source);
-    let calls = relations(&inv, &["CALLS", "CONSTRUCTS"]);
-    assert!(calls.iter().any(|c| c == "build:CALLS:Log"), "{calls:?}");
-    assert!(
-        !calls.iter().any(|c| c == "build:CONSTRUCTS:Log"),
-        "{calls:?}"
-    );
+    let mut inv = fixture("TypeScript", "types.ts", source);
+    for full in [true, false] {
+        inv.full = full;
+        let calls = relations(&inv, &["CALLS", "CONSTRUCTS"]);
+        assert!(calls.iter().any(|c| c == "build:CALLS:Log"), "{calls:?}");
+        assert!(
+            !calls.iter().any(|c| c == "build:CONSTRUCTS:Log"),
+            "{calls:?}"
+        );
+    }
 }
 
 #[test]

@@ -139,26 +139,9 @@ impl Calls<'_> {
                     | "Swift"
                     | "Rust"
             );
-        // Anonymous mixin classes borrow their enclosing factory's
-        // name for type edges. A call invokes the factory itself.
-        let mixin_result = |s: &Symbol| {
-            s.language == "TypeScript"
-                && s.kind == "class"
-                && self.global.get(s.name.as_str()).is_some_and(|symbols| {
-                    symbols.iter().any(|factory| {
-                        factory.kind == "function"
-                            && factory.file_path == s.file_path
-                            && factory.source_start_byte < s.source_start_byte
-                            && s.source_end_byte <= factory.source_end_byte
-                    })
-                })
-        };
         let eligible = |s: &&Symbol| {
-            s.kind != "macro" && !mixin_result(s)
-                // C# constructor declarations share the type's name. A new
-                // expression targets the type even when it has overloads.
-                && !(s.language == "C#" && s.kind == "method"
-                    && s.qualified_name.rsplit_once('.').is_some_and(|(owner, name)| owner.rsplit('.').next() == Some(name)))
+            s.kind != "macro"
+                && self.direct_candidate(s)
                 && (methods || s.kind != "method")
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
