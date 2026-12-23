@@ -9,6 +9,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // One companion per snapshot. Only the host opens the repository and pins
@@ -219,10 +220,19 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 		if r.file != nil {
 			var f struct {
 				ID, Language string
+				Unclassified bool
 				Count        *int
 			}
 			if err := p.decode(ctx, &f); err != nil {
 				return err
+			}
+			if f.Unclassified {
+				if rustHostPath(f.ID) != r.file.ID || !r.parsed || r.reused || r.language != "Pascal" || !strings.EqualFold(filepath.Ext(r.path), ".inc") || f.Language != "" || f.Count == nil || *f.Count != 0 {
+					return fmt.Errorf("unexpected unclassified Rust source %q", r.path)
+				}
+				// Flow ordinals cover only the files retained for resolution.
+				p.count--
+				continue
 			}
 			if rustHostPath(f.ID) != r.file.ID || f.Language == "" || f.Count == nil || *f.Count < 0 || (!r.parsed && *f.Count != 0) {
 				return fmt.Errorf("unexpected Rust provider file for %q", r.path)

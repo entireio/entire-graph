@@ -89,12 +89,19 @@ do not count as calls.
 
 - Pascal
 
-With a valid Rust companion, Pascal moves from inventory to semantic support.
+The default Go engine inventories `.pas` as Pascal and `.pp` as Puppet.
+Set `ENTIRE_GRAPH_ENGINE=rust` to enable semantic Pascal support. The host
+checks for an executable `standalone-graph` beside the plugin, or at the
+absolute path in `ENTIRE_GRAPH_RUST_BINARY`. If that check fails, capabilities
+retain the default tiers and analysis reports the selection error.
+
 The preview extracts units, programs, packages, classes, records, interfaces,
 procedures, functions and methods from `.pas`, `.dpr`, `.dpk`, `.lpr` and
-`.inc`. It distinguishes Free Pascal `.pp` sources by their declarations
-and keeps Puppet manifests in inventory. It follows `uses` in both sections,
-including qualified unit names, and resolves calls by scope and receiver type.
+`.inc`. It uses declaration syntax to distinguish Free Pascal `.pp` files from
+Puppet manifests and leaves unrelated `.inc` files unclassified. It follows
+`uses` in both sections, including qualified unit names, and resolves calls
+by scope and receiver type. Implementation-only routines stay local to
+their unit. Nested routines and generic methods keep their qualified names.
 The full profile also links classes to bases and interfaces. Text Delphi
 and Lazarus forms (`.dfm`, `.lfm`) reference their class via `USES_TYPE`
 and name their event handlers via `CALLS`. Binary forms are reported as

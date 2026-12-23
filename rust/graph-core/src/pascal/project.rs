@@ -181,6 +181,9 @@ impl<'a> Project<'a> {
                     .unwrap_or(name);
                 if let Some(candidate) = self.names.get(file.path.as_str())?.get(key) {
                     let candidate = (*candidate)?;
+                    if candidate.local {
+                        continue;
+                    }
                     if found.is_some_and(|s: &Symbol| s.id != candidate.id) {
                         return None;
                     }
@@ -195,6 +198,9 @@ impl<'a> Project<'a> {
         let mut globals = HashMap::new();
         let mut bodies = vec![];
         let mut root = None;
+        // Nested routine bodies precede their parent's begin. Keep the span
+        // of direct child declarations so each invocation is visited once.
+        let mut children = HashMap::<&str, (usize, usize)>::new();
         let mut last = 0;
         for s in &f.symbols {
             let start = ts.partition_point(|t| t.offset < s.source_start_byte);
@@ -203,6 +209,12 @@ impl<'a> Project<'a> {
                 continue;
             }
             let block = &ts[start..end];
+            if !s.container_id.is_empty() {
+                children
+                    .entry(&s.container_id)
+                    .and_modify(|bounds| bounds.1 = bounds.1.max(end))
+                    .or_insert((start, end));
+            }
             match s.kind.as_str() {
                 "unit" | "program" | "library" | "package" => {
                     root = Some(s);
@@ -210,11 +222,14 @@ impl<'a> Project<'a> {
                 }
                 "class" | "interface" | "record" => {
                     fields.insert(s.name.to_lowercase(), bindings(block));
-                    if self.full && block.get(3).is_some_and(|t| t.is("(")) {
-                        let mut j = 4;
+                    let base_start = block.windows(2).position(|pair| {
+                        (pair[0].is("class") || pair[0].is("interface")) && pair[1].is("(")
+                    });
+                    if let Some(open) = base_start.filter(|_| self.full) {
+                        let mut j = open + 2;
                         while j < block.len() && block[j].ident() {
                             let site = block[j];
-                            let name = dotted(block, &mut j).to_lowercase();
+                            let name = declared_name(block, &mut j).to_lowercase();
                             if let Some(to) = find(&name)
                                 .filter(|to| matches!(to.kind.as_str(), "class" | "interface"))
                             {
@@ -233,7 +248,7 @@ impl<'a> Project<'a> {
                         }
                     }
                 }
-                "method" | "function" | "procedure" if !s.bodyless => bodies.push((s, block)),
+                "method" | "function" | "procedure" if !s.bodyless => bodies.push((s, start, end)),
                 _ => {}
             }
             if start > last {
@@ -242,20 +257,31 @@ impl<'a> Project<'a> {
             last = last.max(end);
         }
         if let Some(root) = root {
-            bodies.push((root, &ts[last..]));
+            bodies.push((root, last, ts.len()));
         }
-        for (from, block) in bodies {
+        for (from, start, end) in bodies {
+            let nested = children
+                .get(from.id.as_str())
+                .copied()
+                .filter(|(a, b)| *a > start && *b < end);
+            let body_start = nested.map_or(start, |(_, b)| b);
+            let block = &ts[body_start..end];
             let Some(begin) = block
                 .iter()
                 .position(|t| t.is("begin") || t.is("initialization"))
             else {
                 continue;
             };
-            let locals = bindings(&block[..begin]);
-            let owner = from
-                .qualified_name
-                .rsplit_once('.')
-                .map_or(String::new(), |(name, _)| name.to_lowercase());
+            let mut locals = bindings(&block[..begin]);
+            if let Some((first, _)) = nested {
+                locals.extend(bindings(&ts[start..first]));
+            }
+            let scope = from.qualified_name.to_lowercase();
+            let owner = scope
+                .split('.')
+                .next()
+                .filter(|name| fields.contains_key(*name))
+                .unwrap_or_default();
             let mut i = begin + 1;
             while i < block.len() {
                 let site = block[i];
@@ -275,7 +301,7 @@ impl<'a> Project<'a> {
                     let recv = receiver.strip_prefix("self.").unwrap_or(receiver);
                     let ty = locals
                         .get(recv)
-                        .or_else(|| fields.get(&owner)?.get(recv))
+                        .or_else(|| fields.get(owner)?.get(recv))
                         .or_else(|| globals.get(recv));
                     if receiver == "self" {
                         find(&format!("{owner}.{method}"))
@@ -287,12 +313,16 @@ impl<'a> Project<'a> {
                 } else if locals.contains_key(&name) || globals.contains_key(&name) {
                     None
                 } else {
-                    let own = if owner.is_empty() {
-                        None
-                    } else {
-                        find(&format!("{owner}.{name}"))
-                    };
-                    own.or_else(|| find(&name))
+                    let mut current = scope.as_str();
+                    loop {
+                        if let Some(child) = self.lookup(&f.path, &format!("{current}.{name}")) {
+                            break Some(child);
+                        }
+                        let Some((parent, _)) = current.rsplit_once('.') else {
+                            break find(&name);
+                        };
+                        current = parent;
+                    }
                 };
                 if let Some(to) =
                     to.filter(|s| matches!(s.kind.as_str(), "method" | "procedure" | "function"))

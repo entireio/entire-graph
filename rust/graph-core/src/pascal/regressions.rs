@@ -1,0 +1,180 @@
+use super::*;
+
+fn workspace(files: &[(&str, &str)]) -> Inventory {
+    let mut inv = Inventory {
+        full: true,
+        ..Default::default()
+    };
+    for (path, source) in files {
+        inv.files.push(File {
+            path: path.to_string(),
+            id: path.to_string(),
+            language: "Pascal".into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        });
+    }
+    crate::populate_with_options(&mut inv, 1, false);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    inv
+}
+
+fn links(inv: &Inventory, kind: &str) -> Vec<(String, String)> {
+    let p = Project::new(inv);
+    let mut links = vec![];
+    let name = |id: &str| id.rsplit_once(':').unwrap().1.to_owned();
+    for f in &inv.files {
+        p.scan(f, &mut |r| {
+            if r.kind == kind {
+                links.push((name(&r.from_id), name(&r.to_id)))
+            }
+        });
+    }
+    links
+}
+
+#[test]
+fn shared_extensions_require_pascal_syntax() {
+    for source in [
+        "type UserId = String;",
+        "function foo(String $arg) { notice($arg) };",
+        "function foo(): string { return 'x'; }",
+        "<?php function foo() { }",
+        "#include <iostream>",
+        "SECTION .text",
+        "SELECT * FROM table;",
+        "SRC_URI = \"foo\"",
+    ] {
+        assert!(!is_source(source.as_bytes()), "{source}");
+        assert!(unrelated_include("sample.INC", source.as_bytes()));
+    }
+    for source in [
+        "type TValue = record x: Integer; end;",
+        "function Value: Integer; begin end;",
+        "(* Pascal *) procedure Run; begin end;",
+        "unit Tools; interface implementation end.",
+        "TList<T> = class end;",
+    ] {
+        assert!(is_source(source.as_bytes()), "{source}");
+        assert!(!unrelated_include("sample.inc", source.as_bytes()));
+    }
+}
+
+#[test]
+fn nested_routines_and_variant_records_keep_their_scope() {
+    let source = r"unit Test;
+interface
+type TV = record
+  case Boolean of False: (X: Integer); True: (Y: Integer);
+end;
+procedure Outer;
+implementation
+procedure First; begin end;
+procedure Second; begin end;
+procedure Outer;
+type TLocal = record Data: TV; end;
+  procedure Inner;
+    function Read: Integer;
+    begin First; end;
+  begin Read; end;
+begin
+  case 1 of 1: Inner; end;
+  Second;
+end;
+procedure Other;
+  procedure Inner; begin Second; end;
+begin Inner; end;
+end.";
+    let inv = workspace(&[("test.pas", source)]);
+    let symbols = &inv.files[0].symbols;
+    let symbol = |name: &str| symbols.iter().find(|s| s.qualified_name == name).unwrap();
+    assert_eq!(symbol("TV").end_line, 5);
+    assert_eq!(symbol("Outer").end_line, 19);
+    assert_eq!(symbol("Outer.TLocal").container_id, symbol("Outer").id);
+    assert_eq!(symbol("Outer.Inner").container_id, symbol("Outer").id);
+    assert_eq!(
+        symbol("Outer.Inner.Read").container_id,
+        symbol("Outer.Inner").id
+    );
+    assert_eq!(symbols.iter().filter(|s| s.name == "Outer").count(), 1);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("Outer".into(), "Outer.Inner".into()),
+            ("Outer".into(), "Second".into()),
+            ("Outer.Inner".into(), "Outer.Inner.Read".into()),
+            ("Outer.Inner.Read".into(), "First".into()),
+            ("Other".into(), "Other.Inner".into()),
+            ("Other.Inner".into(), "Second".into()),
+        ]
+    );
+}
+
+#[test]
+fn generic_owners_and_bases_bind_to_declarations() {
+    let source = r"unit Lists;
+interface
+type
+    TBase<T> = class end;
+    IView = interface end;
+    TList<T> = class(TBase<T>, IView)
+      procedure Add(item:T);
+    end;
+implementation
+procedure TList<T>.Add(item: T);
+begin end;
+end.";
+    let inv = workspace(&[
+        ("Lists.pas", source),
+        (
+            "app.dpr",
+            "program App; uses Lists; var L: TList<Integer>; begin L.Add(1); end.",
+        ),
+    ]);
+    let methods: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .filter(|s| s.kind == "method")
+        .collect();
+    assert_eq!(methods.len(), 1);
+    assert_eq!(methods[0].qualified_name, "TList.Add");
+    assert!(!methods[0].bodyless);
+    assert!(methods[0].signature.contains("TList<T>.Add"));
+    assert_eq!(links(&inv, "EXTENDS"), [("TList".into(), "TBase".into())]);
+    assert_eq!(
+        links(&inv, "IMPLEMENTS"),
+        [("TList".into(), "IView".into())]
+    );
+    assert_eq!(links(&inv, "CALLS"), [("App".into(), "TList.Add".into())]);
+}
+
+#[test]
+fn implementation_only_routines_stay_private() {
+    let inv=workspace(&[
+        ("A.pas","unit A; interface procedure Refresh; implementation procedure Refresh; begin end; end."),
+        ("B.pas","unit B; interface procedure Work; implementation procedure Refresh; begin end; procedure Work; begin Refresh; end; end."),
+        ("app.dpr","program App; uses A,B; begin Refresh; B.Refresh; end."),
+    ]);
+    let mut targets = vec![];
+    let p = Project::new(&inv);
+    for f in &inv.files {
+        p.scan(f, &mut |r| {
+            if r.kind == "CALLS" {
+                targets.push((r.from_id, r.to_id));
+            }
+        });
+    }
+    assert_eq!(
+        targets,
+        [
+            (
+                ":Pascal:B.pas:procedure:Work".into(),
+                ":Pascal:B.pas:procedure:Refresh".into()
+            ),
+            (
+                ":Pascal:app.dpr:program:App".into(),
+                ":Pascal:A.pas:procedure:Refresh".into()
+            ),
+        ]
+    );
+}

@@ -79,18 +79,116 @@ fn tokens(source: &str) -> impl Iterator<Item = Token<'_>> {
     })
 }
 
-// .pp is also Puppet. A Puppet function has a parameter list followed by a
-// body in braces, whereas a Pascal declaration ends its header with ';'.
+// .pp can be Puppet, and .inc has many unrelated meanings. Require a
+// Pascal declaration, rather than a shared keyword and a later semicolon.
 pub(crate) fn is_source(data: &[u8]) -> bool {
     let text = String::from_utf8_lossy(data);
-    let mut it = tokens(&text);
-    let Some(head) = it.next() else { return false };
-    match head.text.to_ascii_lowercase().as_str() {
-        "program" | "unit" | "library" | "package" | "procedure" | "function" | "type" | "uses"
-        | "var" | "const" => it.next().is_some_and(Token::ident) && it.any(|t| t.is(";")),
-        "begin" => true,
-        _ => false,
+    let ts: Vec<_> = tokens(&text).take(1024).collect();
+    let at = |i| ts.get(i).copied().unwrap_or_default();
+    let head = at(0).text.to_ascii_lowercase();
+    if head == "begin" {
+        return ts.windows(2).any(|w| w[0].is("end") && w[1].is("."));
     }
+    let mut i = match head.as_str() {
+        "unit" | "program" | "library" | "package" | "uses" | "var" | "const" | "type"
+        | "procedure" | "function" | "constructor" | "destructor" => 1,
+        _ => 0,
+    };
+    if !at(i).ident() {
+        return false;
+    }
+    declared_name(&ts, &mut i);
+    match head.as_str() {
+        "unit" | "library" | "package" => at(i).is(";"),
+        "program" => at(i).is(";") || at(i).is("("),
+        "uses" => at(i).is(";") || at(i).is(",") || at(i).is("in"),
+        "var" => at(i).is(":") || at(i).is(","),
+        "const" => at(i).is("=") || at(i).is(":"),
+        "procedure" | "function" | "constructor" | "destructor" => {
+            // A Pascal function specifies a result type. A Puppet function
+            // has a brace-delimited body (often followed by a semicolon).
+            if at(i).is("(") {
+                let Some(end) = balanced(&ts, i, "(", ")") else {
+                    return false;
+                };
+                i = end + 1;
+            }
+            if head == "function" {
+                if !at(i).is(":") || !at(i + 1).ident() {
+                    return false;
+                }
+                i += 1;
+                declared_name(&ts, &mut i);
+                at(i).is(";")
+            } else {
+                at(i).is(";")
+            }
+        }
+        _ => {
+            at(i).is("=")
+                && ["class", "interface", "record", "packed"]
+                    .iter()
+                    .any(|word| at(i + 1).is(word))
+        }
+    }
+}
+
+pub(crate) fn unrelated_include(path: &str, data: &[u8]) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("inc"))
+        && !is_source(data)
+}
+
+fn balanced(ts: &[Token], start: usize, open: &str, close: &str) -> Option<usize> {
+    let mut depth = 0;
+    for (i, t) in ts.iter().enumerate().skip(start) {
+        if t.is(open) {
+            depth += 1;
+        }
+        if t.is(close) {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+    }
+    None
+}
+
+// Generic arguments belong in the signature, not in the owner's identity.
+// Only use this in name contexts, since '<' also starts a comparison.
+fn declared_name(ts: &[Token], i: &mut usize) -> String {
+    let mut name = dotted(ts, i);
+    while ts.get(*i).is_some_and(|t| t.is("<")) {
+        let Some(end) = balanced(ts, *i, "<", ">") else {
+            break;
+        };
+        *i = end + 1;
+        if !ts.get(*i).is_some_and(|t| t.is(".")) || !ts.get(*i + 1).is_some_and(|t| t.ident()) {
+            break;
+        }
+        *i += 1;
+        name.push('.');
+        name.push_str(&dotted(ts, i));
+    }
+    name
+}
+
+fn type_name_start(ts: &[Token], mut pos: usize) -> Option<usize> {
+    if ts[pos].is(">") {
+        let mut depth = 1;
+        while depth > 0 {
+            pos = pos.checked_sub(1)?;
+            if ts[pos].is(">") {
+                depth += 1;
+            }
+            if ts[pos].is("<") {
+                depth -= 1;
+            }
+        }
+        pos = pos.checked_sub(1)?;
+    }
+    ts[pos].ident().then_some(pos)
 }
 
 fn dotted(ts: &[Token], i: &mut usize) -> String {
@@ -123,9 +221,17 @@ fn header_end(ts: &[Token], start: usize) -> Option<usize> {
 }
 
 fn block_end(ts: &[Token], start: usize) -> Option<usize> {
+    // A variant record's case shares the record's end. An executable
+    // case statement always owns its own end.
+    let executable = ts[start].is("begin") || ts[start].is("asm");
     let mut depth = 1;
     for (i, t) in ts.iter().enumerate().skip(start + 1) {
-        if t.is("begin") || t.is("case") || t.is("try") || t.is("asm") || t.is("record") {
+        if t.is("begin")
+            || (executable && t.is("case"))
+            || t.is("try")
+            || t.is("asm")
+            || t.is("record")
+        {
             depth += 1;
         }
         if t.is("end") {
@@ -136,6 +242,13 @@ fn block_end(ts: &[Token], start: usize) -> Option<usize> {
         }
     }
     None
+}
+
+struct Routine {
+    start: usize,
+    header: usize,
+    kind: String,
+    name: String,
 }
 
 struct Parser<'a> {
@@ -193,6 +306,10 @@ impl Parser<'_> {
             return Some(());
         }
         let mut interface = false;
+        let mut implementation = None;
+        // Keep enclosing routines pending while visiting local declarations.
+        // Bound name growth and hashing work on malformed nesting.
+        let mut pending = Vec::<Routine>::new();
         let mut owner = None;
         let mut i = 0;
         while i < self.ts.len() {
@@ -218,8 +335,12 @@ impl Parser<'_> {
                         && (ts[i - 1].is("=")
                             || (i >= 3 && ts[i - 1].is("packed") && ts[i - 2].is("="))) =>
                 {
-                    let start = if ts[i - 1].is("packed") { i - 3 } else { i - 2 };
-                    let name = ts[start].text.to_owned();
+                    let start =
+                        type_name_start(ts, if ts[i - 1].is("packed") { i - 3 } else { i - 2 })?;
+                    let mut name = ts[start].text.to_owned();
+                    if let Some(parent) = pending.last() {
+                        name = format!("{}.{name}", parent.name);
+                    }
                     if self.token(i + 1).is("of") || self.token(i + 1).is(";") {
                         i += 1;
                         continue;
@@ -239,55 +360,80 @@ impl Parser<'_> {
                     continue;
                 }
                 "interface" => interface = true,
-                "implementation" => interface = false,
+                "implementation" => {
+                    interface = false;
+                    implementation = Some(t.offset);
+                }
                 "procedure" | "function" | "constructor" | "destructor"
                     if self.token(i + 1).ident() =>
                 {
-                    let mut name = dotted(ts, &mut (i + 1));
+                    let mut name = declared_name(ts, &mut (i + 1));
+                    let mut kind = keyword;
                     if let Some((parent, _)) = &owner {
                         name = format!("{parent}.{name}");
+                        kind = "method".into();
+                    } else if let Some(parent) = pending.last() {
+                        name = format!("{}.{name}", parent.name);
+                    } else if name.contains('.') {
+                        kind = "method".into();
                     }
-                    let kind = if name.contains('.') {
-                        "method"
-                    } else {
-                        &keyword
-                    };
                     let h = header_end(ts, i)?;
-                    let mut body = None;
-                    if !interface && owner.is_none() {
-                        for (j, t) in ts.iter().enumerate().skip(h + 1) {
-                            if t.is("begin") || t.is("asm") {
-                                body = Some(block_end(ts, j)?);
-                                break;
-                            }
-                            if [
-                                "external",
-                                "forward",
-                                "procedure",
-                                "function",
-                                "constructor",
-                                "destructor",
-                                "end",
-                                "implementation",
-                            ]
-                            .iter()
-                            .any(|word| t.is(word))
-                            {
-                                break;
-                            }
+                    if interface
+                        || owner.is_some()
+                        || self.token(h + 1).is("external")
+                        || self.token(h + 1).is("forward")
+                    {
+                        self.push(&kind, name, i, h, h, true);
+                    } else {
+                        if pending.len() >= 64 {
+                            return None;
                         }
+                        pending.push(Routine {
+                            kind,
+                            name,
+                            start: i,
+                            header: h,
+                        });
                     }
-                    let end = body.unwrap_or(h);
-                    self.push(kind, name, i, h, end, body.is_none());
-                    i = end + 1;
+                    i = h + 1;
                     continue;
                 }
-                "begin" => {
+                "begin" | "asm" => {
                     i = block_end(ts, i)?;
+                    if let Some(body) = pending.pop() {
+                        self.push(&body.kind, body.name, body.start, body.header, i, false);
+                    }
                 }
                 _ => {}
             }
             i += 1;
+        }
+        // A declaration-only include may end before a separate body.
+        for body in pending {
+            self.push(
+                &body.kind,
+                body.name,
+                body.start,
+                body.header,
+                body.header,
+                true,
+            );
+        }
+        self.out.sort_by_key(|e| e.source_start_byte);
+        if let Some(boundary) = implementation {
+            let public: HashSet<_> = self
+                .out
+                .iter()
+                .take_while(|e| e.source_start_byte < boundary)
+                .map(|e| e.name.to_lowercase())
+                .collect();
+            for e in self
+                .out
+                .iter_mut()
+                .filter(|e| e.source_start_byte > boundary)
+            {
+                e.local = !public.contains(&e.name.to_lowercase());
+            }
         }
         // Prefer implementations over duplicate interface/class prototypes.
         // Retain pure interface methods and external declarations.
@@ -459,3 +605,6 @@ end.";
         );
     }
 }
+
+#[cfg(test)]
+mod regressions;

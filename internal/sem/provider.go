@@ -1044,7 +1044,7 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		set["CONSTRUCTS"] = true
 	}
 	if language == "Pascal" && !spec.inventoryOnly {
-		for _, kind := range []string{"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "TESTS"} {
+		for _, kind := range []string{"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"} {
 			set[kind] = true
 		}
 	}

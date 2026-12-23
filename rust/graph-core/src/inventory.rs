@@ -317,6 +317,9 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         }
         return;
     };
+    if language == "Pascal" && crate::pascal::unrelated_include(path, &data) {
+        return;
+    }
     let language = classify_content(language, &data);
     if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
         return;

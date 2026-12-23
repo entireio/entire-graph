@@ -9,6 +9,7 @@ use std::io::{self, BufRead, Read, Write};
 #[derive(Serialize)]
 struct Response<'a> {
     sequence: u64,
+    unclassified: bool,
     language: &'a str,
     entities: &'a [Entity],
     failures: &'a [Diagnostic],
@@ -47,8 +48,11 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         if file.language == "Puppet" && crate::pascal::is_source(&file.content) {
             file.language = "Pascal".into();
         }
+        let unclassified = file.language == "Pascal"
+            && crate::pascal::unrelated_include(&file.path, &file.content);
         // Raw changes always need the full grammar, including C/C++.
         let parsed = match file.language.as_str() {
+            _ if unclassified => Default::default(),
             "C" | "C++" => crate::syntax::c_family::parse(&file),
             _ => crate::parse(&file),
         };
@@ -57,6 +61,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             &mut output,
             &Response {
                 sequence,
+                unclassified,
                 language: &file.language,
                 entities: &parsed.entities,
                 failures: &parsed.failures,

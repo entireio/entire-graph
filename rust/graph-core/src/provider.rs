@@ -134,11 +134,19 @@ pub(crate) fn run() -> io::Result<()> {
                     symbols.push(row.restore());
                 }
             }
+            // Preserve frame order through the file response. An unclassified
+            // .inc has no public file record and must not enter any resolver.
+            let unclassified = !src.skip
+                && src.cached.is_none()
+                && src.language == "Pascal"
+                && crate::pascal::unrelated_include(&src.path, &content);
             inv.files.push(File {
                 symbols,
                 id: src.id,
                 path: src.path,
-                language: if src.skip || src.cached.is_some() {
+                language: if unclassified {
+                    String::new()
+                } else if src.skip || src.cached.is_some() {
                     src.language
                 } else {
                     crate::inventory::classify_content(&src.language, &content).to_owned()
@@ -146,7 +154,7 @@ pub(crate) fn run() -> io::Result<()> {
                 record_type: "file",
                 bytes: src.size,
                 content,
-                skip: src.skip || src.cached.is_some(),
+                skip: unclassified || src.skip || src.cached.is_some(),
                 ..Default::default()
             });
         }
@@ -178,6 +186,13 @@ pub(crate) fn run() -> io::Result<()> {
         if syntax_only {
             f.content = Vec::new();
         }
+        if f.language.is_empty() {
+            row(
+                &mut out,
+                serde_json::json!({"id":f.id,"unclassified":true,"count":0}),
+            )?;
+            continue;
+        }
         row(
             &mut out,
             serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len()}),
@@ -207,6 +222,7 @@ pub(crate) fn run() -> io::Result<()> {
             s.release_wire_fields();
         }
     }
+    inv.files.retain(|f| !f.language.is_empty());
     out.flush()?;
     let mut status = Ok(());
     let mut emit = |mut r: Relation| {

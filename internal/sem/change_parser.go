@@ -134,9 +134,10 @@ func startParsePipe(ctx context.Context, binary string) (*parsePipe, error) {
 // Private companion protocol. Preserve the parser's non-schema metadata for
 // change detection without making it part of the public Entity JSON.
 type changeParseResponse struct {
-	Sequence uint64
-	Language string
-	Entities []struct {
+	Sequence     uint64
+	Unclassified bool
+	Language     string
+	Entities     []struct {
 		Entity
 		Local, Bodyless bool
 		DeclarationLine int        `json:"declaration_line"`
@@ -182,6 +183,12 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 	if reply.Sequence != w.sequence || (reply.Language != language && !pascal) || reply.Entities == nil ||
 		reply.Failures == nil || reply.Warnings == nil || len(reply.Failures)+len(reply.Warnings) > 1 {
 		return nil, "", ParseStatus{}, errors.New("invalid --parse-v2 response")
+	}
+	if reply.Unclassified {
+		if language != "Pascal" || !strings.HasSuffix(strings.ToLower(path), ".inc") || len(reply.Entities)+len(reply.Failures)+len(reply.Warnings) != 0 {
+			return nil, "", ParseStatus{}, errors.New("unexpected unclassified Rust change source")
+		}
+		return nil, "", ParseStatus{}, nil
 	}
 	var status ParseStatus
 	for _, d := range append(reply.Failures, reply.Warnings...) {
