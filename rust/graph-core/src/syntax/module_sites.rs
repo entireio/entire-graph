@@ -180,7 +180,11 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         && parent
                             .field(b"right")
                             .is_some_and(|rhs| rhs.start() == n.start());
-                    elixir_arity(n) + usize::from(piped)
+                    // The trailing do/end block is one keyword-list argument.
+                    // Inline do: syntax is already inside the arguments node.
+                    elixir_arity(n)
+                        + usize::from(piped)
+                        + usize::from(n.child(b"do_block").is_some())
                 }),
             });
         };
