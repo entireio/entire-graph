@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "2877f80b62ee",
+  "strategy": "manual-commit",
+  "branch": "codex/3432-dotnet",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/sem/rust_dotnet_test.go",
+    "internal/sem/testdata/langmatrix/vbnet/Worker.vb",
+    "rust/graph-core/src/dotnet.rs",
+    "rust/graph-core/src/dotnet/markup.rs",
+    "rust/graph-core/src/dotnet/tests.rs",
+    "rust/graph-core/src/dotnet/vb.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/28/77f80b62ee/0/metadata.json",
+      "transcript": "/28/77f80b62ee/0/full.jsonl",
+      "compact_transcript": "/28/77f80b62ee/0/transcript.jsonl",
+      "content_hash": "/28/77f80b62ee/0/content_hash.txt",
+      "prompt": "/28/77f80b62ee/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 17488,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 605867,
+    "output_tokens": 2326,
+    "api_call_count": 15,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 128,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 96,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
