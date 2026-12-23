@@ -2,8 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "71928c9d4b6f",
   "strategy": "manual-commit",
-  "branch": "codex/3470-exit-codes",
-  "checkpoints_count": 3,
+  "checkpoints_count": 4,
   "files_touched": [
     "bench/locate/doccomment_bench.py",
     "bench/locate/replay_qualify.py",
@@ -17,14 +16,21 @@
       "compact_transcript": "/71/928c9d4b6f/0/transcript.jsonl",
       "content_hash": "/71/928c9d4b6f/0/content_hash.txt",
       "prompt": "/71/928c9d4b6f/0/prompt.txt"
+    },
+    {
+      "metadata": "/71/928c9d4b6f/1/metadata.json",
+      "transcript": "/71/928c9d4b6f/1/full.jsonl",
+      "compact_transcript": "/71/928c9d4b6f/1/transcript.jsonl",
+      "content_hash": "/71/928c9d4b6f/1/content_hash.txt",
+      "prompt": "/71/928c9d4b6f/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 48,
-    "cache_creation_tokens": 28713,
-    "cache_read_tokens": 9032663,
-    "output_tokens": 11663,
-    "api_call_count": 24
+    "input_tokens": 92,
+    "cache_creation_tokens": 76122,
+    "cache_read_tokens": 10127508,
+    "output_tokens": 18546,
+    "api_call_count": 46
   },
   "redaction": {
     "replacements": 20,
@@ -42,5 +48,6 @@
   },
   "written_by_commits": [
     "2f59be8cf3b2a1da4990d07ab1dd1c2a58f655f9"
-  ]
+  ],
+  "has_review": true
 }
