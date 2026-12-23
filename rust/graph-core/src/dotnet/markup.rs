@@ -69,6 +69,7 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
     let mut root = false;
     let mut property_group = false;
     let mut ambiguous_root = false;
+    let mut sdk_project = false;
     let mut line = 1;
     let mut offset = 0;
     loop {
@@ -129,6 +130,12 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
             if value.is_empty() {
                 continue;
             }
+            if ext == "vbproj"
+                && ((depth == 0 && key.eq_ignore_ascii_case("Sdk"))
+                    || (depth == 1 && name == "Sdk" && key == "Name"))
+            {
+                sdk_project = true;
+            }
             if xaml {
                 let (ns, local) = xml.resolve_attribute(attr.key);
                 let directive = key == "x:Class"
@@ -175,6 +182,17 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
     }
     if ambiguous_root {
         out.root_namespace.clear();
+    } else if sdk_project && out.root_namespace.is_empty() {
+        // SDK projects default to MSBuildProjectName. Respect explicit
+        // empty or conditional values above and avoid guessing identifiers.
+        if let Some(stem) = std::path::Path::new(path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+        {
+            if re!(r"^[\p{L}_]\w*(?:\.[\p{L}_]\w*)*$").is_match(stem) {
+                out.root_namespace = stem.to_lowercase();
+            }
+        }
     }
     Ok(out)
 }

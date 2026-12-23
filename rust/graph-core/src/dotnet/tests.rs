@@ -503,6 +503,27 @@ End Namespace";
 }
 
 #[test]
+fn vb_sdk_default_namespace_follows_project_name_unless_overridden() {
+    for (property, expected) in [
+        ("", true),
+        ("<RootNamespace/>", false),
+        ("<RootNamespace>Custom</RootNamespace>", false),
+        ("<RootNamespace>$(Name)</RootNamespace>", false),
+    ] {
+        let project = format!(
+            "<Project Sdk='Microsoft.NET.Sdk'><PropertyGroup>{property}</PropertyGroup></Project>"
+        );
+        let (inv, edges) = scan(&[
+            ("ui/App.vbproj", MSBUILD, &project),
+            ("ui/View.vb", VB, "Class View\nEnd Class"),
+            ("ui/View.xaml", "XAML", r#"<Window x:Class="App.View"/>"#),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert_eq!(!edges.is_empty(), expected, "{property}: {edges:?}");
+    }
+}
+
+#[test]
 fn vb_does_not_guess_ambiguous_or_dynamic_root_namespaces() {
     for (property, second) in [
         ("<RootNamespace>App</RootNamespace>", true),
