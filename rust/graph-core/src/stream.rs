@@ -72,7 +72,7 @@ impl<W: Write> Stream<W> {
             schema_version: "1.6",
             provider: "entire-graph",
             provider_version: "dev",
-            identity_revision: "28",
+            identity_revision: "30",
             repo_root: &inv.root,
             repo_key: &inv.key,
             commit: &inv.commit,
@@ -463,6 +463,10 @@ fn tier(l: &str) -> &'static str {
             | "Astro"
             | "Vue"
             | "Zig"
+            | "Common Lisp"
+            | "DreamMaker"
+            | "Robot Framework"
+            | "GDScript"
     ) {
         "semantic"
     } else {

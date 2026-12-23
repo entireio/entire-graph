@@ -9,7 +9,6 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
-	"strings"
 )
 
 // One companion per snapshot. Only the host opens the repository and pins
@@ -227,7 +226,7 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 				return err
 			}
 			if f.Unclassified {
-				if rustHostPath(f.ID) != r.file.ID || !r.parsed || r.reused || r.language != "Apex" || !strings.EqualFold(filepath.Ext(r.path), ".cls") || f.Language != "" || f.Count == nil || *f.Count != 0 {
+				if rustHostPath(f.ID) != r.file.ID || !r.parsed || r.reused || !rustMayDeclineSource(r.path, r.language) || f.Language != "" || f.Count == nil || *f.Count != 0 {
 					return fmt.Errorf("unexpected unclassified Rust source %q", r.path)
 				}
 				// Flow ordinals cover only the files retained for resolution.

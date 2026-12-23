@@ -103,7 +103,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 		return nil
 	}
 
-	check := blobComparison{ctx: ctx, root: root, blobs: blobs, remaining: maxVerificationBytes,
+	check := blobComparison{route: newLanguageRouter(), ctx: ctx, root: root, blobs: blobs, remaining: maxVerificationBytes,
 		seen: make(map[string]os.FileInfo), buf: make([]byte, 64<<10), edited: make(map[string]string)}
 	var goFiles, rustFiles, cargoFiles, dartFiles []string
 	for _, path := range paths {
@@ -178,6 +178,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 }
 
 type blobComparison struct {
+	route          languageRouter
 	ctx            context.Context
 	root           *os.Root
 	blobs          map[string]gitutil.RegularBlob
@@ -199,7 +200,7 @@ func (c *blobComparison) matches(path string, capture *bytes.Buffer) bool {
 // Only ordinary, supported source files may differ. Optional inputs (policy,
 // manifests and otherwise excluded dependencies) always require exact bytes.
 func (c *blobComparison) source(path string, capture *bytes.Buffer) bool {
-	return c.compareBlob(path, capture, Supported(path))
+	return c.compareBlob(path, capture, c.route.supports(path))
 }
 
 func (c *blobComparison) compareBlob(path string, capture *bytes.Buffer, editable bool) bool {

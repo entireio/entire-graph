@@ -135,11 +135,12 @@ pub(crate) fn run() -> io::Result<()> {
                 }
             }
             // Preserve frame order through the file response. An unclassified
-            // .cls has no public file record and must not enter any resolver.
+            // ambiguous extension has no public file or resolver entry.
             let unclassified = !src.skip
                 && src.cached.is_none()
-                && src.language == "Apex"
-                && crate::syntax::apex::unrelated_class(&src.path, &content);
+                && ((src.language == "Apex"
+                    && crate::syntax::apex::unrelated_class(&src.path, &content))
+                    || crate::fallback::scripts::unclassified(&src.path, &src.language, &content));
             inv.files.push(File {
                 symbols,
                 id: src.id,

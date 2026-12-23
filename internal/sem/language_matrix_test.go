@@ -151,11 +151,20 @@ var languageMatrixLanguages = map[string]string{
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
 	"zsh": "Zsh", "verilog": "Verilog", "systemverilog": "SystemVerilog",
 	"blade": "Blade", "liquid": "Liquid", "razor": "Razor",
+	"common-lisp": "Common Lisp", "dreammaker": "DreamMaker", "robot": "Robot Framework", "gdscript": "GDScript",
 }
 
 func engineLanguageMatrix() []languageFixture {
 	if RustEngineEnabled() {
 		return append(languageMatrix, languageFixture{
+			dir: "common-lisp", symbols: []string{"package:ledger", "function:add", "macro:twice", "generic:total", "method:total", "class:account", "struct:entry", "system:ledger", "function:double", "function:report"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
+		}, languageFixture{
+			dir: "dreammaker", symbols: []string{"type:/datum/ledger", "proc:add", "verb:show", "proc:double"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		}, languageFixture{
+			dir: "robot", symbols: []string{"test:Ledger Balance", "keyword:Double Value"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
+		}, languageFixture{
+			dir: "gdscript", symbols: []string{"class:Ledger", "class:Balance", "function:double", "signal:changed"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		}, languageFixture{
 			dir: "svelte", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},
 		}, languageFixture{
 			dir: "astro", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},
@@ -410,10 +419,14 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				delete(documented, "Blade")
 				delete(documented, "Liquid")
 				delete(documented, "Solidity")
+				for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework"} {
+					delete(documented, language)
+				}
 			} else {
 				documented["Astro"], documented["Svelte"] = true, true
 				documented["Markdown"] = true
 				documented["Solidity"] = true
+				documented["Common Lisp"], documented["GDScript"], documented["DM"] = true, true, true
 				documented["Blade"], documented["Razor"] = true, true
 			}
 		}

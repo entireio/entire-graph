@@ -14,12 +14,13 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 189 languages and filetypes, including
-48 semantic and 141 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, Markdown, Razor, Solidity and Svelte move to inventory-only
-coverage. Go lists Arduino and Metal separately and omits Apex, Go Module,
-Liquid, PowerShell, SystemVerilog and Verilog. This leaves 37 semantic and 148 inventory-only
-languages for the Go engine.
+The default Rust engine supports 190 languages and filetypes, including
+52 semantic and 138 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, Common Lisp, GDScript, Markdown, Razor, Solidity and Svelte
+move to inventory-only coverage. Go lists Arduino and Metal separately,
+uses DM for DreamMaker inventory and omits Apex, Go Module, Liquid,
+PowerShell, Robot Framework, SystemVerilog and Verilog. This leaves 37
+semantic and 148 inventory-only languages for the Go engine.
 
 ## Semantic Languages
 
@@ -33,10 +34,13 @@ languages for the Go engine.
 - CUE
 - Clojure
 - ClojureScript
+- Common Lisp
 - Dart
+- DreamMaker
 - Elixir
 - Erlang
 - F#
+- GDScript
 - Go
 - Groovy
 - HCL
@@ -57,6 +61,7 @@ languages for the Go engine.
 - Python
 - R
 - Razor
+- Robot Framework
 - Ruby
 - Rust
 - SQL
@@ -235,6 +240,35 @@ adds `INHERITS` for `is`, `USES_TYPE` for `using Library for Type`, and
 `EMITS` for emitted events. Resolution uses source declarations and repository
 paths. External remappings, bytecode and ABI analysis are outside its scope.
 
+## Script languages
+
+The [Rust engine](rust-engine.md) provides semantic support for Common Lisp,
+DreamMaker, GDScript and Robot Framework. The Go fallback has 185 languages,
+37 semantic and 148 inventory-only. It keeps Common Lisp, GDScript and DM
+in inventory and omits Robot Framework.
+
+Common Lisp (`.lisp`, `.cl`, `.lsp`, `.asd`) indexes functions, macros,
+generics, methods, classes, structs and packages. ASDF systems import their
+file components. The scanner reads forms without evaluating macros.
+Because OpenCL also uses `.cl`, Rust checks for an opening Lisp form,
+block comment or reader conditional after blank lines and line comments.
+
+DreamMaker (`.dm`, `.dme`) indexes type paths, procs and verbs and follows
+`#include`, parent paths and `parent_type`. Maps and interface files are
+outside this parser's scope.
+
+GDScript (`.gd`) indexes script classes, functions and signals. It follows
+`extends` and literal script paths in `preload` and `load`, including
+repository-root `res://` paths. Godot scene files are outside this parser's scope.
+
+Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource
+and Library settings create imports. Calls can match keywords in imported
+resources, ignoring case, spaces and underscores. For `.resource`, the
+Rust engine requires a recognized Robot Framework section header.
+
+All four parsers resolve direct calls in fast and full profiles. Dynamic
+dispatch, generated names and runtime path expressions can remain unresolved.
+
 ## Inventory-Only Languages
 
 The Rust engine records the module declaration in each `go.mod` file as
@@ -266,11 +300,9 @@ The Go engine uses these files only to resolve imports.
 - Ceylon
 - CoffeeScript
 - ColdFusion
-- Common Lisp
 - Coq
 - Crystal
 - D
-- DM
 - DTD
 - Dhall
 - Diff
@@ -287,7 +319,6 @@ The Go engine uses these files only to resolve imports.
 - Fish
 - Forth
 - GDB
-- GDScript
 - GLSL
 - GameMaker Language
 - Git Ignore

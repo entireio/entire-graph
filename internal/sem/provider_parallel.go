@@ -152,7 +152,24 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		} else {
 			over, isOversize = sc.oversizeAt(path)
 		}
-		if isOversize {
+		// Shared extensions require evidence even when we cannot parse the
+		// file. An unavailable prefix is a read failure, not a negative match.
+		prefixOK := true
+		if isOversize && sharedScriptExtension(path, pathSpec.language) {
+			prefix := over.Prefix
+			prefixOK = prefix != ""
+			if !prefixOK && sc.readPrefix != nil {
+				prefix, prefixOK = sc.readPrefix(path, shebangSniffLimit)
+				if stop() {
+					return result
+				}
+				prefixOK = prefixOK && prefix != ""
+			}
+			if prefixOK && !scriptPrefixMatches(path, pathSpec.language, prefix, over.Bytes) {
+				return result
+			}
+		}
+		if isOversize && prefixOK {
 			langSpec, langOK := pathSpec, pathKnown
 			if !langOK && routedLanguageOK {
 				langSpec, langOK = routedLanguage, true
@@ -246,6 +263,9 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		result.hasPrecomputedImports = true
 	}
 	if maxParseBytes > 0 && len(contentBytes) > maxParseBytes {
+		if !scriptContentMatches(path, language, content) {
+			return result
+		}
 		result.language = language
 		result.file = &file
 		result.failures = append(result.failures, PartialFailure{
@@ -264,6 +284,10 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		result.source = content
 	}
 	if looksMinified(content) {
+		// Skipped files bypass content classification in the Rust companion.
+		if forRust && !scriptContentMatches(path, language, content) {
+			return providerFileResult{index: index, path: path}
+		}
 		result.language = language
 		result.file = &file
 		result.failures = append(result.failures, PartialFailure{

@@ -3841,8 +3841,7 @@ func maskLineText(text string) string {
 }
 
 func Supported(path string) bool {
-	_, ok := languageForPath(path)
-	return ok
+	return languageRouter(RustEngineEnabled).supports(path)
 }
 
 var (
@@ -3914,11 +3913,20 @@ func looksLikeCPlusPlusHeader(content string) bool {
 // The host filters paths before dispatch. Reuse the host language's tier
 // for Rust dialects without changing the Go engine's extension tables.
 var rustLanguageExtensions = map[string]languageSpec{
-	".mjs": treeSitterLanguages[".js"],
-	".cjs": treeSitterLanguages[".js"],
-	".mts": treeSitterLanguages[".ts"],
-	".cts": treeSitterLanguages[".ts"],
-	".pyi": treeSitterLanguages[".py"],
+	".lisp":     {language: "Common Lisp"},
+	".cl":       {language: "Common Lisp"},
+	".lsp":      {language: "Common Lisp"},
+	".asd":      {language: "Common Lisp"},
+	".dm":       {language: "DreamMaker"},
+	".dme":      {language: "DreamMaker"},
+	".robot":    {language: "Robot Framework"},
+	".resource": {language: "Robot Framework"},
+	".gd":       {language: "GDScript"},
+	".mjs":      treeSitterLanguages[".js"],
+	".cjs":      treeSitterLanguages[".js"],
+	".mts":      treeSitterLanguages[".ts"],
+	".cts":      treeSitterLanguages[".ts"],
+	".pyi":      treeSitterLanguages[".py"],
 	// Rust inspects .cls content before emitting a file or parsing a change.
 	".cls":       {language: "Apex"},
 	".trigger":   {language: "Apex"},
@@ -3946,7 +3954,17 @@ func rustTemplateLanguage(language string) bool {
 }
 
 func languageForPath(path string) (languageSpec, bool) {
-	return languageForPathWithEngine(path, RustEngineEnabled)
+	return languageRouter(RustEngineEnabled).forPath(path)
+}
+
+// A shared extension is sufficient to request content, but cannot supply a
+// language for diagnostics or health when there is no source to inspect.
+func (r languageRouter) forPath(path string) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, r)
+	if sharedScriptExtension(path, spec.language) {
+		return languageSpec{}, false
+	}
+	return spec, ok
 }
 
 // Providers reuse the engine selected for this snapshot.

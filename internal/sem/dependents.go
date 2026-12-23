@@ -320,9 +320,10 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 	// resolve up to 128 exact paths per bounded metadata subprocess. If the
 	// primary content batch failed to start, every readable candidate uses the
 	// same primed fallback instead.
+	route := newLanguageRouter()
 	limitedPaths := make([]string, 0, len(files))
 	for _, path := range files {
-		if !Supported(path) || !gitutil.IsCanonicalGitTreePath(path) {
+		if !route.supports(path) || !gitutil.IsCanonicalGitTreePath(path) {
 			continue
 		}
 		if batchErr != nil || !batch.IsPathSafe(path) {
@@ -373,7 +374,7 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 		if out, stop := abandon(); stop {
 			return out
 		}
-		if !Supported(path) {
+		if !route.supports(path) {
 			return scan
 		}
 		content, ok, err := readFile(path)

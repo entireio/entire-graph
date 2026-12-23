@@ -94,8 +94,9 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             content,
             ..Default::default()
         };
-        let unclassified = file.language == "Apex"
-            && crate::syntax::apex::unrelated_class(&file.path, &file.content);
+        let unclassified = (file.language == "Apex"
+            && crate::syntax::apex::unrelated_class(&file.path, &file.content))
+            || crate::fallback::scripts::unclassified(&file.path, &file.language, &file.content);
         // Raw changes always need the full grammar, including C/C++.
         let mut parsed = match file.language.as_str() {
             _ if unclassified => Default::default(),

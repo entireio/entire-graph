@@ -179,9 +179,10 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             // including literal dots preceding the compound extension.
             let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
             (lexical, view)
-        } else if matches!(lang.as_str(), "Go Module" | "Markdown") {
-            // Dots are literal in module paths and headings. Markdown
-            // sections follow their lexical nesting.
+        } else if matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
+            || (lang == "Common Lisp" && matches!(e.kind.as_str(), "package" | "system"))
+        {
+            // Dots in these names are literal. Preserve lexical nesting.
             (lexical, e.name.as_str())
         } else if hdl {
             let owner = match parent(&e.name) {

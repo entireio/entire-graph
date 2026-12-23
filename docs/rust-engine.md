@@ -147,6 +147,18 @@ Svelte scripts and Astro front matter in successfully parsed files. A
 Svelte script after markup can still trigger a warning even if its calls
 appear in the graph.
 
+## Script language coverage
+
+The default Rust engine adds semantic support for Common Lisp, DreamMaker,
+Robot Framework and GDScript. The Go fallback keeps `.lisp`, `.dm` and
+`.gd` in inventory and labels `.dm` as DM. Rust uses DreamMaker for
+both `.dm` and `.dme`. See [language support](language-support.md) for
+shared extension handling and extraction details.
+
+Native release checks run `TestScriptLanguageEngines`,
+`TestScriptSharedExtensions` and `TestScriptNativePaths` to cover both
+engine profiles, shared file extensions, CRLF and platform paths.
+
 ## Rollback and caches
 
 With `ENTIRE_GRAPH_ENGINE` unset, empty or set to `rust`, analysis requires
