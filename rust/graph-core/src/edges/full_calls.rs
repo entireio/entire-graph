@@ -919,6 +919,57 @@ async function shadow(work){ work() }"#,
     }
 
     #[test]
+    fn unbound_bare_calls_reach_only_names_in_scope() {
+        let files = [
+            ("shadow.py", "def open(*a): return 1\ndef len(*a): return 1\ndef helper(): return 2"),
+            ("builtins.py", "def run(x):\n    open(x)\n    return len(x)"),
+            ("star.py", "from shadow import *\ndef starred(x): return open(x)"),
+            ("pkg/__init__.py", "from shadow import *"),
+            ("deep.py", "from pkg import *\ndef deep(): return helper()"),
+            ("lib/arr.ts", "export function validate(x: number) { return x > 0; }\nexport function used(x: number) { return x; }"),
+            ("app/main.ts", "import { used } from \"../lib/arr\";\nexport function main() { used(1); return validate(3); }"),
+            ("app/main2.js", "const { used } = require(\"../lib/arr\");\nfunction runjs() { used(1); return validate(3); }\nmodule.exports = { runjs };"),
+            ("web/a.js", "function helperGlobal() { return 1; }"),
+            ("web/b.js", "function useGlobal() { return helperGlobal(); }"),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            let calls = |from: &str, to: &str| has_edge(&rows, "CALLS", from, to);
+            // Builtins and names nothing imports stay unresolved.
+            for to in ["shadow.py:function:open", "shadow.py:function:len"] {
+                assert!(!calls("builtins.py:function:run", to), "{full} {rows:?}");
+            }
+            assert!(
+                !calls("main.ts:function:main", "arr.ts:function:validate"),
+                "{full} {rows:?}"
+            );
+            assert!(
+                !calls("main2.js:function:runjs", "arr.ts:function:validate"),
+                "{full} {rows:?}"
+            );
+            // Imports, star imports and classic script globals still resolve.
+            assert!(
+                calls("main.ts:function:main", "arr.ts:function:used"),
+                "{full} {rows:?}"
+            );
+            if full {
+                assert!(
+                    calls("star.py:function:starred", "shadow.py:function:open"),
+                    "{rows:?}"
+                );
+                assert!(
+                    calls("deep.py:function:deep", "shadow.py:function:helper"),
+                    "{rows:?}"
+                );
+                assert!(
+                    calls("b.js:function:useGlobal", "a.js:function:helperGlobal"),
+                    "{rows:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn python_workspace_candidates_prefer_implementations_but_keep_stub_only_names() {
         let mut files = [
             ("mod.pyi", "def f() -> None: ...\ndef stub_only() -> None: ...\nclass Box:\n    def save(self) -> None: ..."),

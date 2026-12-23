@@ -376,7 +376,9 @@ impl Calls<'_> {
         // A Svelte module cannot see instance declarations. Same-file
         // candidates have already been considered in the active script's
         // lexical scope. Do not reintroduce hidden names via the workspace.
-        let mut it = candidates.filter(|s| lang != "Svelte" || s.file_path != self.source.path);
+        let mut it = candidates.filter(|s| {
+            (lang != "Svelte" || s.file_path != self.source.path) && self.unbound_visible(s)
+        });
         let Some(first) = it.next() else {
             return vec![];
         };
@@ -405,4 +407,68 @@ impl Calls<'_> {
         }
         vec![]
     }
+
+    /// Report whether a name with no binding in the caller's file can still
+    /// see `s`. Python reaches another file only through an import, and a
+    /// star import is the only one that leaves no binding. A JavaScript or
+    /// TypeScript module never exposes its top-level names globally, but a
+    /// classic script does. Builtins and undeclared names stay unresolved.
+    fn unbound_visible(&self, s: &Symbol) -> bool {
+        if s.file_path == self.source.path {
+            return true;
+        }
+        match self.source.language.as_str() {
+            "Python" => self
+                .python_stars
+                .get_or_init(|| self.star_imported())
+                .contains(python_stem(&s.file_path)),
+            "JavaScript" | "TypeScript" => {
+                !matches!(s.language.as_str(), "JavaScript" | "TypeScript")
+                    || self
+                        .modules
+                        .js_source(&s.file_path)
+                        .is_some_and(|source| !js_module(source))
+            }
+            _ => true,
+        }
+    }
+
+    /// Modules whose names reach this Python file through `from m import *`,
+    /// followed through star imports in the modules they name. A module is
+    /// keyed by its path stem so that its `.pyi` stub is included.
+    fn star_imported(&self) -> HashSet<String> {
+        let mut seen = HashSet::new();
+        let mut pending = vec![self.source.path.clone()];
+        while let Some(path) = pending.pop() {
+            let Some(file) = self.modules.file(&path) else {
+                continue;
+            };
+            let content = String::from_utf8_lossy(&file.content);
+            imports::python_from(&content, |module, items, _| {
+                if items.trim() != "*" {
+                    return;
+                }
+                if let Some((i, ..)) = self.modules.resolve(&path, module) {
+                    let target = self.modules.path(i);
+                    if seen.insert(python_stem(target).to_owned()) {
+                        pending.push(target.to_owned());
+                    }
+                }
+            });
+        }
+        seen
+    }
+}
+
+fn python_stem(path: &str) -> &str {
+    path.strip_suffix(".pyi")
+        .or_else(|| path.strip_suffix(".py"))
+        .unwrap_or(path)
+}
+
+/// Report whether JavaScript or TypeScript source is an ES or CommonJS
+/// module rather than a classic script sharing one global scope.
+fn js_module(source: &str) -> bool {
+    re!(r#"(?m)^[ \t]*(?:import[ \t]*[\w{*'"]|export\b)|\brequire[ \t]*\(|\bmodule\.exports\b|\bexports\.\w+[ \t]*="#)
+        .is_match(source)
 }
