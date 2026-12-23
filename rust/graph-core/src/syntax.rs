@@ -635,6 +635,34 @@ fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed
     parse_masked(path, src, (masked, None), lang, grammar, 0, mode)
 }
 
+// A local function binds from the opening brace of its enclosing block,
+// including uses before its declaration. Keep offsets in the original
+// member so the caller can match them to its byte-preserving masked text.
+pub(crate) fn razor_local_functions<'a>(member: &'a str, mut emit: impl FnMut(usize, &'a str)) {
+    let mut parser = Parser::new(unsafe { tree_sitter_c_sharp() });
+    let Some(tree) = parser.parse(member.as_bytes()) else {
+        return;
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let mut stack = vec![(root, None)];
+    while let Some((node, mut block)) = stack.pop() {
+        match node.ty() {
+            b"block" | b"switch_body" => block = Some(node.start() + 1),
+            b"local_function_statement" => {
+                // A standalone method may itself parse as a top-level
+                // function. Only declarations inside its body are local.
+                if let (Some(scope), Some(id)) = (block, node.field(b"name")) {
+                    if let Some(name) = member.get(id.start()..id.end()) {
+                        emit(scope, name.trim_start_matches('@'));
+                    }
+                }
+            }
+            _ => {}
+        }
+        stack.extend(node.children().into_iter().map(|child| (child, block)));
+    }
+}
+
 // The synthetic class occupies exactly one line, so the same offset
 // correction as protobuf maps declarations and diagnostics back to Razor.
 pub(crate) fn razor_members(path: &str, src: &[u8]) -> Parsed {
