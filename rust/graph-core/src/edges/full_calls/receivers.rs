@@ -438,16 +438,11 @@ impl<'a> Calls<'a> {
                     0.9,
                     "method call on this/self resolved to the enclosing type",
                 )
-            } else if let Some((ty, source)) =
-                vars.shadows
-                    .get(name)
-                    .and_then(|bindings| {
-                        bindings.iter().rev().find(|(range, _)| {
-                            call.arg_open.is_some_and(|pos| range.contains(&pos))
-                        })
-                    })
-                    .map(|(_, ty)| (ty.as_str(), Source::Local))
-                    .or_else(|| variable(name))
+            } else if let Some((ty, source)) = call
+                .arg_open
+                .and_then(|pos| vars.shadow_at(name, pos))
+                .map(|ty| (ty, Source::Local))
+                .or_else(|| variable(name))
             {
                 let Some(owner) = self.nearest(idx, ty, Some(call.method)) else {
                     continue;

@@ -18,7 +18,7 @@ fn rust_variant_prefix(prefix: &str) -> bool {
 
 #[derive(Default)]
 pub(in crate::edges::full_calls) struct Declarations<'a> {
-    js_instances: HashSet<&'a str>,
+    js_instances: HashMap<String, Vec<(&'a str, String)>>,
     js_constructors: HashMap<&'a str, imports::Bindings<'a>>,
     python_globals: HashMap<String, Vec<(&'a str, String, String)>>,
     pub(super) properties: HashMap<&'a str, HashMap<String, String>>,
@@ -33,30 +33,16 @@ impl<'a> Index<'a> {
         &mut self,
         file: &'a File,
         modules: &modules::Modules<'a>,
+        scan: &crate::syntax::js_scopes::Scan,
     ) {
-        // Resolve constructor names in the exporting module. Only retain
-        // bindings for modules with a possible exported object instance.
-        let mut found = false;
-        for s in file.symbols.iter().filter(|s| {
-            s.kind == "variable" && s.container_id.is_empty() && s.signature.contains("new")
-        }) {
-            // The declarator signature starts after the keyword. Only
-            // immutable bindings retain a constructor across modules.
-            let Some(prefix) = file.content.get(..s.source_start_byte) else {
-                continue;
-            };
-            let prefix = prefix.trim_ascii_end();
-            if let Some(before) = prefix.strip_suffix(b"const") {
-                if !before
-                    .last()
-                    .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
-                {
-                    self.declared.js_instances.insert(&s.id);
-                    found = true;
-                }
+        if !scan.instances.is_empty() {
+            for (name, ty) in &scan.instances {
+                self.declared
+                    .js_instances
+                    .entry(name.clone())
+                    .or_default()
+                    .push((&file.path, ty.clone()));
             }
-        }
-        if found {
             let bindings =
                 imports::template_bindings(file, &String::from_utf8_lossy(&file.content), modules);
             self.declared.js_constructors.insert(&file.path, bindings);
@@ -197,20 +183,16 @@ impl<'a> Calls<'a> {
             };
         }
         let name = binding.js_member.as_deref().unwrap_or(receiver);
-        let mut declarations = idx.other_named.get(name)?.iter().filter(|s| {
-            s.kind == "variable"
-                && js(&s.language)
-                && s.container_id.is_empty()
-                && binding.matches_call(&self.source.path, &s.file_path)
-        });
-        let (Some(s), None) = (declarations.next(), declarations.next()) else {
-            return None;
-        };
-        if !idx.declared.js_instances.contains(s.id.as_str()) {
-            return None;
+        let mut declarations = idx
+            .declared
+            .js_instances
+            .get(name)?
+            .iter()
+            .filter(|(path, _)| binding.matches_call(&self.source.path, path));
+        match (declarations.next(), declarations.next()) {
+            (Some((path, ty)), None) => Some((ty, path, "")),
+            _ => None,
         }
-        let ctor = re!(r"=\s*new\s+([A-Z]\w*)\s*(?:<[^>]*>)?\s*\(").captures(&s.signature)?;
-        Some((ctor.get(1)?.as_str(), s.file_path.as_str(), ""))
     }
 
     pub(super) fn trait_method(
@@ -326,7 +308,10 @@ impl<'a> Calls<'a> {
                 let parent = if matches!(&c[1], "this" | "self") {
                     owner
                 } else {
-                    let ty = vars.methods.get(&c[1]).map_or(&c[1], |p| p.0.as_str());
+                    let ty = vars
+                        .shadow_at(&c[1], c.get(1).unwrap().start())
+                        .or_else(|| vars.methods.get(&c[1]).map(|p| p.0.as_str()))
+                        .unwrap_or(&c[1]);
                     let Some(parent) = self.nearest(idx, ty, None) else {
                         continue;
                     };
@@ -469,12 +454,6 @@ impl<'a> Calls<'a> {
                     shadowed.insert(c.get(1).unwrap().as_str());
                 }
             }
-            if js(lang) {
-                for c in re!(r"\b(?:const|let|var|class|function)\s+([\w$]+)").captures_iter(block)
-                {
-                    shadowed.insert(c.get(1).unwrap().as_str());
-                }
-            }
             for c in re!(r"\b([\w$]+)\s*\.\s*([\w$]+)\s*\(").captures_iter(block) {
                 if vars.methods.contains_key(&c[1]) || shadowed.contains(&c[1]) {
                     continue;
@@ -491,6 +470,15 @@ impl<'a> Calls<'a> {
                     continue;
                 };
                 if lang == "JavaScript" {
+                    let at = from.source_start_byte + c.get(1).unwrap().start();
+                    if ty.is_empty()
+                        || self
+                            .js
+                            .get(self.source.path.as_str())
+                            .is_none_or(|scan| scan.shadows_receiver(&c[1], at))
+                    {
+                        continue;
+                    }
                     let Some(bindings) = idx.declared.js_constructors.get(path) else {
                         continue;
                     };

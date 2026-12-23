@@ -351,6 +351,8 @@ impl ScopedUse {
 #[derive(Default)]
 pub(crate) struct Scan {
     pub(crate) renders: Vec<Render>,
+    pub(crate) instances: Vec<(String, String)>,
+    shadows: HashMap<String, Vec<Span>>,
     pub(crate) bare: HashMap<String, HashMap<String, ScopedUse>>,
     pub(crate) namespace: HashMap<String, String>,
     pub(crate) calls: HashMap<String, BTreeSet<String>>,
@@ -516,6 +518,20 @@ fn jsx_imports<'a>(
     }
 }
 
+fn write_target(n: Node) -> Option<Node> {
+    let mut target = match n.ty() {
+        b"assignment_expression" | b"augmented_assignment_expression" | b"for_in_statement" => {
+            n.field(b"left")
+        }
+        b"update_expression" => n.field(b"argument"),
+        _ => return None,
+    };
+    while let Some(value) = target.filter(|n| n.ty() == b"parenthesized_expression") {
+        target = value.children().into_iter().next();
+    }
+    target
+}
+
 // A conditional or captured write may replace an exposed callable. Use the
 // binding pattern so property writes cannot invalidate the receiver itself.
 pub(super) fn remove_reassigned(body: Node, src: &[u8], locals: &mut HashMap<String, usize>) {
@@ -527,17 +543,9 @@ pub(super) fn remove_reassigned(body: Node, src: &[u8], locals: &mut HashMap<Str
             break;
         }
         stack.extend(n.children());
-        let mut target = match n.ty() {
-            b"assignment_expression" | b"augmented_assignment_expression" | b"for_in_statement" => {
-                n.field(b"left")
-            }
-            b"update_expression" => n.field(b"argument"),
-            _ => continue,
+        let Some(target) = write_target(n) else {
+            continue;
         };
-        while let Some(value) = target.filter(|n| n.ty() == b"parenthesized_expression") {
-            target = value.children().into_iter().next();
-        }
-        let Some(target) = target else { continue };
         bindings(src, Some(target), Span::new(n), &mut names);
         for (name, _, _) in names.drain(..) {
             if !locals.contains_key(name) {
@@ -804,6 +812,7 @@ struct LexicalScopes<'a> {
     template_refs: HashMap<(&'a str, Span), (usize, &'a str)>,
     calls: Vec<(usize, Vec<&'a str>, bool)>,
     bare: Vec<(&'a str, usize)>,
+    writes: Vec<(&'a str, Span, Option<usize>)>,
     inline_calls: HashSet<usize>,
     imports: HashMap<&'a str, Vec<(&'a str, &'a str)>>,
     methods: HashMap<(usize, String), Option<usize>>,
@@ -840,6 +849,7 @@ impl<'a> LexicalScopes<'a> {
         let mut declarations = Vec::new();
         let mut calls = Vec::new();
         let mut bare = vec![];
+        let mut writes = vec![];
         let mut inline_calls = HashSet::new();
         let mut imports = HashMap::new();
         let mut methods = HashMap::new();
@@ -849,6 +859,9 @@ impl<'a> LexicalScopes<'a> {
             if depth >= super::LIMIT {
                 truncated = true;
                 continue;
+            }
+            if let Some(target) = write_target(n) {
+                bindings(src, Some(target), Span::new(target), &mut writes);
             }
             if let Some(stores) = stores.as_deref_mut() {
                 stores.visit(n, parent, src);
@@ -999,6 +1012,7 @@ impl<'a> LexicalScopes<'a> {
             template_refs,
             calls,
             bare,
+            writes,
             inline_calls,
             imports,
             methods,
@@ -1010,6 +1024,98 @@ impl<'a> LexicalScopes<'a> {
 }
 
 impl Scan {
+    pub(crate) fn needs_instances(file: &File) -> bool {
+        matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+            && (file.symbols.iter().any(|s| {
+                s.kind == "variable" && s.container_id.is_empty() && s.signature.contains("new")
+            }) || {
+                let source = String::from_utf8_lossy(&file.content);
+                source.contains("module.exports") && source.contains("new")
+            })
+    }
+
+    pub(crate) fn shadows_receiver(&self, name: &str, at: usize) -> bool {
+        self.shadows
+            .get(name)
+            .is_some_and(|ranges| ranges.iter().any(|range| range.contains(at)))
+    }
+
+    // The same module-level constructor can produce different instances
+    // before and after a write. Keep an unknown object after a write so
+    // the namespace fallback cannot invent a method on the exporter.
+    fn instances(&mut self, root: Node, src: &[u8]) {
+        let mut candidates = HashMap::new();
+        let mut exported = HashMap::new();
+        let mut common = HashMap::new();
+        for stmt in root.children() {
+            let export = stmt.ty() == b"export_statement";
+            let decl = stmt
+                .field(b"declaration")
+                .filter(|_| export)
+                .unwrap_or(stmt);
+            if decl.ty() == b"lexical_declaration" && text(src, decl).starts_with("const") {
+                for item in decl.children() {
+                    let Some(id) = item.field(b"name").filter(|n| n.ty() == b"identifier") else {
+                        continue;
+                    };
+                    let Some(ctor) = item
+                        .field(b"value")
+                        .filter(|n| n.ty() == b"new_expression")
+                        .and_then(|n| n.field(b"constructor"))
+                        .filter(|n| n.ty() == b"identifier")
+                    else {
+                        continue;
+                    };
+                    let ty = text(src, ctor);
+                    let name = text(src, id);
+                    candidates.insert(
+                        name,
+                        if self.shadows_receiver(ty, ctor.start()) {
+                            ""
+                        } else {
+                            ty
+                        },
+                    );
+                    if export {
+                        exported.insert(name, name);
+                    }
+                }
+            } else if stmt.ty() == b"expression_statement" {
+                for expr in stmt.children() {
+                    if expr.ty() != b"assignment_expression"
+                        || !expr
+                            .field(b"left")
+                            .is_some_and(|n| text(src, n) == "module.exports")
+                    {
+                        continue;
+                    }
+                    common.clear();
+                    let Some(object) = expr.field(b"right").filter(|n| n.ty() == b"object") else {
+                        continue;
+                    };
+                    for property in object.children() {
+                        if property.ty() == b"shorthand_property_identifier" {
+                            let name = text(src, property);
+                            common.insert(name, name);
+                        } else if property.ty() == b"spread_element" {
+                            common.clear();
+                        } else if let (Some(key), Some(value)) = (
+                            property.field(b"key"),
+                            property.field(b"value").filter(|n| n.ty() == b"identifier"),
+                        ) {
+                            common.insert(text(src, key), text(src, value));
+                        }
+                    }
+                }
+            }
+        }
+        for (key, name) in exported.into_iter().chain(common) {
+            if let Some(ty) = candidates.get(name) {
+                self.instances.push((key.to_owned(), (*ty).to_owned()));
+            }
+        }
+    }
+
     pub(crate) fn is_jsx(file: &File) -> bool {
         file.path.rsplit_once('.').is_some_and(|(_, ext)| {
             ext.eq_ignore_ascii_case("jsx") || ext.eq_ignore_ascii_case("tsx")
@@ -1125,6 +1231,7 @@ impl Scan {
             template_refs,
             calls,
             bare,
+            writes,
             imports,
             methods,
             signatures,
@@ -1139,7 +1246,44 @@ impl Scan {
             jsx,
             collisions,
         );
+        let mut result = Self::default();
+        let instances = Self::needs_instances(file);
+        if file.language == "JavaScript" || instances {
+            // A module-level require itself binds the import. Only inner
+            // declarations hide it. Record writes after collecting shadows.
+            let locals = hidden.iter().map(|&(name, scope, _)| (name, scope)).chain(
+                declarations
+                    .iter()
+                    .map(|&(name, _, scope, _)| (name, scope)),
+            );
+            for (name, scope) in locals {
+                if scope.0 >= 0 && (instances || collisions.contains(name)) {
+                    result
+                        .shadows
+                        .entry(name.to_owned())
+                        .or_default()
+                        .push(scope);
+                }
+            }
+            for (name, span, _) in writes {
+                if (instances || collisions.contains(name))
+                    && !result.shadows_receiver(name, span.0 as usize)
+                {
+                    result
+                        .shadows
+                        .entry(name.to_owned())
+                        .or_default()
+                        .push(Span(span.0, src.len()));
+                }
+            }
+            if instances {
+                result.instances(root, src);
+            }
+        }
         if bare.is_empty()
+            && (file.language != "JavaScript" || collisions.is_empty())
+            && result.shadows.is_empty()
+            && result.instances.is_empty()
             && namespaces.is_empty()
             && renders.is_empty()
             && stores.is_none()
@@ -1307,7 +1451,6 @@ impl Scan {
             }
             Some(path)
         };
-        let mut result = Self::default();
         for (pos, line, parts) in renders {
             let root = parts[0];
             let matches = hidden.iter().chain(&merged).filter(|(name, scope, decl)| {

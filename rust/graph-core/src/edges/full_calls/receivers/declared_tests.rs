@@ -786,3 +786,91 @@ void second(Worker* item) { item->hit(); { Wrong item; item.done(); } }
         ],
     );
 }
+
+#[test]
+fn js_singleton_uses_the_binding_at_each_call() {
+    check(
+        "JavaScript",
+        &[
+            ("worker.js", "export class Worker { hit(){} }"),
+            (
+                "api.js",
+                "import {Worker} from './worker';\nexport const client = new Worker();",
+            ),
+            (
+                "use.js",
+                r#"import {client} from './api';
+function object_unknown(other){ const {client} = other; client.hit(); }
+function alias_unknown(other){ const {name: client = null} = other; client.hit(); }
+function array_unknown(other){ const [client] = other; client.hit(); }
+function nested_unknown(other){ const {value: {client}} = other; client.hit(); }
+function loop_unknown(other){ for (const {client} of other) client.hit(); }
+function catch_unknown(){ try {} catch (client) { client.hit(); } }
+function after(other){ { const {client} = other; } client.hit(); }
+function ordinary(other){ { const client = other; } client.hit(); }
+function alias(other){ const {client: renamed} = other; client.hit(); }
+function hoisted_unknown(other){ if(other) { var {client} = other; } client.hit(); }
+"#,
+            ),
+        ],
+        &[
+            ("after", "Worker.hit"),
+            ("ordinary", "Worker.hit"),
+            ("alias", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn js_singleton_constructor_writes_before_creation() {
+    check(
+        "JavaScript",
+        &[
+            (
+                "clients.js",
+                "export class Client { hit(){} }\nexport class Replacement { hit(){} }",
+            ),
+            (
+                "api.js",
+                r#"let {Client, Replacement} = require('./clients');
+{ let Client; Client = Replacement; }
+const before = new Client();
+Client = Replacement;
+const client = new Client();
+module.exports = {client, before};"#,
+            ),
+            (
+                "use.js",
+                r#"const {client, before} = require('./api');
+function rebound_unknown(){ client.hit(); }
+function original(){ before.hit(); }
+"#,
+            ),
+        ],
+        &[("original", "Client.hit")],
+    );
+}
+
+#[test]
+fn cpp_field_chains_use_the_innermost_binding() {
+    check(
+        "C++",
+        &[(
+            "scope.cpp",
+            r#"
+class Worker { public: void hit(){} void done(){} };
+class Wrong { public: void hit(){} void done(){} };
+struct Job { Worker worker; };
+struct Other { Wrong worker; };
+void run(Job& job) { { Other job; job.worker.hit(); } job.worker.done(); }
+void second(Job* job) { job->worker.hit(); { Other job; job.worker.done(); } }
+"#,
+        )],
+        &[
+            ("run", "Wrong.hit"),
+            ("run", "Worker.done"),
+            ("second", "Worker.hit"),
+            ("second", "Wrong.done"),
+        ],
+    );
+}

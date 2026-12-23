@@ -111,6 +111,15 @@ pub(super) struct Variables {
     pub shadows: super::super::full_c::Shadows,
 }
 impl Variables {
+    pub(super) fn shadow_at(&self, name: &str, pos: usize) -> Option<&str> {
+        self.shadows
+            .get(name)?
+            .iter()
+            .rev()
+            .find(|(range, _)| range.contains(&pos))
+            .map(|(_, ty)| ty.as_str())
+    }
+
     pub(super) fn infer(index: &Index<'_>, from: &Symbol, block: &str) -> Self {
         let (fields, local) = field_types(from, block);
         let mut methods = fields.clone();

@@ -222,7 +222,8 @@ pub fn resolve_masked(
     let mut prepared = HashMap::new();
     for f in &inv.files {
         if f.skip
-            || !(Scan::needs_namespace(f)
+            || !(inv.full && Scan::needs_instances(f)
+                || Scan::needs_namespace(f)
                 || Scan::is_jsx(f)
                 || vue_scripts.contains_key(f.path.as_str()))
         {
@@ -246,7 +247,9 @@ pub fn resolve_masked(
     let mut python_scopes = HashMap::new();
     if let Some(index) = extra.as_mut() {
         for f in inv.files.iter().filter(|f| !f.skip && js(&f.language)) {
-            index.prepare_js_constructors(f, &modules);
+            if let Some(scan) = js_scans.get(f.path.as_str()) {
+                index.prepare_js_constructors(f, &modules, scan);
+            }
         }
         for f in inv
             .files
