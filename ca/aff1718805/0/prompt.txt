@@ -1,0 +1,5 @@
+Review trail 1299 against the current codebase. Make an assessment on what it takes to build this with the current Rust engine.
+
+---
+
+Update the RFD on trail 1299 with your findings and a phased implementation plan for Option D, starting with Go and the shared Rust scanner. Assuming we implement this, would this only apply to a SCIP export, not impacting the current agent use cases?
