@@ -1748,3 +1748,25 @@ func outside(_ x: Item) -> Item { x.ping(); return Item() }";
         },
     );
 }
+
+#[test]
+fn unconstrained_chain_prefers_the_owner_with_the_member_in_both_orders() {
+    both_orders(
+        &[
+            ("Plain.kt", "Kotlin", "class Item {}"),
+            ("Ready.kt", "Kotlin", "class Item { fun ping() {} }"),
+            ("Client.kt", "Kotlin", "fun run() { Item().ping() }"),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            targets(&edges, "run", "CALLS", "Ready.kt");
+            assert!(
+                edges.iter().any(|r| r.from_id.ends_with("run")
+                    && r.kind == "CALLS"
+                    && r.to_id.ends_with("Item.ping")
+                    && r.reason == "method call resolved via chained constructor type"),
+                "{edges:?}"
+            );
+        },
+    );
+}
