@@ -280,18 +280,16 @@ impl<'a> Index<'a> {
             use crate::syntax::python_scopes::{self, Binding};
             let source;
             let scoped = if file.language == "Python"
-                && bindings.is_some_and(|map| {
-                    edges.iter().any(|(_, spelling, _, _)| {
-                        map.contains_key(spelling.split('.').next().unwrap())
-                    })
+                && edges.iter().any(|(_, spelling, _, _)| {
+                    spelling.contains('.') || bindings.is_some_and(|map| map.contains_key(spelling))
                 }) {
                 source = edge_source(file);
                 python_scopes::base_bindings(
                     &source,
                     &file.symbols,
-                    edges.iter().map(|(s, spelling, _, _)| {
-                        (s.relation_start(), spelling.split('.').next().unwrap())
-                    }),
+                    edges
+                        .iter()
+                        .map(|(s, spelling, _, _)| (s.relation_start(), spelling.as_str())),
                 )
             } else {
                 Vec::new()
@@ -302,33 +300,24 @@ impl<'a> Index<'a> {
                 let root = spelling.split('.').next().unwrap();
                 let mut binding = bindings.and_then(|b| b.get(root));
                 let mut local = None;
-                let imported;
-                if file.language == "Python" && binding.is_some() {
+                let mut imported = None;
+                if file.language == "Python" && (binding.is_some() || root != spelling) {
                     match scoped.get(i).copied().flatten() {
-                        Some(Binding::Import((member, module))) => {
-                            if root == spelling {
-                                leaf = member;
-                                imported = imports::Binding::python(module, member);
-                            } else {
-                                let sep = if module.ends_with('.') { "" } else { "." };
-                                imported =
-                                    imports::Binding::python(&format!("{module}{sep}{member}"), "");
-                            }
-                            binding = Some(&imported);
-                        }
-                        Some(Binding::Module(module)) if root != spelling => {
-                            let prefix = spelling.rsplit_once('.').unwrap().0;
-                            imported = imports::Binding::python(
-                                &format!("{module}{}", &prefix[root.len()..]),
-                                "",
-                            );
-                            binding = Some(&imported);
+                        Some(visible @ (Binding::Import(_) | Binding::Module(_))) => {
+                            imported = visible.imported_type(&spelling);
+                            let Some((_, member)) = &imported else {
+                                continue;
+                            };
+                            leaf = last_segment(member);
                         }
                         Some(Binding::Class(line)) => {
                             local = Some(line);
                             binding = None;
                         }
                         Some(_) => continue,
+                        // A clean walk with no visible binding cannot borrow
+                        // an import from a sibling or a later statement.
+                        None if binding.is_some() && !scoped.is_empty() => continue,
                         None => binding = binding.filter(|b| b.python_top_level),
                     }
                 }
@@ -340,8 +329,11 @@ impl<'a> Index<'a> {
                             s.file_path == from.file_path && s.relation_start() == line
                         })
                 });
-                let choice =
-                    type_imports.choose(file, Some(from), &spelling, binding, candidates.clone());
+                let choice = if let Some((module, member)) = &imported {
+                    type_imports.python_type(file, module, member, candidates.clone())
+                } else {
+                    type_imports.choose(file, Some(from), &spelling, binding, candidates.clone())
+                };
                 if matches!(choice, type_imports::Choice::Blocked)
                     && candidates.clone().next().is_some()
                 {

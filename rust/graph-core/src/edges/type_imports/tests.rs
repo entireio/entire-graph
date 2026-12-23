@@ -884,6 +884,243 @@ class Outside(Base): pass
 }
 
 #[test]
+fn python_imported_nested_types_keep_the_module_and_class_path() {
+    let classes = r#"class Base:
+    def run(self): pass
+class Other:
+    class Base:
+        def run(self): pass
+class Outer:
+    class Base:
+        def run(self): pass
+    class Middle:
+        class Base:
+            def run(self): pass
+"#;
+    for (import, owner) in [
+        ("from pkg.a import Outer", "Outer"),
+        ("from .a import Outer as Alias", "Alias"),
+        ("import pkg.a", "pkg.a.Outer"),
+        ("import pkg.a as lib", "lib.Outer"),
+        ("from pkg import a as lib", "lib.Outer"),
+        ("from . import a", "a.Outer"),
+    ] {
+        let source = format!(
+            r#"{import}
+class Child({owner}.Base):
+    def run(self): pass
+class Deep({owner}.Middle.Base):
+    def run(self): pass
+def use(x: {owner}.Base) -> {owner}.Middle.Base: pass
+"#
+        );
+        let inv = inventory(
+            true,
+            &[
+                ("pkg/a.py", "Python", classes),
+                ("pkg/client.py", "Python", &source),
+                ("pkg/z.py", "Python", classes),
+            ],
+        );
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        signature::resolve(&inv, &mut |r| edges.push(r));
+        for (kind, caller, line) in [
+            ("EXTENDS", "Child", 7),
+            ("INHERITS", "Child", 7),
+            ("OVERRIDES", "Child.run", 8),
+            ("EXTENDS", "Deep", 10),
+            ("INHERITS", "Deep", 10),
+            ("OVERRIDES", "Deep.run", 11),
+            ("PARAM_TYPE", "use", 7),
+            ("RETURNS_TYPE", "use", 10),
+        ] {
+            let expected = &inv.files[0]
+                .symbols
+                .iter()
+                .find(|s| s.relation_start() == line)
+                .unwrap()
+                .id;
+            let ids: Vec<_> = edges
+                .iter()
+                .filter(|r| r.kind == kind && r.from_id.ends_with(caller))
+                .map(|r| &r.to_id)
+                .collect();
+            assert_eq!(ids, [expected], "{import}: {caller} {kind}");
+        }
+    }
+}
+
+#[test]
+fn python_imported_nested_types_prefer_an_exported_class_to_a_submodule() {
+    let owner = "class Outer:\n    class Base:\n        def run(self): pass";
+    for import in ["from . import Outer", "from pkg import Outer"] {
+        let source = format!("{import}\nclass Child(Outer.Base):\n    def run(self): pass");
+        let edges = fixture(
+            true,
+            &[
+                ("pkg/__init__.py", "Python", owner),
+                (
+                    "pkg/Outer.py",
+                    "Python",
+                    "class Base:\n    def run(self): pass",
+                ),
+                ("pkg/client.py", "Python", &source),
+            ],
+        );
+        for kind in ["EXTENDS", "INHERITS"] {
+            targets(&edges, "Child", kind, "pkg/__init__.py:class:Base");
+        }
+        targets(
+            &edges,
+            "Child.run",
+            "OVERRIDES",
+            "pkg/__init__.py:method:Base.run",
+        );
+    }
+}
+
+#[test]
+fn python_imported_nested_types_reject_shadowed_or_missing_owners() {
+    let source = r#"from a import Outer
+class Child(Outer.Base):
+    def run(self): pass
+def use(x: Outer.Base) -> Outer.Base: pass
+"#;
+    for module in [
+        "class Other:\n    class Base: pass",
+        "class Outer:\n    class Base: pass\n    Base = factory()",
+        "class Outer:\n    class Base: pass\nOuter = factory()",
+        "class Outer:\n    if flag:\n        class Base: pass\n    else:\n        class Base: pass",
+        "def hidden():\n    class Outer:\n        class Base: pass",
+        "if flag:\n    class Outer:\n        class Base: pass\nelse:\n    class Outer:\n        class Base: pass",
+    ] {
+        let edges = fixture(
+            true,
+            &[
+                ("a.py", "Python", module),
+                ("client.py", "Python", source),
+                ("other.py", "Python", "class Base:\n    def run(self): pass"),
+            ],
+        );
+        assert!(
+            !edges.iter().any(|r| matches!(
+                r.kind.as_str(),
+                "EXTENDS" | "INHERITS" | "OVERRIDES" | "PARAM_TYPE" | "RETURNS_TYPE" | "USES_TYPE"
+            )),
+            "{module}: {edges:?}"
+        );
+    }
+}
+
+#[test]
+fn python_base_follows_visible_nested_class_instead_of_shadowed_import() {
+    let other = "class Outer:\n    class Base:\n        def run(self): pass";
+    for import in ["from foreign import Outer", "import foreign as Outer", ""] {
+        let source = format!(
+            r#"{import}
+class Unrelated:
+    class Base:
+        def run(self): pass
+class Outer:
+    class Base:
+        def run(self): pass
+    class Middle:
+        class Base: pass
+        class Base:
+            def run(self): pass
+class Child(Outer.Base):
+    def run(self): pass
+@decorate
+class Deep(Outer . Middle . Base):
+    def run(self): pass
+"#
+        );
+        let inv = inventory(
+            true,
+            &[
+                ("client.py", "Python", &source),
+                ("foreign.py", "Python", other),
+            ],
+        );
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        let target = |line| {
+            &inv.files[0]
+                .symbols
+                .iter()
+                .find(|s| s.relation_start() == line)
+                .unwrap()
+                .id
+        };
+        for (child, base) in [("Child", 6), ("Deep", 10)] {
+            for (kind, from, to) in [
+                ("EXTENDS", child.to_string(), target(base)),
+                ("INHERITS", child.to_string(), target(base)),
+                ("OVERRIDES", format!("{child}.run"), target(base + 1)),
+            ] {
+                let ids: Vec<_> = edges
+                    .iter()
+                    .filter(|r| r.kind == kind && r.from_id.ends_with(&from))
+                    .map(|r| &r.to_id)
+                    .collect();
+                assert_eq!(ids, [to], "{import}: {from} {kind}");
+            }
+        }
+    }
+}
+
+#[test]
+fn python_nested_base_does_not_guess_a_hidden_or_ambiguous_member() {
+    let source = r#"from foreign import Outer
+class Base:
+    def run(self): pass
+class Outer:
+    class Missing: pass
+    class Inner:
+        class Base: pass
+        Base = factory()
+    class Conditional:
+        if flag:
+            class Base: pass
+        else:
+            class Base: pass
+class Absent(Outer.Missing.Base):
+    def run(self): pass
+class Rebound(Outer.Inner.Base):
+    def run(self): pass
+class Ambiguous(Outer.Conditional.Base):
+    def run(self): pass
+def hidden(Outer):
+    class Hidden(Outer.Base): pass
+class Unresolved(unknown.External): pass
+"#;
+    let edges = fixture(
+        true,
+        &[
+            ("client.py", "Python", source),
+            (
+                "foreign.py",
+                "Python",
+                "class Outer:\n    class Base:\n        def run(self): pass",
+            ),
+        ],
+    );
+    for kind in ["EXTENDS", "INHERITS"] {
+        targets(&edges, "Unresolved", kind, "external:type:External");
+    }
+    assert!(
+        !edges.iter().any(
+            |r| matches!(r.kind.as_str(), "EXTENDS" | "INHERITS" | "OVERRIDES")
+                && ["Absent", "Rebound", "Ambiguous", "Hidden"]
+                    .iter()
+                    .any(|name| r.from_id.contains(name))
+        ),
+        "{edges:?}"
+    );
+}
+
+#[test]
 fn python_local_base_imports_are_isolated_between_scopes() {
     let base = "class Base:\n    def run(self): pass";
     for (left, right) in [("a", "z"), ("z", "a")] {
