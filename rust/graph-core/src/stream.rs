@@ -72,7 +72,7 @@ impl<W: Write> Stream<W> {
             schema_version: "1.6",
             provider: "entire-graph",
             provider_version: "dev",
-            identity_revision: "21",
+            identity_revision: "23",
             repo_root: &inv.root,
             repo_key: &inv.key,
             commit: &inv.commit,
@@ -415,7 +415,9 @@ fn level(fail: usize, n: usize, parsed: usize, syms: usize) -> &'static str {
 fn tier(l: &str) -> &'static str {
     if matches!(
         l,
-        "Go" | "JavaScript"
+        "Apex"
+            | "Go"
+            | "JavaScript"
             | "TypeScript"
             | "C"
             | "C++"
@@ -460,7 +462,8 @@ fn tier(l: &str) -> &'static str {
 fn eligible(l: &str) -> bool {
     !matches!(
         l,
-        "" | "Markdown"
+        "" | "Go Module"
+            | "Markdown"
             | "reStructuredText"
             | "Textile"
             | "TeX"
@@ -507,6 +510,12 @@ fn eligible(l: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn go_modules_are_inventory_only() {
+        assert!(!eligible("Go Module"));
+        assert!(eligible("Go"));
+    }
+
     #[test]
     fn escaped_strings_and_integral_confidence() {
         let mut out = Stream::new(Vec::new());

@@ -158,7 +158,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                     .clone()
             })
             .unwrap_or_default();
-        let name = if lang == "Markdown" {
+        // Dots are part of Markdown headings and Go module paths.
+        let name = if matches!(lang.as_str(), "Go Module" | "Markdown") {
             e.name.as_str()
         } else {
             e.name.rsplit('.').next().unwrap()

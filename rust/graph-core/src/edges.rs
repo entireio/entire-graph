@@ -15,6 +15,7 @@ macro_rules! re {
         &*RE
     }};
 }
+mod apex;
 mod call_forms;
 mod dart;
 mod erlang;
@@ -98,7 +99,7 @@ fn stem(path: &str) -> &str {
 // Match the host's jsImporterExtension, including uppercase extensions.
 fn js_importer(path: &str) -> bool {
     let ext = extension(path);
-    ["js", "jsx", "ts", "tsx", "vue"]
+    ["js", "jsx", "ts", "tsx", "ets", "vue"]
         .iter()
         .any(|s| ext.eq_ignore_ascii_case(s))
 }
@@ -256,6 +257,7 @@ pub fn resolve_masked(
     }
 
     let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
+    let apex = apex::Index::new(inv);
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -289,6 +291,10 @@ pub fn resolve_masked(
             pending.flush(index_file - 1, emit);
         }
         if f.skip {
+            continue;
+        }
+        if f.language == "Apex" {
+            apex.resolve(f, emit);
             continue;
         }
         let source = String::from_utf8_lossy(&f.content);

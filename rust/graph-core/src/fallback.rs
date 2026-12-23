@@ -56,6 +56,23 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
         return result;
     }
     match lang {
+        "Go Module" => {
+            if let Some((line, name)) = crate::inventory::go_module(src) {
+                let mut module = simple(
+                    "module",
+                    name,
+                    &format!("module {name}"),
+                    line,
+                    line,
+                    lines[line - 1],
+                );
+                // Preserve module paths verbatim, including characters outside
+                // the fallback document slug alphabet.
+                module.name = name.into();
+                out.push(module);
+            }
+            return result;
+        }
         "Dockerfile" => {
             let mut stages = lines
                 .iter()

@@ -267,6 +267,11 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
             if lang == Language::Swift && n.all_children().iter().any(|c| c.ty() == b"extension") {
                 return None;
             }
+            // The C# mask parses extension blocks as nested classes so the
+            // grammar sees their members. Keep the enclosing static owner.
+            if lang == Language::CSharp && n.text(src).starts_with(b"extension") {
+                return None;
+            }
             class_kind(n.text(src))
         }
         b"class" if lang == Language::Haskell => Class,
@@ -404,13 +409,21 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         b"call" if lang == Language::Elixir => match n.child(b"identifier")?.text(src) {
             b"defmodule" => return Some((Module, n.find(&[b"alias"])?.text(src))),
             b"def" | b"defp" => {
-                return Some((
-                    Function,
-                    n.child(b"arguments")?
-                        .child(b"call")?
-                        .child(b"identifier")?
-                        .text(src),
-                ))
+                let args = n.child(b"arguments")?;
+                let mut head = args
+                    .children()
+                    .into_iter()
+                    .find(|child| child.ty() != b"comment")?;
+                if head.ty() == b"binary_operator" && head.field(b"operator")?.text(src) == b"when"
+                {
+                    head = head.field(b"left")?;
+                }
+                let name = match head.ty() {
+                    b"identifier" => head,
+                    b"call" => head.child(b"identifier")?,
+                    _ => return None,
+                };
+                return Some((Function, name.text(src)));
             }
             _ => return None,
         },
@@ -425,17 +438,20 @@ fn sql_declaration(n: Node, src: &[u8]) -> Option<(Kind, Vec<u8>)> {
     use Kind::*;
     let kind = match n.ty() {
         b"create_table" => Table,
-        b"create_function" => Function,
+        b"create_function" | b"create_procedure" => Function,
         b"create_view" | b"create_materialized_view" => View,
         b"create_trigger" => Trigger,
         b"create_index" => Index,
         _ => return None,
     };
     let identifier = |c: Node| {
-        let text = std::str::from_utf8(c.text(src))
-            .ok()?
-            .trim()
-            .trim_matches(['"', 96 as char]);
+        let raw = std::str::from_utf8(c.text(src)).ok()?.trim();
+        // A bracket inside a quoted PostgreSQL identifier is literal.
+        // Remove just the matching delimiter pair from the source token.
+        let text = match raw.as_bytes() {
+            [b'[', .., b']'] | [b'"', .., b'"'] | [96, .., 96] => &raw[1..raw.len() - 1],
+            _ => raw,
+        };
         (matches!(c.ty(), b"identifier" | b"literal") && !text.is_empty())
             .then_some(text.as_bytes())
     };
@@ -495,10 +511,16 @@ fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
         b"property_declaration"
             if matches!(lang, Language::Swift | Language::CSharp | Language::Kotlin) =>
         {
-            if lang == Language::Kotlin
-                && (local || unsafe { ts_node_parent(n) }.ty() != b"class_body")
-            {
-                return vec![];
+            if lang == Language::Kotlin {
+                let mut parent = unsafe { ts_node_parent(n) };
+                // Without whitespace before the brace, the grammar wraps
+                // the final property in a single error node.
+                if parent.ty() == b"ERROR" && parent.children().len() == 1 {
+                    parent = unsafe { ts_node_parent(parent) };
+                }
+                if local || parent.ty() != b"class_body" {
+                    return vec![];
+                }
             }
             let name = n.field(b"name").or_else(|| {
                 n.child(b"variable_declaration")?
@@ -684,6 +706,15 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
     let n = row.node;
     let header = |end: usize| normalize(&String::from_utf8_lossy(&src[n.start()..end]));
     match lang {
+        Language::Lua if n.ty() == b"function_statement" => {
+            // The Lua grammar includes preceding whitespace in the node.
+            // Keep the published span, but do not consume a sibling on the
+            // previous line when assigning calls to their enclosing function.
+            let body = n.text(src);
+            let prefix = &body[..body.len() - body.trim_ascii_start().len()];
+            e.declaration_line = e.start_line + prefix.iter().filter(|&&b| b == b'\n').count();
+            return e;
+        }
         Language::JavaScript | Language::TypeScript if e.local && row.kind == Kind::Function => {
             e.js_block = enclosing_js_block(n);
         }

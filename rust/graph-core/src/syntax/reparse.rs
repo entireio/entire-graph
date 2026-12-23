@@ -20,7 +20,48 @@ fn qualify(node: Node) -> Option<Node> {
 }
 pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Language) -> Tree {
     let root = unsafe { ts_tree_root_node(tree.0) };
-    if !matches!(lang, Language::Python | Language::Sql) || !root.has_error() {
+    if !root.has_error() {
+        return tree;
+    }
+    if matches!(lang, Language::Kotlin | Language::Dart) {
+        let mut masked = src.to_vec();
+        if lang == Language::Kotlin {
+            // Reuse only existing whitespace at a verified member end.
+            // Offsets must continue to refer to the original source.
+            // Older grammars can wrap an entire one-line companion in
+            // ERROR, leaving no class_body nodes to inspect. In that
+            // case the inner member and companion each need a separator.
+            let code = crate::c::strip(src);
+            static COMPANION: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(
+                || {
+                    regex::bytes::Regex::new(
+                r"\bcompanion[ \t]+object[ \t]*(?:\w+[ \t]*)?\{[ \t]*(?:fun|val|var)\b[^{}\n]+?([ \t])\}[ \t]*([ \t])\}"
+            ).unwrap()
+                },
+            );
+            for cap in COMPANION.captures_iter(&code) {
+                for i in [1, 2] {
+                    let at = cap.get(i).unwrap().start();
+                    if src[at].is_ascii_whitespace() {
+                        masked[at] = b';';
+                    }
+                }
+            }
+            for at in kotlin_member_ends(root, src) {
+                if matches!(src.get(at), Some(b' ' | b'\t')) {
+                    masked[at] = b';';
+                }
+            }
+        } else {
+            mask::dart_patterns(&mut masked);
+        }
+        return (masked != src)
+            .then(|| parser.parse(&masked))
+            .flatten()
+            .filter(|t| !unsafe { ts_tree_root_node(t.0) }.has_error())
+            .unwrap_or(tree);
+    }
+    if !matches!(lang, Language::Python | Language::Sql) {
         return tree;
     }
     let mut pending = vec![(root, 0)];
@@ -121,10 +162,10 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
     next
 }
 
-// Kotlin expects a hidden separator after a final function on the same
+// Kotlin expects a hidden separator after a final member on the same
 // line as the class brace. Validate just those insertions, never extracting
 // symbols from the shifted copy.
-pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u8]) -> bool {
+fn kotlin_member_ends(root: Node, src: &[u8]) -> Vec<usize> {
     let mut pending = vec![(root, 0)];
     let mut offsets = Vec::new();
     while let Some((n, depth)) = pending.pop() {
@@ -139,9 +180,21 @@ pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u
                 else {
                     continue;
                 };
+                let member = if member.ty() == b"ERROR" {
+                    let members = member.children();
+                    if members.len() != 1 {
+                        continue;
+                    }
+                    members[0]
+                } else {
+                    *member
+                };
                 if close.ty() == b"}"
                     && !unsafe { ts_node_is_missing(*close) }
-                    && member.ty() == b"function_declaration"
+                    && matches!(
+                        member.ty(),
+                        b"function_declaration" | b"property_declaration" | b"companion_object"
+                    )
                     && !member.has_error()
                     && !src[member.end()..close.start()].contains(&b'\n')
                 {
@@ -150,6 +203,11 @@ pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u
             }
         }
     }
+    offsets
+}
+
+pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u8]) -> bool {
+    let mut offsets = kotlin_member_ends(root, src);
     if offsets.is_empty() {
         return false;
     }

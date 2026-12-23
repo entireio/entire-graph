@@ -47,7 +47,8 @@ func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entit
 		entities, language, status := (TreeSitterParser{}).ParseWithStatus(path, content)
 		return entities, language, status, nil
 	}
-	spec, ok := rawParserLanguage(path, content)
+	// The companion is already selected for this pipeline.
+	spec, ok := rawParserLanguageWithEngine(path, content, func() bool { return true })
 	if !ok {
 		return nil, "", ParseStatus{}, nil
 	}
@@ -68,8 +69,7 @@ func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entit
 			return nil, "", ParseStatus{}, fmt.Errorf("start Rust change parser: %w", err)
 		}
 	}
-	// Let Rust choose the grammar for ambiguous headers just as it does
-	// when building a snapshot. Other languages must round-trip exactly.
+	// Use the same content-based header classification as Rust snapshots.
 	if strings.EqualFold(filepath.Ext(path), ".h") {
 		spec.language = "C"
 	}
@@ -140,9 +140,10 @@ func startParsePipe(ctx context.Context, binary string) (*parsePipe, error) {
 // Private companion protocol. Preserve the parser's non-schema metadata for
 // change detection without making it part of the public Entity JSON.
 type changeParseResponse struct {
-	Sequence uint64
-	Language string
-	Entities []struct {
+	Sequence     uint64
+	Unclassified bool
+	Language     string
+	Entities     []struct {
 		Entity
 		Local, Bodyless bool
 		DeclarationLine int        `json:"declaration_line"`
@@ -182,11 +183,21 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		return nil, "", ParseStatus{}, err
 	}
 	w.sequence++
-	header := language == "C" && strings.EqualFold(filepath.Ext(path), ".h") &&
-		(reply.Language == "Objective-C" || reply.Language == "C++")
-	if reply.Sequence != w.sequence || (reply.Language != language && !header) || reply.Entities == nil ||
+	// Rust can refine V to Verilog after reading a .v file. A non-Apex
+	// .cls file is reported separately as unclassified.
+	validLanguage := reply.Language == language ||
+		(language == "V" && strings.HasSuffix(strings.ToLower(path), ".v") && reply.Language == "Verilog") ||
+		(language == "C" && strings.EqualFold(filepath.Ext(path), ".h") &&
+			(reply.Language == "Objective-C" || reply.Language == "C++"))
+	if reply.Sequence != w.sequence || !validLanguage || reply.Entities == nil ||
 		reply.Failures == nil || reply.Warnings == nil || len(reply.Failures)+len(reply.Warnings) > 1 {
 		return nil, "", ParseStatus{}, errors.New("invalid --parse-v2 response")
+	}
+	if reply.Unclassified {
+		if language != "Apex" || !strings.EqualFold(filepath.Ext(path), ".cls") || len(reply.Entities)+len(reply.Failures)+len(reply.Warnings) != 0 {
+			return nil, "", ParseStatus{}, errors.New("unexpected unclassified Rust change source")
+		}
+		return nil, "", ParseStatus{}, nil
 	}
 	var status ParseStatus
 	for _, d := range append(reply.Failures, reply.Warnings...) {

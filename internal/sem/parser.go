@@ -417,7 +417,14 @@ func parseStoppedStatus(ctx context.Context, where string) ParseStatus {
 // rawParserLanguage resolves the content-sensitive language of a raw parse.
 // Both change-analysis engines use it, including on an absent side of a diff.
 func rawParserLanguage(path, content string) (languageSpec, bool) {
-	spec, ok := languageForContent(path, content)
+	return rawParserLanguageWithEngine(path, content, RustEngineEnabled)
+}
+
+func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, rustEnabled)
+	if !ok {
+		spec, ok = languageForShebang(content)
+	}
 	if !ok {
 		return languageSpec{}, false
 	}
@@ -3904,8 +3911,32 @@ func looksLikeCPlusPlusHeader(content string) bool {
 		strings.Contains(content, "::")
 }
 
+// The host filters paths before dispatch. Reuse the host language's tier
+// for Rust dialects without changing the Go engine's extension tables.
+var rustLanguageExtensions = map[string]languageSpec{
+	// Rust inspects .cls content before emitting a file or parsing a change.
+	".cls":     {language: "Apex"},
+	".trigger": {language: "Apex"},
+	".luau":    treeSitterLanguages[".lua"],
+	".ets":     treeSitterLanguages[".ts"],
+	".cu":      treeSitterLanguages[".cpp"],
+	".cuh":     treeSitterLanguages[".cpp"],
+	".ino":     treeSitterLanguages[".cpp"],
+	".metal":   treeSitterLanguages[".cpp"],
+	".vh":      {language: "Verilog", inventoryOnly: true},
+}
+
 func languageForPath(path string) (languageSpec, bool) {
-	base := strings.ToLower(filepath.Base(path))
+	return languageForPathWithEngine(path, RustEngineEnabled)
+}
+
+// Providers reuse the engine selected for this snapshot.
+func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
+	base := filepath.Base(path)
+	if base == "go.mod" && rustEnabled() {
+		return languageSpec{language: "Go Module"}, true
+	}
+	base = strings.ToLower(base)
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
 		return languageSpec{language: "Dockerfile"}, true
 	}
@@ -3919,7 +3950,10 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	if ext == ".mdx" && RustEngineEnabled() {
+	if spec, ok := rustLanguageExtensions[ext]; ok && rustEnabled() {
+		return spec, true
+	}
+	if ext == ".mdx" && rustEnabled() {
 		return treeSitterLanguages[".md"], true
 	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
