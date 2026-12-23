@@ -342,6 +342,19 @@ impl<'a> Index<'a> {
         let mut globals = HashMap::<usize, Vec<(String, &Symbol)>>::new();
         let mut imported = HashSet::new();
         let mut bindings = HashMap::<(Option<usize>, String), Option<&Symbol>>::new();
+        let ids: HashMap<_, _> = file
+            .symbols
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id.as_str(), i))
+            .collect();
+        for s in file.symbols.iter().filter(|s| s.kind == "function") {
+            let owner = ids.get(s.container_id.as_str()).copied();
+            bindings
+                .entry((owner, s.name.to_lowercase()))
+                .and_modify(|v| *v = None)
+                .or_insert(Some(s));
+        }
         for cmd in &script.commands {
             let Some(target) = self.target(file, &cmd.kind) else {
                 continue;
@@ -385,20 +398,6 @@ impl<'a> Index<'a> {
                 bind(&mut bindings, (cmd.owner, name), symbol);
             });
         }
-        let mut locals = HashMap::new();
-        let ids: HashMap<_, _> = file
-            .symbols
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.id.as_str(), i))
-            .collect();
-        for s in file.symbols.iter().filter(|s| s.kind == "function") {
-            let owner = ids.get(s.container_id.as_str()).copied();
-            locals
-                .entry((owner, s.name.to_lowercase()))
-                .and_modify(|v| *v = None)
-                .or_insert(Some(s));
-        }
         for cmd in &script.commands {
             let Invocation::Call(name) = &cmd.kind else {
                 continue;
@@ -407,15 +406,20 @@ impl<'a> Index<'a> {
             // inherits imports and functions from every enclosing scope.
             let mut key = (cmd.owner, name.clone());
             let target = loop {
-                if let Some(found) = locals.get(&key).or_else(|| bindings.get(&key)) {
-                    break *found;
-                }
+                let bound = bindings.get(&key).copied();
                 let Some(i) = key.0 else {
-                    break shared
-                        .and_then(|scope| scope.get(&key.1))
-                        .copied()
-                        .flatten();
+                    // Dot-sourced scripts share this scope. A different
+                    // declaration in a sibling can replace our own function.
+                    let common = shared.and_then(|scope| scope.get(&key.1)).copied();
+                    break match (bound, common) {
+                        (Some(None), _) | (_, Some(None)) => None,
+                        (Some(Some(a)), Some(Some(b))) if a.id != b.id => None,
+                        _ => bound.or(common).flatten(),
+                    };
                 };
+                if let Some(found) = bound {
+                    break found;
+                }
                 let Some(owner) = file.symbols.get(i) else {
                     break None;
                 };
@@ -597,6 +601,32 @@ Start-Work
         assert_eq!(calls.len(), 1, "{edges:?}");
         assert!(calls[0].from_id.ends_with(":Run"));
         assert!(calls[0].to_id.ends_with(":Start-Work"));
+    }
+
+    #[test]
+    fn same_scope_replacements_do_not_pick_a_stale_function() {
+        for (source, lib) in [
+            (
+                "function Get-State {}\n. ./lib.ps1\nGet-State",
+                "function get-state {}",
+            ),
+            (
+                "function Run { function Get-State {}; . ./lib.ps1; Get-State }",
+                "function get-state {}",
+            ),
+            (
+                ". ./lib.ps1\n. ./other.ps1",
+                "function get-state {}\nfunction Read { Get-State }",
+            ),
+        ] {
+            let edges = run(&[
+                ("main.ps1", source),
+                ("lib.ps1", lib),
+                ("other.ps1", "function GET-STATE {}"),
+            ]);
+            assert!(edges.iter().any(|r| r.kind == "IMPORTS"), "{edges:?}");
+            assert!(!edges.iter().any(|r| r.kind == "CALLS"), "{edges:?}");
+        }
     }
 
     #[test]
