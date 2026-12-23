@@ -16969,10 +16969,10 @@ impl Builder {
 		}
 	}
 	// This fixture declares no blocking_spawner method on scheduler::Handle.
-	// Go retains its historical name-only fallback. The Rust preview requires
+	// Go retains its historical name-only fallback. Rust requires
 	// receiver evidence before adding an edge for a returned value.
 	const edge = "Builder.spawn_blocking_on->Spawner.spawn_blocking_inner"
-	if os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust" {
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
 		if got, ok := calls[edge]; ok {
 			t.Fatalf("inferred an undeclared Rust receiver: %#v", got)
 		}

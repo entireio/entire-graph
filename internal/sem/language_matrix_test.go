@@ -113,7 +113,7 @@ var languageMatrix = []languageFixture{
 		relations: []string{"DEFINES", "CONTAINS"},
 		callsGap:  "the Go engine does not infer the Objective-C local's declared type",
 		callsGapHolds: func(languageMatrixResult) bool {
-			return os.Getenv("ENTIRE_GRAPH_ENGINE") != "rust"
+			return os.Getenv("ENTIRE_GRAPH_ENGINE") == "go"
 		},
 	},
 	{dir: "ocaml", symbols: []string{"type:ledger", "module:Ledgers", "function:add", "function:double"}, relations: []string{"DEFINES", "CONTAINS", "CALLS", "USES_TYPE"}},
