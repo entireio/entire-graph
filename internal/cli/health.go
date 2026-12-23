@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
@@ -93,6 +94,7 @@ func writeHealth(out io.Writer, index indexResponse, text, refresh bool) error {
 	fmt.Fprintf(out, "  Revision: %s; tree: %s; profile: %s\n", termsafe.Line(r.Commit), termsafe.Line(r.Tree), termsafe.Line(r.Profile))
 	fmt.Fprintf(out, "  Cache freshness: %s (%d ms)\n", r.CacheFreshness, r.IndexLatencyMS)
 	fmt.Fprintf(out, "  Intentional source skips: %d\n", h.IntentionalSkippedFiles)
+	fmt.Fprintf(out, "  Skipped paths: %d%s\n", r.SkippedPaths.Total, skipReasonCounts(r.SkippedPaths))
 	fmt.Fprintln(out, "Languages (eligible source files):")
 	languages := make([]string, 0, len(h.Languages))
 	for language := range h.Languages {
@@ -126,6 +128,10 @@ func writeHealth(out io.Writer, index indexResponse, text, refresh bool) error {
 	for _, failure := range r.IntentionalSkips {
 		writeHealthDiagnostic(out, failure)
 	}
+	fmt.Fprintln(out, "Skipped paths:")
+	for _, skipped := range r.SkippedPaths.Paths {
+		writeSkippedPath(out, skipped)
+	}
 	for _, warning := range r.Warnings {
 		fmt.Fprintf(out, "  Warning %s %s: %s %s\n", termsafe.Line(warning.Code), termsafe.Line(warning.FilePath), termsafe.Line(warning.EffectOnCompleteness), termsafe.Line(warning.Detail))
 	}
@@ -137,4 +143,30 @@ func writeHealthDiagnostic(out io.Writer, failure sem.PartialFailure) {
 	if failure.Detail != "" {
 		fmt.Fprintf(out, "    %s\n", termsafe.Line(failure.Detail))
 	}
+}
+
+// skipReasonCounts renders " (reason: n, ...)" in reason order, or "" when
+// nothing was skipped.
+func skipReasonCounts(report sem.SkipReport) string {
+	if report.Total == 0 {
+		return ""
+	}
+	reasons := make([]string, 0, len(report.ByReason))
+	for reason := range report.ByReason {
+		reasons = append(reasons, reason)
+	}
+	sort.Strings(reasons)
+	parts := make([]string, len(reasons))
+	for i, reason := range reasons {
+		parts[i] = fmt.Sprintf("%s: %d", reason, report.ByReason[reason])
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
+}
+
+func writeSkippedPath(out io.Writer, skipped sem.SkippedPath) {
+	fmt.Fprintf(out, "  %s (%s)", termsafe.Line(skipped.Path), termsafe.Line(skipped.Reason))
+	if skipped.Detail != "" {
+		fmt.Fprintf(out, ": %s", termsafe.Line(skipped.Detail))
+	}
+	fmt.Fprintln(out)
 }

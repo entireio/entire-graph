@@ -311,7 +311,9 @@ entire graph health --refresh
 Health defaults to committed `HEAD` and profile `full`. It reuses the matching
 index or announces and builds one; `--refresh` forces a rebuild. The report
 includes revision, profile, cache freshness, source totals, unique flagged
-files, language/category breakdowns, diagnostic details and intentional skips.
+files, language/category breakdowns, diagnostic details, intentional skips and
+every skipped path with its reason (submodule, symlink, nested repository,
+built-in directory rule, unrecognised extension, size, minified).
 `doctor` remains unchanged.
 
 The degradation threshold is **5% of eligible source files**, inclusive.

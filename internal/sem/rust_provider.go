@@ -74,10 +74,20 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 
 func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceContext, spec profileSpec, maxBytes, workers int) error {
 	enc := json.NewEncoder(w)
-	if err := enc.Encode(map[string]any{
+	header := map[string]any{
 		"version": 2, "key": rustWirePath(sc.key), "profile": spec.name, "workers": boundedProviderWorkerCount(workers),
 		"scope_timeout_us": max(1, jsScanParseTimeout.Microseconds()), "scope_timeout_label": jsScanParseTimeout.String(),
-	}); err != nil {
+	}
+	// Committed symlinks to listed files, so imports through a link resolve to
+	// the file it names. Omitted when there are none.
+	if len(sc.aliases) > 0 {
+		aliases := make(map[string]string, len(sc.aliases))
+		for link, target := range sc.aliases {
+			aliases[rustWirePath(link)] = rustWirePath(target)
+		}
+		header["aliases"] = aliases
+	}
+	if err := enc.Encode(header); err != nil {
 		return err
 	}
 	err := runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,

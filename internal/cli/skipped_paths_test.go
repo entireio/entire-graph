@@ -1,0 +1,208 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func skipFixture(t *testing.T) string {
+	t.Helper()
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	write(t, repo, "main.go", "package main\n\nfunc Main() {}\n")
+	for _, dir := range []string{"vendor/x", "node_modules/y", "third_party/z"} {
+		write(t, repo, dir+"/v.go", "package x\n\nfunc Vend() {}\n")
+	}
+	write(t, repo, "src/real.ts", "export function target() { return 1 }\n")
+	write(t, repo, "app.ts", "import { target } from \"./pkg/link\";\nexport function use() { return target() }\n")
+	if err := os.MkdirAll(filepath.Join(repo, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../src/real.ts", filepath.Join(repo, "pkg/link.ts")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../outside.ts", filepath.Join(repo, "escape.ts")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "expert.mq5", "int OnInit() { return 0; }\n")
+	write(t, repo, "app.min.js", "var a=1;"+strings.Repeat("a=a+1;", 4000)+"\n")
+	write(t, repo, "big.go", "package main\n\n"+strings.Repeat("// padding line\n", 600000))
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-m", "fixture")
+	head := strings.TrimSpace(gitOutput(t, repo, "rev-parse", "HEAD"))
+	git(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+head+",lib")
+	git(t, repo, "commit", "-m", "submodule")
+	// An untracked clone inside the checkout.
+	inner := filepath.Join(repo, "inner")
+	git(t, repo, "init", inner)
+	write(t, inner, "lib.go", "package inner\n\nfunc Inner() {}\n")
+	return repo
+}
+
+func gitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return string(out)
+}
+
+func runGraph(t *testing.T, repo string, args ...string) string {
+	t.Helper()
+	var out, stderr bytes.Buffer
+	cache := filepath.Join(t.TempDir(), "cache")
+	if err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: cache}, Stdout: &out, Stderr: &stderr}, args); err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, stderr.String())
+	}
+	return out.String()
+}
+
+func TestHealthReportsEverySkippedPathByReason(t *testing.T) {
+	repo := skipFixture(t)
+	var r healthResponse
+	if err := json.Unmarshal([]byte(runGraph(t, repo, "health", "--json")), &r); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, s := range r.SkippedPaths.Paths {
+		got[s.Path] = s.Reason
+	}
+	want := map[string]string{
+		"vendor/x/v.go":       "builtin_directory_rule",
+		"node_modules/y/v.go": "builtin_directory_rule",
+		"third_party/z/v.go":  "builtin_directory_rule",
+		"lib":                 "submodule",
+		"pkg/link.ts":         "symlink",
+		"escape.ts":           "symlink",
+		"inner":               "nested_repository",
+		"expert.mq5":          "unrecognized_extension",
+		"app.min.js":          "minified",
+		"big.go":              "size",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("skipped paths = %v, want %v", got, want)
+	}
+	if r.SkippedPaths.Total != len(want) || r.SkippedPaths.ByReason["builtin_directory_rule"] != 3 || r.SkippedPaths.ByReason["symlink"] != 2 {
+		t.Fatalf("skip counts = %+v", r.SkippedPaths)
+	}
+	// Every committed tree entry is either a file record or a skipped path:
+	// nothing is dropped without a trace. Size and minified skips keep a file
+	// record, and the nested repository is not in the tree.
+	tree := strings.Count(gitOutput(t, repo, "ls-tree", "-r", "-z", "HEAD"), "\x00")
+	listed := 0
+	for _, s := range r.SkippedPaths.Paths {
+		if s.Reason != "size" && s.Reason != "minified" && s.Reason != "nested_repository" {
+			listed++
+		}
+	}
+	if r.Counts.Files+listed != tree {
+		t.Fatalf("%d file records + %d skipped paths != %d tree entries", r.Counts.Files, listed, tree)
+	}
+	text := runGraph(t, repo, "health")
+	for _, line := range []string{
+		"  Skipped paths: 10 (builtin_directory_rule: 3, minified: 1, nested_repository: 1, size: 1, submodule: 1, symlink: 2, unrecognized_extension: 1)",
+		"  expert.mq5 (unrecognized_extension)",
+		"  lib (submodule)",
+		"  inner (nested_repository)",
+		"  pkg/link.ts (symlink): resolved to src/real.ts",
+		"  vendor/x/v.go (builtin_directory_rule)",
+	} {
+		if !strings.Contains(text, line) {
+			t.Fatalf("health text missing %q:\n%s", line, text)
+		}
+	}
+	index := runGraph(t, repo, "index", "--format", "text")
+	if !strings.Contains(index, "10 path(s) skipped (builtin_directory_rule: 3,") {
+		t.Fatalf("index text missing skip summary:\n%s", index)
+	}
+}
+
+func TestHealthReportsNoSkipsForPlainRepository(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	write(t, repo, "main.go", "package main\n\nfunc Main() {}\n")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-m", "fixture")
+	var r healthResponse
+	if err := json.Unmarshal([]byte(runGraph(t, repo, "health", "--json")), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.SkippedPaths.Total != 0 || len(r.SkippedPaths.Paths) != 0 {
+		t.Fatalf("plain repository reported skips: %+v", r.SkippedPaths)
+	}
+}
+
+func TestCommittedVendorReincludedByRule(t *testing.T) {
+	repo := skipFixture(t)
+	policy := func(name, content string) string {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		vendor bool
+	}{
+		{"control", nil, false},
+		{"ignore-file negation", []string{"--ignore-file", policy("ignore", "!vendor/\n")}, true},
+		{"include-file rule", []string{"--include-file", policy("include", "vendor/\n")}, true},
+		// In an include file `!` excludes, so this asks for vendor to stay out.
+		{"include-file negation", []string{"--include-file", policy("include", "!vendor/\n")}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"snapshot", "--repo", repo, "--format", "ndjson", "--no-network"}, tc.args...)
+			text := runGraph(t, repo, args...)
+			if got := strings.Contains(text, `"path":"vendor/x/v.go"`); got != tc.vendor {
+				t.Fatalf("vendor/x/v.go indexed = %v, want %v", got, tc.vendor)
+			}
+			// The rule names vendor only; the other dependency trees stay out.
+			if strings.Contains(text, "node_modules/y/v.go") || strings.Contains(text, "third_party/z/v.go") {
+				t.Fatal("a rule for vendor/ re-included another dependency tree")
+			}
+		})
+	}
+}
+
+func TestCommittedSymlinkImportResolvesToTarget(t *testing.T) {
+	repo := skipFixture(t)
+	text := runGraph(t, repo, "snapshot", "--repo", repo, "--format", "ndjson", "--no-network")
+	var resolved bool
+	for _, line := range strings.Split(text, "\n") {
+		var r struct {
+			RecordType string `json:"record_type"`
+			Type       string `json:"type"`
+			FromID     string `json:"from_id"`
+			ToID       string `json:"to_id"`
+			Resolution string `json:"resolution"`
+		}
+		if json.Unmarshal([]byte(line), &r) != nil || r.RecordType != "relation" || r.Type != "IMPORTS" {
+			continue
+		}
+		if strings.HasSuffix(r.FromID, ":file:app.ts") && strings.HasSuffix(r.ToID, ":file:src/real.ts") && r.Resolution == "import_resolved" {
+			resolved = true
+		}
+	}
+	if !resolved {
+		t.Fatalf("import through pkg/link.ts did not resolve to src/real.ts:\n%s", text)
+	}
+	// The link itself is not a second copy of the target's symbols.
+	if strings.Contains(text, `"path":"pkg/link.ts"`) || strings.Contains(text, `"path":"escape.ts"`) {
+		t.Fatal("a symlink was indexed as a file")
+	}
+}

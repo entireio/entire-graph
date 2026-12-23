@@ -2944,6 +2944,16 @@ func (m ignoreMatcher) reincludesDescendantUnder(dir, rel string) bool {
 	}
 	dir = cleanIgnorePath(dir)
 	for _, rule := range m.rules {
+		// Root-level rules the negation-prefix test below cannot place: an
+		// include rule, and a directory negation such as `!vendor/`.
+		if dir == "" && rule.overridesBuiltinDir(dir) && (rule.includeFile || rule.basenameOnly) {
+			if rule.basenameOnly && rule.matchKind(rel, true) != ignoreNoMatch {
+				return true
+			}
+			if !rule.basenameOnly && rule.mayMatchDescendant(rel) {
+				return true
+			}
+		}
 		if rule.ignore || rule.includeFile {
 			continue
 		}
@@ -2992,7 +3002,7 @@ func (m ignoreMatcher) reincludesPathUnder(dir, rel string) bool {
 		return false
 	}
 	for _, rule := range m.rules {
-		if rule.ignore || rule.includeFile || (rule.basenameOnly && dir == "") {
+		if !rule.overridesBuiltinDir(dir) {
 			continue
 		}
 		// A listed path is a file: a directory-only negation can only reach it
@@ -3002,6 +3012,20 @@ func (m ignoreMatcher) reincludesPathUnder(dir, rel string) bool {
 		}
 	}
 	return false
+}
+
+// overridesBuiltinDir reports whether rule, read from an ignore file in dir,
+// can spare a path from the built-in vendored-directory rule. An include-file
+// rule does when it includes (`vendor/`); in ignore syntax a negation does
+// (`!vendor/`). A pathless root negation such as `!.keep` names nowhere and is
+// still no signal, but a directory negation such as `!vendor/` names every
+// directory of that name, which is how a project asks for its committed
+// vendor tree back.
+func (r ignoreRule) overridesBuiltinDir(dir string) bool {
+	if r.ignore {
+		return false
+	}
+	return r.includeFile || !r.basenameOnly || dir != "" || r.directory
 }
 
 // negationPathScope returns the repository-relative path a negation rule speaks

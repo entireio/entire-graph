@@ -14,6 +14,18 @@ auto-generated notes on
 
 ### Added
 
+- `health` and `index` report every committed path the graph leaves out, with
+  its reason: submodule, symlink, untracked nested repository, built-in
+  directory rule, unrecognised extension, size or minified. JSON adds
+  `skipped_paths` with a total, counts by reason and the path list.
+
+- An import through a committed symlink to a file inside the repository
+  resolves to that file.
+
+- An `--include-file` rule such as `vendor/`, or a `!vendor/` negation in
+  `--ignore-file`, `.graphignore` or `.gitignore`, brings back a committed
+  directory the built-in vendored-directory rule skips.
+
 - `impact --depth N` for N above two and `impact --depth all` trace incoming
   dependencies and show paths to covering tests. Depths one and two keep
   the existing overview. Use `--max-nodes`, `--max-edges`, `--max-paths` and

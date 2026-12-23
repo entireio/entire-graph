@@ -403,6 +403,22 @@ contains `diagnostic_categories` and `intentional_skips`, without removing the
 original `partial_failures` or `warnings` arrays. Language percentages cover
 eligible source; categories and diagnostic lists also retain non-source failures.
 
+`health` and `index` also report `skipped_paths`: every committed path the graph
+leaves out, with `total`, counts in `by_reason`, and a `paths` list of `path`,
+`reason` and `detail`. The reasons are `submodule`, `symlink`,
+`nested_repository` (an untracked clone inside the checkout),
+`builtin_directory_rule` (`vendor`, `node_modules`, `third_party` and the other
+built-in dependency directories), `unrecognized_extension`, `size` and
+`minified`. Each path is counted once. Apart from size and minified skips, which
+keep a file record, every committed tree entry is either a file record or a
+skipped path. A committed symlink to a regular file inside the repository is
+still reported, and imports through it resolve to that file.
+
+The built-in directory rule yields to a rule that names the directory: an
+`--include-file` rule such as `vendor/`, or a negation such as `!vendor/` in
+`--ignore-file`, `.graphignore` or a committed `.gitignore`. In an include file
+`!` excludes, so `!vendor/` there keeps the directory out.
+
 `cache_freshness` is `matching_index`, `built`, or `rebuilt`; `index_cache_hit`,
 `commit`, `tree`, `profile` and `index_latency_ms` provide the underlying evidence.
 Freshness means a matching committed tree, provider, profile and indexing policy,

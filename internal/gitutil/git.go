@@ -403,8 +403,26 @@ func readFileAtMost(name string, limit int) ([]byte, error) {
 // ListFiles is deliberately left alone: its other caller enumerates paths for
 // git log co-change, where a symlink costs nothing.
 func ListRegularFiles(ctx context.Context, repo, rev string) ([]string, error) {
+	files, _, err := ListTreeFiles(ctx, repo, rev)
+	return files, err
+}
+
+// TreeLink is a committed tree entry that is neither a regular file nor a
+// directory: a symlink (mode 120000), whose blob holds the link target, or a
+// gitlink (mode 160000), the commit a submodule is pinned to.
+type TreeLink struct {
+	Path   string
+	Object string
+	// Submodule is true for a gitlink and false for a symlink.
+	Submodule bool
+}
+
+// ListTreeFiles lists the regular files of rev, as ListRegularFiles does, and
+// separately the symlinks and submodules it leaves out, so a caller can report
+// or resolve them instead of dropping them without a trace.
+func ListTreeFiles(ctx context.Context, repo, rev string) ([]string, []TreeLink, error) {
 	if err := validateTreeish(rev); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// --end-of-options so the revision can only be read as a revision. Git
 	// parses options anywhere ahead of it otherwise, and an option-shaped token
@@ -412,9 +430,10 @@ func ListRegularFiles(ctx context.Context, repo, rev string) ([]string, error) {
 	// listing at exit 0, which reads downstream as "this tree has no files".
 	out, err := run(ctx, repo, "git", "ls-tree", "-r", "-z", "--end-of-options", rev)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var files []string
+	var links []TreeLink
 	for _, entry := range strings.Split(out, "\x00") {
 		if entry == "" {
 			continue
@@ -425,16 +444,20 @@ func ListRegularFiles(ctx context.Context, repo, rev string) ([]string, error) {
 		if !found || path == "" {
 			continue
 		}
-		mode, _, found := strings.Cut(meta, " ")
+		mode, rest, found := strings.Cut(meta, " ")
 		if !found {
 			continue
 		}
 		if !isRegularTreeMode(mode) {
+			if mode == "120000" || mode == "160000" {
+				_, object, _ := strings.Cut(rest, " ")
+				links = append(links, TreeLink{Path: path, Object: object, Submodule: mode == "160000"})
+			}
 			continue
 		}
 		files = append(files, path)
 	}
-	return files, nil
+	return files, links, nil
 }
 
 // isRegularTreeMode reports whether a `git ls-tree` mode is a regular file:
@@ -505,6 +528,33 @@ func ListWorktreeFiles(ctx context.Context, repo string) ([]string, error) {
 		return nil, err
 	}
 	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", args...))
+}
+
+// ListUntrackedNestedRepositories lists the untracked, not-ignored directories
+// of the working tree that hold their own Git repository (a `.git` directory
+// or file), such as a clone made inside the checkout. Git never descends into
+// them, so their files are in no listing; this names them so they can be
+// reported. Paths are relative to repo, without a trailing slash.
+func ListUntrackedNestedRepositories(ctx context.Context, repo string) ([]string, error) {
+	args, err := scopedWorktreeArgs(ctx, repo, "ls-files", "-z", "--others", "--directory", "--no-empty-directory", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	entries, err := listBoundedWorktreePaths(newCmd(ctx, repo, "git", args...))
+	if err != nil {
+		return nil, err
+	}
+	var nested []string
+	for _, entry := range entries {
+		dir, ok := strings.CutSuffix(entry, "/")
+		if !ok || dir == "" {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(dir), ".git")); err == nil {
+			nested = append(nested, dir)
+		}
+	}
+	return nested, nil
 }
 
 // ListIgnoredWorktreeFiles lists the untracked working-tree files Git's exclude

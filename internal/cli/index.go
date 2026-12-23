@@ -41,6 +41,9 @@ type indexResponse struct {
 	Warnings        []sem.ProviderWarning  `json:"warnings"`
 	PartialFailures []sem.PartialFailure   `json:"partial_failures"`
 	Completeness    sem.CompletenessReport `json:"completeness"`
+	// SkippedPaths counts and lists, by reason, the committed paths the graph
+	// leaves out, including those with no partial failure of their own.
+	SkippedPaths sem.SkipReport `json:"skipped_paths"`
 }
 
 func runIndex(ctx context.Context, opts Options, args []string) error {
@@ -156,6 +159,10 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		PartialFailures: partialFailures,
 		Completeness:    header.Completeness,
 	}
+	response.SkippedPaths, err = sem.CommittedSkipReport(ctx, repo, snapOptions, partialFailures)
+	if err != nil {
+		return fmt.Errorf("list skipped paths: %w", err)
+	}
 	if health {
 		return writeHealth(opts.Stdout, response, outputText, flags.Force)
 	}
@@ -240,6 +247,19 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 				code = "unknown"
 			}
 			fmt.Fprintf(w, "      %s (%s)\n", label, code)
+		}
+		if remaining := n - len(shown); remaining > 0 {
+			fmt.Fprintf(w, "      %d more — run with --format json for the rest\n", remaining)
+		}
+	}
+	if n := r.SkippedPaths.Total; n > 0 {
+		fmt.Fprintf(w, "  %d path(s) skipped%s:\n", n, skipReasonCounts(r.SkippedPaths))
+		shown := r.SkippedPaths.Paths
+		if len(shown) > indexTextPartialFailures {
+			shown = shown[:indexTextPartialFailures]
+		}
+		for _, skipped := range shown {
+			fmt.Fprintf(w, "      %s (%s)\n", termsafe.Line(skipped.Path), termsafe.Line(skipped.Reason))
 		}
 		if remaining := n - len(shown); remaining > 0 {
 			fmt.Fprintf(w, "      %d more — run with --format json for the rest\n", remaining)
