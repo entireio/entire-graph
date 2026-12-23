@@ -253,6 +253,47 @@ public class Use extends Box {
 }
 
 #[test]
+fn java_shadows_preserve_receiver_packages() {
+    check_field_owners(
+        "Java",
+        &[
+            (
+                "a/Worker.java",
+                "package a; public class Worker<T> { public void hit() {} }",
+            ),
+            (
+                "b/Worker.java",
+                "package b; public class Worker { public void hit() {} }",
+            ),
+            (
+                "b/Use.java",
+                r#"package b;
+class Use {
+    Worker item;
+    void lambda() { run((a.Worker item) -> item.hit()); }
+    void generic() { run((a . Worker<String> item) -> { item.hit(); }); }
+    void caught() { try { run(); } catch (a.Worker item) { item.hit(); } }
+    void after() { run((a.Worker item) -> {}); item.hit(); }
+    void unknown() { run((missing.Worker item) -> item.hit()); }
+    void inferred() { var item = new a . Worker<>(); item.hit(); }
+    void local() { a.Worker item = get(); item.hit(); }
+    void loop() { for (a.Worker item : items) { item.hit(); } }
+}"#,
+            ),
+        ],
+        &[
+            ("after", "b/Worker.java"),
+            ("caught", "a/Worker.java"),
+            ("generic", "a/Worker.java"),
+            ("inferred", "a/Worker.java"),
+            ("lambda", "a/Worker.java"),
+            ("local", "a/Worker.java"),
+            ("loop", "a/Worker.java"),
+        ],
+    );
+}
+
+#[test]
 fn csharp_field_chains_and_inherited_receivers_use_the_declaring_namespace() {
     check_field_owners(
         "C#",
@@ -699,12 +740,14 @@ fn java_and_cpp_fields_yield_to_untyped_locals() {
         &[(
             "Job.java",
             r#"
+package pkg;
 class Worker { void hit(){} }
 class Wrong { void hit(){} }
 class Job {
     Worker client;
     void factory_unknown(){ var client = service.Wrong(); client.hit(); }
     void qualified(){ var client = new pkg.Wrong(); client.hit(); }
+    void qualified_unknown(){ var client = new missing.Wrong(); client.hit(); }
     void shadow_unknown(Wrong other){ var client = other; client.hit(); }
     void lambda_unknown(){ items.forEach(client -> client.hit()); }
     void inferred_unknown(){ items.forEach((item, client) -> { client.hit(); }); }

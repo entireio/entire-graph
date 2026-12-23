@@ -353,7 +353,7 @@ pub(super) fn scoped_locals(
         (?: ^ | [;{}] ) \s*
         (?:(?:final|const|constexpr|consteval|static|volatile|mutable|thread_local|inline|extern|register|struct|class|typename|unsigned|signed) \s+)*
         (?:[A-Za-z_]\w* \s* :: \s*)*
-        (auto | var | decltype\s*\(\s*auto\s*\) | [A-Z][A-Za-z_0-9]*)
+        (auto | var | decltype\s*\(\s*auto\s*\) | (?:[A-Za-z_]\w*\s*\.\s*)*[A-Z][A-Za-z_0-9]*)
         (?:\s* <[^<>;{}()]*>)? (?:\s+ (?:const|volatile))?
         (?:\s* [*&]+ \s* | \s+) ([A-Za-z_][A-Za-z_0-9]*) \s*
         (?: ; | \( | \{ | =[^=] )
@@ -361,13 +361,13 @@ pub(super) fn scoped_locals(
           \( (?: [^(){}] | \([^(){}]*\) )* \) \s* (?: mutable \s*)? \{ )
     ");
     let constructor = if language == "Java" {
-        re!(r"^\s*=\s*new\s+(?:\w+\.)*([A-Z]\w*)\s*\(")
+        re!(r"^\s*=\s*new\s+((?:\w+\s*\.\s*)*[A-Z]\w*)\s*(?:<[^<>;{}()]*>\s*)?\(")
     } else {
         re!(r"^\s*=\s*(?:new\s+)?(?:\w+::)*([A-Z]\w*)\s*[(\{]")
     };
     let header_binding = re!(r"(?x)
         (?: [(,] ) \s* (?:(?:final|const|volatile)\s+)* (?:\w+\s*::\s*)*
-        (auto|var|[A-Z]\w*) (?:\s* <[^<>;{}()]*>)? (?:\s+ (?:const|volatile))?
+        (auto|var|(?:\w+\s*\.\s*)*[A-Z]\w*) (?:\s* <[^<>;{}()]*>)? (?:\s+ (?:const|volatile))?
         (?:\s* [*&]+ \s* | \s+) ([A-Za-z_]\w*) \s*
     ");
     let deduced_type =
@@ -406,7 +406,9 @@ pub(super) fn scoped_locals(
                 }
                 let name = param.get(2).unwrap();
                 let ty = &param[1];
-                if !scope_all && !methods.contains_key(name.as_str()) {
+                if (language != "Java" && ty.contains('.'))
+                    || (!scope_all && !methods.contains_key(name.as_str()))
+                {
                     continue;
                 }
                 let entries = shadows.entry(name.as_str().to_owned()).or_default();
@@ -419,7 +421,7 @@ pub(super) fn scoped_locals(
                     ty: if deduced_type(ty) {
                         String::new()
                     } else {
-                        ty.to_owned()
+                        ty.split_whitespace().collect()
                     },
                     source: Source::Local,
                 });
@@ -429,7 +431,7 @@ pub(super) fn scoped_locals(
         let ty = c.get(1).unwrap().as_str();
         let name = c.get(2).unwrap().as_str();
         let keyword = |word: &str| matches!(word, "NULL" | "TRUE" | "FALSE" | "return");
-        if keyword(ty) || keyword(name) {
+        if keyword(ty) || keyword(name) || (language != "Java" && ty.contains('.')) {
             continue;
         }
         let parameter = matches!(methods.get(name), Some((_, Source::Parameter)));
@@ -461,7 +463,7 @@ pub(super) fn scoped_locals(
             }
             entries.push(Shadow {
                 range: pos..block.len(),
-                ty: ty.to_owned(),
+                ty: ty.split_whitespace().collect(),
                 source: Source::Local,
             });
             continue;

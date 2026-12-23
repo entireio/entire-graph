@@ -577,7 +577,7 @@ impl<'a> Calls<'a> {
                             .or_default()
                             .push(variables::Shadow {
                                 range: p.range.start - offset..p.range.end - offset,
-                                ty: hierarchy::last_segment(&ty).to_owned(),
+                                ty: ty.split_whitespace().collect(),
                                 source: Source::Parameter,
                             });
                     }
