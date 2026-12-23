@@ -1,0 +1,23 @@
+<task-notification>
+<task-id>bqpe4m2nc</task-id>
+<tool-use-id>toolu_01CviZRpmutPmqM5HSpgfJoN</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/bqpe4m2nc.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and review agents on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bwozrswpm</task-id>
+<tool-use-id>toolu_01LoycP3cCpjFjSzRcfDCWwT</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/bwozrswpm.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and review result output" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+A cold reviewer returned trail #3459 with one finding, `01MAJGYR8XAF09PB0BKSHJ1H4Y` (read it with `entire trail finding show`). Your change drops a correct edge: a function declared inside a TypeScript `declare global { ... }` block is global, but `unbound_visible` decides visibility per file, so once the file counts as a module (any top-level `import`/`export`) none of its functions are visible from other files. `main` links these; the branch does not. Cases: `export {}; declare global { function globalFn(): void }` in a `.d.ts` called from `app.ts`; `declare global` inside an ordinary module `.ts`; the same called from a classic `.js`. Control that must stay: a plain script `.d.ts` with `declare function ambientFn`.
+
+Fix it in one round: decide visibility for a declaration inside `declare global` (and, if the engine can see them, `declare module` augmentations of the global scope and assignments such as `globalThis.x = function` / `window.x =` only if `main` linked them; do not add new edges `main` did not emit) by where the declaration sits, not by its file. Add those cases to your Rust test so each fails without the fix, keep every existing negative case, regenerate goldens only if a line changes and explain it. Merge `origin/main` only if the branch conflicts (rerere off, no rebase, no force-push). Push, wait for CI (poll at most once a minute), resolve the finding with the commit. Do not run `rerun-review`; do not start another round. Reply in under 25 lines: the fix, the tests, the head, CI, open findings, and `entire trail sessions 3459`.
