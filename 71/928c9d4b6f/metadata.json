@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "71928c9d4b6f",
+  "strategy": "manual-commit",
+  "branch": "codex/3470-exit-codes",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "bench/locate/doccomment_bench.py",
+    "bench/locate/replay_qualify.py",
+    "bench/locate/test_review_guards.py",
+    "scripts/compare-search-ranking.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/71/928c9d4b6f/0/metadata.json",
+      "transcript": "/71/928c9d4b6f/0/full.jsonl",
+      "compact_transcript": "/71/928c9d4b6f/0/transcript.jsonl",
+      "content_hash": "/71/928c9d4b6f/0/content_hash.txt",
+      "prompt": "/71/928c9d4b6f/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 48,
+    "cache_creation_tokens": 28713,
+    "cache_read_tokens": 9032663,
+    "output_tokens": 11663,
+    "api_call_count": 24
+  },
+  "redaction": {
+    "replacements": 20,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 18,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "2f59be8cf3b2a1da4990d07ab1dd1c2a58f655f9"
+  ]
+}
