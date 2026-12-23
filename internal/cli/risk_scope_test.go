@@ -276,3 +276,138 @@ func TestTestScopedSymbolIDsRequiresScopeEvidence(t *testing.T) {
 		t.Fatalf("ids = %v, want only scoped", ids)
 	}
 }
+
+// rustTestHelperFiles reaches target through a helper twice: a production
+// function through a production helper (the control), and a #[test] through a
+// helper in its own #[cfg(test)] module, whose only resolved call stays inside
+// the module.
+var rustTestHelperFiles = map[string]string{
+	"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+	"src/lib.rs": `pub fn target(x: i32) -> i32 {
+    x + 1
+}
+
+fn prod_helper() -> i32 {
+    target(7)
+}
+
+pub fn prod_indirect() -> i32 {
+    prod_helper()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup() -> i32 {
+        target(5)
+    }
+
+    #[test]
+    fn indirect_test() {
+        assert_eq!(setup(), 6);
+    }
+}
+`,
+}
+
+// Test code is a matter of where a function is declared, not what it calls: a
+// #[test] that reaches the changed symbol only through a helper in its own
+// #[cfg(test)] module is a test caller, and the helper is test code that is
+// never recommended as a test to run. The production chain stays production.
+func TestRiskCountsRustTestsReachedThroughTestHelpers(t *testing.T) {
+	repo := newRiskScopeRepo(t, rustTestHelperFiles)
+	commitRiskScopeChange(t, repo, map[string]string{"src/lib.rs": strings.Replace(rustTestHelperFiles["src/lib.rs"], "x + 1", "x + 1 + 0", 1)})
+	report := riskJSON(t, repo)
+	if len(report.Entries) != 1 || report.Entries[0].Name != "target" {
+		t.Fatalf("entries = %#v", report.Entries)
+	}
+	evidence := report.Entries[0].Evidence
+	if evidence.DirectCallers != 1 || evidence.TransitiveCallers != 1 || evidence.TestCallers != 2 {
+		t.Fatalf("direct=%d transitive=%d tests=%d, want 1, 1 and 2: %#v", evidence.DirectCallers, evidence.TransitiveCallers, evidence.TestCallers, evidence)
+	}
+	if got := endpointNames(evidence.TopCallers); !slices.Equal(got, []string{"prod_helper", "prod_indirect"}) {
+		t.Errorf("production callers = %q", got)
+	}
+	if got := endpointNames(evidence.TopTestCallers); !slices.Equal(got, []string{"indirect_test", "setup"}) {
+		t.Errorf("test callers = %q", got)
+	}
+	if !slices.Equal(report.RecommendedTests, []string{"src/lib.rs"}) {
+		t.Errorf("recommended tests = %q", report.RecommendedTests)
+	}
+}
+
+func TestRustTestsReachedThroughTestHelpersInNeighborsAndImpact(t *testing.T) {
+	repo := newRiskScopeRepo(t, rustTestHelperFiles)
+	for _, mode := range [][]string{{"--head"}, {}} {
+		text, err := runCLIInRepo(t, repo, append([]string{"neighbors", "--symbol", "target", "--direction", "in", "--format", "agent"}, mode...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		production, tests, found := strings.Cut(text, "Test callers:")
+		if !found || strings.Contains(production, "setup") || !strings.Contains(tests, "setup") || !strings.Contains(production, "prod_helper") {
+			t.Fatalf("%v neighbors did not list the test helper as test code:\n%s", mode, text)
+		}
+		text, err = runCLIInRepo(t, repo, append([]string{"neighbors", "--symbol", "target", "--direction", "in", "--format", "agent", "--exclude-tests"}, mode...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(text, "setup") || !strings.Contains(text, "prod_helper") {
+			t.Fatalf("%v neighbors --exclude-tests kept test code or lost a caller:\n%s", mode, text)
+		}
+
+		out, err := runCLIInRepo(t, repo, append([]string{"impact", "--symbol", "target", "--format", "json"}, mode...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var response impactResponse
+		if err := json.Unmarshal([]byte(out), &response); err != nil {
+			t.Fatal(err)
+		}
+		if response.Callers.Direct != 2 || response.Callers.Transitive != 2 || response.Callers.Tests != 2 || response.Callers.TestsDirect != 1 {
+			t.Fatalf("%v impact callers: direct=%d transitive=%d tests=%d tests_direct=%d", mode, response.Callers.Direct, response.Callers.Transitive, response.Callers.Tests, response.Callers.TestsDirect)
+		}
+		for _, entry := range response.Callers.Entries {
+			name := entry.Endpoint.Name
+			if want := name == "indirect_test" || name == "setup"; entry.Endpoint.Test != want {
+				t.Errorf("%v impact %s test = %v", mode, name, entry.Endpoint.Test)
+			}
+			if want := name == "setup"; entry.Endpoint.TestSupport != want {
+				t.Errorf("%v impact %s test_support = %v", mode, name, entry.Endpoint.TestSupport)
+			}
+		}
+		text, err = runCLIInRepo(t, repo, append([]string{"impact", "--symbol", "target"}, mode...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		callers, rest, _ := strings.Cut(text, "Tests (1) — run these after editing:")
+		tests, helpers, _ := strings.Cut(rest, "Test helpers (1)")
+		if !strings.Contains(callers, "prod_indirect") || strings.Contains(callers, "indirect_test (") || strings.Contains(callers, "setup") ||
+			!strings.Contains(tests, "indirect_test") || strings.Contains(tests, "setup (") || !strings.Contains(helpers, "setup") {
+			t.Fatalf("%v impact text did not separate tests, test helpers and callers:\n%s", mode, text)
+		}
+		text, err = runCLIInRepo(t, repo, append([]string{"impact", "--symbol", "target", "--exclude-tests"}, mode...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(text, "indirect_test") || strings.Contains(text, "setup") || !strings.Contains(text, "2 production callers") {
+			t.Fatalf("%v impact --exclude-tests:\n%s", mode, text)
+		}
+	}
+}
+
+func TestTestScopedSymbolIDsSeparatesTestSupport(t *testing.T) {
+	file := "repo:file:src/lib.rs"
+	relations := []sem.RelationRecord{
+		{FromID: "helper", ToID: file, Type: "TESTS", Evidence: []sem.Evidence{{Kind: sem.TestSupportEvidenceKind}}},
+		{FromID: "test", ToID: file, Type: "TESTS", Evidence: []sem.Evidence{{Kind: sem.TestScopeEvidenceKind}}},
+		{FromID: "test", ToID: "target", Type: "TESTS", Evidence: []sem.Evidence{{Kind: sem.TestScopeEvidenceKind}, {Kind: "call_site"}}},
+	}
+	ids := sem.TestScopedSymbolIDs(relations)
+	if len(ids) != 2 || ids["helper"] || !ids["test"] {
+		t.Fatalf("ids = %v, want helper as support (false) and test as a test (true)", ids)
+	}
+	if !sem.IsTestSupportRelation(relations[0]) || sem.IsTestSupportRelation(relations[1]) || sem.IsTestSupportRelation(relations[2]) {
+		t.Fatal("IsTestSupportRelation must match only the support marker")
+	}
+}

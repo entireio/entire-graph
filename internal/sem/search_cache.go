@@ -83,7 +83,8 @@ import (
 // v56 retires false calls to shadowed JavaScript and TypeScript imports.
 // v57 includes corrected Go dispatch paths and the TESTS feature in the header.
 // v58 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules.
-const searchSnapshotCacheVersion = "search-snapshot-v58-" + IdentityRevision
+// v59 marks every function in a Rust #[cfg(test)] module as a test or test support.
+const searchSnapshotCacheVersion = "search-snapshot-v59-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`

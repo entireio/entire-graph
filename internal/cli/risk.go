@@ -506,7 +506,7 @@ func collectAffectedTests(impact impactResponse) []string {
 	seen := map[string]bool{}
 	collect := func(section impactSection) {
 		for _, item := range section.Entries {
-			if endpointIsTest(item.Endpoint) {
+			if endpointIsTest(item.Endpoint) && !item.Endpoint.TestSupport {
 				seen[item.Endpoint.FilePath] = true
 			}
 		}
@@ -583,7 +583,7 @@ func writeRiskText(out io.Writer, report riskReport) error {
 				fmt.Fprintf(out, "    - %s:%d  %s\n", caller.FilePath, caller.StartLine, caller.Name)
 			}
 			if entry.Evidence.TestCallers > 0 {
-				fmt.Fprintf(out, "  Tests that call it (not counted as callers): %d\n", entry.Evidence.TestCallers)
+				fmt.Fprintf(out, "  Test code that calls it (not counted as callers): %d\n", entry.Evidence.TestCallers)
 				for _, caller := range entry.Evidence.TopTestCallers {
 					fmt.Fprintf(out, "    - %s:%d  %s\n", caller.FilePath, caller.StartLine, caller.Name)
 				}

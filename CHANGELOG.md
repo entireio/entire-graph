@@ -246,8 +246,13 @@ auto-generated notes on
   `neighbors` lists them under `Test callers`, `impact` under `Tests`, and
   both drop them with `--exclude-tests`. JSON endpoints carry `test: true`.
   Rust functions inside a `#[cfg(test)]` module and files named `*_tests.rs`
-  or `*_test.rs` are now tests. In the full profile they get `TESTS` edges
-  with `test_scope` evidence to the code they call through resolved calls.
+  or `*_test.rs` are now test code, whatever they call. In the full profile
+  each function in such a module gets a `TESTS` edge to its file: `test_scope`
+  evidence for a `#[test]`-style function, `test_support` for any other, such
+  as a setup helper. A test also gets `test_scope` `TESTS` edges to the code
+  it calls through resolved calls. A test that reaches a symbol only through a
+  helper is a test caller, and the helper is listed under `Test helpers`
+  (`test_support: true` in JSON), never as a test to run.
 - `diff` dependent counts only include references from the changed entity's
   language family. A TypeScript `parse()` no longer counts as a dependent of a
   Rust `parse()`.

@@ -90,7 +90,9 @@ Listing a benchmark does not run it.
 It follows calls through shared helpers and always expands the focus.
 `--exclude-tests` skips test paths and test sources. Containment, co-change and similarity cannot bridge two paths.
 A test is a symbol in a conventional test path or a `TESTS` source. In Rust
-this includes functions in a `#[cfg(test)]` module and `*_tests.rs` files.
+this includes functions in a `#[cfg(test)]` module and `*_tests.rs` files. A
+function in a `#[cfg(test)]` module without a test attribute is test support:
+test code, listed under `Test helpers`, never recommended as a test to run.
 `neighbors` and the depth-one and depth-two `impact` overview use the same rule
 to list tests apart from production callers.
 A missing path never proves a change is safe.

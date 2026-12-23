@@ -60,6 +60,10 @@ type neighborEndpoint struct {
 	// TESTS relation marks (a Rust #[cfg(test)] module). Callers that are tests
 	// are listed apart from production callers and dropped by --exclude-tests.
 	Test bool `json:"test,omitempty"`
+	// TestSupport marks test code that is not itself a test, such as a helper
+	// in a Rust #[cfg(test)] module: listed with the tests, never recommended
+	// as one to run.
+	TestSupport bool `json:"test_support,omitempty"`
 }
 
 type neighborEdge struct {
@@ -571,11 +575,13 @@ func endpointForFile(file sem.FileRecord) neighborEndpoint {
 }
 
 // markTestScopedEndpoints flags symbols that are test code by scope, which a
-// path check cannot see. See sem.TestScopedSymbolIDs.
+// path check cannot see, and which of them are test support rather than tests.
+// See sem.TestScopedSymbolIDs.
 func markTestScopedEndpoints(endpoints map[string]neighborEndpoint, relations []sem.RelationRecord) {
-	for id := range sem.TestScopedSymbolIDs(relations) {
+	for id, test := range sem.TestScopedSymbolIDs(relations) {
 		if endpoint, ok := endpoints[id]; ok {
 			endpoint.Test = true
+			endpoint.TestSupport = !test
 			endpoints[id] = endpoint
 		}
 	}

@@ -6,13 +6,20 @@ import (
 )
 
 // TestScopeEvidenceKind is the evidence kind on a TESTS relation whose source
-// is test code by its enclosing scope rather than by its file path: a Rust
-// function inside a #[cfg(test)] module, in a file such as src/lib.rs.
+// is a test by its enclosing scope rather than by its file path: a Rust
+// #[test] function inside a #[cfg(test)] module, in a file such as src/lib.rs.
 const TestScopeEvidenceKind = "test_scope"
 
+// TestSupportEvidenceKind marks the source of a TESTS relation as test-support
+// code by scope: any other function in a #[cfg(test)] module, such as a setup
+// helper. It is test code, never a production caller, but not a test to run,
+// so a relation carrying it never makes its source a covering test.
+const TestSupportEvidenceKind = "test_support"
+
 // TestScopedSymbolIDs returns the symbols that test-scope TESTS relations mark
-// as test code. Path conventions cannot see them, so callers that separate
-// tests from production code combine this set with IsConventionalTestPath.
+// as test code, true for a test and false for test-support code. Path
+// conventions cannot see them, so callers that separate tests from production
+// code combine this set with IsConventionalTestPath.
 func TestScopedSymbolIDs(relations []RelationRecord) map[string]bool {
 	ids := map[string]bool{}
 	for _, relation := range relations {
@@ -20,13 +27,20 @@ func TestScopedSymbolIDs(relations []RelationRecord) map[string]bool {
 			continue
 		}
 		for _, evidence := range relation.Evidence {
-			if evidence.Kind == TestScopeEvidenceKind {
-				ids[relation.FromID] = true
+			if evidence.Kind == TestScopeEvidenceKind || evidence.Kind == TestSupportEvidenceKind {
+				ids[relation.FromID] = ids[relation.FromID] || evidence.Kind == TestScopeEvidenceKind
 				break
 			}
 		}
 	}
 	return ids
+}
+
+// IsTestSupportRelation reports a TESTS relation that only marks its source as
+// test-support code. It names no test, so consumers looking for tests to run
+// skip it.
+func IsTestSupportRelation(relation RelationRecord) bool {
+	return relation.Type == "TESTS" && len(relation.Evidence) > 0 && relation.Evidence[0].Kind == TestSupportEvidenceKind
 }
 
 // IsConventionalTestPath identifies file endpoints omitted by --exclude-tests.

@@ -296,7 +296,9 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 		// an unrelated edge omitted by the cap or the ancestor filter.
 		testIDs := map[string]string{}
 		for _, relation := range relations {
-			if relation.Type == "TESTS" && testIDs[relation.FromID] == "" {
+			// A TESTS edge onto a file is a scope marker (a Rust #[cfg(test)]
+			// function and its file): it names no returned unit a test exercises.
+			if relation.Type == "TESTS" && !strings.Contains(relation.ToID, ":file:") && testIDs[relation.FromID] == "" {
 				testIDs[relation.FromID] = relation.ToID
 			}
 		}

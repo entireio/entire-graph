@@ -158,6 +158,10 @@ func indexImpactPaths(ctx context.Context, snapshot sem.ProviderSnapshot, exclud
 		}
 		// Mark even unconventional test locations before the walk. A CALLS
 		// edge can reach the same test before its TESTS edge does.
+		// A test-support marker names test code, not a test to run.
+		if sem.IsTestSupportRelation(edge) {
+			continue
+		}
 		if edge.Type == "TESTS" {
 			g.tests[edge.FromID] = true
 		}
