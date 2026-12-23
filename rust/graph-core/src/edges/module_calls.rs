@@ -909,6 +909,53 @@ end
     }
 
     #[test]
+    fn elixir_trailing_block_is_one_argument_even_with_a_pipeline() {
+        let client = r#"defmodule Client do
+  def run() do
+    Lib.wrap() do
+      :ok
+    end
+  end
+  def piped(x) do
+    x |> Lib.wrap() do
+      :ok
+    end
+  end
+  def inline(), do: Lib.wrap(do: :ok)
+  def empty(), do: Lib.wrap()
+end
+"#;
+        let lib = r#"defmodule Lib do
+  def wrap(), do: :empty
+  def wrap(opts), do: opts
+  def wrap(x, opts), do: {x, opts}
+end
+"#;
+        for full in [false, true] {
+            let (inv, rows) = fixture("Elixir", full, &[("client.ex", client), ("lib.ex", lib)]);
+            for (owner, line) in [
+                (":Client.run", 3),
+                (":Client.piped", 4),
+                (":Client.inline", 3),
+                (":Client.empty", 2),
+            ] {
+                let expected = &inv.files[1]
+                    .symbols
+                    .iter()
+                    .find(|s| s.start_line == line)
+                    .unwrap()
+                    .id;
+                let calls: Vec<_> = rows
+                    .iter()
+                    .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(owner))
+                    .map(|r| &r.to_id)
+                    .collect();
+                assert_eq!(calls, [expected], "{owner}, full={full}");
+            }
+        }
+    }
+
+    #[test]
     fn elixir_default_argument_arity_selects_the_right_declaration() {
         let (inv, rows) = fixture("Elixir",true,&[
             ("client.ex","defmodule Client do\n def run(), do: Lib.ping(1)\n def both(), do: Lib.ping(1,2)\nend\n"),
