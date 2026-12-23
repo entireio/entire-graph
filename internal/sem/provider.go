@@ -54,6 +54,9 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 34: shortened Pascal classes with modifiers no longer capture
+	// later declarations as members, changing their containers and IDs.
+	//
 	// Revision 31: Pascal declaration IDs include their enclosing types.
 	//
 	// Revision 19: the Rust preview now uses the same quoted and unnamed
@@ -140,7 +143,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "31"
+	IdentityRevision     = "34"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)

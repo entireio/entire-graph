@@ -362,10 +362,25 @@ fn parameter_types(ts: &[Token]) -> Vec<(usize, String)> {
     params
 }
 
+// Class modifiers precede the optional ancestor list. The declaration
+// scanner and the resolver must agree on where that list can start.
+fn type_prefix_end(ts: &[Token], i: usize) -> usize {
+    if ts.get(i).is_some_and(|t| t.is("class"))
+        && ts
+            .get(i + 1)
+            .is_some_and(|t| t.is("abstract") || t.is("sealed"))
+    {
+        i + 1
+    } else {
+        i
+    }
+}
+
 // A base list contains type names, not nested parentheses or declarations.
 // Stop at the first invalid delimiter so malformed adjacent headers cannot
 // each rescan the rest of the file while counting enclosing blocks.
 fn type_header_end(ts: &[Token], i: usize) -> Option<usize> {
+    let i = type_prefix_end(ts, i);
     if !ts.get(i + 1).is_some_and(|t| t.is("(")) {
         return Some(i);
     }

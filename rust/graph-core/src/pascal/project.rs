@@ -147,9 +147,9 @@ impl<'a> Project<'a> {
             let interface = (start < boundary).then_some(public_count);
             let block = &ts[start..end];
             if self.full && class.kind == "class" {
-                if let Some(open) = base_start(block) {
+                if let Some(mut first) = base_start(block) {
                     let name =
-                        self.base_name(class, declared_name(block, &mut (open + 2)).to_lowercase());
+                        self.base_name(class, declared_name(block, &mut first).to_lowercase());
                     if let Some(base) = self
                         .visible(&f.path, &imports, &name, interface)
                         .filter(|s| s.kind == "class")
@@ -461,9 +461,8 @@ impl<'a> Project<'a> {
                 }
                 "class" | "interface" | "record" => {
                     local_types.insert(s.qualified_name.to_lowercase());
-                    if let Some(open) = base_start(block).filter(|_| self.full) {
+                    if let Some(mut j) = base_start(block).filter(|_| self.full) {
                         let interface = (start < boundary).then_some(public_count);
-                        let mut j = open + 2;
                         while j < block.len() && block[j].ident() {
                             let site = block[j];
                             let name =
@@ -874,9 +873,16 @@ fn statement_ends(ts: &[Token]) -> Vec<usize> {
 }
 
 fn base_start(ts: &[Token]) -> Option<usize> {
-    let at = ts.iter().position(|t| t.is("="))? + 1;
+    let mut at = ts.iter().position(|t| t.is("="))? + 1;
+    if ts.get(at)?.is("packed") {
+        at += 1;
+    }
     let kind = ts.get(at)?;
-    ((kind.is("class") || kind.is("interface")) && ts.get(at + 1)?.is("(")).then_some(at)
+    if !kind.is("class") && !kind.is("interface") {
+        return None;
+    }
+    let open = type_prefix_end(ts, at) + 1;
+    ts.get(open)?.is("(").then_some(open + 1)
 }
 
 fn implementation_start(ts: &[Token]) -> usize {

@@ -1891,3 +1891,118 @@ begin View.Worker.Run; View.Service.Check; View.Hidden.Hide; end.";
         assert_eq!(calls, expected, "full={full}");
     }
 }
+
+#[test]
+fn modified_class_headers_keep_bases_interfaces_and_inherited_calls() {
+    let base = r"unit Base; interface
+type TBase<T> = class procedure Run; end;
+     ITask = interface end;
+implementation end.";
+    for header in ["class abstract", "class SeAlEd", "packed class"] {
+        let source = format!(
+            r"unit Child; interface uses Base;
+type TChild = {header}(Base.TBase<Integer>, ITask)
+    procedure Test;
+  end;
+implementation
+procedure TChild.Test; begin Run; inherited Run; end;
+end."
+        );
+        let mut inv = workspace(&[("base.pas", base), ("child.pas", &source)]);
+        for full in [false, true] {
+            inv.full = full;
+            for kind in ["INHERITS", "EXTENDS", "IMPLEMENTS", "CALLS"] {
+                let expected = match kind {
+                    _ if !full => vec![],
+                    "CALLS" => vec![("TChild.Test".into(), "TBase.Run".into()); 2],
+                    "IMPLEMENTS" => vec![("TChild".into(), "ITask".into())],
+                    _ => vec![("TChild".into(), "TBase".into())],
+                };
+                assert_eq!(links(&inv, kind), expected, "{header} {kind} full={full}");
+            }
+        }
+        let child = inv.files[1]
+            .symbols
+            .iter()
+            .find(|s| s.name == "TChild")
+            .unwrap();
+        assert_eq!(
+            child.signature,
+            format!("TChild = {header}(Base.TBase<Integer>, ITask)")
+        );
+    }
+}
+
+#[test]
+fn modified_nested_aliases_and_baseless_classes_keep_their_header_boundaries() {
+    let source = r"program App;
+type TBase = class procedure Run; end;
+     TOuter = class
+       type TInner = class sealed(TBase);
+       procedure Test;
+     end;
+     TPlain = class abstract
+       procedure Other(A: TBase);
+     end;
+procedure TOuter.Test;
+var Inner: TOuter.TInner;
+begin Inner.Run; end;
+begin end.";
+    let inv = workspace(&[("app.dpr", source)]);
+    assert_eq!(
+        links(&inv, "EXTENDS"),
+        [("TOuter.TInner".into(), "TBase".into())]
+    );
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [("TOuter.Test".into(), "TBase.Run".into())]
+    );
+    let plain = inv.files[0]
+        .symbols
+        .iter()
+        .find(|s| s.name == "TPlain")
+        .unwrap();
+    assert_eq!(plain.signature, "TPlain = class abstract");
+    for modifier in ["abstract", "sealed"] {
+        let broken = format!("class {modifier} ( TBase; X = class ( TSecond )");
+        let ts = tokens(&broken).collect::<Vec<_>>();
+        assert_eq!(type_header_end(&ts, 0), None);
+    }
+}
+
+#[test]
+fn shortened_modified_classes_do_not_capture_later_unit_declarations() {
+    let mut baseline = None;
+    for suffix in ["sealed(TBase) end;", "sealed(TBase);", "abstract(TBase);"] {
+        let source = format!(
+            r"unit U;
+interface
+type TBase = class end;
+     TChild = class {suffix}
+     TOther = class procedure Work; end;
+procedure Start;
+implementation
+procedure TOther.Work; begin end;
+procedure Start; begin end;
+end."
+        );
+        let inv = workspace(&[("u.pas", &source)]);
+        let ids = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (s.id.clone(), s.container_id.clone()))
+            .collect::<Vec<_>>();
+        assert!(ids
+            .iter()
+            .any(|(id, owner)| id.ends_with(":method:TOther.Work")
+                && owner.ends_with(":class:TOther")));
+        assert!(ids
+            .iter()
+            .any(|(id, owner)| id.ends_with(":procedure:Start") && owner.ends_with(":unit:U")));
+        assert_eq!(
+            baseline.get_or_insert_with(|| ids.clone()),
+            &ids,
+            "{suffix}"
+        );
+    }
+}
