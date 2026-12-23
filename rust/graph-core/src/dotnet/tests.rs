@@ -565,3 +565,96 @@ fn vb_partial_types_do_not_merge_across_projects_or_without_partial() {
         assert!(edges.is_empty(), "{edges:?}");
     }
 }
+
+#[test]
+fn partial_handlers_prefer_implementations_without_merging_overloads() {
+    for (lang, declaration, implementation, unrelated) in [
+        (
+            "C#",
+            "partial class View { partial void Save(); }",
+            "partial class View { partial void Save() {} }",
+            "partial class View { partial void Save(int n) {} }",
+        ),
+        (
+            VB,
+            "Partial Class View\nPartial Private Sub Save()\nEnd Sub\nEnd Class",
+            "Class View\nPrivate Sub Save()\nEnd Sub\nEnd Class",
+            "Class View\nPrivate Sub Save(n As Integer)\nEnd Sub\nEnd Class",
+        ),
+    ] {
+        for reverse in [false, true] {
+            for (body, resolved) in [(implementation, true), (unrelated, false)] {
+                let mut parts = [("a", lang, declaration), ("b", lang, body)];
+                if reverse {
+                    parts.reverse();
+                }
+                let (inv, edges) = scan(&[
+                    parts[0],
+                    parts[1],
+                    (
+                        "ui.xaml",
+                        "XAML",
+                        r#"<Window x:Class="View" Click="Save"/>"#,
+                    ),
+                ]);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let calls: Vec<_> = edges.iter().filter(|e| e.kind == "CALLS").collect();
+                assert_eq!(
+                    calls.len(),
+                    usize::from(resolved),
+                    "{lang}: {:?} {:?} {calls:?}",
+                    inv.files[0].symbols,
+                    inv.files[1].symbols
+                );
+                if resolved {
+                    assert!(calls[0].to_id.contains(":b:"), "{calls:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn vb_ambiguous_import_stays_ambiguous_in_both_orders() {
+    for imports in ["A, B", "B, A"] {
+        let src =
+            format!("Imports {imports}\nModule Use\n Sub Main()\n Save()\n End Sub\nEnd Module");
+        let (inv,edges) = scan(&[
+            ("A.vb",VB,"Namespace A\nModule Jobs\nSub Save()\nEnd Sub\nSub Save(i As Integer)\nEnd Sub\nEnd Module\nEnd Namespace"),
+            ("B.vb",VB,"Namespace B\nModule Tasks\nSub Save()\nEnd Sub\nEnd Module\nEnd Namespace"),
+            ("Main.vb", VB, &src),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(!edges.iter().any(|e| e.kind == "CALLS"), "{edges:?}");
+    }
+}
+
+#[test]
+fn csharp_raw_literals_do_not_move_following_types() {
+    let (inv, edges) = scan(&[
+        (
+            "App.cs",
+            "C#",
+            r####"namespace App {
+            class Data {
+                string label = """
+                  " } } namespace Fake { {
+                  """;
+            }
+            class View { void Save() {} }
+        }"####,
+        ),
+        (
+            "ui.xaml",
+            "XAML",
+            r#"<Window x:Class="App.View" Click="Save"/>"#,
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(
+        edges
+            .iter()
+            .any(|e| e.kind == "CALLS" && e.to_id.ends_with(":View.Save")),
+        "{edges:?}"
+    );
+}

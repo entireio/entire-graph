@@ -246,7 +246,8 @@ impl Scope {
                 if found.is_some() {
                     return None;
                 }
-                found = *s;
+                // An ambiguous imported name is a match, not a miss.
+                found = Some((*s)?);
             }
         }
         found

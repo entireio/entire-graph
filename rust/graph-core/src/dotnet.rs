@@ -102,6 +102,7 @@ impl<'a> Index<'a> {
         }
         let mut partials = HashSet::new();
         let mut vb_types = HashMap::<_, Vec<&Symbol>>::new();
+        let mut methods = HashMap::<_, Vec<(&Symbol, bool)>>::new();
         let needs_types = inv
             .files
             .iter()
@@ -135,10 +136,22 @@ impl<'a> Index<'a> {
             let source = String::from_utf8_lossy(&file.content);
             // Track file-scoped and nested namespaces at each symbol's
             // byte offset. Braces in comments and literals do not end a scope.
-            let mut tokens = re!(r#"(?xs)
-                //[^\n]* | /\*.*?\*/ | @"(?:""|[^"])*" | "(?:\\.|[^"\\])*" |
-                '(?:\\.|[^'\\])*' | \bnamespace\s+([\w.]+)\s*([;{]) | [}{]"#)
-            .captures_iter(&source)
+            let lexer = re!(r#"(?xs)
+                //[^\n]* | /\*.*?\*/ | @"(?:""|[^"])*" | "{3,} | "(?:\\.|[^"\\])*" |
+                '(?:\\.|[^'\\])*' | \bnamespace\s+([\w.]+)\s*([;{]) | [}{]"#);
+            let mut pos = 0;
+            let mut tokens = std::iter::from_fn(|| {
+                let token = lexer.captures_at(&source, pos)?;
+                pos = token.get(0)?.end();
+                // Raw strings allow quotes, braces and namespace keywords.
+                // Only a matching run of quotes closes the literal.
+                if token[0].starts_with("\"\"\"") {
+                    pos = source[pos..]
+                        .find(&token[0])
+                        .map_or(source.len(), |i| pos + i + token[0].len());
+                }
+                Some(token)
+            })
             .peekable();
             let mut prefix = String::new();
             let mut scopes = Vec::new();
@@ -205,6 +218,28 @@ impl<'a> Index<'a> {
                             .push(s);
                         continue;
                     }
+                    // Only C# partial methods and VB methods can be a
+                    // declaration/implementation pair. VB implementations
+                    // omit the Partial modifier.
+                    let partial = re!(r"(?i)\bpartial\b").is_match(&s.signature);
+                    if s.kind == "method" && (file.language == VB || partial) {
+                        let (name, declaration) = if file.language == VB {
+                            (key, re!(r"(?i)\bpartial\b.*\bsub\b").is_match(&s.signature))
+                        } else {
+                            let body = source
+                                .get(s.source_start_byte..s.source_end_byte)
+                                .unwrap_or("");
+                            (
+                                qualify(&prefix, &s.qualified_name),
+                                body.trim_end().ends_with(';') && !body.contains("=>"),
+                            )
+                        };
+                        methods
+                            .entry((project, file.language.as_str(), name))
+                            .or_default()
+                            .push((s, declaration));
+                        continue;
+                    }
                     if s.kind == "class"
                         && re!(r"(?i)\bpartial\b.*\bclass\b").is_match(&s.signature)
                         && !partials.insert((project, qualify(&prefix, &s.qualified_name)))
@@ -213,6 +248,32 @@ impl<'a> Index<'a> {
                     }
                 }
                 idx.insert(key, s);
+            }
+        }
+        for ((_, language, name), parts) in methods {
+            // Repeated names remain ambiguous unless there is exactly one
+            // matching declaration and one implementation.
+            let key = name.to_lowercase();
+            if let [(a, first_decl), (b, second_decl)] = parts.as_slice() {
+                let params = |s: &Symbol| {
+                    let args = s
+                        .signature
+                        .split_once('(')
+                        .map_or("", |(_, rest)| rest.split(')').next().unwrap_or(""));
+                    args.split_whitespace().collect::<String>().to_lowercase()
+                };
+                let matching = if language == VB {
+                    params(a) == params(b)
+                } else {
+                    a.signature_types.is_some() && a.signature_types == b.signature_types
+                };
+                if first_decl != second_decl && matching {
+                    idx.insert(key, if *first_decl { b } else { a });
+                    continue;
+                }
+            }
+            for (part, _) in parts {
+                idx.insert(key.clone(), part);
             }
         }
         for ((_, _, key), parts) in vb_types {
