@@ -353,6 +353,16 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         .captures_iter(src)
         .flat_map(|m| m.get(1).unwrap().as_bytes().split(|&b| b == b',').map(trim))
         .collect();
+    // Standalone maps can be exported next to arbitrary configuration.
+    // For shorthand fields, require a function binding or registration.
+    pattern!(
+        CALLABLE,
+        r"\b(?:function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|(?:\([^;{}]*\)|[\w$]+)\s*=>))"
+    );
+    let callables: HashSet<_> = CALLABLE
+        .captures_iter(src)
+        .filter_map(|m| m.get(1).or_else(|| m.get(2)).map(|v| v.as_bytes()))
+        .collect();
     let mut seen = HashSet::new();
     for root in ROOT.captures_iter(src).chain(EXPORTED.captures_iter(src)) {
         let m = root.get(0).unwrap();
@@ -424,7 +434,9 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
             let value = trim(&raw[cap.get(0).unwrap().end()..]);
             let eligible = if cap[2].is_empty() {
                 // Object shorthand forwards the field's own binding.
-                trim(raw) == key.as_bytes() && key.as_bytes()[0].is_ascii_lowercase()
+                trim(raw) == key.as_bytes()
+                    && key.as_bytes()[0].is_ascii_lowercase()
+                    && (!type_map || registered_type || callables.contains(key.as_bytes()))
             } else if &cap[2] == b"("
                 || value.starts_with(b"function")
                 || value.starts_with(b"async function")

@@ -199,7 +199,8 @@ fn graphql_constants_do_not_become_resolver_maps() {
     let parsed = parse(
         "user.resolvers.ts",
         "TypeScript",
-        b"export const Settings = { url: API_URL, now: Date.now };
+        b"const apiUrl = 'https://example.com';
+          export const Settings = { apiUrl, url: API_URL, now: Date.now };
           export const User = { id: userResolvers.id };
           const resolvers = { Post: { author: getAuthor } };",
     );
@@ -222,7 +223,7 @@ fn graphql_type_maps_in_shared_resolver_modules() {
         "resolvers/types.ts",
     ] {
         let parsed = parse(path, "TypeScript",
-            b"export const Settings = { url: API_URL, now: Date.now };\nexport const User = { posts, id: getId, name: user.name };");
+            b"const posts = async () => [];\nexport const Settings = { url: API_URL, now: Date.now };\nexport const User = { posts, id: getId, name: user.name };");
         let names = parsed
             .entities
             .iter()
