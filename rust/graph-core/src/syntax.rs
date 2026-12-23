@@ -5,6 +5,7 @@ use crate::model::*;
 pub(crate) mod c_family;
 mod extra;
 mod flow;
+pub(crate) mod go_dispatch;
 mod go_gap;
 pub(crate) mod go_values;
 mod groovy;

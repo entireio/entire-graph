@@ -50,7 +50,8 @@ fn populate(inv: &mut Inventory) {
 pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_only: bool) {
     let key = &inv.key;
     let full = inv.full;
-    let chunk = inv.files.len().div_ceil(workers.max(1)).max(1);
+    inv.workers = workers.clamp(1, 8);
+    let chunk = inv.files.len().div_ceil(inv.workers).max(1);
     std::thread::scope(|scope| {
         let mut tasks = Vec::new();
         for files in inv.files.chunks_mut(chunk) {
