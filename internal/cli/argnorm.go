@@ -178,9 +178,11 @@ func normalizeCommandArgs(command string, args []string) ([]string, error) {
 		// --format is the translated spelling for commands whose parser has no --format of its own.
 		takesValue := containsFlag(spec.values, name) || (name == "--format" && (spec.json == jsonViaBool || spec.json == jsonAlways))
 		if hasValue && !takesValue {
-			// Splitting would turn the value into a stray positional, which query would then
-			// read as its search text.
-			return nil, fmt.Errorf("%s %s: %s is not a flag that takes a value", command, arg, name)
+			// Not a value flag of this command: pass the token through whole, so the command's
+			// own parser refuses it in its own words. Splitting it would turn the value into a
+			// stray positional, which query would read as its search text.
+			out = append(out, arg)
+			continue
 		}
 		if takesValue {
 			if seen[name] && !containsFlag(spec.repeatable, name) {
