@@ -11,50 +11,353 @@ fn reference(name: &str) -> String {
     name.strip_prefix("resource.").unwrap_or(name).into()
 }
 
+/// Terraform module directory of a file: every `.tf` file in one directory
+/// shares one namespace, and nothing outside it.
+fn module_dir(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// Directory a local module `source` names, relative to `dir`. Registry, git
+/// and other remote sources, and paths that leave the repository, give None.
+fn module_source(dir: &str, source: &str) -> Option<String> {
+    if !source.starts_with("./") && !source.starts_with("../") {
+        return None;
+    }
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for part in source.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Top-level attributes of a block body, in source order, with the value
+/// when it is a plain string literal. Strings, comments and heredocs are
+/// skipped, so braces or `KEY=value` lines inside them are not attributes.
+fn attributes(body: &str) -> Vec<(String, Option<String>)> {
+    let b = body.as_bytes();
+    let mut out = Vec::new();
+    let (mut i, mut depth, mut item) = (0, 0usize, false);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i = skip_string(b, i);
+                item = false;
+                continue;
+            }
+            b'#' => {
+                i = line_end(b, i);
+                continue;
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                i = line_end(b, i);
+                continue;
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i = body[i + 2..].find("*/").map_or(b.len(), |e| i + e + 4);
+                continue;
+            }
+            b'<' if b.get(i + 1) == Some(&b'<') => {
+                i = skip_heredoc(body, i);
+                item = false;
+                continue;
+            }
+            b'\n' => item = depth == 1,
+            b'{' | b'[' | b'(' => {
+                depth += 1;
+                item = depth == 1 && b[i] == b'{';
+            }
+            b'}' | b']' | b')' => {
+                depth = depth.saturating_sub(1);
+                item = false;
+            }
+            c if item && (c.is_ascii_alphabetic() || c == b'_') => {
+                let start = i;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'-')
+                {
+                    i += 1;
+                }
+                let mut j = i;
+                while matches!(b.get(j), Some(b' ' | b'\t')) {
+                    j += 1;
+                }
+                if b.get(j) == Some(&b'=') && b.get(j + 1) != Some(&b'=') {
+                    j += 1;
+                    while matches!(b.get(j), Some(b' ' | b'\t')) {
+                        j += 1;
+                    }
+                    let value = (b.get(j) == Some(&b'"'))
+                        .then(|| body.get(j + 1..skip_string(b, j).saturating_sub(1)))
+                        .flatten()
+                        .filter(|v| !v.contains(['\\', '"', '\n']) && !v.contains("{"))
+                        .map(str::to_string);
+                    out.push((body[start..i].to_string(), value));
+                }
+                item = false;
+                continue;
+            }
+            c if c.is_ascii_whitespace() => {}
+            _ => item = false,
+        }
+        i += 1;
+    }
+    out
+}
+
+fn line_end(b: &[u8], i: usize) -> usize {
+    b[i..]
+        .iter()
+        .position(|&c| c == b'\n')
+        .map_or(b.len(), |e| i + e)
+}
+
+/// Index just past the string literal opening at `i`, following `${ }` and
+/// `%{ }` templates and the strings nested in them. An unterminated
+/// top-level string ends at the line end. Nesting is tracked on the heap, so
+/// repository content cannot exhaust the stack.
+fn skip_string(b: &[u8], i: usize) -> usize {
+    // Brace depth of each open template; the innermost is last. Strings and
+    // templates alternate, so an empty stack means the outer string.
+    let mut templates: Vec<usize> = Vec::new();
+    let mut in_string = true;
+    let mut j = i + 1;
+    while j < b.len() {
+        if in_string {
+            match b[j] {
+                b'\\' => {
+                    j += 2;
+                    continue;
+                }
+                b'"' if templates.is_empty() => return j + 1,
+                b'"' => in_string = false,
+                b'\n' if templates.is_empty() => return j,
+                // `$${` and `%%{` are literal text, not template openers.
+                b'$' | b'%' if b.get(j + 1) == Some(&b[j]) => {
+                    j += 2;
+                    continue;
+                }
+                b'$' | b'%' if b.get(j + 1) == Some(&b'{') => {
+                    templates.push(1);
+                    in_string = false;
+                    j += 2;
+                    continue;
+                }
+                _ => {}
+            }
+        } else if let Some(depth) = templates.last_mut() {
+            match b[j] {
+                b'"' => in_string = true,
+                b'{' => *depth += 1,
+                b'}' => {
+                    *depth -= 1;
+                    if *depth == 0 {
+                        templates.pop();
+                        in_string = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        j += 1;
+    }
+    b.len()
+}
+
+/// Index of the line end that closes the `<<EOF` or `<<-EOF` heredoc at `i`.
+fn skip_heredoc(body: &str, i: usize) -> usize {
+    let rest = &body[i + 2..];
+    let rest = rest.strip_prefix('-').unwrap_or(rest);
+    let len = rest
+        .bytes()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
+        .count();
+    if len == 0 || rest.starts_with('-') {
+        return i + 2;
+    }
+    let marker = &rest[..len];
+    let Some(first) = body[i..].find('\n').map(|e| i + e + 1) else {
+        return body.len();
+    };
+    let mut at = first;
+    for line in body[first..].split_inclusive('\n') {
+        let end = at + line.trim_end_matches(['\n', '\r']).len();
+        if line.trim() == marker {
+            return end;
+        }
+        at += line.len();
+    }
+    body.len()
+}
+
+/// Terraform merges `override.tf` and `*_override.tf` into the blocks they
+/// redeclare, so they declare nothing of their own.
+fn is_override(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name == "override.tf" || name.ends_with("_override.tf")
+}
+
+/// Arguments a `module` block passes that are not Terraform meta-arguments.
+const MODULE_META: &[&str] = &[
+    "source",
+    "version",
+    "providers",
+    "count",
+    "for_each",
+    "depends_on",
+];
+
+fn depends_on(from: &Symbol, to: &Symbol, reason: &str, detail: &str) -> Relation {
+    Relation {
+        from_id: from.id.clone(),
+        to_id: to.id.clone(),
+        kind: "RESOURCE_DEPENDS_ON".into(),
+        confidence: 0.85,
+        reason: reason.into(),
+        relation_scope: "module".into(),
+        resolution: "exact".into(),
+        target_kind: "symbol".into(),
+        evidence: vec![Evidence::symbol("hcl_reference", from, detail)],
+        ..Default::default()
+    }
+}
+
+/// Resolves block references within the Terraform module (directory) that
+/// declares them. Modules connect only through a `module` block with a local
+/// `source`: its arguments set the child's variables, and `module.NAME.OUT`
+/// reads the child's output. A name declared twice in one module is ambiguous
+/// and gets no edge.
 pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     static REF: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)+").unwrap()
     });
     let mut files: Vec<_> = inv.files.iter().filter(|f| f.language == "HCL").collect();
     files.sort_unstable_by_key(|f| &f.path);
-    let targets: HashMap<_, _> = files
+    let contents: Vec<String> = files
         .iter()
-        .flat_map(|f| f.symbols.iter())
-        .filter(|s| s.kind == "block")
-        .map(|s| (reference(&s.qualified_name), s))
+        .map(|f| String::from_utf8_lossy(&f.content).into_owned())
         .collect();
+    let file_lines: Vec<Vec<&str>> = contents.iter().map(|c| c.split('\n').collect()).collect();
+    let body = |i: usize, s: &Symbol| -> Option<String> {
+        Some(
+            file_lines[i]
+                .get(s.start_line.saturating_sub(1)..s.end_line)?
+                .join("\n"),
+        )
+    };
+    // (module dir, reference) -> declaring block; None marks a duplicate.
+    let mut targets: HashMap<(&str, String), Option<&Symbol>> = HashMap::new();
+    let mut declare = |dir, key: String, s| {
+        targets
+            .entry((dir, key))
+            .and_modify(|t| *t = None)
+            .or_insert(Some(s));
+    };
+    // module block id -> child module dir
+    let mut sources: HashMap<&str, String> = HashMap::new();
+    // (module dir, module block name) whose source an override file replaces.
+    let mut resourced: HashSet<(&str, &str)> = HashSet::new();
+    let mut modules: Vec<(&str, &str, &str)> = Vec::new();
+    for (i, f) in files.iter().enumerate() {
+        let dir = module_dir(&f.path);
+        if is_override(&f.path) {
+            for s in f
+                .symbols
+                .iter()
+                .filter(|s| s.qualified_name.starts_with("module."))
+            {
+                let attrs = body(i, s).map(|b| attributes(&b)).unwrap_or_default();
+                if attrs.iter().any(|(name, _)| name == "source") {
+                    resourced.insert((dir, &s.qualified_name));
+                }
+            }
+            continue;
+        }
+        for s in f.symbols.iter().filter(|s| s.kind == "block") {
+            let attrs = body(i, s).map(|b| attributes(&b)).unwrap_or_default();
+            if s.qualified_name == "locals" {
+                for (name, _) in attrs {
+                    declare(dir, format!("local.{name}"), s);
+                }
+                continue;
+            }
+            if s.qualified_name.starts_with("module.") {
+                let source = attrs
+                    .iter()
+                    .find(|(name, _)| name == "source")
+                    .and_then(|(_, v)| module_source(dir, v.as_deref()?));
+                if let Some(child) = source {
+                    sources.insert(&s.id, child);
+                    modules.push((dir, &s.qualified_name, &s.id));
+                }
+            }
+            declare(dir, reference(&s.qualified_name), s);
+        }
+    }
+    // The effective source of an overridden module is not resolved here, so
+    // it links to no child rather than to the replaced one.
+    for (dir, name, id) in modules {
+        if resourced.contains(&(dir, name)) {
+            sources.remove(id);
+        }
+    }
     if targets.is_empty() {
         return;
     }
-    for f in files {
-        let content = String::from_utf8_lossy(&f.content);
-        let lines: Vec<_> = content.split('\n').collect();
+    let lookup = |dir: &str, key: &str| targets.get(&(dir, key.to_string())).copied().flatten();
+    for (i, f) in files.iter().enumerate() {
+        let dir = module_dir(&f.path);
         for from in f.symbols.iter().filter(|s| s.kind == "block") {
-            let Some(body) = lines.get(from.start_line.saturating_sub(1)..from.end_line) else {
+            let Some(text) = body(i, from) else {
                 continue;
             };
             let mut emitted = HashSet::new();
-            for token in REF.find_iter(&body.join("\n")) {
+            let child = sources.get(from.id.as_str());
+            if let Some(child) = child {
+                for (name, _) in attributes(&text) {
+                    if MODULE_META.contains(&name.as_str()) {
+                        continue;
+                    }
+                    if let Some(to) = lookup(child, &format!("var.{name}")) {
+                        if emitted.insert(&to.id) {
+                            emit(depends_on(
+                                from,
+                                to,
+                                "module argument sets a child module variable",
+                                &name,
+                            ));
+                        }
+                    }
+                }
+            }
+            for token in REF.find_iter(&text) {
                 let mut key = token.as_str();
                 while let Some((parent, _)) = key.rsplit_once('.') {
-                    if let Some(to) = targets.get(key) {
+                    if let Some(to) = lookup(dir, key) {
                         if from.id != to.id && emitted.insert(&to.id) {
-                            emit(Relation {
-                                from_id: from.id.clone(),
-                                to_id: to.id.clone(),
-                                kind: "RESOURCE_DEPENDS_ON".into(),
-                                confidence: 0.85,
-                                reason: "block references another block".into(),
-                                relation_scope: "module".into(),
-                                resolution: "exact".into(),
-                                target_kind: "symbol".into(),
-                                evidence: vec![Evidence::symbol(
-                                    "hcl_reference",
+                            emit(depends_on(
+                                from,
+                                to,
+                                "block references another block",
+                                token.as_str(),
+                            ));
+                        }
+                        if let Some(output) =
+                            module_output(&sources, to, key, &text[token.start()..])
+                                .and_then(|(child, name)| lookup(child, &format!("output.{name}")))
+                        {
+                            if emitted.insert(&output.id) {
+                                emit(depends_on(
                                     from,
+                                    output,
+                                    "module reference reads a child module output",
                                     token.as_str(),
-                                )],
-                                ..Default::default()
-                            });
+                                ));
+                            }
                         }
                         break;
                     }
@@ -63,6 +366,22 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
+}
+
+/// For a `module.NAME` target reached from `module.NAME.OUT` or an
+/// instance such as `module.NAME[0].OUT`, the child module directory and
+/// output name. `text` starts at the reference.
+fn module_output<'a>(
+    sources: &'a HashMap<&str, String>,
+    target: &Symbol,
+    key: &str,
+    text: &'a str,
+) -> Option<(&'a str, &'a str)> {
+    static OUTPUT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:\[[^\]\n]*\])*\.([A-Za-z_][A-Za-z0-9_-]*)").unwrap());
+    let child = sources.get(target.id.as_str())?;
+    let rest = text.strip_prefix(key)?;
+    Some((child, OUTPUT.captures(rest)?.get(1)?.as_str()))
 }
 
 pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
@@ -83,5 +402,338 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
             )],
             ..Default::default()
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(path: &str, text: &str) -> File {
+        let mut file = File {
+            path: path.into(),
+            language: "HCL".into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let parsed = crate::syntax::parse(path, "HCL", text.as_bytes());
+        file.symbols = crate::symbols::records("test", &file, parsed.entities);
+        file
+    }
+
+    fn edges(files: Vec<File>) -> Vec<(String, String, String)> {
+        let inv = Inventory {
+            files,
+            ..Default::default()
+        };
+        let name = |id: &str| id.trim_start_matches("test:HCL:").replace(":block:", ":");
+        let mut out = Vec::new();
+        resolve(&inv, &mut |e| {
+            out.push((name(&e.from_id), name(&e.to_id), e.reason));
+        });
+        out
+    }
+
+    fn pairs(files: Vec<File>) -> Vec<(String, String)> {
+        edges(files).into_iter().map(|(f, t, _)| (f, t)).collect()
+    }
+
+    fn own(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(f, t)| (f.to_string(), t.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn references_stay_inside_their_module() {
+        let got = pairs(vec![
+            fixture(
+                "main.tf",
+                "variable \"cidr\" {}\nvariable \"rootonly\" {}\nresource \"aws_vpc\" \"v\" {\n  cidr_block = var.cidr\n}\n",
+            ),
+            fixture(
+                "modules/net/main.tf",
+                "variable \"cidr\" {}\nvariable \"netonly\" {}\nresource \"aws_subnet\" \"s\" {\n  cidr_block = var.cidr\n  tags = { n = var.netonly }\n}\n",
+            ),
+            fixture(
+                "modules/db/main.tf",
+                "variable \"cidr\" {}\nresource \"aws_db\" \"d\" {\n  x = var.cidr\n  y = aws_subnet.s.id\n}\n",
+            ),
+        ]);
+        assert_eq!(
+            got,
+            own(&[
+                ("main.tf:resource.aws_vpc.v", "main.tf:variable.cidr"),
+                (
+                    "modules/db/main.tf:resource.aws_db.d",
+                    "modules/db/main.tf:variable.cidr"
+                ),
+                (
+                    "modules/net/main.tf:resource.aws_subnet.s",
+                    "modules/net/main.tf:variable.cidr"
+                ),
+                (
+                    "modules/net/main.tf:resource.aws_subnet.s",
+                    "modules/net/main.tf:variable.netonly"
+                ),
+            ])
+        );
+    }
+
+    #[test]
+    fn files_in_one_directory_share_a_module() {
+        let got = pairs(vec![
+            fixture("net/variables.tf", "variable \"cidr\" {}\n"),
+            fixture(
+                "net/main.tf",
+                "resource \"aws_subnet\" \"s\" {\n  cidr_block = var.cidr\n}\n",
+            ),
+            fixture("other/main.tf", "variable \"cidr\" {}\n"),
+        ]);
+        assert_eq!(
+            got,
+            own(&[(
+                "net/main.tf:resource.aws_subnet.s",
+                "net/variables.tf:variable.cidr"
+            )])
+        );
+    }
+
+    #[test]
+    fn locals_resolve_to_the_declaring_block_in_the_same_module() {
+        let got = pairs(vec![
+            fixture(
+                "main.tf",
+                "locals {\n  # not a block {\n  name = \"x\" // {\n  tags = {\n    nested = 1\n  }\n}\nresource \"a\" \"b\" {\n  n = local.name\n  t = local.tags.nested\n  m = local.nested\n}\n",
+            ),
+            fixture(
+                "child/main.tf",
+                "locals {\n  nested = 2\n}\nresource \"c\" \"d\" {\n  n = local.name\n  m = local.nested\n}\n",
+            ),
+        ]);
+        assert_eq!(
+            got,
+            own(&[
+                ("child/main.tf:resource.c.d", "child/main.tf:locals"),
+                ("main.tf:resource.a.b", "main.tf:locals"),
+            ])
+        );
+    }
+
+    #[test]
+    fn local_module_sources_link_arguments_and_outputs() {
+        let got = edges(vec![
+            fixture(
+                "main.tf",
+                "variable \"cidr\" {}\nmodule \"net\" {\n  source = \"./modules/net\"\n  count  = 1\n  cidr   = var.cidr\n  extra  = 1\n}\nresource \"aws_vpc\" \"v\" {\n  subnet = module.net.subnet_id\n  other  = module.net.missing\n}\n",
+            ),
+            fixture(
+                "modules/net/main.tf",
+                "variable \"cidr\" {}\nvariable \"count\" {}\nresource \"aws_subnet\" \"s\" {\n  cidr_block = var.cidr\n}\noutput \"subnet_id\" {\n  value = aws_subnet.s.id\n}\n",
+            ),
+        ]);
+        let want = [
+            (
+                "main.tf:module.net",
+                "modules/net/main.tf:variable.cidr",
+                "module argument sets a child module variable",
+            ),
+            (
+                "main.tf:module.net",
+                "main.tf:variable.cidr",
+                "block references another block",
+            ),
+            (
+                "main.tf:resource.aws_vpc.v",
+                "main.tf:module.net",
+                "block references another block",
+            ),
+            (
+                "main.tf:resource.aws_vpc.v",
+                "modules/net/main.tf:output.subnet_id",
+                "module reference reads a child module output",
+            ),
+            (
+                "modules/net/main.tf:resource.aws_subnet.s",
+                "modules/net/main.tf:variable.cidr",
+                "block references another block",
+            ),
+            (
+                "modules/net/main.tf:output.subnet_id",
+                "modules/net/main.tf:resource.aws_subnet.s",
+                "block references another block",
+            ),
+        ];
+        let want: Vec<_> = want
+            .iter()
+            .map(|(f, t, r)| (f.to_string(), t.to_string(), r.to_string()))
+            .collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn remote_and_escaping_module_sources_do_not_link() {
+        let got = pairs(vec![
+            fixture(
+                "main.tf",
+                "module \"reg\" {\n  source = \"hashicorp/consul/aws\"\n  cidr   = 1\n}\nmodule \"up\" {\n  source = \"../../net\"\n  cidr   = 1\n}\nresource \"a\" \"b\" {\n  x = module.reg.subnet_id\n}\n",
+            ),
+            fixture(
+                "hashicorp/consul/aws/main.tf",
+                "variable \"cidr\" {}\noutput \"subnet_id\" {\n  value = 1\n}\n",
+            ),
+            fixture("net/main.tf", "variable \"cidr\" {}\n"),
+        ]);
+        assert_eq!(got, own(&[("main.tf:resource.a.b", "main.tf:module.reg")]));
+    }
+
+    #[test]
+    fn parent_relative_module_source_resolves() {
+        assert_eq!(
+            module_source("envs/prod", "../../modules/net"),
+            Some("modules/net".into())
+        );
+        assert_eq!(module_source("", "./net/"), Some("net".into()));
+        assert_eq!(module_source("", "../net"), None);
+        assert_eq!(module_source("", "git::https://x/y.git"), None);
+    }
+
+    #[test]
+    fn duplicate_names_in_one_module_are_ambiguous() {
+        let got = pairs(vec![
+            fixture("a.tf", "variable \"cidr\" {}\n"),
+            fixture(
+                "b.tf",
+                "variable \"cidr\" {}\nresource \"r\" \"s\" {\n  x = var.cidr\n}\n",
+            ),
+        ]);
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    #[test]
+    fn single_line_blocks_and_commented_sources_declare_attributes() {
+        let got = edges(vec![
+            fixture(
+                "main.tf",
+                "locals { name = \"x\" }\nmodule \"net\" {\n  source = \"./net\" # networking\n  cidr   = local.name\n}\nmodule \"db\" { source = \"./db\" }\nresource \"a\" \"b\" {\n  n = module.db.id\n}\n",
+            ),
+            fixture("net/main.tf", "variable \"cidr\" {}\n"),
+            fixture("db/main.tf", "output \"id\" {\n  value = 1\n}\n"),
+        ]);
+        let want = [
+            (
+                "main.tf:module.net",
+                "net/main.tf:variable.cidr",
+                "module argument sets a child module variable",
+            ),
+            (
+                "main.tf:module.net",
+                "main.tf:locals",
+                "block references another block",
+            ),
+            (
+                "main.tf:resource.a.b",
+                "main.tf:module.db",
+                "block references another block",
+            ),
+            (
+                "main.tf:resource.a.b",
+                "db/main.tf:output.id",
+                "module reference reads a child module output",
+            ),
+        ];
+        let want: Vec<_> = want
+            .iter()
+            .map(|(f, t, r)| (f.to_string(), t.to_string(), r.to_string()))
+            .collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn heredoc_and_string_lines_are_not_locals() {
+        let attrs = attributes(
+            "locals {\n  script = <<-EOT\n    PORT=80\n    }\n  EOT\n  msg = \"a { b\"\n  /* c = 1 { */\n  real = 1\n}",
+        );
+        let names: Vec<_> = attrs.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["script", "msg", "real"]);
+    }
+
+    #[test]
+    fn indexed_module_instances_reach_child_outputs() {
+        let got = pairs(vec![
+            fixture(
+                "main.tf",
+                "module \"net\" {\n  source = \"./net\"\n  count  = 2\n}\nresource \"a\" \"b\" {\n  x = module.net[0].subnet_id\n  y = module.net[\"prod\"].other\n}\n",
+            ),
+            fixture(
+                "net/main.tf",
+                "output \"subnet_id\" {\n  value = 1\n}\noutput \"other\" {\n  value = 2\n}\n",
+            ),
+        ]);
+        assert_eq!(
+            got,
+            own(&[
+                ("main.tf:resource.a.b", "main.tf:module.net"),
+                ("main.tf:resource.a.b", "net/main.tf:output.subnet_id"),
+                ("main.tf:resource.a.b", "net/main.tf:output.other"),
+            ])
+        );
+    }
+
+    #[test]
+    fn override_files_do_not_make_names_ambiguous() {
+        let got = pairs(vec![
+            fixture(
+                "main.tf",
+                "variable \"cidr\" {}\nresource \"r\" \"s\" {\n  x = var.cidr\n}\n",
+            ),
+            fixture("override.tf", "variable \"cidr\" {\n  default = \"a\"\n}\n"),
+            fixture("dev_override.tf", "resource \"r\" \"s\" {\n  y = 1\n}\n"),
+        ]);
+        assert_eq!(
+            got,
+            own(&[("main.tf:resource.r.s", "main.tf:variable.cidr")])
+        );
+    }
+
+    #[test]
+    fn overridden_module_source_links_to_no_child() {
+        let got = pairs(vec![
+            fixture(
+                "main.tf",
+                "module \"net\" {\n  source = \"./old\"\n  cidr   = 1\n}\nresource \"a\" \"b\" {\n  x = module.net.id\n}\n",
+            ),
+            fixture("override.tf", "module \"net\" {\n  source = \"./new\"\n}\n"),
+            fixture("old/main.tf", "variable \"cidr\" {}\noutput \"id\" {\n  value = 1\n}\n"),
+            fixture("new/main.tf", "variable \"cidr\" {}\noutput \"id\" {\n  value = 1\n}\n"),
+        ]);
+        assert_eq!(got, own(&[("main.tf:resource.a.b", "main.tf:module.net")]));
+    }
+
+    #[test]
+    fn deeply_nested_templates_do_not_exhaust_the_stack() {
+        let depth = 200_000;
+        let body = format!(
+            "locals {{\n  a = \"{}x{}\"\n  b = 1\n}}",
+            "${\"".repeat(depth),
+            "\"}".repeat(depth)
+        );
+        let names: Vec<_> = attributes(&body).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["a", "b"]);
+    }
+
+    #[test]
+    fn heredoc_marker_may_contain_hyphens() {
+        let body = "locals {\n  script = <<-USER-DATA\n    PORT=80\n  USER-DATA\n  name = \"x\"\n}";
+        let names: Vec<_> = attributes(body).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["script", "name"]);
+    }
+
+    #[test]
+    fn escaped_template_introducers_are_literal_text() {
+        let body = "locals {\n  prefix = \"$${\"\n  pct = \"%%{\"\n  name = \"x\"\n}";
+        let names: Vec<_> = attributes(body).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["prefix", "pct", "name"]);
     }
 }
