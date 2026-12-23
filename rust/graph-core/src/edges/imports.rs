@@ -5,6 +5,9 @@ pub type Bindings<'a> = HashMap<String, Binding<'a>>;
 #[derive(Default)]
 pub struct Binding<'a> {
     pub(super) raw: Vec<String>,
+    // A namespace import denotes the module itself even when it exports
+    // a class with the same spelling.
+    pub(super) module: bool,
     pub(super) js_member: Option<String>,
     pub(super) js_authored_member: Option<String>,
     // A named re-export forwards this binding. Its private declarations
@@ -23,10 +26,10 @@ pub struct Binding<'a> {
 impl Binding<'_> {
     pub(super) fn external_package(&self) -> bool {
         self.resolved.is_empty()
-            && self
-                .raw
-                .iter()
-                .all(|s| !s.starts_with('.') && !s.starts_with("@/") && !s.starts_with("src/"))
+            && self.raw.iter().all(|s| {
+                !s.starts_with('.')
+                    && (!s.contains('/') || (s.starts_with('@') && !s.starts_with("@/")))
+            })
     }
 
     pub fn python(module: &str, name: &str) -> Self {
@@ -101,7 +104,14 @@ impl Binding<'_> {
                 return true;
             }
             let spec = s.strip_prefix("@/").unwrap_or(s);
-            base.ends_with(stem(spec.strip_prefix("src/").unwrap_or(spec)))
+            let suffix = stem(spec.strip_prefix("src/").unwrap_or(spec));
+            if js_importer(path) && s.contains('/') {
+                // Root-relative module keys must begin on a path component.
+                return base
+                    .strip_suffix(suffix)
+                    .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('/'));
+            }
+            base.ends_with(suffix)
         })
     }
 }
@@ -139,6 +149,7 @@ fn python<'a>(
         }
         let entry = bindings.entry(local.into()).or_default();
         entry.raw.push(spec.to_owned());
+        entry.module |= member.is_empty() || target.is_some();
         if modules.full() && member != local {
             entry
                 .python_aliases
@@ -306,7 +317,9 @@ pub fn scan<'a>(
     modules: &modules::Modules<'a>,
     emit: &mut dyn FnMut(Relation),
 ) -> Bindings<'a> {
-    scan_with_options(f, content, modules, emit, true)
+    let (bindings, specs) = declarations(f, content, modules, true);
+    emit_specs(f, modules, specs, emit);
+    bindings
 }
 
 pub(super) fn template_bindings<'a>(
@@ -314,67 +327,68 @@ pub(super) fn template_bindings<'a>(
     content: &str,
     modules: &modules::Modules<'a>,
 ) -> Bindings<'a> {
-    scan_with_options(f, content, modules, &mut |_| {}, false)
+    declarations(f, content, modules, false).0
 }
 
-fn scan_with_options<'a>(
+pub(super) fn declarations<'a>(
     f: &File,
     content: &str,
     modules: &modules::Modules<'a>,
-    emit: &mut dyn FnMut(Relation),
     include_options: bool,
-) -> Bindings<'a> {
+) -> (Bindings<'a>, BTreeSet<String>) {
     let mut specs = BTreeSet::<String>::new();
     let mut bindings = Bindings::new();
-    let mut bind_member = |local: &str, spec: &str, member: Option<&str>, non_default: bool| {
-        let local = local.trim();
-        let spec = spec.trim();
-        if !local.is_empty() && !spec.is_empty() {
-            let binding = bindings.entry(local.into()).or_default();
-            binding.raw.push(spec.into());
-            binding.js_member = member.map(str::to_owned);
-            binding.js_authored_member = binding.js_member.clone();
-            binding.js_non_default |= non_default;
-            if let Some((i, ..)) = modules.resolve(&f.path, spec) {
-                let target = if js(&f.language) {
-                    follow_js_member(
-                        modules,
-                        i,
-                        local,
-                        &mut binding.js_member,
-                        &mut binding.resolved,
-                        &mut binding.js_forwarders,
-                    )
-                } else {
-                    i
-                };
+    let mut bind_member =
+        |local: &str, spec: &str, member: Option<&str>, non_default: bool, module: bool| {
+            let local = local.trim();
+            let spec = spec.trim();
+            if !local.is_empty() && !spec.is_empty() {
+                let binding = bindings.entry(local.into()).or_default();
+                binding.raw.push(spec.into());
+                binding.js_member = member.map(str::to_owned);
+                binding.js_authored_member = binding.js_member.clone();
+                binding.js_non_default |= non_default;
+                binding.module |= module && f.language == "TypeScript";
+                if let Some((i, ..)) = modules.resolve(&f.path, spec) {
+                    let target = if js(&f.language) {
+                        follow_js_member(
+                            modules,
+                            i,
+                            local,
+                            &mut binding.js_member,
+                            &mut binding.resolved,
+                            &mut binding.js_forwarders,
+                        )
+                    } else {
+                        i
+                    };
 
-                modules.follow(
-                    target,
-                    binding.js_member.as_deref().unwrap_or(local),
-                    0,
-                    &mut binding.resolved,
-                );
-                if js(&f.language) && routes::js::http_verb(local) {
-                    let member = binding.js_member.as_deref().unwrap_or(local);
-                    binding.js_client = binding.resolved.iter().any(|path| {
-                        !binding.js_forwarders.contains(path)
-                            && modules
-                                .js_source(path)
-                                .is_some_and(|source| routes::js::client_wrapper(member, source))
-                    });
+                    modules.follow(
+                        target,
+                        binding.js_member.as_deref().unwrap_or(local),
+                        0,
+                        &mut binding.resolved,
+                    );
+                    if js(&f.language) && routes::js::http_verb(local) {
+                        let member = binding.js_member.as_deref().unwrap_or(local);
+                        binding.js_client = binding.resolved.iter().any(|path| {
+                            !binding.js_forwarders.contains(path)
+                                && modules.js_source(path).is_some_and(|source| {
+                                    routes::js::client_wrapper(member, source)
+                                })
+                        });
+                    }
+                } else if js_importer(&f.path)
+                    && !spec.starts_with('.')
+                    && modules
+                        .js_maps
+                        .ts_targets(spec)
+                        .is_some_and(|(pattern, _, _)| pattern != "*")
+                {
+                    binding.missing_alias = true;
                 }
-            } else if js_importer(&f.path)
-                && !spec.starts_with('.')
-                && modules
-                    .js_maps
-                    .ts_targets(spec)
-                    .is_some_and(|(pattern, _, _)| pattern != "*")
-            {
-                binding.missing_alias = true;
             }
-        }
-    };
+        };
     if js(&f.language) {
         // Plain default imports bind the default export regardless of
         // which local spelling the importer chose.
@@ -383,7 +397,7 @@ fn scan_with_options<'a>(
         )
         .captures_iter(content)
         {
-            bind_member(&c[1], &c[2], Some("default"), false);
+            bind_member(&c[1], &c[2], Some("default"), false, false);
         }
         for c in re!(r#"(?m)^\s*import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]"#)
             .captures_iter(content)
@@ -396,11 +410,12 @@ fn scan_with_options<'a>(
                     &c[2],
                     (local != member).then_some(member),
                     member != "default",
+                    false,
                 );
             }
         }
     }
-    let mut bind = |local: &str, spec: &str| bind_member(local, spec, None, false);
+    let mut bind = |local: &str, spec: &str| bind_member(local, spec, None, false, false);
     let ext = extension(&f.path).to_ascii_lowercase();
     if ext == "rs" {
         modules::rust_bindings(content, &mut bind);
@@ -496,7 +511,7 @@ fn scan_with_options<'a>(
                             if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
                                 for item in c.get(1).or_else(|| c.get(2)).unwrap().as_str().split(',') {
                                     let (member, local) = names(item);
-                                    bind_member(local, value.trim(), None, c.get(1).is_some() && member != "default");
+                                    bind_member(local, value.trim(), None, c.get(1).is_some() && member != "default", c.get(1).is_none());
                                 }
                             }
                         }
@@ -523,6 +538,7 @@ fn scan_with_options<'a>(
                             None,
                             c.name("namespace").is_some()
                                 || c.name("members").is_some() && member != "default",
+                            c.name("members").is_none(),
                         );
                     }
                 }
@@ -581,7 +597,7 @@ fn scan_with_options<'a>(
                 "proto" => re!(r#"^\s*import\s+"([^"]+)""#),
                 "rb" => re!(r#"^\s*require(?:_relative)?\s+['"]([^'"]+)['"]"#),
                 "rs" => re!(r"^\s*use\s+([^;]+);"),
-                _ => return bindings,
+                _ => return (bindings, specs),
             };
             for line in lines {
                 if let Some(c) = re.captures(line) {
@@ -590,6 +606,16 @@ fn scan_with_options<'a>(
             }
         }
     }
+    (bindings, specs)
+}
+
+pub(super) fn emit_specs(
+    f: &File,
+    modules: &modules::Modules<'_>,
+    specs: BTreeSet<String>,
+    emit: &mut dyn FnMut(Relation),
+) {
+    let ext = extension(&f.path).to_ascii_lowercase();
     for spec in specs.into_iter().chain(f.script_sources.iter().cloned()) {
         let mut r = Relation {
             from_id: f.id.clone(),
@@ -668,7 +694,6 @@ fn scan_with_options<'a>(
         r.evidence.push(Evidence::new(kind, &f.path, 0, 0, &spec));
         emit(r);
     }
-    bindings
 }
 
 #[cfg(test)]

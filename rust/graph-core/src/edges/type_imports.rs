@@ -250,6 +250,9 @@ impl<'a> Index<'a> {
         let root = spelling.split('.').next().unwrap();
         if let Some(binding) = binding {
             if matches!(lang, "TypeScript" | "Python") {
+                if binding.module && spelling == root {
+                    return Blocked;
+                }
                 return best(
                     &file.path,
                     candidates.filter(|s| {

@@ -33,6 +33,14 @@ pub(super) fn last_segment(text: &str) -> &str {
         .unwrap_or("")
         .trim()
 }
+pub(in crate::edges) fn has_bases(file: &File) -> bool {
+    matches!(file.language.as_str(), "Python" | "TypeScript")
+        && file
+            .symbols
+            .iter()
+            .any(|s| is_type(s) && !bases(s).is_empty())
+}
+
 fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
     let mut out = vec![];
     let lang = symbol.language.as_str();

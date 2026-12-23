@@ -370,16 +370,18 @@ impl<'a> Calls<'a> {
             let types = self
                 .named(hierarchy::last_segment(call.receiver))
                 .filter(|s| is_type(s));
-            if !matches!(
-                self.type_imports.choose(
-                    self.source,
-                    Some(from),
-                    call.receiver,
-                    self.bindings.get(call.receiver.split('.').next().unwrap()),
-                    types
-                ),
-                type_imports::Choice::Unconstrained
-            ) {
+            if types.clone().next().is_some()
+                && !matches!(
+                    self.type_imports.choose(
+                        self.source,
+                        Some(from),
+                        call.receiver,
+                        self.bindings.get(call.receiver.split('.').next().unwrap()),
+                        types
+                    ),
+                    type_imports::Choice::Unconstrained
+                )
+            {
                 // The typed pass below must choose the owner before looking up a method.
                 continue;
             }
@@ -637,7 +639,7 @@ impl<'a> Calls<'a> {
             let Some(binding) = self.bindings.get(call.receiver) else {
                 continue;
             };
-            if matches!(from.language.as_str(), "TypeScript" | "Python") {
+            if !binding.module && matches!(from.language.as_str(), "TypeScript" | "Python") {
                 let types = self.named(call.receiver).filter(|s| is_type(s));
                 if types.clone().next().is_some()
                     && matches!(
@@ -679,7 +681,11 @@ impl<'a> Calls<'a> {
                         .take_while(|s| s.name == call.method),
                 )
                 .copied()
-                .filter(|s| s.id != from.id && binding.matches(&from.file_path, &s.file_path))
+                .filter(|s| {
+                    s.id != from.id
+                        && !(binding.module && s.kind == "method" && !s.container_id.is_empty())
+                        && binding.matches(&from.file_path, &s.file_path)
+                })
             {
                 count += 1;
                 single = Some(to);

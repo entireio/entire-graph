@@ -144,7 +144,7 @@ fn qualified<'a, 'b>(
             !prev.is_some_and(|c|word(c)||matches!(*c,b'.'|b':')) && !sig.as_bytes().get(i+name.len()).is_some_and(word)
         });
         if !bare {
-            let spelling = if nested { caps.get(0).unwrap().as_str() } else { module };
+            let spelling = if nested || bindings.get(module).is_some_and(|b| b.module) { caps.get(0).unwrap().as_str() } else { module };
             result.entry(name).or_default().push(spelling);
         }
     }

@@ -184,7 +184,7 @@ fn repeated_python_module_uses_importing_tree() {
     }
 }
 
-fn fixture(full: bool, files: &[(&str, &str, &str)]) -> Vec<Relation> {
+fn inventory(full: bool, files: &[(&str, &str, &str)]) -> Inventory {
     let mut inv = Inventory {
         full,
         ..Default::default()
@@ -200,6 +200,11 @@ fn fixture(full: bool, files: &[(&str, &str, &str)]) -> Vec<Relation> {
     }
     crate::populate_with_options(&mut inv, 1, false);
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    inv
+}
+
+fn fixture(full: bool, files: &[(&str, &str, &str)]) -> Vec<Relation> {
+    let inv = inventory(full, files);
     let mut edges = vec![];
     super::super::resolve(&inv, &mut |r| edges.push(r));
     if full {
@@ -403,5 +408,143 @@ fn python_annotations_use_definition_scope() {
     for kind in ["PARAM_TYPE", "USES_TYPE"] {
         targets(&edges, "Outer.use", kind, "primary.py");
         targets(&edges, "Inner.use", kind, "backup.py");
+    }
+}
+
+#[test]
+fn module_receivers_do_not_call_same_named_class_members() {
+    for (language, ext, definitions, consumer) in [
+        (
+            "TypeScript",
+            "ts",
+            "export class Item { static load() {} }\nexport function load() {}",
+            "import * as Item from './Item';\nexport function run() { Item.load(); }",
+        ),
+        (
+            "Python",
+            "py",
+            "class Item:\n    def load(self): pass\n\ndef load(): pass\n",
+            "import Item\n\ndef run():\n    Item.load()\n",
+        ),
+    ] {
+        let file = format!("Item.{ext}");
+        let edges = fixture(
+            true,
+            &[
+                (&file, language, definitions),
+                (&format!("user.{ext}"), language, consumer),
+            ],
+        );
+        targets(&edges, "run", "CALLS", &format!("{file}:function:load"));
+    }
+}
+
+#[test]
+fn imported_object_without_a_type_keeps_qualified_method() {
+    let mut inv = inventory(
+        true,
+        &[
+            (
+                "store.ts",
+                "TypeScript",
+                "export const store = { load() {} };",
+            ),
+            (
+                "user.ts",
+                "TypeScript",
+                "import { store } from './store';\nexport function run() { store.load(); }",
+            ),
+        ],
+    );
+    // The TS extractor emits only the leaf name for object methods. Supply
+    // the qualified symbol directly to exercise that resolver path.
+    inv.files[0]
+        .symbols
+        .iter_mut()
+        .find(|s| s.name == "load")
+        .unwrap()
+        .qualified_name = "store.load".into();
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    assert!(
+        edges.iter().any(|r| r.from_id.ends_with("run")
+            && r.kind == "CALLS"
+            && r.to_id.contains("store.ts")
+            && r.reason.contains("qualified method")),
+        "{edges:?}"
+    );
+}
+
+#[test]
+fn root_relative_module_receiver_requires_a_complete_path_suffix() {
+    let edges = fixture(
+        true,
+        &[
+            (
+                "src/services/api.ts",
+                "TypeScript",
+                "export function load() {}",
+            ),
+            (
+                "src/other-services/api.ts",
+                "TypeScript",
+                "export function load() {}",
+            ),
+            (
+                "user.ts",
+                "TypeScript",
+                "import * as api from 'services/api';\nexport function run() { api.load(); }",
+            ),
+        ],
+    );
+    targets(&edges, "run", "CALLS", "src/services/api.ts");
+}
+
+#[test]
+fn only_inheritance_requires_early_import_bindings() {
+    let files = [
+        ("base.py", "Python", "class Base: pass"),
+        ("base.ts", "TypeScript", "export class Base {}"),
+        (
+            "sub.py",
+            "Python",
+            "from base import Base\nclass Sub(Base): pass",
+        ),
+        (
+            "sub.ts",
+            "TypeScript",
+            "import { Base } from './base';\nclass Sub extends Base {}",
+        ),
+    ];
+    let inv = inventory(true, &files);
+    for file in &inv.files {
+        assert_eq!(
+            super::super::full_calls::has_bases(file),
+            file.path.starts_with("sub."),
+            "{}",
+            file.path
+        );
+    }
+    let fast = fixture(false, &files);
+    let full = fixture(true, &files);
+    for ext in ["py", "ts"] {
+        let from = format!("file:sub.{ext}");
+        let to = format!("file:base.{ext}");
+        for edges in [&fast, &full] {
+            assert_eq!(
+                edges
+                    .iter()
+                    .filter(|r| r.from_id == from && r.kind == "IMPORTS" && r.to_id == to)
+                    .count(),
+                1,
+                "{from} imports {to}"
+            );
+        }
+        targets(
+            &full,
+            &format!("sub.{ext}:class:Sub"),
+            "EXTENDS",
+            &format!("base.{ext}:class:Base"),
+        );
     }
 }

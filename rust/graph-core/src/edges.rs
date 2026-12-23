@@ -180,65 +180,79 @@ pub fn resolve_masked(
     // Reopened namespaces need a workspace-wide index before the first
     // file emits calls. Keep their imports until that file's turn so its
     // namespace and store bindings share one scope walk, even on timeout.
-    let mut prepare = |f: &File,
-                       source: &str,
-                       namespace: bool,
-                       refs: Option<&mut crate::syntax::js_scopes::VueScript>,
-                       output: &mut dyn FnMut(Relation)| {
-        let bindings = imports::scan(f, source, &modules, output);
-        let mut stores = vue.store_imports(f, &bindings);
-        let mut tests = (inv.full
-            && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
-            && specs::spec_path(&f.path))
-        .then(|| {
-            specs::Specs::new(bindings.iter().map(|(local, b)| {
-                (
-                    local.as_str(),
-                    b.js_member.as_deref().unwrap_or(local),
-                    b.raw.first().map_or("", String::as_str),
+    let mut prepare =
+        |f: &File,
+         bindings: &imports::Bindings<'_>,
+         namespace: bool,
+         refs: Option<&mut crate::syntax::js_scopes::VueScript>| {
+            let mut stores = vue.store_imports(f, bindings);
+            let mut tests = (inv.full
+                && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
+                && specs::spec_path(&f.path))
+            .then(|| {
+                specs::Specs::new(bindings.iter().map(|(local, b)| {
+                    (
+                        local.as_str(),
+                        b.js_member.as_deref().unwrap_or(local),
+                        b.raw.first().map_or("", String::as_str),
+                    )
+                }))
+            });
+            let collisions = js_calls::collisions(f, bindings);
+            let scan = if namespace
+                || !collisions.is_empty()
+                || !stores.factories.is_empty()
+                || tests.is_some()
+            {
+                let track = (!stores.factories.is_empty()).then_some(&mut stores);
+                Scan::new(
+                    f,
+                    &collisions,
+                    inv.scope_timeout.as_ref(),
+                    &mut failures,
+                    track,
+                    tests.as_mut(),
+                    refs,
                 )
-            }))
-        });
-        let collisions = js_calls::collisions(f, &bindings);
-        let scan = if namespace
-            || !collisions.is_empty()
-            || !stores.factories.is_empty()
-            || tests.is_some()
-        {
-            let track = (!stores.factories.is_empty()).then_some(&mut stores);
-            Scan::new(
-                f,
-                &collisions,
-                inv.scope_timeout.as_ref(),
-                &mut failures,
-                track,
-                tests.as_mut(),
-                refs,
-            )
-        } else {
-            None
+            } else {
+                None
+            };
+            (stores, tests, scan)
         };
-        (bindings, stores, tests, scan)
-    };
     let mut js_scans = js_calls::Scans::new();
     let mut prepared = HashMap::new();
+    // Classes with a base need only import declarations before the main
+    // pass. Build stores, lexical scans and relation evidence at emission.
+    let mut deferred = HashMap::new();
     for f in &inv.files {
         let namespace = Scan::needs_namespace(f)
             || Scan::is_jsx(f)
             || vue_scripts.contains_key(f.path.as_str());
-        let bases = inv.full
-            && matches!(f.language.as_str(), "Python" | "TypeScript")
-            && f.symbols.iter().any(|s| is_type(s));
-        if f.skip || !(namespace || bases) {
+        if !namespace {
+            if inv.full && !f.skip && full_calls::has_bases(f) {
+                let declarations =
+                    imports::declarations(f, &String::from_utf8_lossy(&f.content), &modules, true);
+                if !declarations.0.is_empty() {
+                    deferred.insert(f.path.as_str(), declarations);
+                }
+            }
+            continue;
+        }
+        if f.skip {
             continue;
         }
         let mut imports = Vec::new();
-        let (bindings, stores, tests, scan) = prepare(
+        let bindings = imports::scan(
             f,
             &String::from_utf8_lossy(&f.content),
+            &modules,
+            &mut |r| imports.push(r),
+        );
+        let (stores, tests, scan) = prepare(
+            f,
+            &bindings,
             namespace,
             vue_scripts.get_mut(f.path.as_str()),
-            &mut |r| imports.push(r),
         );
         if let Some(scan) = scan {
             js_scans.insert(f.path.as_str(), scan);
@@ -248,7 +262,10 @@ pub fn resolve_masked(
 
     let extra = inv.full.then(|| {
         full_calls::Index::new(inv, &vue, type_imports, |path| {
-            prepared.get(path).map(|p| &p.0)
+            prepared
+                .get(path)
+                .map(|p| &p.0)
+                .or_else(|| deferred.get(path).map(|p| &p.0))
         })
     });
     let fsharp = fsharp::Project::new(inv);
@@ -292,7 +309,13 @@ pub fn resolve_masked(
                 imports.into_iter().for_each(&mut *emit);
                 (bindings, stores, tests)
             } else {
-                let (bindings, stores, tests, scan) = prepare(f, &source, false, None, emit);
+                let bindings = if let Some((bindings, specs)) = deferred.remove(f.path.as_str()) {
+                    imports::emit_specs(f, &modules, specs, emit);
+                    bindings
+                } else {
+                    imports::scan(f, &source, &modules, emit)
+                };
+                let (stores, tests, scan) = prepare(f, &bindings, false, None);
                 if let Some(scan) = scan {
                     js_scans.insert(f.path.as_str(), scan);
                 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -190,70 +191,112 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
 			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
-			assertRustSnapshotParityWith(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile}, mainImportExpectations(repo))
+			opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
+			if profile != ProfileFull {
+				assertRustSnapshotParity(t, repo, opts)
+				return
+			}
+			goStream := snapshotParityStream(t, repo, opts, "go")
+			rustStream := snapshotParityStream(t, repo, opts, "rust")
+			compareSnapshotStreams(t, checkMainAnnotations(t, repo, "go", goStream), checkMainAnnotations(t, repo, "rust", rustStream))
 		})
 	}
 }
 
-// The Go engine uses file-wide import matches for these two annotations.
-// Correct only their expected endpoints in the main fixture, keeping the
-// Rust stream, evidence, order and every other parity comparison untouched.
-func mainImportExpectations(repo string) func(any) any {
+// The Go engine resolves both Python annotations by file-wide name matches.
+// Rust uses the import visible at the header and excludes the unrelated
+// ExternalMailer class. Check each engine's actual edges and count totals
+// independently, then compare the remaining records in their original order.
+func checkMainAnnotations(t *testing.T, repo, engine string, stream []byte) []byte {
+	t.Helper()
 	prefix := "local/" + filepath.Base(repo) + ":Python:"
-	removed := map[string]int{}
-	return func(record any) any {
-		switch r := record.(type) {
-		case RelationRecord:
-			if r.Type != "PARAM_TYPE" && r.Type != "USES_TYPE" {
-				return r
-			}
-			switch {
-			case r.FromID == prefix+"annotated.py:method:Annotated.__init__" && r.ToID == prefix+"backup.py:class:Mailer":
-				// The backup import is inside the body, after the header.
-				r.ToID = prefix + "primary.py:class:Mailer"
-				return r
-			case r.FromID == prefix+"service.py:method:Service.__init__" && r.ToID == prefix+"unrelated.py:class:ExternalMailer":
-				// The explicit third_party import excludes this local class.
-				removed[r.Type]++
-				return nil
-			}
-		case SnapshotSummary:
-			for kind, count := range removed {
-				r.Stats.Relations -= count
-				r.Completeness.Relations[kind] -= count
-			}
-			return r
+	annotated := prefix + "annotated.py:method:Annotated.__init__"
+	service := prefix + "service.py:method:Service.__init__"
+	want := map[string]string{}
+	for _, kind := range []string{"USES_TYPE", "PARAM_TYPE"} {
+		switch engine {
+		case "go":
+			want[annotated+kind] = prefix + "backup.py:class:Mailer"
+			want[service+kind] = prefix + "unrelated.py:class:ExternalMailer"
+		case "rust":
+			want[annotated+kind] = prefix + "primary.py:class:Mailer"
+			// Service imports ExternalMailer from third_party. No local edge.
 		}
-		return record
 	}
+	var rest bytes.Buffer
+	counts := map[string]int{}
+	total := 0
+	summarySeen := false
+	for line := range bytes.Lines(stream) {
+		var row struct {
+			RecordType string `json:"record_type"`
+			Type       string `json:"type"`
+			FromID     string `json:"from_id"`
+			ToID       string `json:"to_id"`
+		}
+		if err := json.Unmarshal(line, &row); err != nil {
+			t.Fatal(err)
+		}
+		switch row.RecordType {
+		case "relation":
+			counts[row.Type]++
+			total++
+			if (row.Type == "PARAM_TYPE" || row.Type == "USES_TYPE") && (row.FromID == annotated || row.FromID == service) {
+				key := row.FromID + row.Type
+				if target, ok := want[key]; !ok || target != row.ToID {
+					t.Fatalf("%s: unexpected annotation %s, expected target %q", engine, line, target)
+				}
+				delete(want, key)
+				continue
+			}
+		case "summary":
+			var summary SnapshotSummary
+			if err := json.Unmarshal(line, &summary); err != nil {
+				t.Fatal(err)
+			}
+			if summarySeen || summary.Stats.Relations != total || !maps.Equal(summary.Completeness.Relations, counts) {
+				t.Fatalf("%s: inconsistent summary for %d relations: %s", engine, total, line)
+			}
+			summarySeen = true
+			// These counts differ by design and have just been verified against
+			// the unmodified stream. Compare every other summary field.
+			var fields map[string]any
+			if err := json.Unmarshal(line, &fields); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"stats", "completeness"} {
+				delete(fields[key].(map[string]any), "relations")
+			}
+			if err := json.NewEncoder(&rest).Encode(fields); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		rest.Write(line)
+	}
+	if len(want) != 0 || !summarySeen {
+		t.Fatalf("%s: missing annotations %v, summary present %t", engine, want, summarySeen)
+	}
+	return rest.Bytes()
+}
+
+func snapshotParityStream(t *testing.T, repo string, opts ProviderSnapshotOptions, engine string) []byte {
+	t.Helper()
+	t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+	var b bytes.Buffer
+	if err := StreamSnapshot(t.Context(), repo, "test", opts, json.NewEncoder(&b).Encode); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
 }
 
 func assertRustSnapshotParity(t *testing.T, repo string, opts ProviderSnapshotOptions) {
 	t.Helper()
-	assertRustSnapshotParityWith(t, repo, opts, nil)
+	compareSnapshotStreams(t, snapshotParityStream(t, repo, opts, "go"), snapshotParityStream(t, repo, opts, "rust"))
 }
 
-func assertRustSnapshotParityWith(t *testing.T, repo string, opts ProviderSnapshotOptions, expected func(any) any) {
+func compareSnapshotStreams(t *testing.T, want, got []byte) {
 	t.Helper()
-	export := func(engine string) []byte {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		var b bytes.Buffer
-		encoder := json.NewEncoder(&b)
-		emit := encoder.Encode
-		if engine == "go" && expected != nil {
-			emit = func(record any) error {
-				if row := expected(record); row != nil {
-					return encoder.Encode(row)
-				}
-				return nil
-			}
-		}
-		if err := StreamSnapshot(t.Context(), repo, "test", opts, emit); err != nil {
-			t.Fatal(err)
-		}
-		return b.Bytes()
-	}
-	want, got := export("go"), export("rust")
 	if !bytes.Equal(want, got) {
 		i := 0
 		for i < min(len(want), len(got)) && want[i] == got[i] {
