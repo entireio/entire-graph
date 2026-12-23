@@ -209,7 +209,13 @@ pub(in crate::edges) fn field_types(
     for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*)").captures_iter(block) {
         local.insert(c[1].trim_start_matches('$').to_owned(), c[2].to_owned());
     }
-    for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block) {
+    let constructors = if from.language == "Python" {
+        // Keyword arguments inside another call do not bind a local.
+        re!(r"(?m)(?:^|[;:])\s*([A-Za-z_]\w*)\s*=\s*([A-Z]\w*)\s*\(")
+    } else {
+        re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]")
+    };
+    for c in constructors.captures_iter(block) {
         local
             .entry(c[1].trim_start_matches('$').to_owned())
             .or_insert_with(|| c[2].to_owned());
@@ -227,11 +233,23 @@ pub(in crate::edges) fn field_types(
     // Nested definition headers execute in the enclosing function.
     // The body still inherits the types of its own parameter defaults.
     if from.language == "Python" {
-        for c in re!(r"[(,]\s*([A-Za-z_]\w*)\s*=\s*([A-Z]\w*)\s*\(").captures_iter(&from.signature)
-        {
-            local
-                .entry(c[1].to_owned())
-                .or_insert_with(|| c[2].to_owned());
+        let signature = crate::edges::python::mask(&from.signature);
+        if let Some((_, mut params)) = signature.split_once('(') {
+            // A keyword argument inside another default is not a parameter.
+            while !params.is_empty() {
+                let end = routes::delimiter(params, ',').unwrap_or(params.len());
+                if let Some(c) =
+                    re!(r"^\s*([A-Za-z_]\w*)\s*=\s*([A-Z]\w*)\s*\(").captures(&params[..end])
+                {
+                    local
+                        .entry(c[1].to_owned())
+                        .or_insert_with(|| c[2].to_owned());
+                }
+                if end == params.len() {
+                    break;
+                }
+                params = &params[end + 1..];
+            }
         }
     }
     fields.extend(

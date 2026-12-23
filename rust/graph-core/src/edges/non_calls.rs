@@ -233,6 +233,30 @@ fn python_nested_definition_headers_belong_to_enclosing_function() {
 }
 
 #[test]
+fn python_local_class_method_header_is_not_a_global_call() {
+    let code = "def outer():\n    class Local:\n        def run(self, value=build()): pass\n    return Local\n";
+    let rows = edges(
+        true,
+        "Python",
+        &[
+            ("nested.py", code),
+            ("main.py", "def run(): pass\ndef build(): pass\n"),
+        ],
+    );
+    assert!(
+        rows.iter()
+            .any(|(from, to)| from.ends_with(":outer") && to.ends_with(":build")),
+        "{rows:?}"
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|(from, to)| from.ends_with(":outer") && to.ends_with(":run")),
+        "{rows:?}"
+    );
+}
+
+#[test]
 fn python_closure_inherits_typed_receiver_unless_shadowed() {
     let code = r#"class Client:
     def send(self): pass
@@ -316,6 +340,20 @@ fn nested_default_types_are_available_in_the_body() {
     assert!(
         rows.iter()
             .any(|(from, to)| from.ends_with(":inner") && to.ends_with(":Client.send")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn python_default_strings_do_not_supply_types() {
+    let code = r#"class Client:
+    def strip(self): pass
+def run(client="(client=Client())"): return client.strip()
+def other(client=wrap(client=Client())): return client.strip()
+"#;
+    let rows = edges(true, "Python", &[("fake.py", code)]);
+    assert!(
+        !rows.iter().any(|(_, to)| to.ends_with(":Client.strip")),
         "{rows:?}"
     );
 }

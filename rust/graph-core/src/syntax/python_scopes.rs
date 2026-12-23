@@ -12,11 +12,16 @@ pub(crate) struct AttributeCall {
     pub(crate) same_method: bool,
 }
 
+pub(crate) struct NestedDefinition {
+    pub(crate) name: std::ops::Range<usize>,
+    pub(crate) body: std::ops::Range<usize>,
+}
+
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
     pub(crate) rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
-    pub(crate) nested_bodies: HashMap<String, std::ops::Range<usize>>,
+    pub(crate) nested_bodies: HashMap<String, NestedDefinition>,
     pub(crate) captures: HashMap<String, HashMap<String, String>>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
@@ -158,7 +163,7 @@ struct Walker<'a> {
     calls: Vec<(usize, &'a str, usize)>,
     rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
     receivers: Vec<(usize, &'a str, usize)>,
-    nested_bodies: HashMap<String, std::ops::Range<usize>>,
+    nested_bodies: HashMap<String, NestedDefinition>,
 }
 
 impl<'a> Walker<'a> {
@@ -494,6 +499,7 @@ impl<'a> Walker<'a> {
                     let mut id = owner;
                     let mut method = None;
                     if let Some(name) = n.field(b"name") {
+                        let name_range = name.start()..name.end();
                         let name = self.text(name);
                         self.bind(scope, name, body.start(), Binding::Other);
                         let line = unsafe { ts_node_start_point(n).row } as usize + 1;
@@ -516,8 +522,13 @@ impl<'a> Walker<'a> {
                             && owner != id
                         {
                             // Defaults and decorators run in the enclosing scope.
-                            self.nested_bodies
-                                .insert(id.to_owned(), body.start()..body.end());
+                            self.nested_bodies.insert(
+                                id.to_owned(),
+                                NestedDefinition {
+                                    name: name_range,
+                                    body: body.start()..body.end(),
+                                },
+                            );
                         } else {
                             header = self.child(scope, Kind::Header, id);
                         }

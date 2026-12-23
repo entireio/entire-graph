@@ -186,8 +186,14 @@ pub fn owner_block(
             }
         }
     };
-    if let Some(body) = scopes.nested_bodies.get(&owner.id) {
-        hide(0..body.start.saturating_sub(offset).min(block.len()));
+    if let Some(definition) = scopes.nested_bodies.get(&owner.id) {
+        hide(
+            0..definition
+                .body
+                .start
+                .saturating_sub(offset)
+                .min(block.len()),
+        );
     }
     // A local class executes in the outer call. Only the functions and
     // methods declared inside it have deferred bodies.
@@ -203,7 +209,18 @@ pub fn owner_block(
             continue;
         }
         covered = child.end_line;
-        if let Some(body) = scopes.nested_bodies.get(&child.id) {
+        if let Some(definition) = scopes.nested_bodies.get(&child.id) {
+            // A method declared in a local class can share its name with
+            // a global function. Its parameter list is not a call site.
+            hide(
+                definition
+                    .name
+                    .start
+                    .saturating_sub(offset)
+                    .min(block.len())
+                    ..definition.name.end.saturating_sub(offset).min(block.len()),
+            );
+            let body = &definition.body;
             hide(
                 body.start.saturating_sub(offset).min(block.len())
                     ..body.end.saturating_sub(offset).min(block.len()),
