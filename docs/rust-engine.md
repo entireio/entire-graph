@@ -36,15 +36,10 @@ Both engines use one golden file. The test requires the exact extra Go
 `CONSTRUCTS` record from `Session.token` to `Session` and checks that Rust
 omits only that record, with matching changes to the relation counts.
 
-In Python, Rust assigns a nested function's calls to that function. Decorators
-and default arguments still execute in the enclosing scope. In the
-`TestRustMixedLanguageWorkerOrder` fixture, Go emits three additional `CONSTRUCTS` edges in
-both fast and full profiles. They originate in `notifications.py` from
-`outer`, `Captured.invoke` and `Separate.notify`. Full mode also links
-`nested.py`'s `outer` to `main.py`'s `run` because the nested class declares a
-method named `run`. The test verifies the exact Go records, their absence in
-Rust and both raw summaries before comparing the remaining stream byte for
-byte. Syntax-only output still matches in full.
+In Python, Rust assigns nested calls to the function that executes them.
+Decorators and default arguments execute in the enclosing scope.
+`TestRustMixedLanguageWorkerOrder` checks the Rust output for those cases
+against pinned snapshots in all three profiles.
 
 ## Build and verify
 
