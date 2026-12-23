@@ -92,4 +92,34 @@ mod tests {
         }
         assert!(serve(&[][..], io::sink()).is_ok());
     }
+
+    #[test]
+    fn verilog_and_v_changes_share_the_inventory_classifier() {
+        for (source, language, kind, error) in [
+            (
+                "module main;\nstruct User { name string }",
+                "V",
+                "document",
+                false,
+            ),
+            ("module main;\nwire clk;", "Verilog", "module", true),
+            ("module main; endmodule", "Verilog", "module", false),
+        ] {
+            let mut input = Vec::new();
+            for field in ["sample.v", "V", source] {
+                input.extend((field.len() as u32).to_le_bytes());
+                input.extend(field.as_bytes());
+            }
+            let mut output = Vec::new();
+            serve(&input[..], &mut output).unwrap();
+            let reply: serde_json::Value = serde_json::from_slice(&output).unwrap();
+            assert_eq!(reply["language"], language, "{source}");
+            assert_eq!(reply["entities"][0]["kind"], kind, "{source}");
+            assert_eq!(
+                reply["failures"].as_array().unwrap().len(),
+                usize::from(error),
+                "{source}"
+            );
+        }
+    }
 }
