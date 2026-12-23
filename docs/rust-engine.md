@@ -35,6 +35,10 @@ invalidates existing snapshots and search caches so the Rust parser
 cannot reuse outdated symbol IDs. Revision numbers can skip values.
 The selected engine also forms part of the cache key.
 
+## Syntax recovery
+
+Rust accepts unnamed C bitfields, Kotlin one-line members and Dart extension
+types. The Go fallback can report syntax errors for these inputs.
 
 ## Build and verify
 

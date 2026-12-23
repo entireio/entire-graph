@@ -198,6 +198,97 @@ fn graphql_resolvers_include_refs_and_ignore_constants() {
 }
 
 #[test]
+fn graphql_constants_do_not_become_resolver_maps() {
+    let parsed = parse(
+        "user.resolvers.ts",
+        "TypeScript",
+        b"import { apiUrl } from './config'; import urlBase from './urls';
+          export const Settings = { apiUrl, urlBase, url: API_URL, now: Date.now };
+          export const User = { id: userResolvers.id };
+          const resolvers = { Post: { author: getAuthor } };",
+    );
+    let names = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "graphql_resolver")
+        .map(|e| e.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["User.id", "Post.author"]);
+}
+
+#[test]
+fn graphql_type_maps_in_shared_resolver_modules() {
+    for path in [
+        "resolvers.ts",
+        "UserResolver.ts",
+        "userResolvers.ts",
+        "resolvers/user/index.ts",
+        "resolvers/types.ts",
+    ] {
+        let parsed = parse(path, "TypeScript",
+            b"const posts = async () => [];\nexport const Settings = { url: API_URL, now: Date.now };\nexport const User = { posts, id: getId, name: user.name };");
+        let names = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "graphql_resolver")
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["User.id", "User.name", "User.posts"], "{path}");
+    }
+}
+
+#[test]
+fn graphql_shorthand_imports_use_resolver_context() {
+    let unrelated=parse("user.resolvers.ts","TypeScript",b"import { apiUrl, timeout } from './urls'; import { locale } from './api'; export const Settings = { apiUrl, timeout }; export const Defaults = { apiUrl, locale };");
+    assert!(!unrelated
+        .entities
+        .iter()
+        .any(|e| e.kind == "graphql_resolver"));
+    let parsed = parse("src/resolvers.ts","TypeScript",b"import { author, posts } from './fields'; import { apiUrl, isEnabled } from './config'; export const User = { author, posts }; export const Settings = { apiUrl, isEnabled };");
+    let names: Vec<_> = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "graphql_resolver")
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(names, ["User.author", "User.posts"]);
+}
+
+#[test]
+fn graphql_registered_type_map_preserves_shorthand_registration() {
+    for (path, source) in [
+        ("src/schema.ts","const User = { id: u => u.id }; export const resolvers: Resolvers = { User };"),
+        ("src/server.ts","const User: UserResolvers<Ctx> = { id: u => u.id }; const resolvers: GQL.Resolvers<Ctx> = { User };"),
+        ("src/schema.ts","const User = { id: u => u.id }; const resolvers = { Query: { user: getUser, users: listUsers }, User };"),
+        ("src/server.ts","const User = { id: u => u.id }; const resolvers = { User: User };"),
+        ("src/resolvers.ts","const id = async (p: User): Promise<Post[]> => p.id; export const User = { id };"),
+        ("src/resolvers.ts","const id: Resolver = (p: User) => p.id; export const User = { id };"),
+        ("src/resolvers.ts","import { getId as id } from './users'; export const User = { id };"),
+        (
+            "src/resolvers.ts",
+            "export const User = { id: user => user.id }; export const resolvers = { User };",
+        ),
+        (
+            "src/resolvers.ts",
+            "const Fields = { id: u => u.id }; export const User = { id: Fields.id }; export const resolvers = { User };",
+        ),
+        (
+            "src/server.ts",
+            "const User = { id: user => user.id }; const resolvers = { Query, User };",
+        ),
+    ] {
+        let parsed = parse(path, "TypeScript", source.as_bytes());
+        assert!(
+            parsed
+                .entities
+                .iter()
+                .any(|e| e.kind == "graphql_resolver" && e.name == "User.id"),
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn sql_ddl_between_policies_and_copy_rows() {
     let parsed=parse("schema.sql","SQL",b"CREATE POLICY read ON x USING (v = 'a;b');\nCOPY data FROM stdin;\n1\t'unterminated\n\\.\nCREATE TABLE tail (id integer);\n");
     assert!(parsed.failures.is_empty(), "{parsed:?}");
@@ -360,4 +451,184 @@ fn r_chains_and_haskell_class_members() {
     );
     tests::lookup(&p, "class", "Renderable");
     tests::lookup(&p, "method", "Renderable.render");
+}
+
+fn parse_fixture(lang: &str, src: &str) -> Parsed {
+    if matches!(lang, "C" | "C++") {
+        c_family::parse(&File {
+            language: lang.into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        })
+    } else {
+        parse("fixture", lang, src.as_bytes())
+    }
+}
+
+#[test]
+fn valid_syntax_keeps_declarations() {
+    let examples: &[(&str, &str, &[&str])] = &[
+        ("Kotlin", "class K { fun foo() = 1 }", &["K", "K.foo"]),
+        ("Kotlin", "class K { val x = 1 }", &["K", "K.x"]),
+        ("Kotlin", "class K { companion object { fun foo() = 1 } }", &["K", "K.Companion", "K.Companion.foo"]),
+        ("Kotlin", "class K { companion object Factory { fun foo() = 1 } }", &["K", "K.Factory", "K.Factory.foo"]),
+        ("Kotlin", "class K{val x=1}", &["K", "K.x"]),
+        ("Swift", "class Service { func run() async { if let x = await client.fetch() { print(x) } } }", &["Service","Service.run"]),
+        ("Swift", "func run() async { if let x = await load() { print(x) } }", &["run"]),
+        ("Dart", "extension type Id(int value) { int get next => value + 1; }", &["Id", "Id.next"]),
+        ("Dart", "({int x, int y}) make() => (x: 1, y: 2);", &["make"]),
+        ("Dart", "(int x, Map<String, int> y) values() => (1, data);", &["values"]),
+        ("Dart", "(int, int) pair(int x) => (x, x);", &["pair"]),
+        ("Dart", "void f() { final (a,b) = pair(1); print(a); }", &["f"]),
+        ("Dart", "void f(Object x) { if (x case int n) { print(n); } }", &["f"]),
+        ("Dart", "Object f(Object x) => switch (x) { int n => g(n, 2), _ => 0 };", &["f"]),
+        ("Dart", "void f(Object x) { if (x case [int a, int b]) { print(a); } }", &["f"]),
+        ("Dart", "String show(Object x) => switch (x) { int n => '$n', _ => '?' };", &["show"]),
+        ("C#", "class extension { extension(string s) { if (s != null) { } } }", &["extension", "extension.extension"]),
+        ("C#", "static class E { extension<T>(List<T> list) { public bool Empty() => list.Count == 0; } }", &["E", "E.Empty"]),
+        ("C#", "public static class Extensions { extension(string text) { public int Size => text.Length; public int Count() => text.Length; } }", &["Extensions","Extensions.Size","Extensions.Count"]),
+        ("Elixir", "defmodule K do\n def foo, do: 1\n defp bar do\n :ok\n end\n def echo x, do: x\n def inc(x) when is_integer(x), do: x+1\nend", &["K", "K.foo", "K.bar", "K.echo", "K.inc"]),
+        ("Elixir", r#"defmodule K do
+  def(
+    # comment
+    foo(x), do: x
+  )
+  defp(
+    # first
+    # second
+    bar(x) when is_integer(x), do: x
+  )
+  def(
+    # zero arity
+    baz, do: :ok
+  )
+end"#, &["K", "K.foo", "K.bar", "K.baz"]),
+        ("C", "struct Bits { unsigned a:3; unsigned :2; unsigned :0; unsigned b:4; };", &["Bits","Bits.a","Bits.b"]),
+        ("C++", "#define REGISTER(x) int x;\nREGISTER(value)\nint after() { return 1; }", &["REGISTER","after"]),
+        ("SQL", "CREATE PROCEDURE [dbo].[GetOne] @Id INT AS BEGIN SET NOCOUNT ON; SELECT * FROM [dbo].[Foo] WHERE id = @Id; END;\nGO\n", &["dbo.GetOne"]),
+        ("SQL", r#"CREATE TABLE "[orders]" (id INT);"#, &["[orders]"]),
+        ("SQL", "CREATE PROC [dbo].[Rank] AS BEGIN SELECT 1; END\nGO", &["dbo.Rank"]),
+        ("SQL", "CREATE PROC [dbo].[Read] AS SELECT 1\nGO\n", &["dbo.Read"]),
+        ("SQL", "CREATE PACKAGE p AS PROCEDURE f(x IN NUMBER, y IN OUT VARCHAR2); END p;", &["p","p.f"]),
+        ("SQL", "CREATE PACKAGE BODY p AS FUNCTION f RETURN NUMBER IS BEGIN RETURN 1 + 2; END f; END p;", &["p","p.f"]),
+        ("SQL", "CREATE OR REPLACE PACKAGE BODY util AS FUNCTION id(x VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN x; END id; END util;\n/", &["util","util.id"]),
+        ("SQL", "CREATE VIEW v AS SELECT cardinality(ARRAY [foo]) FROM t;", &["v"]),
+        ("SQL", "CREATE TABLE varchar2 (id INT);", &["varchar2"]),
+        ("SQL", "CREATE PROC p AS BEGIN SELECT CASE WHEN 1=1 THEN 1 ELSE 0 END; END;", &["p"]),
+        ("SQL", "CREATE PROC nested AS BEGIN BEGIN SELECT 1; END; SELECT 2; END;", &["nested"]),
+        ("SQL", "CREATE TABLE people (name VARCHAR2(50));", &["people"]),
+        ("SQL", "CREATE TABLE dst (id INT); MERGE INTO dst d USING src s ON d.id = s.id WHEN MATCHED THEN UPDATE SET name = s.name WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id);", &["dst"]),
+        ("SQL", "CREATE TABLE [dbo].[Foo] ([id] INT);\nGO\nCREATE PROCEDURE [dbo].[GetFoo] AS BEGIN SELECT * FROM [dbo].[Foo]; END;\nGO\n", &["dbo.Foo","dbo.GetFoo"]),
+        ("SQL", "CREATE OR REPLACE PACKAGE pkg AS PROCEDURE get_it(x IN VARCHAR2); END pkg;\n/", &["pkg","pkg.get_it"]),
+    ];
+    for &(lang, src, names) in examples {
+        let parsed = parse_fixture(lang, src);
+        assert!(parsed.failures.is_empty(), "{src}: {:?}", parsed.failures);
+        let got = parsed
+            .entities
+            .iter()
+            .map(|e| e.name.as_str())
+            .filter(|n| !n.is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(got.len(), names.len(), "{src}: {got:?}");
+        for name in names {
+            assert!(got.contains(name), "{src}: {got:?} missing {name}");
+        }
+    }
+}
+
+#[test]
+fn valid_syntax_does_not_hide_invalid_neighbors() {
+    for (lang, src) in [
+        (
+            "SQL",
+            "CREATE PROC Bad AS BEGIN SELECT 1;\nGO\nCREATE PROC Good AS BEGIN SELECT 2; END;",
+        ),
+        (
+            "SQL",
+            "CREATE PACKAGE p AS PROCEDURE f(x NUMBER y NUMBER); END p;",
+        ),
+        ("Kotlin", "class K { val x = }"),
+        (
+            "Dart",
+            "Object f(Object x) => switch (x) { [int a int b] => 1, _ => 0 };",
+        ),
+        (
+            "Dart",
+            "Object f(Object x) => switch (x) { int n m => 1, _ => 0 };",
+        ),
+        (
+            "Dart",
+            "Object f(Object x) => switch (x) { int n => 1, 2, _ => 0 };",
+        ),
+        ("Dart", "extension type Id(int value) { int get next => ; }"),
+        ("Dart", "(int,int) pair() => (1, 2 +);"),
+        ("Dart", "(int x int y, int z) pair() => (1, 2);"),
+        ("Dart", "({int x int y}) pair() => (x: 1, y: 2);"),
+        ("Dart", "(int,,int) pair() => (1, 2);"),
+        ("Dart", "void f() { final (a b, c) = pair(); }"),
+        (
+            "Dart",
+            "void f(Object x) { if (x case [a b c, int d]) { print(d); } }",
+        ),
+        (
+            "C#",
+            "static class E { extension(string s) { public int Run() => ; } }",
+        ),
+        ("C", "struct Bits { unsigned :0; unsigned bad:; };"),
+        ("C++", "REGISTER(Widget)\nint broken( {"),
+        ("C++", "void f() { CALL(x) }"),
+        (
+            "SQL",
+            "CREATE TABLE [dbo].[Foo] ([id] INT);\nGO\nSELECT * FROM ;",
+        ),
+        (
+            "SQL",
+            "MERGE INTO dst USING src ON WHEN MATCHED THEN DELETE;",
+        ),
+        (
+            "SQL",
+            "CREATE PACKAGE BODY p AS FUNCTION f RETURN NUMBER IS BEGIN RETURN 1 +; END f; END p;",
+        ),
+        (
+            "SQL",
+            "CREATE OR REPLACE PACKAGE pkg AS PROCEDURE f(); END other;\n/",
+        ),
+    ] {
+        let parsed = parse_fixture(lang, src);
+        assert!(
+            parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR"),
+            "{src}: {parsed:?}"
+        );
+    }
+}
+
+#[test]
+fn valid_syntax_retains_original_source_ranges() {
+    let src = b"CREATE TABLE [dbo].[Items] ([id] INT)\r\nGO\r\nCREATE PROC [dbo].[Read] AS SELECT * FROM [dbo].[Items]\r\nGO\r\n";
+    let p = parse("item.sql", "SQL", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    let read = tests::lookup(&p, "function", "dbo.Read");
+    assert_eq!(read.start_line, 3);
+    assert_eq!(
+        &src[read.source_start_byte..read.source_end_byte],
+        b"CREATE PROC [dbo].[Read] AS SELECT * FROM [dbo].[Items]"
+    );
+    let src = b"CREATE PROC p AS SELECT 1;\nSELECT 2; -- note\nGO\nSELECT 3;";
+    let p = parse("batch.sql", "SQL", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    let read = tests::lookup(&p, "function", "p");
+    assert_eq!(
+        &src[read.source_start_byte..read.source_end_byte],
+        b"CREATE PROC p AS SELECT 1;\nSELECT 2"
+    );
+    let src = b"extension type Id(int value) {\n int next() => value + 1;\n}";
+    let p = parse("id.dart", "Dart", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    let method = tests::lookup(&p, "method", "Id.next");
+    assert_eq!(method.start_line, 2);
+    assert_eq!(
+        &src[method.source_start_byte..method.source_end_byte],
+        b"int next() => value + 1;"
+    );
 }
