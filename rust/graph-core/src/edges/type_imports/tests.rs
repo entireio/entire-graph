@@ -2001,6 +2001,100 @@ TXT;
 }
 
 #[test]
+fn php_function_aliases_are_local_to_each_namespace_block() {
+    for caller in [
+        r"<?php namespace A; use function Good\first as invoke; function a() { invoke(); } invoke();
+namespace B; use function Other\second as invoke; function b() { invoke(); } invoke();",
+        r"<?php namespace A { use Good\{function first as invoke}; function a() { invoke(); } invoke(); }
+namespace B { use function Other\{second as invoke}; function b() { invoke(); } invoke(); }",
+        r"<?php namespace A { use function Good\first as invoke; function a() { invoke(); } invoke(); }
+namespace A { use function Other\second as invoke; function b() { invoke(); } invoke(); }",
+    ] {
+        both_orders(
+            &[
+                (
+                    "Good.php",
+                    "PHP",
+                    "<?php namespace Good; function first() {}",
+                ),
+                (
+                    "Other.php",
+                    "PHP",
+                    "<?php namespace Other; function second() {}",
+                ),
+                ("Caller.php", "PHP", caller),
+            ],
+            |files| {
+                for full in [false, true] {
+                    let edges = fixture(full, files);
+                    targets(&edges, ":function:a", "CALLS", "Good.php:function:first");
+                    targets(&edges, ":function:b", "CALLS", "Other.php:function:second");
+                    let top: Vec<_> = edges
+                        .iter()
+                        .filter(|r| r.from_id == "file:Caller.php" && r.kind == "CALLS")
+                        .collect();
+                    assert_eq!(top.len(), 2, "{caller}: {top:?}");
+                    for (path, line) in [("Good.php", 1), ("Other.php", 2)] {
+                        let edge = top.iter().find(|r| r.to_id.contains(path)).unwrap();
+                        assert_eq!(edge.resolution, "import_resolved");
+                        if full {
+                            assert_eq!(edge.evidence[0].start_line, line);
+                            assert_eq!(edge.evidence[0].detail, "invoke");
+                        }
+                    }
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn php_function_imports_do_not_escape_into_unbound_or_external_scopes() {
+    for full in [false, true] {
+        let edges = fixture(
+            full,
+            &[
+                (
+                    "Good.php",
+                    "PHP",
+                    "<?php namespace Good; function first() {}",
+                ),
+                (
+                    "Caller.php",
+                    "PHP",
+                    r"<?php
+namespace A { use function Good\first as invoke; function a() { Invoke(); } }
+namespace B { use function Missing\second as invoke; function b() { invoke(); } }
+namespace C { function c() { invoke(); } }",
+                ),
+            ],
+        );
+        targets(&edges, ":function:a", "CALLS", "Good.php:function:first");
+        assert!(
+            !edges
+                .iter()
+                .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:c")),
+            "{edges:?}"
+        );
+        if full {
+            targets(
+                &edges,
+                ":function:b",
+                "CALLS",
+                r"external:symbol:function Missing\second as invoke.invoke",
+            );
+        } else {
+            assert!(
+                !edges
+                    .iter()
+                    .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:b")),
+                "{edges:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn php_grouped_imports_separate_functions_and_types_with_the_same_alias() {
     check(
         "PHP",

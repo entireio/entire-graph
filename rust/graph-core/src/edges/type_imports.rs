@@ -16,6 +16,8 @@ struct Scope {
     specs: Vec<String>,
     namespace: String,
     imports: HashMap<String, Vec<String>>,
+    // Index into specs. Function and type aliases have independent name tables.
+    php_functions: HashMap<String, usize>,
     opened: HashSet<String>,
     shadowed_usings: Vec<String>,
 }
@@ -91,6 +93,12 @@ impl Scope {
             let name = member.map_or(item, |m| &item[m.end()..]);
             let path = format!("{prefix}{name}");
             if let Some(marker) = common.or(member) {
+                if marker.as_str().trim().eq_ignore_ascii_case("function") {
+                    let local = path.split_whitespace().last().unwrap_or_default();
+                    let alias = local.rsplit('\\').next().unwrap();
+                    self.php_functions
+                        .insert(alias.to_ascii_lowercase(), self.specs.len());
+                }
                 self.specs.push(format!("{}{path}", marker.as_str()));
             } else if let Some(alias) = re!(r"(?i)^([\w\\]+)\s+as\s+(\w+)$").captures(&path) {
                 self.add_php_import(&alias[1], Some(&alias[2]));
@@ -289,6 +297,20 @@ impl<'a> Index<'a> {
             None if constrained => Blocked,
             None => Unconstrained,
         }
+    }
+
+    pub(super) fn php_function_import(
+        &self,
+        path: &str,
+        offset: usize,
+        name: &str,
+    ) -> Option<&str> {
+        let scope = scope_at(self.scopes.get(path)?, offset);
+        if scope.php_functions.is_empty() {
+            return None;
+        }
+        let index = scope.php_functions.get(&name.to_ascii_lowercase())?;
+        Some(&scope.specs[*index])
     }
 
     pub(super) fn namespace(&self, path: &str, offset: usize) -> &str {

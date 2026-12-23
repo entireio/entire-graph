@@ -147,7 +147,7 @@ impl Calls<'_> {
         emit: &mut dyn FnMut(Relation),
     ) -> BTreeMap<&'b str, bool> {
         let masked = receivers::php_mask(block);
-        let (names, mut constructors) = resolver::scan_php_names(block, &masked);
+        let (functions, mut constructors) = resolver::scan_php_names(block, &masked);
         // Parentheses are optional when there are no arguments. Require a
         // complete literal type followed by an expression delimiter, so
         // dynamic names like new Item::$class never bind the prefix.
@@ -163,11 +163,44 @@ impl Calls<'_> {
         // A top-level block covers the whole file. Resolve each occurrence
         // before deduplicating names shared by multiple namespace blocks.
         let mut seen = HashSet::new();
-        for (name, site) in constructors {
+        let mut names = BTreeMap::new();
+        let mut imported = HashSet::new();
+        for (name, site, kind) in constructors
+            .into_iter()
+            .map(|(n, i)| (n, i, "CONSTRUCTS"))
+            .chain(functions.into_iter().map(|(n, i)| (n, i, "CALLS")))
+        {
             let at = from.map_or(site, |s| s.source_start_byte);
-            let type_imports::Choice::Bound(to) = self.type_imports.php_type(self.source, at, name)
-            else {
-                continue;
+            let to = if kind == "CONSTRUCTS" {
+                let type_imports::Choice::Bound(to) =
+                    self.type_imports.php_type(self.source, at, name)
+                else {
+                    continue;
+                };
+                to
+            } else {
+                let prefix = masked[..site].trim_end();
+                let spec = self
+                    .type_imports
+                    .php_function_import(&self.source.path, at, name);
+                let Some(spec) = spec.filter(|_| {
+                    !prefix.ends_with(['\\', '$'])
+                        && !prefix.ends_with("->")
+                        && !prefix.ends_with("::")
+                }) else {
+                    names.insert(name, false);
+                    continue;
+                };
+                if !imported.insert((name, spec)) || self.skip_name(from, name, block) {
+                    continue;
+                }
+                let Some(to) = self.modules.php_function(spec) else {
+                    if let Some(from) = from.filter(|_| full) {
+                        external(from, spec, name, name, emit);
+                    }
+                    continue;
+                };
+                to
             };
             if !seen.insert((name, &to.id))
                 || self.skip_name(from, name, block)
@@ -177,7 +210,8 @@ impl Calls<'_> {
             }
             // An unqualified global class in this file needs no import
             // resolution. Keep the ordinary direct call's exact confidence.
-            let local = to.file_path == self.source.path
+            let local = kind == "CONSTRUCTS"
+                && to.file_path == self.source.path
                 && name.eq_ignore_ascii_case(&to.name)
                 && self
                     .type_imports
@@ -196,7 +230,7 @@ impl Calls<'_> {
             let mut relation = Relation {
                 from_id: from.map_or(&self.source.id, |s| &s.id).clone(),
                 to_id: to.id.clone(),
-                kind: "CONSTRUCTS".into(),
+                kind: kind.into(),
                 confidence: if from.is_some() { confidence } else { 0.8 },
                 reason: if from.is_some() {
                     reason

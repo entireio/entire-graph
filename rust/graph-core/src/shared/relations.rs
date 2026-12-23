@@ -639,13 +639,13 @@ pub(crate) fn scan_php_names<'a>(
     content: &'a str,
     masked: &str,
 ) -> (
-    std::collections::BTreeMap<&'a str, bool>,
+    Vec<(&'a str, usize)>,
     std::collections::BTreeSet<(&'a str, usize)>,
 ) {
     let bytes = masked.as_bytes();
     let mut spans = Vec::new();
     bare_calls(bytes, false, &mut spans);
-    let mut names = std::collections::BTreeMap::new();
+    let mut names = Vec::new();
     let mut constructors = std::collections::BTreeSet::new();
     for token in spans {
         let mut start = token.start;
@@ -661,7 +661,9 @@ pub(crate) fn scan_php_names<'a>(
         {
             constructors.insert((&content[start..token.start + token.size], start));
         } else {
-            names.insert(&content[token.start..token.start + token.size], false);
+            // A single top-level scan can cover multiple namespace blocks.
+            // Defer deduplication until imports have been selected at each site.
+            names.push((&content[token.start..token.start + token.size], token.start));
         }
     }
     (names, constructors)

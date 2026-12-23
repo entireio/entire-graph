@@ -19,6 +19,32 @@ impl Calls<'_> {
         allow_methods: bool,
         sites: Option<&crate::syntax::js_scopes::ScopedUse>,
     ) -> Vec<Relation> {
+        // Flow and asynchronous call sites reuse direct resolution without
+        // going through the PHP call scanner.
+        if let Some(from) = from.filter(|_| self.source.language == "PHP") {
+            if let Some(spec) = self.type_imports.php_function_import(
+                &self.source.path,
+                from.source_start_byte,
+                name,
+            ) {
+                return self
+                    .modules
+                    .php_function(spec)
+                    .filter(|to| to.id != from.id)
+                    .map(|to| {
+                        resolved_call(
+                            from,
+                            to,
+                            0.86,
+                            "direct call expression resolved through import path",
+                            "module",
+                            "import_resolved",
+                        )
+                    })
+                    .into_iter()
+                    .collect();
+            }
+        }
         if let Some(scopes) = &self.py {
             let bindings = scopes.targets(from, name);
             if !bindings.is_empty() {

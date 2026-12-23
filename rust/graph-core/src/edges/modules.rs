@@ -665,6 +665,10 @@ impl<'a> Modules<'a> {
     pub(super) fn source(&self, i: usize) -> &str {
         std::str::from_utf8(&self.inv.files[i].content).unwrap_or_default()
     }
+    pub(super) fn php_function(&self, spec: &str) -> Option<&'a Symbol> {
+        let (file, symbol) = self.packages_by_name.php_function(spec)?;
+        Some(&self.inv.files[file].symbols[symbol])
+    }
     pub fn path(&self, i: usize) -> &'a str {
         &self.inv.files[i].path
     }
