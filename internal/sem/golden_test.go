@@ -610,23 +610,17 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 	for _, name := range goldenFixtures {
 		t.Run(name, func(t *testing.T) {
 			got := buildFixtureNDJSON(t, name)
-			goldenPath := filepath.Join("testdata", "fixtures", name+".ndjson.golden")
-			engine, err := rustEnginePath()
-			if err != nil {
-				t.Fatal(err)
-			}
-			kotlinDelta := name == "multilang-relations" && engine != ""
-			if *updateGolden {
-				baseline := got
-				if kotlinDelta {
-					// One update writes the shared Go baseline and still checks Rust.
-					t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-					baseline = buildFixtureNDJSON(t, name)
-					if got != rustMultilangGolden(t, baseline) {
-						t.Fatal("unexpected Rust multilang relation change")
-					}
+			if name == "multilang-relations" {
+				// Check the Go fallback independently, even when updating
+				// the Rust baseline. A declaration adds no construction.
+				t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+				if got != rustMultilangGolden(t, buildFixtureNDJSON(t, name)) {
+					t.Fatal("unexpected Rust multilang relation change")
 				}
-				if err := os.WriteFile(goldenPath, []byte(baseline), 0o644); err != nil {
+			}
+			goldenPath := filepath.Join("testdata", "fixtures", name+".ndjson.golden")
+			if *updateGolden {
+				if err := os.WriteFile(goldenPath, []byte(got), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				return
@@ -635,11 +629,7 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read golden (run with -update to create): %v", err)
 			}
-			expected := normalizeSnapshotText(string(want))
-			if kotlinDelta {
-				expected = rustMultilangGolden(t, expected)
-			}
-			if got != expected {
+			if got != normalizeSnapshotText(string(want)) {
 				t.Fatalf("snapshot for %s does not match golden; run:\n\tgo test ./internal/sem -run TestProviderGoldenSnapshots -update\n\n--- got ---\n%s", name, got)
 			}
 		})
