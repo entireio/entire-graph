@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 #[derive(Default)]
 pub(super) struct Maps {
     private: Value,
+    pub(super) conditions: Option<Vec<String>>,
     jsconfig: bool,
     imports: Value,
     scopes: Vec<(String, Value)>,
@@ -31,9 +32,12 @@ fn read(inv: &Inventory, path: &str) -> Option<Value> {
     })
 }
 
-pub(super) fn mapped(map: &Value, spec: &str) -> Option<String> {
+pub(super) fn mapped(map: &Value, spec: &str, conditions: &[String]) -> Option<String> {
     let map = map.as_object()?;
-    if let Some(target) = map.get(spec).and_then(super::modules::target) {
+    if let Some(target) = map
+        .get(spec)
+        .and_then(|v| super::modules::target(v, conditions))
+    {
         return Some(target.to_owned());
     }
     let mut keys: Vec<_> = map
@@ -42,7 +46,7 @@ pub(super) fn mapped(map: &Value, spec: &str) -> Option<String> {
         .collect();
     keys.sort_by_key(|k| (std::cmp::Reverse(k.len()), *k));
     for pat in keys {
-        let Some(value) = super::modules::target(&map[pat]) else {
+        let Some(value) = super::modules::target(&map[pat], conditions) else {
             continue;
         };
         if let Some((pre, suf)) = pat.split_once('*') {
@@ -61,7 +65,15 @@ fn normalize(dir: &str, s: &str) -> String {
     if s.is_empty() || s.starts_with('/') {
         return s.trim_start_matches('/').to_owned();
     }
-    let path = clean(dir, s);
+    // The effective config is rooted at the repository even for paths
+    // inherited from a shared config. This prefix supersedes baseUrl.
+    let path = if s == "${configDir}" {
+        String::new()
+    } else if let Some(rest) = s.strip_prefix("${configDir}/") {
+        clean("", rest)
+    } else {
+        clean(dir, s)
+    };
     if path == ".." || path.starts_with("../") {
         String::new()
     } else {
@@ -113,6 +125,15 @@ impl Maps {
             };
             let dir = directory(&path);
             let opts = &cfg["compilerOptions"];
+            if self.conditions.is_none() {
+                self.conditions = opts["customConditions"].as_array().map(|values| {
+                    values
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                });
+            }
             if self.base.is_none() {
                 self.base = opts["baseUrl"]
                     .as_str()
@@ -193,14 +214,29 @@ impl Maps {
                 .trim_matches('/')
                 .strip_prefix("./")
                 .unwrap_or(target.trim_matches('/'));
-            find(if matches!(extension(item), "js" | "jsx" | "ts" | "tsx") {
-                stem(item)
-            } else {
-                item
-            })
+            if matches!(extension(item), "mjs" | "cjs" | "mts" | "cts") {
+                return find_file(item).or_else(|| match extension(item) {
+                    "mjs" => find_file(&format!("{}.mts", stem(item))),
+                    "cjs" => find_file(&format!("{}.cts", stem(item))),
+                    _ => None,
+                });
+            }
+            find(
+                if matches!(extension(item), "js" | "jsx" | "ts" | "tsx" | "ets") {
+                    stem(item)
+                } else {
+                    item
+                },
+            )
         };
         if spec.starts_with('#') {
-            if let Some(i) = mapped(&self.private, spec).and_then(|s| lookup(&s)) {
+            if let Some(i) = mapped(
+                &self.private,
+                spec,
+                self.conditions.as_deref().unwrap_or_default(),
+            )
+            .and_then(|s| lookup(&s))
+            {
                 return Some((
                     i,
                     0.91,
@@ -210,18 +246,18 @@ impl Maps {
         }
         for (prefix, entries) in &self.scopes {
             if path.starts_with(prefix) {
-                if let Some(i) = mapped(entries, spec).and_then(|s| lookup(&s)) {
+                if let Some(i) = mapped(entries, spec, &[]).and_then(|s| lookup(&s)) {
                     return Some((i, 0.9, "JS/TS import resolved through scoped import map"));
                 }
             }
         }
-        if let Some(i) = mapped(&self.imports, spec).and_then(|s| lookup(&s)) {
+        if let Some(i) = mapped(&self.imports, spec, &[]).and_then(|s| lookup(&s)) {
             return Some((i, 0.89, "JS/TS import resolved through import map"));
         }
         let lookup_ts = |target: &str| {
             if matches!(
                 extension(target).to_ascii_lowercase().as_str(),
-                "ts" | "tsx"
+                "ts" | "tsx" | "ets"
             ) {
                 find_file(target)
             } else {
@@ -260,6 +296,71 @@ impl Maps {
 mod tests {
     use super::*;
     use crate::model::File;
+
+    #[test]
+    fn active_conditions_follow_manifest_order() {
+        let conditions = ["source".into(), "dev".into()];
+        for (manifest, expected) in [
+            (r#"{"types":"x.d.ts","import":"x.ts"}"#, "x.ts"),
+            (r#"{"types":"x.d.ts","development":"x.ts"}"#, "x.ts"),
+            (r#"{"types":"x.d.ts"}"#, "x.d.ts"),
+            (
+                r#"{"import":"normal.ts","source":"source.ts"}"#,
+                "normal.ts",
+            ),
+            (
+                r#"{"source":"source.ts","import":"normal.ts"}"#,
+                "source.ts",
+            ),
+            (
+                r#"{"default":"normal.ts","source":"source.ts"}"#,
+                "normal.ts",
+            ),
+            (
+                r#"{"inactive":"other.ts","dev":{"import":"dev.ts","source":"source.ts"},"source":"source.ts"}"#,
+                "dev.ts",
+            ),
+        ] {
+            let value = serde_json::from_str(manifest).unwrap();
+            assert_eq!(
+                crate::edges::modules::target(&value, &conditions),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn ets_aliases_select_the_configured_file_and_import_map_stem() {
+        let inv = Inventory {
+            files: vec![
+                File {
+                    path: "tsconfig.json".into(),
+                    content: br#"{"compilerOptions":{"paths":{"@api":["src/api.ets"],"@lib/*":["src/*.ets"]}}}"#.to_vec(),
+                    ..Default::default()
+                },
+                File {
+                    path: "import-map.json".into(),
+                    content: br#"{"imports":{"feature":"./src/api.ets"}}"#.to_vec(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let maps = Maps::new(&inv);
+        for spec in ["@api", "@lib/api", "feature"] {
+            let result = maps.resolve(
+                "app.ets",
+                spec,
+                |key| (key == "src/api").then_some(0),
+                |file| (file == "src/api.ets").then_some(1),
+            );
+            assert_eq!(
+                result.map(|r| r.0),
+                Some(usize::from(spec != "feature")),
+                "{spec}"
+            );
+        }
+    }
 
     #[test]
     fn inherited_aliases_choose_exact_then_longest_prefix() {

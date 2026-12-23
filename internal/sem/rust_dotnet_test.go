@@ -6,35 +6,28 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRustLanguageRouterDotNetPerScan(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	binary := filepath.Join(t.TempDir(), "standalone-graph")
-	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", binary)
 	first := newLanguageRouter()
-	if first.supports("example.xaml") {
-		t.Fatal("missing companion enabled Rust routing")
+	if !first.supports("example.xaml") {
+		t.Fatal("routing should not require resolving the worker")
 	}
-	if err := os.WriteFile(binary, []byte("test"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if first.supports("example.sln") || !newLanguageRouter().supports("example.sln") {
-		t.Fatal("install should take effect on the next scan")
-	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	second := newLanguageRouter()
-	if !second.supports("example.xaml") {
-		t.Fatal("installed companion was ignored")
+	if !first.supports("example.sln") || second.supports("example.sln") || Supported("example.xaml") {
+		t.Fatal("Go selection should affect new scans and standalone lookups only")
 	}
-	if err := os.Remove(binary); err != nil {
-		t.Fatal(err)
-	}
-	if !second.supports("example.sln") || newLanguageRouter().supports("example.sln") || Supported("example.sln") {
-		t.Fatal("removal should affect new scans and standalone lookups")
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	if second.supports("example.xaml") || !newLanguageRouter().supports("example.sln") || !Supported("example.xaml") {
+		t.Fatal("Rust selection should affect new scans and standalone lookups only")
 	}
 }
 
-func TestDotNetCapabilitiesRequireCompanion(t *testing.T) {
+func TestDotNetCapabilitiesFollowSelectedEngine(t *testing.T) {
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +38,7 @@ func TestDotNetCapabilitiesRequireCompanion(t *testing.T) {
 	}{
 		{"", binary, true},
 		{"go", binary, false},
-		{"rust", filepath.Join(t.TempDir(), "missing"), false},
+		{"rust", filepath.Join(t.TempDir(), "missing"), true},
 		{"rust", binary, true},
 	} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", tc.engine)
@@ -191,5 +184,40 @@ func TestDotNetEngineContracts(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDotNetAndApexSharedClassExtension(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	repo := t.TempDir()
+	parser, err := newChangeParser(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parser.abort()
+	for _, tc := range []struct{ path, source, language string }{
+		{"Sales.cls", "public class Sales {}", "Apex"},
+		{"Worker.VB", "Public Class Worker\nEnd Class\n", "Visual Basic .NET"},
+		{"Legacy.CLS", "VERSION 1.0 CLASS\nBEGIN\nEND\nAttribute VB_Name = \"Legacy\"\n", ""},
+	} {
+		writeFile(t, repo, tc.path, tc.source)
+		entities, lang, status, err := parser.parse(t.Context(), tc.path, tc.source)
+		if err != nil || lang != tc.language || status.ParseError || (len(entities) == 0) != (tc.language == "") {
+			t.Fatalf("unexpected change parse for %s: %s %+v %v", tc.path, lang, status, err)
+		}
+	}
+	if err := parser.finish(); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, f := range snap.Files {
+		got[f.Path] = f.Language
+	}
+	if len(got) != 2 || got["Sales.cls"] != "Apex" || got["Worker.VB"] != "Visual Basic .NET" || len(snap.Header.PartialFailures) != 0 {
+		t.Fatalf("unexpected .cls and .vb snapshot: %v %+v", got, snap.Header.PartialFailures)
 	}
 }

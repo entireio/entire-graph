@@ -22,7 +22,7 @@ func TestChangeParseProtocol(t *testing.T) {
 	reply := `{"sequence":1,"language":"Go","entities":[],"warnings":[],"failures":[{"code":"E_PARSE_DEPTH_EXCEEDED","detail":"depth limit"}]}`
 	w := &parsePipe{stdin: &input, out: json.NewDecoder(strings.NewReader(reply + "\n" + reply))}
 	path, src := "odd\n\xff.go", "package p\n// \xff\x00\n"
-	_, status, err := w.request(path, "Go", src)
+	_, _, status, err := w.request(path, "Go", src)
 	if err != nil || !status.ParseError || !status.Partial || !status.DepthExceeded || status.Detail != "depth limit" {
 		t.Fatalf("status = %+v, err = %v", status, err)
 	}
@@ -32,10 +32,10 @@ func TestChangeParseProtocol(t *testing.T) {
 			t.Fatalf("bad framing for %q", want)
 		}
 	}
-	if _, _, err := w.request(path, "Go", src); err == nil {
+	if _, _, _, err := w.request(path, "Go", src); err == nil {
 		t.Fatal("accepted replayed response")
 	}
-	if _, _, err := w.request(path, "Go", src); !errors.Is(err, io.EOF) {
+	if _, _, _, err := w.request(path, "Go", src); !errors.Is(err, io.EOF) {
 		t.Fatalf("expected broken pipe to fail the scan, got %v", err)
 	}
 }
@@ -109,5 +109,26 @@ func TestRustChangeParserGolden(t *testing.T) {
 	}
 	if golden.String() != strings.ReplaceAll(string(want), "\r\n", "\n") {
 		t.Fatalf("Rust change parser differs from %s (inspect before regenerating with -update)\n%s", path, golden.Bytes())
+	}
+}
+
+func TestRustChangeParserVerilog(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	p, err := newChangeParser(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.abort()
+	for _, tc := range []struct{ src, want string }{{"module chip; endmodule", "Verilog"}, {"module main\nfn main() {}", "V"}} {
+		_, language, _, err := p.parse(t.Context(), "chip.v", tc.src)
+		if err != nil || language != tc.want {
+			t.Fatalf("got %q err=%v want %q", language, err, tc.want)
+		}
+	}
+	if _, language, status, err := p.parse(t.Context(), "broken.V", "module chip(input clk);"); err != nil || language != "Verilog" || !status.ParseError || status.Code != "E_PARSE_ERROR" {
+		t.Fatalf("incomplete module: language=%s status=%+v err=%v", language, status, err)
+	}
+	if err := p.finish(); err != nil {
+		t.Fatal(err)
 	}
 }

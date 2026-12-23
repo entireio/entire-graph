@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -166,6 +167,59 @@ func TestRustCacheRoundTrip(t *testing.T) {
 			first = data
 		} else if !bytes.Equal(first, data) {
 			t.Fatal("selective cache reads differ")
+		}
+	}
+}
+
+// Preserve the original anonymous bitfield case on all cache paths. The
+// engines disagree on its diagnostics. Check each unmodified header and
+// compare the private symbol records independently of that difference.
+func TestRustUnnamedBitfieldCacheParity(t *testing.T) {
+	t.Setenv(searchStoreEnv, "1")
+	repo, cache := selectiveFilterFixture(t), t.TempDir()
+	write(t, repo, "flags.c", "typedef\tstruct Flags {\n unsigned :3, ready:1;\n} Alias;\n")
+	ancestorTestCommit(t, repo, "anonymous bitfield")
+	ctx := t.Context()
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	var baseline [][]byte
+	for _, engine := range []string{"go", "rust"} {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		cold, hit, err := PreindexProviderSnapshot(ctx, repo, "dev", opts, cache)
+		if err != nil || hit {
+			t.Fatalf("%s cold: hit=%v err=%v", engine, hit, err)
+		}
+		warm, hit, err := PreindexProviderSnapshot(ctx, repo, "dev", opts, cache)
+		if err != nil || !hit {
+			t.Fatalf("%s warm: hit=%v err=%v", engine, hit, err)
+		}
+		focus, focused, hit, err := LoadFocusedProviderSnapshot(ctx, repo, "dev", opts, cache, false, SnapshotFocus{Names: []string{"Flags", "ready"}})
+		if err != nil || !hit || !focused || len(focus.Symbols) == 0 {
+			t.Fatalf("%s focus: hit=%v focused=%v err=%v", engine, hit, focused, err)
+		}
+		for i, entry := range []cachedSearchSnapshot{
+			newCachedSearchSnapshot("dev", cold.Header.Commit, cold.Header.Tree, opts, cold),
+			newCachedSearchSnapshot("dev", warm.Header.Commit, warm.Header.Tree, opts, warm),
+			newCachedSearchSnapshot("dev", focus.Header.Commit, focus.Header.Tree, opts, focus),
+		} {
+			h := entry.Snapshot.Header
+			f := h.PartialFailures
+			health := h.Completeness.Health
+			if engine == "rust" {
+				if len(f) != 0 || h.Stats.PartialFailures != 0 || health.Status != "ok" || health.FlaggedFiles != 0 {
+					t.Fatalf("Rust cache %d: failures %v health %v", i, f, health)
+				}
+			} else if len(f) != 1 || f[0].FilePath != "flags.c" || f[0].Code != "E_PARSE_ERROR" || !strings.Contains(f[0].Detail, "missing field_identifier") || h.Stats.PartialFailures != 1 || health.FlaggedFiles != 1 || health.Languages["C"].FlaggedFiles != 1 {
+				t.Fatalf("Go cache %d: failures %v health %v", i, f, health)
+			}
+			data, err := json.Marshal(entry.Snapshot.Symbols)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if engine == "go" {
+				baseline = append(baseline, data)
+			} else if !bytes.Equal(baseline[i], data) {
+				t.Fatalf("different cached symbols in view %d", i)
+			}
 		}
 	}
 }
