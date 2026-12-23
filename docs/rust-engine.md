@@ -30,6 +30,12 @@ and PHP first-class callable references. TypeScript dynamic imports in text
 or comments produce no import edge. Rust also separates C# declarations on
 one line and respects Kotlin lambda parameters and Python import rebinding.
 
+In the multilang-relations fixture, the Kotlin declaration
+`class Session(val token: String)` does not instantiate `Session`.
+The Rust baseline omits the Go engine’s `CONSTRUCTS` edge from
+`Session.token` to `Session` and reflects that one difference in the
+relation counts. Both engines compare against full snapshots.
+
 In Python, Rust assigns a nested function's calls to that function. Decorators
 and default arguments still execute in the enclosing scope. In the
 `TestRustMixedLanguageWorkerOrder` fixture, Go emits three additional `CONSTRUCTS` edges in

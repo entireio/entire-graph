@@ -611,6 +611,13 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := buildFixtureNDJSON(t, name)
 			goldenPath := filepath.Join("testdata", "fixtures", name+".ndjson.golden")
+			// A Kotlin primary-constructor field declaration does not
+			// construct its enclosing class. Keep both complete snapshots.
+			if engine, err := rustEnginePath(); err != nil {
+				t.Fatal(err)
+			} else if name == "multilang-relations" && engine != "" {
+				goldenPath = filepath.Join("testdata", "rust-multilang-relations.ndjson.golden")
+			}
 			if *updateGolden {
 				if err := os.WriteFile(goldenPath, []byte(got), 0o644); err != nil {
 					t.Fatal(err)
