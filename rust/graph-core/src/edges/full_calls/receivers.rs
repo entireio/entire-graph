@@ -576,7 +576,12 @@ impl<'a> Calls<'a> {
             let Some(binding) = self.bindings.get(call.receiver) else {
                 continue;
             };
-            if from.language == "Python" && self.python_forwarded(binding, call.method).is_some() {
+            if from.language == "Python"
+                && (self.python_forwarded(binding, call.method).is_some()
+                    || self.py.as_ref().is_some_and(|py| {
+                        !py.imported_selector(Some(from), call.receiver, call.method)
+                    }))
+            {
                 continue;
             }
             let mut found = false;

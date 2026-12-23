@@ -452,6 +452,36 @@ async function shadow(work){ work() }"#,
     }
 
     #[test]
+    fn deferred_selectors_keep_late_and_conditional_imports() {
+        for full in [false, true] {
+            for code in [
+                "def run(): api.send()\nimport pkg as api\n",
+                "try:\n    import pkg as api\nexcept ImportError:\n    api = None\ndef run(): api.send()\n",
+                "import pkg as api\nif debug:\n    api = None\ndef run(): api.send()\n",
+            ] {
+                for module in ["pkg.py", "pkg/__init__.py"] {
+                    let rows = snapshot(&[(module,"def send(): pass\n"),("app.py",code)],full);
+                    assert!(has_edge(&rows,"CALLS",":function:run",":function:send"), "{code}: {rows:?}");
+                }
+            }
+            let rows = snapshot(
+                &[
+                    ("pkg.py", "def send(): pass\n"),
+                    (
+                        "app.py",
+                        "import pkg as api\ndef run(): api.send()\napi = None\n",
+                    ),
+                ],
+                full,
+            );
+            assert!(
+                !has_edge(&rows, "CALLS", ":function:run", ":function:send"),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
     fn module_reassignment_blocks_forwarded_selectors() {
         for full in [false, true] {
             let rows=snapshot(&[

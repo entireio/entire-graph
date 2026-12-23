@@ -53,6 +53,17 @@ impl Scopes {
             frames: vec![Frame::default()],
             calls: Vec::new(),
             selectors: Vec::new(),
+            conditional: root
+                .children()
+                .into_iter()
+                .filter(|n| {
+                    matches!(
+                        n.ty(),
+                        b"try_statement" | b"if_statement" | b"match_statement"
+                    )
+                })
+                .map(|n| n.start()..n.end())
+                .collect(),
         };
         walker.collect(root);
         // Package attribute lookup uses the final binding in the module
@@ -184,6 +195,7 @@ struct Walker<'a> {
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
     selectors: Vec<(usize, &'a str, &'a str, usize)>,
+    conditional: Vec<std::ops::Range<usize>>,
 }
 
 impl<'a> Walker<'a> {
@@ -201,11 +213,30 @@ impl<'a> Walker<'a> {
         selector: bool,
     ) -> (Option<Imported<'a>>, bool) {
         let mut hidden = None;
+        let mut deferred = false;
         loop {
             let frame = &self.frames[i];
+            deferred |= frame.kind == Kind::Function;
             if let Some(bindings) = frame.bindings.get(name) {
                 for &(at, binding) in bindings.iter().rev() {
-                    if at <= pos && hidden != Some((name, at)) {
+                    // Functions read module globals at execution time. A
+                    // later import is visible, but an unconditional rebinding
+                    // still wins. A fallback in another branch (e.g. except
+                    // ImportError) does not replace every possible import.
+                    let module_selector = selector && i == 0;
+                    if module_selector && matches!(binding, Binding::Other) {
+                        let idx = self.conditional.partition_point(|range| range.end < at);
+                        if self
+                            .conditional
+                            .get(idx)
+                            .is_some_and(|range| range.start < at && !range.contains(&pos))
+                        {
+                            continue;
+                        }
+                    }
+                    if (at <= pos || (module_selector && deferred && at != usize::MAX))
+                        && hidden != Some((name, at))
+                    {
                         // A visible local class is a constructor target even inside a
                         // closure. A later assignment or parameter hides it again.
                         return match binding {
