@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "fd6c84c47ea9",
+  "session_id": "7c7136b4-6ed6-4d9d-ace4-5cb3cc3abc70",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T23:44:21.680943Z",
+  "branch": "codex/3456-impact-overrides",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/impact.go",
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/dispatch_tests.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "e7c287b6330a",
+  "previous_checkpoint_id": "283146e2e6e1",
+  "checkpoint_transcript_start": 1078,
+  "transcript_lines_at_start": 1078,
+  "compact_transcript_start": 141,
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 21071,
+    "cache_read_tokens": 4222139,
+    "output_tokens": 9904,
+    "api_call_count": 14
+  },
+  "session_token_usage": {
+    "input_tokens": 284,
+    "cache_creation_tokens": 301529,
+    "cache_read_tokens": 26568435,
+    "output_tokens": 107531,
+    "api_call_count": 142
+  },
+  "redaction": {
+    "replacements": 5,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}
