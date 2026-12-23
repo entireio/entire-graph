@@ -152,7 +152,7 @@ fn qualified<'a, 'b>(
 }
 // A single signature can use several different types with the same leaf.
 // Keep each qualified spelling until its own relation pass.
-fn references(text: &str, types: bool, csharp: bool, php: bool) -> BTreeSet<&str> {
+fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str> {
     if php {
         return text
             .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '\\')))
@@ -161,7 +161,7 @@ fn references(text: &str, types: bool, csharp: bool, php: bool) -> BTreeSet<&str
             })
             .collect();
     }
-    if !csharp || !(text.contains('.') || text.contains("::")) {
+    if !dotted || !(text.contains('.') || text.contains("::")) {
         return names(text, types);
     }
     re!(r"(?:global::)?[A-Za-z_][A-Za-z_0-9]*(?:\s*\.\s*[A-Za-z_][A-Za-z_0-9]*)*")
@@ -182,10 +182,20 @@ fn select<'a>(
     qualified: Option<&[&str]>,
     test: bool,
 ) -> Option<(&'a Symbol, &'static str)> {
+    use crate::syntax::python_scopes::Annotation;
     let lookup = if test {
         name
     } else if let Some(annotation) = annotation {
-        &annotation.member
+        match annotation {
+            Annotation::Imported { member, .. } => member,
+            Annotation::Local(line) => {
+                let to = all.get(name)?.iter().copied().find(|ty| {
+                    is_type(ty) && ty.file_path == s.file_path && ty.relation_start() == *line
+                })?;
+                return Some((to, "exact"));
+            }
+            Annotation::Blocked => return None,
+        }
     } else if file.language == "PHP" {
         type_imports.lookup_name(file, Some(s), qualified.map_or(name, |q| q[0]))
     } else {
@@ -201,7 +211,12 @@ fn select<'a>(
     });
     if !test {
         let spelling = qualified.map_or(name, |q| q[0]);
-        let scoped = annotation.map(|a| imports::Binding::python(&a.module, &a.member));
+        let scoped = match annotation {
+            Some(Annotation::Imported { module, member }) => {
+                Some(imports::Binding::python(module, member))
+            }
+            _ => None,
+        };
         match type_imports.choose(
             file,
             Some(s),
@@ -264,11 +279,17 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             let text = String::from_utf8_lossy(&f.content);
             let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
             let annotations = if f.language == "Python"
-                && bindings
-                    .values()
-                    .any(|b| b.raw.len() > 1 || !b.python_top_level)
-            {
-                crate::syntax::python_scopes::Scopes::new(&text, &f.symbols).annotations
+                && !bindings.is_empty()
+                && f.symbols.iter().any(|s| {
+                    matches!(s.kind.as_str(), "function" | "method")
+                        && (s.signature.contains(':') || s.signature.contains("->"))
+                        && s.signature
+                            .split(|c: char| !c.is_alphanumeric() && c != '_')
+                            .any(|word| bindings.contains_key(word))
+                }) {
+                crate::syntax::python_scopes::annotations(&text, &f.symbols, |name| {
+                    bindings.contains_key(name)
+                })
             } else {
                 Default::default()
             };
@@ -291,11 +312,14 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 let csharp = !test
                     && f.language == "C#"
                     && (s.signature.contains('.') || s.signature.contains("::"));
+                let imports = annotations.get(&s.id);
+                let dotted =
+                    csharp || !test && imports.is_some_and(|m| m.keys().any(|k| k.contains('.')));
                 let php = !test && f.language == "PHP" && s.signature.contains('\\');
                 // Match both the qualified path and bare-name boundaries
                 // against the same spelling, including "Outer . Item".
                 let normalized;
-                let q = if test || csharp || php {
+                let q = if test || dotted || php {
                     HashMap::new()
                 } else {
                     let nested = matches!(f.language.as_str(), "Java" | "Swift");
@@ -310,7 +334,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 let mut seen = HashSet::new();
                 let mut visit = |raw: &str, kind: &'static str, reason: &str| {
                     let compact;
-                    let spelling = if csharp && raw.contains(char::is_whitespace) {
+                    let spelling = if dotted && raw.contains(char::is_whitespace) {
                         compact = raw.split_whitespace().collect::<String>();
                         compact.as_str()
                     } else {
@@ -318,12 +342,12 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     };
                     let name = if php {
                         spelling.rsplit('\\').next().unwrap()
-                    } else if csharp {
+                    } else if dotted {
                         spelling.rsplit(['.', ':']).next().unwrap()
                     } else {
                         raw
                     };
-                    let qualified = if (csharp || php) && name != spelling {
+                    let qualified = if (dotted || php) && name != spelling {
                         Some(std::slice::from_ref(&spelling))
                     } else {
                         q.get(name).map(Vec::as_slice)
@@ -335,14 +359,14 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                         name,
                         &all,
                         bindings,
-                        annotations.get(&s.id).and_then(|m| m.get(name)),
+                        imports.and_then(|m| m.get(spelling)),
                         qualified,
                         test,
                     ) else {
                         return;
                     };
                     // Both Item and B.Item can denote the same target.
-                    if (csharp || php) && !seen.insert((kind, to.id.as_str())) {
+                    if (dotted || php) && !seen.insert((kind, to.id.as_str())) {
                         return;
                     }
                     let confidence = if test {
@@ -368,7 +392,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 };
                 match pass {
                     0 => {
-                        for n in references(&s.signature, false, csharp, php) {
+                        for n in references(&s.signature, false, dotted, php) {
                             if n != s.name {
                                 visit(n, "USES_TYPE", "type referenced in signature")
                             }
@@ -386,8 +410,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                         ] {
                             // An explicit annotation import is stronger than
                             // the common-name filter (e.g. an alias Result).
-                            let imports = annotations.get(&s.id);
-                            for n in references(text, imports.is_none(), csharp, php) {
+                            for n in references(text, imports.is_none(), dotted, php) {
                                 if imports.is_none_or(|m| m.contains_key(n) || likely_type(n)) {
                                     visit(n, kind, reason);
                                 }

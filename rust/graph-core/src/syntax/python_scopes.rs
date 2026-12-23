@@ -12,15 +12,15 @@ pub(crate) struct AttributeCall {
     pub(crate) same_method: bool,
 }
 
-pub(crate) struct Annotation {
-    pub(crate) member: String,
-    pub(crate) module: String,
+pub(crate) enum Annotation {
+    Imported { member: String, module: String },
+    Local(usize),
+    Blocked,
 }
 
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
-    pub(crate) annotations: HashMap<String, HashMap<String, Annotation>>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
@@ -84,6 +84,68 @@ pub(crate) fn base_bindings<'a, 'b>(
     .unwrap_or_default()
 }
 
+// A function or method annotation uses the enclosing scope at the
+// definition, before parameters or body imports can rebind the name.
+// Signature resolution needs neither call targets nor receiver analysis.
+pub(crate) fn annotations(
+    source: &str,
+    symbols: &[Symbol],
+    imported: impl Fn(&str) -> bool,
+) -> HashMap<String, HashMap<String, Annotation>> {
+    walk(source, symbols, |walker| {
+        let mut out = HashMap::<String, HashMap<String, Annotation>>::new();
+        for (from, definition, header) in walker.frames.iter().filter_map(|f| f.definition) {
+            let params = definition
+                .field(b"parameters")
+                .into_iter()
+                .flat_map(Node::children)
+                .filter_map(|param| param.field(b"type"));
+            let mut types: Vec<_> = params.chain(definition.field(b"return_type")).collect();
+            while let Some(ty) = types.pop() {
+                match ty.ty() {
+                    b"identifier" | b"attribute" => {}
+                    _ => {
+                        types.extend(ty.children());
+                        continue;
+                    }
+                }
+                let spelling = walker.text(ty).split_whitespace().collect::<String>();
+                let root = spelling.split('.').next().unwrap();
+                if !imported(root) {
+                    continue;
+                }
+                let visible = walker.binding(header, root, ty.start(), None).0;
+                let annotation = match (visible, spelling.rsplit_once('.')) {
+                    (Some(Binding::Import((member, module))), None) => Annotation::Imported {
+                        member: member.to_owned(),
+                        module: module.to_owned(),
+                    },
+                    (Some(Binding::Module(module)), Some((prefix, member))) => {
+                        Annotation::Imported {
+                            member: member.to_owned(),
+                            module: format!("{module}{}", &prefix[root.len()..]),
+                        }
+                    }
+                    (Some(Binding::Import((name, module))), Some((prefix, member))) => {
+                        let sep = if module.ends_with('.') { "" } else { "." };
+                        Annotation::Imported {
+                            member: member.to_owned(),
+                            module: format!("{module}{sep}{name}{}", &prefix[root.len()..]),
+                        }
+                    }
+                    (Some(Binding::Class(line)), None) => Annotation::Local(line),
+                    _ => Annotation::Blocked,
+                };
+                out.entry(from.id.clone())
+                    .or_default()
+                    .insert(spelling, annotation);
+            }
+        }
+        out
+    })
+    .unwrap_or_default()
+}
+
 impl Scopes {
     pub(crate) fn new(source: &str, symbols: &[Symbol]) -> Self {
         walk(source, symbols, Self::from_walker).unwrap_or_else(|| Self {
@@ -97,41 +159,6 @@ impl Scopes {
             attribute_calls: walker.attribute_calls(),
             ..Self::default()
         };
-        // A method annotation is evaluated in the definition scope. An
-        // import in the method body cannot retroactively bind its header.
-        for (from, definition, header) in walker.frames.iter().filter_map(|f| f.method) {
-            let params = definition
-                .field(b"parameters")
-                .into_iter()
-                .flat_map(Node::children)
-                .filter_map(|param| param.field(b"type"));
-            let mut types: Vec<_> = params.chain(definition.field(b"return_type")).collect();
-            while let Some(ty) = types.pop() {
-                match ty.ty() {
-                    // The leaf of pkg.Item does not refer to a local Item.
-                    b"attribute" => continue,
-                    b"identifier" => {}
-                    _ => {
-                        types.extend(ty.children());
-                        continue;
-                    }
-                }
-                let name = walker.text(ty);
-                if let (Some((member, module)), _) = walker.lookup(header, name, ty.start()) {
-                    state
-                        .annotations
-                        .entry(from.id.clone())
-                        .or_default()
-                        .insert(
-                            name.to_owned(),
-                            Annotation {
-                                member: member.to_owned(),
-                                module: module.to_owned(),
-                            },
-                        );
-                }
-            }
-        }
         for (frame, name, pos) in &walker.calls {
             let (binding, generic) = walker.lookup(*frame, name, *pos);
             let owner = walker.frames[*frame].owner;
@@ -205,7 +232,7 @@ pub(crate) enum Binding<'a> {
 
 #[derive(Default)]
 struct Frame<'a> {
-    method: Option<(&'a Symbol, Node, usize)>,
+    definition: Option<(&'a Symbol, Node, usize)>,
     attribute_owner: Option<usize>,
     attributes: Vec<(Node, usize)>,
     parent: Option<usize>,
@@ -218,6 +245,12 @@ struct Frame<'a> {
     // skips the class frame and sees the new class.
     class_name: Option<(&'a str, usize)>,
     class_line: usize,
+}
+
+impl<'a> Frame<'a> {
+    fn method(&self) -> Option<(&'a Symbol, Node, usize)> {
+        self.definition.filter(|(s, _, _)| s.kind == "method")
+    }
 }
 
 struct Walker<'a> {
@@ -245,7 +278,7 @@ impl<'a> Walker<'a> {
         pos: usize,
         mut hidden: Option<(&'a str, usize)>,
     ) -> (Option<Binding<'a>>, bool) {
-        let base = hidden.is_some();
+        let header = hidden.is_some() || self.frames[i].kind == Kind::Header;
         loop {
             let frame = &self.frames[i];
             if let Some(bindings) = frame.bindings.get(name) {
@@ -275,9 +308,9 @@ impl<'a> Walker<'a> {
                 let Some(parent) = frame.parent else {
                     return (None, true);
                 };
-                // A class header sees its immediate enclosing class, but
+                // A header sees its immediate enclosing class, but
                 // that class cannot capture another class's namespace.
-                if base && frame.kind == Kind::Class {
+                if header && frame.kind == Kind::Class {
                     self.parent(parent)
                 } else {
                     parent
@@ -398,7 +431,7 @@ impl<'a> Walker<'a> {
         let mut types = HashMap::new();
         let mut calls = Vec::new();
         for (frame_id, frame) in self.frames.iter().enumerate() {
-            let Some((from, definition, header)) = frame.method else {
+            let Some((from, definition, header)) = frame.method() else {
                 continue;
             };
             let Some(params) = definition.field(b"parameters") else {
@@ -526,7 +559,7 @@ impl<'a> Walker<'a> {
                     };
                     let mut header = scope;
                     let mut id = owner;
-                    let mut method = None;
+                    let mut definition = None;
                     if let Some(name) = n.field(b"name") {
                         let name = self.text(name);
                         self.bind(scope, name, body.start(), Binding::Other);
@@ -546,16 +579,14 @@ impl<'a> Walker<'a> {
                         };
                         id = &f.id;
                         header = self.child(scope, Kind::Header, id);
-                        if f.kind == "method" {
-                            method = Some((f, n, header));
-                        }
+                        definition = Some((f, n, header));
                     }
                     let child = self.child(self.parent(scope), Kind::Function, id);
-                    self.frames[child].method = method;
+                    self.frames[child].definition = definition;
                     self.targets(child, n.field(b"parameters"), 0, false);
                     // Only nested writes to a captured self can invalidate
                     // an enclosing method's receiver type.
-                    self.frames[child].attribute_owner = if method.is_some() {
+                    self.frames[child].attribute_owner = if self.frames[child].method().is_some() {
                         Some(child)
                     } else {
                         self.frames[scope].attribute_owner
@@ -602,7 +633,7 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 b"call" => {
-                    if self.frames[scope].method.is_some() {
+                    if self.frames[scope].method().is_some() {
                         self.frames[scope].attributes.push((n, scope));
                     }
                     if let Some(f) = n.field(b"function").filter(|f| f.ty() == b"identifier") {
@@ -617,7 +648,7 @@ impl<'a> Walker<'a> {
                     };
                     if n.ty() == b"assignment"
                         && at != usize::MAX
-                        && self.frames[scope].method.is_some()
+                        && self.frames[scope].method().is_some()
                         && n.field(b"left").and_then(|l| self.self_field(l)).is_some()
                     {
                         self.frames[scope].attributes.push((n, scope));

@@ -449,6 +449,98 @@ fn python_annotations_use_definition_scope() {
 }
 
 #[test]
+fn python_nested_annotations_use_the_enclosing_definition_scope() {
+    for (first, second) in [("a", "z"), ("z", "a")] {
+        let code = format!(
+            r#"def outer():
+    from {first} import Item
+    def use(x: Item) -> Item:
+        from {second} import Item
+    from {second} import Item
+    def later(x: Item) -> Item: pass
+    from {first} import Item as Result
+    @decorate
+    def many(x: list[Result]) -> list[Result]: pass
+    import {first} as lib
+    def qualified(x: lib.Item) -> lib.Item: pass
+    import {second} as other
+    def convert(x: lib.Item) -> other.Item: pass
+def another():
+    from {second} import Item
+    def sibling(x: Item) -> Item: pass
+"#
+        );
+        let edges = fixture(
+            true,
+            &[
+                ("a.py", "Python", "class Item: pass"),
+                ("caller.py", "Python", &code),
+                ("z.py", "Python", "class Item: pass"),
+            ],
+        );
+        targets(
+            &edges,
+            "convert",
+            "PARAM_TYPE",
+            &format!("{first}.py:class:Item"),
+        );
+        targets(
+            &edges,
+            "convert",
+            "RETURNS_TYPE",
+            &format!("{second}.py:class:Item"),
+        );
+        for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+            for name in ["use", "many", "qualified"] {
+                targets(&edges, name, kind, &format!("{first}.py:class:Item"));
+            }
+            for name in ["later", "sibling"] {
+                targets(&edges, name, kind, &format!("{second}.py:class:Item"));
+            }
+        }
+    }
+}
+
+#[test]
+fn python_nested_annotations_respect_shadowing_and_source_order() {
+    let source = r#"from a import Item
+def before():
+    def early(x: Item) -> Item: pass
+    from z import Item
+def shadow(Item):
+    def hidden(x: Item) -> Item: pass
+def replace():
+    from z import Item
+    Item = choose()
+    def replaced(x: Item) -> Item: pass
+def local():
+    class Item: pass
+    def nearby(x: Item) -> Item: pass
+def unrelated(x: Item) -> Item: pass
+"#;
+    let edges = fixture(
+        true,
+        &[
+            ("a.py", "Python", "class Item: pass"),
+            ("client.py", "Python", source),
+            ("z.py", "Python", "class Item: pass"),
+        ],
+    );
+    for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+        targets(&edges, "unrelated", kind, "a.py:class:Item");
+        targets(&edges, "nearby", kind, "client.py:class:Item");
+        for child in ["early", "hidden", "replaced"] {
+            assert!(
+                !edges
+                    .iter()
+                    .any(|r| r.kind == kind && r.from_id.ends_with(child)),
+                "{edges:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn python_method_results_use_the_class_import_visible_at_definition() {
     for (primary, backup) in [("a", "z"), ("z", "a")] {
         let code = format!("class Owner:\n    from {primary} import Item\n    def run(self) -> Item:\n        from {backup} import Item\n    from {backup} import Item\n    def later(self) -> Item: pass\n    from {primary} import Item as Result\n    def many(self) -> list[Result]: pass\n");
@@ -744,6 +836,61 @@ class Host:
                 child,
                 "OVERRIDES",
                 &format!("{module}.py:method:Base.run"),
+            );
+        }
+    }
+}
+
+#[test]
+fn python_conditional_base_fallback_does_not_guess_a_supertype() {
+    // Either branch can supply Base. A fallback assignment leaves no
+    // unambiguous parent, even with just one workspace class named Base.
+    for conditional in [
+        "try:\n    from a import Base\nexcept ImportError:\n    Base = object",
+        "if TYPE_CHECKING:\n    from a import Base\nelse:\n    Base = object",
+    ] {
+        let code = format!(
+            "{conditional}
+class Child(Base):
+    def run(self): pass
+def uncertain(x: Base) -> Base: pass
+from a import Base
+class Known(Base):
+    def run(self): pass
+def restored(x: Base) -> Base: pass"
+        );
+        let edges = fixture(
+            true,
+            &[
+                ("a.py", "Python", "class Base:\n    def run(self): pass"),
+                ("caller.py", "Python", &code),
+            ],
+        );
+        for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+            assert!(
+                !edges
+                    .iter()
+                    .any(|r| r.kind == kind && r.from_id.ends_with("uncertain")),
+                "{edges:?}"
+            );
+            targets(&edges, "restored", kind, "a.py:class:Base");
+        }
+        for kind in ["EXTENDS", "INHERITS", "OVERRIDES"] {
+            assert!(
+                !edges
+                    .iter()
+                    .any(|r| r.kind == kind && r.from_id.contains("Child")),
+                "{edges:?}"
+            );
+            targets(
+                &edges,
+                if kind == "OVERRIDES" {
+                    "Known.run"
+                } else {
+                    "Known"
+                },
+                kind,
+                "a.py",
             );
         }
     }
