@@ -422,3 +422,39 @@ func TestBodyOverlayLegacyProjection(t *testing.T) {
 	write(t, clone, "consumer.go", "package app\nfunc Consumer() int { return 2 }\n")
 	overlayCompare(t, clone, cache, opts, 0)
 }
+
+func TestRustMarkdownCachedSectionReferences(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("Markdown references require the Rust companion")
+	}
+	repo := cacheTestRepo(t)
+	write(t, repo, "guide.md", "# Guide\nSee [details](ref.mdx#foo--bar) and `LedgerAdd`.\n")
+	write(t, repo, "ref.mdx", "# Foo Bar\n# Foo  Bar\n")
+	write(t, repo, "ledger.go", "package app\nfunc LedgerAdd() int { return 1 }\n")
+	ancestorTestCommit(t, repo, "markdown")
+	cache := t.TempDir()
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
+		t.Fatal(err)
+	}
+	// Both Markdown files arrive as cached symbols. The referenced code
+	// changes and is the only file parsed again. Compare with a fresh graph.
+	write(t, repo, "ledger.go", "package app\nfunc LedgerAdd() int {\n return 2\n}\n")
+	snap, _ := overlayCompare(t, repo, cache, opts, 1)
+	targets := map[string]bool{}
+	for _, r := range snap.Relations {
+		if r.Type == "X-ENTIRE:REFERENCES" && strings.HasSuffix(r.FromID, ":section:Guide") {
+			targets[r.ToID] = true
+		}
+	}
+	for _, s := range snap.Symbols {
+		if s.FilePath == "ref.mdx" && s.StartLine == 2 || s.FilePath == "ledger.go" && s.Name == "LedgerAdd" {
+			if !targets[s.ID] {
+				t.Errorf("missing cached reference to %s", s.ID)
+			}
+		}
+	}
+	if len(targets) != 2 {
+		t.Fatalf("unexpected cached Markdown references: %v", targets)
+	}
+}

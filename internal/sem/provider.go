@@ -56,6 +56,12 @@ const (
 	//
 	// Revision 22: Dart methods now use the enclosing extension type in their Rust IDs.
 	//
+	// Revision 21: Arduino and Metal documents now yield C++ symbols,
+	// and Verilog modules in .v files no longer have V document IDs.
+	//
+	// Revision 20: the Rust preview retains Unicode in Markdown section IDs,
+	// suppresses headings in comments and metadata, and indexes whole sections.
+	//
 	// Revision 19: the Rust preview now uses the same quoted and unnamed
 	// SQL index IDs as Go. Rebuild snapshots with CockroachDB syntax support.
 	//
@@ -585,6 +591,7 @@ type Evidence struct {
 }
 
 type CapabilityReport struct {
+	Engine                          string              `json:"engine"`
 	SchemaVersion                   string              `json:"schema_version"`
 	Provider                        string              `json:"provider"`
 	SupportedFileExtensions         []string            `json:"supported_file_extensions"`
@@ -894,6 +901,7 @@ func Capabilities() CapabilityReport {
 	inventoryOnlyLanguages := sortedSetKeys(inventoryOnlyLanguageSet)
 
 	return CapabilityReport{
+		Engine:                          selectedGraphEngine(),
 		SchemaVersion:                   SchemaVersion,
 		Provider:                        ProviderName,
 		SupportedFileExtensions:         extensions,
@@ -924,6 +932,9 @@ func Capabilities() CapabilityReport {
 			// warning, including `graph diff` warnings. Absent key: the field is
 			// not populated and the scope must be read as unknown.
 			"partial_failure_effect_scope": true,
+			// Preview Markdown uses Unicode section names and full spans.
+			// Its compound IDs can differ from the Go inventory.
+			"rust_markdown_section_identities": RustEngineEnabled(),
 		},
 		FeaturesRequiringNetworkAccess: map[string]bool{
 			"grammar_download":  false,
@@ -949,7 +960,7 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	if spec.inventoryOnly {
 		return false
 	}
-	if spec.grammar != nil {
+	if spec.grammar != nil || (spec.language == "Markdown" && RustEngineEnabled()) {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -1018,11 +1029,23 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
+	if RustEngineEnabled() {
+		for ext, spec := range rustLanguageExtensions {
+			specs[ext] = spec
+		}
+	}
+	if RustEngineEnabled() {
+		specs[".mdx"] = specs[".md"]
+	}
 	return specs
 }
 
 func specialFilenameLanguages() []string {
-	return []string{"Dockerfile", "Kustomize", "Make"}
+	languages := []string{"Dockerfile", "Kustomize", "Make"}
+	if RustEngineEnabled() {
+		languages = append(languages, "Go Module")
+	}
+	return languages
 }
 
 func mergeLanguageSupport(support map[string][]string, language string, spec languageSpec, importCapable bool) {
@@ -1037,6 +1060,9 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	if language == "Markdown" && RustEngineEnabled() {
+		set[goValueReference] = true
 	}
 	if importCapable {
 		set["IMPORTS"] = true
@@ -14205,6 +14231,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		if err != nil {
 			return openedSource{}, err
 		}
+		ignores.nested = vendorRules.byDir
 		paths = filterVendoredPaths(paths, vendorRules)
 		// Every path in a committed-tree listing is tracked by construction, so
 		// anything the ignore rules drop here is source Git itself would show the
@@ -14332,7 +14359,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 	if options.trackRepoIgnored {
 		worktreeLedger = &repoIgnoreLedger{listingLimit: resolveMaxSourceFiles(options.maxFiles)}
 	}
-	paths, sweepWarnings, mounts, err := worktreeSourceListing(ctx, repo, ignores, len(options.includeFiles) > 0, worktreeLedger)
+	paths, sweepWarnings, mounts, err := worktreeSourceListing(ctx, repo, &ignores, len(options.includeFiles) > 0, worktreeLedger)
 	if err != nil {
 		return openedSource{}, err
 	}
@@ -15568,6 +15595,10 @@ type gitDirExcluder struct {
 	// OMITS, so it is the one part that has to be able to stop when the caller
 	// has stopped waiting.
 	sweepCtx context.Context
+	// Pruned trees can reopen for nested graph policies. Keep the
+	// observation result for each admitted directory so that descending
+	// through it never charges the same tree to the sweep ledger twice.
+	prunedPolicies map[string]bool
 	// sweepBudget is how many directories this query's sweep may take on and
 	// sweepDirectories is what it has spent. One ledger for the whole query —
 	// every root, every pruned subtree, both listing paths. See
@@ -17760,7 +17791,7 @@ func (g *gitDirExcluder) observeUnlistedDirs(seen map[string]struct{}) {
 			}
 		}
 	}
-	g.descendObserving(queue, queued, observeOnce)
+	g.descendObserving(queue, queued, observeOnce, nil)
 }
 
 // descendObserving reads each queued directory, observes every subdirectory it
@@ -17796,7 +17827,7 @@ func (g *gitDirExcluder) observeUnlistedDirs(seen map[string]struct{}) {
 // instead, and running the ledger out fails closed rather than falling silent.
 // spendSweepDirectory carries the argument for why that keeps the hiding place
 // shut.
-func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]struct{}, observeOnce func(string)) {
+func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]struct{}, observeOnce func(string), pruned map[string]bool) (nestedGraphPolicy bool) {
 	repoAbs, err := filepath.Abs(g.repo)
 	if err != nil {
 		g.hiddenEvidence++
@@ -17822,6 +17853,9 @@ func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]stru
 	sort.Strings(queue)
 	for cursor := 0; cursor < len(queue); cursor++ {
 		dir := queue[cursor]
+		if pruned != nil {
+			pruned[dir] = false
+		}
 		// Every directory in this queue was already charged to the ledger when
 		// it was admitted, so the read side owes nothing — it only has to notice
 		// a caller who has stopped waiting, since a queue admitted before the
@@ -17874,6 +17908,25 @@ func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]stru
 					_ = opened.Close()
 					return
 				}
+				// The root's own policy was already entered by the caller.
+				// Report deeper policies without opening ignored files or
+				// performing a second directory sweep.
+				if cursor > 0 && entry.Name() == graphIgnoreFileName && entry.Type().IsRegular() {
+					nestedGraphPolicy = true
+					// Mark each ancestor once, stopping at the sweep root.
+					// The current directory enters its own policy before pruning.
+					for parent := dir; pruned != nil && parent != queue[0]; {
+						slash := strings.LastIndexByte(parent, '/')
+						if slash < 0 {
+							break
+						}
+						parent = parent[:slash]
+						if pruned[parent] {
+							break
+						}
+						pruned[parent] = true
+					}
+				}
 				if !entry.IsDir() {
 					continue
 				}
@@ -17914,6 +17967,7 @@ func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]stru
 		}
 		_ = opened.Close()
 	}
+	return nestedGraphPolicy
 }
 
 // observePrunedSubtree reads the directories under one tree a CALLER is about to
@@ -17936,9 +17990,15 @@ func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]stru
 // (before the prune decision), so admitSweepDirectory failing here only
 // stops descending into root's children — it does not lose root's own
 // pointer.
-func (g *gitDirExcluder) observePrunedSubtree(root string) {
+func (g *gitDirExcluder) observePrunedSubtree(root string) bool {
+	if result, ok := g.prunedPolicies[root]; ok {
+		return result
+	}
+	if g.prunedPolicies == nil {
+		g.prunedPolicies = make(map[string]bool)
+	}
 	if !g.admitSweepDirectory() {
-		return
+		return false
 	}
 	seen := map[string]struct{}{}
 	observeOnce := func(dir string) {
@@ -17948,7 +18008,7 @@ func (g *gitDirExcluder) observePrunedSubtree(root string) {
 		seen[dir] = struct{}{}
 		g.observe(dir)
 	}
-	g.descendObserving([]string{root}, map[string]struct{}{root: {}}, observeOnce)
+	return g.descendObserving([]string{root}, map[string]struct{}{root: {}}, observeOnce, g.prunedPolicies)
 }
 
 // promoteUnverifiedGitDirs closes rule 2 for the pointers this run could not
@@ -20652,7 +20712,7 @@ func repositoryHasGitMetadata(repo string) bool {
 type worktreeFilesLister func(context.Context, string) ([]string, error)
 
 func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) ([]string, []ProviderWarning, error) {
-	paths, warnings, _, err := worktreeSourceListing(ctx, repo, ignores, hasIncludeFiles, ledger)
+	paths, warnings, _, err := worktreeSourceListing(ctx, repo, &ignores, hasIncludeFiles, ledger)
 	return paths, warnings, err
 }
 
@@ -20660,7 +20720,7 @@ func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher
 // skipped, repo-relative with forward slashes. A source that reads the working
 // tree must refuse every path at or below one of them, because the listing's
 // guarantee that nothing beneath a mount point is read depends on it.
-func worktreeSourceListing(ctx context.Context, repo string, ignores ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) (paths []string, warnings []ProviderWarning, mounts []string, err error) {
+func worktreeSourceListing(ctx context.Context, repo string, ignores *ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) (paths []string, warnings []ProviderWarning, mounts []string, err error) {
 	return worktreeSourceListingWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, gitutil.ListWorktreeFiles)
 }
 
@@ -20672,18 +20732,19 @@ func worktreeSourceFilesWithLister(
 	ledger *repoIgnoreLedger,
 	listWorktreeFiles worktreeFilesLister,
 ) ([]string, []ProviderWarning, error) {
-	paths, warnings, _, err := worktreeSourceListingWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, listWorktreeFiles)
+	paths, warnings, _, err := worktreeSourceListingWithLister(ctx, repo, &ignores, hasIncludeFiles, ledger, listWorktreeFiles)
 	return paths, warnings, err
 }
 
 func worktreeSourceListingWithLister(
 	ctx context.Context,
 	repo string,
-	ignores ignoreMatcher,
+	effective *ignoreMatcher,
 	hasIncludeFiles bool,
 	ledger *repoIgnoreLedger,
 	listWorktreeFiles worktreeFilesLister,
 ) ([]string, []ProviderWarning, []string, error) {
+	ignores := *effective
 	if !gitMetadataSafeForSubprocessContext(ctx, repo) {
 		err := gitMetadataRefusalError(repo)
 		// No Git process is started. The fallback treats every ambiguous vendored
@@ -20789,6 +20850,10 @@ func worktreeSourceListingWithLister(
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	finalIgnores.nested = vendorRules.byDir
+	// Keep the policy used to filter whole-tree grep hits in sync with the
+	// listing. Do not re-read nested files after the initial enumeration.
+	effective.nested = vendorRules.byDir
 	// Every `gitdir:` pointer this listing can reach is resolved before any
 	// verdict is asked, so the answer cannot depend on listing order.
 	// One lstat per listed path. Git lists index entries for files staged as
@@ -21287,27 +21352,29 @@ func visitWalkWorktreeFilesWithRawLimit(
 			// being scanned, so `build/` in a committed `.gitignore` hid
 			// `build/dep/.git` -> `gitdir: ../../.dep-git` and the root-level,
 			// HEAD-damaged git directory it names was indexed in full. Read the
-			// directories for pointers, then stop. Both branches still return
-			// prune, so the set of walked FILES is unchanged.
+			// directories for pointers. A deeper graph policy can reopen
+			// specific files, never a Git or caller exclusion.
 			if rel != "" && stack.Ignored(rel, true) && !stack.MayIncludeDescendant(rel) {
-				gitDirs.observePrunedSubtree(rel)
-				// Disclose before pruning: skipping this directory means no child of
-				// it ever reaches the per-file noteRepoExclusion below, so a single
-				// `hidden/` line would otherwise remove an entire source tree from
-				// the corpus with nothing recorded at all.
-				stack.notePrunedRepoExclusion(ledger, rel, dirTracked)
-				frames = frames[:len(frames)-1]
-				continue
+				nestedPolicy := gitDirs.observePrunedSubtree(rel)
+				winner, _ := stack.decidingRule(rel, true)
+				if !nestedPolicy || !winner.origin.gitInvisible || winner.origin.callerControlled || stack.ignoredByGit(rel, true) {
+					// Disclose before pruning: skipping this directory means no child of
+					// it ever reaches the per-file noteRepoExclusion below, so a single
+					// `hidden/` line would otherwise remove an entire source tree from
+					// the corpus with nothing recorded at all.
+					stack.notePrunedRepoExclusion(ledger, rel, dirTracked)
+					frames = frames[:len(frames)-1]
+					continue
+				}
 			}
 			if rel != "" && skipVendoredDir(rel, name, stack, dirTracked) {
-				// Nothing in this tree is indexed, but a `.git` pointer in it
-				// names a git directory somewhere else — `vendor/dep/.git` ->
-				// `gitdir: ../../.dep-git` names a root-level directory that is
-				// indexed, and whose damaged HEAD puts it out of every other
-				// rule's reach. Read the directories, then stop.
-				gitDirs.observePrunedSubtree(rel)
-				frames = frames[:len(frames)-1]
-				continue
+				// Reuse the pointer sweep to discover policies deeper in a
+				// vendor tree. Per-file checks below still require an opt-in.
+				nested := gitDirs.observePrunedSubtree(rel)
+				if !nested || hasGitDirComponent(rel) || stack.ignoredByGit(rel, true) {
+					frames = frames[:len(frames)-1]
+					continue
+				}
 			}
 			if hasGitIndex && rel != "" && dirTracked != nil && !dirTracked(rel) && gitDirs.nestedWorkingTree(rel) {
 				// Preflight deliberately refuses Git enumeration on nested markers.
@@ -21422,13 +21489,14 @@ func visitWalkWorktreeFilesWithRawLimit(
 			frames = append(frames, worktreeWalkFrame{rel: rel})
 			continue
 		}
-		name := entry.Name()
 		// A linked worktree's `.git` is a FILE, so the directory decision above
 		// never sees it; the same unconditional rule applies.
 		if gitDirs.excluded(rel) {
 			continue
 		}
-		if isVendoredScanFile(rel, name) {
+		// A negation permits a walk into a vendor directory. Only the
+		// descendants named by a negation belong in the file listing.
+		if vendoredScanPath(rel, stack, dirTracked) {
 			continue
 		}
 		ledger.noteListingCandidate()
@@ -21555,7 +21623,7 @@ func nestedIgnorePathsFromListing(paths []string) ([]string, error) {
 	candidates := make([]string, 0, min(len(paths), maxNestedIgnoreFiles))
 	for _, entry := range paths {
 		rel := filepath.ToSlash(entry)
-		if path.Base(rel) != ".gitignore" || !strings.Contains(rel, "/") {
+		if (path.Base(rel) != ".gitignore" && path.Base(rel) != graphIgnoreFileName) || !strings.Contains(rel, "/") {
 			continue
 		}
 		if len(candidates) >= maxNestedIgnoreFiles {

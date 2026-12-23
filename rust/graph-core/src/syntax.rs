@@ -28,6 +28,7 @@ pub(crate) use recovery::anonymous_default;
 pub(crate) mod registrations;
 mod secondary;
 mod sql;
+pub(crate) use sql::tables as sql_tables;
 
 const LIMIT: u32 = 5000;
 const TIMEOUT_MICROS: u64 = 5_000_000;

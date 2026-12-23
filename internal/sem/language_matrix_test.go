@@ -3,6 +3,7 @@ package sem
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -142,11 +143,21 @@ var languageMatrixLanguages = map[string]string{
 	"cpp": "C++", "csharp": "C#", "cue": "CUE", "dart": "Dart", "elixir": "Elixir",
 	"erlang": "Erlang", "fsharp": "F#", "go": "Go", "groovy": "Groovy", "haskell": "Haskell",
 	"hcl": "HCL", "java": "Java", "javascript": "JavaScript", "julia": "Julia",
-	"kotlin": "Kotlin", "lua": "Lua", "objc": "Objective-C", "ocaml": "OCaml",
+	"kotlin": "Kotlin", "lua": "Lua", "markdown": "Markdown", "objc": "Objective-C", "ocaml": "OCaml",
 	"perl": "Perl", "php": "PHP", "protobuf": "Protocol Buffers", "python": "Python",
 	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "sql": "SQL",
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
 	"zsh": "Zsh",
+}
+
+func engineLanguageMatrix() []languageFixture {
+	if RustEngineEnabled() {
+		return append(languageMatrix, languageFixture{
+			dir: "markdown", symbols: []string{"section:Ledger", "section:Débits"},
+			relations: []string{"DEFINES", "X-ENTIRE:REFERENCES"},
+		})
+	}
+	return languageMatrix
 }
 
 type languageMatrixResult struct {
@@ -204,7 +215,7 @@ func runLanguageFixture(t *testing.T, dir string) languageMatrixResult {
 // `capabilities --json` keeps advertising the language regardless.
 func TestLanguageExtractionMatrix(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range languageMatrix {
+	for _, fixture := range engineLanguageMatrix() {
 		t.Run(fixture.dir, func(t *testing.T) {
 			t.Parallel()
 			got := runLanguageFixture(t, fixture.dir)
@@ -251,7 +262,7 @@ func TestLanguageMatrixCallsGapsAreExactlyAsAudited(t *testing.T) {
 			}
 		}
 	}
-	for _, fixture := range languageMatrix {
+	for _, fixture := range engineLanguageMatrix() {
 		t.Run(fixture.dir, func(t *testing.T) {
 			t.Parallel()
 			language := languageMatrixLanguages[fixture.dir]
@@ -289,7 +300,7 @@ func TestLanguageMatrixCallsGapsAreExactlyAsAudited(t *testing.T) {
 func TestLanguageMatrixCoversEverySemanticLanguage(t *testing.T) {
 	t.Parallel()
 	covered := map[string]bool{}
-	for _, fixture := range languageMatrix {
+	for _, fixture := range engineLanguageMatrix() {
 		language, ok := languageMatrixLanguages[fixture.dir]
 		if !ok {
 			t.Fatalf("fixture %q has no entry in languageMatrixLanguages", fixture.dir)
@@ -307,6 +318,29 @@ func TestLanguageMatrixCoversEverySemanticLanguage(t *testing.T) {
 	}
 	for language := range covered {
 		t.Errorf("matrix fixture covers %q, which is not a semantic language", language)
+	}
+}
+
+func TestGoModuleRoutingAndCapabilities(t *testing.T) {
+	for _, engine := range []string{"", "go", "rust"} {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		if engine == "" {
+			engine = "rust"
+		}
+		want := engine == "rust"
+		if spec, ok := languageForPath("sub/go.mod"); ok != want || ok && spec.language != "Go Module" {
+			t.Fatalf("%s go.mod routing = %q, %t", engine, spec.language, ok)
+		}
+		if _, ok := languageForPath("other.mod"); ok {
+			t.Fatalf("%s treated unrelated .mod file as a manifest", engine)
+		}
+		if _, eligible := sourceFileLanguage("sub/go.mod", ""); eligible {
+			t.Fatalf("%s counted go.mod as source in graph health", engine)
+		}
+		report := Capabilities()
+		if report.Engine != engine || slices.Contains(report.InventoryOnlyLanguages, "Go Module") != want {
+			t.Fatalf("%s Go Module capability disagrees with routing", engine)
+		}
 	}
 }
 
@@ -328,6 +362,19 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		{"## Inventory-Only Languages", capabilities.InventoryOnlyLanguages},
 	} {
 		documented := documentedLanguages(t, tier.heading)
+		if capabilities.Engine != "rust" && tier.heading == "## Inventory-Only Languages" {
+			delete(documented, "Verilog")
+			documented["Arduino"] = true
+			documented["Metal"] = true
+			delete(documented, "Go Module") // Rust-only filename support.
+		}
+		if !RustEngineEnabled() {
+			if tier.heading == "## Semantic Languages" {
+				delete(documented, "Markdown")
+			} else {
+				documented["Markdown"] = true
+			}
+		}
 		if len(documented) == 0 {
 			t.Fatalf("docs/language-support.md has no %q list", tier.heading)
 		}

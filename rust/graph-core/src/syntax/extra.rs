@@ -706,6 +706,15 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
     let n = row.node;
     let header = |end: usize| normalize(&String::from_utf8_lossy(&src[n.start()..end]));
     match lang {
+        Language::Lua if n.ty() == b"function_statement" => {
+            // The Lua grammar includes preceding whitespace in the node.
+            // Keep the published span, but do not consume a sibling on the
+            // previous line when assigning calls to their enclosing function.
+            let body = n.text(src);
+            let prefix = &body[..body.len() - body.trim_ascii_start().len()];
+            e.declaration_line = e.start_line + prefix.iter().filter(|&&b| b == b'\n').count();
+            return e;
+        }
         Language::JavaScript | Language::TypeScript if e.local && row.kind == Kind::Function => {
             e.js_block = enclosing_js_block(n);
         }

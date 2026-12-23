@@ -86,6 +86,22 @@ fn scan(src: &[u8], literals: bool) -> Vec<u8> {
     masked
 }
 
+pub(crate) mod tables;
+
+fn without_copy_data(src: &[u8]) -> Vec<u8> {
+    static COPY: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+        regex::bytes::Regex::new(
+            r"(?ims)^[ \t]*copy\b[^\n]*\bfrom\s+stdin\b[^\n]*;[^\n]*\n.*?^\\\.[ \t]*\r?$",
+        )
+        .unwrap()
+    });
+    let mut raw = src.to_vec();
+    for m in COPY.find_iter(src) {
+        blank(&mut raw[m.range()])
+    }
+    raw
+}
+
 pub(super) struct Prepared {
     pub masked: Vec<u8>,
     pub ddl: Vec<Entity>,
@@ -107,16 +123,7 @@ fn prepared(src: &[u8], project: bool) -> Prepared {
     static DDL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?is)\bcreate\s+(?:(?:or\s+replace\s+)?(?:function|procedure)\s+(?:if\s+not\s+exists\s+)?([^;(]+)\([^;]*?\bas\s+(?:\$[a-z0-9_]*\$.*?\$[a-z0-9_]*\$|'[^']+'(?:\s*,\s*'[^']+')?)(?:\s+(?:language|set|immutable|stable|volatile|strict|called|returns|leakproof|not|external|security|parallel|cost|rows|window|support|transform)\b[^;]*)?|policy\s+("[^"]+"|[^\s;]+)(?:[^;']|'(?:[^']|'')*')*);"#).unwrap()
     });
-    static COPY: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-        regex::bytes::Regex::new(
-            r"(?ims)^[ \t]*copy\b[^\n]*\bfrom\s+stdin\b[^\n]*;[^\n]*\n.*?^\\\.[ \t]*\r?$",
-        )
-        .unwrap()
-    });
-    let mut raw = src.to_vec();
-    for m in COPY.find_iter(src) {
-        blank(&mut raw[m.range()])
-    }
+    let raw = without_copy_data(src);
     let mut masked = scan(&raw, false);
     if project {
         project_do(&mut masked)
