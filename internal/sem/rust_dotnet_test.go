@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -124,9 +125,19 @@ func TestDotNetEngineContracts(t *testing.T) {
 					"document:View CALLS method:View.OnClick":               true,
 					"project:App IMPORTS project:Library":                   true,
 					"project:Library IMPORTS project:Helpers":               true,
-					"solution:App CONTAINS project:App":                     true,
-					"solution:Modern CONTAINS project:Library":              true,
-					"solution:Modern CONTAINS project:Helpers":              true,
+					"solution:App IMPORTS project:App":                      true,
+					"solution:Modern IMPORTS project:Library":               true,
+					"solution:Modern IMPORTS project:Helpers":               true,
+				}
+				// The shared full-profile signature pass contributes these VB
+				// edges in addition to the .NET-specific resolver.
+				if profile == ProfileFull {
+					for _, relation := range []string{"USES_TYPE", "PARAM_TYPE"} {
+						if !slices.Contains(Capabilities().RelationSupportByLanguage["Visual Basic .NET"], relation) {
+							t.Errorf("VB.NET does not advertise %s", relation)
+						}
+						want["method:Tasks.Worker.Update "+relation+" struct:Tasks.Item"] = true
+					}
 				}
 				// Fast intentionally omits type families and evidence.
 				if profile == ProfileFast {
@@ -136,7 +147,10 @@ func TestDotNetEngineContracts(t *testing.T) {
 					delete(want, "document:View USES_TYPE class:ActionButton")
 				}
 				for _, edge := range snapshot.Relations {
-					if profile == ProfileFast && (len(edge.Evidence) != 0 || slices.Contains([]string{"EXTENDS", "IMPLEMENTS", "USES_TYPE"}, edge.Type)) {
+					if edge.Type == "CONTAINS" && strings.HasPrefix(names[edge.FromID], "solution:") {
+						t.Errorf("solution membership cannot be a lexical parent: %+v", edge)
+					}
+					if profile == ProfileFast && (len(edge.Evidence) != 0 || slices.Contains([]string{"EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE"}, edge.Type)) {
 						t.Errorf("unexpected fast edge %+v", edge)
 					}
 					key := names[edge.FromID] + " " + edge.Type + " " + names[edge.ToID]

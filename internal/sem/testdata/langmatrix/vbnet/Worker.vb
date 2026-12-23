@@ -10,6 +10,9 @@ Namespace Tasks
         Inherits Base
         Implements IWorker
         Public Property Count As Integer
+        Public Sub Update(data As Item)
+            Count = data.Id
+        End Sub
         Public Function Process() As Integer Implements IWorker.Process
             Return Count
         End Function

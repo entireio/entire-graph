@@ -16,12 +16,26 @@ fn statements(text: &str) -> Vec<Statement> {
     let mut pending: Option<Statement> = None;
     for (i, raw) in text.split_inclusive('\n').enumerate() {
         let line = raw.trim_end_matches(['\r', '\n']);
-        let masked = re!(r#""(?:""|[^"])*"|'[^\n]*"#)
-            .replace_all(line, |m: &regex::Captures| " ".repeat(m[0].len()));
+        let masked = re!(r#""(?:""|[^"])*"|'[^\n]*"#).replace_all(line, |m: &regex::Captures| {
+            // Keep an empty literal token so a one-line lambda returning
+            // a string still has a body. Preserve byte offsets.
+            if m[0].starts_with('"') {
+                format!("\"\"{}", " ".repeat(m[0].len() - 2))
+            } else {
+                " ".repeat(m[0].len())
+            }
+        });
         let mut start = 0;
-        for part in masked.split(':') {
-            let end = start + part.len();
-            let code = part.trim().trim_start_matches('\u{feff}').trim();
+        // A named argument uses :=, not a statement separator.
+        let ends = masked
+            .match_indices(':')
+            .filter_map(|(i, _)| (masked.as_bytes().get(i + 1) != Some(&b'=')).then_some(i))
+            .chain(std::iter::once(masked.len()));
+        for end in ends {
+            let code = masked[start..end]
+                .trim()
+                .trim_start_matches('\u{feff}')
+                .trim();
             if code.eq_ignore_ascii_case("rem")
                 || code
                     .get(..4)
@@ -60,9 +74,27 @@ fn statements(text: &str) -> Vec<Statement> {
     out
 }
 
+// A multiline anonymous procedure has no expression following its parameter
+// list. Its End closes the lambda, while calls still belong to the named method.
+fn multiline_lambda(code: &str) -> Option<String> {
+    let header = re!(r"(?i)\b(sub|function)\s*\(").captures(code)?;
+    let args = &code[header.get(0)?.end()..];
+    let mut depth = 1;
+    let end = args.find(|c| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => (),
+        }
+        depth == 0
+    })?;
+    let tail = args[end + 1..].trim();
+    (tail.is_empty() || re!(r"(?i)^as\s+").is_match(tail)).then(|| header[1].to_ascii_lowercase())
+}
+
 pub(super) fn declarations(text: &str, entities: &mut Vec<Entity>) -> Result<(), String> {
     let statements = statements(text);
-    let mut stack = Vec::<(String, usize)>::new();
+    let mut stack = Vec::<(String, Option<usize>)>::new();
     for (i, line) in statements.iter().enumerate() {
         let code = &line.code;
         if let Some(cap) = re!(
@@ -76,6 +108,9 @@ pub(super) fn declarations(text: &str, entities: &mut Vec<Entity>) -> Result<(),
             if !keyword.eq_ignore_ascii_case(&cap[1]) {
                 return Err(format!("expected End {keyword} on line {}", line.line));
             }
+            let Some(index) = index else {
+                continue;
+            };
             let e = &mut entities[index];
             e.end_line = line.last;
             e.source_end_byte = line.end;
@@ -92,6 +127,12 @@ pub(super) fn declarations(text: &str, entities: &mut Vec<Entity>) -> Result<(),
             (namespace|module|class|structure|enum|interface|function|sub|property)
             \s+\[?([\p{L}_][\w.]*)\]?")
         .captures(code) else {
+            if let Some(keyword) = multiline_lambda(code) {
+                if stack.len() >= 64 {
+                    return Err("VB.NET declaration nesting limit exceeded".into());
+                }
+                stack.push((keyword, None));
+            }
             continue;
         };
         let keyword = cap[1].to_ascii_lowercase();
@@ -100,7 +141,10 @@ pub(super) fn declarations(text: &str, entities: &mut Vec<Entity>) -> Result<(),
             "function" | "sub" => "method",
             other => other,
         };
-        let owner = stack.last().map(|(_, index)| &entities[*index]);
+        let owner = stack
+            .iter()
+            .rev()
+            .find_map(|(_, index)| index.map(|i| &entities[i]));
         let name = qualify(owner.map_or("", |s| &s.name), &cap[2]);
         let auto = kind == "property"
             && !statements.get(i + 1).is_some_and(|s| {
@@ -130,7 +174,7 @@ pub(super) fn declarations(text: &str, entities: &mut Vec<Entity>) -> Result<(),
             if stack.len() >= 64 {
                 return Err("VB.NET declaration nesting limit exceeded".into());
             }
-            stack.push((keyword, entities.len()));
+            stack.push((keyword, Some(entities.len())));
         }
         entities.push(entity);
     }
@@ -286,6 +330,28 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
         }
         if decl.is_some() || code.starts_with("end ") {
             continue;
+        }
+        // Sub invocations also admit a space-separated argument list.
+        // Only the statement head can be such a call. Exclude assignment
+        // statements and let the normal pass handle parenthesized calls.
+        let head = code.strip_prefix("call ").unwrap_or(&code);
+        if let Some((name, args)) = head.split_once(char::is_whitespace) {
+            let args = args.trim_start();
+            if !args.starts_with(['(', '=']) && !re!(r"^(?:[+\-*/\\^&]|<<|>>)=").is_match(args) {
+                if let Some(to) = scope
+                    .lookup(idx, &owner, name)
+                    .filter(|s| s.kind == "method")
+                {
+                    edges.add(
+                        &from.id,
+                        &to.id,
+                        "CALLS",
+                        stmt.line,
+                        name,
+                        "VB.NET statement invocation",
+                    );
+                }
+            }
         }
         for cap in re!(r"\b(new\s+)?([\p{L}_][\w.]*)(?:\s*\(|\s*$)").captures_iter(&code) {
             let name = &cap[2];

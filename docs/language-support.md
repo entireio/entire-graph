@@ -91,9 +91,13 @@ do not count as calls.
 - Visual Basic .NET
 - XAML
 
-With `ENTIRE_GRAPH_ENGINE=rust` and a valid companion, the following
-formats gain semantic coverage. The Go engine inventories `.vb` and
-`.csproj` and does not route the other extensions.
+Semantic analysis of these .NET formats is exclusive to the Rust preview.
+Set `ENTIRE_GRAPH_ENGINE=rust`. The host looks for an executable
+`standalone-graph` next to itself. To use a companion elsewhere, also
+set `ENTIRE_GRAPH_RUST_BINARY` to its absolute path.
+`capabilities --json` advertises this coverage only when the selected
+companion passes the executable checks. The default Go engine inventories
+`.vb` and `.csproj` and does not route the other extensions.
 
 VB.NET declarations include modules, classes, structures, interfaces, enums,
 methods and properties. The structural scanner follows Imports, Inherits,
@@ -102,12 +106,14 @@ It leaves ambiguous overloads unresolved. Use the full profile for
 inheritance and type edges.
 
 XAML links `x:Class` and local element types to classes with `USES_TYPE`.
-Common event attributes such as `Click` and `Loaded` produce `CALLS` when
-the named method belongs to the code-behind class.
+Event attributes produce `CALLS` when their values name unique methods
+on the code-behind class. This heuristic excludes directives and common
+literal properties. Compatible partial classes share one type target.
 
 MSBuild Project covers `.csproj`, `.vbproj`, `.fsproj` and Visual Studio
 solutions (`.sln`, `.slnx`). Project symbols link to referenced projects
-with `IMPORTS`. Solution symbols list member projects with `CONTAINS`.
+with `IMPORTS`. Solution symbols also use `IMPORTS` for member projects
+so that `CONTAINS` remains scoped to a single file.
 Only literal paths in the indexed repository resolve. The parser does
 not execute builds, evaluate MSBuild expressions or resolve NuGet packages.
 

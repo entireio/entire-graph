@@ -132,7 +132,7 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
                 if depth == 0 && directive {
                     out.class = Some(value.into());
                     out.types.push((line, value.into()));
-                } else if event_name(key) && re!(r"^[\p{L}_]\w*$").is_match(value) {
+                } else if handler_candidate(key) && re!(r"^[\p{L}_]\w*$").is_match(value) {
                     out.handlers.push((line, value.into()));
                 }
             } else if (ext == "slnx" && name == "Project" && key == "Path")
@@ -149,47 +149,28 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
     Ok(out)
 }
 
-fn event_name(key: &str) -> bool {
-    let key = key.rsplit('.').next().unwrap_or(key);
-    matches!(
-        key,
-        "Click"
-            | "Clicked"
-            | "DoubleTapped"
-            | "Tapped"
-            | "Loaded"
-            | "Unloaded"
-            | "Initialized"
-            | "Closed"
-            | "Closing"
-            | "Checked"
-            | "Unchecked"
-            | "GotFocus"
-            | "LostFocus"
-            | "KeyDown"
-            | "KeyUp"
-            | "MouseDown"
-            | "MouseUp"
-            | "MouseEnter"
-            | "MouseLeave"
-            | "MouseMove"
-            | "MouseDoubleClick"
-            | "PointerPressed"
-            | "PointerReleased"
-            | "Activated"
-            | "Deactivated"
-            | "Appearing"
-            | "Disappearing"
-            | "Startup"
-            | "Exit"
-            | "Navigated"
-            | "Drop"
-            | "Submit"
-            | "Completed"
-            | "Pressed"
-            | "Released"
-    ) || key.ends_with("Changed")
-        || key.ends_with("Changing")
+// Event names are framework- and control-specific. Exclude directives,
+// namespace declarations and common literal properties. A candidate must
+// still resolve to a unique method on the code-behind class.
+fn handler_candidate(key: &str) -> bool {
+    (!key.contains(':') || key.contains('.'))
+        && !matches!(
+            key.rsplit('.').next().unwrap_or(key),
+            "xmlns"
+                | "Name"
+                | "Text"
+                | "Content"
+                | "Tag"
+                | "Title"
+                | "Header"
+                | "ToolTip"
+                | "DataContext"
+                | "Source"
+                | "Style"
+                | "Command"
+                | "CommandParameter"
+                | "Value"
+        )
 }
 
 pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
@@ -214,7 +195,10 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
                 );
             }
         }
-        if let Some(owner) = data.class {
+        if let Some(owner) = data.class.filter(|owner| {
+            idx.get(&owner.to_lowercase())
+                .is_some_and(|s| s.kind == "class")
+        }) {
             for (line, name) in data.handlers {
                 if let Some(s) = idx
                     .get(&qualify(&owner, &name).to_lowercase())
@@ -239,10 +223,11 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
         else {
             return;
         };
-        let (kind, reason) = if record.kind == "project" {
-            ("IMPORTS", "MSBuild ProjectReference")
+        // CONTAINS is reserved for lexical ownership within a file.
+        let reason = if record.kind == "project" {
+            "MSBuild ProjectReference"
         } else {
-            ("CONTAINS", "Visual Studio solution member")
+            "Visual Studio solution member"
         };
         for (line, path) in data.projects {
             let Some(key) = project_path(&file.path, &path) else {
@@ -250,7 +235,7 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
             };
             if let Some(Some(s)) = idx.projects.get(&key) {
                 if s.id != record.id {
-                    edges.add(&record.id, &s.id, kind, line, &path, reason);
+                    edges.add(&record.id, &s.id, "IMPORTS", line, &path, reason);
                 }
             }
         }

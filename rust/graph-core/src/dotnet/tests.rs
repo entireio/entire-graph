@@ -185,3 +185,166 @@ fn xaml_selects_the_handler_in_the_nested_csharp_namespace() {
         assert!(target.start_line < 9);
     }
 }
+
+#[test]
+fn vb_lambda_ends_are_not_named_declaration_ends() {
+    let source = r#"Module Host
+    <DllImport("lib", SetLastError:=True)> Public Function Native() As Integer
+    End Function
+    Sub Run(value As Integer)
+        Dim inline = Function() "not a multiline lambda"
+        Dim action = Sub()
+            Logger.Write value
+        End Sub
+        AddHandler b.Click, Sub(s, e)
+            Task.Run(Function() As Integer
+                Return Native()
+            End Function)
+        End Sub
+        Dim f = Function(x)
+            Return x
+        End Function
+        After(arg:=value) : Logger.Flush value:=value
+        Logger.Bad = value
+        Logger.Bad += value
+    End Sub
+    Sub After(arg As Integer)
+    End Sub
+End Module"#;
+    let (inv, edges) = scan(&[
+        ("Host.vb", VB, source),
+        (
+            "Logger.cs",
+            "C#",
+            r#"class Logger {
+            public static void Write(int value) {}
+            public static void Flush(int value) {}
+            public static void Bad(int value) {}
+        }"#,
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let methods: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .filter(|s| s.kind == "method")
+        .collect();
+    assert_eq!(
+        methods
+            .iter()
+            .map(|s| (s.name.as_str(), s.start_line, s.end_line))
+            .collect::<Vec<_>>(),
+        [("Native", 2, 3), ("Run", 4, 20), ("After", 21, 22)]
+    );
+    assert!(methods[0].signature.contains("SetLastError:=True"));
+    assert_eq!(
+        methods[1].body_hash.as_ref(),
+        hash(&normalize(
+            &source
+                .lines()
+                .skip(3)
+                .take(17)
+                .collect::<Vec<_>>()
+                .join("\n")
+        ))
+    );
+    let calls: Vec<_> = edges
+        .iter()
+        .filter(|r| r.kind == "CALLS")
+        .map(|r| {
+            assert_eq!(r.from_id, methods[1].id);
+            (
+                r.to_id.rsplit(':').next().unwrap(),
+                r.evidence[0].start_line,
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("Logger.Write", 7),
+            ("Host.Native", 11),
+            ("Host.After", 17),
+            ("Logger.Flush", 17)
+        ]
+    );
+}
+
+#[test]
+fn xaml_partial_types_and_custom_events() {
+    let (inv, edges) = scan(&[
+        ("ui/App.csproj", MSBUILD, "<Project />"),
+        (
+            "ui/View.cs",
+            "C#",
+            r#"namespace Ui;
+            public partial class View {
+                void HandleKey() {}
+                void Ignore() {}
+                void Duplicate() {}
+            }
+            public partial class Tile {}"#,
+        ),
+        (
+            "ui/extra/Parts.cs",
+            "C#",
+            r#"namespace Ui;
+            public partial class View {
+                void OnToggle() {}
+                void OnTap() {}
+                void Duplicate(int x) {}
+            }
+            public partial class Tile {}"#,
+        ),
+        (
+            "ui/View.xaml",
+            "XAML",
+            r#"<Panel xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:ui="clr-namespace:Ui" x:Class="Ui.View" PreviewKeyDown="HandleKey">
+           <ui:Tile ItemTapped="OnTap" Toggled="OnToggle" Text="Ignore"
+                x:Name="Ignore" Name="Ignore" Click="Duplicate"/>
+        </Panel>"#,
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let targets: Vec<_> = edges
+        .iter()
+        .map(|r| (r.kind.as_str(), r.to_id.rsplit(':').next().unwrap()))
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            ("USES_TYPE", "View"),
+            ("USES_TYPE", "Tile"),
+            ("CALLS", "View.HandleKey"),
+            ("CALLS", "View.OnTap"),
+            ("CALLS", "View.OnToggle")
+        ]
+    );
+}
+
+#[test]
+fn xaml_keeps_distinct_projects_and_non_partial_classes_ambiguous() {
+    let partial = "namespace App; public partial class View { }";
+    let plain = "namespace App; public class View { }";
+    for (a, b, projects) in [
+        (partial, partial, true),
+        (partial, plain, false),
+        (plain, plain, false),
+    ] {
+        let mut files = vec![
+            ("a/View.cs", "C#", a),
+            ("b/View.cs", "C#", b),
+            ("View.xaml", "XAML", r#"<Panel x:Class="App.View"/>"#),
+        ];
+        if projects {
+            files.extend([
+                ("a/A.csproj", MSBUILD, "<Project />"),
+                ("b/B.csproj", MSBUILD, "<Project />"),
+            ]);
+        }
+        let (inv, edges) = scan(&files);
+        assert!(inv.failures.is_empty());
+        assert!(edges.is_empty(), "{edges:?}");
+    }
+}

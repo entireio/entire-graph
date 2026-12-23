@@ -68,6 +68,23 @@ struct Index<'a> {
 impl<'a> Index<'a> {
     fn new(inv: &'a Inventory) -> Self {
         let mut idx = Self::default();
+        // Group partial declarations only within the same language and
+        // enclosing project. Multiple projects in one folder are ambiguous.
+        let mut project_dirs = HashMap::new();
+        for f in inv
+            .files
+            .iter()
+            .filter(|f| !f.skip && f.language == MSBUILD && !markup::solution(&f.path))
+        {
+            let dir = std::path::Path::new(&f.path)
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new(""));
+            project_dirs
+                .entry(dir)
+                .and_modify(|p| *p = None)
+                .or_insert(Some(f.path.as_str()));
+        }
+        let mut partials = HashSet::new();
         let needs_types = inv
             .files
             .iter()
@@ -87,6 +104,11 @@ impl<'a> Index<'a> {
             }
             // Existing C# IDs omit namespace prefixes. Qualify only our
             // private lookup keys, leaving C# symbols and IDs unchanged.
+            let project = std::path::Path::new(&file.path)
+                .ancestors()
+                .skip(1)
+                .find_map(|dir| project_dirs.get(dir).copied())
+                .unwrap_or(Some(""));
             let source = String::from_utf8_lossy(&file.content);
             // Track file-scoped and nested namespaces at each symbol's
             // byte offset. Braces in comments and literals do not end a scope.
@@ -143,6 +165,21 @@ impl<'a> Index<'a> {
                         }
                     }
                     _ => continue,
+                }
+                // Keep the first declaration as the representative. Still index
+                // every part's methods and import paths. Never merge overloads.
+                if s.kind == "class"
+                    && project.is_some()
+                    && re!(r"(?i)\bpartial\b.*\bclass\b").is_match(&s.signature)
+                {
+                    let name = if file.language == VB {
+                        key.clone()
+                    } else {
+                        qualify(&prefix, &s.qualified_name)
+                    };
+                    if !partials.insert((project, file.language.as_str(), name)) {
+                        continue;
+                    }
                 }
                 idx.insert(key, s);
             }
