@@ -179,7 +179,7 @@ fn comma_list(t: &[Token<'_>], mut i: usize, mut expression: bool) -> (usize, Ve
 
 // Use the actual method parentheses and the header after annotations.
 // Retain the original annotated signature for display and symbol identity.
-fn method_types(t: &[Token<'_>], head: usize, open: usize) -> (String, String) {
+pub(crate) fn parameter_types(t: &[Token<'_>], open: usize) -> Vec<String> {
     let mut start = open + 1;
     let (close, commas) = declaration_end(t, start);
     let mut params = Vec::new();
@@ -194,6 +194,11 @@ fn method_types(t: &[Token<'_>], head: usize, open: usize) -> (String, String) {
         }
         start = end + 1;
     }
+    params
+}
+
+fn method_types(t: &[Token<'_>], head: usize, open: usize) -> (String, String) {
+    let params = parameter_types(t, open);
     let result = t[head..open - 1]
         .iter()
         .skip_while(|v| {

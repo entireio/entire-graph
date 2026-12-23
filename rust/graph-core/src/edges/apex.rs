@@ -2,12 +2,28 @@
 //! Resolve only explicit receivers and members of the current class. A unique
 //! method name elsewhere in the project is not evidence of a call.
 use super::*;
-use crate::syntax::apex::{arity, declaration_end, tokens, type_start, Token};
+use crate::syntax::apex::{arity, declaration_end, parameter_types, tokens, type_start, Token};
 
-fn declaration_arity(s: &Symbol) -> Option<usize> {
-    let t = tokens(&s.signature).ok()?;
-    let close = t.last()?;
-    close.is(")").then(|| arity(&t, close.pair, true))
+struct Method<'a> {
+    symbol: &'a Symbol,
+    parameters: Vec<String>,
+    private: bool,
+}
+
+impl<'a> Method<'a> {
+    fn new(symbol: &'a Symbol) -> Option<Self> {
+        let t = tokens(&symbol.signature).ok()?;
+        let close = t.last().filter(|v| v.is(")"))?;
+        let mut parameters = parameter_types(&t, close.pair);
+        for ty in &mut parameters {
+            ty.make_ascii_lowercase();
+        }
+        Some(Self {
+            symbol,
+            parameters,
+            private: t[..close.pair].iter().any(|v| v.is("private")),
+        })
+    }
 }
 
 // A declaration can start at a statement boundary, in the method's
@@ -212,7 +228,7 @@ pub(super) struct Index<'a> {
     types: Types<'a>,
     members: HashMap<String, Option<&'a Symbol>>,
     parents: HashMap<&'a str, &'a str>,
-    methods: HashMap<(String, usize), Option<&'a Symbol>>,
+    methods: HashMap<(String, usize), Vec<Method<'a>>>,
 }
 
 impl<'a> Index<'a> {
@@ -232,11 +248,11 @@ impl<'a> Index<'a> {
             }
             let name = s.qualified_name.to_ascii_lowercase();
             if s.kind == "method" {
-                if let Some(n) = declaration_arity(s) {
+                if let Some(method) = Method::new(s) {
                     methods
-                        .entry((name, n))
-                        .and_modify(|v| *v = None)
-                        .or_insert(Some(s));
+                        .entry((name, method.parameters.len()))
+                        .or_insert_with(Vec::new)
+                        .push(method);
                 }
                 continue;
             }
@@ -525,6 +541,7 @@ impl<'a> Index<'a> {
                 continue;
             }
             let mut receiver = owner;
+            let mut inherited = false;
             if t[i - 2].is(".") {
                 let mut j = i - 3;
                 if t[j].is("?") {
@@ -549,6 +566,7 @@ impl<'a> Index<'a> {
                         continue;
                     };
                     receiver = parent;
+                    inherited = true;
                 } else if !obj.is("this") {
                     receiver = bindings
                         .get(&obj.text.to_ascii_lowercase())
@@ -557,30 +575,52 @@ impl<'a> Index<'a> {
                         .unwrap_or_else(|| self.type_at(owner, t, j));
                 }
             }
-            let count = arity(t, i, false);
-            // Bound malformed inheritance cycles. A same-arity ambiguity in
-            // a derived class must never fall through to its base.
-            for _ in 0..=self.parents.len() {
-                let key = (format!("{receiver}.{}", v.text).to_ascii_lowercase(), count);
-                if let Some(target) = self.methods.get(&key) {
-                    if let Some(to) = target {
-                        if owner == receiver
-                            || !to
-                                .signature
-                                .split_ascii_whitespace()
-                                .any(|word| word.eq_ignore_ascii_case("private"))
-                        {
-                            add("CALLS", Some(to), v);
-                        }
-                    }
-                    break;
-                }
-                let Some(&parent) = self.parents.get(receiver) else {
-                    break;
-                };
-                receiver = parent;
+            if let Some(to) = self.method(receiver, v.text, arity(t, i, false), inherited) {
+                add("CALLS", Some(to), v);
             }
         }
+    }
+
+    // Visit each declaring class once, even on a malformed inheritance cycle.
+    fn hierarchy<'s>(&'s self, class: &'s str) -> impl Iterator<Item = &'s str> + 's {
+        let mut visited = HashSet::new();
+        std::iter::successors(Some(class), move |current| {
+            let parent = self.parents.get(current).copied()?;
+            visited.insert(*current);
+            (!visited.contains(parent)).then_some(parent)
+        })
+    }
+
+    fn method(
+        &self,
+        receiver: &str,
+        name: &str,
+        count: usize,
+        inherited: bool,
+    ) -> Option<&'a Symbol> {
+        let mut selected: Option<(&Method, usize)> = None;
+        for (depth, class) in self.hierarchy(receiver).enumerate() {
+            let key = (format!("{class}.{name}").to_ascii_lowercase(), count);
+            let Some(methods) = self.methods.get(&key) else {
+                continue;
+            };
+            for method in methods {
+                // Direct access includes nested classes and @TestVisible calls.
+                if method.private && (inherited || depth > 0) {
+                    continue;
+                }
+                if let Some((derived, level)) = selected {
+                    // Only identical parameter types override. A distinct
+                    // overload with the same arity leaves the call ambiguous.
+                    if level == depth || derived.parameters != method.parameters {
+                        return None;
+                    }
+                } else {
+                    selected = Some((method, depth));
+                }
+            }
+        }
+        selected.map(|(method, _)| method.symbol)
     }
 
     fn constructed_type<'s>(&self, owner: &str, t: &[Token<'s>], open: usize) -> Option<&'s str>
@@ -612,10 +652,12 @@ impl<'a> Index<'a> {
     }
 
     fn member_type(&self, owner: &str, name: &str) -> Option<&'a str> {
-        let Some(s) = self
-            .members
-            .get(&format!("{owner}.{name}").to_ascii_lowercase())?
-        else {
+        let (declaring, member) = self.hierarchy(owner).find_map(|class| {
+            self.members
+                .get(&format!("{class}.{name}").to_ascii_lowercase())
+                .map(|member| (class, member))
+        })?;
+        let Some(s) = member else {
             return Some("");
         };
         // A known field still shadows a type if its own type is a
@@ -627,7 +669,10 @@ impl<'a> Index<'a> {
         if end < 2 || !decl[end - 1].is(name) || !decl[end - 2].ident() {
             return Some("");
         }
-        Some(self.type_at(owner, &decl, end - 2))
+        if declaring != owner && decl[..end].iter().any(|v| v.is("private")) {
+            return Some("");
+        }
+        Some(self.type_at(declaring, &decl, end - 2))
     }
 }
 
@@ -1487,6 +1532,71 @@ mod tests {
                 ),
                 ("IMPLEMENTS".into(), "external:type:Missing.Contract".into())
             ]
+        );
+    }
+
+    #[test]
+    fn inherited_members_use_declaration_scope_and_overloads_remain_ambiguous() {
+        assert_scoped_calls(
+            r#"virtual class Base {
+                class Worker { void work() {} }
+                protected Worker handler;
+                public Worker helper { get; set; }
+                private Worker hidden;
+                public virtual void act(Integer n) {}
+                public virtual void reset(Integer n) {}
+            }
+            class Child extends Base {
+                void act(String name) {}
+                public override void reset(final INTEGER other) {}
+                void run() {
+                    handler.work();
+                    this.handler.work();
+                    helper.work();
+                    hidden.work();
+                    act(1);
+                    this.act('x');
+                    reset(1);
+                    super.act(1);
+                    { Other handler; handler.work(); }
+                }
+            }"#,
+            &[
+                (13, "Base.Worker.work"),
+                (14, "Base.Worker.work"),
+                (15, "Base.Worker.work"),
+                (19, "Child.reset"),
+                (20, "Base.act"),
+                (21, "Other.work"),
+            ],
+        );
+    }
+
+    #[test]
+    fn private_methods_remain_directly_callable_but_are_not_inherited() {
+        assert_scoped_calls(
+            r#"class Host {
+                private static void helper() {}
+                @TestVisible private static void checked() {}
+                class Inner {
+                    private void local() {}
+                    void run() { Host.helper(); }
+                }
+                void run(Inner value) { value.local(); }
+            }
+            @isTest class HostTest {
+                @isTest static void test() { Host.checked(); }
+            }
+            class Sub extends Host {
+                void run() { helper(); this.helper(); super.helper(); }
+            }
+            class A extends B { void run() { nonexistent(); } }
+            class B extends A {}"#,
+            &[
+                (6, "Host.helper"),
+                (8, "Host.Inner.local"),
+                (11, "Host.checked"),
+            ],
         );
     }
 
