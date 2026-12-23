@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "79a193eeb3a9",
+  "strategy": "manual-commit",
+  "branch": "codex/3431-dialect-extensions",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/js_maps.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/79/a193eeb3a9/0/metadata.json",
+      "transcript": "/79/a193eeb3a9/0/full.jsonl",
+      "compact_transcript": "/79/a193eeb3a9/0/transcript.jsonl",
+      "content_hash": "/79/a193eeb3a9/0/content_hash.txt",
+      "prompt": "/79/a193eeb3a9/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1277,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 81575,
+    "output_tokens": 366,
+    "api_call_count": 1
+  },
+  "redaction": {
+    "replacements": 494,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 462,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
