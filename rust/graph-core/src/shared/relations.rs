@@ -400,7 +400,7 @@ fn skip_back(s: &[u8], mut i: usize) -> usize {
     i
 }
 
-fn ignored_call(name: &[u8], dart: bool) -> bool {
+pub(crate) fn ignored_call(name: &[u8], dart: bool) -> bool {
     match name {
         b"if" | b"for" | b"while" | b"switch" | b"catch" | b"function" | b"return" | b"typeof"
         | b"sizeof" | b"append" | b"cap" | b"close" | b"complex" | b"copy" | b"delete"
@@ -547,7 +547,7 @@ fn js_args(s: &[u8], out: &mut Vec<Text>) {
                         while next < s.len() && space(s[next]) {
                             next += 1
                         }
-                        if s[next..].starts_with(b"=>") {
+                        if s[next..].starts_with(b"=>") || s.get(next) == Some(&b'{') {
                             break;
                         }
                         valid &= brace == 0 && bracket == 0 && js_arg(s, part, j, out);

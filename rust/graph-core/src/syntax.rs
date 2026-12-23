@@ -5,12 +5,15 @@ use crate::model::*;
 pub(crate) mod c_family;
 mod extra;
 mod flow;
+pub(crate) mod go_dispatch;
 mod go_gap;
+pub(crate) mod go_values;
 mod groovy;
 mod hcl;
 mod js_parameters;
 mod parameters;
 mod reparse;
+mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};
 pub(crate) mod js_scopes;
@@ -20,6 +23,7 @@ pub(crate) use mask::{fsharp_calls, fsharp_direct};
 mod proto;
 pub(crate) mod python_scopes;
 mod recovery;
+pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
 mod secondary;
@@ -468,6 +472,9 @@ pub fn supports(language: &str) -> bool {
 }
 
 pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
+    parse_source(path, language, src, false)
+}
+pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: bool) -> Parsed {
     if language == "Groovy" {
         return groovy::parse(path, src);
     }
@@ -524,7 +531,7 @@ pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
     };
     if lang == Language::Sql {
         let (masked, mut ddl, invalid_hint) = sql::prepare(src);
-        let mut parsed = parse_masked(path, src, masked.into(), lang, grammar, 0);
+        let mut parsed = parse_masked(path, src, masked.into(), lang, grammar, 0, inline_vue);
         if let Some(at) = invalid_hint.filter(|_| parsed.failures.is_empty()) {
             parsed.failures.push(diagnostic(
                 path,
@@ -556,7 +563,7 @@ pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
         Language::ObjectiveC => std::borrow::Cow::Owned(mask::objc(src)),
         _ => std::borrow::Cow::Borrowed(src),
     };
-    parse_masked(path, src, masked, lang, grammar, 0)
+    parse_masked(path, src, masked, lang, grammar, 0, inline_vue)
 }
 
 pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
@@ -567,6 +574,7 @@ pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
         Language::Yaml,
         unsafe { tree_sitter_yaml() },
         0,
+        false,
     )
 }
 
@@ -578,6 +586,7 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
         Language::Proto,
         unsafe { tree_sitter_proto() },
         line_offset,
+        false,
     )
 }
 
@@ -588,6 +597,7 @@ fn parse_masked(
     lang: Language,
     grammar: *const c_void,
     line_offset: usize,
+    inline: bool,
 ) -> Parsed {
     let mut parser = Parser::new(grammar);
     let mut parsed = Parsed::default();
@@ -658,7 +668,16 @@ fn parse_masked(
             }
         }
         if js {
-            recovery::supplement(path, src, &mut parsed.entities)
+            recovery::supplement(path, src, &mut parsed.entities);
+            if inline
+                || src.windows(6).any(|s| s == b"export")
+                    && (src.windows(7).any(|s| s == b"default")
+                        || src.windows(11).any(|s| s == b"defineStore")
+                        || src.windows(3).any(|s| s == b"vue")
+                        || src.windows(5).any(|s| s == b"pinia"))
+            {
+                vue::declarations(root, src, inline, &mut parsed.entities);
+            }
         }
         if lang == Language::ObjectiveC {
             recovery::objc_methods(src, &mut parsed.entities)
@@ -668,7 +687,11 @@ fn parse_masked(
                 .cmp(&b.relation_start())
                 .then_with(|| a.name.cmp(&b.name))
         });
-        if root.has_error() {
+        if root.has_error()
+            && !(lang == Language::Kotlin
+                && !out.exceeded
+                && reparse::kotlin_member_separators(&mut parser, root, &masked))
+        {
             let mut detail = syntax_errors(root, src, line_offset);
             if out.exceeded {
                 detail.push_str(&format!("; AST nesting also exceeded the {LIMIT}-level walk limit, so declarations nested deeper than that were not extracted"))

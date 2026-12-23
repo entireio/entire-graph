@@ -187,7 +187,9 @@ func selectSearchCoveringTest(
 	// alone, and never reached `DruidLeaderClient` itself — whose mirror test file holds the very
 	// test the change went on to break. Skipping the field lets the walk continue down the head to
 	// the declaration that does have a contract.
-	if !searchCoveringTestAnchorKind(anchor.Kind) {
+	// A component, mixin or store binding can also have an explicit
+	// file-sourced TESTS edge. Keep name/mirror inference off for variables.
+	if !searchCoveringTestAnchorKind(anchor.Kind) && anchor.Kind != "component" && anchor.Kind != "variable" {
 		return searchCoveringTest{}, nil, false
 	}
 	// A top hit that is ITSELF a test needs no covering test: the caller is already reading
@@ -415,6 +417,26 @@ type searchCoveringTestCandidate struct {
 	confidence float64
 }
 
+// A Jest/Vitest callback has no symbol of its own. Present the file endpoint
+// at the exercise site without adding a synthetic declaration to the graph.
+func searchTestFileSource(relation RelationRecord) (SymbolRecord, bool) {
+	if relation.Type != "TESTS" {
+		return SymbolRecord{}, false
+	}
+	for _, site := range relation.Evidence {
+		if site.Kind != "test_call" || site.StartLine < 1 || site.EndLine < site.StartLine ||
+			!IsConventionalTestPath(site.FilePath) || !strings.HasSuffix(relation.FromID, fileID("", site.FilePath)) {
+			continue
+		}
+		name := filepath.Base(site.FilePath)
+		return SymbolRecord{
+			ID: relation.FromID, Kind: "file", Name: name, QualifiedName: name,
+			FilePath: site.FilePath, StartLine: site.StartLine, EndLine: site.EndLine,
+		}, true
+	}
+	return SymbolRecord{}, false
+}
+
 // searchCoveringTestCandidates collects test symbols that could be the covering test: everything
 // the graph resolved as calling or testing the anchor, plus the callables declared in the
 // anchor's mirror test file.
@@ -424,16 +446,35 @@ func searchCoveringTestCandidates(
 	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 ) []searchCoveringTestCandidate {
+	infer := searchCoveringTestAnchorKind(anchor.Kind)
 	seen := map[string]int{}
 	var candidates []searchCoveringTestCandidate
+	var registeredSpecs map[string]bool
 	admit := func(symbol SymbolRecord, edge bool, confidence float64) {
-		if symbol.ID == "" || symbol.ID == anchor.ID || !searchEnclosableSymbolKind(symbol.Kind) {
+		fileSource := edge && symbol.Kind == "file"
+		// Prefer registration evidence over helpers that might never run.
+		// Keep normal CALLS, mirror and name candidates for profiles and
+		// test frameworks that supply no such evidence in this file.
+		if !fileSource && (symbol.Language == "JavaScript" || symbol.Language == "TypeScript") && IsConventionalTestPath(symbol.FilePath) {
+			if registeredSpecs == nil {
+				registeredSpecs = map[string]bool{}
+				for i := range relations {
+					if file, ok := searchTestFileSource(relations[i]); ok {
+						registeredSpecs[file.FilePath] = true
+					}
+				}
+			}
+			if registeredSpecs[symbol.FilePath] {
+				return
+			}
+		}
+		if symbol.ID == "" || symbol.ID == anchor.ID || !fileSource && !searchEnclosableSymbolKind(symbol.Kind) {
 			return
 		}
 		if symbol.StartLine <= 0 || symbol.EndLine < symbol.StartLine {
 			return
 		}
-		if !searchTestArtifactPath(searchLowerPath(symbol.FilePath)) &&
+		if !fileSource && !searchTestArtifactPath(searchLowerPath(symbol.FilePath)) &&
 			!searchTestNameShaped(symbol.Name) {
 			return
 		}
@@ -460,9 +501,16 @@ func searchCoveringTestCandidates(
 		if !searchRelatedCallRelation(relation.Type) && relation.Type != "TESTS" {
 			continue
 		}
-		if caller, known := symbolsByID.lookup(relation.FromID); known {
-			admit(caller, true, relation.Confidence)
+		if file, ok := searchTestFileSource(*relation); ok {
+			admit(file, true, relation.Confidence)
+		} else if infer {
+			if caller, known := symbolsByID.lookup(relation.FromID); known {
+				admit(caller, true, relation.Confidence)
+			}
 		}
+	}
+	if !infer {
+		return candidates
 	}
 	for _, filePath := range searchMirrorTestFiles(anchor.FilePath, symbolsByFile) {
 		for _, symbol := range symbolsByFile[filePath] {

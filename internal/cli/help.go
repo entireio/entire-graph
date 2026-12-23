@@ -233,8 +233,9 @@ var commandDocs = []commandDoc{
 			{name: "--repo", arg: "path", desc: "Repository to search (default: current repo)"},
 			{name: "--top-k", arg: "n", def: "10", desc: "Maximum normal results, including related/covering entries (--callee-hop may add helpers)"},
 			{name: "--format", arg: "text|json|ndjson|agent", def: "json", desc: "Output format; text is tiered for reading, agent is compact"},
-			{name: "--head", desc: "Search the committed tree (cached) instead of the working tree"},
+			{name: "--head", desc: "Search committed objects directly. The default checks working-tree inputs before reusing the committed cache"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "fast", desc: "Parsing depth; use full for bug-fix/locate (call-graph active)"},
+			{name: "--ranking", arg: "current|graph", def: "current", desc: "Experimental graph mode reranks semantic candidates before selection with personalized PageRank. JSON includes component scores"},
 			{name: "--deep", desc: "Also run the exhaustive BM25 pass and fuse it (slower)"},
 			{name: "--callee-hop", desc: "Add called-helper results beyond --top-k, subject to byte-budget and ranked-source protections"},
 			{name: "--single-resolution", desc: "One result per ranked unit; do not spend spare slots on finer regions of a prose document"},
@@ -287,8 +288,8 @@ var commandDocs = []commandDoc{
 		name:    "impact",
 		group:   groupInspect,
 		summary: "One-shot blast radius for changing a symbol",
-		usage:   []string{"entire graph impact --symbol NAME|<file>:<line> --repo . [--depth 1|2] [--limit 15] [--format text|json]"},
-		long: "Everything the graph knows about changing one symbol in a single bounded explanation: direct + transitive callers (depth <=2), callees, type consumers (USES_TYPE/PARAM_TYPE/RETURNS_TYPE), data flows, files that historically co-change with the symbol's file, and same-container siblings. Run this before changing a function/type's behavior.\n\n" +
+		usage:   []string{"entire graph impact --symbol NAME|<file>:<line> --repo . [--depth N|all] [--limit 15] [--format text|json]"},
+		long: "The default overview shows callers up to two hops away, callees, types, data flows, co-change and siblings. Depths above two and all trace incoming calls, constructors and type dependencies to covering tests. Tests end a path. Missing paths cannot establish that a change is safe.\n\n" +
 			"Ambiguous names return the definition list; rerun with --file/--line/--kind (or --symbol <file>:<line>) to pick one.",
 		flags: []flagDoc{
 			{name: "--symbol", arg: "NAME|<file>:<line>", desc: "Symbol to analyze (required)"},
@@ -296,7 +297,11 @@ var commandDocs = []commandDoc{
 			{name: "--file", arg: "path", desc: "Disambiguate an ambiguous name by file"},
 			{name: "--line", arg: "n", desc: "Disambiguate by line"},
 			{name: "--kind", arg: "kind", desc: "Disambiguate by symbol kind"},
-			{name: "--depth", arg: "1|2", def: "2", desc: "Caller-traversal depth"},
+			{name: "--depth", arg: "N|all", def: "2", desc: "Positive depth or all for bounded closure"},
+			{name: "--max-nodes", arg: "n", def: "5000", desc: "Deep traversal visited nodes including the focus"},
+			{name: "--max-edges", arg: "n", def: "20000", desc: "Deep traversal examined edges"},
+			{name: "--max-paths", arg: "n", def: "5000", desc: "Deep traversal retained paths across all results"},
+			{name: "--max-path-steps", arg: "n", def: "20000", desc: "Deep traversal steps across retained paths"},
 			{name: "--limit", arg: "n", def: "15", desc: "Max entries per section"},
 			{name: "--format", arg: "text|json", desc: "Output format"},
 			{name: "--max-context-bytes", arg: "n", def: "4096", desc: "Total text budget"},
@@ -304,7 +309,7 @@ var commandDocs = []commandDoc{
 			{name: "--head", desc: "Query the committed tree (cached)"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
 		},
-		examples: []string{"entire graph impact --repo . --symbol WriteText"},
+		examples: []string{"entire graph impact --repo . --symbol WriteText", "entire graph impact --repo . --symbol WriteText --depth all --format json"},
 	},
 	{
 		name:    "def",
@@ -541,7 +546,7 @@ var commandDocs = []commandDoc{
 var providerFlagDocs = []flagDoc{
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 	{name: "--format", arg: "ndjson", def: "ndjson", desc: "Required output format"},
-	{name: "--worktree", desc: "Stream the working tree instead of HEAD (never cached)"},
+	{name: "--worktree", desc: "Stream working-tree bytes directly, bypassing the stream cache"},
 	{name: "--progress", desc: "Emit progress events to stderr (not available with scip)"},
 	{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
 	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
@@ -553,7 +558,7 @@ var providerFlagDocs = []flagDoc{
 var snapshotFlagDocs = []flagDoc{
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 	{name: "--format", arg: "ndjson|compact-ndjson|scip", def: "ndjson", desc: "Output format; compact and scip require a complete snapshot"},
-	{name: "--worktree", desc: "Stream the working tree instead of HEAD (never cached)"},
+	{name: "--worktree", desc: "Stream working-tree bytes directly, bypassing the stream cache"},
 	{name: "--progress", desc: "Emit progress events to stderr"},
 	{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
 	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},

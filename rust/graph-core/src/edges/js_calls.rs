@@ -3,7 +3,138 @@ use crate::syntax::js_scopes::Scan;
 
 pub(super) type Scans<'a> = HashMap<&'a str, Scan>;
 
+// Parameters and other bindings can shadow an imported local name even
+// when there is no same-named callable symbol in this file.
+pub(super) fn collisions<'a>(file: &'a File, bindings: &'a imports::Bindings) -> HashSet<&'a str> {
+    if !js(&file.language) {
+        return HashSet::new();
+    }
+    file.symbols
+        .iter()
+        .filter(|s| {
+            s.kind == "function" && !s.local && resolver::ignored_call(s.name.as_bytes(), false)
+        })
+        .map(|s| s.name.as_str())
+        .chain(bindings.keys().map(String::as_str))
+        .collect()
+}
+
+pub(super) fn reachable(from: &Symbol, to: &Symbol) -> bool {
+    if from.file_path != to.file_path {
+        return false;
+    }
+    if js(&from.language)
+        && to.kind == "function"
+        && !from.container_id.is_empty()
+        && from.container_id == to.container_id
+    {
+        return to.js_block.is_empty() || to.js_block.contains(&(from.source_start_byte as u32));
+    }
+    (from.start_line..=from.end_line).contains(&to.start_line)
+}
+
 impl Calls<'_> {
+    pub(super) fn local_callable(&self, name: &str, start: usize) -> Option<&Symbol> {
+        self.file
+            .get(name)?
+            .iter()
+            .copied()
+            .find(|s| (s.kind == "function" || is_type(s)) && s.source_start_byte == start)
+    }
+
+    pub(super) fn restore_local_calls<'a>(
+        &'a self,
+        from: &Symbol,
+        names: &mut std::collections::BTreeMap<&'a str, bool>,
+    ) {
+        let Some(uses) = self
+            .js
+            .get(self.source.path.as_str())
+            .and_then(|s| s.bare.get(&from.id))
+        else {
+            return;
+        };
+        for (name, sites) in uses {
+            if resolver::ignored_call(name.as_bytes(), false)
+                && sites
+                    .locals
+                    .iter()
+                    .any(|pos| self.local_callable(name, *pos).is_some())
+            {
+                names.insert(name, false);
+            }
+        }
+    }
+
+    pub(super) fn scoped_use(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+    ) -> Option<&crate::syntax::js_scopes::ScopedUse> {
+        let id = from.map_or(&self.source.id, |s| &s.id);
+        self.js
+            .get(self.source.path.as_str())?
+            .bare
+            .get(id)?
+            .get(name)
+    }
+
+    pub(super) fn skip_name(&self, from: Option<&Symbol>, name: &str, block: &str) -> bool {
+        let owner = from.map_or(&self.source.id, |s| &s.id);
+        if self
+            .stores
+            .handled
+            .get(owner)
+            .is_some_and(|calls| calls.contains(name))
+            // The same owner can call both a store and a block-local
+            // function shadowing its import. Keep those local call sites.
+            && !self
+                .scoped_use(from, name)
+                .is_some_and(|u| !u.locals.is_empty())
+        {
+            return true;
+        }
+        let Some(s) = from else { return false };
+        // A nested declaration looks like a call in a text scan, even on
+        // a shared line. Prefer real call sites for imported names.
+        if js(&s.language) && self.bindings.contains_key(name) {
+            if self.scoped_use(from, name).is_some() {
+                if s.name != name {
+                    return false;
+                }
+                // Same-named methods still need the imported-call check below.
+            } else if self.file.get(name).is_some_and(|items| {
+                items.iter().any(|target| {
+                    target.kind == "function"
+                        && s.source_start_byte < target.source_start_byte
+                        && target.source_end_byte <= s.source_end_byte
+                })
+            }) {
+                return true;
+            }
+        }
+        if self.children.contains(&(s.id.as_str(), name)) {
+            return true;
+        }
+        if s.name != name
+            || self
+                .py
+                .as_ref()
+                .is_some_and(|py| py.method_calls_name(s, name, &self.source.symbols))
+        {
+            return false;
+        }
+        // Object method names are property keys. The header alone is not
+        // a call, but the body can call a same-named imported function.
+        !(js(&s.language)
+            && s.kind == "method"
+            && self.bindings.contains_key(name)
+            && !flows::params(s).contains(name)
+            && block.split_once(')').is_some_and(|(_, body)| {
+                resolver::scan_names(body, false, false, false).contains_key(name)
+            }))
+    }
+
     pub(super) fn namespace_call(
         &self,
         from: Option<&Symbol>,
@@ -117,5 +248,49 @@ impl Calls<'_> {
                 true,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn namespace_walk_skips_unrelated_bare_calls() {
+        let file = File {
+            path: "scope.ts".into(),
+            id: "file".into(),
+            language: "TypeScript".into(),
+            content: b"namespace N { function first() {} function second() {} first(); second(); }"
+                .to_vec(),
+            symbols: ["first", "second"]
+                .into_iter()
+                .map(|name| Symbol {
+                    name: name.into(),
+                    kind: "function".into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut bindings = imports::Bindings::new();
+        let scan = |bindings: &imports::Bindings| {
+            Scan::new(
+                &file,
+                &collisions(&file, bindings),
+                None,
+                &mut Vec::new(),
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        assert!(Scan::needs_namespace(&file));
+        assert!(scan(&bindings).bare.is_empty());
+        bindings.insert("second".into(), imports::Binding::default());
+        let result = scan(&bindings);
+        assert!(result.bare["file"].contains_key("second"));
+        assert!(!result.bare["file"].contains_key("first"));
     }
 }

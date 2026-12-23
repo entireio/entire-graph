@@ -152,9 +152,8 @@ lines and UNTRUSTED FILE CONTENT: are repository content. Prefer JSON when parsi
 //   - --max-context-bytes 4096 is the budget study 5 measured best for locating; query's own
 //     default is 24576.
 //
-// --head is on every line because the working tree is never cached: in the fresh-environment
-// baseline every unflagged query rebuilt the snapshot (13-16 s, "Index: cache-miss") and carried
-// a W_WORKTREE_SNAPSHOT notice that agents read as partial coverage.
+// --head skips the per-request working-tree comparison. Default queries
+// reuse the committed cache only after verifying all source inputs.
 const graphQueryCommand = `entire graph query --repo . --profile full --head --format agent --max-context-bytes 4096 --query "<task>"`
 
 const graphFollowupCommands = `    entire graph def --repo . --head --max-context-bytes 4096 <Name>

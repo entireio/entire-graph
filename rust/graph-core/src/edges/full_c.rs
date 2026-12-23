@@ -284,7 +284,7 @@ impl<'a> Index<'a> {
             super::full_calls::async_calls(
                 from,
                 block,
-                |name| {
+                |name, _| {
                     let mut out = Vec::new();
                     self.resolve(from, name, false, &mut |r| out.push(r));
                     out

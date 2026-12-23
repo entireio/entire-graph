@@ -292,10 +292,12 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 	// when the task text never names it: TESTS edges and test-file callers of
 	// the top symbols fill remaining slots.
 	if testsLimit > len(result.Tests) {
-		testIDs := map[string]struct{}{}
+		// Retain a selected target for the evidence lookup. Never hydrate
+		// an unrelated edge omitted by the cap or the ancestor filter.
+		testIDs := map[string]string{}
 		for _, relation := range relations {
-			if relation.Type == "TESTS" {
-				testIDs[relation.FromID] = struct{}{}
+			if relation.Type == "TESTS" && testIDs[relation.FromID] == "" {
+				testIDs[relation.FromID] = relation.ToID
 			}
 		}
 		if len(testIDs) > 0 {
@@ -303,7 +305,7 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 			for _, test := range result.Tests {
 				already[test.ID] = struct{}{}
 			}
-			extra, err := searchStoreSymbolsByIDs(ctx, db, testIDs, already, testsLimit-len(result.Tests))
+			extra, err := searchStoreTestSources(ctx, db, testIDs, already, testsLimit-len(result.Tests))
 			if err != nil {
 				return SearchStoreContext{}, 0, err
 			}
@@ -517,7 +519,7 @@ func searchStoreFileIDsForPaths(ctx context.Context, db *sql.DB, paths map[strin
 	return ids, err
 }
 
-func searchStoreSymbolsByIDs(ctx context.Context, db *sql.DB, ids map[string]struct{}, exclude map[string]struct{}, limit int) ([]StoreContextSymbol, error) {
+func searchStoreTestSources(ctx context.Context, db *sql.DB, ids map[string]string, exclude map[string]struct{}, limit int) ([]StoreContextSymbol, error) {
 	ordered := make([]string, 0, len(ids))
 	for id := range ids {
 		if _, ok := exclude[id]; ok {
@@ -535,6 +537,19 @@ func searchStoreSymbolsByIDs(ctx context.Context, db *sql.DB, ids map[string]str
 		err := db.QueryRowContext(ctx, `SELECT name, qualified_name, kind, file_path, record FROM symbols WHERE id = ?`, id).
 			Scan(&name, &qualified, &kind, &filePath, &record)
 		if err == sql.ErrNoRows {
+			// File-sourced tests have no row in symbols. The indexed endpoint
+			// lookup keeps the suggestion anchored to its recorded call line.
+			row := db.QueryRowContext(ctx, "SELECT "+searchStoreRelationColumns+" FROM relations WHERE from_id=? AND to_id=? AND type='TESTS' ORDER BY rowid LIMIT 1", id, ids[id])
+			relation, err := scanSearchStoreRelation(row.Scan)
+			if err != nil {
+				return nil, err
+			}
+			if file, ok := searchTestFileSource(relation); ok {
+				out = append(out, StoreContextSymbol{
+					ID: file.ID, Name: file.Name, QualifiedName: file.QualifiedName, Kind: file.Kind,
+					FilePath: file.FilePath, StartLine: file.StartLine, EndLine: file.EndLine,
+				})
+			}
 			continue
 		}
 		if err != nil {

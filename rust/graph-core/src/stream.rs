@@ -138,6 +138,7 @@ impl<W: Write> Stream<W> {
                     "TESTS",
                     "USES_TYPE",
                     "WRITES_FIELD",
+                    "X-ENTIRE:REFERENCES",
                 ]
             } else {
                 &[
@@ -177,6 +178,7 @@ impl<W: Write> Stream<W> {
                     "TESTS",
                     "USES_TYPE",
                     "WRITES_FIELD",
+                    "X-ENTIRE:REFERENCES",
                 ]
             },
             warnings: &[],

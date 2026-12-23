@@ -87,7 +87,7 @@ profile never silently drops a relation family.
 - `full` — the complete relation graph: `DEFINES`, `CONTAINS`, `IMPORTS`,
   `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`,
   `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `READS_FIELD`,
-  `WRITES_FIELD`, `ACCESSES`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
+  `WRITES_FIELD`, `ACCESSES`, `X-ENTIRE:REFERENCES`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
   `HANDLES_GRAPHQL`, `HANDLES_TRPC`, `HTTP_CALLS`, `EMITS`, `LISTENS_ON`,
   `HANDLES_TOOL`, `CONFIGURES`, `SIMILAR_TO`, `TESTS`,
   `RESOURCE_DEPENDS_ON`, `DATA_FLOWS`, and `FILE_CHANGES_WITH`, with full
@@ -282,12 +282,14 @@ Relation vocabulary:
 - `DEFINES`
 - `CONTAINS`
 - `IMPORTS`
-- `CALLS`
+- `CALLS` — includes JSX and TSX renders from the enclosing symbol to the
+  component declaration. `render_site` evidence identifies the opening tag.
 - `CONSTRUCTS` — a call expression constructs a known local type.
 - `EXTENDS` — class extends class, interface extends interface, Rust supertrait.
 - `INHERITS` — normalized inheritance edge emitted alongside language-specific
   `EXTENDS` or `IMPLEMENTS` facts where applicable.
-- `IMPLEMENTS` — class implements interface, Rust `impl Trait for Type`.
+- `IMPLEMENTS` — class implements interface, Rust `impl Trait for Type`,
+  or a Go type satisfies a named interface.
 - `OVERRIDES` — a method that redefines a same-named method on a resolved
   supertype (derived from EXTENDS/IMPLEMENTS; only when both the supertype and
   its methods are known local symbols).
@@ -298,7 +300,13 @@ Relation vocabulary:
   an unresolved/dynamic receiver, or to a name that is not a known field, are
   skipped — no guessed edges. Bare implicit-`this` access (no `receiver.`) is
   not resolved in this pass.
-- `USES_TYPE` — a function/method references a local type in its signature
+- `X-ENTIRE:REFERENCES` — a Go function passes a method value as an argument,
+  or a package variable initializer references a function value. The source
+  of an initializer reference is its file. The resolver requires a unique
+  target and a known receiver type for methods. It supports one declared
+  field in the selector and skips ambiguous bindings and indirect calls.
+- `USES_TYPE` — a Go file references a type in a package variable initializer,
+  or a function/method references a local type in its signature
   (resolved against known type symbols, so primitives and library types are
   excluded). This is the broad signature edge.
 - `PARAM_TYPE` / `RETURNS_TYPE` — a function/method references a local type in
@@ -340,8 +348,12 @@ Relation vocabulary:
   that handler/boundary symbol.
 - `EMITS` / `LISTENS_ON` — pub/sub and event-emitter calls
   (`emit`/`publish`/`dispatch` and `on`/`subscribe`/`addEventListener`). Emitter
-  and listener of the same name share an `external:channel:<name>` node. Weak
-  naming-pattern detections: low confidence (0.6) with a `WEAK_PATTERN` code.
+  and listener of the same name share an `external:channel:<name>` node. In Vue
+  templates, static `@event` and `v-on:event` listeners on custom tags yield
+  `LISTENS_ON` from the enclosing component. Dynamic names and `.native`
+  listeners are excluded. A literal `$emit('saved')` in a handler yields
+  `EMITS` from that component. Weak naming patterns carry confidence 0.6
+  and a `WEAK_PATTERN` code.
 - `HANDLES_TOOL`
 - `RESOURCE_DEPENDS_ON` — a Terraform/HCL block (resource/module) that
   references another block (e.g. `aws_vpc.main.id`, `var.cidr`) depends on it.
@@ -367,9 +379,15 @@ Relation vocabulary:
   rename detection), the snapshot has none of these edges and says so with a
   `W_COCHANGE_HISTORY_UNAVAILABLE` warning carrying Git's reason, so an empty
   co-change answer reads as unknown rather than uncoupled.
-- `TESTS` — a test function maps to the unit it covers by naming convention
-  (`TestFoo`/`testFoo` → `Foo`, `test_foo` → `foo`, `FooTest`/`FooSpec` → `Foo`)
-  when the subject resolves to a non-test function/method/type.
+- `TESTS` — `to_id` identifies the subject symbol. Consumers must resolve
+  `from_id` against both symbol and file records.
+  - With `test_name` evidence, `from_id` identifies a test function or method
+    whose name maps to a non-test function, method or type
+    (`TestFoo`/`testFoo` → `Foo`, `test_foo` → `foo`, `FooTest`/`FooSpec` → `Foo`).
+  - For Jest and Vitest, `from_id` identifies the spec file for both inline
+    and named callbacks. The provider emits one `import_resolved` edge per
+    spec file and resolved subject. The `test_call` evidence points to the
+    line where the callback exercises the imported subject.
 - `SIMILAR_TO` — near-duplicate symbol bodies, found by MinHash+LSH over
   normalized function/method bodies. Tiny bodies are suppressed and only pairs
   above an estimated-Jaccard threshold are emitted, with the estimate as
@@ -381,6 +399,38 @@ resolved to a local type symbol when one exists or an external `type` endpoint
 otherwise. C# cannot syntactically separate a base class from interfaces, so it
 uses the `I<Upper>` naming heuristic at lower confidence. Per-language support
 is reported in `capabilities` under `relation_support_by_language`.
+
+### Go method sets and receiver calls
+
+In the full profile, the provider compares the signatures of every explicit
+method of a nonempty named Go interface with methods declared on a concrete
+type in the repository. Unexported methods must belong to the same package.
+An inferred `IMPLEMENTS` edge (confidence 0.85) runs from the concrete type to
+the interface. Its `method_set` evidence names `T` when values satisfy the
+interface and `*T` when any required method needs a pointer. Both share the
+existing type symbol.
+
+An interface call keeps its edge to the requirement. With one to eight matching
+types, it also gets a `CALLS` candidate per implementing method at confidence
+at most 0.7. Candidates are considered in file, line and symbol ID order.
+Above eight matches the call stays on the requirement alone. The cap does
+not truncate `IMPLEMENTS` edges.
+
+Receiver inference follows named fields, package variables, conversions,
+composite literals and functions or methods with a single declared result.
+A value temporary cannot call a pointer method directly. An addressable
+local can. Closures inherit outer bindings and may shadow them. The resolver
+checks one level of promotion through embedded fields. Ties and unresolved
+field paths yield no inferred target. These edges use `type_inferred` and
+`call_site` evidence. The walk stops at expression depth 16 or closure depth
+64. Functions without a syntax plan retain the source-based receiver and
+import passes.
+
+The provider recognizes methods on an explicitly named generic receiver but
+does not instantiate type arguments, track function values or predict the
+runtime type. It skips interfaces with embedded requirements or type sets
+to avoid matching only part of a contract. Promoted methods do not count
+toward the explicit method set used for `IMPLEMENTS`.
 
 Relation extraction continues to grow. Remaining known expansion areas are
 deeper fallback-format semantics and deeper flow analysis; the current contract

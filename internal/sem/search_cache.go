@@ -69,14 +69,33 @@ import (
 // changed -- only what they mean has -- so nothing else would stop this build
 // serving one.
 // v32 retires DATA_FLOWS edges with evidence from only the first producer.
-const searchSnapshotCacheVersion = "search-snapshot-v32-" + IdentityRevision
+// v34 retires Kotlin separator errors and missing Python calls and Go value references.
+// v48 retires incomplete TypeScript import and call targets.
+// v49 retires entries predating Go method-set and receiver resolution.
+// v50 retains JS lexical blocks for selective derivation and resolves default re-exports.
+// v51 includes JSX and TSX component render calls.
+// v52 retires incomplete Vue script ownership, symbols and calls.
+// v53 retires incomplete Vue store declarations and member targets.
+// v54 adds Vue template calls and events.
+// v55 retires snapshots with missing or incorrect Jest and Vitest TESTS edges.
+// v56 retires false calls to shadowed JavaScript and TypeScript imports.
+const searchSnapshotCacheVersion = "search-snapshot-v56-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`
 	End   int `json:"end"`
 }
 
+type cachedCPPSymbol struct {
+	Linkage    bool     `json:"linkage"`
+	Owners     []string `json:"owners"`
+	Definition string   `json:"definition"`
+}
+
 type cachedSearchSnapshot struct {
+	// Older entries without parser provenance remain usable for clean hits.
+	ParseMetadata   bool                       `json:"parse_metadata,omitempty"`
+	CPP             map[string]cachedCPPSymbol `json:"cpp,omitempty"`
 	indexSpool      *indexSpool
 	CacheVersion    string  `json:"cache_version"`
 	ProviderVersion string  `json:"provider_version"`
@@ -93,11 +112,15 @@ type cachedSearchSnapshot struct {
 	// intentionally absent from the public wire format, but relation resolution
 	// consumes them. Preserve those internal fields so a complete preindex can
 	// derive an exact selective view without reparsing source files.
-	FileLines                    map[string]int                   `json:"file_lines,omitempty"`
-	LocalSymbolIDs               []string                         `json:"local_symbol_ids,omitempty"`
-	SymbolByteRanges             map[string]cachedSymbolByteRange `json:"symbol_byte_ranges,omitempty"`
-	SymbolParameterNames         map[string][]string              `json:"symbol_parameter_names,omitempty"`
-	SymbolParameterNamesKnownIDs []string                         `json:"symbol_parameter_names_known_ids,omitempty"`
+	FileLines        map[string]int                   `json:"file_lines,omitempty"`
+	LocalSymbolIDs   []string                         `json:"local_symbol_ids,omitempty"`
+	SymbolByteRanges map[string]cachedSymbolByteRange `json:"symbol_byte_ranges,omitempty"`
+	// A nested declaration may be visible in only part of its container.
+	// Replaying a selective search needs the same lexical range as a cold scan.
+	SymbolJSBlocks               map[string][2]uint32 `json:"symbol_js_blocks,omitempty"`
+	SymbolJSObjectOwners         map[string]uint32    `json:"symbol_js_object_owners,omitempty"`
+	SymbolParameterNames         map[string][]string  `json:"symbol_parameter_names,omitempty"`
+	SymbolParameterNamesKnownIDs []string             `json:"symbol_parameter_names_known_ids,omitempty"`
 	// Signature types travel with the same reasoning as parameter names: they
 	// are AST metadata the type passes consume, so a cache hit must reproduce
 	// them or a cached run would fall back to the signature-string split and
@@ -139,14 +162,6 @@ type cachedSignatureTypes struct {
 	Returns string `json:"returns,omitempty"`
 }
 
-// worktreeSnapshotCacheable deliberately rejects every working-tree snapshot.
-// A cleanliness comparison cannot pin Git's listing, info/exclude, nested
-// ignore files, and filesystem content to one atomic view; A→B→A changes can
-// therefore evade any pre/post recheck and poison a persistent entry.
-func worktreeSnapshotCacheable(_ context.Context, _ string, options ProviderSnapshotOptions) bool {
-	return !options.Worktree
-}
-
 // loadOrBuildSearchGraphSnapshot preserves the exact candidate-file scope even
 // when a complete committed-tree snapshot is published concurrently. The
 // shared loader derives an OnlyFiles view from that full snapshot and reports a
@@ -154,7 +169,7 @@ func worktreeSnapshotCacheable(_ context.Context, _ string, options ProviderSnap
 //
 // It used to consult loadCachedCompleteSearchSnapshot here first. That shortcut is
 // gone: the shared loader now performs the same derivation itself, under the same
-// worktree-cleanliness gate, so a second entry point could only reintroduce the
+// committed-reader check, so a second entry point could only reintroduce the
 // divergence between a warm and a cold result set that confinement removed.
 func loadOrBuildSearchGraphSnapshot(
 	ctx context.Context,
@@ -229,7 +244,7 @@ func loadSearchPreindex(
 	if err != nil {
 		return preloadedCompleteSnapshot{}, false, err
 	}
-	if !worktreeSnapshotCacheable(ctx, absRepo, options) {
+	if options.Worktree {
 		return preloadedCompleteSnapshot{}, false, nil
 	}
 	capturedOptions, captureErr := ensureProviderCachePolicy(absRepo, options)
@@ -340,7 +355,7 @@ func loadOrBuildSearchSnapshotPersisting(
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
-	if !worktreeSnapshotCacheable(ctx, absRepo, options) {
+	if options.Worktree {
 		return uncached()
 	}
 	capturedOptions, captureErr := ensureProviderCachePolicy(absRepo, options)
@@ -953,6 +968,7 @@ func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom stri
 		cache = options.indexSpool.meta
 		cache.indexSpool = options.indexSpool
 	}
+	cache.ParseMetadata = len(options.OnlyFiles) == 0 && !options.Worktree
 	cache.DerivedFrom = derivedFrom
 	cache.CacheVersion = searchSnapshotCacheVersion
 	cache.ProviderVersion = providerVersion
@@ -978,7 +994,25 @@ func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom stri
 	return cache
 }
 
+// Uncontained JS methods may belong to an exported object literal. Record
+// zero explicitly so a missing entry in an older cache prevents parse reuse.
+func needsJSObjectOwner(symbol *SymbolRecord) bool {
+	return symbol.Kind == "method" && symbol.ContainerID == "" && (symbol.Language == "JavaScript" || symbol.Language == "TypeScript")
+}
+
 func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
+	if needsJSObjectOwner(&symbol) || symbol.jsObjectOwner != 0 {
+		if cache.SymbolJSObjectOwners == nil {
+			cache.SymbolJSObjectOwners = make(map[string]uint32)
+		}
+		cache.SymbolJSObjectOwners[symbol.ID] = symbol.jsObjectOwner
+	}
+	if symbol.cLinkage || len(symbol.cPlusPlusOwners) > 0 || symbol.cPlusPlusDefinitionName != "" {
+		if cache.CPP == nil {
+			cache.CPP = make(map[string]cachedCPPSymbol)
+		}
+		cache.CPP[symbol.ID] = cachedCPPSymbol{symbol.cLinkage, symbol.cPlusPlusOwners, symbol.cPlusPlusDefinitionName}
+	}
 	if symbol.Local {
 		cache.LocalSymbolIDs = append(cache.LocalSymbolIDs, symbol.ID)
 	}
@@ -1005,6 +1039,12 @@ func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
 			Start: symbol.sourceStartByte,
 			End:   symbol.sourceEndByte,
 		}
+	}
+	if block := symbol.jsBlock; block.end > block.start {
+		if cache.SymbolJSBlocks == nil {
+			cache.SymbolJSBlocks = make(map[string][2]uint32)
+		}
+		cache.SymbolJSBlocks[symbol.ID] = [2]uint32{block.start, block.end}
 	}
 	if symbol.parameterNamesKnown {
 		cache.SymbolParameterNamesKnownIDs = append(cache.SymbolParameterNamesKnownIDs, symbol.ID)
@@ -1044,6 +1084,9 @@ func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 	}
 	for index := range cache.Snapshot.Symbols {
 		symbol := &cache.Snapshot.Symbols[index]
+		if cpp, ok := cache.CPP[symbol.ID]; ok {
+			symbol.cLinkage, symbol.cPlusPlusOwners, symbol.cPlusPlusDefinitionName = cpp.Linkage, cpp.Owners, cpp.Definition
+		}
 		symbol.Local = localIDs[symbol.ID]
 		symbol.bodyless = bodylessIDs[symbol.ID]
 		symbol.nameLine = cache.SymbolNameLines[symbol.ID]
@@ -1051,6 +1094,14 @@ func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 		if sourceRange, ok := cache.SymbolByteRanges[symbol.ID]; ok && sourceRange.End > sourceRange.Start {
 			symbol.sourceStartByte = sourceRange.Start
 			symbol.sourceEndByte = sourceRange.End
+		}
+		if owner, ok := cache.SymbolJSObjectOwners[symbol.ID]; ok {
+			symbol.jsObjectOwner = owner
+		} else if needsJSObjectOwner(symbol) {
+			cache.ParseMetadata = false
+		}
+		if block, ok := cache.SymbolJSBlocks[symbol.ID]; ok {
+			symbol.jsBlock = jsBlockScope{block[0], block[1]}
 		}
 		symbol.parameterNames = append([]string(nil), cache.SymbolParameterNames[symbol.ID]...)
 		symbol.parameterNamesKnown = parameterNamesKnownIDs[symbol.ID]
@@ -1389,8 +1440,7 @@ func filterSearchPartialFailures(failures []PartialFailure, allowedFiles map[str
 }
 
 // LoadOrBuildProviderSnapshot reuses the tree-keyed, option-keyed compressed
-// provider snapshot cache shared with search. Worktree snapshots always bypass
-// the cache so dirty edits cannot be hidden by committed-tree state.
+// provider snapshot cache shared with search after verifying worktree inputs.
 func LoadOrBuildProviderSnapshot(
 	ctx context.Context,
 	repo, providerVersion string,
@@ -1398,7 +1448,8 @@ func LoadOrBuildProviderSnapshot(
 	cacheDir string,
 	disableCache bool,
 ) (ProviderSnapshot, bool, error) {
-	return loadOrBuildSearchSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, nil)
+	snapshot, _, hit, err := LoadFocusedProviderSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, SnapshotFocus{})
+	return snapshot, hit, err
 }
 
 // searchSnapshotKey is deliberately tree-only, not commit-keyed: parsing is a

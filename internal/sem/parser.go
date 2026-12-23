@@ -706,6 +706,9 @@ func parseWithSpec(ctx context.Context, path, content string, spec languageSpec,
 		entities = appendMissingEntities(entities, javascriptAssignmentMethodEntities(content)...)
 		entities = appendMissingEntities(entities, javascriptDefaultExportEntities(path, content)...)
 		entities = append(entities, graphqlResolverEntities(path, content)...)
+		if mayHaveVueDeclarations(path, content) {
+			entities = vueScriptDeclarations(root, entitySrc, isVuePath(path), entities)
+		}
 	}
 	if stopped(stop) {
 		return nil, spec.language, parseStoppedStatus(ctx, "supplemental entity recovery")
@@ -820,6 +823,8 @@ func parseWithSpec(ctx context.Context, path, content string, spec languageSpec,
 			Code:          "E_PARSE_DEPTH_EXCEEDED",
 			Detail:        fmt.Sprintf("AST nesting exceeded the %d-level walk limit; declarations nested deeper than that were not extracted", maxParseWalkDepth),
 		}
+	case root.HasError() && spec.language == "Kotlin" && kotlinMissingMemberSeparators(parseCtx, parser, root, parseSrc):
+		// The complete original tree is safe to use.
 	case root.HasError():
 		status = ParseStatus{ParseError: true, Code: "E_PARSE_ERROR", Detail: parseErrorDetailWithLineOffset(root, entitySrc, entityLineOffset)}
 		// Every consumer turns this status into its diagnostic, so deciding the
@@ -4993,6 +4998,13 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 		}
 		if entity.Kind == "function" || entity.Kind == "method" {
 			if language == "JavaScript" || language == "TypeScript" {
+				if node.Type() == "method_definition" {
+					if body := node.Parent(); validNode(body) && body.Type() == "object" {
+						if decl := body.Parent(); validNode(decl) && decl.Type() == "variable_declarator" {
+							entity.jsObjectOwner = decl.StartByte()
+						}
+					}
+				}
 				entity.parameterNames = jsEntityParameterNames(node, src)
 				entity.parameterNamesKnown = true
 			} else if names, known := astParameterNames(node, src); known {
@@ -5010,6 +5022,9 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 		}
 		if inFunc && (entity.Kind == "function" || entity.Kind == "method") {
 			entity.Local = true // nested inside another function
+			if entity.Kind == "function" && (language == "JavaScript" || language == "TypeScript") {
+				entity.jsBlock = enclosingJSBlock(node)
+			}
 		}
 		*entities = append(*entities, entity)
 		// A C/C++ typedef can bind several names at once; entityFromNode
@@ -9296,6 +9311,20 @@ func javascriptExportedVariableEntities(content string, stop func() bool) []Enti
 // its signature.
 var jsDefaultExportPattern = regexp.MustCompile(`(?m)^[ \t]*export\s+default\s+(async\s+)?(function\s*\*?\s*\(|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|class\s*\{)`)
 
+// Declaration extraction and import resolution use the same synthetic
+// name, including the first-dot rule for files such as loader.worker.ts.
+func jsAnonymousDefault(path, stripped string) (string, []int) {
+	loc := jsDefaultExportPattern.FindStringSubmatchIndex(stripped)
+	if loc == nil {
+		return "", nil
+	}
+	base := filepath.Base(path)
+	if dot := strings.IndexByte(base, '.'); dot > 0 {
+		base = base[:dot]
+	}
+	return base, loc
+}
+
 func javascriptDefaultExportEntities(path, content string) []Entity {
 	// Match on comment- and literal-stripped source, exactly as the SQL regex
 	// fallbacks above do and for the same reason: this pattern is line-anchored
@@ -9307,14 +9336,7 @@ func javascriptDefaultExportEntities(path, content string) []Entity {
 	// index the ORIGINAL content and the signature, block and hashes are cut
 	// from real source.
 	stripped := stripCodeLiteralsAndComments(content)
-	loc := jsDefaultExportPattern.FindStringSubmatchIndex(stripped)
-	if loc == nil {
-		return nil
-	}
-	base := filepath.Base(path)
-	if dot := strings.IndexByte(base, '.'); dot > 0 {
-		base = base[:dot]
-	}
+	base, loc := jsAnonymousDefault(path, stripped)
 	if base == "" {
 		return nil
 	}
@@ -11205,4 +11227,46 @@ func entityFingerprintSource(entity Entity, block string) string {
 func hash(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])[:16]
+}
+
+// The Kotlin grammar expects a hidden automatic semicolon even between a
+// complete member and the closing class brace. Validate that boundary with
+// one retry, keeping all entities and byte offsets from the original tree.
+func kotlinMissingMemberSeparators(ctx context.Context, parser *sitter.Parser, root *sitter.Node, src []byte) bool {
+	var patched []byte
+	last := 0
+	var visit func(*sitter.Node, int)
+	visit = func(node *sitter.Node, depth int) {
+		if depth >= maxParseWalkDepth || !node.HasError() || ctx.Err() != nil {
+			return
+		}
+		for i := 0; i < int(node.NamedChildCount()); i++ {
+			visit(node.NamedChild(i), depth+1)
+		}
+		if node.Type() != "class_body" || node.ChildCount() < 3 {
+			return
+		}
+		close := node.Child(int(node.ChildCount()) - 1)
+		i := int(node.ChildCount()) - 2
+		for i > 0 && node.Child(i).Type() == "multiline_comment" {
+			i--
+		}
+		member := node.Child(i)
+		if close.Type() != "}" || close.IsMissing() || member.Type() != "function_declaration" || member.HasError() || member.EndPoint().Row != close.StartPoint().Row {
+			return
+		}
+		at := int(member.EndByte())
+		patched = append(patched, src[last:at]...)
+		patched = append(patched, ';')
+		last = at
+	}
+	visit(root, 0)
+	if last == 0 || ctx.Err() != nil {
+		return false
+	}
+	next, err := parser.ParseCtx(ctx, nil, append(patched, src[last:]...))
+	if next != nil {
+		defer next.Close()
+	}
+	return err == nil && next != nil && validNode(next.RootNode()) && !next.RootNode().HasError()
 }

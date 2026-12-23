@@ -142,6 +142,21 @@ fn set_block(entity: &mut Entity, block: &[u8]) {
     entity.fingerprint = fingerprint(entity, &text);
 }
 
+// Declaration recovery and import resolution must agree on the synthetic
+// name, including the first-dot rule for files such as loader.worker.ts.
+pub(crate) fn anonymous_default<'p, 's>(
+    path: &'p str,
+    masked: &'s [u8],
+) -> Option<(&'p str, regex::bytes::Captures<'s>)> {
+    let captures = DEFAULT.captures(masked)?;
+    let base = path.rsplit('/').next()?;
+    let name = base
+        .split_once('.')
+        .filter(|(head, _)| !head.is_empty())
+        .map_or(base, |(head, _)| head);
+    (!name.is_empty()).then_some((name, captures))
+}
+
 pub(super) fn supplement(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
     let mut seen: HashSet<_> = entities
         .iter()
@@ -186,18 +201,13 @@ pub(super) fn supplement(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         set_block(&mut e, &src[start..end]);
         entities.push(e);
     }
-    if let Some(m) = DEFAULT.captures(&masked) {
-        let base = path.rsplit('/').next().unwrap_or_default();
-        let name = base
-            .split_once('.')
-            .filter(|(head, _)| !head.is_empty())
-            .map_or(base, |(head, _)| head);
+    if let Some((name, m)) = anonymous_default(path, &masked) {
         let kind = if m[2].ends_with(b"{") {
             "class"
         } else {
             "function"
         };
-        if !name.is_empty() && seen.insert((kind.into(), name.into())) {
+        if seen.insert((kind.into(), name.into())) {
             let whole = m.get(0).unwrap();
             let start = whole.start();
             let mut end = whole.end();

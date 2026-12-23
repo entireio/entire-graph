@@ -17,8 +17,25 @@ pub struct CppMetadata {
     pub definition_name: String,
 }
 
+#[derive(Debug, Clone)]
+pub enum VueDeclaration {
+    Method {
+        template: bool,
+    },
+    Option,
+    TemplateNames(Vec<String>),
+    Computed,
+    Watch(String),
+    Factory {
+        pinia: bool,
+        members: std::collections::HashMap<String, usize>,
+    },
+}
+
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Entity {
+    #[serde(skip)]
+    pub vue: Option<Box<VueDeclaration>>,
     pub cpp: Option<Box<CppMetadata>>,
     pub kind: String,
     pub name: String,
@@ -31,6 +48,10 @@ pub struct Entity {
     pub bodyless: bool,
     pub source_start_byte: usize,
     pub source_end_byte: usize,
+    #[serde(skip)]
+    pub js_block: std::ops::Range<u32>,
+    #[serde(skip)]
+    pub js_object_owner: u32,
     pub name_line: usize,
     pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,
@@ -68,6 +89,12 @@ pub struct File {
     #[serde(skip)]
     pub script_sources: Vec<String>,
     #[serde(skip)]
+    pub vue_template: Vec<u8>,
+    #[serde(skip)]
+    pub vue_blocks: Vec<crate::fallback::vue::TemplateBlock>,
+    #[serde(skip)]
+    pub vue_setup: Option<std::ops::Range<usize>>,
+    #[serde(skip)]
     pub skip: bool,
     #[serde(skip)]
     pub symbols: Vec<Symbol>,
@@ -76,6 +103,7 @@ pub struct File {
 }
 #[derive(Default, Debug)]
 pub struct Inventory {
+    pub workers: usize,
     pub stream_flows: bool,
     pub scope_timeout: Option<(u64, String)>,
     pub full: bool,
@@ -91,7 +119,8 @@ pub struct Inventory {
 // Paths, languages, kinds and parent IDs repeat across many symbols in a file.
 // A single pointer per field keeps symbols small. Empty values (in particular
 // root container IDs) need neither an allocation nor a reference count.
-#[derive(Default, Debug, Clone, Eq, PartialEq, PartialOrd, Ord, Hash)]
+#[derive(Default, Debug, Clone, Eq, PartialEq, PartialOrd, Ord, Hash, serde::Deserialize)]
+#[serde(from = "String")]
 pub struct SharedText(Option<std::sync::Arc<String>>);
 
 impl SharedText {
@@ -141,12 +170,16 @@ impl std::fmt::Display for SharedText {
     }
 }
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, serde::Deserialize)]
+#[serde(default)]
 pub struct Symbol {
+    #[serde(skip)]
+    pub vue: Option<Box<VueDeclaration>>,
     pub name_line: usize,
     pub declaration_line: usize,
     pub signature_types: Option<Box<(String, String)>>,
     pub parameter_names: Option<Box<[String]>>,
+    #[serde(skip)]
     pub cpp: Option<Box<CppMetadata>>,
     pub id: String,
     pub kind: SharedText,
@@ -164,6 +197,8 @@ pub struct Symbol {
     pub bodyless: bool,
     pub source_start_byte: usize,
     pub source_end_byte: usize,
+    pub js_block: std::ops::Range<u32>,
+    pub js_object_owner: u32,
 }
 
 impl Entity {

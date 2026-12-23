@@ -60,6 +60,10 @@ const (
 // SearchOptions controls local issue-to-code retrieval. Search reads the same
 // HEAD/worktree view and ignore rules as provider snapshots.
 type SearchOptions struct {
+	// Ranking is "current" (also the zero value) or experimental "graph".
+	Ranking           string
+	RankingComponents bool // include per-result score diagnostics for JSON
+	overlay           *verifiedWorktree
 	Worktree          bool
 	IgnoreFiles       []string
 	IncludeFiles      []string
@@ -96,7 +100,8 @@ type SearchOptions struct {
 	// standard cold default may widen adaptively; explicit and TopK-adaptive
 	// MaxIndexedFiles values remain exact compatibility limits.
 	progressivePreselection bool
-	eagerGraph              bool // retry after a failed on-demand store read
+	eagerGraph              bool              // retry after a failed on-demand store read
+	verified                *verifiedWorktree // exact policy and limits for the committed path
 	// explicitMaxIndexedFiles is internal: the caller set MaxIndexedFiles. That limit is
 	// an exact one the caller chose, so preselection reports no confidence for its cut.
 	// A TopK-adaptive limit is not explicit.
@@ -114,10 +119,9 @@ type SearchOptions struct {
 	// cold-complete selection the loader refused (errColdCompleteUnavailable): it
 	// selects with the bounded content scan and does not attempt the complete
 	// build again, which is what a cold query did before the warm route existed.
-	// coldCompleteRetryLatency is the refused attempt's wall time, charged to this
-	// attempt's index and total latency.
-	coldCompleteUnavailable  bool
-	coldCompleteRetryLatency time.Duration
+	coldCompleteUnavailable bool
+	// Include prior verification and refused attempts in index and total latency.
+	priorIndexLatency time.Duration
 	// afterCachePolicyCapture is a deterministic test seam for policy-file
 	// mutation between transaction capture and the first cache lookup. It is
 	// deliberately unexported and nil in production.
@@ -294,14 +298,15 @@ type SearchPassage struct {
 
 // SearchResult is a ranked source region suitable for direct agent context.
 type SearchResult struct {
-	Rank             int     `json:"rank"`
-	Score            float64 `json:"score"`
-	FilePath         string  `json:"file_path"`
-	StartLine        int     `json:"start_line"`
-	EndLine          int     `json:"end_line"`
-	FocusLine        int     `json:"focus_line"`
-	SnippetStartLine int     `json:"snippet_start_line"`
-	SnippetEndLine   int     `json:"snippet_end_line"`
+	Ranking          *SearchRankingComponents `json:"ranking,omitempty"`
+	Rank             int                      `json:"rank"`
+	Score            float64                  `json:"score"`
+	FilePath         string                   `json:"file_path"`
+	StartLine        int                      `json:"start_line"`
+	EndLine          int                      `json:"end_line"`
+	FocusLine        int                      `json:"focus_line"`
+	SnippetStartLine int                      `json:"snippet_start_line"`
+	SnippetEndLine   int                      `json:"snippet_end_line"`
 	// SymbolStartLine/SymbolEndLine are the ENCLOSING symbol's true bounds, which differ from the
 	// snippet bounds whenever the body was elided (too long for the enclosure cap, or a bounded
 	// window). Without them a payload can say `main.c:578-583 symbol=umain` while `umain` actually
@@ -380,8 +385,10 @@ type SearchResult struct {
 }
 
 type SearchStats struct {
-	QueryConstraintsTruncated bool `json:"query_constraints_truncated,omitempty"`
-	FilesScanned              int  `json:"files_scanned"`
+	Overlay                   *OverlayStats             `json:"worktree_overlay,omitempty"`
+	Ranking                   *SearchRankingDiagnostics `json:"ranking,omitempty"`
+	QueryConstraintsTruncated bool                      `json:"query_constraints_truncated,omitempty"`
+	FilesScanned              int                       `json:"files_scanned"`
 	// RepoIgnoredFiles counts the files Git listed that the REPOSITORY's own
 	// ignore rules removed from this corpus before FilesScanned was taken. It sits
 	// beside FilesScanned deliberately: read alone, "scanned N files" invites the
@@ -1003,6 +1010,8 @@ type searchQuery struct {
 }
 
 type searchCandidate struct {
+	// Only movable semantic hits in a pool with exact matches defer their blend.
+	deferredGraphRank *SearchRankingComponents
 	result            SearchResult
 	aliases           []string
 	termCounts        map[string]int
@@ -1143,6 +1152,34 @@ var sparseSearchStopWords = map[string]bool{
 // emits format_version 0, which a consumer cannot tell from "field absent".
 // This mirrors how AnalyzeGitRangeWithOptions stamps SchemaVersion.
 func SearchRepository(ctx context.Context, repo, providerVersion, query string, options SearchOptions) (SearchResponse, error) {
+	if options.Ranking != "" && options.Ranking != "current" && options.Ranking != "graph" {
+		return SearchResponse{}, errors.New("ranking must be current or graph")
+	}
+	if options.Worktree && !options.DisableCache && options.CacheDir != "" {
+		start := time.Now()
+		verified := compareWorktree(ctx, repo, ProviderSnapshotOptions{
+			Worktree: true, IgnoreFiles: options.IgnoreFiles, IncludeFiles: options.IncludeFiles,
+			Profile: options.Profile, MaxParseBytes: options.MaxParseBytes,
+		})
+		if verified != nil && len(verified.edited) > 0 {
+			options.overlay = verified
+		} else if verified != nil {
+			committed := options
+			committed.Worktree = false
+			committed.verified = verified
+			committed.priorIndexLatency += time.Since(start)
+			response, err := searchWithStoreFallback(ctx, repo, providerVersion, query, committed)
+			if err == nil && response.Commit == verified.commit && response.Tree == verified.tree {
+				return response, nil
+			}
+		}
+		options.DisableCache = true
+		options.priorIndexLatency += time.Since(start)
+	}
+	return searchWithStoreFallback(ctx, repo, providerVersion, query, options)
+}
+
+func searchWithStoreFallback(ctx context.Context, repo, providerVersion, query string, options SearchOptions) (SearchResponse, error) {
 	response, err := searchRepository(ctx, repo, providerVersion, query, options)
 	if errors.Is(err, errLazySearchGraph) {
 		if ctx.Err() != nil {
@@ -1155,6 +1192,10 @@ func SearchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	if err != nil {
 		return SearchResponse{}, err
+	}
+	if options.Ranking == "graph" && response.Stats.Ranking == nil {
+		// The no-hit path returns without constructing a snapshot.
+		response.Stats.Ranking = &SearchRankingDiagnostics{Fallback: "no_positive_seeds"}
 	}
 	response.FormatVersion = SearchFormatVersion
 	return response, nil
@@ -1207,7 +1248,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		options.Profile = ProfileFast
 	}
 	sparseQuery := buildSparseSearchQueryExpanded(query, q)
-	searchStarted := time.Now().Add(-options.coldCompleteRetryLatency)
+	searchStarted := time.Now().Add(-options.priorIndexLatency)
 	baseSnapshotOptions := ProviderSnapshotOptions{
 		NoNetwork:     true,
 		Worktree:      options.Worktree,
@@ -1218,7 +1259,15 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	searchCacheDisabled := options.DisableCache
 	if !options.Worktree && !searchCacheDisabled && options.CacheDir != "" {
-		capturedOptions, captureErr := CaptureProviderCachePolicy(repo, baseSnapshotOptions)
+		if options.verified != nil {
+			// CaptureProviderCachePolicy froze both policy and the resolved
+			// environment file limit. Keep the query's default fast profile.
+			verified := options.verified.options
+			verified.Profile = options.Profile
+			verified.NoNetwork = true
+			baseSnapshotOptions = verified
+		}
+		capturedOptions, captureErr := ensureProviderCachePolicy(repo, baseSnapshotOptions)
 		if captureErr != nil {
 			// Capturing retains every policy input at once and therefore has a
 			// stricter aggregate bound than sequential matcher construction. An
@@ -1268,7 +1317,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	options.coldCompleteEligible = !preindexCacheHit && !options.Worktree && !searchCacheDisabled &&
 		options.CacheDir != "" && !explicitIndexedFileBound && !options.IndexAllFiles &&
 		!options.coldCompleteUnavailable
-	preindexLoadLatency := time.Since(indexStarted) + options.coldCompleteRetryLatency
+	preindexLoadLatency := time.Since(indexStarted) + options.priorIndexLatency
 	preselectStarted := time.Now()
 	selection, err := preselectSearchFiles(
 		ctx, repo, q, sparseQuery, options, baseSnapshotOptions, preindexedSnapshot, preindexCacheHit,
@@ -1329,7 +1378,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	selectedFiles := selection.files
 	var replayProvenancePaths []string
-	if options.Worktree || selection.commit == "" {
+	if options.Worktree || options.verified != nil || selection.commit == "" {
 		replayProvenancePaths = boundedWorktreeSearchReplayProvenance(selection.allFiles)
 	}
 	if len(selectedFiles) == 0 {
@@ -1464,7 +1513,13 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			options.CacheDir != "" && len(snapshotOptions.OnlyFiles) == 0 && searchStoreEnabled() {
 			snapshotOptions.indexSpool = newQuerySpool(ctx)
 		}
-		snapshot, cacheHit, err = loadOrBuildSearchGraphSnapshot(ctx, repo, providerVersion, snapshotOptions, options.CacheDir, searchCacheDisabled)
+		var overlaid bool
+		if options.overlay != nil {
+			snapshot, overlaid = options.overlay.buildOverlay(ctx, repo, providerVersion, options.CacheDir, snapshotOptions)
+		}
+		if !overlaid {
+			snapshot, cacheHit, err = loadOrBuildSearchGraphSnapshot(ctx, repo, providerVersion, snapshotOptions, options.CacheDir, searchCacheDisabled)
+		}
 		if spool := snapshotOptions.indexSpool; spool != nil {
 			if store := spool.queryStore; store != nil {
 				defer store.db.Close()
@@ -1481,7 +1536,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			// same bounded view a cold query always built.
 			retry := requestedOptions
 			retry.coldCompleteUnavailable = true
-			retry.coldCompleteRetryLatency = time.Since(searchStarted)
+			retry.priorIndexLatency = time.Since(searchStarted)
 			response, retryErr := searchRepository(ctx, repo, providerVersion, query, retry)
 			// A refused build may still have tried, and failed, to write the
 			// store; the retry is the answer that has to say so.
@@ -1718,6 +1773,12 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	applySearchBoilerplatePrior(candidates, q)
 	sortSearchCandidates(candidates)
 	candidates = collapseNearDuplicateCandidates(candidates)
+	if options.Ranking == "graph" {
+		stats.Ranking, err = rerankSearchCandidates(ctx, candidates, q, snapshot, graph, options.RankingComponents)
+		if err != nil {
+			return SearchResponse{}, err
+		}
+	}
 	// The prose unit of retrieval is the SECTION, and which section a region belongs to is decided
 	// from the document's headings — not from whether the region happens to carry a symbol of its
 	// own, which is true only for regions that matched a heading LINE. See attachProseSectionUnits.
@@ -1773,6 +1834,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// enclosure planner and the VERIFY deriver all see one consistent order.
 	// See search_testrank.go.
 	selected = promoteFixSiteOverLeadingTest(selected, q)
+	if options.Ranking == "graph" {
+		applyDeferredGraphRank(selected, q)
+	}
 	// Passage deduplication runs HERE, on the final selection, and not inside selectSearchCandidates
 	// which only produced the semantic half of it: hybrid fusion replaces and reorders rows, so a
 	// plan deduplicated against the pre-fusion selection loses passages whose claimant fusion
@@ -2206,6 +2270,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if partialFailures == nil {
 		partialFailures = []PartialFailure{}
 	}
+	stats.Overlay = snapshot.Overlay
 	return SearchResponse{
 		Query:                 query,
 		RepoRoot:              snapshot.Header.RepoRoot,

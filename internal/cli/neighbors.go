@@ -103,11 +103,12 @@ type neighborResponse struct {
 	Relation      string `json:"relation"`
 	// Direction echoes which half of the adjacency was asked for. Without it a
 	// reader cannot tell an empty section from a section that was never queried.
-	Direction     string `json:"direction"`
-	Query         string `json:"query"`
-	File          string `json:"file,omitempty"`
-	Line          int    `json:"line,omitempty"`
-	IndexCacheHit bool   `json:"index_cache_hit"`
+	Direction     string            `json:"direction"`
+	Query         string            `json:"query"`
+	File          string            `json:"file,omitempty"`
+	Line          int               `json:"line,omitempty"`
+	Overlay       *sem.OverlayStats `json:"worktree_overlay,omitempty"`
+	IndexCacheHit bool              `json:"index_cache_hit"`
 	// IndexCacheDisabled records that this run had nowhere to store the index it
 	// built, so the next relation query pays the same cost again. Relation verbs
 	// index the WHOLE repository (search only parses its candidate files), which
@@ -184,7 +185,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// the query rather than to the index-cache telemetry. See runDef.
 	indexLatency := time.Since(indexStarted)
 	queryStarted := time.Now()
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, flags.Worktree, opts.Stderr)
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr)
 	if closeSource != nil {
 		defer closeSource()
 	}
@@ -194,6 +195,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
 	queryLatency := time.Since(queryStarted)
+	response.Overlay = snapshot.Overlay
 	response.IndexCacheHit = cacheHit
 	response.IndexCacheDisabled = cacheDir == "" || flags.DisableCache
 	response.IndexLatencyMS = indexLatency.Milliseconds()
@@ -597,6 +599,13 @@ func annotateNeighborCallSites(response *neighborResponse, read lineReader) {
 			if !isCallRelation(edge.Relation) {
 				continue
 			}
+			if site := templateCallSite(edge.Evidence, edge.EvidenceDropped); site != nil {
+				if lines, ok := read(site.FilePath); ok && site.Line <= len(lines) {
+					site.Window, site.WindowStart, site.WindowEnd = callWindow(lines, site.Line, site.Line, site.Line)
+				}
+				edge.CallSite = site
+				continue
+			}
 			filePath, start, end, detail, ok := callEvidenceSpan(edge.Evidence)
 			if !ok {
 				continue
@@ -636,36 +645,7 @@ func neighborEndpointAllowed(endpoint neighborEndpoint, flags neighborFlags) boo
 }
 
 func isConventionalTestPath(path string) bool {
-	clean := strings.Trim(filepath.ToSlash(filepath.Clean(path)), "/")
-	if clean == "" || clean == "." {
-		return false
-	}
-	parts := strings.Split(clean, "/")
-	for _, part := range parts[:len(parts)-1] {
-		switch strings.ToLower(part) {
-		case "test", "tests", "__tests__", "spec", "specs", "testdata":
-			return true
-		}
-	}
-
-	base := parts[len(parts)-1]
-	lowerBase := strings.ToLower(base)
-	if strings.Contains(lowerBase, ".test.") || strings.Contains(lowerBase, ".spec.") {
-		return true
-	}
-	if strings.HasSuffix(lowerBase, "_test.go") ||
-		strings.HasSuffix(lowerBase, "_test.py") ||
-		strings.HasPrefix(lowerBase, "test_") && strings.HasSuffix(lowerBase, ".py") ||
-		strings.HasSuffix(lowerBase, "_spec.rb") ||
-		lowerBase == "test.rs" || lowerBase == "tests.rs" {
-		return true
-	}
-
-	extension := filepath.Ext(base)
-	stem := strings.TrimSuffix(base, extension)
-	return strings.HasSuffix(stem, "Test") ||
-		strings.HasSuffix(stem, "Tests") ||
-		strings.HasSuffix(stem, "TestCase")
+	return sem.IsConventionalTestPath(path)
 }
 
 func neighborRelationMatches(requested, actual string) bool {

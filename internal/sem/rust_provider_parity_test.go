@@ -160,6 +160,8 @@ func TestRustMainParity(t *testing.T) {
 		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare providers")
 	}
 	repo := t.TempDir()
+	writeGoDispatchFixture(t, repo)
+	writeGoInterfaceIdentityFixture(t, repo)
 	for path, source := range map[string]string{
 		"Lib/genericpath.py": "def isdir(path):\n    return False\n",
 		"Lib/shutil.py":      "import os\ndef copy2(src, dst):\n    if os.path.isdir(dst):\n        return dst\n    return src\n",
@@ -185,6 +187,7 @@ func TestRustMainParity(t *testing.T) {
 	} {
 		writeFile(t, repo, path, source)
 	}
+	writeParserResolutionFixtures(t, repo)
 	writeCockroachFixtures(t, repo)
 	for i, sql := range malformedCockroachStatements() {
 		writeFile(t, repo, fmt.Sprintf("malformed_%d.sql", i), sql)
@@ -194,23 +197,27 @@ func TestRustMainParity(t *testing.T) {
 	}
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
-			export := func(engine string) []byte {
-				t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-				var b bytes.Buffer
-				opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
-				if err := StreamSnapshot(t.Context(), repo, "test", opts, json.NewEncoder(&b).Encode); err != nil {
-					t.Fatal(err)
-				}
-				return b.Bytes()
-			}
-			want, got := export("go"), export("rust")
-			if !bytes.Equal(want, got) {
-				i := 0
-				for i < min(len(want), len(got)) && want[i] == got[i] {
-					i++
-				}
-				t.Errorf("snapshot byte %d differs\nGo: %s\nRust: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
-			}
+			assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
 		})
+	}
+}
+
+func assertRustSnapshotParity(t *testing.T, repo string, opts ProviderSnapshotOptions) {
+	t.Helper()
+	export := func(engine string) []byte {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		var b bytes.Buffer
+		if err := StreamSnapshot(t.Context(), repo, "test", opts, json.NewEncoder(&b).Encode); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	want, got := export("go"), export("rust")
+	if !bytes.Equal(want, got) {
+		i := 0
+		for i < min(len(want), len(got)) && want[i] == got[i] {
+			i++
+		}
+		t.Errorf("snapshot byte %d differs\nGo: %s\nRust: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
 	}
 }

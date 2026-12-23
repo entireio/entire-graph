@@ -43,16 +43,10 @@ func loadLookupSnapshot(ctx context.Context, repo, version string, options sem.P
 	cacheDir string, disableCache bool, lookup lookupFocus, traceLoad bool, stderr io.Writer) (sem.ProviderSnapshot, bool, error) {
 	// One hash of the gz entry serves the focused attempt and the fallback.
 	ctx = sem.WithLookupDigestMemo(ctx)
+	lookup.focus.Accept = lookup.resolvesExactly
 	snapshot, focused, cacheHit, err := sem.LoadFocusedProviderSnapshot(ctx, repo, version, options, cacheDir, disableCache, lookup.focus)
-	if err != nil || !focused || lookup.resolvesExactly == nil || lookup.resolvesExactly(snapshot) {
-		if err == nil && traceLoad {
-			traceLookupLoad(stderr, focused)
-		}
-		return snapshot, cacheHit, err
-	}
-	snapshot, cacheHit, err = sem.LoadOrBuildProviderSnapshot(ctx, repo, version, options, cacheDir, disableCache)
 	if err == nil && traceLoad {
-		traceLookupLoad(stderr, false)
+		traceLookupLoad(stderr, focused)
 	}
 	return snapshot, cacheHit, err
 }
@@ -133,6 +127,11 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 // `--symbol init --file x.c` does not walk every other init. repo is the
 // repository the verb loads.
 func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
+	// The two-hop sidecar view lacks incoming type and TESTS edges. An
+	// empty focus selects the full snapshot without allocating N hops.
+	if flags.deepImpact() {
+		return lookupFocus{}
+	}
 	hops := []sem.FocusHop{
 		{Types: impactTouchTypes, In: true, Out: true, Terminal: true},
 		{Types: impactCallTypes, Out: true, Terminal: true},

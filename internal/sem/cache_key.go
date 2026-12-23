@@ -32,8 +32,8 @@ func writeCacheEngine(writer io.Writer) error {
 		return err
 	}
 	if path != "" {
-		// v3 includes wrapper spans, Vue scripts and merged flow evidence.
-		writeCacheKeyString(writer, "engine", "rust-provider-v3")
+		// v6 adds Go method-set and typed receiver evidence.
+		writeCacheKeyString(writer, "engine", "rust-provider-v6")
 	}
 	return nil
 }

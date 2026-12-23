@@ -20,7 +20,14 @@ python3 scripts/compare-search-ranking.py \
   --output results.json
 ```
 
-Both binaries search the same exported files with `--worktree --no-cache`, a
+To compare the two ranking modes within one candidate build, replace
+`--baseline /path/to/baseline-entire-graph` with `--compare-rankings`. The driver
+runs `--ranking current` and `--ranking graph` on each case and profile, labels
+the paired results, summaries and regressions `current` and `graph`, and records
+`stats.ranking` for each case. Check `graph.ranking.fallback` to distinguish a
+preserved current ranking from a completed rerank.
+
+Both arms search the same exported files with `--worktree --no-cache`, a
 fixed 96-file semantic parse limit, `GOMAXPROCS=4`, top-k 10 and a 24576-byte JSON
 result budget. This isolates scoring from Git preselection and index reuse. The
 report retains returned file paths, first relevant rank, backend,

@@ -50,7 +50,8 @@ fn populate(inv: &mut Inventory) {
 pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_only: bool) {
     let key = &inv.key;
     let full = inv.full;
-    let chunk = inv.files.len().div_ceil(workers.max(1)).max(1);
+    inv.workers = workers.clamp(1, 8);
+    let chunk = inv.files.len().div_ceil(inv.workers).max(1);
     std::thread::scope(|scope| {
         let mut tasks = Vec::new();
         for files in inv.files.chunks_mut(chunk) {
@@ -67,6 +68,11 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                         let view = fallback::vue::view(&f.content);
                         f.content = view.script;
                         f.script_sources = view.sources;
+                        if !syntax_only && !view.blocks.is_empty() {
+                            f.vue_blocks = view.blocks;
+                            f.vue_setup = view.setup;
+                            f.vue_template = view.markup;
+                        }
                     }
                     f.failures.extend(parsed.failures);
                     if !syntax_only {

@@ -9,6 +9,16 @@ impl Calls<'_> {
         name: &str,
         allow_methods: bool,
     ) -> Vec<Relation> {
+        self.targets_at(from, name, allow_methods, self.scoped_use(from, name))
+    }
+
+    pub(in crate::edges) fn targets_at(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        allow_methods: bool,
+        sites: Option<&crate::syntax::js_scopes::ScopedUse>,
+    ) -> Vec<Relation> {
         if let Some(scopes) = &self.py {
             let bindings = scopes.targets(from, name);
             if !bindings.is_empty() {
@@ -34,10 +44,52 @@ impl Calls<'_> {
                 return vec![];
             }
             if !scopes.malformed {
-                return self.bound_targets(from, name, allow_methods, None, false);
+                return self.bound_targets(from, name, allow_methods, None, Some(name));
             }
         }
-        self.bound_targets(from, name, allow_methods, self.bindings.get(name), false)
+        let binding = self.bindings.get(name);
+        let member = binding.and_then(|b| b.js_member.as_deref());
+        let mut targets = vec![];
+        if let Some(sites) = sites {
+            for pos in &sites.locals {
+                if let Some(local) = self
+                    .local_callable(name, *pos)
+                    .filter(|s| from.is_none_or(|caller| caller.id != s.id))
+                {
+                    targets.push(Relation {
+                        from_id: from.map_or_else(|| self.source.id.clone(), |s| s.id.clone()),
+                        to_id: local.id.clone(),
+                        kind: if is_type(local) {
+                            "CONSTRUCTS"
+                        } else {
+                            "CALLS"
+                        }
+                        .into(),
+                        confidence: 0.92,
+                        reason: call_forms::local_reason(&self.source.language, local).into(),
+                        relation_scope: "file".into(),
+                        resolution: "exact".into(),
+                        target_kind: "symbol".into(),
+                        ..Default::default()
+                    });
+                }
+            }
+            if !sites.imported || self.stores.pinia(name) {
+                return targets;
+            }
+        }
+        let imported = self.bound_targets(
+            from,
+            member.unwrap_or(name),
+            allow_methods,
+            binding,
+            sites.is_none().then_some(name),
+        );
+        if targets.is_empty() {
+            return imported;
+        }
+        targets.extend(imported);
+        targets
     }
     pub(super) fn python_target(
         &self,
@@ -54,15 +106,21 @@ impl Calls<'_> {
             custom = imports::Binding::python(module, member);
             &custom
         };
-        self.bound_targets(from, member, allow_methods, Some(bound), member != name)
+        self.bound_targets(
+            from,
+            member,
+            allow_methods,
+            Some(bound),
+            (member == name).then_some(name),
+        )
     }
-    fn bound_targets(
+    pub(super) fn bound_targets(
         &self,
         from: Option<&Symbol>,
         name: &str,
         allow_methods: bool,
         binding: Option<&imports::Binding<'_>>,
-        alias: bool,
+        local_name: Option<&str>,
     ) -> Vec<Relation> {
         let lang = self.source.language.as_str();
         let id = from.map_or(&self.source.id, |s| &s.id);
@@ -85,11 +143,7 @@ impl Calls<'_> {
             s.kind != "macro"
                 && (methods || s.kind != "method")
                 && &s.id != id
-                && (!s.local
-                    || from.is_some_and(|p| {
-                        s.file_path == p.file_path
-                            && (p.start_line..=p.end_line).contains(&s.start_line)
-                    }))
+                && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
         };
         let build =
             |to: &Symbol, confidence: f64, reason: &str, scope: &str, resolution: &str| Relation {
@@ -103,10 +157,8 @@ impl Calls<'_> {
                 target_kind: "symbol".into(),
                 ..Default::default()
             };
-        let mut local = self
-            .file
-            .get(name)
-            .filter(|_| !alias)
+        let mut local = local_name
+            .and_then(|local| self.file.get(local))
             .into_iter()
             .flatten()
             .copied()
@@ -143,6 +195,11 @@ impl Calls<'_> {
             }
             return vec![build(best,0.62,&format!("ambiguous same-file call: nearest candidate among {count} same-name declarations"),"file","name_only")];
         }
+        if binding.is_none() && self.stores.pinia(name) {
+            // A shadowing parameter may have no declaration record. It still
+            // prevents fallback to a same-named function in another file.
+            return vec![];
+        }
         let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
         // Objective-C and Swift may use C definitions directly, including
         // from the file-level call scan, without a named import binding.
@@ -167,7 +224,7 @@ impl Calls<'_> {
         if let Some(bound) = binding {
             let mut selected: Vec<_> = candidates
                 .clone()
-                .filter(|s| bound.matches(&self.source.path, &s.file_path))
+                .filter(|s| bound.matches_call(&self.source.path, &s.file_path))
                 .collect();
             if let Some(&first) = selected.first() {
                 if selected.len() > 1
@@ -201,7 +258,10 @@ impl Calls<'_> {
                     .map(|to| build(to, 0.62, &reason, "module", "name_only"))
                     .collect();
             }
-            if js(lang) {
+            if bound.js_member.is_some() {
+                return vec![];
+            }
+            if js(lang) && !bound.missing_alias {
                 let mut exported = candidates
                     .filter(|s| resolver::exported(s.signature.trim().as_bytes(), name.as_bytes()));
                 if let (Some(s), None) = (exported.next(), exported.next()) {
@@ -224,7 +284,7 @@ impl Calls<'_> {
                 .chain(self.foreign[start..].iter().take_while(|s| s.name == name))
                 .copied()
                 .filter(eligible)
-                .filter(|s| bound.matches(&self.source.path, &s.file_path));
+                .filter(|s| bound.matches_call(&self.source.path, &s.file_path));
             if let (Some(to), None) = (raw.next(), raw.next()) {
                 return vec![build(
                     to,

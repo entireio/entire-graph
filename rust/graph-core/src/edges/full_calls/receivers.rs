@@ -9,6 +9,20 @@ use variables::{Source, Variables};
 
 const UNIQUE_IMPL: &str =
     "interface-typed receiver call resolved to the unique TypeScript implementation";
+// Read only the adjacent tokens, never the entire body before each call.
+fn python_self_prefix(prefix: &str) -> bool {
+    let Some(left) = prefix.trim_end().strip_suffix('.') else {
+        return false;
+    };
+    let Some(before) = left.trim_end().strip_suffix("self") else {
+        return false;
+    };
+    !before
+        .as_bytes()
+        .last()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+}
+
 fn scope(from: &Symbol, to: &Symbol) -> &'static str {
     if from.file_path == to.file_path {
         "file"
@@ -197,6 +211,11 @@ impl<'a> Calls<'a> {
         let mut seen = HashSet::new();
         let mut calls = Vec::new();
         for c in re!(r"([A-Za-z_$][a-zA-Z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n;{}()]*>)?\(").captures_iter(&stripped) {
+            // Never treat the tail of self.field.method() as a local Python
+            // receiver. The scope walker types the attribute separately.
+            if from.language == "Python" && python_self_prefix(&stripped[..c.get(1).unwrap().start()]) {
+                continue;
+            }
             if from.language=="C#"&&stripped[..c.get(1).unwrap().start()].trim_end().ends_with(['.','?',')',']']) {continue}
             let raw=c.get(1).unwrap().as_str();
             let receiver=raw.strip_prefix('$').unwrap_or(raw);
@@ -881,6 +900,21 @@ impl<'a> Index<'a> {
             r.kind = kind.into();
             evidence(&mut r, from, "field_access", &format!("{receiver}.{name}"));
             emit(r);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn python_self_prefix_checks_adjacent_tokens() {
+        for prefix in ["self.", "return self \t. ", "(self\n .\n  "] {
+            assert!(super::python_self_prefix(prefix), "{prefix:?}");
+        }
+        for prefix in [
+            "", "self", "path.", "myself.", "_self.", "2self.", "self.x.",
+        ] {
+            assert!(!super::python_self_prefix(prefix), "{prefix:?}");
         }
     }
 }

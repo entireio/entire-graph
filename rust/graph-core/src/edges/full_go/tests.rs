@@ -295,3 +295,23 @@ fn signature_budget_omits_expansive_aliases_and_reports_one_failure_per_file() {
     assert!(idx.implementations(&inv.files[0].symbols[0]).is_empty());
     assert!(idx.failures().is_empty());
 }
+
+#[test]
+fn unresolved_first_result_keeps_flat_lookup_without_a_typed_target() {
+    let src = r#"package app
+import ext "example.org/missing"
+type Other struct{}
+func (Other) M() {}
+func Unresolved() { x, err := ext.New(); if err == nil { x.M() } }
+"#;
+    let mut caller = symbol("function", "", "Unresolved", "func Unresolved()");
+    caller.source_start_byte = src.find("func Unresolved").unwrap();
+    let mut method = symbol("method", "Other", "M", "func (Other) M()");
+    method.source_start_byte = src.find("func (Other)").unwrap();
+    let mut inv = inventory(vec![caller, method]);
+    inv.files[0].content = src.as_bytes().to_vec();
+    let mut index = Index::new(&inv);
+    index.index_dispatch(&inv, &HashMap::new(), &mut |_| {});
+    assert!(index.dispatch.plans["Unresolved"].flat.contains("x.M"));
+    assert!(index.dispatch_hits(&inv.files[0].symbols[0]).is_empty());
+}

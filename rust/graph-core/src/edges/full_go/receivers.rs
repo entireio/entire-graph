@@ -6,7 +6,6 @@ struct Variables<'a> {
     results: HashMap<&'a str, &'a str>,
     factory: HashMap<&'a str, &'a str>,
     qualified: HashMap<&'a str, (&'a str, &'a str)>,
-    external: HashSet<&'a str>,
 }
 
 impl Variables<'_> {
@@ -79,7 +78,6 @@ impl<'a> Index<'a> {
             results: HashMap::new(),
             factory: HashMap::new(),
             qualified: HashMap::new(),
-            external: HashSet::new(),
         };
         let signature = from.signature.as_str();
         if let Some(raw) = signature
@@ -137,6 +135,11 @@ impl<'a> Index<'a> {
             }
         }
         let imports = &self.imports[from.file_path.as_str()];
+        // The syntax plan owns typed parameters. Retain the legacy
+        // qualified tier for declarations recovered without a plan.
+        if self.dispatch.plans.contains_key(&from.id) {
+            return v;
+        }
         for text in [signature, masked] {
             for cap in
                 re!(r"(?-u)\b([A-Za-z_]\w*)\s+[*&\[\]]*([a-z]\w*)\.([A-Z]\w*)").captures_iter(text)
@@ -147,16 +150,8 @@ impl<'a> Index<'a> {
                         if !matches!(name, "this" | "self" | "func") {
                             v.qualified.entry(name).or_insert((alias, ty));
                         }
-                    } else {
-                        v.external.insert(name);
                     }
                 }
-            }
-        }
-        for cap in re!(r"(?-u)\b([A-Za-z_]\w*)\s*:?=\s*&?([a-z]\w*)\.").captures_iter(masked) {
-            let (_, [name, alias]) = cap.extract();
-            if imports.get(alias).is_some_and(|path| !self.internal(path)) {
-                v.external.insert(name);
             }
         }
         v
@@ -264,9 +259,16 @@ impl<'a> Index<'a> {
         })
         .collect();
         let vars = self.variables(from, &masked);
-        let mut resolved = HashSet::new();
-        let mut hits = Vec::new();
-        for &(recv, method) in &calls {
+        let plan = self.dispatch.plans.get(&from.id);
+        let mut hits = self.dispatch_hits(from);
+        let flat: Vec<_> = calls
+            .iter()
+            .copied()
+            .filter(|(recv, method)| {
+                plan.is_none_or(|p| p.flat.contains(&format!("{recv}.{method}")))
+            })
+            .collect();
+        for &(recv, method) in &flat {
             let detail = format!("{recv}.{method}");
             let candidates =
                 self.named(method).iter().copied().filter(|s| {
@@ -291,40 +293,15 @@ impl<'a> Index<'a> {
             } else {
                 continue;
             }
-            resolved.insert((recv, method));
         }
-        for &(recv, method) in &calls {
+        for &(recv, method) in &flat {
             if let Some(hit) = self.inferred(from, &vars, recv, method) {
                 hits.push(hit);
-                resolved.insert((recv, method));
             }
         }
-        for &(recv, method) in &calls {
-            if matches!(recv, "this" | "self")
-                || resolved.contains(&(recv, method))
-                || bindings.contains_key(recv)
-                || vars.external.contains(recv)
-            {
-                continue;
-            }
-            if let Some(to) = unique(
-                self.named(method)
-                    .iter()
-                    .copied()
-                    .filter(|s| s.kind == "method"),
-            )
-            .filter(|s| s.id != from.id)
-            {
-                hits.push(Hit {
-                    to,
-                    confidence: 0.68,
-                    reason: "method call matched globally unique method name",
-                    resolution: "name_only",
-                    detail: format!("{recv}.{method}"),
-                });
-            }
+        if plan.is_none() {
+            self.chains(from, &masked, &mut hits);
         }
-        self.chains(from, &masked, &mut hits);
         let mut targets = HashSet::new();
         for hit in &hits {
             targets.insert(&hit.to.id);
@@ -348,7 +325,7 @@ impl<'a> Index<'a> {
             }
         }
         let mut imported = HashSet::new();
-        for (recv, method) in calls {
+        for (recv, method) in flat {
             let Some(binding) = bindings.get(recv) else {
                 continue;
             };

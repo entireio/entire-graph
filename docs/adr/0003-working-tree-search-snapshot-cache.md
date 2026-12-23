@@ -48,7 +48,7 @@ under these rules, implemented in `worktreeSnapshotCacheable` and
    - any dirty extensionless path disables it (it could be a shebang script
      the graph would index);
    - any dirty root dependency manifest used for import resolution —
-     `go.mod`, `package.json`, `tsconfig.json`, `pyproject.toml`,
+     `go.mod`, `package.json`, `tsconfig.json`, `jsconfig.json`, `pyproject.toml`,
      `setup.cfg`, `Cargo.toml`, `composer.json`, `pom.xml` — disables it,
      regardless of extension support;
    - dirty paths with known unsupported extensions that are not manifests do
