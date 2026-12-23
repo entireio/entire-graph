@@ -16,6 +16,11 @@ fn rust_variant_prefix(prefix: &str) -> bool {
         .is_some_and(|name| name.starts_with(char::is_uppercase))
 }
 
+pub(super) struct PhpProperties<'a> {
+    pub(super) owner: &'a Symbol,
+    pub(super) types: HashMap<String, String>,
+}
+
 #[derive(Default)]
 pub(in crate::edges::full_calls) struct Declarations<'a> {
     pub(super) replaced_methods: HashSet<(&'a str, usize)>,
@@ -23,7 +28,7 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
     js_instances: HashMap<String, Vec<(&'a str, String)>>,
     js_constructors: HashMap<&'a str, imports::Bindings<'a>>,
     python_globals: HashMap<String, Vec<(&'a str, String, String)>>,
-    pub(super) properties: HashMap<&'a str, HashMap<String, String>>,
+    pub(super) properties: HashMap<&'a str, PhpProperties<'a>>,
     constants: HashMap<&'a str, HashSet<String>>,
     pub(super) traits: HashMap<&'a str, Vec<String>>,
     late_static: HashSet<&'a str>,
@@ -113,7 +118,7 @@ impl<'a> Declarations<'a> {
         if !matches!(file.language.as_str(), "PHP" | "Java") {
             return;
         }
-        let source = String::from_utf8_lossy(&file.content);
+        let source = crate::edges::edge_source(file);
         if file.language == "Java" {
             if (source.contains("->") || source.contains("catch"))
                 && file.symbols.iter().any(|s| s.kind == "field")
@@ -193,7 +198,13 @@ impl<'a> Declarations<'a> {
                 } else {
                     dynamic::php_properties(text)
                 };
-                self.properties.insert(&s.id, properties);
+                self.properties.insert(
+                    &s.id,
+                    PhpProperties {
+                        owner: s,
+                        types: properties,
+                    },
+                );
                 continue;
             }
             if !matches!(s.kind.as_str(), "method" | "function") {

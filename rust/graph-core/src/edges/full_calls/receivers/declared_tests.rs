@@ -142,16 +142,20 @@ class Job {
 
 // The worker classes have identical qualified names in the symbol stream.
 // Check file paths as well, so linking a namesake cannot satisfy the test.
-fn check_field_owners(language: &str, sources: &[(&str, &str)], expected: &[(&str, &str)]) {
+fn check_field_owners<T: AsRef<[u8]>>(
+    language: &str,
+    sources: &[(&str, T)],
+    expected: &[(&str, &str)],
+) {
     for reverse in [false, true] {
         let mut inv = Inventory {
             files: sources
                 .iter()
-                .map(|&(path, text)| File {
+                .map(|(path, text)| File {
                     id: format!("file:{path}"),
-                    path: path.into(),
+                    path: (*path).into(),
                     language: language.into(),
-                    content: text.into(),
+                    content: text.as_ref().to_vec(),
                     ..Default::default()
                 })
                 .collect(),
@@ -1121,6 +1125,107 @@ fn range(items: Worker) { for _ in 0..items.len() {} }
             ("assigned", "Worker.hit"),
             ("range", "Worker.len"),
         ],
+    );
+}
+
+#[test]
+fn php_property_types_keep_the_declaring_class_or_trait_scope() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "good.php",
+                r"<?php namespace Good; class Client { function hit(){} }",
+            ),
+            (
+                "other.php",
+                r"<?php namespace Other; class Client { function hit(){} }",
+            ),
+            (
+                "bad.php",
+                r"<?php namespace Bad; class Client { function hit(){} }",
+            ),
+            (
+                "base.php",
+                r"<?php namespace Jobs;
+use Good\Client;
+use Missing\Client as Missing;
+trait One { /** @var Client */ protected $shared; }
+class BaseJob {
+    use HasClient;
+    protected Client $worker;
+    protected ClientFactory $factory;
+    protected Missing $missing;
+}",
+            ),
+            (
+                "trait.php",
+                r"<?php namespace Jobs;
+use Other\Client;
+trait HasClient { /** @var Client */ protected $member; }
+trait Two { /** @var Client */ protected $shared; }",
+            ),
+            (
+                "job.php",
+                r"<?php namespace Jobs;
+use Bad\Client;
+use Bad\Client as Missing;
+class Job extends BaseJob {
+    protected Client $local;
+    function own(){ $this->local->hit(); }
+    function inherited(){ $this->worker->hit(); }
+    function viaTrait(){ $this->member?->hit(); }
+    function generated(){ $this->factory->create()->hit(); }
+    function unknown(){ $this->missing->hit(); }
+}
+class Conflicted {
+    use One, Two;
+    function ambiguous(){ $this->shared->hit(); }
+}
+namespace More;
+use Good\Client;
+class ParentJob { protected Client $worker; }
+namespace Last;
+use Bad\Client;
+class ChildJob extends \More\ParentJob {
+    function sameFile(){ $this->worker->hit(); }
+}",
+            ),
+        ],
+        &[
+            ("generated", "good.php"),
+            ("inherited", "good.php"),
+            ("own", "bad.php"),
+            ("sameFile", "good.php"),
+            ("viaTrait", "other.php"),
+        ],
+    );
+}
+
+#[test]
+fn php_property_offsets_survive_invalid_utf8_before_declaration() {
+    let legacy = [
+        "<?php // café ".as_bytes(),
+        &[0xe9, 0xff],
+        br"
+namespace Jobs;
+use Good\Client;
+class Job {
+    /** @var Client */ protected $worker;
+    function run(){ $this->worker->hit(); }
+}",
+    ]
+    .concat();
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "good.php",
+                br"<?php namespace Good; class Client { function hit(){} }".as_slice(),
+            ),
+            ("job.php", legacy.as_slice()),
+        ],
+        &[("run", "good.php")],
     );
 }
 
