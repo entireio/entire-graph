@@ -342,20 +342,25 @@ impl<'a> Index<'a> {
             "this" => return self.member(owner?, name, kind, args, Access::Qualified),
             _ => {}
         }
-        // An inherited field's type belongs to the declaring file, which may
-        // have a different import alias than the calling file.
-        let typed = local_type.map(|ty| (path, ty)).or_else(|| {
-            let field = self.member(owner?, receiver, "field", None, Access::Local)?;
+        let root = receiver.split('.').next()?;
+        let typed = if let Some(ty) = local_type {
+            Some((path, ty))
+        } else if let Some(field) =
+            owner.and_then(|owner| self.member(owner, root, "field", None, Access::Local))
+        {
+            // A visible field hides the namespace even when we cannot
+            // follow the next struct member in a call like Lib.Util.save().
+            if root != receiver {
+                return None;
+            }
+            // An inherited field's type belongs to the declaring file,
+            // which may use a different import alias than the caller.
             let path = field.file_path.as_str();
-            Some((
-                path,
-                self.scopes[path]
-                    .facts
-                    .fields
-                    .get(&field.qualified_name)?
-                    .as_str(),
-            ))
-        });
+            let ty = self.scopes[path].facts.fields.get(&field.qualified_name)?;
+            Some((path, ty.as_str()))
+        } else {
+            None
+        };
         let Some((source, ty)) = typed else {
             if let Some(container) = self.visible(path, receiver, "container", None) {
                 let access = if owner.is_some_and(|o| o.id == container.id) {
@@ -779,6 +784,59 @@ mod tests {
             ),
         ]);
         assert_eq!(rows, ["test CALLS Util.save"]);
+    }
+
+    #[test]
+    fn visible_state_fields_hide_namespace_prefixes_in_both_profiles() {
+        for full in [false, true] {
+            let rows = profile_edges(vec![
+                source("App.sol", r#"
+                    import "./Lib.sol" as Lib;
+                    import "./Base.sol";
+                    contract Local {
+                        function run() internal { Lib.Util.save(); }
+                        Wrapper private Lib;
+                    }
+                    contract Child is Base {
+                        function run() internal { Lib.Util.save(); }
+                    }
+                    contract Grandchild is Child {
+                        uint x = Lib.Util.save();
+                    }
+                    contract Visible is PrivateBase {
+                        function run() internal { Lib.Util.save(); }
+                    }
+                    contract Direct {
+                        Service Lib;
+                        function run() internal { Lib.save(); }
+                    }
+                    contract Sibling {
+                        Wrapper Util;
+                        function run() internal { Lib.Util.save(); }
+                    }
+                "#),
+                source("Base.sol", r#"
+                    interface Service { function save() external returns (uint); }
+                    struct Wrapper { Service Util; }
+                    contract Base { Wrapper internal Lib; }
+                    contract PrivateBase { Wrapper private Lib; }
+                "#),
+                source("Lib.sol", "library Util { function save() internal pure returns (uint) { return 0; } }"),
+            ], full);
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Visible.run CALLS Util.save",
+                    "Direct.run CALLS Service.save",
+                    "Sibling.run CALLS Util.save",
+                ]
+            );
+        }
     }
 
     #[test]
