@@ -128,7 +128,21 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
             }
         }
         let head = i;
-        while i < t.len() && !matches!(t[i].text, "{" | "}" | ";") {
+        // Only top-level commas divide declarators. A collection literal
+        // after '=' belongs to its initializer, not a property body.
+        let mut assigned = false;
+        let mut angles = 0;
+        let mut commas = Vec::new();
+        while i < t.len() {
+            match t[i].text {
+                "}" | ";" => break,
+                "{" if !assigned => break,
+                "=" => assigned = true,
+                "<" if !assigned || angles > 0 || i >= 2 && t[i - 2].is("new") => angles += 1,
+                ">" if angles > 0 => angles -= 1,
+                "," if angles == 0 => commas.push(i),
+                _ => {}
+            }
             i = i.max(t[i].pair) + 1;
         }
         if i >= t.len() || t[i].is("}") {
@@ -161,7 +175,8 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
             }
             (kind, header[k + 1])
         } else if let Some(parent) = owner {
-            let decl = header.split(|v| v.is("=")).next().unwrap();
+            let first_decl = &t[head..commas.first().copied().unwrap_or(i)];
+            let decl = first_decl.split(|v| v.is("=")).next().unwrap();
             if decl.last().is_some_and(|v| v.is(")")) {
                 let args = decl.last().unwrap().pair;
                 if args <= head || !t[args - 1].ident() {
@@ -191,34 +206,62 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
         } else {
             return Err("expected class, interface, enum or trigger");
         };
-        let start_byte = t[first].start;
-        let end_byte = t[end].start + 1;
-        let block = &src[start_byte..end_byte];
-        let mut e = Entity {
-            name: owner.map_or_else(|| name.text.to_owned(), |p| format!("{p}.{}", name.text)),
-            signature: normalize(&src[start_byte..t[i].start]),
-            bodyless: !body && kind == "method",
-            kind,
-            start_line: t[first].line,
-            end_line: t[end].line,
-            name_line: name.line,
-            declaration_line: t[head].line,
-            source_start_byte: start_byte,
-            source_end_byte: end_byte,
-            body_hash: hash(&normalize(block)),
-            ..Default::default()
-        };
-        e.fingerprint = fingerprint(&e, block);
+        if kind != "field" {
+            commas.clear();
+        }
+        let prefix = &src[t[first].start..name.start];
+        let mut part = first;
+        for boundary in commas.into_iter().chain([i]) {
+            let last = if boundary == i { end } else { boundary };
+            let member = if part == first {
+                name
+            } else if part < boundary && t[part].ident() {
+                t[part]
+            } else {
+                return Err("missing field name");
+            };
+            let start_byte = t[part].start;
+            let end_byte = t[last].start + 1;
+            let block = &src[start_byte..end_byte];
+            // Later fields inherit the type and modifiers in their signature.
+            // Their original source ranges stay separate for call ownership.
+            let decl = &src[start_byte..t[boundary].start];
+            let signature = if part == first {
+                normalize(decl)
+            } else {
+                normalize(&format!("{prefix}{decl}"))
+            };
+            let owner = owners.last().map(|&p| out[p].name.as_str());
+            let mut e = Entity {
+                name: owner.map_or_else(
+                    || member.text.to_owned(),
+                    |p| format!("{p}.{}", member.text),
+                ),
+                signature,
+                bodyless: !body && kind == "method",
+                kind: kind.clone(),
+                start_line: t[part].line,
+                end_line: t[last].line,
+                name_line: member.line,
+                declaration_line: t[if part == first { head } else { part }].line,
+                source_start_byte: start_byte,
+                source_end_byte: end_byte,
+                body_hash: hash(&normalize(block)),
+                ..Default::default()
+            };
+            e.fingerprint = fingerprint(&e, block);
+            out.push(e);
+            part = boundary + 1;
+        }
         if nested {
             if owners.len() >= 2 {
                 return Err("too many nested Apex types");
             }
-            owners.push(out.len());
+            owners.push(out.len() - 1);
             i += 1;
         } else {
             i = end + 1;
         }
-        out.push(e);
     }
     if out.is_empty() {
         return Err("no Apex declarations");
@@ -275,6 +318,7 @@ mod tests {
             "class C { String s='oops; }",
             "/* unclosed",
             "class C { void f(] {} }",
+            "class C { Worker a, ; }",
             "garbage",
         ] {
             let result = parse("Broken.cls", source.as_bytes());

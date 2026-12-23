@@ -556,6 +556,82 @@ mod tests {
     }
 
     #[test]
+    fn multiple_fields_share_the_type_but_own_their_initializers() {
+        let mut inv = Inventory::default();
+        for (path, text) in [
+            ("Worker.cls", "class Worker { void work() {} }"),
+            (
+                "Factory.cls",
+                "class Factory { static Worker create(Integer x, Integer y) { return new Worker(); } }",
+            ),
+            (
+                "C.cls",
+                r#"class C {
+                Worker first, second;
+                private Worker left = Factory.create(1, 2), right = new Worker();
+                Map<String, List<Worker>> byName = new Map<String, List<Worker>>{
+                    'a' => new List<Worker>{Factory.create(1, 2), new Worker()}
+                }, other;
+                void run() { first.work(); second.work(); this.left.work(); right.work(); }
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let file = &inv.files[2];
+        let fields: Vec<_> = file.symbols.iter().filter(|s| s.kind == "field").collect();
+        assert_eq!(
+            fields.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["first", "second", "left", "right", "byName", "other"]
+        );
+        for field in &fields {
+            assert_eq!(
+                field.id.as_str(),
+                format!(":Apex:C.cls:field:C.{}", field.name)
+            );
+        }
+        assert_eq!(fields[1].signature, "Worker second");
+        assert_eq!(fields[3].signature, "private Worker right = new Worker()");
+        assert_eq!(fields[5].signature, "Map<String, List<Worker>> other");
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(file, &mut |r| {
+                let from = file.symbols.iter().find(|s| s.id == r.from_id).unwrap();
+                let to = inv
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .find(|s| s.id == r.to_id)
+                    .unwrap();
+                calls.push((
+                    from.name.as_str(),
+                    r.kind,
+                    to.qualified_name.as_str(),
+                    r.evidence.len(),
+                ));
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("left", "CALLS".into(), "Factory.create", 1),
+                    ("right", "CONSTRUCTS".into(), "Worker", 1),
+                    ("byName", "CALLS".into(), "Factory.create", 1),
+                    ("byName", "CONSTRUCTS".into(), "Worker", 1),
+                    ("run", "CALLS".into(), "Worker.work", 4)
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn field_initializers_resolve_calls_in_both_profiles() {
         let mut inv = Inventory::default();
         for (path, text) in [
