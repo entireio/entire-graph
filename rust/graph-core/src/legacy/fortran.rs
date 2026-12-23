@@ -16,6 +16,7 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     let mut statement = String::new();
     let mut start = 0;
     let mut continued = false;
+    let mut quote = None;
     let mut last = 0;
     let flush = |s: &mut String, start, end, src: &mut Source| {
         for part in s.split(';').map(str::trim).filter(|s| !s.is_empty()) {
@@ -45,11 +46,16 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
         } else {
             line
         };
-        let code = re!(r#"'(?:''|[^'])*'|"(?:""|[^"])*"|!.*"#).replace_all(code, " ");
-        let code = code.trim();
-        if code.is_empty() {
+        if code.trim().is_empty()
+            || (code.trim_start().starts_with('!') && !(fixed && continuation && quote.is_some()))
+        {
             continue;
         }
+        if !continuation {
+            quote = None;
+        }
+        let masked = mask_literals(code, &mut quote);
+        let code = masked.trim();
         if !continuation {
             flush(&mut statement, start, last, src);
             start = i + 1;
@@ -70,6 +76,55 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     } else if start != 0 && src.entities.is_empty() {
         src.error.get_or_insert(start);
     }
+}
+
+// A literal may span physical lines. Keep its delimiter until the
+// matching quote, and keep a free-form continuation marker visible.
+fn mask_literals(code: &str, quote: &mut Option<char>) -> String {
+    let mut masked = String::with_capacity(code.len());
+    let mut chars = code.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if let Some(delimiter) = *quote {
+            if ch == delimiter && chars.next_if_eq(&ch).is_none() {
+                *quote = None;
+                masked.push(' ');
+            }
+        } else if ch == '!' {
+            break;
+        } else if matches!(ch, '\'' | '"') {
+            *quote = Some(ch);
+            masked.push(' ');
+        } else {
+            masked.push(ch);
+        }
+    }
+    if quote.is_some() && code.trim_end().ends_with('&') {
+        masked.push('&');
+    }
+    masked
+}
+
+// Consume one type selector, including nested calls such as kind(1.0d0).
+fn after_selector(rest: &str) -> &str {
+    let text = rest.trim_start();
+    if text.starts_with('(') {
+        let mut depth = 0usize;
+        for (i, byte) in text.bytes().enumerate() {
+            match byte {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &text[i + 1..];
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else if let Some(length) = re!(r"^\*\s*(?:\d+|\(\s*\*\s*\))").find(text) {
+        return &text[length.end()..];
+    }
+    rest
 }
 
 fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
@@ -180,7 +235,7 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         // declarator names, outside all selectors and initializers.
         let (attr, vars) = lower
             .split_once("::")
-            .unwrap_or((&lower[..decl.end()], &lower[decl.end()..]));
+            .unwrap_or_else(|| (&lower[..decl.end()], after_selector(&lower[decl.end()..])));
         let dimension = re!(r"\bdimension\b").is_match(attr);
         let mut depth = 0usize;
         for field in vars.split(|c| {
@@ -191,9 +246,7 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
             }
             c == ',' && depth == 0
         }) {
-            if let Some(name) =
-                re!(r"^\s*(?:\([^)]*\)|\*\d+)?\s*([a-z]\w*)\s*(\()?").captures(field)
-            {
+            if let Some(name) = re!(r"^\s*([a-z]\w*)\s*(\()?").captures(field) {
                 if dimension || name.get(2).is_some() {
                     src.refs.arrays.insert((owner, name[1].into()));
                 }
@@ -236,10 +289,14 @@ fn declaration(text: &str, module_scope: bool) -> Option<(&'static str, &str)> {
             return Some(("procedure", c.get(1)?.as_str()));
         }
     }
-    let procedure = re!(
-        r"(?i)^(?:(?:pure|impure|recursive|non_recursive|elemental|module|integer|logical|real|double\s+precision|complex|character|type|class)(?:\s*(?:\([^)]*\)|\*\d+))?\s+)*(subroutine|function)\s+([a-z]\w*)"
+    let prefix = re!(
+        r"(?i)^(?:pure|impure|recursive|non_recursive|elemental|module|integer|logical|real|double\s+precision|complex|character|type|class)\b"
     );
-    if let Some(c) = procedure.captures(text) {
+    let mut rest = text;
+    while let Some(m) = prefix.find(rest) {
+        rest = after_selector(&rest[m.end()..]).trim_start();
+    }
+    if let Some(c) = re!(r"(?i)^(subroutine|function)\s+([a-z]\w*)").captures(rest) {
         let kind = if c[1].eq_ignore_ascii_case("function") {
             "function"
         } else {

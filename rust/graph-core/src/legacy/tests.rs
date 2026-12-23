@@ -117,6 +117,9 @@ fn fortran_array_selectors_and_initializers_do_not_create_calls() {
         "real(kind=8) :: x = 0, values(4)",
         "integer(kind=4), dimension(2,2) :: values",
         "character(len=10) values(4)",
+        "real(kind(1.0d0)) values(3)",
+        "character(len=size(a)) values(4)",
+        "character*(*) values(4)",
     ] {
         let source = format!("program main\n{decl}\nprint *, values(1)\nend");
         let (inv, edges) = graph(&[
@@ -581,4 +584,53 @@ end program"#,
     assert_eq!(symbols[1].end_line, 6);
     assert_eq!(symbols[2].qualified_name, "runner");
     assert_eq!(symbols[2].end_line, 10);
+}
+
+#[test]
+fn cobol_perform_qualified_paragraphs_use_only_the_named_section() {
+    let (inv, edges) = graph(&[(
+        "COBOL",
+        "app.cbl",
+        "PROGRAM-ID. APP.
+PROCEDURE DIVISION.
+    PERFORM PROCESS-ITEM.
+    PERFORM process-item OF FIRST-section.
+    PERFORM PROCESS-ITEM
+        in second-section.
+    PERFORM PROCESS-ITEM OF OTHER-SECTION.
+    PERFORM UNIQUE-ITEM OF FIRST-SECTION.
+    PERFORM PROCESS-ITEM OF FIRST-SECTION TIMES.
+FIRST-SECTION SECTION.
+PROCESS-ITEM.
+    EXIT.
+SECOND-SECTION SECTION.
+PROCESS-ITEM.
+    EXIT.
+UNIQUE-ITEM.
+    EXIT.",
+    )]);
+    assert!(inv.failures.is_empty());
+    let s = &inv.files[0].symbols;
+    assert_eq!(edges.len(), 2, "{edges:?}");
+    for (edge, target, line) in [(&edges[0], &s[2], 4), (&edges[1], &s[4], 5)] {
+        assert_eq!(edge.to_id, target.id);
+        assert_eq!(edge.evidence[0].start_line, line);
+    }
+}
+
+#[test]
+fn fortran_continued_literals_mask_calls_and_preserve_following_code() {
+    for (path, source) in [
+        ("main.f90", "program main\nprint *, 'text &\n! comment\n&helper(1) '' ! ; &\n&helper(2)', work(3)\nend"),
+        ("main.f", "      program main\n      print *, \"text\nC     comment\n     +!helper(1) \"\" ; helper(2)\", work(3)\n      end"),
+    ] {
+        let (inv, edges) = graph(&[
+            ("Fortran", path, source),
+            ("Fortran", "helpers.f90", "function helper(x)\nend\npure real(kind(1.0d0)) function work(x)\nend function"),
+        ]);
+        assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+        assert_eq!(edges.len(), 1, "{path}: {edges:?}");
+        assert_eq!(edges[0].to_id, inv.files[1].symbols[1].id);
+        assert_eq!(edges[0].evidence[0].start_line, 2);
+    }
 }

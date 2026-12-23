@@ -172,7 +172,19 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
                         && label(&name.to_ascii_lowercase())
                         && !word(j + 2).eq_ignore_ascii_case("times") =>
                 {
-                    src.call("perform", name, line)
+                    let qualifier = word(j + 2);
+                    if qualifier.eq_ignore_ascii_case("in") || qualifier.eq_ignore_ascii_case("of")
+                    {
+                        let section = word(j + 3);
+                        if !section.is_empty()
+                            && section != "."
+                            && !word(j + 4).eq_ignore_ascii_case("times")
+                        {
+                            src.call("perform", &format!("{section}.{name}"), line);
+                        }
+                    } else {
+                        src.call("perform", name, line);
+                    }
                 }
                 _ => {}
             }

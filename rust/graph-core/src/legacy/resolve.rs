@@ -46,7 +46,15 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 ("COBOL", "program") => add(&mut programs, &s.name, s),
                 ("COBOL", "section" | "paragraph") => {
                     let root = ancestors(refs, i).last().unwrap();
-                    add(members.entry(&f.symbols[root].id).or_default(), &s.name, s);
+                    let scope = members.entry(&f.symbols[root].id).or_default();
+                    add(scope, &s.name, s);
+                    // A paragraph name can be ambiguous at program level
+                    // while unique within its section (PERFORM p OF s).
+                    if let Some(parent) = refs.parents[i].map(|j| &f.symbols[j]) {
+                        if parent.kind == "section" {
+                            add(scope, &format!("{}.{}", parent.name, s.name), s);
+                        }
+                    }
                 }
                 ("Fortran", "module") => add(
                     &mut modules,
