@@ -518,6 +518,42 @@ async function shadow(work){ work() }"#,
     }
 
     #[test]
+    fn php_readonly_imports_use_the_declared_class() {
+        for modifier in ["readonly", "final readonly", "#[Entity] readonly"] {
+            let code = format!("<?php\nnamespace Lib;\n{modifier} class User {{ public static function speak(){{}} }}");
+            let rows = snapshot(
+                &[
+                    (
+                        "App.php",
+                        "<?php\nuse Lib\\User;\nfunction app(){ User::speak(); }",
+                    ),
+                    ("User.php", &code),
+                    (
+                        "Other.php",
+                        "<?php\nnamespace Other;\nclass User { public static function speak(){} }",
+                    ),
+                ],
+                true,
+            );
+            assert!(
+                has_edge(
+                    &rows,
+                    "CALLS",
+                    "App.php:function:app",
+                    "User.php:method:User.speak"
+                ),
+                "{modifier}: {rows:?}"
+            );
+            assert!(!has_edge(
+                &rows,
+                "CALLS",
+                "App.php:function:app",
+                "Other.php:method:User.speak"
+            ));
+        }
+    }
+
+    #[test]
     fn ambiguous_php_use_does_not_guess_a_class() {
         let rows = snapshot(
             &[

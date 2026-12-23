@@ -153,14 +153,34 @@ impl Packages {
                         })
                         .or_insert(Some(target));
                 };
-                for c in re!(r"(?im)(?:^|;|<\?php)\s*(?:abstract\s+|final\s+)?(?:class|interface|trait|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b").captures_iter(&content){
-                    let name=format!("{ns}{}",&c[1]);
-                    for (prefix,dir) in &composer{
-                        if !name.starts_with(prefix) && (dir.is_empty() || f.path.starts_with(&format!("{dir}/"))){
-                            register(format!("{prefix}{name}"),(i,0.88,"PHP namespace import resolved through composer PSR-4 autoload"));
+                // Use the same PHP declarations as the graph, including
+                // attributes, readonly classes and combined modifiers.
+                for symbol in f.symbols.iter().filter(|s| {
+                    !s.local && matches!(s.kind.as_str(), "class" | "interface" | "trait" | "enum")
+                }) {
+                    let name = format!("{ns}{}", symbol.name);
+                    for (prefix, dir) in &composer {
+                        if !name.starts_with(prefix)
+                            && (dir.is_empty() || f.path.starts_with(&format!("{dir}/")))
+                        {
+                            register(
+                                format!("{prefix}{name}"),
+                                (
+                                    i,
+                                    0.88,
+                                    "PHP namespace import resolved through composer PSR-4 autoload",
+                                ),
+                            );
                         }
                     }
-                    register(name,(i,0.87,"PHP namespace import resolved through local type declaration"));
+                    register(
+                        name,
+                        (
+                            i,
+                            0.87,
+                            "PHP namespace import resolved through local type declaration",
+                        ),
+                    );
                 }
             }
         }
