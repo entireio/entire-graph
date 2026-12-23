@@ -169,7 +169,10 @@ impl<'a> Index<'a> {
             let header = &t[start..body];
             match from.kind.as_str() {
                 "class" | "interface" if self.full => {
+                    // The header belongs to the enclosing declaration's scope.
+                    let owner = from.qualified_name.rsplit_once('.').map_or("", |p| p.0);
                     let mut relation = "";
+                    let mut angles = 0;
                     let mut next = false;
                     let mut i = 0;
                     while i < header.len() {
@@ -182,7 +185,11 @@ impl<'a> Index<'a> {
                                 "IMPLEMENTS"
                             };
                             next = true;
-                        } else if v.is(",") && !relation.is_empty() {
+                        } else if v.is("<") && !relation.is_empty() {
+                            angles += 1;
+                        } else if v.is(">") && angles > 0 {
+                            angles -= 1;
+                        } else if v.is(",") && angles == 0 && !relation.is_empty() {
                             next = true;
                         } else if next && v.ident() {
                             let mut qualified = v.text.to_owned();
@@ -193,7 +200,8 @@ impl<'a> Index<'a> {
                                 i += 2;
                             }
                             v.text = &qualified;
-                            let to = self.lookup(v.text).filter(|s| is_type(s));
+                            let name = self.type_at(owner, header, i - 1);
+                            let to = self.lookup(name).filter(|s| is_type(s));
                             add(relation, to, v);
                             if relation == "EXTENDS" {
                                 add("INHERITS", to, v);
@@ -515,6 +523,62 @@ mod tests {
             [
                 ("CALLS".into(), "Outer.Worker.work".into(), 5),
                 ("CONSTRUCTS".into(), "Outer.Worker".into(), 3)
+            ]
+        );
+    }
+
+    #[test]
+    fn inheritance_uses_enclosing_types_before_global_names() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, text) in [
+            ("Base.cls", "virtual class Base {}"),
+            ("Other.cls", "class Other { interface Contract {} }"),
+            (
+                "Outer.cls",
+                r#"class Outer {
+                virtual class Base {}
+                interface Contract {}
+                interface Derived extends Contract {}
+                class Child extends bASE implements Derived, Other.Contract,
+                    Database.Batchable<Map<String, Base>>, Missing.Contract {}
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = Vec::new();
+        Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+            let target = inv
+                .files
+                .iter()
+                .flat_map(|f| &f.symbols)
+                .find(|s| s.id == r.to_id);
+            edges.push((r.kind, target.map_or(r.to_id, |s| s.qualified_name.clone())));
+        });
+        assert_eq!(
+            edges,
+            [
+                ("EXTENDS".into(), "Outer.Contract".into()),
+                ("INHERITS".into(), "Outer.Contract".into()),
+                ("EXTENDS".into(), "Outer.Base".into()),
+                ("INHERITS".into(), "Outer.Base".into()),
+                ("IMPLEMENTS".into(), "Outer.Derived".into()),
+                ("IMPLEMENTS".into(), "Other.Contract".into()),
+                (
+                    "IMPLEMENTS".into(),
+                    "external:type:Database.Batchable".into()
+                ),
+                ("IMPLEMENTS".into(), "external:type:Missing.Contract".into())
             ]
         );
     }
