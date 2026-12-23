@@ -230,6 +230,13 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 
 	if n := len(r.Warnings); n > 0 {
 		fmt.Fprintf(w, "  ⚠️  %d warning(s) — run with --format json for detail\n", n)
+		// A run warning explains this run's timing or what it stored (sem.IsRunWarning), so it is
+		// named on its own line rather than left behind the count.
+		for _, warning := range r.Warnings {
+			if sem.IsRunWarning(warning.Code) {
+				fmt.Fprintf(w, "      %s\n", termsafe.Line(warning.Code))
+			}
+		}
 	}
 	// Partial failures are NAMED, not counted. They are the files the graph could not parse, so they
 	// are the reason a completeness claim above them is smaller than it looks — and this rendering

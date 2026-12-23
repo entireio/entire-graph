@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -337,6 +338,34 @@ func loadOrBuildSearchSnapshotPersisting(
 	preloadedFull *preloadedCompleteSnapshot,
 	persistBuilt bool,
 ) (ProviderSnapshot, bool, error) {
+	// A caller that brought its own note (preindex) reports the damage itself,
+	// once it has persisted the entry it rebuilt.
+	if options.cacheDamage != nil {
+		return loadOrBuildSearchSnapshotNoting(ctx, repo, providerVersion, options, cacheDir, disableCache, preloadedFull, persistBuilt)
+	}
+	note := &cacheDamageNote{}
+	options.cacheDamage = note
+	snapshot, hit, err := loadOrBuildSearchSnapshotNoting(ctx, repo, providerVersion, options, cacheDir, disableCache, preloadedFull, persistBuilt)
+	if err == nil && !hit {
+		// Added after any store above, so the warning describes this call and
+		// is never persisted with the entry it explains.
+		snapshot = note.annotate(snapshot)
+	}
+	return snapshot, hit, err
+}
+
+// loadOrBuildSearchSnapshotNoting is loadOrBuildSearchSnapshotPersisting with
+// options.cacheDamage set: every cache read records an entry it found present
+// but unreadable there, and the caller annotates the snapshot it rebuilt.
+func loadOrBuildSearchSnapshotNoting(
+	ctx context.Context,
+	repo, providerVersion string,
+	options ProviderSnapshotOptions,
+	cacheDir string,
+	disableCache bool,
+	preloadedFull *preloadedCompleteSnapshot,
+	persistBuilt bool,
+) (ProviderSnapshot, bool, error) {
 	// A query may spool only a complete build published under the lock.
 	// Keep every uncached path and cache read on its ordinary full loader.
 	var querySpool *indexSpool
@@ -551,6 +580,9 @@ func loadOrBuildSearchSnapshotPersisting(
 					// fails, the fallback below carries it instead.
 					completeStoreErr, _ = writeSearchSnapshotAndStore(ctx, fullEntry, newCachedSearchSnapshot(providerVersion, commit, tree, completeOptions, full, ctx))
 					full = withSearchStoreUnavailable(full, completeStoreErr)
+					// The query reports the complete header (onCompleteDerivation),
+					// so a rebuild of a damaged complete entry is said there too.
+					full = options.cacheDamage.annotate(full)
 					if selective, ok := deriveFromFull(full, nil); ok {
 						return selective, false, true, nil
 					}
@@ -795,11 +827,13 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	// hashes while checking the store sidecar still describes the entry when
 	// the hit's sidecar repair checks it again.
 	hitCtx := withEntryDigestMemo(ctx)
+	damage := &cacheDamageNote{}
 	if options.ForceRebuild {
 		// --force: rebuild from HEAD regardless of any cached entry. The fresh
 		// snapshot overwrites that entry below so later queries serve it.
 		snapshot, err = BuildProviderSnapshotWithOptions(ctx, absRepo, providerVersion, options)
 	} else {
+		options.cacheDamage = damage
 		// The complete entry is persisted below, verified, rather than best effort here.
 		snapshot, cacheHit, err = loadOrBuildSearchSnapshotPersisting(hitCtx, absRepo, providerVersion, options, cacheDir, false, nil, false)
 	}
@@ -849,6 +883,12 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// serves, not whatever HEAD happened to be mid-build on a same-tree race.
 		snapshot.Header.Commit = commit
 	}
+	if partialFailuresRunDependent(snapshot.Header.PartialFailures) {
+		// The durable artifact `index` promises is this tree's answer, and a
+		// parse timeout is not part of it. Report the snapshot as built, leave
+		// any earlier entry in place, and say why nothing was stored.
+		return damage.annotate(withSnapshotNotCached(snapshot)), false, nil
+	}
 	cache := newCachedSearchSnapshot(providerVersion, commit, tree, options, snapshot, ctx)
 	storeErr, err := persistVerifiedSearchSnapshot(ctx, entry, cache, readPersistedDigest)
 	if err != nil {
@@ -859,7 +899,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	}
 	// A sidecar that could not be written does not fail the index, for the
 	// reason given on the hit path above; it is a header warning instead.
-	snapshot = withSearchStoreUnavailable(snapshot, storeErr)
+	snapshot = damage.annotate(withSearchStoreUnavailable(snapshot, storeErr))
 	if options.ForceRebuild {
 		// Refreshing the complete entry is not what --force promises. A selective
 		// search is served from its OWN entry before the complete one is ever
@@ -1687,6 +1727,7 @@ func loadCachedSearchSnapshot(
 	}
 	cached, err := readSearchSnapshotPreferringStore(entry, repositoryKey, contexts...)
 	if err != nil {
+		options.cacheDamage.record(err)
 		return cachedSearchSnapshot{}, false
 	}
 	return bindCachedSearchSnapshot(cached, storedRelationCountsOf(cached.Snapshot.Relations),
@@ -1965,6 +2006,73 @@ func readSearchSnapshotProjection(entry cacheEntry, summary *indexProjection) (c
 // sites so that a new call site cannot reintroduce the hole.
 var ErrTruncatedSnapshotNotCacheable = errors.New("refusing to cache a truncated snapshot (E_ANALYSIS_BUDGET_EXCEEDED)")
 
+// CacheEntryRebuiltCode is the run warning on a snapshot that was rebuilt
+// because its cache entry was present but could not be read: truncated,
+// corrupted, or unreadable. The answer is the rebuilt one and is complete; the
+// warning says why the call took a build's time instead of a hit's.
+const CacheEntryRebuiltCode = "W_CACHE_ENTRY_REBUILT"
+
+// SnapshotNotCachedCode is the run warning `index` adds when the snapshot it
+// built carries a run-dependent failure (snapshotRunDependent) and was
+// therefore not persisted: the next run parses the tree again instead of
+// replaying this run's timeout.
+const SnapshotNotCachedCode = "W_SNAPSHOT_NOT_CACHED"
+
+// cacheDamageNote holds the first error of a search cache entry that was
+// present but could not be read. A missing entry is an ordinary miss.
+type cacheDamageNote struct {
+	err error
+}
+
+func (note *cacheDamageNote) record(err error) {
+	if note == nil || note.err != nil || err == nil || errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	note.err = err
+}
+
+// annotate returns snapshot with a CacheEntryRebuiltCode warning when damage
+// was recorded. The slice is fresh, as in withSearchStoreUnavailable.
+func (note *cacheDamageNote) annotate(snapshot ProviderSnapshot) ProviderSnapshot {
+	if note == nil || note.err == nil {
+		return snapshot
+	}
+	for _, warning := range snapshot.Header.Warnings {
+		if warning.Code == CacheEntryRebuiltCode {
+			return snapshot
+		}
+	}
+	warnings := make([]ProviderWarning, 0, len(snapshot.Header.Warnings)+1)
+	warnings = append(warnings, snapshot.Header.Warnings...)
+	snapshot.Header.Warnings = append(warnings, ProviderWarning{
+		Code:                 CacheEntryRebuiltCode,
+		Severity:             "warning",
+		EffectOnCompleteness: "none: the cached snapshot for this tree could not be read, so it was rebuilt and this answer comes from the rebuild",
+		EffectScope:          DiagnosticEffectScope(CacheEntryRebuiltCode, ""),
+		Detail:               note.err.Error(),
+	})
+	return snapshot
+}
+
+func withSnapshotNotCached(snapshot ProviderSnapshot) ProviderSnapshot {
+	warnings := make([]ProviderWarning, 0, len(snapshot.Header.Warnings)+1)
+	warnings = append(warnings, snapshot.Header.Warnings...)
+	snapshot.Header.Warnings = append(warnings, ProviderWarning{
+		Code:                 SnapshotNotCachedCode,
+		Severity:             "warning",
+		EffectOnCompleteness: "none beyond the partial failures listed: a parse timeout depends on the run, not the tree, so this snapshot was not stored and the next run parses the tree again",
+		EffectScope:          DiagnosticEffectScope(SnapshotNotCachedCode, ""),
+	})
+	return snapshot
+}
+
+// ErrRunDependentSnapshotNotCacheable is returned when a caller tries to persist
+// a snapshot carrying a failure of the run rather than of the tree
+// (snapshotRunDependent, today E_PARSE_TIMEOUT). Stored, it would be served as
+// this tree's answer until --force, while the file it lost parses cleanly on
+// the next run. It is refused in the same writers as a truncation.
+var ErrRunDependentSnapshotNotCacheable = errors.New("refusing to cache a snapshot with a run-dependent failure (E_PARSE_TIMEOUT)")
+
 // readSearchSnapshotPreferringStore answers from the sqlite sidecar when the
 // store is enabled (ENTIRE_GRAPH_SEARCH_STORE, on unless set to 0) and the sidecar matches the
 // entry, and otherwise from the gz JSON entry. The sidecar exists because the
@@ -2003,9 +2111,15 @@ func writeSearchSnapshot(entry cacheEntry, cache cachedSearchSnapshot) error {
 // added later and both go straight to entry.writeDigest, so a check that lived
 // only in writeSearchSnapshot protected one of three paths.
 // TestEverySearchSnapshotWriterRefusesATruncatedSnapshot enumerates them.
+//
+// It also refuses a run-dependent snapshot (ErrRunDependentSnapshotNotCacheable),
+// for the same reason and through the same writers.
 func refuseTruncatedSnapshot(cache cachedSearchSnapshot) error {
 	if partialFailuresTruncated(cache.Snapshot.Header.PartialFailures) {
 		return ErrTruncatedSnapshotNotCacheable
+	}
+	if partialFailuresRunDependent(cache.Snapshot.Header.PartialFailures) {
+		return ErrRunDependentSnapshotNotCacheable
 	}
 	return nil
 }
