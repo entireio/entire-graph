@@ -131,7 +131,8 @@ func resolveTreeLinks(links []gitutil.TreeLink, paths []string, ignores ignoreMa
 // directory and returns the repository-relative path, or "" when the target is
 // absolute or leaves the repository.
 func inTreeLinkTarget(link, target string) string {
-	target = strings.TrimSpace(target)
+	// The blob is the link target byte for byte; trimming it could name a
+	// different file.
 	if target == "" || strings.HasPrefix(target, "/") || strings.Contains(target, "\\") ||
 		strings.ContainsAny(target, "\x00\n") {
 		return ""
@@ -150,14 +151,17 @@ func inTreeLinkTarget(link, target string) string {
 // fails when HEAD no longer names commit, so the report never describes a
 // different revision than the index it accompanies.
 func CommittedSkipReport(ctx context.Context, repo, commit string, opts ProviderSnapshotOptions, failures []PartialFailure) (SkipReport, error) {
-	report, sc, err := committedSkips(ctx, repo, opts, failures, true)
+	skipped, sc, err := committedSkips(ctx, repo, opts, failures, true)
 	if sc.close != nil {
 		_ = sc.close()
 	}
-	if err == nil && commit != "" && sc.commit != commit {
+	if err != nil {
+		return SkipReport{}, err
+	}
+	if commit != "" && sc.commit != commit {
 		return SkipReport{}, fmt.Errorf("HEAD moved from %s to %s while the skip report was listed", commit, sc.commit)
 	}
-	return report, err
+	return newSkipReport(skipped, maxReportedSkippedPaths), nil
 }
 
 // maxSkippedMentions bounds how many skipped files a lookup miss names.
@@ -176,16 +180,17 @@ func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshot
 	// The cheap listing: no nested-repository walk and no shebang sniffing of
 	// every unrecognised file; only the files that contain the word are
 	// sniffed below.
-	report, sc, err := committedSkips(ctx, repo, opts, nil, false)
+	skipped, sc, err := committedSkips(ctx, repo, opts, nil, false)
 	if sc.close != nil {
 		defer sc.close()
 	}
 	if err != nil {
 		return nil, err
 	}
+	// Search every skipped file, not the capped list a report presents.
 	byPath := make(map[string]SkippedPath)
 	var files []string
-	for _, s := range report.Paths {
+	for _, s := range newSkipReport(skipped, 0).Paths {
 		switch s.Reason {
 		case SkipBuiltinDirectoryRule, SkipUnrecognizedExtension:
 			byPath[s.Path] = s
@@ -235,15 +240,15 @@ func mentionByte(b byte) bool {
 	return b == '_' || b == '$' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
 }
 
-func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptions, failures []PartialFailure, complete bool) (SkipReport, sourceContext, error) {
+func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptions, failures []PartialFailure, complete bool) ([]SkippedPath, sourceContext, error) {
 	opts.Worktree = false
 	opts.OnlyFiles = nil
 	sc, err := prepareSource(ctx, repo, opts)
 	if err != nil {
-		return SkipReport{}, sourceContext{}, err
+		return nil, sourceContext{}, err
 	}
 	if sc.commit == "" {
-		return SkipReport{}, sc, errors.New("skip report needs a committed HEAD")
+		return nil, sc, errors.New("skip report needs a committed HEAD")
 	}
 	skipped := append([]SkippedPath(nil), sc.skipped...)
 	if complete {
@@ -278,7 +283,7 @@ func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptio
 			skipped = append(skipped, SkippedPath{Path: failure.FilePath, Reason: SkipMinified, Detail: failure.Detail})
 		}
 	}
-	return newSkipReport(skipped), sc, nil
+	return skipped, sc, nil
 }
 
 // shebangRouted reports whether the provider would route path by its #! line,
@@ -298,7 +303,9 @@ func shebangRouted(sc sourceContext, path string) bool {
 // maxReportedSkippedPaths bounds the path list; Total and ByReason stay exact.
 const maxReportedSkippedPaths = 1000
 
-func newSkipReport(skipped []SkippedPath) SkipReport {
+// newSkipReport counts skipped paths once each and lists at most limit of
+// them in path order; zero lists every path.
+func newSkipReport(skipped []SkippedPath, limit int) SkipReport {
 	sort.SliceStable(skipped, func(i, j int) bool { return skipped[i].Path < skipped[j].Path })
 	report := SkipReport{ByReason: map[string]int{}, Paths: []SkippedPath{}}
 	seen := make(map[string]bool, len(skipped))
@@ -311,8 +318,8 @@ func newSkipReport(skipped []SkippedPath) SkipReport {
 		report.ByReason[s.Reason]++
 	}
 	report.Total = len(report.Paths)
-	if len(report.Paths) > maxReportedSkippedPaths {
-		report.Paths = report.Paths[:maxReportedSkippedPaths]
+	if limit > 0 && len(report.Paths) > limit {
+		report.Paths = report.Paths[:limit]
 		report.PathsTruncated = true
 	}
 	return report

@@ -3,12 +3,15 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
 )
 
 func skipFixture(t *testing.T) string {
@@ -249,5 +252,21 @@ func TestLookupMissNamesSkippedFiles(t *testing.T) {
 	// Control: a name that is indexed is answered without the note.
 	if text := runGraph(t, repo, "def", "--repo", repo, "--head", "Main"); strings.Contains(text, "the graph skips at HEAD") {
 		t.Fatalf("hit carried a skipped-file note:\n%s", text)
+	}
+}
+
+func TestHealthTextCapsSkippedPaths(t *testing.T) {
+	report := sem.SkipReport{Total: healthTextSkippedPaths + 7, ByReason: map[string]int{"unrecognized_extension": healthTextSkippedPaths + 7}}
+	for i := 0; i < healthTextSkippedPaths+7; i++ {
+		report.Paths = append(report.Paths, sem.SkippedPath{Path: fmt.Sprintf("asset%03d.bin", i), Reason: "unrecognized_extension"})
+	}
+	var out bytes.Buffer
+	if err := writeHealth(&out, indexResponse{SkippedPaths: report}, true, false); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if strings.Count(text, "(unrecognized_extension)") != healthTextSkippedPaths || !strings.Contains(text, "  7 more — run with --json for the list\n") ||
+		!strings.Contains(text, fmt.Sprintf("  Skipped paths: %d (unrecognized_extension: %d)", report.Total, report.Total)) {
+		t.Fatalf("health text did not cap the list:\n%s", text)
 	}
 }

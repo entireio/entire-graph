@@ -2946,11 +2946,13 @@ func (m ignoreMatcher) reincludesDescendantUnder(dir, rel string) bool {
 	for _, rule := range m.rules {
 		// Root-level rules the negation-prefix test below cannot place: an
 		// include rule, and a directory negation such as `!vendor/`.
+		// Each must name rel itself or something below it, never a parent.
 		if dir == "" && rule.namesDirectories() {
-			if rule.basenameOnly && rule.matchKind(rel, true) != ignoreNoMatch {
+			if rule.basenameOnly && rule.matchKind(rel, true) == ignoreSelfMatch {
 				return true
 			}
-			if !rule.basenameOnly && rule.mayMatchDescendant(rel) {
+			if prefix := literalPatternPrefix(rule.pattern); !rule.basenameOnly &&
+				(prefix == rel || strings.HasPrefix(prefix, rel+"/")) {
 				return true
 			}
 		}
@@ -3022,11 +3024,19 @@ func (m ignoreMatcher) reincludesPathUnder(dir, rel string) bool {
 	return false
 }
 
-// namesAncestorOf reports whether rule matches a directory that contains rel,
-// as `vendor/` does for vendor/x/v.go and `*.go` never does.
+// namesAncestorOf reports whether rule matches the vendored directory that
+// contains rel, or a directory below it: `vendor/` and `vendor/pkg/` do for
+// vendor/pkg/v.go, while `*.go`, and a parent such as `src/` for
+// src/vendor/x.go, do not.
 func (r ignoreRule) namesAncestorOf(rel string) bool {
+	vendored := false
 	for i := strings.IndexByte(rel, '/'); i >= 0; {
-		if r.matchKind(rel[:i], true) == ignoreSelfMatch {
+		dir := rel[:i]
+		if !vendored {
+			name := dir[strings.LastIndexByte(dir, '/')+1:]
+			vendored = vendoredScanDirName(dir, name, func(string) bool { return false })
+		}
+		if vendored && r.matchKind(dir, true) == ignoreSelfMatch {
 			return true
 		}
 		next := strings.IndexByte(rel[i+1:], '/')

@@ -387,7 +387,12 @@ func worktreeLinksMatch(ctx context.Context, repo, tree string, root *os.Root) b
 		}
 		target, err := root.Readlink(filepath.FromSlash(link.Path))
 		if err != nil {
-			return false
+			// With core.symlinks=false Git checks a link out as a small
+			// regular file holding the target.
+			target, err = readCheckedOutLink(root, link.Path)
+			if err != nil {
+				return false
+			}
 		}
 		h := sha1.New()
 		if len(link.Object) == sha256.Size*2 {
@@ -399,4 +404,21 @@ func worktreeLinksMatch(ctx context.Context, repo, tree string, root *os.Root) b
 		}
 	}
 	return true
+}
+
+// maxCheckedOutLinkBytes bounds the plain file a link is checked out as.
+const maxCheckedOutLinkBytes = 4096
+
+func readCheckedOutLink(root *os.Root, path string) (string, error) {
+	file, err := root.Open(filepath.FromSlash(path))
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxCheckedOutLinkBytes {
+		return "", fmt.Errorf("%s is not a checked-out link", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxCheckedOutLinkBytes+1))
+	return string(data), err
 }
