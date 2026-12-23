@@ -79,16 +79,57 @@ fn initializer(t: &[Token<'_>], mut i: usize, end: usize) -> Option<usize> {
     None
 }
 
+// Apex type lookup is case-insensitive, but evidence and emitted symbols
+// retain their source spelling. Ambiguous declarations shadow outer scopes.
+#[derive(Default)]
+pub(super) struct Types<'a>(HashMap<String, Option<&'a Symbol>>);
+
+impl<'a> Types<'a> {
+    pub(super) fn new(inv: &'a Inventory) -> Self {
+        let mut types = Self::default();
+        for s in inv
+            .files
+            .iter()
+            .filter(|f| f.language == "Apex")
+            .flat_map(|f| &f.symbols)
+            .filter(|s| is_type(s))
+        {
+            types.insert(s);
+        }
+        types
+    }
+
+    fn insert(&mut self, s: &'a Symbol) {
+        self.0
+            .entry(s.qualified_name.to_ascii_lowercase())
+            .and_modify(|v| *v = None)
+            .or_insert(Some(s));
+    }
+
+    pub(super) fn find(&self, mut owner: &str, name: &str) -> Option<&'a Symbol> {
+        if !name.contains('.') {
+            while !owner.is_empty() {
+                let key = format!("{owner}.{name}").to_ascii_lowercase();
+                if let Some(found) = self.0.get(&key) {
+                    return *found;
+                }
+                owner = owner.rsplit_once('.').map_or("", |p| p.0);
+            }
+        }
+        self.0.get(&name.to_ascii_lowercase()).copied().flatten()
+    }
+}
+
 pub(super) struct Index<'a> {
     full: bool,
-    names: HashMap<String, Option<&'a Symbol>>,
+    types: Types<'a>,
     members: HashMap<String, Option<&'a Symbol>>,
     methods: HashMap<(String, usize), Option<&'a Symbol>>,
 }
 
 impl<'a> Index<'a> {
     pub fn new(inv: &'a Inventory) -> Self {
-        let mut names = HashMap::new();
+        let mut types = Types::default();
         let mut members = HashMap::new();
         let mut methods = HashMap::new();
         for s in inv
@@ -97,6 +138,10 @@ impl<'a> Index<'a> {
             .filter(|f| f.language == "Apex")
             .flat_map(|f| &f.symbols)
         {
+            if is_type(s) {
+                types.insert(s);
+                continue;
+            }
             let name = s.qualified_name.to_ascii_lowercase();
             if s.kind == "method" {
                 if let Some(n) = declaration_arity(s) {
@@ -108,29 +153,20 @@ impl<'a> Index<'a> {
                 continue;
             }
             // A nested type and a field can share a case-folded spelling.
-            let table = if matches!(s.kind.as_str(), "field" | "property") {
-                &mut members
-            } else {
-                &mut names
-            };
-            table
+            if !matches!(s.kind.as_str(), "field" | "property") {
+                continue;
+            }
+            members
                 .entry(name)
                 .and_modify(|v| *v = None)
                 .or_insert(Some(s));
         }
         Self {
             methods,
-            names,
+            types,
             members,
             full: inv.full,
         }
-    }
-
-    fn lookup(&self, name: &str) -> Option<&'a Symbol> {
-        self.names
-            .get(&name.to_ascii_lowercase())
-            .copied()
-            .flatten()
     }
 
     pub fn resolve(&self, file: &File, emit: &mut dyn FnMut(Relation)) {
@@ -229,7 +265,7 @@ impl<'a> Index<'a> {
                             }
                             v.text = &qualified;
                             let name = self.type_at(owner, header, i - 1);
-                            let to = self.lookup(name).filter(|s| is_type(s));
+                            let to = self.types.find("", name);
                             add(relation, to, v);
                             if relation == "EXTENDS" {
                                 add("INHERITS", to, v);
@@ -339,7 +375,7 @@ impl<'a> Index<'a> {
                 continue;
             }
             if let Some(name) = self.constructed_type(owner, t, i) {
-                if let Some(to) = self.lookup(name).filter(|s| is_type(s)) {
+                if let Some(to) = self.types.find("", name) {
                     add("CONSTRUCTS", Some(to), v);
                 }
                 continue;
@@ -408,23 +444,13 @@ impl<'a> Index<'a> {
         'a: 's,
     {
         let start = Self::type_start(tokens, last);
-        if start == last {
-            let mut scope = owner;
-            while !scope.is_empty() {
-                let key = format!("{scope}.{}", tokens[last].text).to_ascii_lowercase();
-                match self.names.get(&key) {
-                    Some(Some(s)) if is_type(s) => return &s.qualified_name,
-                    Some(None) => return "",
-                    _ => {}
-                }
-                scope = scope.rsplit_once('.').map_or("", |(outer, _)| outer);
-            }
-            return tokens[last].text;
-        }
-        let name: String = tokens[start..=last].iter().map(|t| t.text).collect();
-        self.lookup(&name)
-            .filter(|s| is_type(s))
-            .map_or("", |s| s.qualified_name.as_str())
+        let target = if start == last {
+            self.types.find(owner, tokens[last].text)
+        } else {
+            let name: String = tokens[start..=last].iter().map(|t| t.text).collect();
+            self.types.find(owner, &name)
+        };
+        target.map_or("", |s| s.qualified_name.as_str())
     }
 
     fn member_type(&self, owner: &str, name: &str) -> Option<&'a str> {
@@ -572,6 +598,71 @@ mod tests {
                 });
                 assert_eq!(calls, [(expected, 2)], "{member}");
             }
+        }
+    }
+
+    #[test]
+    fn signature_types_preserve_spelling_and_resolve_in_the_apex_namespace() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, text) in [
+            ("Ledger.cls", "class Ledger {}"),
+            ("one/Shared.cls", "class Shared {}"),
+            ("two/Shared.cls", "class SHARED {}"),
+            (
+                "Outer.cls",
+                r#"class Outer {
+                class Ledger {}
+                public List<ledger> nested(Map<Id, LEDGER> input) { return null; }
+            }"#,
+            ),
+            (
+                "Api.cls",
+                r#"class Api {
+                public ledger echo(LEDGER input) { return input; }
+                public OUTER.ledger transform(List<outer.LEDGER> rows) {return null;}
+                public missing.ledger unknown(Shared input) {return null;}
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            inv.files[4].symbols[1].signature,
+            "public ledger echo(LEDGER input)"
+        );
+        let mut edges = Vec::new();
+        let symbols = || inv.files.iter().flat_map(|f| &f.symbols);
+        crate::edges::signature::resolve(&inv, &mut |r| {
+            let from = symbols().find(|s| s.id == r.from_id).unwrap();
+            let to = symbols().find(|s| s.id == r.to_id).unwrap();
+            edges.push((from.name.as_str(), r.kind, to.qualified_name.as_str()));
+        });
+        for kind in ["USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"] {
+            let mut targets = edges
+                .iter()
+                .filter(|e| e.1 == kind)
+                .map(|e| (e.0, e.2))
+                .collect::<Vec<_>>();
+            targets.sort();
+            assert_eq!(
+                targets,
+                [
+                    ("echo", "Ledger"),
+                    ("nested", "Outer.Ledger"),
+                    ("transform", "Outer.Ledger")
+                ],
+                "{kind}"
+            );
         }
     }
 
