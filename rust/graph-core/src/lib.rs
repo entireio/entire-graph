@@ -9,6 +9,7 @@ mod edges;
 mod fallback;
 mod hcl;
 mod inventory;
+mod legacy;
 mod model;
 mod provider;
 mod raw;
@@ -29,6 +30,7 @@ fn parse(file: &File) -> Parsed {
         file.content.as_slice(),
     );
     match l {
+        "COBOL" | "Fortran" => legacy::parse(file),
         "Svelte" | "Astro" => fallback::components::parse(file).0,
         "C" | "C++" => Parsed {
             entities: c::extract(s),
@@ -99,6 +101,7 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                     f.failures.extend(parsed.failures);
                     if !syntax_only {
                         f.module_sites = parsed.module_sites;
+                        f.legacy = parsed.legacy;
                         syntax::js_scopes::check_truncation(f);
                     }
                     warnings.extend(parsed.warnings);

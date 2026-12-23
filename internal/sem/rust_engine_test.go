@@ -129,6 +129,19 @@ func TestEngineSelection(t *testing.T) {
 			slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "IMPORTS") != wantRust {
 			t.Errorf("engine %q companion %q: expected PowerShell enabled=%t", test.engine, test.binary, wantRust)
 		}
+		for ext, lang := range map[string]string{
+			".cbl": "COBOL", ".cob": "COBOL", ".cobol": "COBOL", ".cpy": "COBOL",
+			".f": "Fortran", ".f90": "Fortran", ".f95": "Fortran", ".f03": "Fortran", ".f08": "Fortran",
+		} {
+			if Supported("source"+strings.ToUpper(ext)) != (wantRust || ext == ".cob") ||
+				slices.Contains(caps.SupportedFileExtensions, ext) != (wantRust || ext == ".cob") ||
+				slices.Contains(caps.SemanticLanguages, lang) != wantRust ||
+				slices.Contains(caps.InventoryOnlyLanguages, lang) != (!wantRust && lang == "COBOL") ||
+				slices.Contains(caps.RelationSupportByLanguage[lang], "CALLS") != wantRust ||
+				slices.Contains(caps.RelationSupportByLanguage[lang], "IMPORTS") != wantRust {
+				t.Errorf("engine %q companion %q: unexpected capabilities for %s", test.engine, test.binary, ext)
+			}
+		}
 		got, err := rustEnginePath()
 		if got != test.want || (err != nil) != test.invalid {
 			t.Errorf("engine %q companion %q resolved to %q, err=%v", test.engine, test.binary, got, err)

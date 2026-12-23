@@ -178,7 +178,9 @@ pub(crate) fn run() -> io::Result<()> {
             crate::fallback::components::view(f).apply(f);
         }
         if !syntax_only {
-            if f.language == "Solidity" {
+            if matches!(f.language.as_str(), "COBOL" | "Fortran") {
+                f.legacy = Some(crate::legacy::cached_references(f)?);
+            } else if f.language == "Solidity" {
                 // Import bindings and call sites are private to the AST walk,
                 // outside the provider's cached declaration metadata.
                 let parsed = crate::syntax::solidity::parse(&f.path, &f.content);

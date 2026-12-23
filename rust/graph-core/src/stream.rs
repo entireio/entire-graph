@@ -72,7 +72,7 @@ impl<W: Write> Stream<W> {
             schema_version: "1.6",
             provider: "entire-graph",
             provider_version: "dev",
-            identity_revision: "32",
+            identity_revision: "33",
             repo_root: &inv.root,
             repo_key: &inv.key,
             commit: &inv.commit,
@@ -424,6 +424,8 @@ fn tier(l: &str) -> &'static str {
             | "Verilog"
             | "SystemVerilog"
             | "YAML"
+            | "COBOL"
+            | "Fortran"
             | "Markdown"
             | "Rust"
             | "Python"

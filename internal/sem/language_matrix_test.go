@@ -141,6 +141,7 @@ var languageMatrix = []languageFixture{
 // the language under test is not exercised at all.
 var languageMatrixLanguages = map[string]string{
 	"apex": "Apex", "astro": "Astro", "svelte": "Svelte",
+	"cobol": "COBOL", "fortran": "Fortran",
 	"bash": "Bash", "c": "C", "clojure": "Clojure", "clojurescript": "ClojureScript",
 	"cpp": "C++", "csharp": "C#", "cue": "CUE", "dart": "Dart", "elixir": "Elixir",
 	"erlang": "Erlang", "fsharp": "F#", "go": "Go", "groovy": "Groovy", "haskell": "Haskell",
@@ -164,6 +165,10 @@ func engineLanguageMatrix() []languageFixture {
 			dir: "xaml", symbols: []string{"document:View", "method:OnClick"}, relations: []string{"DEFINES", "USES_TYPE", "CALLS"},
 		}, languageFixture{
 			dir: "msbuild", symbols: []string{"solution:App", "project:App", "project:Library"}, relations: []string{"DEFINES", "IMPORTS"},
+		}, languageFixture{
+			dir: "cobol", symbols: []string{"program:LEDGER", "section:MAIN", "paragraph:POST-ENTRY", "program:CHECKER", "copybook:ENTRY"}, relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
+		}, languageFixture{
+			dir: "fortran", symbols: []string{"module:ledger", "program:main", "subroutine:post", "function:amount", "type:entry", "interface:check", "subroutine:audit"}, relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
 		}, languageFixture{
 			dir: "common-lisp", symbols: []string{"package:ledger", "function:add", "macro:twice", "generic:total", "method:total", "class:account", "struct:entry", "system:ledger", "function:double", "function:report"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
 		}, languageFixture{
@@ -416,6 +421,8 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		}
 		if !RustEngineEnabled() {
 			if tier.heading == "## Semantic Languages" {
+				delete(documented, "COBOL")
+				delete(documented, "Fortran")
 				delete(documented, "Visual Basic .NET")
 				delete(documented, "MSBuild Project")
 				delete(documented, "XAML")
@@ -436,6 +443,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 			} else {
 				documented["Visual Basic .NET"], documented["MSBuild Project"] = true, true
 				documented["Astro"], documented["Svelte"] = true, true
+				documented["COBOL"] = true
 				documented["Markdown"] = true
 				documented["Solidity"] = true
 				documented["Common Lisp"], documented["GDScript"], documented["DM"] = true, true, true

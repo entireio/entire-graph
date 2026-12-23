@@ -179,7 +179,7 @@ func TestImpactNonCodeMention(t *testing.T) {
 		"docker": "Dockerfile",
 	}
 	header := sem.SnapshotHeader{LanguageTiers: map[string]string{
-		"Svelte": "semantic", "Astro": "inventory-only", "Dockerfile": "inventory-only",
+		"Svelte": "semantic", "Astro": "inventory-only", "Dockerfile": "inventory-only", "COBOL": "inventory-only",
 	}}
 	cases := []struct {
 		name       string
@@ -193,7 +193,7 @@ func TestImpactNonCodeMention(t *testing.T) {
 		{name: "name_only on a recorded fixture", resolution: "name_only", path: "testdata/case.json", id: "md", want: true},
 		{name: "resolved on markdown is not a mention", resolution: "import_resolved", path: "DESIGN.md", id: "md", want: false},
 		{name: "name_only between source files is a real edge", resolution: "name_only", path: "src/a.go", id: "go", want: false},
-		{name: "name_only on an inventory-only language", resolution: "name_only", path: "src/legacy.cbl", id: "cobol", want: true},
+		{name: "name_only on an inventory-only language", resolution: "name_only", path: "src/legacy.cob", id: "cobol", want: true},
 		{name: "semantic component caller", resolution: "name_only", path: "Panel.svelte", id: "svelte", want: false},
 		{name: "inventory component mention", resolution: "name_only", path: "Page.astro", id: "astro", want: true},
 		{name: "Dockerfile retains its config edges", resolution: "name_only", path: "Dockerfile", id: "docker", want: false},
@@ -241,8 +241,8 @@ func TestNonProgramTextPathAndInventoryOnlyLanguage(t *testing.T) {
 		}
 	}
 	var header sem.SnapshotHeader
-	if !header.InventoryOnlyLanguage("COBOL") {
-		t.Fatalf("COBOL should be inventory-only")
+	if got, want := header.InventoryOnlyLanguage("COBOL"), !sem.RustEngineEnabled(); got != want {
+		t.Fatalf("COBOL inventory status without tiers = %t, want %t", got, want)
 	}
 	for _, language := range []string{"Go", "TypeScript", "Markdown", ""} {
 		if header.InventoryOnlyLanguage(language) {

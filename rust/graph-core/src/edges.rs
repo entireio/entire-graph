@@ -39,7 +39,7 @@ mod type_imports;
 mod verilog;
 mod vue;
 
-fn resolved_call(
+pub(crate) fn resolved_call(
     from: &Symbol,
     to: &Symbol,
     confidence: f64,
@@ -196,6 +196,7 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    crate::legacy::resolve(inv, emit);
     crate::dotnet::resolve(inv, emit);
     crate::fallback::scripts::resolve(inv, emit);
     verilog::resolve(inv, emit);

@@ -14,13 +14,13 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 191 languages and filetypes, including
-55 semantic and 136 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, Common Lisp, GDScript, Markdown, MSBuild Project, Razor,
+The default Rust engine supports 192 languages and filetypes, including
+57 semantic and 135 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, COBOL, Common Lisp, GDScript, Markdown, MSBuild Project, Razor,
 Solidity, Svelte and Visual Basic .NET move to inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
-and omits Apex, Go Module, Liquid, PowerShell, Robot Framework, SystemVerilog,
-Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
+and omits Apex, Fortran, Go Module, Liquid, PowerShell, Robot Framework,
+SystemVerilog, Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
 for the Go engine.
 
 ## Semantic Languages
@@ -32,6 +32,7 @@ for the Go engine.
 - C
 - C#
 - C++
+- COBOL
 - CUE
 - Clojure
 - ClojureScript
@@ -41,6 +42,7 @@ for the Go engine.
 - Elixir
 - Erlang
 - F#
+- Fortran
 - GDScript
 - Go
 - Groovy
@@ -273,6 +275,28 @@ Rust engine requires a recognized Robot Framework section header.
 All four parsers resolve direct calls in fast and full profiles. Dynamic
 dispatch, generated names and runtime path expressions can remain unresolved.
 
+## COBOL and Fortran
+
+The default Rust engine indexes both languages. The legacy Go engine
+inventories `.cob` files and reports `.f90` as unsupported.
+
+COBOL (`.cbl`, `.cob`, `.cobol`, `.cpy`) indexes programs, procedure sections,
+paragraphs and copybooks. `COPY` imports a matching copybook file. A literal
+`CALL` resolves by program ID, and `PERFORM` by section or paragraph in the
+current program. These statements can span multiple lines. Calls through data
+names, preprocessor dialects and embedded SQL are outside the scanner's scope.
+
+Fortran supports fixed form (`.f`) and free form (`.f90`, `.f95`, `.f03`, `.f08`),
+including uppercase extensions. Symbols include programs, modules, submodules,
+subroutines, functions, separate module procedures, block data units, derived
+types and interfaces. An unnamed main program or block data unit appears as
+`anonymous`. Generic interface names like `operator(.plus.)` appear as
+`operator(plus)` so the dots do not split a qualified name. The signature
+preserves the original spelling. `use` imports a module symbol. Procedure calls
+respect enclosing scopes, `only` lists, renames and public re-exports through
+other modules. Both scanners match names without regard to case and leave
+ambiguous calls unresolved.
+
 ## Visual Basic .NET, XAML and MSBuild
 
 The default Rust engine analyzes these .NET formats. The host selects
@@ -326,7 +350,6 @@ The Go engine uses these files only to resolve imports.
 - Brainfuck
 - Bundler
 - CMake
-- COBOL
 - CSS
 - Cabal
 - Ceylon

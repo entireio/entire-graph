@@ -13796,8 +13796,8 @@ func TestBuildProviderSnapshotMissingIncludeFileFailsClosed(t *testing.T) {
 func TestBuildProviderSnapshotIgnoredUnsupportedFilesDoNotProduceFailures(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, ".gitignore", "ignored/\n")
-	writeFile(t, repo, "ignored/Unsupported.f90", "subroutine ignored\nend subroutine ignored\n")
-	writeFile(t, repo, "Visible.f90", "subroutine visible\nend subroutine visible\n")
+	writeFile(t, repo, "ignored/Unsupported.for", "subroutine ignored\nend subroutine ignored\n")
+	writeFile(t, repo, "Visible.for", "subroutine visible\nend subroutine visible\n")
 
 	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", ProviderSnapshotOptions{
 		Worktree: true,
@@ -13808,10 +13808,10 @@ func TestBuildProviderSnapshotIgnoredUnsupportedFilesDoNotProduceFailures(t *tes
 
 	var sawVisibleFailure bool
 	for _, failure := range snapshot.Header.PartialFailures {
-		if failure.FilePath == "ignored/Unsupported.f90" {
+		if failure.FilePath == "ignored/Unsupported.for" {
 			t.Fatalf("ignored unsupported file produced a partial failure: %#v", snapshot.Header.PartialFailures)
 		}
-		if failure.FilePath == "Visible.f90" && failure.Code == "E_UNSUPPORTED_LANGUAGE" {
+		if failure.FilePath == "Visible.for" && failure.Code == "E_UNSUPPORTED_LANGUAGE" {
 			sawVisibleFailure = true
 		}
 	}
@@ -13926,7 +13926,7 @@ func TestBuildProviderSnapshotFallsBackWithoutSupportedRemote(t *testing.T) {
 func TestBuildProviderSnapshotReportsUnsupportedSourceFiles(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Supported.py", "def validate_token(token):\n    return bool(token)\n")
-	writeFile(t, repo, "Unsupported.f90", "subroutine unsupported\nend subroutine unsupported\n")
+	writeFile(t, repo, "Unsupported.for", "subroutine unsupported\nend subroutine unsupported\n")
 
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
@@ -13935,7 +13935,7 @@ func TestBuildProviderSnapshotReportsUnsupportedSourceFiles(t *testing.T) {
 
 	var found bool
 	for _, failure := range snapshot.Header.PartialFailures {
-		if failure.Code == "E_UNSUPPORTED_LANGUAGE" && failure.FilePath == "Unsupported.f90" {
+		if failure.Code == "E_UNSUPPORTED_LANGUAGE" && failure.FilePath == "Unsupported.for" {
 			found = true
 		}
 	}
