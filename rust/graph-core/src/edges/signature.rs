@@ -263,7 +263,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 } else {
                     qualified(
                         &s.signature,
-                        matches!(f.language.as_str(), "Java" | "Swift"),
+                        matches!(f.language.as_str(), "Java" | "C#" | "Swift"),
                         bindings,
                     )
                 };

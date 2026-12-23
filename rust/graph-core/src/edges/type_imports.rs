@@ -354,8 +354,10 @@ impl<'a> Index<'a> {
                 );
             }
             if !scope.opened.is_empty() || !scope.namespace.is_empty() {
+                // An indexed top-level name without a prefix belongs to
+                // the global namespace. A missing index entry is distinct.
                 let in_ns =
-                    |s: &'s Symbol| path(s).and_then(|p| p.rsplit_once('.').map(|(ns, _)| ns));
+                    |s: &'s Symbol| path(s).map(|p| p.rsplit_once('.').map_or("", |(ns, _)| ns));
                 let same = candidates
                     .clone()
                     .filter(|s| in_ns(s) == Some(&scope.namespace));

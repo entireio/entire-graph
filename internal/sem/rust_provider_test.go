@@ -196,31 +196,49 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 				assertRustSnapshotParity(t, repo, opts)
 				return
 			}
-			goStream := snapshotParityStream(t, repo, opts, "go")
-			rustStream := snapshotParityStream(t, repo, opts, "rust")
-			compareSnapshotStreams(t, checkMainAnnotations(t, repo, "go", goStream), checkMainAnnotations(t, repo, "rust", rustStream))
+			// Go resolves both Python annotations by file-wide name matches.
+			// Rust uses the import visible at the header and excludes the
+			// unrelated ExternalMailer class imported from third_party.
+			prefix := "local/" + filepath.Base(repo) + ":Python:"
+			targets := map[signatureEdge]signatureTargets{}
+			for _, kind := range []string{"USES_TYPE", "PARAM_TYPE"} {
+				targets[signatureEdge{prefix + "annotated.py:method:Annotated.__init__", kind}] = signatureTargets{
+					goTarget:   prefix + "backup.py:class:Mailer",
+					rustTarget: prefix + "primary.py:class:Mailer",
+				}
+				targets[signatureEdge{prefix + "service.py:method:Service.__init__", kind}] = signatureTargets{
+					goTarget: prefix + "unrelated.py:class:ExternalMailer",
+				}
+			}
+			assertSignatureParity(t, repo, opts, targets)
 		})
 	}
 }
 
-// The Go engine resolves both Python annotations by file-wide name matches.
-// Rust uses the import visible at the header and excludes the unrelated
-// ExternalMailer class. Check each engine's actual edges and count totals
-// independently, then compare the remaining records in their original order.
-func checkMainAnnotations(t *testing.T, repo, engine string, stream []byte) []byte {
+// Each specified edge must have exactly one match to the named target.
+// An empty target requires the edge to be absent for that engine.
+type signatureEdge struct{ source, kind string }
+type signatureTargets struct{ goTarget, rustTarget string }
+
+func assertSignatureParity(t *testing.T, repo string, opts ProviderSnapshotOptions, targets map[signatureEdge]signatureTargets) {
 	t.Helper()
-	prefix := "local/" + filepath.Base(repo) + ":Python:"
-	annotated := prefix + "annotated.py:method:Annotated.__init__"
-	service := prefix + "service.py:method:Service.__init__"
-	want := map[string]string{}
-	for _, kind := range []string{"USES_TYPE", "PARAM_TYPE"} {
-		switch engine {
-		case "go":
-			want[annotated+kind] = prefix + "backup.py:class:Mailer"
-			want[service+kind] = prefix + "unrelated.py:class:ExternalMailer"
-		case "rust":
-			want[annotated+kind] = prefix + "primary.py:class:Mailer"
-			// Service imports ExternalMailer from third_party. No local edge.
+	goStream := snapshotParityStream(t, repo, opts, "go")
+	rustStream := snapshotParityStream(t, repo, opts, "rust")
+	compareSnapshotStreams(t, checkAnnotations(t, "go", goStream, targets), checkAnnotations(t, "rust", rustStream, targets))
+}
+
+// Check each engine's actual edges and count totals independently, then
+// compare the remaining records in their original order.
+func checkAnnotations(t *testing.T, engine string, stream []byte, targets map[signatureEdge]signatureTargets) []byte {
+	t.Helper()
+	want := map[signatureEdge]string{}
+	for edge, pair := range targets {
+		target := pair.goTarget
+		if engine == "rust" {
+			target = pair.rustTarget
+		}
+		if target != "" {
+			want[edge] = target
 		}
 	}
 	var rest bytes.Buffer
@@ -241,8 +259,8 @@ func checkMainAnnotations(t *testing.T, repo, engine string, stream []byte) []by
 		case "relation":
 			counts[row.Type]++
 			total++
-			if (row.Type == "PARAM_TYPE" || row.Type == "USES_TYPE") && (row.FromID == annotated || row.FromID == service) {
-				key := row.FromID + row.Type
+			key := signatureEdge{row.FromID, row.Type}
+			if _, ok := targets[key]; ok {
 				if target, ok := want[key]; !ok || target != row.ToID {
 					t.Fatalf("%s: unexpected annotation %s, expected target %q", engine, line, target)
 				}
