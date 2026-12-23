@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "b5d39d227211",
+  "strategy": "manual-commit",
+  "branch": "codex/3454-risk-not-assessed",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/neighbors.go",
+    "internal/cli/risk_scope_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b5/d39d227211/0/metadata.json",
+      "transcript": "/b5/d39d227211/0/full.jsonl",
+      "compact_transcript": "/b5/d39d227211/0/transcript.jsonl",
+      "content_hash": "/b5/d39d227211/0/content_hash.txt",
+      "prompt": "/b5/d39d227211/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 47,
+    "cache_creation_tokens": 77736,
+    "cache_read_tokens": 1546748,
+    "output_tokens": 11234,
+    "api_call_count": 24
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "b33a77fa86b0fca386f468715cf656d66682b06a"
+  ]
+}
