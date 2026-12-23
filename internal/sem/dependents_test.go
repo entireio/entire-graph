@@ -1029,3 +1029,39 @@ func TestBuildReferenceIndexBudgetRejectsBufferedResults(t *testing.T) {
 		t.Fatalf("warnings = %#v, want %#v", warnings, want)
 	}
 }
+
+// TestAddDependentCountsStaysWithinLanguageFamily pins that a dependent count
+// only includes references that could resolve to the changed entity. A Rust
+// parse() and a TypeScript parse() share a short name, not a caller: the TS
+// importers must not inflate the Rust count, and the Rust caller must not
+// inflate the TypeScript one. JavaScript and TypeScript are one family, so a
+// JS importer still counts toward the TS function.
+func TestAddDependentCountsStaysWithinLanguageFamily(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	write(t, repo, "src/lib.rs", "pub fn parse(input: &str) -> usize {\n    input.len()\n}\n\npub fn run() -> usize {\n    parse(\"x\")\n}\n")
+	write(t, repo, "web/parse.ts", "export function parse(s: string): number {\n  return s.length;\n}\n")
+	for _, name := range []string{"a", "b", "c"} {
+		write(t, repo, "web/"+name+".ts", "import { parse } from \"./parse\";\n\nexport function "+name+"(): number {\n  return parse(\""+name+"\");\n}\n")
+	}
+	write(t, repo, "web/d.js", "import { parse } from \"./parse\";\n\nexport function d() {\n  return parse(\"d\");\n}\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "initial")
+	head := rev(t, repo, "HEAD")
+
+	result := Result{Files: []FileChange{
+		{Path: "src/lib.rs", Language: "Rust", Changes: []EntityChange{{Type: "body_changed", Kind: "function", Name: "parse"}}},
+		{Path: "web/parse.ts", Language: "TypeScript", Changes: []EntityChange{{Type: "body_changed", Kind: "function", Name: "parse"}}},
+	}}
+	if err := addDependentCounts(context.Background(), repo, head, &result); err != nil {
+		t.Fatal(err)
+	}
+	if got := result.Files[0].Changes[0].DependentsCount; got != 1 {
+		t.Fatalf("Rust parse dependents = %d, want 1 (run only, no TypeScript or JavaScript importers)", got)
+	}
+	if got := result.Files[1].Changes[0].DependentsCount; got != 4 {
+		t.Fatalf("TypeScript parse dependents = %d, want 4 (a, b, c and the JavaScript d, not the Rust run)", got)
+	}
+}

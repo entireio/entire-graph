@@ -7,6 +7,7 @@ import (
 	"math"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -158,6 +159,14 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		}
 	}
 	policyWarnings := indexPolicyChangeWarnings(policySource, basePolicy)
+	admit := func(files []gitutil.ChangedFile) []gitutil.ChangedFile {
+		return admitChangedFiles(slices.Clone(files), basePolicy, headPolicy)
+	}
+	filterWarnings, err := pathFilterNoMatchWarnings(ctx, repo, objectRepo, pinnedBase, pinnedHead, base, head, paths, changed, admit, overBudget)
+	if err != nil {
+		return Result{}, err
+	}
+	policyWarnings = append(policyWarnings, filterWarnings...)
 	changed = admitChangedFiles(changed, basePolicy, headPolicy)
 	emitProgress("parse", 0, len(changed))
 	parser, err := newChangeParser(ctx, deadline)
@@ -1553,6 +1562,94 @@ var indexPolicyPathspecs = []string{":(top)*.gitignore", ":(top)*" + graphIgnore
 func isIndexPolicyFile(rel string) bool {
 	name := path.Base(filepath.ToSlash(rel))
 	return name == graphIgnoreFileName || name == ".gitignore"
+}
+
+// PathFilterNoMatchCode marks a diff path filter that matched no changed file the graph
+// indexes in the range: either no file changed there at all, or every one that did is excluded
+// by .graphignore or the vendored-tree rule.
+const PathFilterNoMatchCode = "W_PATH_FILTER_NO_MATCH"
+
+// pathFilterNoMatchWarnings reports each path filter that matches no file changed between the
+// pinned trees, or only files that admit drops. changed is what Git reported for all of paths
+// together, before the index policy. A single filter needs no second query, and neither does a
+// literal path that names a changed file or one of its directories. The other filters each cost
+// one Git query, so they stop when the budget runs out: a filter left unchecked gets no warning.
+func pathFilterNoMatchWarnings(
+	ctx context.Context,
+	repo, objectRepo, pinnedBase, pinnedHead, base, head string,
+	paths []string,
+	changed []gitutil.ChangedFile,
+	admit func([]gitutil.ChangedFile) []gitutil.ChangedFile,
+	overBudget func() bool,
+) ([]ProviderWarning, error) {
+	// Changed names are relative to objectRepo and filters to repo, so a literal filter can be
+	// compared with them only when the two are the same directory.
+	literalFrame := sameAbsoluteDirectory(repo, objectRepo)
+	var warnings []ProviderWarning
+	for _, filter := range paths {
+		files := changed
+		if len(paths) > 1 && len(changed) != 0 {
+			files = nil
+			if literalFrame {
+				files = changedFilesUnderLiteralPath(changed, filter)
+			}
+			if len(files) == 0 {
+				if overBudget() {
+					continue
+				}
+				var err error
+				files, err = gitutil.ChangedFiles(ctx, repo, pinnedBase, pinnedHead, []string{filter})
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		switch {
+		case len(files) == 0:
+			warnings = append(warnings, ProviderWarning{
+				Code:                 PathFilterNoMatchCode,
+				Severity:             "warning",
+				EffectOnCompleteness: "none: the filter contributes nothing to this result; check it for a typo before reading the result as no change",
+				Detail:               fmt.Sprintf("path filter %q matched no file changed between %s and %s", filter, base, head),
+			})
+		case len(admit(files)) == 0:
+			warnings = append(warnings, ProviderWarning{
+				Code:                 PathFilterNoMatchCode,
+				Severity:             "warning",
+				EffectOnCompleteness: "none: the graph does not index the files this filter matched, so their changes are not in this result",
+				Detail: fmt.Sprintf("path filter %q matched %d file(s) changed between %s and %s, all excluded from the graph by .graphignore or the vendored-tree rule",
+					filter, len(files), base, head),
+			})
+		}
+	}
+	return warnings, nil
+}
+
+// changedFilesUnderLiteralPath returns the changed files that filter names or contains, when
+// filter is a plain relative path that Git would match the same way: no pathspec magic, no glob
+// character, and already in clean form. Any other filter returns nil, as does a literal one that
+// matches nothing, and the caller asks Git.
+func changedFilesUnderLiteralPath(changed []gitutil.ChangedFile, filter string) []gitutil.ChangedFile {
+	if filter == "" || filter == "." || strings.HasPrefix(filter, ":") || strings.ContainsAny(filter, "*?[\\") ||
+		path.IsAbs(filter) || path.Clean(filter) != filter || strings.HasPrefix(filter, "../") || filter == ".." {
+		return nil
+	}
+	under := func(name string) bool {
+		return name == filter || strings.HasPrefix(name, filter+"/")
+	}
+	var files []gitutil.ChangedFile
+	for _, file := range changed {
+		if under(file.Path) || (file.OldPath != "" && under(file.OldPath)) {
+			files = append(files, file)
+		}
+	}
+	return files
+}
+
+func sameAbsoluteDirectory(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && absA == absB
 }
 
 func indexPolicyChangedWarning(rel string) ProviderWarning {

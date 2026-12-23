@@ -245,6 +245,45 @@ auto-generated notes on
   `override.tf` and `*_override.tf` files do not count as declarations, and a
   module whose `source` an override replaces links to no child module.
 
+- `diff A B` now compares the two revisions, as `--base A --head B` does.
+  It used to read them as path filters that matched nothing, and printed
+  "No semantic entity changes detected" with exit 0. A positional argument
+  that names no path, such as an unknown revision, is now an error that
+  points to `--base` and `--head`. A filter after `--` that matches no file
+  changed in the range, or only files excluded by `.graphignore` or the
+  vendored-tree rule, gets a `W_PATH_FILTER_NO_MATCH` warning.
+
+- `risk` no longer prints a risk level when it had nothing to judge. An
+  empty range, or a change whose entities are all in languages Graph only
+  inventories (CoffeeScript or CSS, for example), reports `NOT ASSESSED` with
+  the reason. JSON reports `overall_risk: "not_assessed"` and
+  `not_assessed_reason`. A mixed change is judged on its analyzable entities,
+  and `entities_not_assessed` counts the rest. A range that changes only files
+  Graph has no parser for says how many it skipped. `risk` also accepts a
+  `BASE..HEAD` range. JSON consumers that switch on `overall_risk` must
+  handle the new `not_assessed` value; `format_version` stays 1 because the
+  report only gains a value and fields.
+- Tests are no longer counted as callers. `risk` reports them as
+  `test_callers` and recommends their files, but they do not raise the level:
+  `direct_callers` and `transitive_callers` now count production callers only,
+  and the direct test callers the graph resolves are discounted from the
+  short-name dependent count `risk` classifies by.
+  `neighbors` lists them under `Test callers` (marked `[test]` in its
+  byte-limited agent form), `impact` under `Tests`, and both drop them with
+  `--exclude-tests`. JSON endpoints carry `test: true`.
+  Rust functions inside a `#[cfg(test)]` module (or the module an inner
+  `#![cfg(test)]` sits in) and files named `*_tests.rs` or `*_test.rs` are now
+  test code, whatever they call. In the full profile
+  each function in such a module gets a `TESTS` edge to its file: `test_scope`
+  evidence for a `#[test]`-style function, `test_support` for any other, such
+  as a setup helper. A test also gets `test_scope` `TESTS` edges to the code
+  it calls through resolved calls. A test that reaches a symbol only through a
+  helper is a test caller, and the helper is listed under `Test helpers`
+  (`test_support: true` in JSON), never as a test to run.
+- `diff` dependent counts only include references from the changed entity's
+  language family. A TypeScript `parse()` no longer counts as a dependent of a
+  Rust `parse()`.
+
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls
   to functions that share a method’s name and constructors captured by
