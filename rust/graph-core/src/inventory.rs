@@ -270,6 +270,9 @@ fn failure(path: &str, code: &str, detail: String) -> Diagnostic {
 // A Flux resource can share a filename with a Kustomize overlay. Only the
 // combination of its top-level API group and kind switches the grammar.
 pub(crate) fn classify_content<'a>(language: &'a str, data: &[u8]) -> &'a str {
+    if language == "V" && crate::syntax::verilog::is_hdl(data) {
+        return "Verilog";
+    }
     if language == "Kustomize"
         && data.split(|b| *b == b'\n').any(|line| {
             line.starts_with(b"apiVersion:")

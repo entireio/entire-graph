@@ -29,6 +29,7 @@ mod ocaml;
 pub(crate) mod services;
 pub(crate) mod signature;
 mod swift_exposure;
+mod verilog;
 mod vue;
 
 fn resolved_call(
@@ -163,6 +164,7 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    verilog::resolve(inv, emit);
     let modules = modules::Modules::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
@@ -275,7 +277,7 @@ pub fn resolve_masked(
         if index_file > 0 {
             pending.flush(index_file - 1, emit);
         }
-        if f.skip {
+        if f.skip || matches!(f.language.as_str(), "Verilog" | "SystemVerilog") {
             continue;
         }
         let source = String::from_utf8_lossy(&f.content);

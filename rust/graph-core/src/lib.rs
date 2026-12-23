@@ -32,6 +32,7 @@ fn parse(file: &File) -> Parsed {
         },
         "Go" | "JavaScript" | "TypeScript" | "Python" | "Rust" | "Bash" | "Objective-C"
         | "Ruby" | "Perl" => syntax::parse(p, l, s),
+        "Verilog" | "SystemVerilog" => syntax::verilog::parse(file),
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         l if syntax::supports(l) => syntax::parse(p, l, s),

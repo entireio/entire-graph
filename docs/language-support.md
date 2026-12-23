@@ -13,7 +13,7 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts:
+Default Go engine counts:
 
 - Supported language/filetype names: 185
 - Semantic languages: 37
@@ -84,6 +84,24 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
+
+## Additional Semantic Languages in the Rust Preview
+
+- SystemVerilog
+- Verilog
+
+With a valid Rust companion selected, `.sv` and `.svh` select SystemVerilog
+and `.vh` selects Verilog. The shared `.v` extension retains the V inventory
+unless the source contains HDL syntax such as a module header with a port
+list or semicolon. The default Go engine continues to inventory `.v` as V.
+
+The structural parser recognizes modules, interfaces, packages, classes,
+functions and tasks. `CONSTRUCTS` links a module to its instantiated module
+or interface. `IMPORTS` links includes to repository files and package imports
+to packages. `CALLS` covers functions and tasks, including package-qualified
+calls. `EXTENDS` links a class to its base. Resolution skips ambiguous targets.
+The parser checks declaration boundaries and delimiters without expanding
+macros, evaluating parameters or elaborating generate blocks.
 
 ## Inventory-Only Languages
 

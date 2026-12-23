@@ -173,6 +173,8 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".twig" => Some("Twig"),
         ".ts" | ".tsx" => Some("TypeScript"),
         ".v" => Some("V"),
+        ".vh" => Some("Verilog"),
+        ".sv" | ".svh" => Some("SystemVerilog"),
         ".vcl" => Some("VCL"),
         ".vhdl" => Some("VHDL"),
         ".vala" => Some("Vala"),

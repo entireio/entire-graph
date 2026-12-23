@@ -38,10 +38,16 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         let path = String::from_utf8_lossy(&field(&mut input, 4 << 20)?).into_owned();
         let language = String::from_utf8(field(&mut input, 64)?)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let content = field(&mut input, 4 << 20)?;
+        let language = if language == "V" && path.to_ascii_lowercase().ends_with(".v") {
+            crate::inventory::classify_content(&language, &content).to_owned()
+        } else {
+            language
+        };
         let file = File {
             path,
             language,
-            content: field(&mut input, 4 << 20)?, // maxDiffFileBytes
+            content, // maxDiffFileBytes
             ..Default::default()
         };
         // Raw changes always need the full grammar, including C/C++.

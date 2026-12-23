@@ -3904,6 +3904,13 @@ func looksLikeCPlusPlusHeader(content string) bool {
 		strings.Contains(content, "::")
 }
 
+// .v starts as V. The Rust companion checks source before assigning Verilog.
+var rustHDLExtensions = map[string]languageSpec{
+	".vh":  {language: "Verilog"},
+	".sv":  {language: "SystemVerilog"},
+	".svh": {language: "SystemVerilog"},
+}
+
 func languageForPath(path string) (languageSpec, bool) {
 	base := strings.ToLower(filepath.Base(path))
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
@@ -3919,6 +3926,9 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
+	if spec, ok := rustHDLExtensions[ext]; ok && RustEngineEnabled() {
+		return spec, true
+	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true
 	}
