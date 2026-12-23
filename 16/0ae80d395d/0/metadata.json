@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "160ae80d395d",
+  "session_id": "01a2a111-5553-7ac2-8d9b-9d36dea59f5c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T18:12:06.590342Z",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/provider_test.go",
+    "internal/sem/verilog_test.go"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "previous_checkpoint_id": "cf7459b718e6",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 17190,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5187954,
+    "output_tokens": 4060,
+    "api_call_count": 24,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 1782,
+    "layers": {
+      "betterleaks": 36,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1746,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  }
+}
