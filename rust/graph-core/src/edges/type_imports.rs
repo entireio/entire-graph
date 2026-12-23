@@ -611,6 +611,21 @@ impl<'a> Index<'a> {
                         prefix.strip_suffix('.')
                     }
                 };
+                // For Group.Item inside Outer, look for Outer.Group.Item
+                // before Group.Item in the namespace or a using directive.
+                // The owner path includes nested and partial declarations.
+                if csharp && spelling.contains('.') {
+                    let mut owner = from
+                        .and_then(|s| self.names.get(s.container_id.as_str()))
+                        .map(String::as_str);
+                    while let Some(prefix) = owner.filter(|p| *p != scope.namespace) {
+                        let nested = candidates.clone().filter(|s| in_ns(s) == Some(prefix));
+                        if nested.clone().next().is_some() {
+                            return self.scoped_target(file, nested);
+                        }
+                        owner = prefix.rsplit_once('.').map(|(parent, _)| parent);
+                    }
+                }
                 let mut active = scopes
                     .iter()
                     .rev()
