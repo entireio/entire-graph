@@ -17,8 +17,8 @@ struct Config {
     references: Option<Vec<String>>,
     // The sources the config lists through files, include and exclude.
     files: Vec<String>,
-    include: Option<regex::Regex>,
-    exclude: Option<regex::Regex>,
+    include: Option<Globs>,
+    exclude: Option<Globs>,
     // Configs in the extends chain whose content is not valid JSONC.
     unreadable: Vec<String>,
 }
@@ -103,36 +103,132 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-// One regular expression for repository-relative tsconfig file patterns.
-// A last segment without a wildcard or a dot names a directory.
-fn globs<'a>(patterns: impl Iterator<Item = &'a str>) -> Option<regex::Regex> {
-    let mut alternatives = Vec::new();
+// Repository-relative tsconfig file patterns, matched as TypeScript's
+// getSubPatternFromSpec does on a case-sensitive file system: include
+// patterns use its files matcher and exclude patterns its exclude matcher.
+#[derive(Debug)]
+struct Globs {
+    patterns: Vec<Vec<String>>,
+    exclude: bool,
+}
+
+// Directories an include wildcard never enters.
+const IMPLICIT_EXCLUDES: [&str; 3] = ["node_modules", "bower_components", "jspm_packages"];
+
+fn globs<'a>(patterns: impl Iterator<Item = &'a str>, exclude: bool) -> Option<Globs> {
+    let mut list = Vec::new();
     for pattern in patterns.filter(|p| !p.is_empty()) {
-        let mut re = String::new();
-        let mut rest = pattern;
-        while let Some(c) = rest.chars().next() {
-            if let Some(tail) = rest.strip_prefix("**/") {
-                re.push_str("(?:[^/]*/)*");
-                rest = tail;
-                continue;
-            }
-            match c {
-                '*' => re.push_str("[^/]*"),
-                '?' => re.push_str("[^/]"),
-                _ => re.push_str(&regex::escape(&c.to_string())),
-            }
-            rest = &rest[c.len_utf8()..];
+        let mut parts: Vec<String> = pattern
+            .split('/')
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let Some(last) = parts.last() else {
+            continue;
+        };
+        // An include ending in ** is invalid and lists nothing.
+        if !exclude && last == "**" {
+            continue;
         }
-        let last = file_name(pattern);
+        // A last segment without a wildcard or a dot names a directory.
         if !last.contains(['*', '?', '.']) {
-            re.push_str("(?:/.*)?");
+            parts.extend(["**".to_owned(), "*".to_owned()]);
         }
-        alternatives.push(re);
+        list.push(parts);
     }
-    if alternatives.is_empty() {
-        return None;
+    (!list.is_empty()).then_some(Globs {
+        patterns: list,
+        exclude,
+    })
+}
+
+impl Globs {
+    fn is_match(&self, path: &str) -> bool {
+        let path: Vec<&str> = path.split('/').collect();
+        self.patterns
+            .iter()
+            .any(|pattern| self.walk(pattern, &path))
     }
-    regex::Regex::new(&format!("^(?:{})$", alternatives.join("|"))).ok()
+
+    fn walk(&self, pattern: &[String], path: &[&str]) -> bool {
+        match pattern.split_first() {
+            // An exclude also matches everything below what it names.
+            None => path.is_empty() || self.exclude,
+            Some((part, rest)) if part == "**" => (0..=path.len()).any(|n| {
+                // An include ** skips dotted and package directories.
+                (self.exclude
+                    || path[..n]
+                        .iter()
+                        .all(|d| !d.starts_with('.') && !IMPLICIT_EXCLUDES.contains(d)))
+                    && self.walk(rest, &path[n..])
+            }),
+            Some((part, rest)) => {
+                path.first()
+                    .is_some_and(|name| self.segment(part, name, path.len() == 1))
+                    && self.walk(rest, &path[1..])
+            }
+        }
+    }
+
+    fn segment(&self, pattern: &str, name: &str, last: bool) -> bool {
+        let pattern: Vec<char> = pattern.chars().collect();
+        let name: Vec<char> = name.chars().collect();
+        if self.exclude {
+            return wildcard(&pattern, &name, &|_, _| true);
+        }
+        // An include segment written with anything beyond word characters
+        // never matches a package directory.
+        let special = pattern
+            .iter()
+            .any(|c| !(c.is_ascii_alphanumeric() || *c == '_' || c.is_whitespace()));
+        let text: String = name.iter().collect();
+        if special && IMPLICIT_EXCLUDES.contains(&text.as_str()) {
+            return false;
+        }
+        // A * or ? that starts the segment does not match a leading dot,
+        // and no * consumes the dot of a final .min.js.
+        wildcard(&pattern, &name, &|i, leading| match name[i] {
+            '.' if leading => false,
+            '.' => !(last && name[i + 1..].iter().copied().eq("min.js".chars())),
+            _ => true,
+        })
+    }
+}
+
+// Matches one path segment. `star(i, leading)` says whether a * may consume
+// name[i], where `leading` marks a * that starts the pattern; a ? that starts
+// the pattern also needs it, as leading.
+fn wildcard(pattern: &[char], name: &[char], star: &dyn Fn(usize, bool) -> bool) -> bool {
+    fn go(
+        p: &[char],
+        at: usize,
+        n: usize,
+        name: &[char],
+        star: &dyn Fn(usize, bool) -> bool,
+    ) -> bool {
+        let leading = at == 0;
+        match p.get(at) {
+            None => n == name.len(),
+            Some('*') => {
+                // Only a leading * restricts its first character.
+                let mut i = n;
+                loop {
+                    if go(p, at + 1, i, name, star) {
+                        return true;
+                    }
+                    if i == name.len() || !star(i, leading && i == n) {
+                        return false;
+                    }
+                    i += 1;
+                }
+            }
+            Some('?') => {
+                n < name.len() && (!leading || star(n, true)) && go(p, at + 1, n + 1, name, star)
+            }
+            Some(c) => name.get(n) == Some(c) && go(p, at + 1, n + 1, name, star),
+        }
+    }
+    go(pattern, 0, 0, name, star)
 }
 
 impl Config {
@@ -375,8 +471,8 @@ impl Loader<'_> {
         if files.is_none() && include.is_none() {
             include = Some(vec![clean(leaf_dir, "**/*")]);
         }
-        config.include = globs(include.iter().flatten().map(String::as_str));
-        config.exclude = globs(exclude.iter().flatten().map(String::as_str));
+        config.include = globs(include.iter().flatten().map(String::as_str), false);
+        config.exclude = globs(exclude.iter().flatten().map(String::as_str), true);
         config.files = files.unwrap_or_default();
         // Resolve aliases only after the effective baseUrl is known.
         for (pat, (dir, targets)) in aliases {
@@ -679,6 +775,107 @@ impl Maps {
 mod tests {
     use super::*;
     use crate::model::File;
+
+    // Pattern against path, for include and exclude, as TypeScript defines
+    // them. The tsconfig reference (typescriptlang.org/tsconfig#include):
+    // "* matches zero or more characters (excluding directory separators)",
+    // "? matches any one character (excluding directory separators)",
+    // "**/ matches any directory nested to any level", and a last segment
+    // with no file extension or wildcard is a directory. The rest follows
+    // getSubPatternFromSpec, filesMatcher and excludeMatcher in
+    // src/compiler/utilities.ts: an exclude also matches everything below
+    // what it names (terminator "($|/)", ** as "(/.+?)?"), an include ending
+    // in ** is invalid, include wildcards skip dotted names and
+    // node_modules, bower_components and jspm_packages, an include * never
+    // takes the dot of a final .min.js, and the match is case-sensitive
+    // unless the file system is not.
+    #[test]
+    fn tsconfig_patterns_match_as_typescript_does() {
+        #[rustfmt::skip]
+        let cases: &[(&str, &str, bool, bool)] = &[
+            // (pattern, path, matched as include, matched as exclude)
+            // Trailing **: an exclude matches at any depth; an include is invalid.
+            ("src/spec/**", "src/spec/test.ts", false, true),
+            ("src/spec/**", "src/spec/deep/test.ts", false, true),
+            ("src/spec/**", "src/spec/a/b/c/test.ts", false, true),
+            ("src/spec/**", "src/specs/test.ts", false, false),
+            ("**", "src/a.ts", false, true),
+            // Leading **/ matches zero or more directories.
+            ("**/*.ts", "a.ts", true, true),
+            ("**/*.ts", "src/deep/a.ts", true, true),
+            ("**/*.ts", "src/a.tsx", false, false),
+            ("**/spec/*.ts", "spec/a.ts", true, true),
+            ("**/spec/*.ts", "x/y/spec/a.ts", true, true),
+            // Middle **/ matches zero or more directories.
+            ("src/**/*.spec.ts", "src/a.spec.ts", true, true),
+            ("src/**/*.spec.ts", "src/x/y/a.spec.ts", true, true),
+            ("src/**/*.spec.ts", "lib/a.spec.ts", false, false),
+            ("src/**/test/*.ts", "src/test/a.ts", true, true),
+            ("src/**/test/*.ts", "src/a/b/test/a.ts", true, true),
+            // * and ? do not cross a directory separator.
+            ("src/*.ts", "src/a.ts", true, true),
+            ("src/*.ts", "src/x/a.ts", false, false),
+            ("src/?.ts", "src/a.ts", true, true),
+            ("src/?.ts", "src/ab.ts", false, false),
+            ("src?a.ts", "src/a.ts", false, false),
+            ("src/a*", "src/a/b.ts", false, true),
+            ("src/*.ts", "src/.ts", true, true),
+            // A bare directory name means everything below it.
+            ("src", "src/a.ts", true, true),
+            ("src", "src/x/y/a.ts", true, true),
+            ("src", "srcx/a.ts", false, false),
+            ("src/lib", "src/lib/a.ts", true, true),
+            ("src/lib", "src/library/a.ts", false, false),
+            // A last segment with a dot or wildcard names a file.
+            ("src/a.ts", "src/a.ts", true, true),
+            ("src/a.ts", "src/a.tsx", false, false),
+            ("src/a.ts", "src/a.ts/b.ts", false, true),
+            // An include wildcard skips dotted and package directories.
+            ("src", "src/.cache/a.ts", false, true),
+            ("**/*", "node_modules/x/a.ts", false, true),
+            ("**/*", "src/bower_components/a.ts", false, true),
+            ("src/*/a.ts", "src/jspm_packages/a.ts", false, true),
+            ("src/node_modules/a.ts", "src/node_modules/a.ts", true, true),
+            ("src/*.ts", "src/.a.ts", false, true),
+            ("src/?a.ts", "src/.a.ts", false, true),
+            ("src/.*/*.ts", "src/.x/a.ts", true, true),
+            // An include * never takes the dot of a final .min.js.
+            ("src/*.js", "src/a.min.js", false, true),
+            ("src/*.min.js", "src/a.min.js", true, true),
+            ("src/*/a.js", "src/x.min.js/a.js", true, true),
+            // Case-sensitive, as on a case-sensitive file system.
+            ("src/*.ts", "Src/a.ts", false, false),
+            ("SRC", "src/a.ts", false, false),
+        ];
+        for &(pattern, path, include, exclude) in cases {
+            let matched = |exclude| {
+                globs(std::iter::once(pattern), exclude).is_some_and(|g| g.is_match(path))
+            };
+            assert_eq!(
+                matched(false),
+                include,
+                "include {pattern:?} against {path:?}"
+            );
+            assert_eq!(
+                matched(true),
+                exclude,
+                "exclude {pattern:?} against {path:?}"
+            );
+        }
+    }
+
+    // An exclude ending in ** removes nested sources from an include.
+    #[test]
+    fn an_exclude_ending_in_a_recursive_wildcard_covers_nested_folders() {
+        let config = Config {
+            include: globs(["src"].into_iter(), false),
+            exclude: globs(["src/spec/**"].into_iter(), true),
+            ..Config::default()
+        };
+        assert!(config.lists("src/app.ts"));
+        assert!(!config.lists("src/spec/test.ts"));
+        assert!(!config.lists("src/spec/deep/test.ts"));
+    }
 
     #[test]
     fn active_conditions_follow_manifest_order() {
