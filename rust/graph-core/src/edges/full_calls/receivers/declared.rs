@@ -551,10 +551,12 @@ impl<'a> Calls<'a> {
                             }
                             shadows.push(variables::Shadow {
                                 range: visible..range.end,
-                                ty: if entry.ty == "this" {
-                                    hierarchy::last_segment(class).to_owned()
-                                } else {
-                                    entry.ty.clone()
+                                ty: match entry.ty.as_str() {
+                                    "this" if entry.this_owner == Some(start) => {
+                                        hierarchy::last_segment(class).to_owned()
+                                    }
+                                    "this" => String::new(),
+                                    _ => entry.ty.clone(),
                                 },
                                 source: Source::Local,
                             });

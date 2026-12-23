@@ -1257,3 +1257,159 @@ class Job {
         ("use.py", "from api import client\ndef run(): client.hit()\ndef nested_unknown(obj): obj.client.hit()\n"),
     ], &[("run", "Client.hit")]);
 }
+
+#[test]
+fn cpp_externs_distinguish_namespace_bindings() {
+    check(
+        "C++",
+        &[(
+            "module.cpp",
+            r#"
+class Worker { public: void hit(){} };
+class Wrong { public: void hit(){} };
+namespace A {
+extern Worker client;
+void first(){ client.hit(); }
+}
+namespace B {
+extern Wrong client;
+void second(){ client.hit(); }
+}
+namespace A {
+void reopened(){ client.hit(); }
+}
+void outside_unknown(){ client.hit(); }
+"#,
+        )],
+        &[
+            ("first", "Worker.hit"),
+            ("second", "Wrong.hit"),
+            ("reopened", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn javascript_this_alias_uses_the_receiver_of_the_declaring_function() {
+    check(
+        "JavaScript",
+        &[(
+            "job.js",
+            r#"
+class Wrong { hit(){} }
+class Job {
+ hit(){}
+ direct_unknown(){ (function(){ this.hit(); }).call(new Wrong()); }
+ directArrow(){ (() => this.hit())(); }
+ dynamic_unknown(){ (function(){ const that = this; that.hit(); }).call(new Wrong()); }
+ nested_unknown(){ (function(){ (() => { const that = this; that.hit(); })(); }).call(new Wrong()); }
+ inner_unknown(){ const that = this; (function(){ const that = this; that.hit(); }).call(new Wrong()); }
+ callback_unknown(){ [1].map(function(item){ const that = this; that.hit(); }); }
+ asyncArrow(){ (async () => { const that = this; that.hit(); })(); }
+ arrow(){ (() => { const that = this; that.hit(); })(); }
+ captured(){ const that = this; (function(){ that.hit(); }).call(new Wrong()); }
+ restored(){ (function(){ const that = this; that.hit(); }).call(new Wrong()); const that = this; that.hit(); }
+}
+"#,
+        )],
+        &[
+            ("Job.directArrow", "Job.hit"),
+            ("Job.arrow", "Job.hit"),
+            ("Job.asyncArrow", "Job.hit"),
+            ("Job.captured", "Job.hit"),
+            ("Job.restored", "Job.hit"),
+        ],
+    );
+}
+
+#[test]
+fn javascript_dollar_prefixes_distinguish_receiver_names() {
+    check(
+        "JavaScript",
+        &[(
+            "worker.js",
+            r#"
+class Worker { hit(){} }
+class Wrong { hit(){} }
+function run(){ const $client = new Worker(); $client.hit(); }
+function plain(){ const client = new Wrong(); const $client = new Worker(); client.hit(); }
+function prefixed(){ const $client = new Worker(); const client = new Wrong(); $client?.hit(); }
+function missing_unknown(){ const $client = new Worker(); client.hit(); }
+"#,
+        )],
+        &[
+            ("run", "Worker.hit"),
+            ("plain", "Wrong.hit"),
+            ("prefixed", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn cpp_extern_scopes_apply_to_headers_and_qualified_calls() {
+    check(
+        "C++",
+        &[
+            (
+                "api.hpp",
+                r#"
+class Worker { public: void hit(){} };
+class Wrong { public: void hit(){} };
+namespace A { extern Worker client; }
+namespace B { extern Wrong client; }
+// namespace A { extern Wrong client; }
+/* namespace B { extern Worker client; } */
+"#,
+            ),
+            (
+                "app.cpp",
+                r#"
+#include "api.hpp"
+namespace A::inner {
+ void nested(){ client.hit(); }
+ void explicitB(){ B::client.hit(); }
+}
+void explicitA(){ A :: client.hit(); }
+namespace {
+ extern Wrong client;
+ void unnamed(){ client.hit(); }
+}
+"#,
+            ),
+        ],
+        &[
+            ("nested", "Worker.hit"),
+            ("explicitB", "Wrong.hit"),
+            ("explicitA", "Worker.hit"),
+            ("unnamed", "Wrong.hit"),
+        ],
+    );
+}
+
+#[test]
+fn cpp_extern_scope_budget_discards_partial_results() {
+    let code = format!("class Worker {{ public: void hit(){{}} }};\nextern Worker client;\n{}{}\nvoid outside_unknown(){{ client.hit(); }}", "namespace N {".repeat(65), "}".repeat(65));
+    check("C++", &[("deep.cpp", &code)], &[]);
+}
+
+#[test]
+fn typescript_dollar_prefixes_are_part_of_typed_names() {
+    check(
+        "TypeScript",
+        &[(
+            "typed.ts",
+            r#"
+class Worker { hit(){} }
+class Wrong { hit(){} }
+function local(){ const $client = new Worker(); $client.hit(); }
+function arg($client: Worker, client: Wrong){ $client.hit(); }
+function other($client: Worker, client: Wrong){ client.hit(); }
+"#,
+        )],
+        &[
+            ("local", "Worker.hit"),
+            ("arg", "Worker.hit"),
+            ("other", "Wrong.hit"),
+        ],
+    );
+}

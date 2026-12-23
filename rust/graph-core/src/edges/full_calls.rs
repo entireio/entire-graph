@@ -26,6 +26,7 @@ pub(super) struct Index<'a> {
     swift_cases: HashMap<&'a str, HashMap<String, String>>,
     php_properties: HashMap<&'a str, HashMap<String, String>>,
     properties: HashMap<&'a str, HashMap<String, String>>,
+    cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
 }
 
 fn evidence(r: &mut Relation, from: &Symbol, kind: &str, detail: &str) {

@@ -242,6 +242,13 @@ impl<'a> Calls<'a> {
         let javascript = from.language == "JavaScript";
         let pattern = if javascript {
             js_receiver_calls()
+        } else if from.language == "C++"
+            && stripped.contains("::")
+            && idx.properties.contains_key(from.file_path.as_str())
+        {
+            re!(
+                r"((?:::\s*)?(?:[A-Za-z_]\w*\s*::\s*)*[A-Za-z_$][a-zA-Z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n;{}()]*>)?\("
+            )
         } else {
             re!(
                 r"([A-Za-z_$][a-zA-Z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n;{}()]*>)?\("
@@ -249,6 +256,15 @@ impl<'a> Calls<'a> {
         };
         for c in pattern.captures_iter(&stripped) {
             let raw = c.get(1).unwrap();
+            if javascript
+                && raw.as_str() == "this"
+                && self.js.get(from.file_path.as_str()).is_some_and(|scan| {
+                    scan.dynamic_this
+                        .contains(&(from.source_start_byte + raw.start()))
+                })
+            {
+                continue;
+            }
             // TypeScript also resolves this.field.method() through typed properties.
             // Keep those local receivers while excluding import-name suffixes.
             if (javascript
@@ -284,12 +300,7 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let raw = raw.as_str();
-            let receiver = if javascript {
-                raw
-            } else {
-                raw.strip_prefix('$').unwrap_or(raw)
-            };
+            let receiver = variables::receiver_name(&from.language, raw.as_str());
             let method = c.get(2).unwrap().as_str();
             if !receiver.is_empty()
                 && (vars.shadows.contains_key(receiver) || seen.insert((receiver, method)))
@@ -450,14 +461,37 @@ impl<'a> Calls<'a> {
             }
         }
         let properties = idx.properties.get(self.source.path.as_str());
+        let namespace = if from.language == "C++" && properties.is_some() {
+            idx.cpp_namespace(&from.file_path, from.source_start_byte)
+        } else {
+            ""
+        };
         let variable = |name: &str| {
             vars.methods
                 .get(name)
                 .map(|(ty, s)| (ty.as_str(), *s))
                 .or_else(|| {
-                    properties?
-                        .get(name)
-                        .map(|t| (t.as_str(), Source::Property))
+                    let properties = properties?;
+                    let compact;
+                    let name = if from.language == "C++" && name.contains("::") {
+                        compact = name.split_whitespace().collect::<String>();
+                        if let Some(global) = compact.strip_prefix("::") {
+                            return properties
+                                .get(global)
+                                .map(|t| (t.as_str(), Source::Property));
+                        }
+                        &compact
+                    } else {
+                        name
+                    };
+                    let mut scope = namespace.trim_end_matches("::");
+                    while !scope.is_empty() {
+                        if let Some(ty) = properties.get(&format!("{scope}::{name}")) {
+                            return Some((ty.as_str(), Source::Property));
+                        }
+                        scope = scope.rsplit_once("::").map_or("", |(parent, _)| parent);
+                    }
+                    properties.get(name).map(|t| (t.as_str(), Source::Property))
                 })
         };
         for call in &mut calls {
@@ -844,7 +878,7 @@ impl<'a> Calls<'a> {
                 {
                     continue;
                 }
-                let receiver = c.get(1).unwrap().as_str().trim_start_matches('$');
+                let receiver = variables::receiver_name(&from.language, c.get(1).unwrap().as_str());
                 if receiver == "new"
                     || receiver.is_empty()
                     || (!ctor && receiver.as_bytes()[0].is_ascii_uppercase())
@@ -951,7 +985,7 @@ impl<'a> Index<'a> {
         for c in re!(r"(&?)\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)")
             .captures_iter(block)
         {
-            let receiver = c[2].trim_start_matches('$');
+            let receiver = variables::receiver_name(&from.language, &c[2]);
             let name = &c[3];
             let after = block[c.get(3).unwrap().end()..].trim_start_matches([' ', '\t']);
             if after.starts_with('(') {

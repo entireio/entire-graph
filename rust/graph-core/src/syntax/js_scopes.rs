@@ -375,6 +375,7 @@ pub(crate) struct ExportSummary {
 }
 
 pub(crate) struct AliasBinding {
+    pub this_owner: Option<usize>,
     pub scope: std::ops::Range<usize>,
     pub initialized: usize,
     pub ty: String,
@@ -383,6 +384,7 @@ pub(crate) struct AliasBinding {
 #[derive(Default)]
 pub(crate) struct Scan {
     pub(crate) aliases: HashMap<String, Vec<AliasBinding>>,
+    pub(crate) dynamic_this: HashSet<usize>,
     pub(crate) renders: Vec<Render>,
     pub(crate) exports: ExportSummary,
     shadows: HashMap<String, Vec<Span>>,
@@ -405,6 +407,7 @@ impl Span {
 
 #[derive(Clone)]
 struct Context {
+    this_owner: Option<usize>,
     lexical: Span,
     function: Span,
     prefix: String,
@@ -607,6 +610,7 @@ fn nested_bindings(body: Node, src: &[u8]) -> HashMap<&str, Vec<Span>> {
     let mut stack = vec![(
         body,
         Context {
+            this_owner: None,
             lexical: outer,
             function: outer,
             prefix: String::new(),
@@ -704,6 +708,11 @@ impl Context {
                 | b"arrow_function"
                 | b"method_definition"
         ) {
+            // An arrow captures the current this. Ordinary functions get
+            // their receiver at invocation, even inside a class method.
+            if n.ty() != b"arrow_function" {
+                self.this_owner = (n.ty() == b"method_definition").then(|| n.start());
+            }
             self.function = Span::new(n);
             bindings(
                 src,
@@ -852,7 +861,8 @@ impl<'a> InlineBindings<'a> {
 
 struct LexicalScopes<'a> {
     namespaces: Vec<Namespace>,
-    initializers: HashMap<usize, (usize, &'a str)>,
+    initializers: HashMap<usize, (usize, &'a str, Option<usize>)>,
+    dynamic_this: HashSet<usize>,
     hidden: Vec<(&'a str, Span, Option<usize>)>,
     declarations: Vec<(&'a str, String, Span, usize)>,
     template_refs: HashMap<(&'a str, Span), (usize, &'a str)>,
@@ -884,6 +894,7 @@ impl<'a> LexicalScopes<'a> {
             root,
             0,
             Context {
+                this_owner: None,
                 lexical: scope,
                 function: scope,
                 prefix: String::new(),
@@ -891,6 +902,7 @@ impl<'a> LexicalScopes<'a> {
         )];
         let mut namespaces = Vec::new();
         let mut initializers = HashMap::new();
+        let mut dynamic_this = HashSet::new();
         let mut hidden = Vec::new();
         let mut truncated = false;
         let mut template_refs = HashMap::new();
@@ -907,6 +919,9 @@ impl<'a> LexicalScopes<'a> {
             if depth >= super::LIMIT {
                 truncated = true;
                 continue;
+            }
+            if request.aliases && n.ty() == b"this" && ctx.this_owner.is_none() {
+                dynamic_this.insert(n.start());
             }
             if request.receivers {
                 if let Some(target) = write_target(n) {
@@ -985,7 +1000,10 @@ impl<'a> LexicalScopes<'a> {
                                             _ => None,
                                         };
                                         if let Some(ty) = ty {
-                                            initializers.insert(child.start(), (child.end(), ty));
+                                            initializers.insert(
+                                                child.start(),
+                                                (child.end(), ty, ctx.this_owner),
+                                            );
                                         }
                                     }
                                 }
@@ -1075,6 +1093,7 @@ impl<'a> LexicalScopes<'a> {
         Self {
             namespaces,
             initializers,
+            dynamic_this,
             hidden,
             declarations,
             template_refs,
@@ -1446,6 +1465,7 @@ impl Scan {
         });
         let LexicalScopes {
             initializers,
+            dynamic_this,
             namespaces,
             mut hidden,
             declarations,
@@ -1475,6 +1495,7 @@ impl Scan {
             collisions,
         } = request;
         if aliases {
+            result.dynamic_this = dynamic_this;
             let names = hidden
                 .iter()
                 .filter_map(|&(name, _, pos)| {
@@ -1491,7 +1512,7 @@ impl Scan {
                 if scope.0 < 0 || !names.contains(name) {
                     continue;
                 }
-                let (initialized, ty) = pos
+                let (initialized, ty, this_owner) = pos
                     .and_then(|p| initializers.get(&p).copied())
                     .unwrap_or_default();
                 result
@@ -1499,6 +1520,7 @@ impl Scan {
                     .entry(name.to_owned())
                     .or_default()
                     .push(AliasBinding {
+                        this_owner,
                         scope: scope.0 as usize..scope.1,
                         initialized,
                         ty: ty.to_owned(),
@@ -1548,6 +1570,7 @@ impl Scan {
         if bare.is_empty()
             && (!receivers || collisions.is_empty())
             && result.aliases.is_empty()
+            && result.dynamic_this.is_empty()
             && result.shadows.is_empty()
             && result.exports.instances.is_empty()
             && !result.exports.commonjs_object

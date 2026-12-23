@@ -92,7 +92,7 @@ pub(in crate::edges) fn parameter_types(signature: &str, types: &mut Types) {
     for param in body.split(',') {
         let param = param.split('=').next().unwrap().trim();
         for (i,pattern) in [
-            re!(r"^\s*\$?([A-Za-z_][A-Za-z0-9_]*)\??\s*:\s*(?:&\s*)*(?:'[A-Za-z_]\w*\s+)?(?:mut\s+)?\??([A-Z][A-Za-z0-9_]*)\b"),
+            re!(r"^\s*([A-Za-z_$][A-Za-z0-9_$]*)\??\s*:\s*(?:&\s*)*(?:'[A-Za-z_]\w*\s+)?(?:mut\s+)?\??([A-Z][A-Za-z0-9_]*)\b"),
             re!(r"^\s*(?:(?:final|out|ref|in|params|this|scoped|readonly)\s+)*(?:[*&]\s*)?([A-Z][A-Za-z0-9_]*)\s*\??\s+\$?([A-Za-z_][A-Za-z0-9_]*)\b"),
             re!(r"^\s*\$?([A-Za-z_][A-Za-z0-9_]*)\s+(?:[*&]\s*)?([A-Z][A-Za-z0-9_]*)\b")
         ].into_iter().enumerate(){
@@ -226,8 +226,8 @@ impl Variables {
         }
         if let Some(returns) = index.returns.get(from.file_path.as_str()) {
             for c in re!(r"([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(").captures_iter(block){
-                let name=c[1].trim_start_matches('$');
-                let factory=c[2].trim_start_matches('$');
+                let name=receiver_name(&from.language, &c[1]);
+                let factory=receiver_name(&from.language, &c[2]);
                 if factory=="new"||factory.as_bytes().first().is_some_and(u8::is_ascii_uppercase){continue}
                 if let Some(ty)=returns.get(factory).and_then(|v|v.first()){
                     methods.entry(name.into()).and_modify(|v|v.1=Source::Factory).or_insert((ty.clone(),Source::Factory));
@@ -242,6 +242,16 @@ impl Variables {
     }
 }
 
+// A dollar sign is part of a JS identifier, including in TypeScript
+// and Vue. Other frontends use the sigil-free variable spelling.
+pub(super) fn receiver_name<'a>(language: &str, name: &'a str) -> &'a str {
+    if js(language) {
+        name
+    } else {
+        name.trim_start_matches('$')
+    }
+}
+
 pub(in crate::edges) fn field_types(
     from: &Symbol,
     block: &str,
@@ -250,11 +260,14 @@ pub(in crate::edges) fn field_types(
     parameter_types(&from.signature, &mut fields);
     let mut local = HashMap::new();
     for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*)").captures_iter(block) {
-        local.insert(c[1].trim_start_matches('$').to_owned(), c[2].to_owned());
+        local.insert(
+            receiver_name(&from.language, &c[1]).to_owned(),
+            c[2].to_owned(),
+        );
     }
     for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block) {
         local
-            .entry(c[1].trim_start_matches('$').to_owned())
+            .entry(receiver_name(&from.language, &c[1]).to_owned())
             .or_insert_with(|| c[2].to_owned());
     }
     for pat in [

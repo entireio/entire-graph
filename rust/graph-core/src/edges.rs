@@ -203,7 +203,8 @@ pub fn resolve_masked(
         let aliases = inv.full
             && f.language == "JavaScript"
             && source.contains("this")
-            && re!(r"\bconst\s+[\w$]+\s*=\s*this\s*(?:[;,}/\n]|$)").is_match(source);
+            && (re!(r"\bconst\s+[\w$]+\s*=\s*this\s*(?:[;,}/\n]|$)").is_match(source)
+                || source.contains("class") && source.contains("function"));
         let scan = if !skip_scope
             && (namespace
                 || aliases
