@@ -5,7 +5,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Registry {
-    modules: HashMap<String, (usize, bool)>,
+    modules: HashMap<String, Vec<(usize, bool)>>,
     packages: Vec<String>,
 }
 
@@ -28,6 +28,7 @@ impl Registry {
         }
         // A concrete module wins over an adjacent stub, irrespective of input order.
         paths.sort_unstable_by_key(|&(path, i)| (path, inv.files[i].path.ends_with(".pyi")));
+        paths.dedup_by_key(|(path, _)| *path);
         let mut roots = HashSet::from(["src".to_owned()]);
         let mut mappings = Vec::new();
         for name in ["pyproject.toml", "setup.cfg"] {
@@ -111,7 +112,11 @@ impl Registry {
             let mut add = |name: &str, ns| {
                 let key = name.trim_matches('.').replace('/', ".");
                 if !key.is_empty() {
-                    result.modules.entry(key).or_insert((i, ns));
+                    let entries = result.modules.entry(key).or_default();
+                    // Multiple source root mappings can expose the same file.
+                    if entries.last().is_none_or(|(prior, _)| *prior != i) {
+                        entries.push((i, ns));
+                    }
                 }
             };
             add(base, false);
@@ -139,9 +144,23 @@ impl Registry {
         result
     }
 
-    pub fn resolve(&self, spec: &str) -> Option<(usize, f64, &'static str)> {
+    pub fn resolve(
+        &self,
+        inv: &Inventory,
+        from: &str,
+        spec: &str,
+    ) -> Option<(usize, f64, &'static str)> {
         let spec = spec.trim().trim_matches('.');
-        let &(i, namespace) = self.modules.get(spec)?;
+        let entries = self.modules.get(spec)?;
+        let (i, namespace) = match entries.as_slice() {
+            [only] => *only,
+            _ => type_imports::nearest(
+                from,
+                entries
+                    .iter()
+                    .map(|&(i, ns)| (inv.files[i].path.as_str(), (i, ns))),
+            )?,
+        };
         if self
             .packages
             .iter()

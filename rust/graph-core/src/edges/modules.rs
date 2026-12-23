@@ -467,13 +467,14 @@ impl<'a> Modules<'a> {
                 .filter(|(i, _, _)| different(i)),
             "py" | "pyi" if !spec.starts_with('.') => self
                 .python
-                .resolve(spec)
+                .resolve(self.inv, path, spec)
                 .or_else(|| {
                     if self.in_python_package(path) {
                         return None;
                     }
                     let sibling = clean(directory(path), &spec.replace('.', "/"));
-                    self.python.resolve(&sibling.replace('/', "."))
+                    self.python
+                        .resolve(self.inv, path, &sibling.replace('/', "."))
                 })
                 .filter(|(i, _, _)| different(i)),
             "cs" => self.csharp.resolve(spec).filter(|(i, _, _)| different(i)),

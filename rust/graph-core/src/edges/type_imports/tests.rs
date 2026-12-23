@@ -184,6 +184,56 @@ fn external_and_ambiguous_names_do_not_bind_locally() {
 }
 
 #[test]
+fn repeated_python_package_exports_follow_the_importing_project() {
+    let source = r#"from pkg import Base, Public as Alias
+class Child(Base):
+    def run(self): pass
+def use(x: Base) -> Alias: pass
+"#;
+    let base = "class Base:\n    def run(self): pass";
+    for export in [
+        "from .base import Base, Base as Public",
+        "from pkg.base import Base, Base as Public",
+    ] {
+        for reverse in [false, true] {
+            for root in ["a/src/pkg", "z/src/pkg", "unrelated"] {
+                let caller = format!("{root}/client.py");
+                let mut files = [
+                    ("a/src/pkg/__init__.py", "Python", export),
+                    ("a/src/pkg/base.py", "Python", base),
+                    ("z/src/pkg/__init__.py", "Python", export),
+                    ("z/src/pkg/base.py", "Python", base),
+                    (caller.as_str(), "Python", source),
+                ];
+                if reverse {
+                    files.reverse();
+                }
+                let edges = fixture(true, &files);
+                for (kind, from) in [
+                    ("EXTENDS", "Child"),
+                    ("INHERITS", "Child"),
+                    ("OVERRIDES", "Child.run"),
+                    ("PARAM_TYPE", "use"),
+                    ("RETURNS_TYPE", "use"),
+                    ("USES_TYPE", "use"),
+                ] {
+                    if root == "unrelated" {
+                        assert!(
+                            !edges
+                                .iter()
+                                .any(|r| r.kind == kind && r.from_id.ends_with(from)),
+                            "{kind}: {edges:?}"
+                        );
+                    } else {
+                        targets(&edges, from, kind, &format!("{root}/base.py"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn repeated_python_module_uses_importing_tree() {
     for project in ["a", "z"] {
         let mut inv = Inventory {
@@ -1665,6 +1715,98 @@ fn csharp_global_type_beats_open_namespace() {
             let edges = fixture(true, files);
             for kind in ["PARAM_TYPE", "USES_TYPE"] {
                 targets(&edges, "Client.Run", kind, "Client.cs");
+            }
+        },
+    );
+}
+
+#[test]
+fn java_qualified_nested_types_precede_imports() {
+    let local = fixture(
+        true,
+        &[(
+            "Outer.java",
+            "Java",
+            "import java.util.*;
+         class Outer { static class Group { static class Item {} } void run(Group.Item x) {} }
+         class Outside { void missing(Group.Item x) {} }",
+        )],
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&local, "Outer.run", kind, "Outer.java:class:Item");
+        assert!(!local
+            .iter()
+            .any(|r| r.kind == kind && r.from_id.ends_with("Outside.missing")));
+    }
+    for import in [
+        "import lib.*;",
+        "import lib.Group;",
+        "import static lib.Factory.Group;",
+    ] {
+        let source = format!(
+            r#"package app; {import}
+class Outer {{
+    static class Group {{ static class Item {{ void ping() {{}} }} }}
+    static class Nested {{
+        Group.Item run(Group.Item x) {{ x.ping(); return x; }}
+    }}
+    static class Child extends Group.Item {{}}
+}}
+class Sibling {{ void other(Group.Item x) {{}} }}"#
+        );
+        let imported = if import.contains("static") {
+            "package lib; public class Factory { public static class Group { public static class Item { public void ping() {} } } }"
+        } else {
+            "package lib; public class Group { public static class Item { public void ping() {} } }"
+        };
+        both_orders(
+            &[
+                ("Outer.java", "Java", &source),
+                ("Library.java", "Java", imported),
+            ],
+            |files| {
+                let edges = fixture(true, files);
+                targets(&edges, "Nested.run", "CALLS", "Outer.java:method:Item.ping");
+                for kind in ["PARAM_TYPE", "USES_TYPE", "RETURNS_TYPE"] {
+                    targets(&edges, "Nested.run", kind, "Outer.java:class:Item");
+                }
+                for kind in ["EXTENDS", "INHERITS"] {
+                    targets(&edges, "Child", kind, "Outer.java:class:Item");
+                }
+                for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                    targets(&edges, "Sibling.other", kind, "Library.java:class:Item");
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn swift_qualified_nested_types_precede_imports() {
+    let source = r#"import Lib
+struct Outer {
+    struct Group { struct Item {} }
+    struct Nested {
+        func run(_ x: Group.Item) -> Group.Item { x }
+    }
+}
+func other(_ x: Group.Item) {}"#;
+    both_orders(
+        &[
+            ("Sources/App/Outer.swift", "Swift", source),
+            (
+                "Sources/Lib/Group.swift",
+                "Swift",
+                "struct Group { struct Item {} }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            for kind in ["PARAM_TYPE", "USES_TYPE", "RETURNS_TYPE"] {
+                targets(&edges, "Nested.run", kind, "Outer.swift:struct:Item");
+            }
+            for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                targets(&edges, "other", kind, "Group.swift:struct:Item");
             }
         },
     );

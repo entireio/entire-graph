@@ -632,6 +632,39 @@ impl<'a> Index<'a> {
                     return Bound(ty);
                 }
             }
+            // A complete type name can include a nested type or a
+            // relative namespace. Only a whole suffix can match.
+            let in_ns = |s: &'s Symbol| {
+                let prefix = path(s)?.strip_suffix(spelling)?;
+                if prefix.is_empty() {
+                    Some("")
+                } else {
+                    prefix.strip_suffix('.')
+                }
+            };
+            // For Group.Item inside Outer, look for Outer.Group.Item
+            // before Group.Item in a namespace or an import.
+            // The owner path includes nested and partial declarations.
+            if matches!(lang, "Java" | "C#" | "Swift") && spelling.contains('.') {
+                let mut owner = from.and_then(|s| {
+                    self.names
+                        .get(s.container_id.as_str())
+                        .map(String::as_str)
+                        .or_else(|| {
+                            self.names
+                                .get(s.id.as_str())?
+                                .rsplit_once('.')
+                                .map(|(parent, _)| parent)
+                        })
+                });
+                while let Some(prefix) = owner.filter(|p| *p != scope.namespace) {
+                    let nested = candidates.clone().filter(|s| in_ns(s) == Some(prefix));
+                    if nested.clone().next().is_some() {
+                        return self.scoped_target(file, nested);
+                    }
+                    owner = prefix.rsplit_once('.').map(|(parent, _)| parent);
+                }
+            }
             if let Some(imports) = scope.imports.get(root) {
                 if imports.iter().any(|i| i != &imports[0]) {
                     return Blocked;
@@ -653,13 +686,7 @@ impl<'a> Index<'a> {
                 // owner suffix, never a unique leaf name.
                 if lang == "Java" && root.starts_with(char::is_uppercase) && scope.opened.is_empty()
                 {
-                    let mut nested = candidates.clone().filter(|s| {
-                        path(s).is_some_and(|p| {
-                            p == spelling
-                                || p.strip_suffix(spelling)
-                                    .is_some_and(|prefix| prefix.ends_with('.'))
-                        })
-                    });
+                    let mut nested = candidates.clone().filter(|s| in_ns(s).is_some());
                     if let (Some(to), None) = (nested.next(), nested.next()) {
                         return Bound(to);
                     }
@@ -667,13 +694,10 @@ impl<'a> Index<'a> {
                 return best(
                     &file.path,
                     candidates.filter(|s| {
-                        path(s).is_some_and(|p| {
-                            p == spelling
-                                || p.strip_suffix(spelling)
-                                    .and_then(|p| p.strip_suffix('.'))
-                                    .is_some_and(|prefix| {
-                                        prefix == scope.namespace || scope.opened.contains(prefix)
-                                    })
+                        in_ns(s).is_some_and(|prefix| {
+                            prefix.is_empty()
+                                || prefix == scope.namespace
+                                || scope.opened.contains(prefix)
                         })
                     }),
                 );
@@ -683,31 +707,6 @@ impl<'a> Index<'a> {
                 || !scope.namespace.is_empty()
                 || csharp && (spelling.contains('.') || candidates.clone().nth(1).is_some())
             {
-                // A complete type name can include a nested type or a
-                // relative namespace. Only a whole suffix can match.
-                let in_ns = |s: &'s Symbol| {
-                    let prefix = path(s)?.strip_suffix(spelling)?;
-                    if prefix.is_empty() {
-                        Some("")
-                    } else {
-                        prefix.strip_suffix('.')
-                    }
-                };
-                // For Group.Item inside Outer, look for Outer.Group.Item
-                // before Group.Item in the namespace or a using directive.
-                // The owner path includes nested and partial declarations.
-                if csharp && spelling.contains('.') {
-                    let mut owner = from
-                        .and_then(|s| self.names.get(s.container_id.as_str()))
-                        .map(String::as_str);
-                    while let Some(prefix) = owner.filter(|p| *p != scope.namespace) {
-                        let nested = candidates.clone().filter(|s| in_ns(s) == Some(prefix));
-                        if nested.clone().next().is_some() {
-                            return self.scoped_target(file, nested);
-                        }
-                        owner = prefix.rsplit_once('.').map(|(parent, _)| parent);
-                    }
-                }
                 let mut active = scopes
                     .iter()
                     .rev()
@@ -781,23 +780,31 @@ fn python_module_matches(file: &File, binding: &imports::Binding<'_>, s: &Symbol
         })
 }
 
-// An identical import path may exist in separate project trees. Only a
-// strictly longer shared directory prefix can break that tie.
 fn best<'s>(from: &str, candidates: impl Iterator<Item = &'s Symbol>) -> Choice<'s> {
-    let mut result = Choice::Blocked;
+    nearest(from, candidates.map(|s| (s.file_path.as_str(), s)))
+        .map_or(Choice::Blocked, Choice::Bound)
+}
+
+// Apply the same proximity rule to a package initializer and its types.
+// Only a strictly longer shared directory prefix can break a tie.
+pub(super) fn nearest<'a, T>(
+    from: &str,
+    candidates: impl Iterator<Item = (&'a str, T)>,
+) -> Option<T> {
+    let mut result = None;
     let mut depth = None;
-    for s in candidates {
+    for (path, candidate) in candidates {
         let common = directory(from)
             .split('/')
             .filter(|part| !part.is_empty())
-            .zip(directory(&s.file_path).split('/'))
+            .zip(directory(path).split('/'))
             .take_while(|(a, b)| a == b)
             .count();
         if depth == Some(common) {
-            result = Choice::Blocked;
+            result = None;
         } else if depth.is_none_or(|d| common > d) {
             depth = Some(common);
-            result = Choice::Bound(s);
+            result = Some(candidate);
         }
     }
     result
