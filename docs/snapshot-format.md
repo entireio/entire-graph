@@ -146,7 +146,10 @@ are not known until the whole repository has been processed, and the header
 is emitted before that so consumers can begin work immediately. The header
 says so itself with `"totals_in_summary": true`; a header that a command
 merges with its summary, such as the one in a golden or cached snapshot, has
-the real totals and omits the field. The profile
+the real totals and omits the field. No `schema_features` entry announces
+it: the field marks one record rather than a capability, and its absence
+changes nothing a reader must do, because every 1.x stream ends with the
+authoritative summary whether or not the header says so. The profile
 metadata is **header-only**: it is known up front and is therefore not
 repeated in the summary.
 
@@ -211,7 +214,12 @@ is therefore expected across an identity revision, not a sign of corruption.
 carries the real `languages`, `language_tiers` (each present language
 classified `semantic` or `inventory-only`), `warnings`, `partial_failures`,
 `stats` (including the `relations` count and `completeness_level`), and the
-`completeness` breakdown. It does **not** carry profile metadata; consumers
+`completeness` breakdown. `stats.completeness_level` follows
+`completeness.health.status`, so `ok` with a non-empty `partial_failures` is a
+stated combination: file-scoped failures in fewer than
+`threshold_percentage` (5%) of the eligible source files. Read
+`partial_failures` for the files themselves; the level only says whether
+their share crosses the threshold. It does **not** carry profile metadata; consumers
 should read that from the lean header and must not expect it in the summary
 unless a future schema version adds it.
 

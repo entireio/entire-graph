@@ -395,7 +395,7 @@ pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
 }
 pattern!(
     CPP_TYPEDEF_MACRO_TYPE,
-    r#"^\s*typedef\s+[A-Za-z_]\w*\s*(\([^()\n;]*\))\s*[A-Za-z_]\w*\s*;\s*$"#
+    r#"^\s*typedef\s+([A-Za-z_]\w*)\s*(\([^()\n;]*\))\s*[A-Za-z_]\w*\s*;\s*$"#
 );
 pattern!(
     CPP_ANNOTATION_MACRO,
@@ -668,11 +668,26 @@ fn cpp_calls(line: &mut [u8]) {
 }
 fn cpp_line(lines: &mut [&mut [u8]], i: usize) -> usize {
     // `typedef Array(void) Array;` names a function-like macro in type
-    // position. Two identifiers around a parenthesised list is never a C++
-    // declarator, so blank the arguments and parse `typedef Array Array;`.
+    // position. Unless the first name is a type operator such as
+    // `decltype(nullptr)`, an identifier, a parenthesised list and another
+    // identifier is no C++ declarator, so blank the arguments and parse
+    // `typedef Array Array;`.
+    const TYPE_OPERATORS: &[&[u8]] = &[
+        b"decltype",
+        b"typeof",
+        b"__typeof",
+        b"__typeof__",
+        b"typeof_unqual",
+        b"_Atomic",
+        b"alignas",
+        b"_Alignas",
+        b"__declspec",
+        b"__attribute__",
+    ];
     if let Some(args) = CPP_TYPEDEF_MACRO_TYPE
         .captures(lines[i])
-        .and_then(|c| c.get(1))
+        .filter(|c| !TYPE_OPERATORS.contains(&&c[1]))
+        .and_then(|c| c.get(2))
         .map(|m| m.range())
     {
         lines[i][args].fill(b' ');

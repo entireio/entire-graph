@@ -788,6 +788,11 @@ mod tests {
         assert!(raw("C++", "typedef int (fn_t)(void);\n")
             .failures
             .is_empty());
+        // Type operators are not macros: their arguments stay.
+        let decltype = raw("C++", "typedef decltype(nullptr) nullptr_t;\n");
+        assert!(decltype.failures.is_empty(), "{:?}", decltype.failures);
+        let src = b"typedef decltype(nullptr) nullptr_t;\ntypedef __typeof__(x) T;\n";
+        assert_eq!(mask::mask(src, true), src);
         let broken = raw("C++", "typedef Array(void) Array;\nint f( {\n");
         assert_eq!(broken.failures[0].code, "E_PARSE_ERROR");
     }

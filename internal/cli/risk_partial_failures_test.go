@@ -99,12 +99,18 @@ func TestRiskScopesPartialFailuresToEntities(t *testing.T) {
 	for _, failure := range report.PartialFailures {
 		listed = append(listed, failure.FilePath)
 	}
-	if !slices.Contains(listed, "tool.py") {
-		t.Fatalf("partial failures = %v; want tool.py named", listed)
+	// JSON lists every failure, whether or not the diff warns about the file.
+	if !slices.Contains(listed, "tool.py") || !slices.Contains(listed, "broken.c") {
+		t.Fatalf("partial failures = %v; want tool.py and broken.c", listed)
 	}
 	text := riskText(t, repo)
 	if strings.Count(text, "tool.py") != 1 {
 		t.Fatalf("tool.py should be named once:\n%s", text)
+	}
+	// broken.c is named under WARNINGS (with the diff's effect) and in the
+	// helper limitation, but not a second time under PARTIAL FAILURES.
+	if strings.Count(text, "E_PARSE_ERROR broken.c") != 1 || !strings.Contains(text, "1 more listed under WARNINGS") {
+		t.Fatalf("broken.c should be listed once:\n%s", text)
 	}
 }
 
@@ -141,7 +147,7 @@ func TestRiskPartialFailureListIsCappedAndScoped(t *testing.T) {
 		snapshot.Header.PartialFailures = append(snapshot.Header.PartialFailures, sem.PartialFailure{Code: "E_PARSE_ERROR", FilePath: path, Detail: "syntax error"})
 	}
 	snapshot.Files = append(snapshot.Files, sem.FileRecord{ID: "main.go", Path: "main.go", Language: "Go"})
-	scope := newRiskFailureScope(snapshot, nil)
+	scope := newRiskFailureScope(snapshot)
 	if files := scope.applicableTo("main.go", "Go"); len(files) != 0 {
 		t.Fatalf("Python failures applied to Go: %v", files)
 	}
@@ -158,7 +164,7 @@ func TestRiskPartialFailureListIsCappedAndScoped(t *testing.T) {
 
 	// A snapshot-wide failure can hide anything, so it applies everywhere.
 	snapshot.Header.PartialFailures = []sem.PartialFailure{{Code: "E_BUDGET", EffectScope: "snapshot"}}
-	if files := newRiskFailureScope(snapshot, nil).applicableTo("main.go", "Go"); len(files) != 1 {
+	if files := newRiskFailureScope(snapshot).applicableTo("main.go", "Go"); len(files) != 1 {
 		t.Fatalf("snapshot-wide failure applied to %v", files)
 	}
 }
@@ -175,7 +181,7 @@ func TestRiskPartialFailureAppliesToRelatedFiles(t *testing.T) {
 		Relations: []sem.RelationRecord{{Type: "IMPORTS", FromID: "f:main.go", ToID: "s:gen"}},
 	}
 	snapshot.Header.PartialFailures = []sem.PartialFailure{{Code: "E_PARSE_ERROR", FilePath: "gen.py"}}
-	if files := newRiskFailureScope(snapshot, nil).applicableTo("main.go", "Go"); len(files) != 1 || files[0] != "gen.py" {
+	if files := newRiskFailureScope(snapshot).applicableTo("main.go", "Go"); len(files) != 1 || files[0] != "gen.py" {
 		t.Fatalf("related failure applied as %v", files)
 	}
 }
@@ -245,7 +251,27 @@ func TestRiskPartialFailureRelatedThroughExternalEndpoint(t *testing.T) {
 		Relations: []sem.RelationRecord{{Type: "CALLS", FromID: "f:main.go", ToID: "external:symbol:gen"}},
 	}
 	snapshot.Header.PartialFailures = []sem.PartialFailure{{Code: "E_PARSE_ERROR", FilePath: "gen.py"}}
-	if files := newRiskFailureScope(snapshot, nil).applicableTo("main.go", "Go"); len(files) != 1 {
+	if files := newRiskFailureScope(snapshot).applicableTo("main.go", "Go"); len(files) != 1 {
 		t.Fatalf("external-endpoint relation applied as %v", files)
+	}
+}
+
+// A key in a semantic data format (YAML) that another YAML file also uses is
+// not raised by name matches.
+func TestRiskYAMLKeySharedWithAnotherFileStaysLow(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"a.yaml": "server:\n  timeout: 10\n",
+		"b.yaml": "server:\n  port: 1\n",
+		"c.yaml": "server:\n  port: 2\n",
+	})
+	commitRiskScopeChange(t, repo, map[string]string{"a.yaml": "server:\n  timeout: 20\n"})
+	report := riskJSON(t, repo)
+	if len(report.Entries) == 0 {
+		t.Fatal("no entries for the changed YAML key")
+	}
+	for _, entry := range report.Entries {
+		if entry.DependentsCount != 0 || entry.Level != riskLow && entry.Level != riskNotAssessed {
+			t.Fatalf("%s: dependents %d, level %q", entry.Name, entry.DependentsCount, entry.Level)
+		}
 	}
 }

@@ -381,7 +381,7 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 	}
 	tests := map[string]bool{}
 	notAssessedLanguages := map[string]bool{}
-	failures := newRiskFailureScope(snapshot, diff.Warnings)
+	failures := newRiskFailureScope(snapshot)
 	for _, item := range changes {
 		entry := buildRiskEntry(snapshot, item, readSource, evidenceAvailable, evidenceLimitation)
 		// Scope the failures even without evidence, so the report does not
@@ -510,29 +510,18 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 // place (no file, a snapshot-wide failure, an unknown language) applies to
 // every entity, the safe direction.
 type riskFailureScope struct {
-	failures []sem.PartialFailure
-	// listed leaves out a failure WARNINGS already names for a changed file.
-	listed         []sem.PartialFailure
+	failures       []sem.PartialFailure
 	languageByPath map[string]string
 	related        map[[2]string]bool
 	applied        map[string]bool
 }
 
-func newRiskFailureScope(snapshot sem.ProviderSnapshot, diffWarnings []sem.ProviderWarning) *riskFailureScope {
+func newRiskFailureScope(snapshot sem.ProviderSnapshot) *riskFailureScope {
 	scope := &riskFailureScope{languageByPath: map[string]string{}, related: map[[2]string]bool{}, applied: map[string]bool{}}
-	// A file the diff read with the same failure is already named, with its
-	// diff-specific effect, under WARNINGS. It still scopes entities.
-	named := map[[2]string]bool{}
-	for _, warning := range diffWarnings {
-		named[[2]string{warning.Code, filepath.ToSlash(warning.FilePath)}] = true
-	}
 	failed := map[string]bool{}
 	for _, failure := range snapshot.Header.PartialFailures {
 		scope.failures = append(scope.failures, failure)
 		failed[filepath.ToSlash(failure.FilePath)] = true
-		if failure.FilePath == "" || !named[[2]string{failure.Code, filepath.ToSlash(failure.FilePath)}] {
-			scope.listed = append(scope.listed, failure)
-		}
 	}
 	if len(scope.failures) == 0 {
 		return scope
@@ -620,12 +609,12 @@ func (scope *riskFailureScope) report(report *riskReport) {
 	if len(scope.failures) == 0 {
 		return
 	}
-	shown := scope.listed
+	shown := scope.failures
 	if len(shown) > riskPartialFailureLimit {
 		shown = shown[:riskPartialFailureLimit]
 	}
 	report.PartialFailures = append(report.PartialFailures, shown...)
-	report.PartialFailuresOmitted = len(scope.listed) - len(shown)
+	report.PartialFailuresOmitted = len(scope.failures) - len(shown)
 	if len(scope.applied) > 0 {
 		report.PartialFailureScope = "entities"
 		report.Limitations = append(report.Limitations, fmt.Sprintf("the graph could not fully read %d file%s (listed under PARTIAL FAILURES or WARNINGS); some can hold callers or consumers of the changed entities", len(scope.failures), plural(len(scope.failures))))
@@ -824,7 +813,18 @@ func writeRiskPartialFailures(out io.Writer, report riskReport) {
 	default:
 		fmt.Fprintf(out, "PARTIAL FAILURES (%d file%s the graph could not fully read)\n", total, plural(total))
 	}
+	// A file the diff read with the same failure is named, with its
+	// diff-specific effect, under WARNINGS; do not name it twice.
+	named := map[[2]string]bool{}
+	for _, warning := range report.Warnings {
+		named[[2]string{warning.Code, filepath.ToSlash(warning.FilePath)}] = true
+	}
+	underWarnings := 0
 	for _, failure := range report.PartialFailures {
+		if failure.FilePath != "" && named[[2]string{failure.Code, filepath.ToSlash(failure.FilePath)}] {
+			underWarnings++
+			continue
+		}
 		fmt.Fprintf(out, "  %s", failure.Code)
 		if failure.FilePath != "" {
 			fmt.Fprintf(out, " %s", failure.FilePath)
@@ -835,6 +835,9 @@ func writeRiskPartialFailures(out io.Writer, report riskReport) {
 			fmt.Fprintf(out, ": %s", failure.EffectOnCompleteness)
 		}
 		fmt.Fprintln(out)
+	}
+	if underWarnings > 0 {
+		fmt.Fprintf(out, "  %d more listed under WARNINGS\n", underWarnings)
 	}
 	if report.PartialFailuresOmitted > 0 {
 		fmt.Fprintf(out, "  ... and %d more not listed\n", report.PartialFailuresOmitted)
