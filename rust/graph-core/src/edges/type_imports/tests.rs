@@ -666,6 +666,96 @@ fn both_orders(files: &[(&str, &str, &str)], mut check: impl FnMut(&[(&str, &str
 }
 
 #[test]
+fn csharp_qualified_types_resolve_fsharp_namespaces() {
+    let item = (
+        "Item.fs",
+        "F#",
+        "namespace Lib
+(*
+namespace Ignored
+*)
+type Item = { Value: int }
+namespace More
+type Extra = { Value: int }
+module Nested =
+    type Special = { Value: int }",
+    );
+    let client = (
+        "Client.cs",
+        "C#",
+        "class Client {
+        void Run(Lib.Item x) {}
+        void Wrong(Elsewhere.Item x) {}
+        void Nested(More.Nested.Special x) {}
+        void Missing(More.Special x) {}
+        void Extra(global::More.Extra x) {}
+    }",
+    );
+    both_orders(&[item, client], |files| {
+        let edges = fixture(true, files);
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&edges, "Client.Run", kind, "Item.fs:type:Item");
+            targets(&edges, "Client.Nested", kind, "Item.fs:type:Special");
+            targets(&edges, "Client.Extra", kind, "Item.fs:type:Extra");
+            for method in ["Client.Wrong", "Client.Missing"] {
+                assert!(
+                    !edges
+                        .iter()
+                        .any(|r| r.from_id.ends_with(method) && r.kind == kind),
+                    "{edges:?}"
+                );
+            }
+        }
+    });
+    let other = ("Other.cs", "C#", "namespace Other { class Item {} }");
+    let consumer = (
+        "Consumer.cs",
+        "C#",
+        "using Lib; class Consumer {
+        void Run(Item x) {}
+        void Global(global::Lib.Item x) {}
+        void Local(Other.Item x) {}
+    }",
+    );
+    both_orders(&[item, other, consumer], |files| {
+        let edges = fixture(true, files);
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&edges, "Consumer.Run", kind, "Item.fs:type:Item");
+            targets(&edges, "Consumer.Global", kind, "Item.fs:type:Item");
+            targets(&edges, "Consumer.Local", kind, "Other.cs:class:Item");
+        }
+    });
+}
+
+#[test]
+fn csharp_relative_using_prefers_enclosing_fsharp_namespace() {
+    let local = (
+        "Local.fs",
+        "F#",
+        "namespace App.Lib\ntype Item = { Value: int }",
+    );
+    let global = ("Global.cs", "C#", "namespace Lib { class Item {} }");
+    let consumer = (
+        "Consumer.cs",
+        "C#",
+        "namespace App {
+        using Lib;
+        class Consumer {
+            void Run(Item x) {}
+            void Global(global::Lib.Item x) {}
+        }
+    }",
+    );
+    both_orders(&[local, global, consumer], |files| {
+        let edges = fixture(true, files);
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&edges, "Consumer.Run", kind, "Local.fs:type:Item");
+            targets(&edges, "Consumer.Global", kind, "Global.cs:class:Item");
+        }
+    });
+}
+
+#[test]
 fn csharp_qualified_type_beats_open_namespace() {
     both_orders(&[
         ("Bad.cs","C#","namespace Bad { class Item {} }"),

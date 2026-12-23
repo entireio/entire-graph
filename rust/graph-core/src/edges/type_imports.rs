@@ -316,7 +316,27 @@ impl<'a> Index<'a> {
         let mut this = Self::default();
         let mut namespaces = HashSet::new();
         let mut using_files = vec![];
+        let mut register_namespace = |mut level: &str| {
+            while !level.is_empty() && namespaces.insert(level.to_owned()) {
+                level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
+            }
+        };
+        let csharp = inv.files.iter().any(|f| f.language == "C#");
         for file in &inv.files {
+            if csharp && file.language == "F#" {
+                let types = file.symbols.iter().filter(|s| is_type(s));
+                if types.clone().next().is_some() {
+                    fsharp::visit_scopes(file, types, |ty, namespace, mut path, _| {
+                        register_namespace(namespace);
+                        if !path.is_empty() {
+                            path.push('.');
+                        }
+                        path.push_str(&ty.name);
+                        this.names.insert(&ty.id, path);
+                    });
+                }
+                continue;
+            }
             if !matches!(
                 file.language.as_str(),
                 "Java" | "Kotlin" | "Groovy" | "Scala" | "Clojure" | "C#" | "PHP" | "Swift"
@@ -327,10 +347,7 @@ impl<'a> Index<'a> {
             let scopes = Scope::parse(file);
             if file.language == "C#" || extension(&file.path) == "cs" {
                 for scope in &scopes {
-                    let mut level = scope.namespace.as_str();
-                    while !level.is_empty() && namespaces.insert(level.to_owned()) {
-                        level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
-                    }
+                    register_namespace(&scope.namespace);
                 }
                 if scopes.iter().any(|s| !s.specs.is_empty()) {
                     using_files.push(file.path.as_str());
