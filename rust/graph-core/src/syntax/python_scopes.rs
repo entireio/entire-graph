@@ -117,10 +117,10 @@ pub(crate) fn annotations(
                 }
                 let spelling = walker.text(ty).split_whitespace().collect::<String>();
                 let root = spelling.split('.').next().unwrap();
-                let visible = walker.binding(header, root, ty.start(), None).0;
-                if !imported(root)
-                    && !(spelling.contains('.') && matches!(visible, Some(Binding::Class(_))))
-                {
+                let (visible, generic) = walker.binding(header, root, ty.start(), None);
+                // Only genuinely unknown roots may fall back to a leaf.
+                // A later assignment reserves the name throughout a function.
+                if !imported(root) && (!spelling.contains('.') || (visible.is_none() && generic)) {
                     continue;
                 }
                 let annotation = match (visible, spelling.rsplit_once('.')) {

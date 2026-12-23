@@ -547,7 +547,12 @@ def unrelated():
                     "{ids:?}"
                 );
             }
-            targets(&edges, function, "RETURNS_TYPE", "client.py:class:");
+            targets(
+                &edges,
+                function,
+                "RETURNS_TYPE",
+                &format!("client.py:class:{leaf}"),
+            );
         }
         targets(
             &edges,
@@ -561,6 +566,36 @@ def unrelated():
             "RETURNS_TYPE",
             &format!("{first}.py:class:Result"),
         );
+    }
+}
+
+#[test]
+fn python_dotted_imports_respect_shadowed_class_names() {
+    let source = r#"class Outer:
+    class Inner: pass
+def parameter(Outer):
+    import a as lib
+    def hidden(x: lib.Item) -> Outer.Inner: pass
+def assignment():
+    import a as lib
+    def before(x: lib.Item) -> Outer.Inner: pass
+    Outer = choose()
+    def after(x: lib.Item) -> Outer.Inner: pass
+"#;
+    let edges = fixture(
+        true,
+        &[
+            ("a.py", "Python", "class Item: pass"),
+            ("client.py", "Python", source),
+        ],
+    );
+    for function in ["hidden", "before", "after"] {
+        for kind in ["USES_TYPE", "PARAM_TYPE"] {
+            targets(&edges, function, kind, "a.py:class:Item");
+        }
+        assert!(!edges
+            .iter()
+            .any(|r| r.from_id.ends_with(function) && r.kind == "RETURNS_TYPE"));
     }
 }
 
