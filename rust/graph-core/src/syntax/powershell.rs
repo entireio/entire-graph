@@ -8,9 +8,10 @@ pub(crate) struct Script {
     // One per declaration in entity order. A literal dot in a command
     // name is indistinguishable from nesting in the qualified name.
     pub owners: Vec<Option<usize>>,
-    // Keep symbols in anonymous blocks for discovery without installing
-    // them as commands in the enclosing named scope.
-    pub block_declarations: Vec<usize>,
+    // Named declarations and anonymous blocks both introduce a scope.
+    // Only named declarations change the owner of a CALLS edge.
+    pub parents: Vec<Option<usize>>,
+    pub declaration_scopes: Vec<Option<usize>>,
     pub root_module: Option<String>,
     pub default_prefix: String,
     // None means default exports. An explicit empty list exports nothing.
@@ -19,6 +20,7 @@ pub(crate) struct Script {
 
 #[derive(Debug)]
 pub(crate) struct Command {
+    pub scope: Option<usize>,
     pub owner: Option<usize>,
     pub line: usize,
     pub kind: Invocation,
@@ -255,9 +257,13 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     let mut script = Script::default();
     let mut exports = None;
     let mut read_manifest = path.to_ascii_lowercase().ends_with(".psd1");
-    let mut stack = vec![(root, 0, None, false)];
-    while let Some((node, depth, mut owner, mut in_block)) = stack.pop() {
-        in_block |= node.ty() == b"script_block_expression";
+    let mut stack = vec![(root, 0, None, None, false)];
+    while let Some((node, depth, mut owner, mut scope, mut in_block)) = stack.pop() {
+        if node.ty() == b"script_block_expression" {
+            in_block = true;
+            script.parents.push(scope);
+            scope = Some(script.parents.len() - 1);
+        }
         if depth >= LIMIT {
             declarations.exceeded = true;
             continue;
@@ -280,10 +286,10 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 } else {
                     0
                 };
-                if in_block {
-                    script.block_declarations.push(script.owners.len());
-                    in_block = false;
-                }
+                script.declaration_scopes.push(scope);
+                script.parents.push(scope);
+                scope = Some(script.parents.len() - 1);
+                in_block = false;
                 script.owners.push(owner);
                 owner = Some(declarations.emit(node, kind, owner, name.text(src), flags));
             }
@@ -292,14 +298,17 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             // Nested metadata tables (e.g. PrivateData) are not module keys.
             read_manifest = false;
             manifest(node, src, &mut script, &mut exports);
-        } else if !in_block && node.ty() == b"command" {
-            let kind = if owner.is_none() {
+        } else if node.ty() == b"command" {
+            let kind = if scope.is_none() {
                 invocation(node, src, &mut exports)
             } else {
                 invocation(node, src, &mut None)
             };
-            if let Some(kind) = kind {
+            // A script block may never execute. Retain its static calls
+            // without installing imports or exports in the caller.
+            if let Some(kind) = kind.filter(|k| !in_block || matches!(k, Invocation::Call(_))) {
                 script.commands.push(Command {
+                    scope,
                     owner,
                     line: unsafe { ts_node_start_point(node).row as usize + 1 },
                     kind,
@@ -310,7 +319,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             children
                 .into_iter()
                 .rev()
-                .map(|n| (n, depth + 1, owner, in_block)),
+                .map(|n| (n, depth + 1, owner, scope, in_block)),
         );
     }
     script.exports = exports.map(|patterns| {

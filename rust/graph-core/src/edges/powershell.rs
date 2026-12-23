@@ -352,12 +352,14 @@ impl<'a> Index<'a> {
             .map(|(i, s)| (s.id.as_str(), i))
             .collect();
         for (i, s) in file.symbols.iter().enumerate() {
-            if s.kind != "function" || script.block_declarations.binary_search(&i).is_ok() {
+            if s.kind != "function" {
                 continue;
             }
-            let owner = ids.get(s.container_id.as_str()).copied();
+            let Some(&scope) = script.declaration_scopes.get(i) else {
+                continue;
+            };
             bindings
-                .entry((owner, s.name.to_lowercase()))
+                .entry((scope, s.name.to_lowercase()))
                 .and_modify(|v| *v = None)
                 .or_insert(Some(s));
         }
@@ -401,7 +403,7 @@ impl<'a> Index<'a> {
                         .or_default()
                         .push((name.clone(), symbol));
                 }
-                bind(&mut bindings, (cmd.owner, name), symbol);
+                bind(&mut bindings, (cmd.scope, name), symbol);
             });
         }
         for cmd in &script.commands {
@@ -410,7 +412,7 @@ impl<'a> Index<'a> {
             };
             // Stop at the nearest binding, even if ambiguous. A child
             // inherits imports and functions from every enclosing scope.
-            let mut key = (cmd.owner, name.clone());
+            let mut key = (cmd.scope, name.clone());
             let target = loop {
                 let bound = bindings.get(&key).copied();
                 let Some(i) = key.0 else {
@@ -426,18 +428,12 @@ impl<'a> Index<'a> {
                 if let Some(found) = bound {
                     break found;
                 }
-                let Some(owner) = file.symbols.get(i) else {
-                    break None;
-                };
-                key.0 = ids
-                    .get(owner.container_id.as_str())
-                    .copied()
-                    .filter(|parent| *parent < i);
+                key.0 = script.parents[i];
             };
             let Some(target) = target else { continue };
             // Defining a function is not an invocation. Promote its explicit
             // global imports only after a direct top-level call to the loader.
-            if cmd.owner.is_none() {
+            if cmd.scope.is_none() {
                 if let Some(exports) = ids.get(target.id.as_str()).and_then(|i| globals.remove(i)) {
                     for (name, symbol) in exports {
                         bind(&mut bindings, (None, name), symbol);
@@ -640,6 +636,43 @@ Start-Work
         let parsed = crate::syntax::powershell::parse("bad.ps1", b"function Bad {");
         assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
         assert_eq!(parsed.failures[0].file_path, "bad.ps1");
+    }
+
+    #[test]
+    fn pipeline_calls_see_block_and_enclosing_functions_without_leaking() {
+        let edges = run(&[(
+            "main.ps1",
+            r#"
+function Test-X {}
+function Run {
+    function Helper {}
+    $items | ForEach-Object { function Inside {}; Inside; Helper $_ }
+    Inside
+    $items | Where-Object { Test-X $_ }
+}
+& { Test-X }
+"#,
+        )]);
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| {
+                (
+                    r.from_id.rsplit(':').next().unwrap(),
+                    r.to_id.rsplit(':').next().unwrap(),
+                    r.evidence[0].start_line,
+                )
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("Run", "Run.Inside", 5),
+                ("Run", "Run.Helper", 5),
+                ("Run", "Test-X", 7),
+                ("main.ps1", "Test-X", 9)
+            ]
+        );
     }
 
     #[test]
