@@ -576,6 +576,70 @@ mod tests {
     }
 
     #[test]
+    fn blade_arguments_do_not_turn_php_literals_into_views_or_components() {
+        let (inv, edges) = snapshot(&[
+            (
+                "views/home.blade.php",
+                "Blade",
+                r#"@include('card', ['label' => "@include('ghost')"])
+@component("panel", ['arg' => f(g(')'), /* ) */ "x \" ) @include('ghost') <x-ghost/>")])
+@include($name, ['value' => "@include('ghost')"])
+@if (matches(") @include('ghost')")) @endif
+@php($example = "@include('ghost')")
+@php $desc = "@endphp @include('ghost')"; @endphp
+@include('tail')
+{{ "}} @include('ghost')" }} {!! "!!} <x-ghost />" !!}
+<?php $x = "?> @include('ghost')"; ?>
+@include('more', ['text' => <<<'LABEL'
+) @include('ghost')
+LABEL
+])
+@include('final')"#,
+            ),
+            ("views/card.blade.php", "Blade", ""),
+            ("views/panel.blade.php", "Blade", ""),
+            ("views/tail.blade.php", "Blade", ""),
+            ("views/more.blade.php", "Blade", ""),
+            ("views/final.blade.php", "Blade", ""),
+            ("views/ghost.blade.php", "Blade", ""),
+            ("views/components/ghost.blade.php", "Blade", ""),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert_eq!(edges.len(), 5, "{edges:?}");
+        for (r, (to, line)) in edges.iter().zip([(1, 1), (2, 2), (3, 7), (4, 10), (5, 14)]) {
+            assert_eq!(r.to_id, inv.files[to].symbols[0].id);
+            assert_eq!(r.evidence[0].start_line, line);
+        }
+    }
+
+    #[test]
+    fn blade_opening_tags_keep_directives_but_not_component_text_in_attributes() {
+        let (inv, edges) = snapshot(&[
+            (
+                "views/home.blade.php",
+                "Blade",
+                r#"<input @include('attrs')>
+<x-box @include('data', ['n' => f(1)]) title="<x-ghost />" class="@include('style')" />
+<input @@include('ghost', ['n' => "@include('ghost')"]) {{-- @include('ghost') --}}>
+<x-next /><SCRIPT>const fake = '<x-ghost />';</SCRIPT>"#,
+            ),
+            ("views/attrs.blade.php", "Blade", ""),
+            ("views/components/box.blade.php", "Blade", ""),
+            ("views/data.blade.php", "Blade", ""),
+            ("views/style.blade.php", "Blade", ""),
+            ("views/components/next.blade.php", "Blade", ""),
+            ("views/ghost.blade.php", "Blade", ""),
+            ("views/components/ghost.blade.php", "Blade", ""),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert_eq!(edges.len(), 5, "{edges:?}");
+        for (r, (to, line)) in edges.iter().zip([(1, 1), (2, 2), (3, 2), (4, 2), (5, 4)]) {
+            assert_eq!(r.to_id, inv.files[to].symbols[0].id);
+            assert_eq!(r.evidence[0].start_line, line);
+        }
+    }
+
+    #[test]
     fn namespace_mentions_are_not_namespace_declarations() {
         let (inv, edges) = snapshot(&[
             (

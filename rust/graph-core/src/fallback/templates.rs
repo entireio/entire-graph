@@ -3,6 +3,8 @@
 use super::*;
 use std::ops::Range;
 
+mod blade;
+
 pub(crate) enum Site<'a> {
     Code(Range<usize>),
     Using(&'a str),
@@ -184,19 +186,15 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
     if lang == "Liquid" {
         return liquid(text, visit);
     }
-    let razor = lang == "Razor";
-    // HTML comments and raw text suppress component tags. Blade still
-    // evaluates server-side directives in those regions.
-    let mut suppress_tags_until = 0;
+    if lang == "Blade" {
+        return blade::scan(text, visit);
+    }
     let mut pos = 0;
     while let Some(next) = text[pos..].find(['<', '@', '{']) {
         pos += next;
         let s = &text[pos..];
-        if pos < suppress_tags_until && s.starts_with('<') {
-            pos += 1;
-        } else if s.starts_with("<!--") {
-            suppress_tags_until = vue::comment(text, pos);
-            pos = if razor { suppress_tags_until } else { pos + 4 };
+        if s.starts_with("<!--") {
+            pos = vue::comment(text, pos);
         } else if s.starts_with("@@") {
             pos += 2;
         } else if s.starts_with('<') {
@@ -208,69 +206,39 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
             };
             let name = tag.get(1).unwrap().as_str();
             let end = pos + tag.get(0).unwrap().end();
-            if razor && name.as_bytes()[0].is_ascii_uppercase() {
+            if name.as_bytes()[0].is_ascii_uppercase() {
                 visit(pos, Site::Component(name));
-            } else if !razor {
-                if let Some(name) = name.strip_prefix("x-") {
-                    visit(pos, Site::Component(name));
-                }
             }
-            pos = end;
-            if vue::raw_text(name) && !tag[0].ends_with("/>") {
-                suppress_tags_until = vue::raw_text_end(text, name, end);
-                if razor {
-                    pos = suppress_tags_until;
-                }
-            }
-        } else if razor {
-            if let Some(rest) = s.strip_prefix("@*") {
-                pos += 2 + after(rest, "*@");
-            } else if s.starts_with("@(") || s.starts_with("@{") {
-                pos = (block_end(text, pos + 2) + 1).min(text.len());
-            } else if let Some(open) = re!(r"^@(?:code|functions)\s*\{").find(s) {
-                let start = pos + open.end();
-                let end = block_end(text, start);
-                visit(pos, Site::Code(start..end));
-                pos = (end + 1).min(text.len());
-            } else if let Some(d) =
-                re!(r"^@(using|inject|model)[ \t]+([\w.]+)(?:<[^>\n]*>)?(?:[ \t]+(\w+))?")
-                    .captures(s)
-            {
-                let target = d.get(2).unwrap().as_str();
-                match &d[1] {
-                    "using" => visit(pos, Site::Using(target)),
-                    "model" => visit(pos, Site::Type(target, "Model")),
-                    _ => {
-                        if let Some(name) = d.get(3) {
-                            visit(pos, Site::Type(target, name.as_str()));
-                        }
+            pos = if vue::raw_text(name) && !tag[0].ends_with("/>") {
+                vue::raw_text_end(text, name, end)
+            } else {
+                end
+            };
+        } else if let Some(rest) = s.strip_prefix("@*") {
+            pos += 2 + after(rest, "*@");
+        } else if s.starts_with("@(") || s.starts_with("@{") {
+            pos = (block_end(text, pos + 2) + 1).min(text.len());
+        } else if let Some(open) = re!(r"^@(?:code|functions)\s*\{").find(s) {
+            let start = pos + open.end();
+            let end = block_end(text, start);
+            visit(pos, Site::Code(start..end));
+            pos = (end + 1).min(text.len());
+        } else if let Some(d) =
+            re!(r"^@(using|inject|model)[ \t]+([\w.]+)(?:<[^>\n]*>)?(?:[ \t]+(\w+))?").captures(s)
+        {
+            let target = d.get(2).unwrap().as_str();
+            match &d[1] {
+                "using" => visit(pos, Site::Using(target)),
+                "model" => visit(pos, Site::Type(target, "Model")),
+                _ => {
+                    if let Some(name) = d.get(3) {
+                        visit(pos, Site::Type(target, name.as_str()));
                     }
                 }
-                pos += d.get(0).unwrap().end();
-            } else {
-                pos += implicit_expression(s);
             }
-        } else if let Some(rest) = s.strip_prefix("{{--") {
-            pos += 4 + after(rest, "--}}");
-        } else if let Some(rest) = s
-            .strip_prefix("@php")
-            .filter(|r| r.starts_with(char::is_whitespace) && !r.trim_start().starts_with('('))
-        {
-            pos += 4 + after(rest, "@endphp");
-        } else if let Some(rest) = s.strip_prefix("@verbatim") {
-            pos += 9 + after(rest, "@endverbatim");
-        } else if let Some(rest) = s.strip_prefix("{{") {
-            pos += 2 + after(rest, "}}");
-        } else if let Some(rest) = s.strip_prefix("{!!") {
-            pos += 3 + after(rest, "!!}");
-        } else if let Some(d) =
-            re!(r#"^@(?:extends|include|component)\s*\(\s*(?:'([\w./-]+)'|"([\w./-]+)")\s*[,)]"#)
-                .captures(s)
-        {
-            visit(pos, Site::View(d.get(1).or(d.get(2)).unwrap().as_str()));
             pos += d.get(0).unwrap().end();
         } else {
-            pos += 1;
+            pos += implicit_expression(s);
         }
     }
 }
