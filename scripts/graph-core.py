@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build a native preview pair without changing the installed plugin or releases."""
+"""Build, test and stage the native graph companion for the Go host."""
 import argparse
-import hashlib
+import filecmp
 import json
 import os
 from pathlib import Path
@@ -13,7 +13,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "rust/graph-core/Cargo.toml"
-OUT = ROOT / "dist/rust-preview"
 SUFFIX = ".exe" if os.name == "nt" else ""
 HOST = "entire-graph" + SUFFIX
 CORE = "standalone-graph" + SUFFIX
@@ -31,6 +30,9 @@ def cargo_environment():
     env = os.environ.copy()
     module = json.loads(output("go", "mod", "download", "-json", "github.com/smacker/go-tree-sitter"))
     env["TREE_SITTER_DIR"] = module["Dir"]
+    if os.name == "nt":
+        env.setdefault("RUSTUP_TOOLCHAIN", "stable-x86_64-pc-windows-gnu")
+        env["RUSTFLAGS"] = env.get("RUSTFLAGS", "") + " -C link-arg=-static"
     return env
 
 
@@ -55,7 +57,7 @@ def notices(packages):
 
 def smoke(pair):
     # Exercise sibling discovery from another directory. A missing companion
-    # must fail even after Go has served the same request.
+    # must fail even after a successful default invocation.
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
         env = os.environ.copy()
@@ -73,100 +75,93 @@ def smoke(pair):
         run("git", "add", "demo.go", "routes.go", cwd=repo, env=env)
         run("git", "-c", "user.name=Smoke", "-c", "user.email=smoke@example.invalid",
             "commit", "-qm", "example", cwd=repo, env=env)
-        go = dict(env, ENTIRE_GRAPH_ENGINE="go")
-        rust = dict(env, ENTIRE_GRAPH_ENGINE="rust")
         # Launch without toolchain DLLs on PATH, as the Go host does.
         # A missing runtime here reports the companion's own exit status
         # instead of an EOF from the host reading an empty pipe.
-        if os.name == "nt":
+        if os.name == "nt" and (pair / CORE).is_file():
             output(pair / CORE, "--provider-v2", cwd=repo,
                    env={"SYSTEMROOT": os.environ["SYSTEMROOT"]},
                    input=b'{"version":2,"key":"smoke","profile":"syntax-only","workers":1}\nnull\n')
         for profile in ("syntax-only", "fast", "full"):
             cmd = [pair / HOST, "snapshot", "--repo", ".", "--format", "ndjson",
                    "--profile", profile, "--worktree"]
-            reference = output(*cmd, cwd=repo, env=go)
-            rows = [json.loads(row) for row in reference.splitlines()]
+            result = output(*cmd, cwd=repo, env=env)
+            rows = [json.loads(row) for row in result.splitlines()]
             if (rows[-1]["record_type"] != "summary" or rows[-1]["partial_failures"]
                     or not any(r.get("name") == "Start" for r in rows)
                     or not any(r.get("type") == "DEFINES" for r in rows)):
-                sys.exit(f"Incomplete Go smoke fixture ({profile})")
+                sys.exit(f"Incomplete Rust smoke fixture ({profile})")
             if profile == "full" and not any(
                     r.get("id") == "external:route:/demo" and r.get("file_path") == "routes.go"
                     and r.get("source_symbol") == "Handler" and r.get("start_line") == 4
                     for r in rows):
-                sys.exit("Go smoke fixture is missing route handler evidence")
-            if output(*cmd, cwd=repo, env=rust) != reference:
-                sys.exit(f"Rust snapshot differs from Go ({profile})")
+                sys.exit("Rust smoke fixture is missing route handler evidence")
         (repo / "demo.go").write_text("package demo\nfunc Start() {}\nfunc Stop() {}\n")
         run("git", "-c", "user.name=Smoke", "-c", "user.email=smoke@example.invalid",
             "commit", "-qam", "edit", cwd=repo, env=env)
         cmd = [pair / HOST, "diff", "--repo", ".", "--json", "--base", "HEAD~1", "--head", "HEAD"]
-        reference = output(*cmd, cwd=repo, env=go)
-        if b"Start" not in reference or output(*cmd, cwd=repo, env=rust) != reference:
-            sys.exit("Rust diff differs from Go or missed the change")
-        missing = dict(rust, ENTIRE_GRAPH_RUST_BINARY=str(repo / CORE))
+        result = output(*cmd, cwd=repo, env=env)
+        if b"Start" not in result or not json.loads(result):
+            sys.exit("Rust diff missed the change")
+        missing = dict(env, ENTIRE_GRAPH_RUST_BINARY=str(repo / CORE))
         if subprocess.run(cmd, cwd=repo, env=missing, capture_output=True).returncode == 0:
             sys.exit("Missing Rust companion silently succeeded")
-        if output(*cmd, cwd=repo, env=env) != reference:
-            sys.exit("Go rollback failed")
+
+
+def verify_release(pair):
+    # Verify both distribution paths. The index installer extracts only HOST
+    # and on Unix puts a link to it in a separate bin directory.
+    if not (pair / CORE).is_file():
+        sys.exit(f"Archive is missing {CORE}")
+    smoke(pair)
+    with tempfile.TemporaryDirectory() as tmp:
+        installed = Path(tmp) / "pkg"
+        installed.mkdir()
+        shutil.copy2(pair / HOST, installed / HOST)
+        launcher = installed
+        if os.name != "nt":
+            launcher = Path(tmp) / "bin"
+            launcher.mkdir()
+            (launcher / HOST).symlink_to(installed / HOST)
+        smoke(launcher)
+        copies = list(installed.glob("standalone-graph-*"))
+        if len(copies) != 1 or not filecmp.cmp(pair / CORE, copies[0], shallow=False):
+            sys.exit("Installed companion does not match the archive")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["build", "test", "package"])
+    parser.add_argument("action", choices=["build", "test", "stage", "smoke", "verify-release"])
+    parser.add_argument("directory", nargs="?", type=Path, default=ROOT)
     args = parser.parse_args()
+    dest = args.directory.resolve()
+    if args.action == "verify-release":
+        verify_release(dest)
+        return
+    if args.action == "smoke":
+        smoke(dest)
+        return
     os.chdir(ROOT)
     env = cargo_environment()
-    lock = ["--manifest-path", MANIFEST, "--locked"]
-    run("cargo", "build", "--release", *lock, env=env)
-    config = json.loads(output("cargo", "metadata", "--format-version", "1", *lock, env=env))
+    flags = ["--release", "--locked", "--manifest-path", MANIFEST]
     if args.action == "test":
-        run("cargo", "test", "--release", "--features", "parity", *lock, env=env)
-    OUT.mkdir(parents=True, exist_ok=True)
-    pair = OUT / "bin"
-    pair.mkdir(exist_ok=True)
-    shutil.copy2(Path(config["target_directory"]) / "release" / CORE, pair / CORE)
-    if os.name == "nt":
-        env["CGO_LDFLAGS"] = output("go", "env", "CGO_LDFLAGS").decode().strip() + " -static"
-    run("go", "build", "-o", pair / HOST, "./cmd/entire-graph", env=env)
-    smoke(pair)
-    print(f"Preview smoke passed: {pair}", flush=True)
-    env.update(ENTIRE_GRAPH_ENGINE="rust", ENTIRE_GRAPH_RUST_BINARY=str(pair / CORE),
-               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
-    if args.action == "test":
-        run("go", "test", "-count=1", "-timeout", "90m", "./...", env=env)
-    if args.action == "package":
-        # Exercise native grammars and both transports on every archive target.
-        run("go", "test", "-count=1", "-run", "^TestRust(Provider|ChangeParser)Parity$",
-            "./internal/sem", env=env)
-        package(pair, config["packages"])
-
-
-def package(pair, packages):
-    # Package only the enumerated files. Never pick up old builds or
-    # developer files that happen to be present in dist/.
-    system, arch = output("go", "env", "GOHOSTOS", "GOHOSTARCH").decode().splitlines()
-    name = f"entire-graph_rust-preview_{system}_{arch}"
-    with tempfile.TemporaryDirectory() as tmp:
-        stage = Path(tmp)
-        for path in [pair / HOST, pair / CORE, ROOT / "README.md", ROOT / "LICENSE",
-                     ROOT / "NOTICES", ROOT / "entire-plugin.yml", ROOT / "docs/rust-preview.md"]:
-            shutil.copy2(path, stage)
-        (stage / "NOTICES-RUST").write_text(notices(packages), encoding="utf-8")
-        archive = Path(shutil.make_archive(str(OUT / name), "zip" if SUFFIX else "gztar", stage))
-    digest = hashlib.sha256()
-    with archive.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    (OUT / "checksums.txt").write_text(f"{digest.hexdigest()}  {archive.name}\n")
-    with tempfile.TemporaryDirectory() as tmp:
-        shutil.unpack_archive(archive, tmp)
-        for doc in ("LICENSE", "NOTICES", "NOTICES-RUST", "entire-plugin.yml"):
-            if not (Path(tmp) / doc).stat().st_size:
-                sys.exit(f"Empty preview document {doc}")
-        smoke(Path(tmp))
-    print(archive)
+        run("cargo", "fmt", "--manifest-path", MANIFEST, "--", "--check", env=env)
+        run("cargo", "test", *flags, env=env)
+        return
+    run("cargo", "build", *flags, env=env)
+    config = json.loads(output("cargo", "metadata", "--format-version", "1",
+                               "--locked", "--manifest-path", MANIFEST, env=env))
+    dest.mkdir(parents=True, exist_ok=True)
+    # Never truncate the executable while a test or a local plugin is using it.
+    with tempfile.TemporaryDirectory(dir=dest) as tmp:
+        staged = Path(tmp) / CORE
+        shutil.copy2(Path(config["target_directory"]) / "release" / CORE, staged)
+        staged.replace(dest / CORE)
+    if args.action == "stage":
+        virtual = ROOT / "internal/sem/standalone-graph.bin"
+        overlay = {"Replace": {str(virtual): str(dest / CORE)}}
+        (dest / "overlay.json").write_text(json.dumps(overlay), encoding="utf-8")
+        (dest / "NOTICES-RUST").write_text(notices(config["packages"]), encoding="utf-8")
 
 
 if __name__ == "__main__":

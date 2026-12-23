@@ -176,7 +176,7 @@ func TestImpactPathsParsingAndCancellation(t *testing.T) {
 
 func impactPathRepo(t *testing.T) string {
 	t.Helper()
-	repo := engineComparisonRepo(t)
+	repo := engineFixtureRepo(t)
 	write(t, repo, "chain.go", "package sample\nfunc Middle() { Caller() }\nfunc Handler() { Middle() }\nfunc Route() { Handler() }\n")
 	write(t, repo, "chain_test.go", "package sample\nimport \"testing\"\nfunc TestRoute(t *testing.T) { Route() }\n")
 	git(t, repo, "add", ".")
@@ -211,26 +211,18 @@ func TestImpactPathsCachedHead(t *testing.T) {
 	}
 }
 
-func TestRustImpactPathsParity(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare engines")
-	}
+func TestDefaultImpactPathBudgets(t *testing.T) {
 	repo := impactPathRepo(t)
 	for _, flags := range [][]string{nil, {"--max-nodes", "2"}, {"--max-edges", "2"}, {"--max-paths", "2"}, {"--max-path-steps", "2"}} {
 		args := append([]string{"impact", "--symbol", "Callee", "--depth", "all", "--format", "json", "--no-cache"}, flags...)
-		read := func(engine string) []byte {
-			out, diag, err := runEngineCommand(t, repo, engine, args)
-			var got struct {
-				Traversal json.RawMessage `json:"traversal"`
-			}
-			if err != nil || json.Unmarshal(out, &got) != nil || len(got.Traversal) == 0 {
-				t.Fatalf("%s: %v, %s %s", engine, err, diag, out)
-			}
-			return got.Traversal
+		out, diag, err := runEngineCommand(t, repo, "", args)
+		var got impactResponse
+		if err != nil || json.Unmarshal(out, &got) != nil || got.Traversal == nil {
+			t.Fatalf("%v, %s %s", err, diag, out)
 		}
-		goJSON, rustJSON := read("go"), read("rust")
-		if !bytes.Equal(goJSON, rustJSON) {
-			t.Fatalf("%v: Go %s, Rust %s", flags, goJSON, rustJSON)
+		limited := len(flags) > 0
+		if got.Traversal.Truncated != limited || got.Traversal.CountsLowerBounds != limited {
+			t.Fatalf("flags %v: %+v", flags, got.Traversal)
 		}
 	}
 }
@@ -286,7 +278,7 @@ func TestImpactPathsFileTestsAreTerminal(t *testing.T) {
 }
 
 func TestImpactPathsInlineSpec(t *testing.T) {
-	repo := engineComparisonRepo(t)
+	repo := engineFixtureRepo(t)
 	for _, name := range []string{"models.ts", "inline.spec.ts"} {
 		src, err := os.ReadFile("../sem/testdata/vue-specs/" + name)
 		if err != nil {
@@ -295,26 +287,15 @@ func TestImpactPathsInlineSpec(t *testing.T) {
 		write(t, repo, name, string(src))
 	}
 	args := []string{"impact", "--symbol", "persist", "--depth", "all", "--format", "json", "--no-cache"}
-	var want []byte
-	for _, engine := range []string{"go", "rust"} {
-		if engine == "rust" && os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-			continue
-		}
-		out, diag, err := runEngineCommand(t, repo, engine, args)
-		var got impactResponse
-		if err != nil || json.Unmarshal(out, &got) != nil || got.Traversal == nil || len(got.Traversal.CoveringTests) != 1 {
-			t.Fatalf("%s: %v, %s %s", engine, err, diag, out)
-		}
-		test := got.Traversal.CoveringTests[0]
-		step := test.Paths[0].Steps[0]
-		if test.Endpoint.Kind != "file" || test.Endpoint.FilePath != "inline.spec.ts" || step.Relation != "TESTS" || len(step.Evidence) == 0 || step.Evidence[0].StartLine != 3 {
-			t.Fatalf("%s: %+v", engine, test)
-		}
-		result, err := json.Marshal(got.Traversal)
-		if err != nil || want != nil && !bytes.Equal(want, result) {
-			t.Fatalf("%s: %v, want %s got %s", engine, err, want, result)
-		}
-		want = result
+	out, diag, err := runEngineCommand(t, repo, "", args)
+	var got impactResponse
+	if err != nil || json.Unmarshal(out, &got) != nil || got.Traversal == nil || len(got.Traversal.CoveringTests) != 1 {
+		t.Fatalf("%v, %s %s", err, diag, out)
+	}
+	test := got.Traversal.CoveringTests[0]
+	step := test.Paths[0].Steps[0]
+	if test.Endpoint.Kind != "file" || test.Endpoint.FilePath != "inline.spec.ts" || step.Relation != "TESTS" || len(step.Evidence) == 0 || step.Evidence[0].StartLine != 3 {
+		t.Fatalf("%+v", test)
 	}
 }
 

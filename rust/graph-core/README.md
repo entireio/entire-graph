@@ -14,13 +14,12 @@ run from the repository root with the following commands.
 ```sh
 export TREE_SITTER_DIR="$(go list -m -f '{{.Dir}}' github.com/smacker/go-tree-sitter)"
 cargo build --manifest-path rust/graph-core/Cargo.toml --release --locked
-cargo test --manifest-path rust/graph-core/Cargo.toml --release --locked --features parity
+cargo test --manifest-path rust/graph-core/Cargo.toml --release --locked
 ```
 
 Without a Go installation, set `TREE_SITTER_DIR` to the unpacked pinned
 module directory containing `api.h`. Cargo also accepts `--offline` when its
 dependencies are cached. Leave the default `standalone` feature enabled.
-The `parity` feature adds a test-only parser command.
 
 ## Interfaces
 
@@ -33,5 +32,5 @@ The `parity` feature adds a test-only parser command.
 
 The private transports are versioned separately from the public NDJSON
 schema. Their implementations live in [provider.rs](src/provider.rs) and
-[raw.rs](src/raw.rs). See the [Rust preview guide](../../docs/rust-preview.md)
-for building the CLI and checking both protocols against Go.
+[raw.rs](src/raw.rs). See the [Rust engine guide](../../docs/rust-engine.md)
+for building the CLI and checking the Rust goldens.

@@ -40,10 +40,7 @@ func TestChangeParseProtocol(t *testing.T) {
 	}
 }
 
-func TestRustChangeParserParity(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" && os.Getenv("ENTIRE_GRAPH_ENGINE") != "rust" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to the built companion")
-	}
+func TestRustChangeParserGolden(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	ctx := context.Background()
 	p, err := newChangeParser(ctx, time.Time{})
@@ -51,6 +48,9 @@ func TestRustChangeParserParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.abort()
+	var golden bytes.Buffer
+	encoder := json.NewEncoder(&golden)
+	encoder.SetIndent("", "  ")
 	for _, tc := range []struct{ path, src string }{
 		{"lib.h", "namespace lib { int read(int x) { return x; } }\n"},
 		{"lib.h", "@interface Widget : NSObject\n@end\n"},
@@ -68,22 +68,26 @@ func TestRustChangeParserParity(t *testing.T) {
 		{"sample.ts", "function f(x: number): number;\nfunction f(x: number) { return x; }\n"},
 		{"path\n\xff.py", "# \xff\n" + strings.Repeat("# padding\n", 8000) + "def greet():\n    pass\n"},
 	} {
-		want, wantLang, wantStatus := (TreeSitterParser{}).ParseWithStatus(tc.path, tc.src)
 		got, lang, status, err := p.parse(ctx, tc.path, tc.src)
-		if err != nil || lang != wantLang || status != wantStatus {
-			t.Errorf("%q: got %q %+v err=%v, want %q %+v", tc.path, lang, status, err, wantLang, wantStatus)
-			continue
+		if err != nil {
+			t.Fatalf("%q: %v", tc.path, err)
 		}
-		actual, _ := json.Marshal(got)
-		expected, _ := json.Marshal(want)
-		if !bytes.Equal(actual, expected) {
-			t.Errorf("%q: got %s, want %s", tc.path, actual, expected)
-			continue
+		type metadata struct {
+			DeclarationLine, NameLine int
+			SimilaritySource          string
+			Local, Bodyless           bool
 		}
-		for i, e := range got {
-			if e.declarationLine != want[i].declarationLine || e.nameLine != want[i].nameLine || e.similaritySource != want[i].similaritySource || e.Local != want[i].Local || e.bodyless != want[i].bodyless {
-				t.Errorf("%q: different private metadata on %q", tc.path, e.Name)
-			}
+		var private []metadata
+		for _, e := range got {
+			private = append(private, metadata{e.declarationLine, e.nameLine, e.similaritySource, e.Local, e.bodyless})
+		}
+		if err := encoder.Encode(struct {
+			Path, Language string
+			Status         ParseStatus
+			Entities       []Entity
+			Metadata       []metadata
+		}{tc.path, lang, status, got, private}); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if len(p.idle) != 1 {
@@ -91,5 +95,19 @@ func TestRustChangeParserParity(t *testing.T) {
 	}
 	if err := p.finish(); err != nil {
 		t.Fatal(err)
+	}
+	const path = "testdata/rust-change-parser.golden"
+	if *updateGolden {
+		if err := os.WriteFile(path, golden.Bytes(), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if golden.String() != strings.ReplaceAll(string(want), "\r\n", "\n") {
+		t.Fatalf("Rust change parser differs from %s (inspect before regenerating with -update)\n%s", path, golden.Bytes())
 	}
 }

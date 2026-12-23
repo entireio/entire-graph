@@ -43,6 +43,7 @@ mkdir -p "$CAPTURE_DIR" "$PLUGIN_DATA" "$SESSIONS_DIR"
 if [ -z "$BIN" ]; then
   BIN="$OUT_ROOT/entire-graph-$LABEL"
   echo "building $BIN"
+  python3 "$ROOT/scripts/graph-core.py" build "$OUT_ROOT"
   (cd "$ROOT" && go build -o "$BIN" ./cmd/entire-graph)
 fi
 

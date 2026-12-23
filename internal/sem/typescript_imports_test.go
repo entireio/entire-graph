@@ -2,7 +2,6 @@ package sem
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -227,13 +226,11 @@ func TestTypeScriptImportTargets(t *testing.T) {
 					t.Errorf("%s() resolves to %q, want %q", b.name, got, b.target)
 				}
 			}
-			if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-				for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-					t.Run(string(profile), func(t *testing.T) {
-						opts.Profile = profile
-						assertRustSnapshotParity(t, repo, opts)
-					})
-				}
+			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+				t.Run(string(profile), func(t *testing.T) {
+					opts.Profile = profile
+					assertSnapshotWorkerOrder(t, repo, opts)
+				})
 			}
 		})
 	}
@@ -285,13 +282,11 @@ export function run() { get(); widget(); absent() }
 	if want := []string{"external:symbol:@/missing.absent", "other/widget-api.ts", "src/implementation.ts"}; !slices.Equal(got, want) {
 		t.Errorf("call targets %q, want %q", got, want)
 	}
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-			t.Run(string(profile), func(t *testing.T) {
-				opts.Profile = profile
-				assertRustSnapshotParity(t, repo, opts)
-			})
-		}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			opts.Profile = profile
+			assertSnapshotWorkerOrder(t, repo, opts)
+		})
 	}
 }
 
@@ -324,12 +319,10 @@ export function run() { load(); read(); legacy() }
 			t.Errorf("export default %s resolved to %q", expr, got)
 		}
 	}
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-			t.Run(string(profile), func(t *testing.T) {
-				opts.Profile = profile
-				assertRustSnapshotParity(t, repo, opts)
-			})
-		}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			opts.Profile = profile
+			assertSnapshotWorkerOrder(t, repo, opts)
+		})
 	}
 }

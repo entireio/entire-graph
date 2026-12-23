@@ -9,19 +9,27 @@ import (
 	"runtime"
 )
 
+// Only release builds carry an embedded copy for single-file plugin installers.
+var releaseCompanion func() (string, error)
+
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {
 	switch engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine {
-	case "", "go":
+	case "go":
 		return "", nil
-	case "rust":
+	case "", "rust":
 	default:
 		return "", fmt.Errorf("unknown ENTIRE_GRAPH_ENGINE %q (want go or rust)", engine)
 	}
 	path := os.Getenv("ENTIRE_GRAPH_RUST_BINARY")
 	if path == "" {
 		self, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		// On macOS os.Executable can name the Entire launcher symlink.
+		self, err = filepath.EvalSymlinks(self)
 		if err != nil {
 			return "", err
 		}
@@ -34,6 +42,12 @@ func rustEnginePath() (string, error) {
 		return "", fmt.Errorf("ENTIRE_GRAPH_RUST_BINARY must be an absolute path")
 	}
 	st, err := os.Stat(path)
+	if os.IsNotExist(err) && os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" && releaseCompanion != nil {
+		path, err = releaseCompanion()
+		if err == nil {
+			st, err = os.Stat(path)
+		}
+	}
 	if err != nil {
 		return "", fmt.Errorf("Rust graph engine: %w", err)
 	}

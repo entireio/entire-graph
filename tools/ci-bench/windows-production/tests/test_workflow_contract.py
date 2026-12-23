@@ -72,7 +72,7 @@ TARGETS = {
         },
         "bundleCompression": 0,
         "cachePlatform": "Windows-x64",
-        "components": ["prepare", "shards", "other", "vet"],
+        "components": ["prepare", "core", "shards", "other", "vet"],
         "otherName": "non-heavy packages",
     },
     "macos": {
@@ -88,7 +88,7 @@ TARGETS = {
         "cachePlatform": "macOS-arm64",
         # No vet job of its own: vet is a step of the short non-heavy job, so that
         # once the plan exists only the shards compete for hosted macOS runners.
-        "components": ["prepare", "shards", "other"],
+        "components": ["prepare", "core", "shards", "other"],
         "otherName": "non-heavy packages and vet",
     },
 }
@@ -106,7 +106,7 @@ def setup_python():
 
 
 def setup_go_shared_cache():
-    return {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache-dependency-path": "go.sum"}}
+    return {"uses": SETUP_GO, "with": {"go-version-file": "go.mod"}}
 
 
 def download(name, directory, **keys):
@@ -267,11 +267,54 @@ def launch(prefix, target, script, output, shard):
     return "\n".join(lines) + "\n"
 
 
+def core_job(prefix, target):
+    return {
+        "name": f"Rust companion ({prefix})",
+        "runs-on": target["runners"]["prepare"],
+        "timeout-minutes": 15,
+        "steps": [
+            checkout(),
+            {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache": False}},
+            setup_python(),
+            {"uses": "./.github/actions/graph-core"},
+            {
+                "uses": UPLOAD,
+                "with": {
+                    "name": f"{prefix}-core",
+                    "path": "dist/core/standalone-graph*",
+                    "if-no-files-found": "error",
+                    "retention-days": 1,
+                },
+            },
+        ],
+    }
+
+
+def companion_steps(prefix):
+    if prefix == "windows":
+        select = {
+            "shell": "pwsh",
+            "run": (
+                "$ErrorActionPreference = 'Stop'\n"
+                '"ENTIRE_GRAPH_RUST_BINARY=$env:RUNNER_TEMP/core/standalone-graph.exe" >> $env:GITHUB_ENV\n'
+            ),
+        }
+    else:
+        select = {
+            "shell": "bash",
+            "run": (
+                'chmod +x "$RUNNER_TEMP/core/standalone-graph"\n'
+                'echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"\n'
+            ),
+        }
+    return [download(f"{prefix}-core", "core"), select]
+
+
 def shards_job(prefix, target):
     evidence = f"{prefix}-test-shard-${{{{ matrix.shard }}}}"
     return {
         "name": f"{target['check']} / shard ${{{{ matrix.shard }}}}",
-        "needs": f"{prefix}-test-prepare",
+        "needs": [f"{prefix}-test-prepare", f"{prefix}-test-core"],
         "runs-on": target["runners"]["shards"],
         "timeout-minutes": TIMEOUTS["shards"],
         "strategy": {
@@ -282,9 +325,10 @@ def shards_job(prefix, target):
         },
         "steps": [
             checkout(),
-            setup_go_shared_cache(),
+            {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache": False}},
             setup_python(),
             download(f"{prefix}-test-bundle", f"{prefix}-test-bundle"),
+            *companion_steps(prefix),
             {
                 "name": "Execute the assigned compiled roots",
                 "shell": target["shell"],
@@ -304,6 +348,7 @@ def other_job(prefix, target):
         setup_go_shared_cache(),
         setup_python(),
         download(f"{prefix}-test-bundle", f"{prefix}-test-bundle"),
+        *companion_steps(prefix),
         unit_tests,
         {
             "name": f"Run every target-{target['label']} non-heavy package once",
@@ -324,7 +369,7 @@ def other_job(prefix, target):
         )
     return {
         "name": f"{target['check']} / {target['otherName']}",
-        "needs": f"{prefix}-test-prepare",
+        "needs": [f"{prefix}-test-prepare", f"{prefix}-test-core"],
         "runs-on": target["runners"]["other"],
         "timeout-minutes": TIMEOUTS["other"],
         "steps": steps,
@@ -406,7 +451,7 @@ def aggregate_job(prefix, target):
     }
 
 
-BUILDERS = {"prepare": prepare_job, "shards": shards_job, "other": other_job, "vet": vet_job}
+BUILDERS = {"core": core_job, "prepare": prepare_job, "shards": shards_job, "other": other_job, "vet": vet_job}
 
 EXPECTED_TOP_LEVEL = {
     "name": "test",
@@ -423,6 +468,8 @@ EXPECTED_TOP_LEVEL = {
 }
 
 EXPECTED_LINUX_TEST_JOB = {
+    "needs": "linux-test-core",
+    "if": "always() && !cancelled()",
     "strategy": {
         "matrix": {
             "os": ["ubuntu-latest"],
@@ -434,6 +481,7 @@ EXPECTED_LINUX_TEST_JOB = {
     "steps": [
         checkout(),
         {"uses": SETUP_GO, "with": {"go-version-file": "go.mod"}},
+        *companion_steps("linux"),
         {"run": "go test -timeout 30m ./..."},
     ],
 }
@@ -450,6 +498,8 @@ def expected_jobs():
 
 def uses_differences(expected, actual, where):
     """A step's action: the same action, pinned at least as firmly as the contract asks."""
+    if expected.startswith("./") and actual == expected:
+        return []
     name, _, pin = expected.partition("@")
     if not isinstance(actual, str) or "@" not in actual:
         return [f"{where}: {actual!r}, want {expected!r}"]
@@ -665,7 +715,7 @@ def per_target_mutations(prefix):
     yield "matrix output is hardcoded", replace_in_job(
         prepare, "${{ steps.shard-matrix.outputs.value }}", "'[0]'"
     )
-    yield "shards do not need the plan", replace_in_job(shards, f"    needs: {prefix}-test-prepare\n", "")
+    yield "shards do not need the plan", replace_in_job(shards, f"    needs: [{prefix}-test-prepare, {prefix}-test-core]\n", "")
     yield "shard job timeout raised", replace_in_job(shards, "    timeout-minutes: 35\n", "    timeout-minutes: 105\n")
     yield "verifier escapes with || true", replace_in_job(
         aggregate, verify_tail, verify_tail.rstrip("\n") + " || true\n"
@@ -710,7 +760,7 @@ def per_target_mutations(prefix):
     )
     yield "unit-test step removed", replace_in_job(other, "discover -s", "discover --help; echo -s")
     yield "non-heavy job continue-on-error", replace_in_job(
-        other, f"    needs: {prefix}-test-prepare\n", f"    needs: {prefix}-test-prepare\n    continue-on-error: true\n"
+        other, f"    needs: [{prefix}-test-prepare, {prefix}-test-core]\n", f"    needs: [{prefix}-test-prepare, {prefix}-test-core]\n    continue-on-error: true\n"
     )
     yield "go vet || true", replace_in_job(
         f"{prefix}-test-vet" if "vet" in target["components"] else other,

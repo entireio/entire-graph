@@ -370,16 +370,11 @@ func TestWorktreeSnapshotBypassesCacheWithUnindexableUntrackedFiles(t *testing.T
 	}
 }
 
-// Use one cache directory across the opt-in engine and rollback. Each clean
-// query must match its own committed view and each edit a fresh build.
-func TestVerifiedWorktreeEngineParity(t *testing.T) {
+// Each clean query must match its committed view and each edit a fresh build.
+func TestVerifiedWorktreeCacheRoundTrip(t *testing.T) {
 	t.Setenv(searchStoreEnv, "1")
 	repo, cache := cacheTestRepo(t), t.TempDir()
 	ctx := t.Context()
-	engines := []string{""}
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		engines = append(engines, "rust", "go")
-	}
 	query := func(opts SearchOptions, hit bool) []byte {
 		t.Helper()
 		result, err := SearchRepository(ctx, repo, "test", "Alpha", opts)
@@ -398,54 +393,45 @@ func TestVerifiedWorktreeEngineParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var first []byte
-	for i, engine := range engines {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		opts := SearchOptions{CacheDir: cache, Profile: ProfileFull, Worktree: true}
-		query(opts, i == 2)
-		warm := query(opts, true)
-		opts.Worktree = false
-		if !bytes.Equal(warm, query(opts, true)) {
-			t.Fatal("verified query differs from --head")
-		}
-		if i == 0 {
-			first = warm
-		} else if !bytes.Equal(warm, first) {
-			t.Fatal("query output changed across engines or rollback")
-		}
-		head := ProviderSnapshotOptions{Profile: ProfileFull}
-		working := head
-		working.Worktree = true
-		focus := SnapshotFocus{Names: []string{"Alpha"}}
-		checkFocus := func(wantFocused bool) {
-			t.Helper()
-			snapshot, focused, hit, err := LoadFocusedProviderSnapshot(ctx, repo, "test", working, cache, false, focus)
-			if err != nil || !hit || focused != wantFocused || !hasSymbolNamed(snapshot.Symbols, "Alpha") {
-				t.Fatalf("focused=%v hit=%v err=%v", focused, hit, err)
-			}
-		}
-		checkFocus(true)
-		store, err := DescribeSearchStore(ctx, repo, "test", cache, head)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Remove(store.Path); err != nil {
-			t.Fatal(err)
-		}
-		checkFocus(false)
-		if _, hit, err := PreindexProviderSnapshot(ctx, repo, "test", head, cache); err != nil || !hit {
-			t.Fatalf("repair hit=%v err=%v", hit, err)
-		}
-		checkFocus(true)
-		write(t, repo, "app.go", string(original)+"func AlphaEdited() {}\n")
-		opts.Worktree = true
-		dirty := query(opts, false)
-		opts.DisableCache = true
-		if !bytes.Equal(dirty, query(opts, false)) || !bytes.Contains(dirty, []byte("AlphaEdited")) {
-			t.Fatal("dirty query differs from fresh build or missed edit")
-		}
-		write(t, repo, "app.go", string(original))
+	opts := SearchOptions{CacheDir: cache, Profile: ProfileFull, Worktree: true}
+	query(opts, false)
+	warm := query(opts, true)
+	opts.Worktree = false
+	if !bytes.Equal(warm, query(opts, true)) {
+		t.Fatal("verified query differs from --head")
 	}
+	head := ProviderSnapshotOptions{Profile: ProfileFull}
+	working := head
+	working.Worktree = true
+	focus := SnapshotFocus{Names: []string{"Alpha"}}
+	checkFocus := func(wantFocused bool) {
+		t.Helper()
+		snapshot, focused, hit, err := LoadFocusedProviderSnapshot(ctx, repo, "test", working, cache, false, focus)
+		if err != nil || !hit || focused != wantFocused || !hasSymbolNamed(snapshot.Symbols, "Alpha") {
+			t.Fatalf("focused=%v hit=%v err=%v", focused, hit, err)
+		}
+	}
+	checkFocus(true)
+	store, err := DescribeSearchStore(ctx, repo, "test", cache, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(store.Path); err != nil {
+		t.Fatal(err)
+	}
+	checkFocus(false)
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, "test", head, cache); err != nil || !hit {
+		t.Fatalf("repair hit=%v err=%v", hit, err)
+	}
+	checkFocus(true)
+	write(t, repo, "app.go", string(original)+"func AlphaEdited() {}\n")
+	opts.Worktree = true
+	dirty := query(opts, false)
+	opts.DisableCache = true
+	if !bytes.Equal(dirty, query(opts, false)) || !bytes.Contains(dirty, []byte("AlphaEdited")) {
+		t.Fatal("dirty query differs from fresh build or missed edit")
+	}
+	write(t, repo, "app.go", string(original))
 }
 
 func TestVerifiedWorktreeRejectsMovedHEAD(t *testing.T) {
@@ -557,7 +543,7 @@ func TestVerifiedWorktreeExcludedBarrel(t *testing.T) {
 			}
 			// Go resolves ignored barrels. Require a real changed call target,
 			// in addition to matching each engine's own fresh resolution.
-			if os.Getenv("ENTIRE_GRAPH_ENGINE") != "rust" {
+			if os.Getenv("ENTIRE_GRAPH_ENGINE") == "go" {
 				target := func(snapshot ProviderSnapshot) string {
 					for _, edge := range snapshot.Relations {
 						if edge.Type == "CALLS" && strings.Contains(edge.FromID, ":main.ts:") {
@@ -621,12 +607,10 @@ func TestVerifiedWorktreeFocusFallbackVerifiesOnce(t *testing.T) {
 	}
 }
 
-// Exercise both cache readers and rollback even on Go-only CI. The test
-// executable satisfies engine selection but is never invoked. The preview
-// suite additionally runs real Rust cold builds and compares output bytes.
+// Seed only the frozen Go cache. The test executable stands in for a missing Rust installation.
 func TestVerifiedWorktreeEngineSelectionWithoutCompanion(t *testing.T) {
 	t.Setenv(searchStoreEnv, "1")
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -635,9 +619,9 @@ func TestVerifiedWorktreeEngineSelectionWithoutCompanion(t *testing.T) {
 	repo, cache := cacheTestRepo(t), t.TempDir()
 	opts := ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}
 	if _, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test", opts, cache, false); err != nil || hit {
-		t.Fatalf("cold default: hit=%v err=%v", hit, err)
+		t.Fatalf("cold Go: hit=%v err=%v", hit, err)
 	}
-	for _, engine := range []string{"go", "rust", "go"} {
+	for _, engine := range []string{"go", "", "rust", "go"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 		verified := compareWorktree(t.Context(), repo, opts)
 		if verified == nil {

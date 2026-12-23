@@ -1,7 +1,6 @@
 package sem
 
 import (
-	"os"
 	"slices"
 	"testing"
 )
@@ -43,12 +42,10 @@ import Mesh from './Mesh.vue'
 import None from './None.vue'
 import BaseTransition from './BaseTransition.vue'
 </script>`)
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-			t.Run(string(profile), func(t *testing.T) {
-				assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
-			})
-		}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		})
 	}
 	snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
 	if err != nil {
@@ -288,9 +285,7 @@ const actions = { save: () => {} }
 		writeFile(t, repo, name+".vue", body)
 	}
 	opts := ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		assertRustSnapshotParity(t, repo, opts)
-	}
+	assertSnapshotWorkerOrder(t, repo, opts)
 	snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", opts)
 	if err != nil {
 		t.Fatal(err)
@@ -340,9 +335,7 @@ export default { components: {
 } }
 </script>`)
 	opts := ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		assertRustSnapshotParity(t, repo, opts)
-	}
+	assertSnapshotWorkerOrder(t, repo, opts)
 	snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", opts)
 	if err != nil {
 		t.Fatal(err)
@@ -405,9 +398,7 @@ app.component('FromScript', Child)
 	writeFile(t, repo, "Live.vue", "<template><Visible/><Plain/><Common/></template>")
 	for _, profile := range []Profile{ProfileFast, ProfileFull} {
 		opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
-		if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-			assertRustSnapshotParity(t, repo, opts)
-		}
+		assertSnapshotWorkerOrder(t, repo, opts)
 		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", opts)
 		if err != nil {
 			t.Fatal(err)
@@ -470,9 +461,7 @@ function handle() {}
 </script>`)
 	for _, profile := range []Profile{ProfileFast, ProfileFull} {
 		opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
-		if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-			assertRustSnapshotParity(t, repo, opts)
-		}
+		assertSnapshotWorkerOrder(t, repo, opts)
 		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", opts)
 		if err != nil {
 			t.Fatal(err)

@@ -120,6 +120,11 @@ auto-generated notes on
 
 ### Changed
 
+- Rust is now the default graph engine. Release archives include the Go CLI
+  and its required Rust companion. Set `ENTIRE_GRAPH_ENGINE=go` for the
+  frozen Go fallback. The first Rust lookup uses a separate cache.
+  Windows arm64 release builds have ended.
+
 - Default working-tree queries and lookups can reuse the committed cache
   and SQLite store after checking the file list, source bytes and other
   inputs against HEAD. For verified body-only edits, Graph can reparse just

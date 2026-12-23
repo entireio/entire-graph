@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -14,11 +13,8 @@ import (
 
 // Exercise the production host and its companion directly, avoiding all
 // cache reads. Compare progress at the same boundaries as the record stream.
-// Wall clocks and host memory usage naturally differ between engines.
-func TestRustProviderParity(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare providers")
-	}
+// Wall clocks and host memory usage naturally differ between runs.
+func TestRustProviderWorkerOrder(t *testing.T) {
 	repo := writeProviderParallelFixture(t)
 	git(t, repo, "init", "-q")
 	git(t, repo, "config", "user.name", "Provider Test")
@@ -49,9 +45,8 @@ func TestRustProviderParity(t *testing.T) {
 		phase                           BuildPhase
 		total, done, symbols, relations int
 	}
-	run := func(t *testing.T, engine string, opts ProviderSnapshotOptions) ([]byte, []trace, []string) {
+	run := func(t *testing.T, workers int, opts ProviderSnapshotOptions) ([]byte, []trace, []string) {
 		t.Helper()
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 		var buf bytes.Buffer
 		var progress []trace
 		var versions []string
@@ -59,8 +54,8 @@ func TestRustProviderParity(t *testing.T) {
 		opts.Progress = func(e ProgressEvent) {
 			progress = append(progress, trace{e.Phase, e.FilesTotal, e.FilesDone, e.Symbols, e.Relations})
 		}
-		if err := StreamSnapshot(t.Context(), repo, "test", opts, json.NewEncoder(&buf).Encode); err != nil {
-			t.Fatalf("%s: %v", engine, err)
+		if err := streamSnapshotWithWorkerCount(t.Context(), repo, "test", opts, workers, json.NewEncoder(&buf).Encode); err != nil {
+			t.Fatalf("%d workers: %v", workers, err)
 		}
 		return buf.Bytes(), progress, versions
 	}
@@ -80,24 +75,24 @@ func TestRustProviderParity(t *testing.T) {
 			t.Run(string(profile)+"/"+tc.name, func(t *testing.T) {
 				opts := tc.opts
 				opts.Profile = profile
-				want, wp, wv := run(t, "go", opts)
-				got, gp, gv := run(t, "rust", opts)
+				want, wp, wv := run(t, 1, opts)
+				got, gp, gv := run(t, 4, opts)
 				if !bytes.Equal(want, got) {
 					i := 0
 					for i < min(len(got), len(want)) && got[i] == want[i] {
 						i++
 					}
-					t.Errorf("snapshot byte %d differs\nGo: %s\nRust: %s", i, want[max(0, i-60):min(len(want), i+170)], got[max(0, i-60):min(len(got), i+170)])
+					t.Errorf("snapshot byte %d differs\nserial: %s\nparallel: %s", i, want[max(0, i-60):min(len(want), i+170)], got[max(0, i-60):min(len(got), i+170)])
 				}
 				if !slices.Equal(wp, gp) {
-					t.Errorf("progress differs: Go %v, Rust %v", wp, gp)
+					t.Errorf("progress differs: serial %v, parallel %v", wp, gp)
 				}
 				version := "1.0.0"
 				if opts.Worktree {
 					version = "2.0.0"
 				}
 				if !slices.Equal(wv, gv) || !slices.Equal(wv, []string{version}) {
-					t.Errorf("project version: Go %q, Rust %q, want %q", wv, gv, version)
+					t.Errorf("project version: serial %q, parallel %q, want %q", wv, gv, version)
 				}
 			})
 		}
@@ -107,58 +102,49 @@ func TestRustProviderParity(t *testing.T) {
 // A cancelled request and a failing sink must both stop a running worker,
 // preserve the original error and suppress the success summary.
 func TestRustProviderStopsEarly(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare providers")
-	}
 	repo := writeProviderParallelFixture(t)
 	sinkErr := errors.New("stop consuming")
-	for _, engine := range []string{"go", "rust"} {
-		for _, at := range []string{"file", "parse", "relation", "sink"} {
-			t.Run(engine+"/"+at, func(t *testing.T) {
-				t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				opts := ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull, Progress: func(e ProgressEvent) {
-					if at == "parse" && e.Phase == BuildPhaseParse && e.FilesDone == e.FilesTotal {
+	for _, at := range []string{"file", "parse", "relation", "sink"} {
+		t.Run(at, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			opts := ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull, Progress: func(e ProgressEvent) {
+				if at == "parse" && e.Phase == BuildPhaseParse && e.FilesDone == e.FilesTotal {
+					cancel()
+				}
+			}}
+			err := StreamSnapshot(ctx, repo, "test", opts, func(record any) error {
+				switch record.(type) {
+				case FileRecord:
+					if at == "file" {
 						cancel()
 					}
-				}}
-				err := StreamSnapshot(ctx, repo, "test", opts, func(record any) error {
-					switch record.(type) {
-					case FileRecord:
-						if at == "file" {
-							cancel()
-						}
-					case RelationRecord:
-						if at == "relation" {
-							cancel()
-						}
-						if at == "sink" {
-							return sinkErr
-						}
-					case SnapshotSummary:
-						t.Error("unexpected success summary")
+				case RelationRecord:
+					if at == "relation" {
+						cancel()
 					}
-					return nil
-				})
-				want := context.Canceled
-				if at == "sink" {
-					want = sinkErr
+					if at == "sink" {
+						return sinkErr
+					}
+				case SnapshotSummary:
+					t.Error("unexpected success summary")
 				}
-				if !errors.Is(err, want) {
-					t.Fatalf("got %v, want %v", err, want)
-				}
+				return nil
 			})
-		}
+			want := context.Canceled
+			if at == "sink" {
+				want = sinkErr
+			}
+			if !errors.Is(err, want) {
+				t.Fatalf("got %v, want %v", err, want)
+			}
+		})
 	}
 }
 
 // Exercise the public wire stream including ordering, diagnostics, and
-// relation evidence. TestRustChangeParserParity covers the raw diff parser.
-func TestRustMainParity(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare providers")
-	}
+// relation evidence. TestRustChangeParserGolden covers the raw diff parser.
+func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 	repo := t.TempDir()
 	writeGoDispatchFixture(t, repo)
 	writeGoInterfaceIdentityFixture(t, repo)
@@ -197,27 +183,26 @@ func TestRustMainParity(t *testing.T) {
 	}
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
-			assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
 		})
 	}
 }
 
-func assertRustSnapshotParity(t *testing.T, repo string, opts ProviderSnapshotOptions) {
+func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotOptions) {
 	t.Helper()
-	export := func(engine string) []byte {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+	export := func(workers int) []byte {
 		var b bytes.Buffer
-		if err := StreamSnapshot(t.Context(), repo, "test", opts, json.NewEncoder(&b).Encode); err != nil {
+		if err := streamSnapshotWithWorkerCount(t.Context(), repo, "test", opts, workers, json.NewEncoder(&b).Encode); err != nil {
 			t.Fatal(err)
 		}
 		return b.Bytes()
 	}
-	want, got := export("go"), export("rust")
+	want, got := export(1), export(4)
 	if !bytes.Equal(want, got) {
 		i := 0
 		for i < min(len(want), len(got)) && want[i] == got[i] {
 			i++
 		}
-		t.Errorf("snapshot byte %d differs\nGo: %s\nRust: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
+		t.Errorf("snapshot byte %d differs\nserial: %s\nparallel: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
 	}
 }

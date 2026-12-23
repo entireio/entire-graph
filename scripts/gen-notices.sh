@@ -5,8 +5,8 @@
 #   scripts/gen-notices.sh            rewrite NOTICES in place
 #   scripts/gen-notices.sh --check    fail if NOTICES is out of date
 #
-# Two kinds of third-party code are statically linked into `entire-graph` and
-# therefore have to be attributed when a binary is distributed:
+# This file covers two kinds of statically linked code. The release build
+# separately generates NOTICES-RUST for the locked Cargo dependencies.
 #
 #   1. C parser sources vendored into this repository under internal/, each
 #      shipped with the upstream license file it came with.
@@ -33,8 +33,8 @@ esac
 
 # The platforms scripts/release.sh builds. The module set is not identical
 # across them (golang.org/x/sys is reached only by the Windows builds), so the
-# union of all six is what a release actually distributes.
-targets='linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64'
+# union of all five is what a release actually distributes.
+targets='linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64'
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -145,7 +145,7 @@ cat >>"$out" <<'SECTION'
 ================================================================================
 
 Every module below is reached by `go list -deps ./cmd/entire-graph` on at least
-one of the six released platforms, and is therefore linked into at least one
+one of the five released platforms, and is therefore linked into at least one
 released binary. Versions match go.mod at the time this file was generated.
 
 SECTION

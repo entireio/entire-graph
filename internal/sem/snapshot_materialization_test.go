@@ -1,7 +1,6 @@
 package sem
 
 import (
-	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -36,9 +35,6 @@ func TestSnapshotRelationLessMatchesConcatenation(t *testing.T) {
 // Private parser metadata, nil slices and the emitted symbol order must
 // survive materialization, even when the evidence index shares the array.
 func TestRustMaterializedRecordsMatchStream(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare materialized records")
-	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := writeProviderParallelFixture(t)
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {

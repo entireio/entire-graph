@@ -11,13 +11,6 @@ import (
 	"testing"
 )
 
-func overlayEngines() []string {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		return []string{"go", "rust"}
-	}
-	return []string{"go"}
-}
-
 func overlayCompare(t *testing.T, repo, cache string, opts ProviderSnapshotOptions, changed int) (ProviderSnapshot, []byte) {
 	t.Helper()
 	opts.Worktree = true
@@ -75,73 +68,55 @@ func TestBodyOverlayParity(t *testing.T) {
 	ancestorTestCommit(t, repo, "call")
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
-			var reference []byte
-			var ranked []SearchResult
-			for _, engine := range overlayEngines() {
-				t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-				cache := t.TempDir()
-				opts := ProviderSnapshotOptions{Profile: profile}
-				original, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache)
-				if err != nil {
-					t.Fatal(err)
-				}
-				write(t, repo, "consumer.go", withoutCall)
-				updated, data := overlayCompare(t, repo, cache, opts, 1)
-				if reference == nil {
-					reference = data
-				} else {
-					overlayEqual(t, data, reference)
-				}
-				count := func(s ProviderSnapshot) int {
-					n := 0
-					for _, r := range s.Relations {
-						if (r.Type == "CALLS" || r.Type == "DATA_FLOWS") && strings.Contains(r.FromID+r.ToID, "Producer") && strings.Contains(r.FromID+r.ToID, "Consumer") {
-							n++
-						}
+			cache := t.TempDir()
+			opts := ProviderSnapshotOptions{Profile: profile}
+			original, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, repo, "consumer.go", withoutCall)
+			updated, _ := overlayCompare(t, repo, cache, opts, 1)
+			count := func(s ProviderSnapshot) int {
+				n := 0
+				for _, r := range s.Relations {
+					if (r.Type == "CALLS" || r.Type == "DATA_FLOWS") && strings.Contains(r.FromID+r.ToID, "Producer") && strings.Contains(r.FromID+r.ToID, "Consumer") {
+						n++
 					}
-					return n
 				}
-				if profile == ProfileFull && (count(original) != 3 || count(updated) != 0) {
-					t.Fatalf("call and two flows: %d -> %d", count(original), count(updated))
-				}
-				query := SearchOptions{Worktree: true, Profile: profile, CacheDir: cache, IndexAllFiles: true}
-				result, err := SearchRepository(t.Context(), repo, "test", "Consumer", query)
-				if err != nil || result.Stats.Overlay == nil || result.Stats.Overlay.FilesReparsed != 1 {
-					t.Fatalf("query overlay=%+v err=%v", result.Stats.Overlay, err)
-				}
-				if len(result.Results) == 0 {
-					t.Fatal("expected a ranked Consumer result")
-				}
-				if ranked == nil {
-					ranked = result.Results
-				} else if !reflect.DeepEqual(ranked, result.Results) {
-					t.Fatal("engine ranking mismatch")
-				}
-				query.DisableCache = true
-				fresh, err := SearchRepository(t.Context(), repo, "test", "Consumer", query)
-				if err != nil || !reflect.DeepEqual(result.Results, fresh.Results) || !reflect.DeepEqual(result.Warnings, fresh.Warnings) || !reflect.DeepEqual(result.PartialFailures, fresh.PartialFailures) {
-					t.Fatalf("ranking or diagnostics differ: %v", err)
-				}
-				write(t, repo, "consumer.go", withCall)
-				clean, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test", opts, cache, false)
-				if err != nil || !hit || !reflect.DeepEqual(clean.Relations, original.Relations) {
-					t.Fatalf("committed graph changed: hit=%v err=%v", hit, err)
-				}
+				return n
+			}
+			if profile == ProfileFull && (count(original) != 3 || count(updated) != 0) {
+				t.Fatalf("call and two flows: %d -> %d", count(original), count(updated))
+			}
+			query := SearchOptions{Worktree: true, Profile: profile, CacheDir: cache, IndexAllFiles: true}
+			result, err := SearchRepository(t.Context(), repo, "test", "Consumer", query)
+			if err != nil || result.Stats.Overlay == nil || result.Stats.Overlay.FilesReparsed != 1 {
+				t.Fatalf("query overlay=%+v err=%v", result.Stats.Overlay, err)
+			}
+			if len(result.Results) == 0 {
+				t.Fatal("expected a ranked Consumer result")
+			}
+			query.DisableCache = true
+			fresh, err := SearchRepository(t.Context(), repo, "test", "Consumer", query)
+			if err != nil || !reflect.DeepEqual(result.Results, fresh.Results) || !reflect.DeepEqual(result.Warnings, fresh.Warnings) || !reflect.DeepEqual(result.PartialFailures, fresh.PartialFailures) {
+				t.Fatalf("ranking or diagnostics differ: %v", err)
+			}
+			write(t, repo, "consumer.go", withCall)
+			clean, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test", opts, cache, false)
+			if err != nil || !hit || !reflect.DeepEqual(clean.Relations, original.Relations) {
+				t.Fatalf("committed graph changed: hit=%v err=%v", hit, err)
 			}
 		})
 	}
 	write(t, repo, "consumer.go", withoutCall)
 	ancestorTestCommit(t, repo, "remove")
-	for _, engine := range overlayEngines() {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		opts := ProviderSnapshotOptions{Profile: ProfileFull}
-		cache := t.TempDir()
-		if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
-			t.Fatal(err)
-		}
-		write(t, repo, "consumer.go", withCall)
-		overlayCompare(t, repo, cache, opts, 1)
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	cache := t.TempDir()
+	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
+		t.Fatal(err)
 	}
+	write(t, repo, "consumer.go", withCall)
+	overlayCompare(t, repo, cache, opts, 1)
 }
 
 func TestBodyOverlayEvidenceAcrossProducers(t *testing.T) {
@@ -157,30 +132,27 @@ func TestBodyOverlayEvidenceAcrossProducers(t *testing.T) {
 	for _, base := range []string{one, simple} {
 		write(t, repo, "one.go", base)
 		ancestorTestCommit(t, repo, "mutual")
-		for _, engine := range overlayEngines() {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			cache := t.TempDir()
-			opts := ProviderSnapshotOptions{Profile: ProfileFull, flowBufferBudget: &spillImmediately}
-			if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
-				t.Fatal(err)
+		cache := t.TempDir()
+		opts := ProviderSnapshotOptions{Profile: ProfileFull, flowBufferBudget: &spillImmediately}
+		if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
+			t.Fatal(err)
+		}
+		update := simple
+		if base == simple {
+			update = one
+		}
+		write(t, repo, "one.go", update)
+		got, _ := overlayCompare(t, repo, cache, opts, 1)
+		flows, dropped, evidence := 0, 0, 0
+		for _, r := range got.Relations {
+			if r.Type == "DATA_FLOWS" {
+				flows++
+				dropped += r.EvidenceDropped
+				evidence += len(r.Evidence)
 			}
-			update := simple
-			if base == simple {
-				update = one
-			}
-			write(t, repo, "one.go", update)
-			got, _ := overlayCompare(t, repo, cache, opts, 1)
-			flows, dropped, evidence := 0, 0, 0
-			for _, r := range got.Relations {
-				if r.Type == "DATA_FLOWS" {
-					flows++
-					dropped += r.EvidenceDropped
-					evidence += len(r.Evidence)
-				}
-			}
-			if flows != 2 || update == one && (dropped != 2 || evidence != 16) || update == simple && (dropped != 0 || evidence != 9) {
-				t.Fatalf("flows=%d evidence=%d dropped=%d", flows, evidence, dropped)
-			}
+		}
+		if flows != 2 || update == one && (dropped != 2 || evidence != 16) || update == simple && (dropped != 0 || evidence != 9) {
+			t.Fatalf("flows=%d evidence=%d dropped=%d", flows, evidence, dropped)
 		}
 	}
 }
@@ -203,21 +175,12 @@ func TestBodyOverlayGeneratedEdits(t *testing.T) {
 	ancestorTestCommit(t, repo, "generated")
 	apply("123")
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-		var reference []byte
-		for _, engine := range overlayEngines() {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			cache := t.TempDir()
-			opts := ProviderSnapshotOptions{Profile: profile}
-			if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
-				t.Fatal(err)
-			}
-			_, got := overlayCompare(t, repo, cache, opts, len(templates))
-			if reference == nil {
-				reference = got
-			} else {
-				overlayEqual(t, got, reference)
-			}
+		cache := t.TempDir()
+		opts := ProviderSnapshotOptions{Profile: profile}
+		if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
+			t.Fatal(err)
 		}
+		overlayCompare(t, repo, cache, opts, len(templates))
 	}
 }
 
@@ -319,42 +282,37 @@ func TestBodyOverlayProgressAndWarningOrder(t *testing.T) {
 	write(t, repo, "z.go", goGrammarGapSource)
 	ancestorTestCommit(t, repo, "two grammar warnings")
 	write(t, repo, "a.go", strings.Replace(goGrammarGapSource, "new(0)", "new(1)", 1))
-	for _, engine := range overlayEngines() {
-		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			cache := t.TempDir()
-			opts := ProviderSnapshotOptions{Profile: ProfileFull}
-			if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
-				t.Fatal(err)
-			}
-			opts.Worktree = true
-			opts.historyCochanges = &capturedFileCochanges{unavailable: true}
-			var phases []BuildPhase
-			opts.Progress = func(ev ProgressEvent) {
-				if len(phases) == 0 || phases[len(phases)-1] != ev.Phase {
-					phases = append(phases, ev.Phase)
-				}
-			}
-			got, focused, hit, err := LoadFocusedProviderSnapshot(t.Context(), repo, "test", opts, cache, false, SnapshotFocus{Names: []string{"control"}})
-			if err != nil || focused || hit || got.Overlay == nil || got.Overlay.FilesReparsed != 1 || got.Overlay.FilesReused != 2 {
-				t.Fatalf("focused=%v hit=%v overlay=%+v err=%v", focused, hit, got.Overlay, err)
-			}
-			if !reflect.DeepEqual(phases, []BuildPhase{BuildPhaseInventory, BuildPhaseParse, BuildPhaseRelations, BuildPhaseFinalize}) {
-				t.Fatalf("progress phases %v", phases)
-			}
-			opts.Progress = nil
-			fresh, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", opts)
-			if err != nil {
-				t.Fatal(err)
-			}
-			warnings := got.Header.Warnings
-			if !reflect.DeepEqual(warnings, fresh.Header.Warnings) || len(warnings) != 4 ||
-				warnings[1].Code != GoGrammarGapCode || warnings[1].FilePath != "a.go" ||
-				warnings[2].Code != GoGrammarGapCode || warnings[2].FilePath != "z.go" ||
-				warnings[3].Code != CochangeHistoryUnavailableCode {
-				t.Fatalf("warnings: overlay=%+v fresh=%+v", warnings, fresh.Header.Warnings)
-			}
-		})
+	cache := t.TempDir()
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
+		t.Fatal(err)
+	}
+	opts.Worktree = true
+	opts.historyCochanges = &capturedFileCochanges{unavailable: true}
+	var phases []BuildPhase
+	opts.Progress = func(ev ProgressEvent) {
+		if len(phases) == 0 || phases[len(phases)-1] != ev.Phase {
+			phases = append(phases, ev.Phase)
+		}
+	}
+	got, focused, hit, err := LoadFocusedProviderSnapshot(t.Context(), repo, "test", opts, cache, false, SnapshotFocus{Names: []string{"control"}})
+	if err != nil || focused || hit || got.Overlay == nil || got.Overlay.FilesReparsed != 1 || got.Overlay.FilesReused != 2 {
+		t.Fatalf("focused=%v hit=%v overlay=%+v err=%v", focused, hit, got.Overlay, err)
+	}
+	if !reflect.DeepEqual(phases, []BuildPhase{BuildPhaseInventory, BuildPhaseParse, BuildPhaseRelations, BuildPhaseFinalize}) {
+		t.Fatalf("progress phases %v", phases)
+	}
+	opts.Progress = nil
+	fresh, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warnings := got.Header.Warnings
+	if !reflect.DeepEqual(warnings, fresh.Header.Warnings) || len(warnings) != 4 ||
+		warnings[1].Code != GoGrammarGapCode || warnings[1].FilePath != "a.go" ||
+		warnings[2].Code != GoGrammarGapCode || warnings[2].FilePath != "z.go" ||
+		warnings[3].Code != CochangeHistoryUnavailableCode {
+		t.Fatalf("warnings: overlay=%+v fresh=%+v", warnings, fresh.Header.Warnings)
 	}
 }
 
@@ -382,69 +340,54 @@ func TestBodyOverlayCPPMetadataRoundTrip(t *testing.T) {
 }
 
 func TestBodyOverlayPrivateVueFacts(t *testing.T) {
-	for _, engine := range overlayEngines() {
-		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			repo := cacheTestRepo(t)
-			write(t, repo, "actions.ts", "export function save() {return 1}\n")
-			write(t, repo, "Editor.vue", "<script setup lang=\"ts\">\nimport {save} from './actions'\n</script>\n<template><button @click=\"save\">Save</button></template>\n")
-			ancestorTestCommit(t, repo, "component")
-			cache := t.TempDir()
-			opts := ProviderSnapshotOptions{Profile: ProfileFull}
-			if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
-				t.Fatal(err)
-			}
-			write(t, repo, "actions.ts", "export function save() {return 2}\n")
-			overlayCompare(t, repo, cache, opts, 0)
-		})
+	repo := cacheTestRepo(t)
+	write(t, repo, "actions.ts", "export function save() {return 1}\n")
+	write(t, repo, "Editor.vue", "<script setup lang=\"ts\">\nimport {save} from './actions'\n</script>\n<template><button @click=\"save\">Save</button></template>\n")
+	ancestorTestCommit(t, repo, "component")
+	cache := t.TempDir()
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
+		t.Fatal(err)
 	}
+	write(t, repo, "actions.ts", "export function save() {return 2}\n")
+	overlayCompare(t, repo, cache, opts, 0)
 }
 
 func TestBodyOverlayImportedObjectMethod(t *testing.T) {
-	for _, engine := range overlayEngines() {
-		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "1")
-			repo := cacheTestRepo(t)
-			write(t, repo, "menu.js", "export const Menu = { Item() { return null } }\n")
-			const app = "import { Menu } from './menu'\nexport function App() { return "
-			write(t, repo, "App.tsx", app+"null }\n")
-			ancestorTestCommit(t, repo, "menu")
-			cache := t.TempDir()
-			opts := ProviderSnapshotOptions{Profile: ProfileFull}
-			if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
-				t.Fatal(err)
-			}
-			write(t, repo, "App.tsx", app+"<Menu.Item/> }\n")
-			_, data := overlayCompare(t, repo, cache, opts, 1)
-			if !bytes.Contains(data, []byte(`"detail":"Menu.Item"`)) {
-				t.Fatal("missing render of the unchanged object method")
-			}
-			t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "0")
-			overlayCompare(t, repo, cache, opts, 1)
-			rewriteCachedJSON(t, soleCacheArtifact(t, cache), func(obj map[string]any) { delete(obj, "symbol_js_object_owners") })
-			overlayCompare(t, repo, cache, opts, 0)
-		})
+	t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "1")
+	repo := cacheTestRepo(t)
+	write(t, repo, "menu.js", "export const Menu = { Item() { return null } }\n")
+	const app = "import { Menu } from './menu'\nexport function App() { return "
+	write(t, repo, "App.tsx", app+"null }\n")
+	ancestorTestCommit(t, repo, "menu")
+	cache := t.TempDir()
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
+		t.Fatal(err)
 	}
+	write(t, repo, "App.tsx", app+"<Menu.Item/> }\n")
+	_, data := overlayCompare(t, repo, cache, opts, 1)
+	if !bytes.Contains(data, []byte(`"detail":"Menu.Item"`)) {
+		t.Fatal("missing render of the unchanged object method")
+	}
+	t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "0")
+	overlayCompare(t, repo, cache, opts, 1)
+	rewriteCachedJSON(t, soleCacheArtifact(t, cache), func(obj map[string]any) { delete(obj, "symbol_js_object_owners") })
+	overlayCompare(t, repo, cache, opts, 0)
 }
 
 func TestBodyOverlayPrivateJSBlock(t *testing.T) {
-	for _, engine := range overlayEngines() {
-		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			repo := cacheTestRepo(t)
-			write(t, repo, "actions.ts", "export function save() {return 1}\n")
-			write(t, repo, "scoped.js", "import {save} from './actions'\nexport function useLoader(ready) {\n if (ready) { function save() {} }\n function run() { return save() }\n return run\n}\n")
-			ancestorTestCommit(t, repo, "block")
-			cache := t.TempDir()
-			opts := ProviderSnapshotOptions{Profile: ProfileFull}
-			if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
-				t.Fatal(err)
-			}
-			write(t, repo, "actions.ts", "export function save() {return 2}\n")
-			overlayCompare(t, repo, cache, opts, 1)
-		})
+	repo := cacheTestRepo(t)
+	write(t, repo, "actions.ts", "export function save() {return 1}\n")
+	write(t, repo, "scoped.js", "import {save} from './actions'\nexport function useLoader(ready) {\n if (ready) { function save() {} }\n function run() { return save() }\n return run\n}\n")
+	ancestorTestCommit(t, repo, "block")
+	cache := t.TempDir()
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
+		t.Fatal(err)
 	}
+	write(t, repo, "actions.ts", "export function save() {return 2}\n")
+	overlayCompare(t, repo, cache, opts, 1)
 }
 
 func TestBodyOverlayLegacyProjection(t *testing.T) {
@@ -477,8 +420,5 @@ func TestBodyOverlayLegacyProjection(t *testing.T) {
 		t.Fatalf("projected parse metadata=%v err=%v", projected.ParseMetadata, err)
 	}
 	write(t, clone, "consumer.go", "package app\nfunc Consumer() int { return 2 }\n")
-	for _, engine := range overlayEngines() {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		overlayCompare(t, clone, cache, opts, 0)
-	}
+	overlayCompare(t, clone, cache, opts, 0)
 }

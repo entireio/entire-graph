@@ -12,3 +12,7 @@ __pycache__/
 # copies of the repository itself, so leaving them visible makes the tree look
 # dirty to tools that gate on a clean worktree.
 .claude/worktrees/
+
+/standalone-graph
+/standalone-graph.exe
+/entire-graph.exe

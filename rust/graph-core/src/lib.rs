@@ -7,8 +7,6 @@ mod fallback;
 mod hcl;
 mod inventory;
 mod model;
-#[cfg(feature = "parity")]
-mod parity;
 mod provider;
 mod raw;
 mod similarity;
@@ -117,10 +115,6 @@ pub enum Profile {
 
 /// Run the graph-core command with the current process arguments and streams.
 pub fn run() -> io::Result<()> {
-    #[cfg(feature = "parity")]
-    if parity::dispatch() {
-        return Ok(());
-    }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (path, profile) = match args.as_slice() {
         [flag] if flag == "--provider-v2" => return provider::run(),

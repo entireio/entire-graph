@@ -102,6 +102,6 @@ A separate mixed Go and Rust build matched Go's fast-profile NDJSON byte
 for byte on Linux 6.12, Angular 19 and Kubernetes 1.32. CPU time fell in
 each sample, but peak RSS rose by 7.4%, 4.3% and 2.9% respectively. Each
 tree had one timed pair on a shared 24 GiB arm64 Mac. These results
-apply only to that mixed build. The [Rust preview](rust-preview.md) runs
+apply only to that mixed build. The [default Rust engine](rust-engine.md) runs
 a separate companion process. Commit `7a558648` preserves the original
 experiments and their measurements.

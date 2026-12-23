@@ -605,6 +605,8 @@ var goldenFixtures = []string{
 }
 
 func TestProviderGoldenSnapshots(t *testing.T) {
+	// Only Rust defines the reference, including when regenerating with -update.
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	for _, name := range goldenFixtures {
 		t.Run(name, func(t *testing.T) {
 			got := buildFixtureNDJSON(t, name)
