@@ -940,6 +940,8 @@ async function shadow(work){ work() }"#,
             ("reexp.py", "from pkg2 import *\ndef via():\n    exported()\n    return private_core()"),
             ("web/d.js", "// require(\"x\")\nfunction mentioned() { return \"module.exports\"; }"),
             ("web/e.js", "function useMentioned() { return mentioned(); }"),
+            ("web/f.js", "function loaderGlobal(loader) { loader.require(\"x\"); a.exports.b = 1; }"),
+            ("web/g.js", "function useLoader() { return loaderGlobal(); }"),
             ("spec/named.spec.ts", "export function it() {}"),
             ("spec/a.spec.ts", "import { describe } from \"vitest\";\nit(\"x\", () => {});\nexport function local() { it(\"y\"); }"),
         ];
@@ -979,13 +981,15 @@ async function shadow(work){ work() }"#,
             // Star imports, re-exports through them and classic script
             // globals resolve in the full profile. The fast profile has no
             // workspace fallback and leaves them unresolved, as before.
-            // Strings and comments do not make d.js a module.
+            // Strings, comments and member calls such as loader.require do
+            // not make a script a module.
             for (from, to) in [
                 ("star.py:function:starred", "shadow.py:function:open"),
                 ("deep.py:function:deep", "shadow.py:function:helper"),
                 ("reexp.py:function:via", "core.py:function:exported"),
                 ("b.js:function:useGlobal", "a.js:function:helperGlobal"),
                 ("e.js:function:useMentioned", "d.js:function:mentioned"),
+                ("g.js:function:useLoader", "f.js:function:loaderGlobal"),
             ] {
                 assert_eq!(calls(from, to), full, "{from} -> {to} {rows:?}");
             }

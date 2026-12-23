@@ -433,7 +433,7 @@ impl Calls<'_> {
                 // A component's script is always module scoped.
                 "Vue" | "Svelte" | "Astro" => false,
                 "JavaScript" | "TypeScript" => *self
-                    .js_modules
+                    .js_scripts
                     .borrow_mut()
                     .entry(s.file_path.to_string())
                     .or_insert_with(|| {
@@ -491,7 +491,8 @@ fn python_stem(path: &str) -> &str {
 /// Report whether JavaScript or TypeScript source is an ES or CommonJS
 /// module rather than a classic script sharing one global scope.
 fn js_module(source: &str) -> bool {
-    re!(r#"(?m)^[ \t]*(?:import[ \t]*[\w{*'"]|export\b)|\brequire[ \t]*\(|\bmodule\.exports\b|\bexports\.\w+[ \t]*="#)
+    // A member such as loader.require( or a.exports.b = is not CommonJS.
+    re!(r#"(?m)^[ \t]*(?:import[ \t]*[\w{*'"]|export\b)|(?:^|[^.\w$])(?:require[ \t]*\(|module\.exports\b|exports\.[\w$]+[ \t]*=)"#)
         .is_match(&js_code(source))
 }
 

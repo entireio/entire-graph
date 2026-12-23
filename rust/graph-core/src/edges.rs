@@ -405,6 +405,8 @@ pub fn resolve_masked(
         .filter(|s| s.kind == "function" || is_type(s) || inv.full && s.kind == "macro")
         .collect();
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    // Whether each JavaScript or TypeScript file is a classic script.
+    let js_scripts = std::cell::RefCell::new(HashMap::new());
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -560,7 +562,7 @@ pub fn resolve_masked(
             children,
             bindings: &bindings,
             python_stars: Default::default(),
-            js_modules: Default::default(),
+            js_scripts: &js_scripts,
             source: f,
             py: (f.language == "Python"
                 && (inv.full
@@ -912,8 +914,7 @@ struct Calls<'a> {
     foreign: &'a [&'a Symbol],
     bindings: &'a imports::Bindings<'a>,
     python_stars: std::cell::OnceCell<full_calls::PythonStars>,
-    // Whether a JavaScript or TypeScript file is a classic script.
-    js_modules: std::cell::RefCell<HashMap<String, bool>>,
+    js_scripts: &'a std::cell::RefCell<HashMap<String, bool>>,
 }
 
 impl Calls<'_> {
