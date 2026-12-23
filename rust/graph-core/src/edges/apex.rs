@@ -223,11 +223,48 @@ impl<'a> Types<'a> {
     }
 }
 
+// Share qualified-name and generic handling between the method hierarchy
+// and the full profile's inheritance edges.
+fn supertypes(header: &[Token], mut visit: impl FnMut(&str, Token)) {
+    let mut relation = "";
+    let mut angles = 0;
+    let mut next = false;
+    let mut i = 0;
+    while i < header.len() {
+        let mut v = header[i];
+        i += 1;
+        if v.is("extends") || v.is("implements") {
+            relation = if v.is("extends") {
+                "EXTENDS"
+            } else {
+                "IMPLEMENTS"
+            };
+            next = true;
+        } else if v.is("<") && !relation.is_empty() {
+            angles += 1;
+        } else if v.is(">") && angles > 0 {
+            angles -= 1;
+        } else if v.is(",") && angles == 0 && !relation.is_empty() {
+            next = true;
+        } else if next && v.ident() {
+            let mut qualified = v.text.to_owned();
+            while i + 1 < header.len() && header[i].is(".") && header[i + 1].ident() {
+                qualified.push('.');
+                qualified.push_str(header[i + 1].text);
+                i += 2;
+            }
+            v.text = &qualified;
+            visit(relation, v);
+            next = false;
+        }
+    }
+}
+
 pub(super) struct Index<'a> {
     full: bool,
     types: Types<'a>,
     members: HashMap<String, Option<&'a Symbol>>,
-    parents: HashMap<&'a str, &'a str>,
+    parents: HashMap<&'a str, Vec<&'a str>>,
     methods: HashMap<(String, usize), Vec<Method<'a>>>,
 }
 
@@ -265,30 +302,29 @@ impl<'a> Index<'a> {
                 .and_modify(|v| *v = None)
                 .or_insert(Some(s));
         }
-        // Resolve the direct parent after indexing all declarations, independent
-        // of file order. Calls need the hierarchy even in the fast profile.
+        // Resolve class and interface parents after indexing all declarations.
+        // Calls need the hierarchy even in the fast profile.
         let mut parents = HashMap::new();
-        for s in types.0.values().flatten().filter(|s| s.kind == "class") {
+        for s in types
+            .0
+            .values()
+            .flatten()
+            .filter(|s| matches!(s.kind.as_str(), "class" | "interface"))
+        {
             let Ok(header) = tokens(&s.signature) else {
                 continue;
             };
-            let Some(i) = header.iter().position(|v| v.is("extends")) else {
-                continue;
-            };
-            let Some(name) = header.get(i + 1).filter(|v| v.ident()) else {
-                continue;
-            };
-            let mut qualified = name.text.to_owned();
-            let mut j = i + 2;
-            while j + 1 < header.len() && header[j].is(".") && header[j + 1].ident() {
-                qualified.push('.');
-                qualified.push_str(header[j + 1].text);
-                j += 2;
-            }
             let owner = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
-            if let Some(parent) = types.find(owner, &qualified) {
-                parents.insert(s.qualified_name.as_str(), parent.qualified_name.as_str());
-            }
+            supertypes(&header, |relation, v| {
+                if relation == "EXTENDS" {
+                    if let Some(parent) = types.find(owner, v.text) {
+                        parents
+                            .entry(s.qualified_name.as_str())
+                            .or_insert_with(Vec::new)
+                            .push(parent.qualified_name.as_str());
+                    }
+                }
+            });
         }
         Self {
             methods,
@@ -365,44 +401,13 @@ impl<'a> Index<'a> {
                 "class" | "interface" if self.full => {
                     // The header belongs to the enclosing declaration's scope.
                     let owner = from.qualified_name.rsplit_once('.').map_or("", |p| p.0);
-                    let mut relation = "";
-                    let mut angles = 0;
-                    let mut next = false;
-                    let mut i = 0;
-                    while i < header.len() {
-                        let mut v = header[i];
-                        i += 1;
-                        if v.is("extends") || v.is("implements") {
-                            relation = if v.is("extends") {
-                                "EXTENDS"
-                            } else {
-                                "IMPLEMENTS"
-                            };
-                            next = true;
-                        } else if v.is("<") && !relation.is_empty() {
-                            angles += 1;
-                        } else if v.is(">") && angles > 0 {
-                            angles -= 1;
-                        } else if v.is(",") && angles == 0 && !relation.is_empty() {
-                            next = true;
-                        } else if next && v.ident() {
-                            let mut qualified = v.text.to_owned();
-                            while i + 1 < header.len() && header[i].is(".") && header[i + 1].ident()
-                            {
-                                qualified.push('.');
-                                qualified.push_str(header[i + 1].text);
-                                i += 2;
-                            }
-                            v.text = &qualified;
-                            let name = self.type_at(owner, header, i - 1);
-                            let to = self.types.find("", name);
-                            add(relation, to, v);
-                            if relation == "EXTENDS" {
-                                add("INHERITS", to, v);
-                            }
-                            next = false;
+                    supertypes(header, |relation, v| {
+                        let to = self.types.find(owner, v.text);
+                        add(relation, to, v);
+                        if relation == "EXTENDS" {
+                            add("INHERITS", to, v);
                         }
-                    }
+                    });
                 }
                 "field" => self.calls(from, &t, body + 1, body, end, &mut add),
                 "trigger" | "constructor" | "method" | "property" => {
@@ -562,7 +567,8 @@ impl<'a> Index<'a> {
                     // A field in a longer chain is not a standalone type.
                     continue;
                 } else if obj.is("super") {
-                    let Some(&parent) = self.parents.get(owner) else {
+                    let Some(&parent) = self.parents.get(owner).and_then(|parents| parents.first())
+                    else {
                         continue;
                     };
                     receiver = parent;
@@ -581,13 +587,22 @@ impl<'a> Index<'a> {
         }
     }
 
-    // Visit each declaring class once, even on a malformed inheritance cycle.
-    fn hierarchy<'s>(&'s self, class: &'s str) -> impl Iterator<Item = &'s str> + 's {
+    // Visit nearest declarations first. Interface diamonds and malformed
+    // cycles must not revisit the same ancestor through a different path.
+    fn hierarchy<'s>(&'s self, class: &'s str) -> impl Iterator<Item = (usize, &'s str)> + 's {
         let mut visited = HashSet::new();
-        std::iter::successors(Some(class), move |current| {
-            let parent = self.parents.get(current).copied()?;
-            visited.insert(*current);
-            (!visited.contains(parent)).then_some(parent)
+        let mut pending = std::collections::VecDeque::new();
+        let mut current = Some((0, class));
+        std::iter::from_fn(move || {
+            let (depth, name) = current.take().or_else(|| pending.pop_front())?;
+            if let Some(parents) = self.parents.get(name) {
+                for &parent in parents {
+                    if parent != class && visited.insert(parent) {
+                        pending.push_back((depth + 1, parent));
+                    }
+                }
+            }
+            Some((depth, name))
         })
     }
 
@@ -599,7 +614,7 @@ impl<'a> Index<'a> {
         inherited: bool,
     ) -> Option<&'a Symbol> {
         let mut selected: Option<(&Method, usize)> = None;
-        for (depth, class) in self.hierarchy(receiver).enumerate() {
+        for (depth, class) in self.hierarchy(receiver) {
             let key = (format!("{class}.{name}").to_ascii_lowercase(), count);
             let Some(methods) = self.methods.get(&key) else {
                 continue;
@@ -652,7 +667,7 @@ impl<'a> Index<'a> {
     }
 
     fn member_type(&self, owner: &str, name: &str) -> Option<&'a str> {
-        let (declaring, member) = self.hierarchy(owner).find_map(|class| {
+        let (declaring, member) = self.hierarchy(owner).find_map(|(_, class)| {
             self.members
                 .get(&format!("{class}.{name}").to_ascii_lowercase())
                 .map(|member| (class, member))
@@ -1532,6 +1547,30 @@ mod tests {
                 ),
                 ("IMPLEMENTS".into(), "external:type:Missing.Contract".into())
             ]
+        );
+    }
+
+    #[test]
+    fn interface_receivers_follow_parent_declarations_in_both_profiles() {
+        assert_scoped_calls(
+            r#"interface Parent { void work(); }
+            interface Child extends Parent {}
+            class APIs { interface Extra extends Parent { void ping(); } }
+            interface Combined extends Child, APIs.Extra {}
+            interface Cycle extends Cycle {}
+            class Client {
+                void run(Child arg, Combined both, Cycle invalid) {
+                    arg.work();
+                    both.work();
+                    both.ping();
+                    invalid.work();
+                }
+            }"#,
+            &[
+                (8, "Parent.work"),
+                (9, "Parent.work"),
+                (10, "APIs.Extra.ping"),
+            ],
         );
     }
 
