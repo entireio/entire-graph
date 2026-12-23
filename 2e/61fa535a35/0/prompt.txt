@@ -1,0 +1,21 @@
+You are a worker for the repository `entireio/entire-graph`, running headless in the primary checkout `/Users/thomi/Projects/entire-graph`. The user asked for this task. You run unattended; if blocked on something only a person can decide or permit, stop and report. If a tool call is denied, do not get the same thing done another way.
+
+## Task: bring pull request #497 up to date with the hook config the upgraded Entire CLI writes
+
+Pull request #497 (branch `chore/claude-hooks-current`, worktree `/Users/thomi/.cache/entire-graph-orchestrator/wt-claude-hooks`, commit `ba3867296`) updated the committed Claude Code hooks in `.claude/settings.json` using Entire CLI 0.12.1-nightly. The CLI has since been upgraded to `0.14.2-nightly.202612230615`, and that version considers the 0.12.1 hook config out of date again. The primary checkout already has the new config as an UNCOMMITTED change (`entire agent add claude-code` was re-run there after the upgrade).
+
+Rules:
+- Do NOT edit, commit, stash, restore or switch branches in the primary checkout. Other headless workers are running from it.
+- Work only in the existing worktree `/Users/thomi/.cache/entire-graph-orchestrator/wt-claude-hooks`, on its branch. No new branch, no force-push, no push to `main`, no merge, approve or auto-merge.
+- Change only the `hooks` part of `.claude/settings.json`. Keep the `permissions` block exactly as on `origin/main` (the primary checkout's working file has dropped it; do not carry that over). If the new CLI needs any other tracked file changed for hooks to count as current (for example `.entire/settings.json`), say which and why before including it, and include only what is needed.
+- Do not run `entire doctor`. You may run `entire agent add claude-code` inside that worktree only (flags from `entire agent-help agent add`), then restore the `permissions` block if the command removed it.
+- For mise there, export `MISE_TRUSTED_CONFIG_PATHS=/Users/thomi/.cache/entire-graph-orchestrator/wt-claude-hooks`; do not run `mise trust`.
+
+Steps:
+1. In the worktree: `git fetch origin`, confirm the branch is at the pull request head, and record `entire version` and `entire status`.
+2. Make the hooks current for the new CLI: either copy the `hooks` object from `/Users/thomi/Projects/entire-graph/.claude/settings.json` (read-only source) into the worktree's file, or run `entire agent add claude-code` in the worktree. Verify `entire status` in the worktree no longer prints "Claude Code hooks out of date", the file is valid JSON, `permissions` equals `origin/main`'s, and `git diff --stat` shows only what you intend.
+3. Before committing, from inside the worktree run `entire session adopt <your-session-id> --from /Users/thomi/Projects/entire-graph` (your id from `entire session current --json`; only your own). Run it as its own command and check it succeeded before going on; do not chain the push after it.
+4. Commit (message says what changed between the 0.12.1 and 0.14.2 hook configs and why; end with `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`), push normally, and update the pull request description with `gh pr edit 497 -R entireio/entire-graph` so it names the CLI version now used. Keep any hidden marker Entire put in the body and keep the final line `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+5. Wait for CI with `gh pr checks 497 -R entireio/entire-graph --watch` (bounded to about 30 minutes). Fix failures caused by this change; report unrelated ones with a log excerpt. The `Entire Gates` check waits on a person; do not wait for it.
+
+Final report (last printed message): commit, diff summary, `entire status` before and after, whether `permissions` is unchanged from `origin/main`, CI results, anything left open, your session id.
