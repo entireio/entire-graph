@@ -32,39 +32,76 @@ fn declaration_arity(s: &Symbol) -> Option<usize> {
     close.is(")").then(|| arity(&t, close.pair, true))
 }
 
-// A declaration shadows a field/class even for external and platform types.
-// Only consume type/name pairs in declaration positions, never "return x".
-fn binding<'a>(t: &[Token<'a>], name: usize) -> Option<&'a str> {
-    if name == 0
-        || !t
-            .get(name + 1)
-            .is_some_and(|v| matches!(v.text, "=" | ";" | "," | ")" | ":"))
+// A declaration can start at a statement boundary, in the method's
+// parameter list or in a for/catch header. Recover the start of the type
+// before testing that boundary so expressions such as (a > b) never bind b.
+fn binding<'a>(t: &[Token<'a>], name: usize, body: usize) -> Option<&'a str> {
+    if !t
+        .get(name + 1)
+        .is_some_and(|v| matches!(v.text, "=" | ";" | "," | ")" | ":"))
     {
         return None;
     }
-    let ty = t[name - 1];
-    if ty.is(">") || ty.is("]") {
-        return Some("");
+    let mut first = name.checked_sub(1)?;
+    let ty = t[first];
+    while t[first].is("]") && t[first].pair + 1 == first {
+        first = first.checked_sub(2)?;
     }
-    if !ty.ident()
-        || [
-            "return",
-            "throw",
-            "new",
-            "insert",
-            "update",
-            "delete",
-            "upsert",
-            "undelete",
-            "merge",
-            "instanceof",
-        ]
-        .iter()
-        .any(|word| ty.is(word))
+    if t[first].is(">") {
+        let mut depth = 1;
+        while depth > 0 {
+            first = first.checked_sub(1)?;
+            match t[first].text {
+                ">" => depth += 1,
+                "<" => depth -= 1,
+                "." | "," | "[" | "]" => {}
+                _ if t[first].ident() => {}
+                _ => return None,
+            }
+        }
+        first = first.checked_sub(1)?;
+    }
+    if !t[first].ident() {
+        return None;
+    }
+    first = Index::type_start(t, first);
+    // A bare assignment after else/do and a DML operand can also follow
+    // a statement boundary. These introducers are never type names.
+    if [
+        "else",
+        "do",
+        "return",
+        "throw",
+        "new",
+        "insert",
+        "update",
+        "delete",
+        "upsert",
+        "undelete",
+        "merge",
+        "instanceof",
+        "switch",
+        "when",
+        "break",
+        "continue",
+    ]
+    .iter()
+    .any(|word| t[first].is(word))
     {
         return None;
     }
-    Some(ty.text)
+    if first > 0 && t[first - 1].is("final") {
+        first -= 1;
+    }
+    let prev = t[first.checked_sub(1)?];
+    let allowed = if name < body {
+        t[body - 1].is(")") && t[body - 1].pair < first && matches!(prev.text, "(" | ",")
+    } else {
+        matches!(prev.text, "{" | "}" | ";")
+            || (prev.is("(") && first >= 2 && (t[first - 2].is("for") || t[first - 2].is("catch")))
+    };
+    // A collection still shadows an enclosing class or field.
+    allowed.then_some(if ty.ident() { ty.text } else { "" })
 }
 
 // Skip paired annotation arguments, which can contain '='. In a field
@@ -346,16 +383,16 @@ impl<'a> Index<'a> {
             // Install each local at its own declaration. Earlier initializers
             // still see outer bindings, and calls in every initializer are scanned.
             let declared = declarators.remove(&(i - 1)).or_else(|| {
-                if i <= local_end {
+                if i <= local_end || from.kind == "field" {
                     return None;
                 }
-                let ty = binding(t, i - 1)?;
+                let ty = binding(t, i - 1, body)?;
                 let ty = if ty.is_empty() {
                     ty
                 } else {
                     self.type_at(owner, t, i - 2)
                 };
-                if i > body && from.kind != "field" && matches!(t[i].text, "=" | ",") {
+                if i > body && matches!(t[i].text, "=" | ",") {
                     let (stop, commas) = declaration_end(&t[..end], i);
                     if stop < end && t[stop].is(";") {
                         local_end = stop;
@@ -715,6 +752,83 @@ mod tests {
                 ("group", "RETURNS_TYPE".into()),
             ]
         );
+    }
+
+    #[test]
+    fn binding_distinguishes_declaration_headers_from_operands() {
+        for (code, expected) in [
+            ("{ if (n > w) {} }", None),
+            ("{ update as user w; }", None),
+            ("{ return w; }", None),
+            ("{ invoke(n > w, other); }", None),
+            ("{ if (flag) w = null; }", None),
+            ("{ Worker[] w; }", Some("")),
+            ("{ final Map<String, List<Worker>> w; }", Some("")),
+            ("{ for (Outer.Worker w : entries) {} }", Some("Worker")),
+            (
+                "{ try {} catch (CustomException w) {} }",
+                Some("CustomException"),
+            ),
+        ] {
+            let t = tokens(code).unwrap();
+            let name = t.iter().position(|v| v.is("w")).unwrap();
+            assert_eq!(binding(&t, name, 0), expected, "{code}");
+        }
+    }
+
+    #[test]
+    fn unbraced_control_flow_assignments_preserve_receiver_types() {
+        let mut inv = Inventory::default();
+        for (path, text) in [
+            ("Worker.cls", "class Worker { void work() {} }"),
+            ("Other.cls", "class Other { void work() {} }"),
+            (
+                "C.cls",
+                r#"class C {
+                Other w;
+                void run(Worker w, Boolean flag) {
+                    if (flag) w = new Worker(); else w = new Worker();
+                    w.work();
+                    do w = new Worker(); while (flag);
+                    w.work();
+                    { final Other w = new Other(); w.work(); }
+                    w.work();
+                    this.w.work();
+                }
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+                if r.kind == "CALLS" {
+                    let to = inv
+                        .files
+                        .iter()
+                        .flat_map(|f| &f.symbols)
+                        .find(|s| s.id == r.to_id)
+                        .unwrap();
+                    calls.push((
+                        to.qualified_name.as_str(),
+                        r.evidence.iter().map(|e| e.start_line).collect::<Vec<_>>(),
+                    ));
+                }
+            });
+            assert_eq!(
+                calls,
+                [("Worker.work", vec![5, 7, 9]), ("Other.work", vec![8, 10])]
+            );
+        }
     }
 
     #[test]
