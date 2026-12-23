@@ -540,19 +540,7 @@ pub(super) fn declarations<'a>(
             );
         });
     }
-    if ext == "php" {
-        // The namespace scanner expands grouped imports and excludes trait
-        // uses. Only function imports bind bare calls. Class names and their
-        // aliases are resolved in the namespace active at the use site.
-        let function = re!(r"(?i)^function\s+(\\?[A-Za-z_][\w\\]*)(?:\s+as\s+([A-Za-z_]\w*))?$");
-        for spec in modules.type_imports.specs(&f.path) {
-            if let Some(c) = function.captures(spec) {
-                let original = c[1].rsplit('\\').next().unwrap();
-                let local = c.get(2).map_or(original, |m| m.as_str());
-                bind_member(local, spec, Some(original), false, false);
-            }
-        }
-    }
+
     let mut bind = |local: &str, spec: &str| bind_member(local, spec, None, false, false);
     let lines = content.lines().take_while(|line| line.len() < 65536);
     match ext.as_str() {

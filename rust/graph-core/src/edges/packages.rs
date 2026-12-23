@@ -7,7 +7,9 @@ type Target = (usize, f64, &'static str);
 pub(super) struct Packages {
     jvm: HashMap<String, Target>,
     php: HashMap<String, Option<Target>>,
-    php_functions: HashMap<String, Option<Target>>,
+    // Retain the symbol as well as the file. One file can declare the same
+    // short function name in two different namespaces.
+    php_functions: HashMap<String, Option<(usize, usize)>>,
 }
 
 fn class_name(spec: &str) -> String {
@@ -124,10 +126,11 @@ impl Packages {
                 ));
             } else if f.language == "PHP" {
                 let content = edge_source(f);
-                for symbol in f
+                for (index, symbol) in f
                     .symbols
                     .iter()
-                    .filter(|s| s.kind == "function" && !s.local)
+                    .enumerate()
+                    .filter(|(_, s)| s.kind == "function" && !s.local)
                 {
                     let ns = scopes.namespace(&f.path, symbol.source_start_byte);
                     let key = if ns.is_empty() {
@@ -138,11 +141,7 @@ impl Packages {
                     this.php_functions
                         .entry(key)
                         .and_modify(|t| *t = None)
-                        .or_insert(Some((
-                            i,
-                            0.87,
-                            "PHP namespace import resolved through local function declaration",
-                        )));
+                        .or_insert(Some((i, index)));
                 }
                 let mut register = |name: String, target: Target| {
                     this.php
@@ -201,14 +200,20 @@ impl Packages {
         this
     }
 
+    pub(super) fn php_function(&self, spec: &str) -> Option<(usize, usize)> {
+        let name = spec.split_whitespace().nth(1)?;
+        *self.php_functions.get(&class_name(name))?
+    }
+
     pub fn resolve(&self, path: &str, spec: &str) -> Option<Target> {
         if extension(path) == "php" {
-            if let Some(marker) = re!(r"(?i)^function\s+").find(spec) {
-                return self
-                    .php_functions
-                    .get(&class_name(&spec[marker.end()..]))
-                    .copied()
-                    .flatten();
+            if re!(r"(?i)^function\s+").is_match(spec) {
+                let (file, _) = self.php_function(spec)?;
+                return Some((
+                    file,
+                    0.87,
+                    "PHP namespace import resolved through local function declaration",
+                ));
             }
             if re!(r"(?i)^const\s+").is_match(spec) {
                 return None;
