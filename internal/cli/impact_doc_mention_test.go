@@ -176,8 +176,11 @@ func TestImpactNonCodeMention(t *testing.T) {
 		"cobol":  "COBOL",
 		"svelte": "Svelte",
 		"astro":  "Astro",
+		"docker": "Dockerfile",
 	}
-	header := sem.SnapshotHeader{LanguageTiers: map[string]string{"Svelte": "semantic", "Astro": "inventory-only"}}
+	header := sem.SnapshotHeader{LanguageTiers: map[string]string{
+		"Svelte": "semantic", "Astro": "inventory-only", "Dockerfile": "inventory-only",
+	}}
 	cases := []struct {
 		name       string
 		resolution string
@@ -193,6 +196,7 @@ func TestImpactNonCodeMention(t *testing.T) {
 		{name: "name_only on an inventory-only language", resolution: "name_only", path: "src/legacy.cbl", id: "cobol", want: true},
 		{name: "semantic component caller", resolution: "name_only", path: "Panel.svelte", id: "svelte", want: false},
 		{name: "inventory component mention", resolution: "name_only", path: "Page.astro", id: "astro", want: true},
+		{name: "Dockerfile retains its config edges", resolution: "name_only", path: "Dockerfile", id: "docker", want: false},
 		{name: "empty resolution is not a mention", resolution: "", path: "DESIGN.md", id: "md", want: false},
 	}
 	for _, testCase := range cases {

@@ -102,13 +102,13 @@ var inventoryOnlyLanguages = func() map[string]bool {
 // contributes file records but no semantic relations. A name-only "call" attributed to such
 // a file was matched lexically, never resolved.
 func (h *SnapshotHeader) InventoryOnlyLanguage(language string) bool {
-	// A stored snapshot can be read with a different engine selected.
-	// For older snapshots without tiers, retain the inventory baseline.
-	switch h.LanguageTiers[language] {
-	case "semantic":
-		return false
-	case "inventory-only":
-		return true
+	// Component script coverage depends on the engine that wrote the snapshot.
+	// Other inventory-tier formats such as Dockerfile still emit CONFIGURES
+	// edges, so their tier alone cannot identify a lexical mention.
+	if language == "Svelte" || language == "Astro" {
+		if tier := h.LanguageTiers[language]; tier != "" {
+			return tier == "inventory-only"
+		}
 	}
 	return language != "" && inventoryOnlyLanguages[language]
 }

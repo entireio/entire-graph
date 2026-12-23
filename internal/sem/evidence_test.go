@@ -99,6 +99,20 @@ func TestLanguageEvidenceStateFlagsInventoryOnlyLanguages(t *testing.T) {
 	}
 }
 
+func TestLanguageEvidenceStatePreservesConfigCoverage(t *testing.T) {
+	t.Parallel()
+	languages := map[string]struct{}{
+		"Dockerfile": {}, "Make": {}, "JSON": {}, "TOML": {}, "XML": {},
+		"Kustomize": {}, "HTML": {}, "CSS": {}, "Markdown": {},
+	}
+	header := SnapshotHeader{LanguageTiers: languageTiers(languages)}
+	for language := range languages {
+		if got := header.LanguageEvidenceState(language); got != EvidenceConfirmed {
+			t.Errorf("%s tier %q has evidence %q, want %q", language, header.LanguageTiers[language], got, EvidenceConfirmed)
+		}
+	}
+}
+
 func TestEvidenceVerificationNoteNamesTheSubjectAndAVerificationPath(t *testing.T) {
 	t.Parallel()
 	note := EvidenceVerificationNote("Widget.Render")
