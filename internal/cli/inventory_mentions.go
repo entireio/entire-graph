@@ -12,20 +12,10 @@ import (
 // UNPARSED FILES THAT MENTION THE SYMBOL
 // ======================================
 //
-// Callers come from parsed files. A Svelte component, an Astro page or an HTML
-// file with an inline script is inventory-only: it has a file record and no
-// relations, so a JavaScript or TypeScript function called only from such files
-// shows "Callers: none" and an impact of zero, stated as confidently as a real
-// zero. Vue components were in this position until their scripts were parsed;
-// the formats below still are.
-//
-// The disclosure names the inventory-only files that mention the symbol as a
-// whole word, so the reader knows where the graph cannot see. Vue templates are
-// included: a component's script is parsed, but calls written in its template
-// (`{{ formatDate(due) }}`, `@click="save"`) are not modelled yet. It is a
-// bounded text scan, not a resolution: a mention may be a comment or another
-// symbol of the same name, which is why it is disclosed rather than counted as
-// a caller.
+// The Rust engine parses Svelte and Astro scripts but leaves template
+// expressions unmodelled. Keep those files in the existing bounded mention
+// scan. A text match alone cannot distinguish script from template or prove
+// that a caller is missing. Vue already exposes a template-only view.
 
 // inventoryMentionDisclosureCode is the warning code. Like the value-reference
 // disclosure it is query-scoped, so the completeness banners do not count it.
@@ -59,8 +49,9 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 		return sem.ProviderWarning{}, false
 	}
 	var files []sem.FileRecord
+	partialComponent := false
 	for _, file := range snapshot.Files {
-		if file.Language == "Vue" || inventoryMentionLanguages[file.Language] && snapshot.Header.LanguageTiers[file.Language] == "inventory-only" {
+		if file.Language == "Vue" || file.Language == "Svelte" || file.Language == "Astro" || inventoryMentionLanguages[file.Language] && snapshot.Header.LanguageTiers[file.Language] == "inventory-only" {
 			files = append(files, file)
 		}
 	}
@@ -140,6 +131,9 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 			}
 		}
 		if found {
+			if (file.Language == "Astro" || file.Language == "Svelte") && snapshot.Header.LanguageTiers[file.Language] == "semantic" {
+				partialComponent = true
+			}
 			hits = append(hits, file.Path)
 			labels[label] = true
 		}
@@ -170,6 +164,9 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 		}
 		effect = fmt.Sprintf("%d file%s (%s) %s %s, but calls written there are not in the graph, so they are missing from its callers and impact",
 			len(hits), pluralSuffix(len(hits)), strings.Join(names, ", "), verb, focus.Name)
+		if partialComponent {
+			effect = fmt.Sprintf("%d file%s (%s) %s %s. Calls in template expressions may be missing from callers and impact.", len(hits), pluralSuffix(len(hits)), strings.Join(names, ", "), verb, focus.Name)
+		}
 	}
 	if skipped > 0 {
 		details = append(details, fmt.Sprintf("skipped %d oversized or unreadable file%s", skipped, pluralSuffix(skipped)))

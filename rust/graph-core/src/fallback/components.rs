@@ -2,12 +2,16 @@
 //! offset stable so the JS parser and relation pass share source locations.
 use super::{vue, *};
 use crate::edges::routes::delimiter;
+use std::ops::Range;
 
 #[derive(Default)]
 pub(crate) struct View {
     script: Vec<u8>,
     tags: Vec<(usize, usize, String)>,
     typed: bool,
+    module: Option<Range<usize>>,
+    module_typed: bool,
+    instance: bool,
     unsupported: bool,
     unterminated: bool,
 }
@@ -16,7 +20,102 @@ impl View {
     pub fn apply(self, f: &mut File) {
         f.content = self.script;
         f.template_tags = self.tags;
+        if self.instance && !f.content.is_empty() {
+            f.svelte_module = self.module;
+        }
     }
+}
+
+// Svelte module and instance imports may share a spelling. Keep their
+// original byte positions while giving each scan its own source and symbols.
+fn masked_scope(src: &[u8], module: &Range<usize>, in_module: bool) -> Vec<u8> {
+    let mut out = src.to_vec();
+    for (i, b) in out.iter_mut().enumerate() {
+        if module.contains(&i) != in_module && !matches!(*b, b'\n' | b'\r') {
+            *b = b' ';
+        }
+    }
+    out
+}
+
+pub(crate) fn scope(file: &File, module: &Range<usize>, in_module: bool) -> File {
+    File {
+        path: file.path.clone(),
+        id: file.id.clone(),
+        language: file.language.clone(),
+        content: masked_scope(&file.content, module, in_module),
+        symbols: file
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "component" || module.contains(&s.source_start_byte) == in_module)
+            .cloned()
+            .collect(),
+        template_tags: if in_module {
+            Vec::new()
+        } else {
+            file.template_tags.clone()
+        },
+        ..Default::default()
+    }
+}
+
+fn script_attributes(attrs: &str) -> Option<(bool, bool, bool)> {
+    let (mut module, mut typed, mut unsupported) = (false, false, false);
+    for attr in vue::attributes().captures_iter(attrs) {
+        let value = attr
+            .iter()
+            .skip(2)
+            .flatten()
+            .next()
+            .map_or("", |m| m.as_str());
+        match &attr[1] {
+            "module" => module = true,
+            "context" if value == "module" => module = true,
+            "lang" => match value {
+                "js" | "javascript" => (),
+                "ts" | "typescript" => typed = true,
+                _ => unsupported = true,
+            },
+            "type" => match value
+                .split(';')
+                .next()?
+                .trim()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                ""
+                | "module"
+                | "text/javascript"
+                | "application/javascript"
+                | "application/ecmascript"
+                | "text/ecmascript" => (),
+                "application/typescript" | "text/typescript" => typed = true,
+                _ => return None,
+            },
+            _ => (),
+        }
+    }
+    Some((module, typed, unsupported))
+}
+
+fn void_element(name: &str) -> bool {
+    matches!(
+        name,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
 }
 
 // A front matter fence occupies its own line. A later horizontal rule in
@@ -56,6 +155,7 @@ pub(crate) fn view(file: &File) -> View {
         front_matter(&text, &mut v)
     };
     let (mut line, mut counted) = (1, 0);
+    let mut depth = 0usize;
     while let Some(i) = text[pos..].find(['<', '{']) {
         pos += i;
         let rest = &text[pos..];
@@ -65,9 +165,24 @@ pub(crate) fn view(file: &File) -> View {
         }
         if rest.starts_with('{') {
             let Some(end) = delimiter(&rest[1..], '}') else {
+                v.unterminated = svelte;
                 break;
             };
+            if rest.starts_with("{#") {
+                depth += 1;
+            } else if rest.starts_with("{/") {
+                depth = depth.saturating_sub(1);
+            }
             pos += end + 2;
+            continue;
+        }
+        if rest.starts_with("</") {
+            let Some(end) = rest.find('>') else {
+                v.unterminated = svelte;
+                break;
+            };
+            depth = depth.saturating_sub(1);
+            pos += end + 1;
             continue;
         }
         let Some(name) = re!(r"^<[A-Za-z_$][\w$.:\-]*").find(rest) else {
@@ -76,6 +191,7 @@ pub(crate) fn view(file: &File) -> View {
         };
         let attrs = &rest[name.end()..];
         let Some(stop) = delimiter(attrs, '>') else {
+            v.unterminated = svelte;
             break;
         };
         let end = pos + name.end() + stop + 1;
@@ -83,27 +199,31 @@ pub(crate) fn view(file: &File) -> View {
         let attrs = &attrs[..stop];
         if vue::raw_text(name) && !attrs.trim_end().ends_with('/') {
             // Inline scripts in Astro are browser code, outside front matter.
-            if svelte && name == "script" {
+            if svelte && depth == 0 && name == "script" {
                 let Some(close) = re!(r"</script\s*>").find_at(&text, end) else {
                     v.unterminated = true;
                     break;
                 };
-                for attr in vue::attributes()
-                    .captures_iter(attrs)
-                    .filter(|c| &c[1] == "lang")
-                {
-                    match attr.iter().skip(2).flatten().next().map(|m| m.as_str()) {
-                        Some("ts" | "typescript") => v.typed = true,
-                        Some("js" | "javascript") => (),
-                        _ => v.unsupported = true,
+                if let Some((module, typed, unsupported)) = script_attributes(attrs) {
+                    let range = end..close.start();
+                    v.script[range.clone()].copy_from_slice(&text.as_bytes()[range.clone()]);
+                    v.unsupported |= unsupported;
+                    if module {
+                        v.module = Some(range);
+                        v.module_typed = typed;
+                    } else {
+                        v.instance = true;
+                        v.typed = typed;
                     }
                 }
-                v.script[end..close.start()].copy_from_slice(&text.as_bytes()[end..close.start()]);
                 pos = close.end();
             } else {
                 pos = vue::raw_text_end(&text, name, end);
             }
             continue;
+        }
+        if !attrs.trim_end().ends_with('/') && !void_element(name) {
+            depth += 1;
         }
         if name.as_bytes()[0].is_ascii_uppercase() || name.contains('.') {
             line += text.as_bytes()[counted..pos]
@@ -141,7 +261,10 @@ pub(crate) fn parse(file: &File) -> (Parsed, View) {
         let (code, reason) = if v.unsupported {
             ("E_UNSUPPORTED_LANGUAGE", "script language is not supported")
         } else {
-            ("E_PARSE_ERROR", "script block is unterminated")
+            (
+                "E_PARSE_ERROR",
+                "component markup or script block is unterminated",
+            )
         };
         result.failures.push(Diagnostic {
             code: code.into(),
@@ -153,18 +276,27 @@ pub(crate) fn parse(file: &File) -> (Parsed, View) {
             ..Default::default()
         });
     } else if !v.script.trim_ascii().is_empty() {
-        let (lang, ext) = if v.typed {
-            ("TypeScript", "ts")
-        } else {
-            ("JavaScript", "js")
+        let mut parse_scope = |src: &[u8], typed: bool| {
+            let (lang, ext) = if typed {
+                ("TypeScript", "ts")
+            } else {
+                ("JavaScript", "js")
+            };
+            let mut scripts = crate::syntax::parse(&format!("{}.{ext}", file.path), lang, src);
+            for d in scripts.failures.iter_mut().chain(&mut scripts.warnings) {
+                d.file_path.clone_from(&file.path);
+            }
+            result.entities.append(&mut scripts.entities);
+            result.failures.append(&mut scripts.failures);
+            result.warnings.append(&mut scripts.warnings);
         };
-        let mut scripts = crate::syntax::parse(&format!("{}.{ext}", file.path), lang, &v.script);
-        for d in scripts.failures.iter_mut().chain(&mut scripts.warnings) {
-            d.file_path.clone_from(&file.path);
+        if let Some(module) = v.module.as_ref().filter(|_| v.instance) {
+            parse_scope(&masked_scope(&v.script, module, true), v.module_typed);
+            parse_scope(&masked_scope(&v.script, module, false), v.typed);
+            result.entities[1..].sort_by_key(|e| e.source_start_byte);
+        } else {
+            parse_scope(&v.script, v.typed || v.module_typed);
         }
-        result.entities.append(&mut scripts.entities);
-        result.failures = scripts.failures;
-        result.warnings = scripts.warnings;
     }
     (result, v)
 }
@@ -249,6 +381,98 @@ mod tests {
                 "{:?}",
                 parsed.failures
             );
+        }
+    }
+
+    #[test]
+    fn only_top_level_svelte_javascript_is_component_code() {
+        let page = file("Page.svelte","Svelte",concat!(
+            "<svelte:head><meta charset='utf-8'><script>function analytics() {}</script></svelte:head>\n",
+            "<div><script lang='coffee'>broken(</script></div>\n",
+            "<script type='application/ld+json'>{\"name\":\"Page\"}</script>\n",
+            "{#if enabled}<script>function injected() {}</script>{/if}\n",
+            "<script type='text/javascript; charset=utf-8'>function actual() {}</script>\n"
+        ));
+        let (result, _) = parse(&page);
+        assert!(result.failures.is_empty(), "{:?}", result.failures);
+        assert_eq!(
+            result
+                .entities
+                .iter()
+                .map(|e| (e.name.as_str(), e.start_line))
+                .collect::<Vec<_>>(),
+            [("Page", 1), ("actual", 5)]
+        );
+    }
+
+    #[test]
+    fn markup_truncation_before_script_is_a_partial_failure() {
+        for malformed in ["<div title='open>", "{unclosed"] {
+            let page = file(
+                "Page.svelte",
+                "Svelte",
+                &format!("{malformed}\n<script>function lost() {{}}</script>"),
+            );
+            let (result, _) = parse(&page);
+            assert!(result
+                .failures
+                .iter()
+                .any(|d| d.code == "E_PARSE_ERROR" && d.file_path == "Page.svelte"));
+        }
+    }
+
+    #[test]
+    fn module_and_instance_scripts_resolve_their_own_bindings() {
+        let page = concat!(
+            "<script module>\n",
+            "import { run } from './server'\n",
+            "import Card from './Server.svelte'\n",
+            "export function server() { run() }\n",
+            "run()\n</script>\n",
+            "<script lang='ts'>\n",
+            "import { run } from './client'\n",
+            "import Card from './Client.svelte'\n",
+            "function browser(n: number) { run() }\n",
+            "run()\n</script>\n",
+            "<Card/>"
+        );
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![
+                    file("Page.svelte", "Svelte", page),
+                    file("server.ts", "TypeScript", "export function run() {}"),
+                    file("client.ts", "TypeScript", "export function run() {}"),
+                    file("Server.svelte", "Svelte", "<span/>"),
+                    file("Client.svelte", "Svelte", "<span/>"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut calls = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r)
+                }
+            });
+            assert_eq!(calls.len(), 5, "{calls:?}");
+            for (from, to, line) in [
+                ("function:server", "server.ts:function:run", 4),
+                ("function:browser", "client.ts:function:run", 10),
+                ("component:Page", "server.ts:function:run", 5),
+                ("component:Page", "client.ts:function:run", 11),
+                ("component:Page", "Client.svelte:component:Client", 13),
+            ] {
+                let edge = calls
+                    .iter()
+                    .find(|r| r.from_id.ends_with(from) && r.to_id.ends_with(to))
+                    .unwrap_or_else(|| panic!("{from} -> {to}: {calls:?}"));
+                assert_eq!(edge.resolution, "import_resolved");
+                if full {
+                    assert_eq!(edge.evidence[0].start_line, line);
+                }
+            }
         }
     }
 

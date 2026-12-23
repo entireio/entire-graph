@@ -368,8 +368,8 @@ fn scan_with_options<'a>(
         }
     };
     let mut import_lines = HashMap::new();
-    if matches!(f.language.as_str(), "Svelte" | "Astro") {
-        // SFCs can import a default component and named helpers together.
+    if js(&f.language) {
+        // Bind default and named imports together, including mixed declarations.
         // Track source lines in a single forward pass over the script mask.
         let mut line = 1;
         let mut offset = 0;
@@ -390,7 +390,11 @@ fn scan_with_options<'a>(
                 .count();
             offset = start;
             let module = c.get(4).unwrap().as_str();
-            import_lines.entry(module).or_insert(line);
+            // JS, TS and Vue share the Go wire contract (file-only evidence).
+            // New Rust-only component languages can carry import line numbers.
+            if matches!(f.language.as_str(), "Svelte" | "Astro") {
+                import_lines.entry(module).or_insert(line);
+            }
             specs.insert(module.to_owned());
             if let Some(default) = c.get(2) {
                 bind_member(default.as_str(), module, Some("default"), false);
@@ -405,30 +409,6 @@ fn scan_with_options<'a>(
                         member != "default",
                     );
                 }
-            }
-        }
-    } else if js(&f.language) {
-        // Plain default imports bind the default export regardless of
-        // which local spelling the importer chose.
-        for c in re!(
-            r#"(?m)^\s*import\s+(?:type\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]"#
-        )
-        .captures_iter(content)
-        {
-            bind_member(&c[1], &c[2], Some("default"), false);
-        }
-        for c in re!(r#"(?m)^\s*import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]"#)
-            .captures_iter(content)
-        {
-            specs.insert(c[2].to_owned());
-            for item in c[1].split(',') {
-                let (member, local) = names(item);
-                bind_member(
-                    local,
-                    &c[2],
-                    (local != member).then_some(member),
-                    member != "default",
-                );
             }
         }
     }
@@ -706,6 +686,50 @@ fn scan_with_options<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mixed_imports_bind_the_same_names_across_script_languages() {
+        let inv = Inventory {
+            files: vec![File {
+                path: "lib.ts".into(),
+                language: "TypeScript".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let modules = modules::Modules::new(&inv);
+        for (language, suffix) in [
+            ("JavaScript", "js"),
+            ("TypeScript", "ts"),
+            ("Vue", "vue"),
+            ("Astro", "astro"),
+            ("Svelte", "svelte"),
+        ] {
+            let file = File {
+                path: format!("Page.{suffix}"),
+                language: language.into(),
+                ..Default::default()
+            };
+            let mut edges = Vec::new();
+            let bindings = scan(
+                &file,
+                "\nimport Panel, { run as execute } from './lib'",
+                &modules,
+                &mut |r| edges.push(r),
+            );
+            assert_eq!(edges.len(), 1);
+            for (local, member) in [("Panel", "default"), ("execute", "run")] {
+                assert!(bindings[local].resolved.contains("lib.ts"));
+                assert_eq!(bindings[local].js_member.as_deref(), Some(member));
+            }
+            let line = if matches!(language, "Svelte" | "Astro") {
+                2
+            } else {
+                0
+            };
+            assert_eq!(edges[0].evidence[0].start_line, line);
+        }
+    }
+
     #[test]
     fn async_component_bindings_preserve_local_names() {
         let inv = Inventory {

@@ -227,6 +227,7 @@ pub fn resolve_masked(
     let mut prepared = HashMap::new();
     for f in &inv.files {
         if f.skip
+            || f.svelte_module.is_some()
             || !(Scan::needs_namespace(f)
                 || Scan::is_jsx(f)
                 || !f.template_tags.is_empty()
@@ -277,25 +278,42 @@ pub fn resolve_masked(
         .collect();
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     let mut pending = flows::Pending::new(inv);
-    for (index_file, f) in inv.files.iter().enumerate() {
-        if index_file > 0 {
+    // Resolve each Svelte script independently. Keep a single file ordinal
+    // for data flows and allocate the two masks only while visiting that file.
+    let files = inv.files.iter().enumerate().flat_map(|(i, file)| {
+        let split = file.svelte_module.is_some();
+        std::iter::once(split)
+            .chain(split.then_some(false))
+            .map(move |module| (i, file, module))
+    });
+    for (index_file, original, module) in files {
+        if index_file > 0 && (original.svelte_module.is_none() || module) {
             pending.flush(index_file - 1, emit);
         }
-        if f.skip {
+        if original.skip {
             continue;
         }
+        let scope = original
+            .svelte_module
+            .as_ref()
+            .map(|range| crate::fallback::components::scope(original, range, module));
+        let f = scope.as_ref().unwrap_or(original);
         let source = String::from_utf8_lossy(&f.content);
-        let (bindings, mut stores, tests) =
-            if let Some((bindings, stores, tests, imports)) = prepared.remove(f.path.as_str()) {
-                imports.into_iter().for_each(&mut *emit);
-                (bindings, stores, tests)
-            } else {
-                let (bindings, stores, tests, scan) = prepare(f, &source, false, None, emit);
-                if let Some(scan) = scan {
-                    js_scans.insert(f.path.as_str(), scan);
-                }
-                (bindings, stores, tests)
-            };
+        let (bindings, mut stores, tests) = if let Some((bindings, stores, tests, imports)) =
+            prepared.remove(f.path.as_str())
+        {
+            imports.into_iter().for_each(&mut *emit);
+            (bindings, stores, tests)
+        } else {
+            if scope.is_some() {
+                js_scans.remove(original.path.as_str());
+            }
+            let (bindings, stores, tests, scan) = prepare(f, &source, scope.is_some(), None, emit);
+            if let Some(scan) = scan {
+                js_scans.insert(original.path.as_str(), scan);
+            }
+            (bindings, stores, tests)
+        };
         let store = vue.bindings(f);
         if f.language == "F#" {
             fsharp.scan(f, &source, index_file, &mut pending, emit);

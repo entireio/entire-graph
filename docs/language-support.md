@@ -95,8 +95,10 @@ list also includes these two languages. The counts and inventory list on this
 page describe the default Go engine.
 
 The Rust preview parses Astro's leading `---` front matter as TypeScript and
-Svelte's inline instance and module scripts as JavaScript or TypeScript
-(`lang="ts"`). Symbols and calls retain the component path and source lines.
+Svelte's top-level instance and module scripts as JavaScript or TypeScript
+(`lang="ts"`). Svelte module and instance scripts resolve their own imports.
+Nested browser scripts and data blocks such as JSON-LD are skipped. Symbols
+and calls retain the component path and source lines.
 A template tag bound to an imported component produces a `CALLS` edge with
 the same resolution and evidence rules as JSX. Use the explicit `.astro` or
 `.svelte` extension when importing a component. Template expressions, style
