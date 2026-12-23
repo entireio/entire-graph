@@ -1319,8 +1319,6 @@ func decodeContentBlocks(raw json.RawMessage) []contentBlock {
 	return blocks
 }
 
-// toolResultText normalises the two shapes a tool_result carries: a plain string, or an array
-// of content blocks.
 // graphLookupOutcomeResult reports a tool_result the harness marked as failed only
 // because graph exited ExitNoMatch or ExitAmbiguous: the lookup still printed its
 // answer (candidates, or every matching definition), so it is not an error.
@@ -1331,6 +1329,8 @@ func graphLookupOutcomeResult(text string) bool {
 	return first == fmt.Sprintf("Exit code %d", ExitNoMatch) || first == fmt.Sprintf("Exit code %d", ExitAmbiguous)
 }
 
+// toolResultText normalises the two shapes a tool_result carries: a plain string, or an array
+// of content blocks.
 func toolResultText(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
