@@ -120,3 +120,18 @@ func TestSolidityCapabilitiesDoNotRequireRustCompanion(t *testing.T) {
 		t.Fatal("expected an error resolving the missing Rust companion")
 	}
 }
+
+func TestSolidityEvidenceFollowsEngine(t *testing.T) {
+	for _, tc := range []struct {
+		engine string
+		want   EvidenceState
+	}{
+		{"rust", EvidenceConfirmed},
+		{"go", EvidenceRequiresVerification},
+	} {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", tc.engine)
+		if got := LanguageEvidenceState("Solidity"); got != tc.want {
+			t.Errorf("%s Solidity evidence = %q, want %q", tc.engine, got, tc.want)
+		}
+	}
+}
