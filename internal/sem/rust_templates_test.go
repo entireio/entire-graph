@@ -8,15 +8,23 @@ import (
 	"testing"
 )
 
-func TestTemplateSelectionRequiresCompanion(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+func TestTemplateSelectionWithoutCompanion(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
-	if RustEngineEnabled() || Supported("view.cshtml") || Supported("home.liquid") || !InventoryOnlyLanguage("Razor") || !InventoryOnlyLanguage("Blade") {
-		t.Fatal("invalid companion enabled Rust template support")
-	}
-	for _, language := range []string{"Razor", "Blade", "Liquid"} {
-		if slices.Contains(Capabilities().SemanticLanguages, language) {
-			t.Fatalf("invalid companion advertised %s", language)
+	for _, engine := range []string{"", "rust", "go"} {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		rust := engine != "go"
+		if RustEngineEnabled() != rust || Supported("view.cshtml") != rust || Supported("home.liquid") != rust ||
+			InventoryOnlyLanguage("Razor") == rust || InventoryOnlyLanguage("Blade") == rust {
+			t.Fatalf("missing companion changed template routing for engine %q", engine)
+		}
+		caps := Capabilities()
+		for _, language := range []string{"Razor", "Blade", "Liquid"} {
+			if slices.Contains(caps.SemanticLanguages, language) != rust {
+				t.Fatalf("unexpected %s tier for engine %q", language, engine)
+			}
+		}
+		if _, err := rustEnginePath(); (err != nil) != rust {
+			t.Fatalf("engine %q: unexpected missing worker result %v", engine, err)
 		}
 	}
 }
@@ -37,16 +45,22 @@ func TestTemplateSelectionRefresh(t *testing.T) {
 	if !Supported("file.cshtml") || InventoryOnlyLanguage("Blade") {
 		t.Fatal("per-file routing changed within one selection")
 	}
-	if slices.Contains(Capabilities().SemanticLanguages, "Blade") || Supported("file.cshtml") || !InventoryOnlyLanguage("Blade") {
-		t.Fatal("capability check did not refresh routing for missing companion")
+	if !slices.Contains(Capabilities().SemanticLanguages, "Blade") || !Supported("file.cshtml") || InventoryOnlyLanguage("Blade") {
+		t.Fatal("capabilities or routing changed after losing the companion")
+	}
+	if _, err := rustEnginePath(); err == nil {
+		t.Fatal("execution must reject a missing companion")
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", exe)
+	if path, err := rustEnginePath(); err != nil || path != exe {
+		t.Fatalf("new companion was not selected: path=%q err=%v", path, err)
+	}
 	if !Supported("file.cshtml") || InventoryOnlyLanguage("Blade") {
-		t.Fatal("new binary did not refresh template routing")
+		t.Fatal("changing the binary changed template routing")
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	if Supported("file.cshtml") || !InventoryOnlyLanguage("Blade") {
@@ -59,14 +73,15 @@ func TestTemplateSelectionRefresh(t *testing.T) {
 func TestTemplateEngineContracts(t *testing.T) {
 	repo := t.TempDir()
 	for path, src := range map[string]string{
-		"Home.razor":            "@inject Store Cart\n<Card />\n@code { void Save() { Cart.Update(); } }\n",
-		"Card.razor":            "<div>Card</div>",
-		"Page.cshtml":           "@using App\n@model App.Customer\n@functions { void Show() {} }\n",
-		"Store.cs":              "namespace App { class Store { public void Update() {} } class Customer {} }\n",
-		"views/home.blade.php":  "@include('part')",
-		"views/part.blade.php":  "<div>Part</div>",
-		"templates/home.liquid": "{% render 'card' %}",
-		"snippets/card.liquid":  "Card",
+		"Home.razor":                "@inject Store Cart\n<Card />\n@code { void Save() { Cart.Update(); } }\n",
+		"Card.razor":                "<div>Card</div>",
+		"Page.cshtml":               "@using App\n@model App.Customer\n@functions { void Show() {} }\n",
+		"Store.cs":                  "namespace App { class Store { public void Update() {} } class Customer {} }\n",
+		"views/home.blade.php":      "@include('part')",
+		"views/part.blade.php":      "<div>Part</div>",
+		"views/card.dark.blade.php": "<div>Dark card</div>",
+		"templates/home.liquid":     "{% render 'card' %}",
+		"snippets/card.liquid":      "Card",
 	} {
 		writeFile(t, repo, path, src)
 	}
@@ -103,6 +118,17 @@ func TestTemplateEngineContracts(t *testing.T) {
 				if !slices.Contains(ids, id) {
 					t.Errorf("missing %s in %v", id, ids)
 				}
+			}
+			// The display name may contain dots. Its compound ID remains
+			// anchored to the inventory document across engine changes.
+			wantName := "blade"
+			if rust {
+				wantName = "card.dark"
+			}
+			if !slices.ContainsFunc(snap.Symbols, func(s SymbolRecord) bool {
+				return s.Name == wantName && strings.HasSuffix(s.ID, ":Blade:views/card.dark.blade.php:document:card.dark.blade")
+			}) {
+				t.Errorf("missing dotted Blade document with short name %q", wantName)
 			}
 			for _, id := range []string{"Razor:Home.razor:method:Home.Save", "Razor:Page.cshtml:method:Page.Show", "Liquid:templates/home.liquid:document:home"} {
 				if slices.Contains(ids, id) != rust {

@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sync/atomic"
 )
 
 // Only release builds carry an embedded copy for single-file plugin installers.
@@ -44,56 +43,28 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
-// Keep one validation result for file classification and ranking. Checking
-// capabilities refreshes it, and worker launches always validate independently.
-type templateSelection struct {
-	engine  string
-	binary  string
-	enabled bool
-}
-
-var templateEngine atomic.Pointer[templateSelection]
-
-func rustTemplatesEnabled() bool {
-	if selected := templateEngine.Load(); selected != nil &&
-		selected.engine == os.Getenv("ENTIRE_GRAPH_ENGINE") &&
-		selected.binary == os.Getenv("ENTIRE_GRAPH_RUST_BINARY") {
-		return selected.enabled
+// Keep filename routing and capabilities independent of locating or
+// extracting a binary. Only execution needs to resolve the companion.
+func selectedGraphEngine() string {
+	if engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine != "" {
+		return engine
 	}
-	return RustEngineEnabled()
+	return "rust"
 }
 
-// RustEngineEnabled reports whether Rust is available for file routing.
-// Release metadata is sufficient until an operation needs the worker.
+// RustEngineEnabled reports the selected engine for routing and capabilities.
+// Binary validation belongs to execution and cache identity checks.
 func RustEngineEnabled() bool {
-	if pinnedCompanionDigest() != nil {
-		return true
-	}
-	engine := os.Getenv("ENTIRE_GRAPH_ENGINE")
-	binary := os.Getenv("ENTIRE_GRAPH_RUST_BINARY")
-	path, err := rustEnginePath()
-	enabled := err == nil && path != ""
-	templateEngine.Store(&templateSelection{engine: engine, binary: binary, enabled: enabled})
-	return enabled
-}
-
-// Only the Rust companion analyzes these templates. The Go registry keeps
-// Razor and Blade at inventory tier and does not recognize Liquid or cshtml.
-var rustTemplateExtensions = map[string]string{
-	".razor": "Razor", ".cshtml": "Razor", ".blade.php": "Blade", ".liquid": "Liquid",
-}
-
-func rustTemplateLanguage(language string) bool {
-	return language == "Razor" || language == "Blade" || language == "Liquid"
+	return selectedGraphEngine() == "rust"
 }
 
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {
-	switch engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine {
+	switch engine := selectedGraphEngine(); engine {
 	case "go":
 		return "", nil
-	case "", "rust":
+	case "rust":
 	default:
 		return "", fmt.Errorf("unknown ENTIRE_GRAPH_ENGINE %q (want go or rust)", engine)
 	}

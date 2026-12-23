@@ -540,3 +540,16 @@ func TestVisitWorktreePathsStreamsAndStopsAtVisitorBound(t *testing.T) {
 		t.Fatalf("bounded streamed worktree paths = %v, want %v", got, want)
 	}
 }
+
+func TestWorktreeScopeErrors(t *testing.T) {
+	repo := t.TempDir()
+	file := filepath.Join(repo, "plain")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{file, repo} {
+		if _, err := scopedWorktreeArgs(t.Context(), dir, "ls-files"); err == nil {
+			t.Fatalf("missing error for %q", dir)
+		}
+	}
+}

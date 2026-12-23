@@ -8,6 +8,10 @@ pub(crate) struct Dispatch {
     pub package_types: HashSet<String>,
     pub globals: HashMap<(String, String, String), Option<(String, Receiver)>>,
     pub embedded: HashMap<String, Vec<String>>,
+    // Keep generic embedding separate from dispatch, which cannot
+    // substitute type arguments when resolving promoted methods.
+    pub generic_bases: HashMap<String, Vec<String>>,
+    pub interface_bases: HashMap<String, Vec<String>>,
     pub plans: HashMap<String, Plan>,
     pub fields: HashMap<String, HashMap<String, String>>,
     pub interfaces: HashMap<String, usize>,
@@ -114,6 +118,8 @@ impl Dispatch {
         self.pointers.extend(part.pointers);
         self.fields.extend(part.fields);
         self.embedded.extend(part.embedded);
+        self.interface_bases.extend(part.interface_bases);
+        self.generic_bases.extend(part.generic_bases);
         self.results.extend(part.results);
         self.plans.extend(part.plans);
         self.interfaces.extend(part.interfaces);
@@ -215,7 +221,8 @@ impl Dispatch {
                         if let Some(id) = by_offset.get(&spec.start()) {
                             self.package_types.insert((*id).clone());
                         }
-                        if spec.ty() != b"type_spec" || spec.field(b"type_parameters").is_some() {
+                        let generic = spec.field(b"type_parameters").is_some();
+                        if spec.ty() != b"type_spec" {
                             continue;
                         }
                         let (Some(&id), Some(ty)) =
@@ -226,21 +233,49 @@ impl Dispatch {
                         match ty.ty() {
                             b"interface_type" => {
                                 let reqs = children(ty);
+                                let bases = self.interface_bases.entry(id.clone()).or_default();
                                 for &req in &reqs {
+                                    if req.ty() == b"type_elem" {
+                                        // A union or ~T constraint is not an embedded interface.
+                                        if let [elem] = children(req).as_slice() {
+                                            let name = dispatch_type(*elem, src);
+                                            if !name.is_empty() {
+                                                bases.push(name);
+                                            }
+                                        }
+                                    }
+                                    if generic {
+                                        continue;
+                                    }
                                     if let (Some(&method), Some(t)) =
                                         (by_offset.get(&req.start()), single_result(req))
                                     {
                                         self.results.insert(method.clone(), dispatch_type(t, src));
                                     }
                                 }
-                                if reqs
-                                    .iter()
-                                    .all(|r| matches!(r.ty(), b"method_elem" | b"method_spec"))
+                                if !generic
+                                    && reqs
+                                        .iter()
+                                        .all(|r| matches!(r.ty(), b"method_elem" | b"method_spec"))
                                 {
                                     self.interfaces.insert(id.clone(), reqs.len());
                                 }
                             }
                             b"struct_type" => {
+                                if generic {
+                                    for field in ty.children().into_iter().flat_map(Node::children)
+                                    {
+                                        if field.field(b"name").is_none() {
+                                            if let Some(t) = field.field(b"type") {
+                                                self.generic_bases
+                                                    .entry(id.clone())
+                                                    .or_default()
+                                                    .push(dispatch_type(t, src));
+                                            }
+                                        }
+                                    }
+                                    continue;
+                                }
                                 let fields = self.fields.entry(id.clone()).or_default();
                                 for field in ty.children().into_iter().flat_map(Node::children) {
                                     let Some(t) = field.field(b"type") else {

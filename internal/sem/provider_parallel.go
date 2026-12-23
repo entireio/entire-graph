@@ -87,7 +87,8 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	// already captured for free while streaming its digest, when the source
 	// kept one, so it does not fall through to "unsupported" purely because
 	// of its size.
-	if !Supported(path) {
+	pathSpec, pathKnown := languageForPathWithEngine(path, func() bool { return forRust })
+	if !pathKnown {
 		if sc.readPrefix != nil {
 			if prefix, prefixOK := sc.readPrefix(path, shebangSniffLimit); prefixOK {
 				routedLanguage, routedLanguageOK = languageForShebang(prefix)
@@ -152,7 +153,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 			over, isOversize = sc.oversizeAt(path)
 		}
 		if isOversize {
-			langSpec, langOK := languageForPath(path)
+			langSpec, langOK := pathSpec, pathKnown
 			if !langOK && routedLanguageOK {
 				langSpec, langOK = routedLanguage, true
 			} else if !langOK && over.Prefix != "" {
@@ -211,7 +212,10 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	if stop() {
 		return providerFileResult{index: index, path: path}
 	}
-	langSpec, ok := languageForContent(path, content)
+	langSpec, ok := pathSpec, pathKnown
+	if !ok {
+		langSpec, ok = languageForShebang(content)
+	}
 	if !ok {
 		result.failures = append(result.failures, PartialFailure{
 			Code:                 "E_UNSUPPORTED_LANGUAGE",

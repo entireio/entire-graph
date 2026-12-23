@@ -2,7 +2,10 @@
 //! grammars are external. The AST walk is shared with the overlay experiment.
 include!("shared/syntax.rs");
 use crate::model::*;
+pub(crate) mod apex;
+mod bindings;
 pub(crate) mod c_family;
+pub(crate) mod call_sites;
 mod extra;
 mod flow;
 pub(crate) mod go_dispatch;
@@ -19,7 +22,9 @@ use parameters::{parameter_names, signature_types};
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
 mod mask;
+pub(crate) mod module_sites;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
+pub(crate) mod powershell;
 mod proto;
 pub(crate) mod python_scopes;
 mod recovery;
@@ -28,6 +33,7 @@ pub(crate) use recovery::anonymous_default;
 pub(crate) mod registrations;
 mod secondary;
 mod sql;
+pub(crate) use sql::tables as sql_tables;
 
 const LIMIT: u32 = 5000;
 const TIMEOUT_MICROS: u64 = 5_000_000;
@@ -52,6 +58,11 @@ extern "C" {
     fn tree_sitter_julia() -> *const c_void;
     fn tree_sitter_kotlin() -> *const c_void;
     fn tree_sitter_lua() -> *const c_void;
+    fn tree_sitter_lua_external_scanner_deserialize(
+        payload: *mut c_void,
+        data: *const std::ffi::c_char,
+        length: u32,
+    );
     fn tree_sitter_ocaml() -> *const c_void;
     fn tree_sitter_php() -> *const c_void;
     fn tree_sitter_r() -> *const c_void;
@@ -73,6 +84,7 @@ extern "C" {
     fn tree_sitter_typescript() -> *const c_void;
     fn tree_sitter_tsx() -> *const c_void;
     fn ts_parser_new() -> *mut c_void;
+    fn ts_parser_language(parser: *const c_void) -> *const c_void;
     fn ts_parser_delete(parser: *mut c_void);
     fn ts_parser_set_language(parser: *mut c_void, language: *const c_void) -> bool;
     fn ts_parser_set_timeout_micros(parser: *mut c_void, micros: u64);
@@ -118,6 +130,23 @@ impl Parser {
     }
 
     fn parse(&mut self, src: &[u8]) -> Option<Tree> {
+        // The pinned Lua scanner stores its quote delimiter and bracket
+        // level in process globals. Protect cold and cached parses alike.
+        // Its empty-state deserialize is a no-op, so a malformed previous
+        // file also needs an explicit reset to the two zero bytes.
+        static LUA_SCANNER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lua = unsafe { ts_parser_language(self.0) == tree_sitter_lua() }.then(|| {
+            let guard = LUA_SCANNER.lock().unwrap_or_else(|e| e.into_inner());
+            // The scanner creates a null payload and reads exactly two bytes.
+            unsafe {
+                tree_sitter_lua_external_scanner_deserialize(
+                    std::ptr::null_mut(),
+                    b"\0\0".as_ptr().cast(),
+                    2,
+                )
+            };
+            guard
+        });
         let tree = unsafe {
             ts_parser_parse_string(
                 self.0,
@@ -445,7 +474,8 @@ enum Language {
 pub fn supports(language: &str) -> bool {
     matches!(
         language,
-        "ClojureScript"
+        "Apex"
+            | "ClojureScript"
             | "Groovy"
             | "Clojure"
             | "C#"
@@ -475,13 +505,33 @@ pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
     parse_source(path, language, src, false)
 }
 pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: bool) -> Parsed {
-    if language == "Groovy" {
-        return groovy::parse(path, src);
-    }
-    let flow = language == "JavaScript" && flow::detected(src);
-    let tsx = path.to_ascii_lowercase().ends_with(".tsx");
-    let (lang, grammar) = unsafe {
-        match language {
+    parse_mode(
+        path,
+        language,
+        src,
+        if inline_vue {
+            ParseMode::InlineVue
+        } else {
+            ParseMode::Source
+        },
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ParseMode {
+    Source,
+    InlineVue,
+    Exclusions,
+}
+
+fn grammar_for(
+    language: &str,
+    path: &str,
+    flow: bool,
+    tsx: bool,
+) -> Option<(Language, *const c_void)> {
+    unsafe {
+        Some(match language {
             "Go" => (Language::Go, tree_sitter_go()),
             "TypeScript" => (
                 Language::TypeScript,
@@ -526,12 +576,33 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
             "Swift" => (Language::Swift, tree_sitter_swift()),
             "Zig" => (Language::Zig, tree_sitter_zig()),
             "Zsh" => (Language::Zsh, tree_sitter_zsh()),
-            _ => unreachable!("unexpected language {language}"),
-        }
-    };
+            _ => return None,
+        })
+    }
+}
+
+fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed {
+    if language == "Apex" {
+        return apex::parse(path, src);
+    }
+    if language == "Groovy" {
+        return groovy::parse(path, src);
+    }
+    let flow = language == "JavaScript" && flow::detected(src);
+    let tsx = path.to_ascii_lowercase().ends_with(".tsx");
+    let (lang, grammar) = grammar_for(language, path, flow, tsx)
+        .unwrap_or_else(|| unreachable!("unexpected language {language}"));
+    if mode == ParseMode::Exclusions && !call_sites::needed(lang, src) {
+        return Parsed::default();
+    }
     if lang == Language::Sql {
-        let (masked, mut ddl, invalid_hint) = sql::prepare(src);
-        let mut parsed = parse_masked(path, src, masked.into(), lang, grammar, 0, inline_vue);
+        let sql::Prepared {
+            masked,
+            mut ddl,
+            invalid_hint,
+            tree,
+        } = sql::prepare(src);
+        let mut parsed = parse_masked(path, src, (masked.into(), tree), lang, grammar, 0, mode);
         if let Some(at) = invalid_hint.filter(|_| parsed.failures.is_empty()) {
             parsed.failures.push(diagnostic(
                 path,
@@ -547,10 +618,8 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
     }
     let masked = match lang {
         Language::TypeScript => std::borrow::Cow::Owned(mask::typescript(src, tsx)),
-        Language::Bash => std::borrow::Cow::Owned(mask::bash(src)),
         Language::Zsh => std::borrow::Cow::Owned(mask::zsh(src)),
         Language::Java => std::borrow::Cow::Owned(mask::java(src)),
-        Language::Dart => std::borrow::Cow::Owned(mask::dart(src)),
         Language::FSharp => std::borrow::Cow::Owned(mask::fsharp(src)),
         Language::CSharp => std::borrow::Cow::Owned(mask::csharp(src)),
         Language::Kotlin => std::borrow::Cow::Owned(mask::kotlin(src, path.ends_with(".kts"))),
@@ -561,9 +630,9 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
         Language::JavaScript if flow => std::borrow::Cow::Owned(flow::mask(src)),
         Language::Rust => std::borrow::Cow::Owned(mask::rust(src)),
         Language::ObjectiveC => std::borrow::Cow::Owned(mask::objc(src)),
-        _ => std::borrow::Cow::Borrowed(src),
+        _ => module_sites::masked(lang, src),
     };
-    parse_masked(path, src, masked, lang, grammar, 0, inline_vue)
+    parse_masked(path, src, (masked, None), lang, grammar, 0, mode)
 }
 
 // The synthetic class occupies exactly one line, so the same offset
@@ -572,11 +641,11 @@ pub(crate) fn razor_members(path: &str, src: &[u8]) -> Parsed {
     parse_masked(
         path,
         src,
-        mask::csharp(src).into(),
+        (mask::csharp(src).into(), None),
         Language::CSharp,
         unsafe { tree_sitter_c_sharp() },
         1,
-        false,
+        ParseMode::Source,
     )
 }
 
@@ -584,11 +653,11 @@ pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
     parse_masked(
         path,
         src,
-        masked.into(),
+        (masked.into(), None),
         Language::Yaml,
         unsafe { tree_sitter_yaml() },
         0,
-        false,
+        ParseMode::Source,
     )
 }
 
@@ -596,28 +665,29 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
     parse_masked(
         path,
         src,
-        masked.into(),
+        (masked.into(), None),
         Language::Proto,
         unsafe { tree_sitter_proto() },
         line_offset,
-        false,
+        ParseMode::Source,
     )
 }
 
 fn parse_masked(
     path: &str,
     src: &[u8],
-    mut masked: std::borrow::Cow<[u8]>,
+    (mut masked, mut initial): (std::borrow::Cow<[u8]>, Option<Tree>),
     lang: Language,
     grammar: *const c_void,
     line_offset: usize,
-    inline: bool,
+    mode: ParseMode,
 ) -> Parsed {
+    let inline = mode == ParseMode::InlineVue;
     let mut parser = Parser::new(grammar);
     let mut parsed = Parsed::default();
     let js = matches!(lang, Language::TypeScript | Language::JavaScript);
     for pass in 0..=4 {
-        let Some(tree) = parser.parse(&masked) else {
+        let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
             parsed.failures.push(diagnostic(
                 path,
                 "E_PARSE_TIMEOUT",
@@ -632,9 +702,13 @@ fn parse_masked(
         if pass < 4 && js && root.has_error() && mask::jsx(root, masked.to_mut()) {
             continue;
         }
+        parsed.call_exclusions = call_sites::collect(root, src, lang);
+        if mode == ParseMode::Exclusions {
+            return parsed;
+        }
         let out = match lang {
             Language::Go | Language::TypeScript | Language::JavaScript => {
-                visit(root, src, lang as u32, LIMIT, &AtomicU32::new(0))
+                visit(root, src, lang as u32, inline, LIMIT, &AtomicU32::new(0))
             }
             Language::Proto => proto::walk(root, src),
             Language::Hcl => hcl::walk(root, src),
@@ -647,6 +721,7 @@ fn parse_masked(
             | Language::Yaml => secondary::walk(root, src, lang),
             _ => extra::walk(root, src, lang),
         };
+        parsed.module_sites = module_sites::collect(root, src, lang);
         parsed.entities = out
             .rows
             .iter()

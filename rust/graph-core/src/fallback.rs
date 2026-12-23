@@ -28,13 +28,17 @@ fn simple(kind: &str, name: &str, sig: &str, start: usize, end: usize, block: &s
     e
 }
 mod graphql;
-mod markdown;
+pub(crate) mod markdown;
 pub(crate) mod templates;
 pub(crate) mod vue;
 pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
     let mut result = Parsed::default();
     let out = &mut result.entities;
     let text = String::from_utf8_lossy(src);
+    if lang == "Markdown" {
+        markdown::extract(&text, out);
+        return result;
+    }
     let lines: Vec<_> = text.split('\n').collect();
     let filename = path.rsplit('/').next().unwrap();
     let stem = filename.rsplit_once('.').map_or(filename, |x| x.0);
@@ -53,6 +57,23 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
         return result;
     }
     match lang {
+        "Go Module" => {
+            if let Some((line, name)) = crate::inventory::go_module(src) {
+                let mut module = simple(
+                    "module",
+                    name,
+                    &format!("module {name}"),
+                    line,
+                    line,
+                    lines[line - 1],
+                );
+                // Preserve module paths verbatim, including characters outside
+                // the fallback document slug alphabet.
+                module.name = name.into();
+                out.push(module);
+            }
+            return result;
+        }
         "Dockerfile" => {
             let mut stages = lines
                 .iter()
@@ -91,7 +112,7 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
             lines.len(),
             stem,
         )),
-        "JSON" | "JSON5" | "TOML" | "Make" | "Kustomize" | "CSS" | "Markdown" | "XML" => {}
+        "JSON" | "JSON5" | "TOML" | "Make" | "Kustomize" | "CSS" | "XML" => {}
         _ => {
             let base = if stem.is_empty() { filename } else { stem };
             out.push(simple(
@@ -112,10 +133,6 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
         }
     }
     let mut seen = HashSet::new();
-    if lang == "Markdown" {
-        markdown::extract(&lines, out);
-        return result;
-    }
     for (i, &line) in lines.iter().enumerate() {
         let mut add = |kind: &str, name: &str, sig: String, unique: bool| {
             if !unique || seen.insert((kind.to_owned(), name.to_owned())) {

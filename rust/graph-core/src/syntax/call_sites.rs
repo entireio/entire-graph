@@ -1,0 +1,233 @@
+//! Byte ranges excluded from call scans, collected while the declaration
+//! parser still owns the syntax tree. Never change declaration text or IDs.
+use super::*;
+use std::ops::Range;
+
+pub(super) fn c_exclusions(root: Node) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut todo = vec![root];
+    while let Some(node) = todo.pop() {
+        match node.ty() {
+            // A definition's parameter types are needed for receiver and
+            // field resolution. Only a prototype should be excluded.
+            b"function_definition" => todo.extend(node.field(b"body")),
+            b"function_declarator" => {
+                // In void (*callbacks[n()])(void), n() sizes a local array.
+                // Follow only the declarator spine: bounds in a prototype's
+                // parameter list are not evaluated. Outer array dimensions
+                // come last in the source, so mask backwards around them.
+                let mut end = node.end();
+                let mut declarator = node.field(b"declarator");
+                while let Some(part) = declarator {
+                    if part.ty() == b"array_declarator" {
+                        if let Some(size) = part.field(b"size") {
+                            ranges.push(size.end()..end);
+                            end = size.start();
+                        }
+                    }
+                    declarator = if part.ty() == b"parenthesized_declarator" {
+                        part.children()
+                            .into_iter()
+                            .find(|child| child.ty().ends_with(b"declarator"))
+                    } else {
+                        part.field(b"declarator")
+                    };
+                }
+                ranges.push(node.start()..end);
+            }
+            b"compound_statement" => {
+                // Only a direct return terminates this block. A label can be
+                // reached by a jump even if it follows that return.
+                let mut dead = false;
+                for child in node.children() {
+                    if matches!(child.ty(), b"labeled_statement" | b"case_statement")
+                        || child.ty().starts_with(b"preproc_")
+                    {
+                        dead = false;
+                    }
+                    if dead {
+                        // A goto may enter a nested statement. Preserve the
+                        // reachable suffix and still scan it for further returns.
+                        let mut nested = vec![child];
+                        let mut resume = child.end();
+                        let mut loops = Vec::new();
+                        while let Some(n) = nested.pop() {
+                            if matches!(n.ty(), b"labeled_statement" | b"case_statement") {
+                                resume = n.start();
+                                break;
+                            }
+                            if matches!(n.ty(), b"while_statement" | b"for_statement") {
+                                loops.push(n);
+                            }
+                            nested.extend(n.children().into_iter().rev());
+                        }
+                        // A jump into a loop bypasses its initializer but
+                        // reaches the update and condition on the back edge.
+                        let mut start = child.start();
+                        for enclosing in loops.into_iter().filter(|n| n.end() > resume) {
+                            for field in [b"condition".as_slice(), b"update"] {
+                                if let Some(part) = enclosing.field(field) {
+                                    if part.start() >= start && part.end() <= resume {
+                                        ranges.push(start..part.start());
+                                        start = part.end();
+                                    }
+                                }
+                            }
+                        }
+                        ranges.push(start..resume);
+                        if resume < child.end() {
+                            dead = false;
+                            todo.push(child);
+                        }
+                    } else {
+                        todo.push(child);
+                        dead = child.ty() == b"return_statement";
+                    }
+                }
+            }
+            b"return_statement" | b"expression_statement" | b"initializer_list" => (),
+            _ => todo.extend(node.children()),
+        }
+    }
+    ranges
+}
+
+static IMPORT: std::sync::LazyLock<regex::bytes::Regex> =
+    std::sync::LazyLock::new(|| regex::bytes::Regex::new(r"\b(?:require|import)\s*\(").unwrap());
+
+pub(super) fn needed(lang: Language, src: &[u8]) -> bool {
+    match lang {
+        Language::Clojure => true,
+        Language::TypeScript => IMPORT.is_match(src),
+        Language::Kotlin => src.windows(2).any(|s| s == b"->"),
+        Language::Php => src.windows(3).any(|s| s == b"..."),
+        _ => false,
+    }
+}
+
+// A syntax quote contains executable islands. Each unquote cancels one
+// level of quoting. Leave those islands for the ordinary traversal.
+fn syntax_quote(node: Node, ranges: &mut Vec<Range<usize>>, todo: &mut Vec<Node>) {
+    let mut stack = vec![(node, 0usize)];
+    let mut start = node.start();
+    while let Some((n, depth)) = stack.pop() {
+        let depth = match n.ty() {
+            b"syn_quoting_lit" => depth + 1,
+            b"unquoting_lit" | b"unquote_splicing_lit" => depth - 1,
+            b"dis_expr" => continue,
+            _ => depth,
+        };
+        if depth == 0 {
+            ranges.push(start..n.start());
+            start = n.end();
+            todo.push(n);
+        } else {
+            stack.extend(n.children().into_iter().rev().map(|child| (child, depth)));
+        }
+    }
+    ranges.push(start..node.end());
+}
+
+pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize>> {
+    if !needed(lang, src) {
+        return Vec::new();
+    }
+    let mut ranges = Vec::new();
+    let mut todo = vec![root];
+    // Depth-first order keeps a parameter active through nested lambdas,
+    // and expires it before scanning the next sibling.
+    let mut params = Vec::<(&[u8], usize)>::new();
+    while let Some(n) = todo.pop() {
+        if lang == Language::Clojure && n.ty() == b"syn_quoting_lit" {
+            syntax_quote(n, &mut ranges, &mut todo);
+            continue;
+        }
+        // Expire the preceding lambda before a sibling pushes a new binding.
+        while params.last().is_some_and(|(_, end)| *end <= n.start()) {
+            params.pop();
+        }
+        let children = n.children();
+        let exclude = match (lang, n.ty()) {
+            (
+                Language::Clojure,
+                b"quoting_lit" | b"dis_expr" | b"comment" | b"str_lit" | b"regex_lit",
+            ) => true,
+            (Language::Clojure, b"list_lit") => children
+                .iter()
+                .find(|c| !matches!(c.ty(), b"comment" | b"dis_expr"))
+                .is_some_and(|c| {
+                    matches!(
+                        c.text(src),
+                        b"comment" | b"quote" | b"clojure.core/comment" | b"clojure.core/quote"
+                    )
+                }),
+            (Language::TypeScript, b"comment" | b"string_fragment") => IMPORT.is_match(n.text(src)),
+            (Language::Php, b"arguments") => {
+                children.iter().any(|c| c.ty() == b"variadic_placeholder")
+            }
+            (Language::Kotlin, b"lambda_literal") => {
+                if let Some(list) = children.iter().find(|c| c.ty() == b"lambda_parameters") {
+                    for param in list.children() {
+                        for id in param
+                            .children()
+                            .into_iter()
+                            .filter(|c| c.ty() == b"simple_identifier")
+                        {
+                            params.push((id.text(src), n.end()));
+                        }
+                    }
+                }
+                false
+            }
+            (Language::Kotlin, b"call_expression") => {
+                // Only a bare callee can be mistaken for a member call.
+                // Retain receiver, declaration and argument text for inference.
+                if let Some(callee) = children.first().filter(|c| c.ty() == b"simple_identifier") {
+                    if params.iter().any(|&(name, _)| name == callee.text(src)) {
+                        ranges.push(callee.start()..callee.end());
+                    }
+                }
+                false
+            }
+            _ => false,
+        };
+        if exclude {
+            ranges.push(n.start()..n.end())
+        } else {
+            todo.extend(children.into_iter().rev())
+        }
+    }
+    ranges
+}
+
+// Cached inputs already have symbols. Rebuild only the transient syntax
+// ranges, in the same worker pool as newly parsed inputs.
+pub(crate) fn restore(f: &mut File, full: bool) {
+    let parsed = match f.language.as_str() {
+        "C" if full => c_family::parse(f),
+        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" => {
+            parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions)
+        }
+        _ => return,
+    };
+    f.call_exclusions = parsed.call_exclusions;
+    // The host already owns cached diagnostics. Restore only the skip ranges.
+}
+
+pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
+    if f.language == "SQL" {
+        return Some(super::sql::calls(source));
+    }
+    if f.call_exclusions.is_empty() || source.len() != f.content.len() {
+        return None;
+    }
+    let mut code = source.as_bytes().to_vec();
+    for range in &f.call_exclusions {
+        for b in &mut code[range.clone()] {
+            if !matches!(*b, b'\n' | b'\r') {
+                *b = b' ';
+            }
+        }
+    }
+    String::from_utf8(code).ok()
+}
