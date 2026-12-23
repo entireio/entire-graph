@@ -339,6 +339,9 @@ impl<'a> Index<'a> {
             .copied()
             .flatten()
             .map(|id| &self.scopes[id]);
+        // Import-Module defaults to global scope in a script, and to
+        // the caller's scope inside a script module.
+        let default_global = file.path.to_ascii_lowercase().ends_with(".ps1");
         let mut globals = HashMap::<usize, Vec<(String, &Symbol)>>::new();
         let mut imported = HashSet::new();
         let mut bindings = HashMap::<(Option<usize>, String), Option<&Symbol>>::new();
@@ -348,7 +351,10 @@ impl<'a> Index<'a> {
             .enumerate()
             .map(|(i, s)| (s.id.as_str(), i))
             .collect();
-        for s in file.symbols.iter().filter(|s| s.kind == "function") {
+        for (i, s) in file.symbols.iter().enumerate() {
+            if s.kind != "function" || script.block_declarations.binary_search(&i).is_ok() {
+                continue;
+            }
             let owner = ids.get(s.container_id.as_str()).copied();
             bindings
                 .entry((owner, s.name.to_lowercase()))
@@ -388,7 +394,7 @@ impl<'a> Index<'a> {
             self.imported_functions(target, &cmd.kind, |name, symbol| {
                 if let Some(owner) = cmd
                     .owner
-                    .filter(|_| matches!(&cmd.kind, Invocation::Module(m) if m.global))
+                    .filter(|_| matches!(&cmd.kind, Invocation::Module(m) if m.global.unwrap_or(default_global)))
                 {
                     globals
                         .entry(owner)
@@ -634,6 +640,41 @@ Start-Work
         let parsed = crate::syntax::powershell::parse("bad.ps1", b"function Bad {");
         assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
         assert_eq!(parsed.failures[0].file_path, "bad.ps1");
+    }
+
+    #[test]
+    fn unexecuted_blocks_do_not_install_commands_in_the_enclosing_scope() {
+        let edges = run(&[
+            ("main.ps1", "$block = { function Hidden {} }; Hidden\nfunction Outer { $unused = { function Nested {} }; Nested }\n. ./lib.ps1\nFromLib\nGet-Thing"),
+            ("lib.ps1", "$block = { function FromLib {}; Import-Module ./Tools.psm1 }"),
+            ("Tools.psm1", "function Get-Thing {}"),
+        ]);
+        assert!(!edges.iter().any(|r| r.kind == "CALLS"), "{edges:?}");
+        assert_eq!(edges.iter().filter(|r| r.kind == "IMPORTS").count(), 1);
+    }
+
+    #[test]
+    fn default_import_scope_depends_on_the_loading_file() {
+        for (path, option, visible) in [
+            ("main.ps1", "", true),
+            ("main.ps1", "-Scope Local", false),
+            ("main.psm1", "", false),
+            ("main.psm1", "-Global", true),
+        ] {
+            let source =
+                format!("function Load {{ Import-Module ./Tools.psm1 {option} }}\nLoad\nGet-Thing");
+            let edges = run(&[(path, &source), ("Tools.psm1", "function Get-Thing {}")]);
+            assert!(edges
+                .iter()
+                .any(|r| r.kind == "CALLS" && r.to_id.ends_with(":Load")));
+            assert_eq!(
+                edges
+                    .iter()
+                    .any(|r| r.kind == "CALLS" && r.to_id.ends_with(":Get-Thing")),
+                visible,
+                "{path} {option}: {edges:?}"
+            );
+        }
     }
 
     #[test]

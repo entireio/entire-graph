@@ -8,6 +8,9 @@ pub(crate) struct Script {
     // One per declaration in entity order. A literal dot in a command
     // name is indistinguishable from nesting in the qualified name.
     pub owners: Vec<Option<usize>>,
+    // Keep symbols in anonymous blocks for discovery without installing
+    // them as commands in the enclosing named scope.
+    pub block_declarations: Vec<usize>,
     pub root_module: Option<String>,
     pub default_prefix: String,
     // None means default exports. An explicit empty list exports nothing.
@@ -32,7 +35,7 @@ pub(crate) enum Invocation {
 pub(crate) struct ModuleImport {
     pub path: String,
     pub prefix: String,
-    pub global: bool,
+    pub global: Option<bool>,
     // None means all functions. An empty set keeps only the IMPORTS edge.
     pub functions: Option<regex::RegexSet>,
 }
@@ -191,7 +194,7 @@ fn module_import<'a>(mut args: impl Iterator<Item = &'a str>) -> Option<ModuleIm
     }
     Some(ModuleImport {
         path: path?.into(),
-        global: global.unwrap_or_default(),
+        global,
         prefix: prefix.unwrap_or_default().into(),
         functions,
     })
@@ -252,8 +255,9 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     let mut script = Script::default();
     let mut exports = None;
     let mut read_manifest = path.to_ascii_lowercase().ends_with(".psd1");
-    let mut stack = vec![(root, 0, None)];
-    while let Some((node, depth, mut owner)) = stack.pop() {
+    let mut stack = vec![(root, 0, None, false)];
+    while let Some((node, depth, mut owner, mut in_block)) = stack.pop() {
+        in_block |= node.ty() == b"script_block_expression";
         if depth >= LIMIT {
             declarations.exceeded = true;
             continue;
@@ -271,19 +275,24 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 .iter()
                 .find(|n| n.ty() == name_type && n.start() < n.end())
             {
-                let flags = if kind == Kind::Function && owner.is_some() {
+                let flags = if kind == Kind::Function && (owner.is_some() || in_block) {
                     LOCAL
                 } else {
                     0
                 };
+                if in_block {
+                    script.block_declarations.push(script.owners.len());
+                    in_block = false;
+                }
                 script.owners.push(owner);
                 owner = Some(declarations.emit(node, kind, owner, name.text(src), flags));
             }
-        } else if read_manifest && node.ty() == b"hash_literal_body" && owner.is_none() {
+        } else if !in_block && read_manifest && node.ty() == b"hash_literal_body" && owner.is_none()
+        {
             // Nested metadata tables (e.g. PrivateData) are not module keys.
             read_manifest = false;
             manifest(node, src, &mut script, &mut exports);
-        } else if node.ty() == b"command" {
+        } else if !in_block && node.ty() == b"command" {
             let kind = if owner.is_none() {
                 invocation(node, src, &mut exports)
             } else {
@@ -297,7 +306,12 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 });
             }
         }
-        stack.extend(children.into_iter().rev().map(|n| (n, depth + 1, owner)));
+        stack.extend(
+            children
+                .into_iter()
+                .rev()
+                .map(|n| (n, depth + 1, owner, in_block)),
+        );
     }
     script.exports = exports.map(|patterns| {
         regex::RegexSet::new(patterns).unwrap_or_else(|error| {
