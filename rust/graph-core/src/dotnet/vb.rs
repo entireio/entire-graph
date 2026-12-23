@@ -1,0 +1,318 @@
+use super::*;
+
+// Numeric offsets refer to the original source, including CRLF and comments.
+// Only scan statement text after masking strings and line comments.
+struct Statement {
+    code: String,
+    start: usize,
+    end: usize,
+    line: usize,
+    last: usize,
+}
+
+fn statements(text: &str) -> Vec<Statement> {
+    let mut out = Vec::new();
+    let mut offset = 0;
+    let mut pending: Option<Statement> = None;
+    for (i, raw) in text.split_inclusive('\n').enumerate() {
+        let line = raw.trim_end_matches(['\r', '\n']);
+        let masked = re!(r#""(?:""|[^"])*"|'[^\n]*"#)
+            .replace_all(line, |m: &regex::Captures| " ".repeat(m[0].len()));
+        let mut start = 0;
+        for part in masked.split(':') {
+            let end = start + part.len();
+            let code = part.trim().trim_start_matches('\u{feff}').trim();
+            if code.eq_ignore_ascii_case("rem")
+                || code
+                    .get(..4)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("rem "))
+            {
+                break;
+            }
+            if !code.is_empty() {
+                let mut stmt = pending.take().unwrap_or_else(|| Statement {
+                    code: String::new(),
+                    start: offset + start,
+                    end: 0,
+                    line: i + 1,
+                    last: 0,
+                });
+                stmt.last = i + 1;
+                stmt.end = offset + end;
+                let next = code.strip_suffix(" _");
+                if !stmt.code.is_empty() {
+                    stmt.code.push(' ');
+                }
+                stmt.code.push_str(next.unwrap_or(code));
+                if next.is_some() {
+                    pending = Some(stmt);
+                } else {
+                    out.push(stmt);
+                }
+            }
+            start = end + 1;
+        }
+        offset += raw.len();
+    }
+    if let Some(s) = pending {
+        out.push(s);
+    }
+    out
+}
+
+pub(super) fn declarations(text: &str, entities: &mut Vec<Entity>) -> Result<(), String> {
+    let statements = statements(text);
+    let mut stack = Vec::<(String, usize)>::new();
+    for (i, line) in statements.iter().enumerate() {
+        let code = &line.code;
+        if let Some(cap) = re!(
+            r"(?i)^end\s+(namespace|module|class|structure|enum|interface|function|sub|property)\b"
+        )
+        .captures(code)
+        {
+            let Some((keyword, index)) = stack.pop() else {
+                return Err(format!("unexpected End on line {}", line.line));
+            };
+            if !keyword.eq_ignore_ascii_case(&cap[1]) {
+                return Err(format!("expected End {keyword} on line {}", line.line));
+            }
+            let e = &mut entities[index];
+            e.end_line = line.last;
+            e.source_end_byte = line.end;
+            let block = &text[e.source_start_byte..line.end];
+            e.body_hash = hash(&normalize(block));
+            e.fingerprint = crate::syntax::fingerprint(e, block);
+            continue;
+        }
+        let Some(cap) = re!(r"(?ix)
+            ^(?:<[^>]+>\s*)*
+            (?:(?:public|private|protected|friend|shared|partial|mustinherit|notinheritable|
+                   overloads|overrides|overridable|notoverridable|mustoverride|readonly|
+                   writeonly|shadows|default|async|iterator|withevents|narrowing|widening)\s+)*
+            (namespace|module|class|structure|enum|interface|function|sub|property)
+            \s+\[?([\p{L}_][\w.]*)\]?")
+        .captures(code) else {
+            continue;
+        };
+        let keyword = cap[1].to_ascii_lowercase();
+        let kind = match keyword.as_str() {
+            "structure" => "struct",
+            "function" | "sub" => "method",
+            other => other,
+        };
+        let owner = stack.last().map(|(_, index)| &entities[*index]);
+        let name = qualify(owner.map_or("", |s| &s.name), &cap[2]);
+        let auto = kind == "property"
+            && !statements.get(i + 1).is_some_and(|s| {
+                re!(r"(?i)^(?:(?:private|public|friend|protected)\s+)*(?:get|set)\b")
+                    .is_match(&s.code)
+            });
+        let bodyless = matches!(kind, "method" | "property")
+            && (auto
+                || owner.is_some_and(|s| s.kind == "interface")
+                || re!(r"(?i)\bmustoverride\b").is_match(code));
+        let raw = &text[line.start..line.end];
+        let mut entity = Entity {
+            name,
+            kind: kind.into(),
+            signature: normalize(raw),
+            body_hash: hash(&normalize(raw)),
+            bodyless,
+            start_line: line.line,
+            end_line: line.last,
+            name_line: line.line,
+            source_start_byte: line.start,
+            source_end_byte: line.end,
+            ..Default::default()
+        };
+        entity.fingerprint = crate::syntax::fingerprint(&entity, raw);
+        if !bodyless {
+            if stack.len() >= 64 {
+                return Err("VB.NET declaration nesting limit exceeded".into());
+            }
+            stack.push((keyword, entities.len()));
+        }
+        entities.push(entity);
+    }
+    match stack.last() {
+        Some((name, _)) => Err(format!("missing End {name}")),
+        None => Ok(()),
+    }
+}
+
+#[derive(Default)]
+struct Scope {
+    imports: Vec<String>,
+    aliases: HashMap<String, String>,
+    locals: HashMap<String, String>,
+}
+
+impl Scope {
+    fn lookup<'a>(&self, idx: &Index<'a>, owner: &str, raw: &str) -> Option<&'a Symbol> {
+        if let Some(name) = raw.strip_prefix("global.") {
+            return idx.get(name);
+        }
+        let (first, tail) = raw.split_once('.').unwrap_or((raw, ""));
+        if let Some(binding) = self.locals.get(first).or_else(|| self.aliases.get(first)) {
+            let key = if tail.is_empty() {
+                binding.clone()
+            } else {
+                qualify(binding, tail)
+            };
+            return self.search(idx, owner, &key);
+        }
+        if let Some(local) = raw
+            .strip_prefix("me.")
+            .or_else(|| raw.strip_prefix("myclass."))
+        {
+            return idx.get(&qualify(owner, local));
+        }
+        self.search(idx, owner, raw)
+    }
+
+    fn search<'a>(&self, idx: &Index<'a>, mut owner: &str, name: &str) -> Option<&'a Symbol> {
+        loop {
+            if let Some(found) = idx.names.get(&qualify(owner, name)) {
+                return *found;
+            }
+            if owner.is_empty() {
+                break;
+            }
+            owner = owner.rsplit_once('.').map_or("", |p| p.0);
+        }
+        let mut found = None;
+        for import in &self.imports {
+            if let Some(s) = idx.names.get(&qualify(import, name)) {
+                if found.is_some() {
+                    return None;
+                }
+                found = *s;
+            }
+        }
+        found
+    }
+}
+
+pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
+    let file = edges.file;
+    let mut scope = Scope::default();
+    let mut symbols = file
+        .symbols
+        .iter()
+        .filter(|s| s.kind != "document")
+        .peekable();
+    let mut stack: Vec<&Symbol> = Vec::new();
+    for stmt in statements(text) {
+        let code = stmt.code.to_lowercase();
+        if let Some(imports) = code.strip_prefix("imports ") {
+            for import in imports.split(',') {
+                let (alias, name) = import
+                    .split_once('=')
+                    .map_or((None, import), |(a, b)| (Some(a.trim()), b));
+                let name = name.trim().trim_start_matches("global.");
+                if let Some(alias) = alias {
+                    scope.aliases.insert(alias.into(), name.into());
+                } else {
+                    scope.imports.push(name.into());
+                }
+                if let Some(files) = idx.imports.get(name) {
+                    for &id in files {
+                        if id != file.id {
+                            edges.add(
+                                &file.id,
+                                id,
+                                "IMPORTS",
+                                stmt.line,
+                                name,
+                                "VB.NET namespace or type import",
+                            );
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        while stack
+            .last()
+            .is_some_and(|s| s.source_end_byte <= stmt.start)
+        {
+            stack.pop();
+        }
+        let decl = symbols.next_if(|s| s.source_start_byte == stmt.start);
+        if let Some(s) = decl {
+            stack.push(s);
+            scope.locals.clear();
+        }
+        let Some(&from) = stack.last() else {
+            continue;
+        };
+        let owner = from
+            .qualified_name
+            .rsplit_once('.')
+            .map_or("", |p| p.0)
+            .to_lowercase();
+        if matches!(from.kind.as_str(), "class" | "interface" | "struct") {
+            if let Some(cap) = re!(r"^(inherits|implements)\s+(.+)$").captures(&code) {
+                let kind = if &cap[1] == "inherits" {
+                    "EXTENDS"
+                } else {
+                    "IMPLEMENTS"
+                };
+                for item in cap[2].split(',') {
+                    let name = item.trim().split(['(', ' ']).next().unwrap_or("");
+                    if let Some(to) = scope
+                        .lookup(idx, &owner, name)
+                        .filter(|s| matches!(s.kind.as_str(), "class" | "interface"))
+                    {
+                        edges.add(
+                            &from.id,
+                            &to.id,
+                            kind,
+                            stmt.line,
+                            name,
+                            "VB.NET base type declaration",
+                        );
+                    }
+                }
+            }
+            continue;
+        }
+        if !matches!(from.kind.as_str(), "method" | "property") {
+            continue;
+        }
+        for typed in re!(r"\b(\w+)\s+(?:as\s+(?:new\s+)?|=\s*new\s+)([\w.]+)").captures_iter(&code)
+        {
+            scope.locals.insert(typed[1].into(), typed[2].into());
+        }
+        if decl.is_some() || code.starts_with("end ") {
+            continue;
+        }
+        for cap in re!(r"\b(new\s+)?([\p{L}_][\w.]*)(?:\s*\(|\s*$)").captures_iter(&code) {
+            let name = &cap[2];
+            let construct = cap.get(1).is_some();
+            if !construct
+                && !cap[0].ends_with('(')
+                && name != code
+                && code.strip_prefix("call ") != Some(name)
+            {
+                continue;
+            }
+            let Some(to) = scope.lookup(idx, &owner, name) else {
+                continue;
+            };
+            let kind = match (construct, to.kind.as_str()) {
+                (true, "class" | "struct") => "CONSTRUCTS",
+                (false, "method") => "CALLS",
+                _ => continue,
+            };
+            edges.add(
+                &from.id,
+                &to.id,
+                kind,
+                stmt.line,
+                name,
+                "VB.NET invocation resolved in declaration scope",
+            );
+        }
+    }
+}

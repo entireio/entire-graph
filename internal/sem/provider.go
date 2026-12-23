@@ -947,7 +947,7 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	if spec.inventoryOnly {
 		return false
 	}
-	if spec.grammar != nil {
+	if spec.grammar != nil || rustDotNetRelations[spec.language] != nil {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -1016,6 +1016,11 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
+	if RustEngineEnabled() {
+		for ext, spec := range rustDotNetLanguages {
+			specs[ext] = spec
+		}
+	}
 	return specs
 }
 
@@ -1035,6 +1040,11 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	if !spec.inventoryOnly {
+		for _, relation := range rustDotNetRelations[language] {
+			set[relation] = true
+		}
 	}
 	if importCapable {
 		set["IMPORTS"] = true

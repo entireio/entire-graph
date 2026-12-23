@@ -2,6 +2,7 @@
 mod boundaries;
 #[path = "shared/c.rs"]
 mod c;
+mod dotnet;
 mod edges;
 mod fallback;
 mod hcl;

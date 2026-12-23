@@ -13,7 +13,7 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts:
+The default Go engine reports the following counts.
 
 - Supported language/filetype names: 185
 - Semantic languages: 37
@@ -84,6 +84,32 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
+
+## Additional Semantic Languages in the Rust Preview
+
+- MSBuild Project
+- Visual Basic .NET
+- XAML
+
+With `ENTIRE_GRAPH_ENGINE=rust` and a valid companion, the following
+formats gain semantic coverage. The Go engine inventories `.vb` and
+`.csproj` and does not route the other extensions.
+
+VB.NET declarations include modules, classes, structures, interfaces, enums,
+methods and properties. The structural scanner follows Imports, Inherits,
+Implements and calls to VB.NET and C# declarations in the repository.
+It leaves ambiguous overloads unresolved. Use the full profile for
+inheritance and type edges.
+
+XAML links `x:Class` and local element types to classes with `USES_TYPE`.
+Common event attributes such as `Click` and `Loaded` produce `CALLS` when
+the named method belongs to the code-behind class.
+
+MSBuild Project covers `.csproj`, `.vbproj`, `.fsproj` and Visual Studio
+solutions (`.sln`, `.slnx`). Project symbols link to referenced projects
+with `IMPORTS`. Solution symbols list member projects with `CONTAINS`.
+Only literal paths in the indexed repository resolve. The parser does
+not execute builds, evaluate MSBuild expressions or resolve NuGet packages.
 
 ## Inventory-Only Languages
 

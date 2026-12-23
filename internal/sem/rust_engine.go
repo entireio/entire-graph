@@ -43,6 +43,31 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
+// RustEngineEnabled reports whether the selected Rust companion passes the
+// host's executable checks. Analysis still reports selection errors directly.
+func RustEngineEnabled() bool {
+	path, err := rustEnginePath()
+	return err == nil && path != ""
+}
+
+// The companion owns these parsers. Keep the Go inventory and grammar
+// tables unchanged when the preview is absent or cannot be selected.
+var rustDotNetLanguages = map[string]languageSpec{
+	".vb":     {language: "Visual Basic .NET"},
+	".xaml":   {language: "XAML"},
+	".csproj": {language: "MSBuild Project"},
+	".vbproj": {language: "MSBuild Project"},
+	".fsproj": {language: "MSBuild Project"},
+	".sln":    {language: "MSBuild Project"},
+	".slnx":   {language: "MSBuild Project"},
+}
+
+var rustDotNetRelations = map[string][]string{
+	"Visual Basic .NET": {"CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE"},
+	"XAML":              {"CALLS", "USES_TYPE"},
+	"MSBuild Project":   {"IMPORTS"},
+}
+
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {

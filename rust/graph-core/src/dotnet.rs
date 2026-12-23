@@ -1,0 +1,238 @@
+//! Repo-local .NET resolution. Never open paths in solution or project files.
+//! The resolver works from source and public symbols, including cached records.
+use crate::model::*;
+use std::collections::{HashMap, HashSet};
+
+macro_rules! re {
+    ($s:literal) => {{
+        static RE: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new($s).unwrap());
+        &*RE
+    }};
+}
+mod markup;
+mod vb;
+
+const VB: &str = "Visual Basic .NET";
+const MSBUILD: &str = "MSBuild Project";
+
+pub(super) fn parse(path: &str, lang: &str, text: &str, result: &mut Parsed) {
+    // Keep the existing inventory document and its compound ID.
+    let outcome = match lang {
+        VB => vb::declarations(text, &mut result.entities),
+        MSBUILD => {
+            let mut record = result.entities[0].clone();
+            record.kind = if markup::solution(path) {
+                "solution"
+            } else {
+                "project"
+            }
+            .into();
+            record.signature = format!("{} {}", record.kind, record.name);
+            record.fingerprint = crate::syntax::fingerprint(&record, text);
+            result.entities.push(record);
+            markup::scan(path, text, false).map(|_| ())
+        }
+        _ => markup::scan(path, text, true).map(|_| ()),
+    };
+    if let Err(detail) = outcome {
+        result.failures.push(Diagnostic {
+            code: "E_PARSE_ERROR".into(),
+            severity: "warning".into(),
+            effect_scope: "file".into(),
+            file_path: path.into(),
+            language: lang.into(),
+            effect_on_semantic_completeness:
+                "file parsed with syntax errors; semantic facts may be incomplete".into(),
+            detail,
+        });
+    }
+}
+
+fn qualify(prefix: &str, name: &str) -> String {
+    if prefix.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{prefix}.{name}")
+    }
+}
+
+#[derive(Default)]
+struct Index<'a> {
+    // Collisions (including overloads) stay unresolved.
+    names: HashMap<String, Option<&'a Symbol>>,
+    imports: HashMap<String, Vec<&'a str>>,
+    projects: HashMap<String, Option<&'a Symbol>>,
+}
+
+impl<'a> Index<'a> {
+    fn new(inv: &'a Inventory) -> Self {
+        let mut idx = Self::default();
+        let needs_types = inv
+            .files
+            .iter()
+            .any(|f| !f.skip && matches!(f.language.as_str(), VB | "XAML"));
+        for file in inv.files.iter().filter(|f| !f.skip) {
+            if file.language == MSBUILD {
+                if let Some(p) = file.symbols.iter().find(|s| s.kind == "project") {
+                    idx.projects
+                        .entry(file.path.to_lowercase())
+                        .and_modify(|x| *x = None)
+                        .or_insert(Some(p));
+                }
+                continue;
+            }
+            if !needs_types || !matches!(file.language.as_str(), VB | "C#") {
+                continue;
+            }
+            // Existing C# IDs omit namespace prefixes. Qualify only our
+            // private lookup keys, leaving C# symbols and IDs unchanged.
+            let source = String::from_utf8_lossy(&file.content);
+            // Track file-scoped and nested namespaces at each symbol's
+            // byte offset. Braces in comments and literals do not end a scope.
+            let mut tokens = re!(r#"(?xs)
+                //[^\n]* | /\*.*?\*/ | @"(?:""|[^"])*" | "(?:\\.|[^"\\])*" |
+                '(?:\\.|[^'\\])*' | \bnamespace\s+([\w.]+)\s*([;{]) | [}{]"#)
+            .captures_iter(&source)
+            .peekable();
+            let mut prefix = String::new();
+            let mut scopes = Vec::new();
+            let mut modules = HashSet::new();
+            for s in &file.symbols {
+                if file.language == "C#" {
+                    while let Some(token) =
+                        tokens.next_if(|m| m.get(0).unwrap().start() <= s.source_start_byte)
+                    {
+                        if let Some(namespace) = token.get(1) {
+                            if &token[2] == "{" {
+                                scopes.push(prefix.len());
+                            }
+                            if !prefix.is_empty() {
+                                prefix.push('.');
+                            }
+                            prefix.push_str(namespace.as_str());
+                        } else if &token[0] == "{" {
+                            scopes.push(prefix.len());
+                        } else if &token[0] == "}" {
+                            prefix.truncate(scopes.pop().unwrap_or_default());
+                        }
+                    }
+                }
+                let key = qualify(&prefix, &s.qualified_name).to_lowercase();
+                let owner = key.rsplit_once('.').map_or("", |p| p.0);
+                match s.kind.as_str() {
+                    "class" | "interface" | "struct" | "enum" | "module" => {
+                        if s.kind == "module" {
+                            modules.insert(key.clone());
+                        }
+                        for import in [owner, &key] {
+                            if import.is_empty() {
+                                continue;
+                            }
+                            let files = idx.imports.entry(import.into()).or_default();
+                            if files.last() != Some(&file.id.as_str()) {
+                                files.push(&file.id);
+                            }
+                        }
+                    }
+                    "method" => {
+                        // VB modules export their members into the containing namespace.
+                        if modules.contains(owner) {
+                            let namespace = owner.rsplit_once('.').map_or("", |p| p.0);
+                            idx.insert(qualify(namespace, &s.name.to_lowercase()), s);
+                        }
+                    }
+                    _ => continue,
+                }
+                idx.insert(key, s);
+            }
+        }
+        idx
+    }
+
+    fn insert(&mut self, key: String, s: &'a Symbol) {
+        self.names
+            .entry(key)
+            .and_modify(|x| *x = None)
+            .or_insert(Some(s));
+    }
+
+    fn get(&self, name: &str) -> Option<&'a Symbol> {
+        self.names.get(name).copied().flatten()
+    }
+}
+
+struct Edges<'a> {
+    full: bool,
+    file: &'a File,
+    emit: &'a mut dyn FnMut(Relation),
+    seen: HashSet<(&'static str, &'a str, &'a str)>,
+}
+
+impl<'a> Edges<'a> {
+    fn add(
+        &mut self,
+        from: &'a str,
+        to: &'a str,
+        kind: &'static str,
+        line: usize,
+        detail: &str,
+        reason: &str,
+    ) {
+        if !self.full && matches!(kind, "USES_TYPE" | "EXTENDS" | "IMPLEMENTS") {
+            return;
+        }
+        if !self.seen.insert((kind, from, to)) {
+            return;
+        }
+        let import = kind == "IMPORTS";
+        (self.emit)(Relation {
+            record_type: "relation",
+            from_id: from.into(),
+            to_id: to.into(),
+            kind: kind.into(),
+            confidence: 0.9,
+            reason: reason.into(),
+            relation_scope: "module".into(),
+            resolution: if import { "import_resolved" } else { "exact" }.into(),
+            target_kind: if from == self.file.id {
+                "file"
+            } else {
+                "symbol"
+            }
+            .into(),
+            provenance: "EXTRACTED".into(),
+            evidence: vec![Evidence::new("source", &self.file.path, line, line, detail)],
+            ..Default::default()
+        });
+    }
+}
+
+pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    let mut files = inv
+        .files
+        .iter()
+        .filter(|f| !f.skip && matches!(f.language.as_str(), VB | MSBUILD | "XAML"))
+        .peekable();
+    if files.peek().is_none() {
+        return;
+    }
+    let idx = Index::new(inv);
+    for file in files {
+        let mut edges = Edges {
+            full: inv.full,
+            file,
+            emit,
+            seen: HashSet::new(),
+        };
+        let source = String::from_utf8_lossy(&file.content);
+        if file.language == VB {
+            vb::resolve(&idx, &mut edges, &source);
+        } else {
+            markup::resolve(&idx, &mut edges, &source);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
