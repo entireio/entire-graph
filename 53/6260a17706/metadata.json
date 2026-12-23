@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "536260a17706",
+  "strategy": "manual-commit",
+  "branch": "codex/3431-dialect-extensions",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/sem/language_matrix_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/53/6260a17706/0/metadata.json",
+      "transcript": "/53/6260a17706/0/full.jsonl",
+      "compact_transcript": "/53/6260a17706/0/transcript.jsonl",
+      "content_hash": "/53/6260a17706/0/content_hash.txt",
+      "prompt": "/53/6260a17706/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 3875,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1287035,
+    "output_tokens": 1040,
+    "api_call_count": 6,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 83,
+    "layers": {
+      "betterleaks": 22,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 61,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
