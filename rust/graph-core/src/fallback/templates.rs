@@ -556,11 +556,7 @@ pub(super) fn razor(path: &str, text: &str, document: Entity) -> Parsed {
         for range in blocks {
             let block = &text[range.clone()];
             let dest = &mut source[prefix.len()..][range.clone()];
-            if block.contains("@<") || block.contains("@*") {
-                dest.copy_from_slice(&member_syntax(block));
-            } else {
-                dest.copy_from_slice(block.as_bytes());
-            }
+            dest.copy_from_slice(&member_syntax(block));
             // Leave an unmatched outer brace visible to tree-sitter.
             if range.end == text.len() {
                 source[prefix.len() + range.start - 1] = b'{';
