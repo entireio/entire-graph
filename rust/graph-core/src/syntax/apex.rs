@@ -131,16 +131,26 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
         // Only top-level commas divide declarators. A collection literal
         // after '=' belongs to its initializer, not a property body.
         let mut assigned = false;
-        let mut angles = 0;
+        let mut angles = Vec::new();
         let mut commas = Vec::new();
         while i < t.len() {
             match t[i].text {
                 "}" | ";" => break,
                 "{" if !assigned => break,
-                "=" => assigned = true,
-                "<" if !assigned || angles > 0 || i >= 2 && t[i - 2].is("new") => angles += 1,
-                ">" if angles > 0 => angles -= 1,
-                "," if angles == 0 => commas.push(i),
+                // A '<' may also be a comparison. Keep commas until a
+                // matching '>' confirms a type argument list. An assignment
+                // starts a new initializer and cannot be inside that list.
+                "=" => {
+                    angles.clear();
+                    assigned = true;
+                }
+                "<" => angles.push(commas.len()),
+                ">" => {
+                    if let Some(before) = angles.pop() {
+                        commas.truncate(before);
+                    }
+                }
+                "," => commas.push(i),
                 _ => {}
             }
             i = i.max(t[i].pair) + 1;
@@ -307,6 +317,38 @@ mod tests {
         let method = &result.entities[3];
         assert_eq!(method.name_line, 5);
         assert_eq!(&source[method.source_start_byte..method.source_end_byte],b"@AuraEnabled(cacheable=true)\n public static List<Account> load() { return [SELECT Id FROM Account]; }");
+    }
+
+    #[test]
+    fn field_groups_distinguish_generic_types_from_comparisons() {
+        let source = b"class C {
+            Type t = Map<String, Integer>.class, other = Map<Id, List<Account>>.class;
+            Boolean before = a < b, after = c > d, last;
+            Boolean matched = item instanceof Map<String, Object>, pending;
+        }";
+        let result = parse("C.cls", source);
+        assert!(result.failures.is_empty());
+        let fields: Vec<_> = result
+            .entities
+            .iter()
+            .filter(|e| e.kind == "field")
+            .map(|e| (e.name.as_str(), e.signature.as_str()))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                ("C.t", "Type t = Map<String, Integer>.class"),
+                ("C.other", "Type other = Map<Id, List<Account>>.class"),
+                ("C.before", "Boolean before = a < b"),
+                ("C.after", "Boolean after = c > d"),
+                ("C.last", "Boolean last"),
+                (
+                    "C.matched",
+                    "Boolean matched = item instanceof Map<String, Object>"
+                ),
+                ("C.pending", "Boolean pending"),
+            ]
+        );
     }
 
     #[test]
