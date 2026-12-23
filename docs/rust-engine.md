@@ -26,11 +26,6 @@ versions are no longer running.
 
 Rust accepts unnamed C bitfields, Kotlin one-line members and Dart extension
 types. The Go fallback can report syntax errors for these inputs.
-`TestRustUnnamedBitfieldCacheParity` checks each engine’s diagnostics on
-cold, warm and focused reads and verifies that the symbols agree. The global
-identity revision accounts for Dart extension members and invalidates older
-caches for both engines.
-
 
 ## Build and verify
 
