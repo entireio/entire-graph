@@ -14,7 +14,7 @@ func TestModuleCallsByEngine(t *testing.T) {
 		"main.dart":        "import 'lib/tools.dart';\nvoid run() { ping(); }\n",
 		"lib/tools.dart":   "void ping() {}\n",
 		"main.ex":          "defmodule App do\n alias Org.Lib.Tools\n def run(), do: Tools.ping()\nend\n",
-		"lib/tools.ex":     "defmodule Org.Lib.Tools do\n def ping(), do: :ok\nend\n",
+		"lib/tools.ex":     "defmodule Org.Lib.Tools do\n def ping(), do: :ok\n def guarded(x) when is_integer(x), do: x\nend\n",
 		"main.pl":          "use Org::Tools;\nsub run { Org::Tools::ping() }\n",
 		"lib/Org/Tools.pm": "package Org::Tools;\nsub ping { 1 }\n",
 		"main.lua":         "local tools = require('lib.tools')\nfunction run() tools.ping() end\n",
@@ -39,9 +39,12 @@ func TestModuleCallsByEngine(t *testing.T) {
 			for _, f := range snapshot.Files {
 				files[f.ID] = f.Path
 			}
-			foundPerl := false
+			foundPerl, foundGuarded := false, false
 			for _, s := range snapshot.Symbols {
 				names[s.ID] = s
+				if s.Language == "Elixir" && s.Name == "guarded" {
+					foundGuarded = true
+				}
 				if s.Language == "Perl" && s.Name == "ping" {
 					foundPerl = true
 					want := "ping"
@@ -52,6 +55,11 @@ func TestModuleCallsByEngine(t *testing.T) {
 						t.Fatalf("Perl sub = %s (%s), want %s", s.QualifiedName, s.ID, want)
 					}
 				}
+			}
+			// Only the Rust extractor unwraps a when head before
+			// matching the declaration and computing its arity.
+			if foundGuarded != (engine == "rust") {
+				t.Fatalf("guarded Elixir definition present = %t in %s", foundGuarded, engine)
 			}
 			if !foundPerl {
 				t.Fatal("missing Perl sub ping")

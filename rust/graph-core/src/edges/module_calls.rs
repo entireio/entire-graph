@@ -219,21 +219,23 @@ impl Modules<'_> {
                             visible.filter(|i| i.alias == alias.map_or("", |i| i.alias.as_str()))
                         {
                             let root = expected.split('.').next().unwrap_or(expected);
+                            let Some(target) = self.module_file(f, &import.spec) else {
+                                continue;
+                            };
+                            let mut matching = candidates
+                                .clone()
+                                .filter(|s| s.file_path == self.path(target));
                             if import
                                 .filters
                                 .iter()
                                 .any(|(show, names)| *show != names.iter().any(|n| n == root))
                             {
-                                excluded = true;
+                                // A filtered import can only hide its own names.
+                                // Keep unrelated fallback calls visible.
+                                excluded |= matching.next().is_some();
                                 continue;
                             }
-                            if let Some(target) = self.module_file(f, &import.spec) {
-                                selected.extend(
-                                    candidates
-                                        .clone()
-                                        .filter(|s| s.file_path == self.path(target)),
-                                );
-                            }
+                            selected.extend(matching);
                         }
                     }
                 }
@@ -243,7 +245,7 @@ impl Modules<'_> {
             // Unresolved or ambiguous calls remain available to the
             // generic and receiver passes. Local values intentionally
             // block their fallback to a same-named imported function.
-            if selected.len() != 1 && shadow.is_none() && !excluded {
+            if selected.len() != 1 && shadow.is_none() && (!excluded || !selected.is_empty()) {
                 continue;
             }
             // Consume only the callee spelling. The generic scan must still
@@ -469,6 +471,49 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn dart_filters_only_mask_names_from_the_filtered_library() {
+        for filter in [
+            "'dart:math' show max",
+            "'math.dart' show max",
+            "'math.dart' hide ping",
+        ] {
+            let source = format!("import {filter};\nvoid run() {{ ping(); }}");
+            let (_, rows) = fixture(
+                "Dart",
+                true,
+                &[
+                    ("main.dart", &source),
+                    ("math.dart", "void max() {}"),
+                    ("util.dart", "void ping() {}"),
+                ],
+            );
+            assert!(
+                rows.iter().any(|r| r.kind == "CALLS"
+                    && r.from_id.ends_with(":run")
+                    && r.to_id.ends_with(":ping")),
+                "{filter}: {rows:?}"
+            );
+        }
+        let (_, rows) = fixture(
+            "Dart",
+            true,
+            &[
+                (
+                    "main.dart",
+                    "import 'math.dart' hide ping;\nvoid run() { ping(); }",
+                ),
+                ("math.dart", "void ping() {}"),
+            ],
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.kind == "CALLS" && r.to_id.ends_with(":ping")),
+            "{rows:?}"
+        );
     }
 
     #[test]
