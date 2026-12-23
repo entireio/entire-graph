@@ -178,3 +178,134 @@ fn implementation_only_routines_stay_private() {
         ]
     );
 }
+
+#[test]
+fn aliases_only_route_when_followed_by_pascal_declarations() {
+    let source = b"type TCount = Integer; TIndex = TCount; procedure Extra; begin end;";
+    assert!(!unrelated_include("extra.inc", source));
+    let result = parse("extra.inc", source);
+    assert!(result.failures.is_empty());
+    assert_eq!(result.entities[0].name, "Extra");
+    assert!(!is_source(b"type UserId = String; type GroupId = Integer;"));
+    assert!(!is_source(b"type UserId = String; # procedure Extra;"));
+}
+
+#[test]
+fn procedural_types_are_not_routines() {
+    let source = r"unit Events;
+interface
+type
+  TThreadMethod = procedure of object;
+  TWidget = class
+    OnChange: procedure OF object;
+    procedure Run;
+  end;
+implementation
+type TCallback = procedure of object;
+var Callback: procedure of object;
+procedure TWidget.Run;
+begin end;
+procedure Execute;
+var W: TWidget;
+begin W.Run; end;
+end.";
+    let inv = workspace(&[("events.pas", source)]);
+    let names: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| s.qualified_name.as_str())
+        .collect();
+    assert_eq!(names, ["Events", "TWidget", "TWidget.Run", "Execute"]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [("Execute".into(), "TWidget.Run".into())]
+    );
+}
+
+#[test]
+fn routine_directives_do_not_steal_following_bodies() {
+    let source = r"program App;
+procedure Ext; cdecl; external 'x';
+function MessageBoxA(h: Integer): Integer; stdcall; external user32;
+procedure Later; overload; forward;
+procedure Execute;
+begin
+  Ext;
+  MessageBoxA(1);
+  Later;
+end;
+procedure Later; overload;
+begin end;
+begin Execute; end.";
+    let inv = workspace(&[("App.dpr", source)]);
+    let routines: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.qualified_name.as_str(), s.bodyless))
+        .collect();
+    assert_eq!(
+        routines,
+        [
+            ("App", false),
+            ("Ext", true),
+            ("MessageBoxA", true),
+            ("Execute", false),
+            ("Later", false)
+        ]
+    );
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("Execute".into(), "Ext".into()),
+            ("Execute".into(), "MessageBoxA".into()),
+            ("Execute".into(), "Later".into()),
+            ("App".into(), "Execute".into()),
+        ]
+    );
+}
+
+#[test]
+fn method_container_ignores_case_and_keeps_the_original_spelling() {
+    let source = r"unit Widgets;
+interface
+type TFoo = class procedure Bar; end;
+implementation
+procedure tfoo.Bar; begin end;
+end.";
+    let mut inv = workspace(&[("widgets.pas", source)]);
+    let class = inv.files[0].symbols[1].id.clone();
+    let method = &inv.files[0].symbols[2];
+    assert_eq!(method.qualified_name, "tfoo.Bar");
+    assert_eq!(method.container_id, class);
+    let id = method.id.clone();
+    let mut contains = vec![];
+    let mut collect = |r: Relation| {
+        if r.kind == "CONTAINS" && r.to_id == id {
+            contains.push(r.from_id)
+        }
+    };
+    crate::symbols::syntax_only(&inv, &mut collect);
+    crate::symbols::structural(&mut inv, &mut collect);
+    assert_eq!(contains, [class.clone(), class]);
+}
+
+#[test]
+fn separate_implementation_uses_pascal_owner_lookup() {
+    let mut inv = workspace(&[
+        (
+            "Widgets.pas",
+            "unit Widgets; interface type TFoo = class procedure Bar; end; implementation end.",
+        ),
+        ("Widgets.inc", "procedure tFOO.Bar; begin end;"),
+    ]);
+    let class = inv.files[0].symbols[1].id.clone();
+    let method = inv.files[1].symbols[0].id.clone();
+    let mut containers = vec![];
+    crate::symbols::structural(&mut inv, &mut |r| {
+        if r.kind == "CONTAINS" && r.to_id == method {
+            containers.push(r.from_id);
+        }
+    });
+    assert_eq!(inv.files[1].symbols[0].container_id, class);
+    assert_eq!(containers, [class]);
+}

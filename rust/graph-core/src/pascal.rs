@@ -84,6 +84,30 @@ fn tokens(source: &str) -> impl Iterator<Item = Token<'_>> {
 pub(crate) fn is_source(data: &[u8]) -> bool {
     let text = String::from_utf8_lossy(data);
     let ts: Vec<_> = tokens(&text).take(1024).collect();
+    let mut rest = ts.as_slice();
+    // "type T = Integer;" could also be a Puppet alias. Skip a leading
+    // sequence of aliases, but require a positive declaration afterwards.
+    if rest.first().is_some_and(|t| t.is("type")) {
+        while !starts_declaration(rest) {
+            let mut i = usize::from(rest.first().is_some_and(|t| t.is("type")));
+            if !rest.get(i).is_some_and(|t| t.ident()) {
+                return false;
+            }
+            declared_name(rest, &mut i);
+            if !rest.get(i).is_some_and(|t| t.is("=")) {
+                return false;
+            }
+            let Some(end) = header_end(rest, i) else {
+                return false;
+            };
+            rest = &rest[end + 1..];
+        }
+        return true;
+    }
+    starts_declaration(rest)
+}
+
+fn starts_declaration(ts: &[Token]) -> bool {
     let at = |i| ts.get(i).copied().unwrap_or_default();
     let head = at(0).text.to_ascii_lowercase();
     if head == "begin" {
@@ -97,7 +121,7 @@ pub(crate) fn is_source(data: &[u8]) -> bool {
     if !at(i).ident() {
         return false;
     }
-    declared_name(&ts, &mut i);
+    declared_name(ts, &mut i);
     match head.as_str() {
         "unit" | "library" | "package" => at(i).is(";"),
         "program" => at(i).is(";") || at(i).is("("),
@@ -108,7 +132,7 @@ pub(crate) fn is_source(data: &[u8]) -> bool {
             // A Pascal function specifies a result type. A Puppet function
             // has a brace-delimited body (often followed by a semicolon).
             if at(i).is("(") {
-                let Some(end) = balanced(&ts, i, "(", ")") else {
+                let Some(end) = balanced(ts, i, "(", ")") else {
                     return false;
                 };
                 i = end + 1;
@@ -118,7 +142,7 @@ pub(crate) fn is_source(data: &[u8]) -> bool {
                     return false;
                 }
                 i += 1;
-                declared_name(&ts, &mut i);
+                declared_name(ts, &mut i);
                 at(i).is(";")
             } else {
                 at(i).is(";")
@@ -218,6 +242,26 @@ fn header_end(ts: &[Token], start: usize) -> Option<usize> {
         }
     }
     None
+}
+
+// Calling conventions and other directives may precede external or
+// forward. Only consume recognized directives so a local declaration or
+// nested routine cannot determine whether its enclosing routine has a body.
+fn routine_directives(ts: &[Token], header: usize) -> Option<(usize, bool)> {
+    let mut end = header;
+    while let Some(token) = ts.get(end + 1) {
+        match token.text.to_ascii_lowercase().as_str() {
+            "external" | "forward" => return Some((header_end(ts, end + 1)?, true)),
+            "cdecl" | "stdcall" | "safecall" | "register" | "pascal" | "syscall" | "mwpascal"
+            | "cppdecl" | "varargs" | "overload" | "reintroduce" | "inline" | "assembler"
+            | "static" | "virtual" | "dynamic" | "abstract" | "override" | "final"
+            | "deprecated" | "platform" | "experimental" | "library" | "message" => {
+                end = header_end(ts, end + 1)?
+            }
+            _ => break,
+        }
+    }
+    Some((end, false))
 }
 
 fn block_end(ts: &[Token], start: usize) -> Option<usize> {
@@ -365,7 +409,9 @@ impl Parser<'_> {
                     implementation = Some(t.offset);
                 }
                 "procedure" | "function" | "constructor" | "destructor"
-                    if self.token(i + 1).ident() =>
+                    if self.token(i + 1).ident()
+                        && !self.token(i + 1).is("of")
+                        && (i == 0 || !matches!(ts[i - 1].text, "=" | ":")) =>
                 {
                     let mut name = declared_name(ts, &mut (i + 1));
                     let mut kind = keyword;
@@ -378,12 +424,9 @@ impl Parser<'_> {
                         kind = "method".into();
                     }
                     let h = header_end(ts, i)?;
-                    if interface
-                        || owner.is_some()
-                        || self.token(h + 1).is("external")
-                        || self.token(h + 1).is("forward")
-                    {
-                        self.push(&kind, name, i, h, h, true);
+                    let (directives_end, bodyless) = routine_directives(ts, h)?;
+                    if interface || owner.is_some() || bodyless {
+                        self.push(&kind, name, i, h, directives_end, true);
                     } else {
                         if pending.len() >= 64 {
                             return None;
@@ -395,7 +438,7 @@ impl Parser<'_> {
                             header: h,
                         });
                     }
-                    i = h + 1;
+                    i = directives_end + 1;
                     continue;
                 }
                 "begin" | "asm" => {

@@ -98,6 +98,7 @@ func TestPascalChangeParserRouting(t *testing.T) {
 		{"server.pp", "class server { }", "Puppet", "document"},
 		{"alias.pp", "type UserId = String;", "Puppet", "document"},
 		{"extra.inc", "procedure Extra; begin end;", "Pascal", "procedure"},
+		{"alias.inc", "type TCount = Integer; procedure Extra; begin end;", "Pascal", "procedure"},
 		{"Main.dfm", "object Form: TMain\nend", "Pascal", "form"},
 	} {
 		entities, language, status, err := p.parse(t.Context(), tc.path, tc.src)
