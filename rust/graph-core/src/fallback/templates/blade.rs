@@ -6,9 +6,7 @@ use super::*;
 // PHP string or comment cannot end the outer directive.
 fn php_end(text: &str, mut pos: usize, close: &str) -> usize {
     let mut depth = 0;
-    while let Some(next) =
-        text[pos..].find(['(', ')', '\'', '"', '`', '/', '#', '<', '@', '}', '!', '?'])
-    {
+    while let Some(next) = text[pos..].find(['(', ')', '\'', '"', '`', '/', '#', '<', '?']) {
         pos += next;
         let tail = &text[pos..];
         if depth == 0 && tail.starts_with(close) {
@@ -17,7 +15,13 @@ fn php_end(text: &str, mut pos: usize, close: &str) -> usize {
         if let Some(rest) = tail.strip_prefix("/*") {
             pos += 2 + after(rest, "*/");
         } else if tail.starts_with("//") || (tail.starts_with('#') && !tail.starts_with("#[")) {
-            pos += after(tail, "\n");
+            let end = tail.find(['\r', '\n']).unwrap_or(tail.len());
+            if close == "?>" {
+                if let Some(offset) = tail[..end].find("?>") {
+                    return pos + offset + 2;
+                }
+            }
+            pos += end;
         } else if let Some(open) =
             re!(r#"^<<<[ \t]*["']?([A-Za-z_]\w*)["']?[ \t]*\r?\n"#).captures(tail)
         {

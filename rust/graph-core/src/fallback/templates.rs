@@ -182,6 +182,63 @@ fn implicit_expression(s: &str) -> usize {
     }
 }
 
+fn component_tag<'a>(
+    text: &'a str,
+    pos: usize,
+    visit: &mut impl FnMut(usize, Site<'a>),
+) -> Option<usize> {
+    let s = &text[pos..];
+    let tag = re!(r#"^<([A-Za-z][\w.-]*)(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>"#).captures(s)?;
+    let name = tag.get(1).unwrap().as_str();
+    let end = pos + tag.get(0).unwrap().end();
+    if name.as_bytes()[0].is_ascii_uppercase() {
+        visit(pos, Site::Component(name));
+    }
+    Some(if vue::raw_text(name) && !tag[0].ends_with("/>") {
+        vue::raw_text_end(text, name, end)
+    } else {
+        end
+    })
+}
+
+// Razor switches from C# to markup at a statement boundary. Keep tag
+// offsets in the original document and skip C# literals and type arguments.
+fn block_markup<'a>(
+    text: &'a str,
+    mut pos: usize,
+    end: usize,
+    visit: &mut impl FnMut(usize, Site<'a>),
+) {
+    let mut markup = 0usize;
+    while let Some(next) = text[pos..end].find(['<', '\'', '"', '/', '@', ';', '{', '}']) {
+        pos += next;
+        let tail = &text[pos..end];
+        if tail.starts_with("<!--") {
+            pos = vue::comment(&text[..end], pos);
+            continue;
+        }
+        if let Some(n) = trivia(tail) {
+            pos += n;
+            continue;
+        }
+        if tail.starts_with("</") && markup > 0 {
+            markup -= 1;
+        } else if tail.starts_with('<') {
+            let before = text[..pos].trim_end();
+            if markup > 0 || before.ends_with(['{', '}', ';', ':', '>']) {
+                if let Some(next) = component_tag(&text[..end], pos, visit) {
+                    if !text[pos..next].ends_with("/>") && !text[pos..next].contains("</") {
+                        markup += 1;
+                    }
+                    pos = next;
+                    continue;
+                }
+            }
+        }
+        pos += 1;
+    }
+}
+
 pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
     if lang == "Liquid" {
         return liquid(text, visit);
@@ -198,26 +255,15 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
         } else if s.starts_with("@@") {
             pos += 2;
         } else if s.starts_with('<') {
-            let Some(tag) =
-                re!(r#"^<([A-Za-z][\w.-]*)(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>"#).captures(s)
-            else {
-                pos += 1;
-                continue;
-            };
-            let name = tag.get(1).unwrap().as_str();
-            let end = pos + tag.get(0).unwrap().end();
-            if name.as_bytes()[0].is_ascii_uppercase() {
-                visit(pos, Site::Component(name));
-            }
-            pos = if vue::raw_text(name) && !tag[0].ends_with("/>") {
-                vue::raw_text_end(text, name, end)
-            } else {
-                end
-            };
+            pos = component_tag(text, pos, &mut visit).unwrap_or(pos + 1);
         } else if let Some(rest) = s.strip_prefix("@*") {
             pos += 2 + after(rest, "*@");
         } else if s.starts_with("@(") || s.starts_with("@{") {
-            pos = (block_end(text, pos + 2) + 1).min(text.len());
+            let end = block_end(text, pos + 2);
+            if s.starts_with("@{") {
+                block_markup(text, pos + 2, end, &mut visit);
+            }
+            pos = (end + 1).min(text.len());
         } else if let Some(open) = re!(r"^@(?:code|functions)\s*\{").find(s) {
             let start = pos + open.end();
             let end = block_end(text, start);

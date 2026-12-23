@@ -504,6 +504,31 @@ mod tests {
     }
 
     #[test]
+    fn razor_code_block_enters_markup_without_indexing_csharp_literals() {
+        let (inv, edges) = snapshot(&[
+            (
+                "Page.razor",
+                "Razor",
+                r#"@{ <Card /> var z = Model.OfType<Ghost>(); }
+@{
+    var x = "<Ghost />";
+    var y = Model.OfType<Ghost>();
+    /* <Ghost /> */
+    if (ready) { <div><Other /></div> }
+}"#,
+            ),
+            ("Card.razor", "Razor", ""),
+            ("Other.razor", "Razor", ""),
+            ("Ghost.razor", "Razor", ""),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        for (edge, file) in edges.iter().zip(&inv.files[1..]) {
+            assert_eq!(edge.to_id, file.symbols[0].id);
+        }
+    }
+
+    #[test]
     fn razor_markup_and_generics_preserve_real_component_and_method_calls() {
         let (inv, edges) = snapshot(&[
             (
@@ -634,6 +659,28 @@ LABEL
         for (r, (to, line)) in edges.iter().zip([(1, 1), (2, 2), (3, 7), (4, 10), (5, 14)]) {
             assert_eq!(r.to_id, inv.files[to].symbols[0].id);
             assert_eq!(r.evidence[0].start_line, line);
+        }
+    }
+
+    #[test]
+    fn blade_php_close_tag_ends_line_comments_only() {
+        let (inv, edges) = snapshot(&[
+            (
+                "views/home.blade.php",
+                "Blade",
+                r#"<?php // note ?> @include('x')
+<?php # note ?> @include('y')
+<?php /* ?> @include('ghost') */ ?> @include('z')"#,
+            ),
+            ("views/x.blade.php", "Blade", ""),
+            ("views/y.blade.php", "Blade", ""),
+            ("views/z.blade.php", "Blade", ""),
+            ("views/ghost.blade.php", "Blade", ""),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert_eq!(edges.len(), 3, "{edges:?}");
+        for (edge, file) in edges.iter().zip(&inv.files[1..]) {
+            assert_eq!(edge.to_id, file.symbols[0].id);
         }
     }
 
