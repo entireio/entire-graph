@@ -336,7 +336,7 @@ sub run {
 		t.Fatal(err)
 	}
 	renderName := "render"
-	if os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust" {
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
 		renderName = "Foo.render"
 	}
 	for _, r := range runCallsFrom(nestedSnap, "run") {

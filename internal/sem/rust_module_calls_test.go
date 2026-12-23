@@ -1,7 +1,6 @@
 package sem
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
@@ -26,9 +25,6 @@ func TestModuleCallsByEngine(t *testing.T) {
 	}
 	for _, engine := range []string{"go", "rust"} {
 		t.Run(engine, func(t *testing.T) {
-			if engine == "rust" && os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" && os.Getenv("ENTIRE_GRAPH_ENGINE") != "rust" {
-				t.Skip("set ENTIRE_GRAPH_RUST_BINARY to exercise the companion")
-			}
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFast})
 			if err != nil {

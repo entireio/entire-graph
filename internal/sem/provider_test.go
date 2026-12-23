@@ -14598,7 +14598,7 @@ abstract mixin class BaseClient implements Client {
 	// decoy Request in other_pkg/ must lose to the same-directory class.
 	r, ok := edges["CONSTRUCTS BaseClient._sendUnstreamed->Request"]
 	wantResolution := "package"
-	if os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust" {
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
 		wantResolution = "import_resolved"
 	}
 	if !ok || r.Resolution != wantResolution {
