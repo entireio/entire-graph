@@ -48,6 +48,7 @@ fn label(word: &str) -> bool {
             | "call"
             | "copy"
     ) && !word.starts_with("end-")
+        && !word.contains('.')
         && word.bytes().any(|c| c.is_ascii_alphanumeric())
 }
 
@@ -89,7 +90,7 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
         .iter()
         .enumerate()
         .flat_map(|(i, line)| {
-            re!(r#"\*>.*|'(?:''|[^'])*'|"(?:""|[^"])*"|[A-Za-z0-9_-]+|\."#)
+            re!(r#"\*>.*|'(?:''|[^'])*'|"(?:""|[^"])*"|[0-9]*\.[0-9]+|[A-Za-z0-9_-]+|\."#)
                 .find_iter(code(line, &mut fixed))
                 .map(|m| m.as_str())
                 .take_while(|s| !s.starts_with("*>"))

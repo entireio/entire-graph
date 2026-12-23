@@ -357,7 +357,8 @@ fn free_cobol_preserves_long_indented_sentences() {
 #[test]
 fn numeric_paragraphs_are_targets_but_loop_counts_are_not() {
     let (inv, edges) = graph(&[("COBOL", "run.cbl",
-        "PROGRAM-ID. APP.\nPROCEDURE DIVISION.\nPERFORM 1000.\nPERFORM 1000 TIMES DISPLAY 'hi' END-PERFORM.\n1000.\nEXIT.\n")]);
+        "PROGRAM-ID. APP.\nPROCEDURE DIVISION.\nPERFORM 1000.\nPERFORM 1000 TIMES DISPLAY 'hi' END-PERFORM.\nCOMPUTE R = B * 1.05.\nADD .25 TO R.\n1000.\nEXIT.\n")]);
+    assert_eq!(inv.files[0].symbols.len(), 2);
     assert!(inv.failures.is_empty());
     let target = inv.files[0]
         .symbols
@@ -425,6 +426,34 @@ end program"#,
     assert!(inv.failures.is_empty());
     assert_eq!(edges.len(), 1, "{edges:?}");
     assert_eq!(edges[0].to_id, inv.files[0].symbols[1].id);
+}
+
+#[test]
+fn unnamed_interfaces_export_procedures_to_the_enclosing_module() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "api.f90",
+            "module api\ninterface\nsubroutine post()\nend subroutine\nend interface\nend module",
+        ),
+        (
+            "Fortran",
+            "run.f90",
+            "program run\nuse api, only: post\ncall post()\nend program",
+        ),
+    ]);
+    assert!(inv.failures.is_empty());
+    let target = inv.files[0]
+        .symbols
+        .iter()
+        .find(|s| s.name == "post")
+        .unwrap();
+    assert!(
+        edges
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.to_id == target.id),
+        "{edges:?}"
+    );
 }
 
 #[test]

@@ -61,7 +61,20 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     // A generic interface may have the same name as one
                     // of its specifics. Bind calls to the generic. Continue
                     // treating duplicate specifics as ambiguous.
-                    let scope = members.entry(&s.container_id).or_default();
+                    // An unnamed interface declares external procedures
+                    // in the containing scope. An abstract interface only
+                    // describes a signature and cannot be called.
+                    let parent = refs.parents[i].map(|j| &f.symbols[j]);
+                    let container = match parent {
+                        Some(p)
+                            if p.kind == "interface"
+                                && p.signature.trim().eq_ignore_ascii_case("interface") =>
+                        {
+                            &p.container_id
+                        }
+                        _ => &s.container_id,
+                    };
+                    let scope = members.entry(container).or_default();
                     let name = s.name.to_ascii_lowercase();
                     if s.kind == "interface" {
                         scope.insert(name, Some(s));
