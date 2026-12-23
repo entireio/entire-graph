@@ -73,7 +73,12 @@ func componentMentionText(language string, lines []string) string {
 // inventoryMentionDisclosure returns the warning for focus, and false when no
 // file that could call it outside the graph mentions it.
 func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEndpoint, read lineReader) (sem.ProviderWarning, bool) {
-	if read == nil || focus.External || !inventoryMentionFocusLanguages[focus.Language] || !jsIdentifierPattern.MatchString(focus.Name) {
+	// Script symbols keep the component language. The snapshot tier decides
+	// whether they can be queried, even when the current engine differs.
+	componentScript := (focus.Language == "Svelte" || focus.Language == "Astro") &&
+		snapshot.Header.LanguageTiers[focus.Language] == "semantic" &&
+		focus.Kind != "component" && focus.Kind != "document"
+	if read == nil || focus.External || !(inventoryMentionFocusLanguages[focus.Language] || componentScript) || !jsIdentifierPattern.MatchString(focus.Name) {
 		return sem.ProviderWarning{}, false
 	}
 	var files []sem.FileRecord

@@ -130,6 +130,7 @@ fn template_end(
     let mut children = Vec::new();
     let bytes = src.as_bytes();
     let (mut i, mut depth, mut operand) = (0, 0usize, true);
+    let word = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$') || !b.is_ascii();
     while i < bytes.len() {
         let b = bytes[i];
         let js = separator == b'}' || depth > 0;
@@ -222,8 +223,30 @@ fn template_end(
                 depth = depth.saturating_sub(1);
                 operand = false;
             }
+            b if js && word(b) => {
+                let start = i;
+                while bytes.get(i + 1).is_some_and(|&b| word(b)) {
+                    i += 1;
+                }
+                // Prefix operators and keywords can introduce regex literals.
+                // A property named obj.typeof or a longer identifier cannot.
+                operand = matches!(
+                    &bytes[start..=i],
+                    b"typeof"
+                        | b"void"
+                        | b"delete"
+                        | b"new"
+                        | b"await"
+                        | b"yield"
+                        | b"return"
+                        | b"throw"
+                        | b"case"
+                        | b"in"
+                        | b"instanceof"
+                ) && !bytes[..start].trim_ascii_end().ends_with(b".");
+            }
             b if b.is_ascii_whitespace() => (),
-            _ => operand = !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'$' | b'.'),
+            _ => operand = !word(b) && b != b'.',
         }
         i += 1;
     }
@@ -234,27 +257,29 @@ fn template_end(
 // A nested block with the same alias must restore the outer binding on exit.
 #[derive(Default)]
 struct TemplateLocals {
-    scopes: Vec<Vec<String>>,
+    bindings: Vec<(usize, String)>,
     active: std::collections::HashMap<String, usize>,
 }
 
 impl TemplateLocals {
-    fn leave(&mut self) {
-        if let Some(names) = self.scopes.pop() {
-            for name in names {
-                let count = self.active.get_mut(&name).unwrap();
-                *count -= 1;
-                if *count == 0 {
-                    self.active.remove(&name);
-                }
+    // Control blocks and element children both introduce scopes. Several
+    // declarations may belong to the same branch or slot.
+    fn leave_to(&mut self, depth: usize) {
+        while self
+            .bindings
+            .last()
+            .is_some_and(|(level, _)| *level > depth)
+        {
+            let (_, name) = self.bindings.pop().unwrap();
+            let count = self.active.get_mut(&name).unwrap();
+            *count -= 1;
+            if *count == 0 {
+                self.active.remove(&name);
             }
         }
     }
 
-    fn enter(&mut self, directive: &str) {
-        if directive.starts_with(':') {
-            self.leave();
-        }
+    fn enter(&mut self, directive: &str, depth: usize) {
         let (kind, body) = directive
             .split_once(char::is_whitespace)
             .unwrap_or((directive, ""));
@@ -271,22 +296,59 @@ impl TemplateLocals {
                 .last()
                 .map(|m| &body[m.end()..]),
             ":then" | ":catch" => Some(body),
+            // Skip defaults inside a destructuring pattern. Names in the
+            // initializer refer to values, not new bindings.
+            "@const" => template_end(body, b'=', None).map(|eq| &body[..eq]),
             "#snippet" => body
                 .split_once('(')
                 .and_then(|(_, args)| args.trim_end().strip_suffix(')')),
             _ => None,
         };
-        let names = match pattern.map(str::trim) {
-            None | Some("") => Vec::new(),
-            Some(p) if re!(r"^[\w$]+(?:\s*,\s*[\w$]+)*$").is_match(p) => {
-                p.split(',').map(|n| n.trim().to_owned()).collect()
-            }
-            Some(p) => crate::syntax::js_scopes::template_parameters(p),
-        };
-        for name in &names {
-            *self.active.entry(name.clone()).or_default() += 1;
+        if let Some(pattern) = pattern {
+            self.bind(pattern, depth);
         }
-        self.scopes.push(names);
+    }
+
+    fn bind(&mut self, pattern: &str, depth: usize) {
+        let pattern = pattern.trim();
+        let names = if re!(r"^[\w$]+(?:\s*,\s*[\w$]+)*$").is_match(pattern) {
+            pattern.split(',').map(|n| n.trim().to_owned()).collect()
+        } else {
+            crate::syntax::js_scopes::template_parameters(pattern)
+        };
+        for name in names {
+            *self.active.entry(name.clone()).or_default() += 1;
+            self.bindings.push((depth, name));
+        }
+    }
+
+    fn slots(&mut self, attrs: &str, depth: usize) {
+        if !attrs.contains("let:") {
+            return;
+        }
+        let mut pos = 0;
+        while let Some(attr) = vue::attributes().captures_at(attrs, pos) {
+            pos = attr.get(0).unwrap().end();
+            let mut value = attr.iter().skip(2).flatten().next().map(|v| v.as_str());
+            // Unquoted Svelte expressions can include whitespace, strings
+            // and nested patterns. Consume them as a single attribute.
+            if let Some(v) = attr
+                .get(4)
+                .or_else(|| attr.get(1))
+                .filter(|v| v.as_str().starts_with('{'))
+            {
+                let rest = &attrs[v.start()..];
+                let Some(end) = template_end(&rest[1..], b'}', None) else {
+                    break;
+                };
+                pos = v.start() + end + 2;
+                value = Some(&attrs[v.start()..pos]);
+            }
+            if let Some(name) = attr[1].strip_prefix("let:") {
+                let alias = value.and_then(|v| v.strip_prefix('{')?.strip_suffix('}'));
+                self.bind(alias.unwrap_or(name), depth);
+            }
+        }
     }
 }
 
@@ -382,13 +444,8 @@ pub(crate) fn view(file: &File) -> View {
             // A closing Svelte control block starts with a slash but is not a regex.
             let closing = svelte && re!(r"^\{/(?:if|each|await|key|snippet)\s*\}").is_match(rest);
             let end = if closing {
-                close_parent(&mut parents, "#");
-                locals.leave();
                 rest[1..].find('}')
             } else if svelte {
-                if rest.starts_with("{#") {
-                    parents.push("#");
-                }
                 // A directive's first operand can be a regex literal.
                 let prefix =
                     re!(r"^(?:#(?:if|each|await|key)|:else\s+if|@(?:html|render|debug))\s+")
@@ -406,8 +463,20 @@ pub(crate) fn view(file: &File) -> View {
                 v.unterminated = svelte;
                 break;
             };
-            if svelte && rest[1..].starts_with(['#', ':']) {
-                locals.enter(&rest[1..1 + end]);
+            if svelte {
+                let directive = &rest[1..1 + end];
+                // A sibling branch closes the previous one before binding
+                // its own names, just like a closing control tag.
+                if closing || directive.starts_with(':') {
+                    close_parent(&mut parents, "#");
+                    locals.leave_to(parents.len());
+                }
+                if directive.starts_with(['#', ':']) {
+                    parents.push("#");
+                }
+                if directive.starts_with(['#', ':', '@']) {
+                    locals.enter(directive, parents.len());
+                }
             }
             pos += end + 2;
             continue;
@@ -419,6 +488,7 @@ pub(crate) fn view(file: &File) -> View {
             };
             let closing = rest[2..end].trim();
             close_parent(&mut parents, closing);
+            locals.leave_to(parents.len());
             pos += end + 1;
             continue;
         }
@@ -440,6 +510,7 @@ pub(crate) fn view(file: &File) -> View {
                 while parents.last().is_some_and(|name| optional_end(name)) {
                     parents.pop();
                 }
+                locals.leave_to(parents.len());
             }
             if svelte && parents.is_empty() && name == "script" {
                 let Some(close) = re!(r"</script\s*>").find_at(&text, end) else {
@@ -464,14 +535,16 @@ pub(crate) fn view(file: &File) -> View {
             }
             continue;
         }
-        if svelte && !attrs.trim_end().ends_with('/') && !void_element(name) {
-            parents.push(name);
-        }
         if name.as_bytes()[0].is_ascii_uppercase() || name.contains('.') {
             let root = name.split_once('.').map_or(name, |(root, _)| root);
             if !locals.active.contains_key(root) {
                 add_tag(pos, name);
             }
+        }
+        if svelte && !attrs.trim_end().ends_with('/') && !void_element(name) {
+            parents.push(name);
+            // let: applies to the children, not the opening component.
+            locals.slots(attrs, parents.len());
         }
         pos = end;
     }
@@ -720,6 +793,10 @@ mod tests {
     fn regex_literals_and_optional_end_tags_do_not_hide_component_scripts() {
         for markup in [
             r#"<p>{/"/.test(value)}</p>"#,
+            r#"<p>{typeof /"/}</p>"#,
+            r#"<p>{void /["}]/.test(value)}</p>"#,
+            r#"<p>{(() => { return /"/.test(value) })()}</p>"#,
+            "<p>{obj.typeof / 2 + sometypeof / 3}</p>",
             r#"<div class:active={/["}/]/.test(value)}></div>"#,
             r#"{#if ready}<p>content</p>{/if}"#,
             r#"{#if /"/.test(value)}<p>x{/if}"#,
@@ -983,6 +1060,37 @@ mod tests {
     }
 
     #[test]
+    fn svelte_const_and_slot_bindings_end_with_their_parent() {
+        for body in [
+            "<Slot>{@const Card = cond ? A : B}<Card/></Slot>",
+            "<Slot>{@const { render: Card = fallback } = item}<Card/></Slot>",
+            "<Slot let:Card><Card/></Slot>",
+            "<Slot let:item={Card}><Card/></Slot>",
+            "<Slot let:item={{ render: Card }}><Card/></Slot>",
+            "<Slot let:Card><div>{@const Card = other}<Card/></div><Card/></Slot>",
+            "<Slot let:Card><svelte:fragment><Card/></svelte:fragment></Slot>",
+        ] {
+            let src = format!("{body}<Card/>");
+            let result = view(&file("Page.svelte", "Svelte", &src));
+            assert!(!result.unterminated);
+            let sites: Vec<_> = result
+                .tags
+                .iter()
+                .map(|(pos, _, tag)| (*pos, tag.as_str()))
+                .collect();
+            assert_eq!(sites, [(0, "Slot"), (body.len(), "Card")], "{body}");
+        }
+        let src = "<Card let:Card><Card/></Card><Slot title='let:Card'><Card/></Slot>";
+        let result = view(&file("Page.svelte", "Svelte", src));
+        let tags: Vec<_> = result
+            .tags
+            .iter()
+            .map(|(_, _, name)| name.as_str())
+            .collect();
+        assert_eq!(tags, ["Card", "Slot", "Card"]);
+    }
+
+    #[test]
     fn svelte_template_locals_shadow_imported_render_sites() {
         let src = concat!(
             "<script>\nimport Card from './Card.svelte'\n</script>\n",
@@ -998,10 +1106,19 @@ mod tests {
             "{#each cards as {Card: Alias}}<Card/>{/each}\n",
             "{#each cards as {component: Card}}<Card/>{/each}\n",
             "{#each cards as item, Card}<Card/>{/each}\n",
+            "<Card/>\n",
+            "{#if ready}{@const Card = cond ? A : B}{#if show}<Card/>{/if}\n",
+            "{:else}<Card/>{/if}\n",
+            "<Card/>\n",
+            "{#each cards as item}{@const Card = item.render}<Card/>{/each}\n",
             "<Card/>",
         );
         for full in [false, true] {
-            for body in ["", nested] {
+            for body in [
+                "",
+                "{#if ok}{@const Card = cond ? A : B}<Card/>{/if}",
+                nested,
+            ] {
                 let mut inv = Inventory {
                     full,
                     files: vec![
@@ -1018,7 +1135,7 @@ mod tests {
                         calls.push(r)
                     }
                 });
-                if body.is_empty() {
+                if body != nested {
                     assert!(calls.is_empty(), "{calls:?}");
                     continue;
                 }
@@ -1027,7 +1144,7 @@ mod tests {
                 assert_eq!(calls[0].resolution, "import_resolved");
                 let lines: Vec<_> = calls[0].evidence.iter().map(|e| e.start_line).collect();
                 if full {
-                    assert_eq!(lines, [5, 10, 11, 14]);
+                    assert_eq!(lines, [5, 10, 11, 14, 16, 17, 19]);
                 }
             }
         }

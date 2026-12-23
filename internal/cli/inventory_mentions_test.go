@@ -241,3 +241,38 @@ func TestInventoryMentionSemanticComponentTemplates(t *testing.T) {
 		t.Fatalf("discarded script in malformed component: %+v", warning)
 	}
 }
+
+func TestInventoryMentionSemanticComponentFocus(t *testing.T) {
+	for _, tc := range []struct {
+		language, path, script string
+	}{
+		{"Svelte", "Editor.svelte", "<script>function save() {}</script>"},
+		{"Astro", "Editor.astro", "---\nfunction save() {}\n---\n"},
+	} {
+		t.Run(tc.language, func(t *testing.T) {
+			snapshot := sem.ProviderSnapshot{
+				Header: sem.SnapshotHeader{Commit: "committed", LanguageTiers: map[string]string{tc.language: "semantic"}},
+				Files:  []sem.FileRecord{{Language: tc.language, Path: tc.path}},
+			}
+			focus := endpointForSymbol(sem.SymbolRecord{Name: "save", Kind: "function", Language: tc.language, FilePath: tc.path})
+			source := tc.script
+			read := func(string) ([]string, bool) { return strings.Split(source, "\n"), true }
+			if warning, found := inventoryMentionDisclosure(snapshot, focus, read); found {
+				t.Fatalf("declaration alone triggered warning: %+v", warning)
+			}
+			source += "<button onclick={save()}>Save</button>"
+			if warning, found := inventoryMentionDisclosure(snapshot, focus, read); !found || warning.Detail != "files: "+tc.path {
+				t.Errorf("template caller not disclosed: %+v", warning)
+			}
+			component := focus
+			component.Kind = "component"
+			if warning, found := inventoryMentionDisclosure(snapshot, component, read); found {
+				t.Errorf("component inventory triggered warning: %+v", warning)
+			}
+			snapshot.Header.LanguageTiers[tc.language] = "inventory-only"
+			if warning, found := inventoryMentionDisclosure(snapshot, focus, read); found {
+				t.Errorf("inventory-only focus triggered warning: %+v", warning)
+			}
+		})
+	}
+}
