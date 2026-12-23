@@ -725,7 +725,7 @@ func TestSearchCommandReturnsRankedJSON(t *testing.T) {
     """Validate a signed authentication token."""
     return bool(token)
 `)
-	write(t, repo, "unsupported.f90", "subroutine unsupported\nend subroutine unsupported\n")
+	write(t, repo, "unsupported.for", "subroutine unsupported\nend subroutine unsupported\n")
 
 	var out bytes.Buffer
 	err := Run(t.Context(), Options{Version: "0.1.0", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, []string{
@@ -776,7 +776,7 @@ func TestSearchCommandReturnsRankedJSON(t *testing.T) {
 	if response.Stats.SearchLatencyMS != response.Stats.TotalLatencyMS || response.Stats.TotalLatencyMS < response.Stats.QueryLatencyMS {
 		t.Fatalf("search telemetry = %#v", response.Stats)
 	}
-	if len(response.PartialFailures) != 1 || response.PartialFailures[0].Code != "E_UNSUPPORTED_LANGUAGE" || response.PartialFailures[0].FilePath != "unsupported.f90" {
+	if len(response.PartialFailures) != 1 || response.PartialFailures[0].Code != "E_UNSUPPORTED_LANGUAGE" || response.PartialFailures[0].FilePath != "unsupported.for" {
 		t.Fatalf("search partial failures = %#v", response.PartialFailures)
 	}
 	if response.Completeness.Languages["Python"].Files != 1 {

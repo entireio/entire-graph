@@ -146,7 +146,7 @@ impl Calls<'_> {
                     )
                 }
             };
-            let Some((to, inherited)) = idx.lookup(owner, &c[2]) else {
+            let Some((to, inherited)) = idx.php_lookup(owner, &c[2]) else {
                 continue;
             };
             if to.id == from.id {
@@ -189,8 +189,8 @@ impl Calls<'_> {
                     return resolve(declaration, ty);
                 }
                 let mut found = None;
-                for (declaration, ty) in self
-                    .php_traits(idx, owner)
+                for (declaration, ty) in idx
+                    .php_traits(owner)?
                     .into_iter()
                     .filter_map(|t| declared(&t.id))
                 {
@@ -211,7 +211,7 @@ impl Calls<'_> {
             let Some(ty) = property(&c[1], false) else {
                 continue;
             };
-            let Some((to, inherited)) = idx.lookup(&ty.id, &c[2]) else {
+            let Some((to, inherited)) = idx.php_lookup(&ty.id, &c[2]) else {
                 continue;
             };
             if to.id == from.id {
@@ -245,7 +245,7 @@ impl Calls<'_> {
             let Some(tail) = re!(r"^\s*->\s*(\w+)\s*\(").captures(&block[end..]) else {
                 continue;
             };
-            let Some((to, inherited)) = idx.lookup(&owner.id, &tail[1]) else {
+            let Some((to, inherited)) = idx.php_lookup(&owner.id, &tail[1]) else {
                 continue;
             };
             if to.id == from.id {
@@ -276,7 +276,7 @@ impl Calls<'_> {
             let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                 continue;
             };
-            let Some((to, _)) = idx.lookup(&ty.id, &m[1]) else {
+            let Some((to, _)) = idx.php_lookup(&ty.id, &m[1]) else {
                 continue;
             };
             if to.id == from.id {

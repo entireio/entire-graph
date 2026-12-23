@@ -123,15 +123,22 @@ func TestSolidityCapabilitiesDoNotRequireRustCompanion(t *testing.T) {
 
 func TestSolidityEvidenceFollowsEngine(t *testing.T) {
 	for _, tc := range []struct {
-		engine string
-		want   EvidenceState
+		writer, reader string
+		want           EvidenceState
 	}{
-		{"rust", EvidenceConfirmed},
-		{"go", EvidenceRequiresVerification},
+		{"rust", "go", EvidenceConfirmed},
+		{"go", "rust", EvidenceRequiresVerification},
 	} {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", tc.engine)
-		if got := LanguageEvidenceState("Solidity"); got != tc.want {
-			t.Errorf("%s Solidity evidence = %q, want %q", tc.engine, got, tc.want)
+		t.Setenv("ENTIRE_GRAPH_ENGINE", tc.writer)
+		var empty SnapshotHeader
+		if got := empty.LanguageEvidenceState("Solidity"); got != tc.want {
+			t.Errorf("%s Solidity evidence without tiers = %q, want %q", tc.writer, got, tc.want)
+		}
+
+		header := SnapshotHeader{LanguageTiers: languageTiers(map[string]struct{}{"Solidity": {}})}
+		t.Setenv("ENTIRE_GRAPH_ENGINE", tc.reader)
+		if got := header.LanguageEvidenceState("Solidity"); got != tc.want {
+			t.Errorf("%s snapshot read with %s: Solidity evidence = %q, want %q", tc.writer, tc.reader, got, tc.want)
 		}
 	}
 }

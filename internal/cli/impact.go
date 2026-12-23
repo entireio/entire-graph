@@ -240,7 +240,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	if reason := impactDegenerateReason(response); reason != "" {
 		response.Degenerate, response.DegenerateReason = true, reason
 	}
-	finalizeImpactEvidence(&response)
+	finalizeImpactEvidence(&response, &snapshot.Header)
 	report.update("Preparing results", "Grouping callers and tests; formatting the summary")
 	queryLatency := time.Since(queryStarted)
 	response.Overlay = snapshot.Overlay
@@ -414,14 +414,14 @@ const impactMentionDetail = "doc-mention, name_only"
 // living under docs/) is a real call. A name-only edge between two source files is a real,
 // if lower-confidence, call. Only the conjunction — "this file cannot execute, and the
 // match was lexical" — identifies a mention.
-func impactNonCodeMention(relation sem.RelationRecord, endpoint neighborEndpoint, languages map[string]string) bool {
+func impactNonCodeMention(relation sem.RelationRecord, endpoint neighborEndpoint, header *sem.SnapshotHeader) bool {
 	if relation.Resolution != "name_only" {
 		return false
 	}
 	if endpoint.FilePath != "" && sem.NonProgramTextPath(endpoint.FilePath) {
 		return true
 	}
-	return sem.InventoryOnlyLanguage(languages[endpoint.ID])
+	return header.InventoryOnlyLanguage(endpoint.Language)
 }
 
 func buildImpactResponseFromReader(
@@ -437,16 +437,11 @@ func buildImpactResponseFromReader(
 
 func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, flags impactFlags, readSource lineReader) (impactResponse, error) {
 	endpoints := make(map[string]neighborEndpoint, len(snapshot.Symbols)+len(snapshot.Externals))
-	// Relation records carry no language, and file endpoints carry no kind beyond
-	// "file", so the language an edge came from has to be looked up by endpoint ID.
-	endpointLanguages := make(map[string]string, len(snapshot.Files)+len(snapshot.Symbols))
 	for _, file := range snapshot.Files {
 		endpoints[file.ID] = endpointForFile(file)
-		endpointLanguages[file.ID] = file.Language
 	}
 	for _, symbol := range snapshot.Symbols {
 		endpoints[symbol.ID] = endpointForSymbol(symbol)
-		endpointLanguages[symbol.ID] = symbol.Language
 	}
 	for _, external := range snapshot.Externals {
 		endpoints[external.ID] = endpointForExternal(external)
@@ -542,7 +537,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 		if err != nil {
 			return impactResponse{}, err
 		}
-		report, err := graph.traverse(ctx, focus.ID, endpoints, endpointLanguages, flags)
+		report, err := graph.traverse(ctx, focus.ID, endpoints, &snapshot.Header, flags)
 		if err != nil {
 			return impactResponse{}, err
 		}
@@ -663,7 +658,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 				if !ok || !allowed(endpoint) {
 					continue
 				}
-				mention := impactNonCodeMention(relation, endpoint, endpointLanguages)
+				mention := impactNonCodeMention(relation, endpoint, &snapshot.Header)
 				if mention && depth > 1 {
 					// Not marked seen: a later real edge to the same node must still land.
 					continue
@@ -1170,7 +1165,7 @@ func writeImpactDegenerate(out io.Writer, response impactResponse, reason string
 // zero or bundle-only blast radius is exactly the shape dynamic dispatch past its fan-out
 // limit, reflection, or generated/vendored code leaves behind, and must not be read as a
 // confirmed "nothing depends on this."
-func finalizeImpactEvidence(response *impactResponse) {
+func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader) {
 	if response == nil || response.Focus == nil {
 		return
 	}
@@ -1185,7 +1180,7 @@ func finalizeImpactEvidence(response *impactResponse) {
 	if response.Degenerate {
 		worst = sem.WorstEvidenceState(worst, sem.EvidenceRequiresVerification)
 	}
-	worst = sem.WorstEvidenceState(worst, sem.LanguageEvidenceState(response.Focus.Language))
+	worst = sem.WorstEvidenceState(worst, header.LanguageEvidenceState(response.Focus.Language))
 	response.EvidenceState = worst
 	if worst == sem.EvidenceRequiresVerification {
 		name := response.Query

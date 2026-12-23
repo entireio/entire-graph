@@ -234,6 +234,14 @@ auto-generated notes on
 
 ### Fixed
 
+- `diff A B` now compares the two revisions, as `--base A --head B` does.
+  It used to read them as path filters that matched nothing, and printed
+  "No semantic entity changes detected" with exit 0. A positional argument
+  that names no path, such as an unknown revision, is now an error that
+  points to `--base` and `--head`. A filter after `--` that matches no file
+  changed in the range, or only files excluded by `.graphignore` or the
+  vendored-tree rule, gets a `W_PATH_FILTER_NO_MATCH` warning.
+
 - `risk` no longer prints a risk level when it had nothing to judge. An
   empty range, or a change whose entities are all in languages Graph only
   inventories (CoffeeScript or CSS, for example), reports `NOT ASSESSED` with
@@ -264,6 +272,7 @@ auto-generated notes on
 - `diff` dependent counts only include references from the changed entity's
   language family. A TypeScript `parse()` no longer counts as a dependent of a
   Rust `parse()`.
+
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls
   to functions that share a method’s name and constructors captured by

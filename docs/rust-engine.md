@@ -127,6 +127,38 @@ ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
 git diff -- internal/sem/testdata
 ```
 
+## Component support
+
+Rust indexes Svelte scripts and Astro front matter by default. The Go
+fallback retains their inventory. Both engines parse Vue scripts.
+`TestComponentScriptEngines` checks both engines across analysis profiles.
+
+Rust preserves the Svelte component and Astro document IDs. It adds an
+Astro component symbol, script declarations and relations, including links
+from template tags to imported components. Script imports and direct calls
+in these two formats include line numbers in the full profile. Existing
+JavaScript, TypeScript and Vue import records retain file-level evidence
+for compatibility. Mixed default and named imports bind in all five formats.
+
+For JavaScript and TypeScript symbols, `neighbors` and `impact` also check
+component text for possible missing callers. This scan keeps nested browser
+scripts and non-JavaScript blocks visible. It skips recognized leading
+Svelte scripts and Astro front matter in successfully parsed files. A
+Svelte script after markup can still trigger a warning even if its calls
+appear in the graph.
+
+## Script language coverage
+
+The default Rust engine adds semantic support for Common Lisp, DreamMaker,
+Robot Framework and GDScript. The Go fallback keeps `.lisp`, `.dm` and
+`.gd` in inventory and labels `.dm` as DM. Rust uses DreamMaker for
+both `.dm` and `.dme`. See [language support](language-support.md) for
+shared extension handling and extraction details.
+
+Native release checks run `TestScriptLanguageEngines`,
+`TestScriptSharedExtensions` and `TestScriptNativePaths` to cover both
+engine profiles, shared file extensions, CRLF and platform paths.
+
 ## Rollback and caches
 
 With `ENTIRE_GRAPH_ENGINE` unset, empty or set to `rust`, analysis requires

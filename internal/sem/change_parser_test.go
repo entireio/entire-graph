@@ -125,6 +125,9 @@ func TestRustChangeParserVerilog(t *testing.T) {
 			t.Fatalf("got %q err=%v want %q", language, err, tc.want)
 		}
 	}
+	if _, language, status, err := p.parse(t.Context(), "broken.V", "module chip(input clk);"); err != nil || language != "Verilog" || !status.ParseError || status.Code != "E_PARSE_ERROR" {
+		t.Fatalf("incomplete module: language=%s status=%+v err=%v", language, status, err)
+	}
 	if err := p.finish(); err != nil {
 		t.Fatal(err)
 	}

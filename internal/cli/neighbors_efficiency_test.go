@@ -321,7 +321,7 @@ func TestNeighborsExposeProviderPartialFailuresAndCompleteness(t *testing.T) {
 	repo := t.TempDir()
 	write(t, repo, "good.py", "def target():\n    helper()\n\ndef helper():\n    return True\n")
 	write(t, repo, "broken.py", "def broken(:\n    return False\n")
-	write(t, repo, "unsupported.f90", "subroutine unsupported\nend subroutine unsupported\n")
+	write(t, repo, "unsupported.for", "subroutine unsupported\nend subroutine unsupported\n")
 
 	var encoded bytes.Buffer
 	if err := Run(t.Context(), Options{
@@ -342,7 +342,7 @@ func TestNeighborsExposeProviderPartialFailuresAndCompleteness(t *testing.T) {
 		failures[failure.Code] = failure.FilePath
 	}
 	if failures["E_PARSE_ERROR"] != "broken.py" ||
-		failures["E_UNSUPPORTED_LANGUAGE"] != "unsupported.f90" {
+		failures["E_UNSUPPORTED_LANGUAGE"] != "unsupported.for" {
 		t.Fatalf("neighbors partial failures = %#v", response.PartialFailures)
 	}
 	if response.Stats.PartialFailures != len(response.PartialFailures) ||
@@ -363,7 +363,7 @@ func TestNeighborsExposeProviderPartialFailuresAndCompleteness(t *testing.T) {
 	}
 	if !strings.Contains(agent.String(), "Completeness: ") ||
 		!strings.Contains(agent.String(), "E_PARSE_ERROR: broken.py") ||
-		!strings.Contains(agent.String(), "E_UNSUPPORTED_LANGUAGE: unsupported.f90") {
+		!strings.Contains(agent.String(), "E_UNSUPPORTED_LANGUAGE: unsupported.for") {
 		t.Fatalf("neighbors agent output hid partial coverage:\n%s", agent.String())
 	}
 }

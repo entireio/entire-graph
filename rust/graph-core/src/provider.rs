@@ -135,11 +135,23 @@ pub(crate) fn run() -> io::Result<()> {
                 }
             }
             // Preserve frame order through the file response. An unclassified
-            // .cls has no public file record and must not enter any resolver.
-            let unclassified = !src.skip
-                && src.cached.is_none()
-                && src.language == "Apex"
-                && crate::syntax::apex::unrelated_class(&src.path, &content);
+            // ambiguous extension has no public file or resolver entry.
+            // For skipped .inc files the host sends the minified source or
+            // the bounded prefix retained when streaming an oversized blob.
+            let unclassified = if src.cached.is_some() {
+                false
+            } else if src.language == "Pascal" {
+                crate::pascal::unrelated_include(&src.path, &content)
+            } else {
+                !src.skip
+                    && ((src.language == "Apex"
+                        && crate::syntax::apex::unrelated_class(&src.path, &content))
+                        || crate::fallback::scripts::unclassified(
+                            &src.path,
+                            &src.language,
+                            &content,
+                        ))
+            };
             inv.files.push(File {
                 symbols,
                 id: src.id,
@@ -173,9 +185,13 @@ pub(crate) fn run() -> io::Result<()> {
             let view = crate::fallback::vue::view(&f.content);
             f.content = view.script;
             f.script_sources = view.sources;
+        } else if !syntax_only && matches!(f.language.as_str(), "Svelte" | "Astro") {
+            crate::fallback::components::view(f).apply(f);
         }
         if !syntax_only {
-            if f.language == "Solidity" {
+            if matches!(f.language.as_str(), "COBOL" | "Fortran") {
+                f.legacy = Some(crate::legacy::cached_references(f)?);
+            } else if f.language == "Solidity" {
                 // Import bindings and call sites are private to the AST walk,
                 // outside the provider's cached declaration metadata.
                 let parsed = crate::syntax::solidity::parse(&f.path, &f.content);

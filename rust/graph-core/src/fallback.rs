@@ -27,11 +27,16 @@ fn simple(kind: &str, name: &str, sig: &str, start: usize, end: usize, block: &s
     e.fingerprint = crate::syntax::fingerprint(&e, block);
     e
 }
+pub(crate) mod components;
 mod graphql;
 pub(crate) mod markdown;
+pub(crate) mod scripts;
 pub(crate) mod templates;
 pub(crate) mod vue;
 pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
+    if scripts::supports(lang) {
+        return scripts::parse(path, lang, src);
+    }
     let mut result = Parsed::default();
     let out = &mut result.entities;
     let text = String::from_utf8_lossy(src);
@@ -123,6 +128,10 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
                 lines.len(),
                 &text,
             ));
+            if matches!(lang, "Visual Basic .NET" | "MSBuild Project" | "XAML") {
+                crate::dotnet::parse(path, lang, &text, &mut result);
+                return result;
+            }
             if lang == "Razor" {
                 return templates::razor(path, &text, out.pop().unwrap());
             }

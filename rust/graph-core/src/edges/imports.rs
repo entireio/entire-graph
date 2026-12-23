@@ -415,12 +415,18 @@ pub(super) fn template_bindings<'a>(
     declarations(f, content, modules, false).0
 }
 
+#[derive(Default)]
+pub(super) struct ImportSpecs {
+    names: BTreeSet<String>,
+    lines: HashMap<String, usize>,
+}
+
 pub(super) fn declarations<'a>(
     f: &File,
     content: &str,
     modules: &modules::Modules<'a>,
     include_options: bool,
-) -> (Bindings<'a>, BTreeSet<String>) {
+) -> (Bindings<'a>, ImportSpecs) {
     // The line scanner, async components and expression-based imports
     // must all ignore the same non-executable TypeScript text.
     let code = (f.language == "TypeScript")
@@ -428,6 +434,7 @@ pub(super) fn declarations<'a>(
         .flatten();
     let content = code.as_deref().unwrap_or(content);
     let mut specs = BTreeSet::<String>::new();
+    let mut import_lines = HashMap::new();
     let mut bindings = Bindings::new();
     let mut bind_at = |local: &str,
                        spec: &str,
@@ -503,23 +510,57 @@ pub(super) fn declarations<'a>(
         if let Some(sources) = modules.reexports.get(f.path.as_str()) {
             specs.extend(sources.iter().cloned());
         }
-        for c in re!(
-            r#"(?m)(?:^|;)\s*import\s+(?:type\s+)?(?:([A-Za-z_$][\w$]*)\s*,?\s*)?(?:\{([^}]*)\}|\*\s+as\s+([A-Za-z_$][\w$]*))?\s*from\s*['"]([^'"]+)['"]"#
-        )
-        .captures_iter(content)
-        {
-            specs.insert(c[4].to_owned());
-            if let Some(default) = c.get(1) {
-                bind_member(default.as_str(), &c[4], Some("default"), false, false);
+        let component = matches!(f.language.as_str(), "Svelte" | "Astro");
+        let mut line = 1;
+        let mut offset = 0;
+        // A type modifier must precede a binding. In "import type from"
+        // the identifier itself is the default binding.
+        let imports = re!(r#"(?mx)
+            (?:^|;)\s*(?P<keyword>import)\s+
+            (?:
+                (?:type\s+)?
+                (?:
+                    (?P<default>[A-Za-z_$][\w$]*)\s+
+                  |
+                    (?:(?P<mixed>[A-Za-z_$][\w$]*)\s*,\s*)?
+                    (?:\{(?P<named>[^}]*)\}|\*\s+as\s+(?P<namespace>[A-Za-z_$][\w$]*))\s*
+                )
+                from\s*
+            )?
+            ['"](?P<module>[^'"]+)['"]
+        "#);
+        for c in imports.captures_iter(content) {
+            let module = c.name("module").unwrap().as_str();
+            let default = c.name("default").or_else(|| c.name("mixed"));
+            let named = c.name("named");
+            let namespace = c.name("namespace");
+            if component {
+                let start = c.name("keyword").unwrap().start();
+                line += content[offset..start]
+                    .bytes()
+                    .filter(|&b| b == b'\n')
+                    .count();
+                offset = start;
+                import_lines.entry(module.to_owned()).or_insert(line);
+            } else if default.is_none() && named.is_none() && namespace.is_none() {
+                // Keep ordinary side-effect imports with the line scanner.
+                continue;
             }
-            if let Some(namespace) = c.get(3) {
-                bind_member(namespace.as_str(), &c[4], None, true, true);
+            specs.insert(module.to_owned());
+            if let Some(default) = default {
+                bind_member(default.as_str(), module, Some("default"), false, false);
             }
-            for item in c.get(2).into_iter().flat_map(|items| items.as_str().split(',')) {
+            if let Some(namespace) = namespace {
+                bind_member(namespace.as_str(), module, None, true, true);
+            }
+            for item in named
+                .into_iter()
+                .flat_map(|items| items.as_str().split(','))
+            {
                 let (member, local) = names(item);
                 bind_member(
                     local,
-                    &c[4],
+                    module,
                     (local != member).then_some(member),
                     member != "default",
                     false,
@@ -600,7 +641,8 @@ pub(super) fn declarations<'a>(
                 }
             }
         }
-        "js" | "ts" | "jsx" | "tsx" | "ets" | "vue" | "mjs" | "cjs" | "mts" | "cts" => {
+        "js" | "ts" | "jsx" | "tsx" | "ets" | "vue" | "astro" | "svelte" | "mjs" | "cjs"
+        | "mts" | "cts" => {
             for line in lines.filter(|line| line.contains("import") || line.contains("require")) {
                 if let Some(c)=re!(r#"^\s*import\s+.*?\s+from\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]|(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)"#).captures(line){
                     for m in c.iter().skip(1).flatten(){specs.insert(m.as_str().trim().to_owned());}
@@ -806,7 +848,15 @@ pub(super) fn declarations<'a>(
                 "proto" => re!(r#"^\s*import\s+"([^"]+)""#),
                 "rb" => re!(r#"^\s*require(?:_relative)?\s+['"]([^'"]+)['"]"#),
                 "rs" => re!(r"^\s*use\s+([^;]+);"),
-                _ => return (bindings, specs),
+                _ => {
+                    return (
+                        bindings,
+                        ImportSpecs {
+                            names: specs,
+                            lines: import_lines,
+                        },
+                    )
+                }
             };
             for line in lines {
                 if let Some(c) = re.captures(line) {
@@ -815,7 +865,13 @@ pub(super) fn declarations<'a>(
             }
         }
     }
-    (bindings, specs)
+    (
+        bindings,
+        ImportSpecs {
+            names: specs,
+            lines: import_lines,
+        },
+    )
 }
 
 // PHP's namespace scanner expands groups into individual specs. Strip
@@ -832,7 +888,7 @@ pub(super) fn php_function_path(spec: &str) -> Option<&str> {
 pub(super) fn emit_specs(
     f: &File,
     modules: &modules::Modules<'_>,
-    specs: BTreeSet<String>,
+    specs: ImportSpecs,
     emit: &mut dyn FnMut(Relation),
 ) {
     let ext = extension(&f.path).to_ascii_lowercase();
@@ -841,6 +897,7 @@ pub(super) fn emit_specs(
         usings.extend(modules.type_imports.csharp_usings(&f.path));
     }
     let ordinary = specs
+        .names
         .iter()
         .chain(&f.script_sources)
         .map(|s| (s.as_str(), s.as_str()));
@@ -922,7 +979,9 @@ pub(super) fn emit_specs(
             reason if reason.starts_with("PHP namespace import") => "php_namespace_import",
             _ => "import_statement",
         };
-        r.evidence.push(Evidence::new(kind, &f.path, 0, 0, spec));
+        let line = specs.lines.get(spec).copied().unwrap_or(0);
+        r.evidence
+            .push(Evidence::new(kind, &f.path, line, line, spec));
         emit(r);
     }
 }
@@ -930,6 +989,96 @@ pub(super) fn emit_specs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn type_can_be_the_default_import_identifier() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, source) in [
+            ("api.js", "export default class Api { static run() {} }"),
+            (
+                "main.js",
+                "import type from './api';\nexport function start() { type.run(); }",
+            ),
+            ("other.js", "export default class Other { static run() {} }"),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "JavaScript".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.from_id.ends_with("start") {
+                calls.push(r);
+            }
+        });
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(
+            calls[0].to_id.ends_with("api.js:method:Api.run"),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn mixed_imports_bind_in_scripts_and_report_component_lines() {
+        let inv = Inventory {
+            files: vec![File {
+                path: "lib.ts".into(),
+                language: "TypeScript".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let modules = modules::Modules::new(&inv);
+        for (language, suffix) in [
+            ("JavaScript", "js"),
+            ("TypeScript", "ts"),
+            ("Vue", "vue"),
+            ("Astro", "astro"),
+            ("Svelte", "svelte"),
+        ] {
+            let file = File {
+                path: format!("Page.{suffix}"),
+                language: language.into(),
+                ..Default::default()
+            };
+            if language == "TypeScript" {
+                let typed = scan(
+                    &file,
+                    "import type Panel from './lib'\nimport type { Props } from './lib'",
+                    &modules,
+                    &mut |_| {},
+                );
+                assert!(typed.contains_key("Panel") && typed.contains_key("Props"));
+                assert!(!typed.contains_key("type"));
+            }
+            let mut edges = Vec::new();
+            let bindings = scan(
+                &file,
+                "\nimport Panel, { run as execute } from './lib'",
+                &modules,
+                &mut |r| edges.push(r),
+            );
+            assert_eq!(edges.len(), 1);
+            let component = matches!(language, "Astro" | "Svelte");
+            for (local, member) in [("Panel", "default"), ("execute", "run")] {
+                assert!(bindings[local].resolved.contains("lib.ts"));
+                assert_eq!(bindings[local].js_authored_member.as_deref(), Some(member));
+            }
+            assert_eq!(
+                edges[0].evidence[0].start_line,
+                if component { 2 } else { 0 }
+            );
+        }
+    }
+
     #[test]
     fn async_component_bindings_preserve_local_names() {
         let inv = Inventory {

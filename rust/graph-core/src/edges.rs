@@ -37,9 +37,10 @@ mod sql_tables;
 mod swift_exposure;
 mod templates;
 mod type_imports;
+mod verilog;
 mod vue;
 
-fn resolved_call(
+pub(crate) fn resolved_call(
     from: &Symbol,
     to: &Symbol,
     confidence: f64,
@@ -105,13 +106,16 @@ fn stem(path: &str) -> &str {
 fn js_importer(path: &str) -> bool {
     let ext = extension(path);
     [
-        "js", "jsx", "ts", "tsx", "ets", "vue", "mjs", "cjs", "mts", "cts",
+        "js", "jsx", "ts", "tsx", "ets", "vue", "svelte", "astro", "mjs", "cjs", "mts", "cts",
     ]
     .iter()
     .any(|s| ext.eq_ignore_ascii_case(s))
 }
 fn js(language: &str) -> bool {
-    matches!(language, "JavaScript" | "TypeScript" | "Vue")
+    matches!(
+        language,
+        "JavaScript" | "TypeScript" | "Vue" | "Svelte" | "Astro"
+    )
 }
 fn scans(language: &str) -> bool {
     matches!(
@@ -145,6 +149,8 @@ fn scans(language: &str) -> bool {
             | "Swift"
             | "TypeScript"
             | "Vue"
+            | "Svelte"
+            | "Astro"
             | "Zig"
             | "Zsh"
     )
@@ -191,6 +197,10 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    crate::legacy::resolve(inv, emit);
+    crate::dotnet::resolve(inv, emit);
+    crate::fallback::scripts::resolve(inv, emit);
+    verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
     if inv.full {
         markdown::resolve(inv, emit);
@@ -217,7 +227,7 @@ pub fn resolve_masked(
             }
         }
     }
-    use crate::syntax::js_scopes::{Scan, ScopeRequest};
+    use crate::syntax::js_scopes::{ComponentScript, Scan, ScopeRequest};
     let mut exports = Vec::new();
     let mut timed_out = HashSet::new();
     let prepare = |f: &File,
@@ -226,7 +236,7 @@ pub fn resolve_masked(
                    instances: bool,
                    failures: &mut Vec<Diagnostic>,
                    skip_scope: bool,
-                   refs: Option<&mut crate::syntax::js_scopes::VueScript>,
+                   script: Option<ComponentScript<'_>>,
                    bindings: &imports::Bindings<'_>| {
         let mut stores = vue.store_imports(f, bindings);
         let mut tests = (inv.full
@@ -241,7 +251,10 @@ pub fn resolve_masked(
                 )
             }))
         });
-        let collisions = js_calls::collisions(f, bindings);
+        let mut collisions = js_calls::collisions(f, bindings);
+        if let Some(ComponentScript::SvelteInstance(_, declarations)) = &script {
+            collisions.extend(declarations.iter().map(|s| s.name.as_str()));
+        }
         let aliases = inv.full
             && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
             && source.contains("this")
@@ -273,7 +286,7 @@ pub fn resolve_masked(
                 failures,
                 track,
                 tests.as_mut(),
-                refs,
+                script,
             )
         } else {
             None
@@ -288,12 +301,13 @@ pub fn resolve_masked(
     // pass. Build stores, lexical scans and relation evidence at emission.
     let mut deferred = HashMap::new();
     for f in &inv.files {
-        if f.skip {
+        if f.skip || f.svelte_module.is_some() {
             continue;
         }
         let instances = inv.full && Scan::needs_instances(f);
         if !(Scan::needs_namespace(f)
             || Scan::is_jsx(f)
+            || !f.template_tags.is_empty()
             || vue_scripts.contains_key(f.path.as_str()))
         {
             // Ordinary exporters need only cross-file facts now. Stream their
@@ -325,7 +339,9 @@ pub fn resolve_masked(
             instances,
             &mut failures,
             false,
-            vue_scripts.get_mut(f.path.as_str()),
+            vue_scripts
+                .get_mut(f.path.as_str())
+                .map(ComponentScript::Vue),
             &bindings,
         );
         if let Some(mut scan) = scan {
@@ -363,6 +379,7 @@ pub fn resolve_masked(
         }
     }
     let fsharp = fsharp::Project::new(inv);
+    let pascal = crate::pascal::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
         .iter()
@@ -390,21 +407,55 @@ pub fn resolve_masked(
         .collect();
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     let mut pending = flows::Pending::new(inv);
-    for (index_file, f) in inv.files.iter().enumerate() {
-        if index_file > 0 {
+    // Resolve each Svelte script independently. Keep a single file ordinal
+    // for data flows and allocate the two masks only while visiting that file.
+    let files = inv.files.iter().enumerate().flat_map(|(i, file)| {
+        let split = file.svelte_module.is_some();
+        std::iter::once(split)
+            .chain(split.then_some(false))
+            .map(move |module| (i, file, module))
+    });
+    let mut module_bindings: Option<imports::Bindings<'_>> = None;
+    let mut template_imports = Vec::new();
+    for (index_file, original, module) in files {
+        if index_file > 0 && (original.svelte_module.is_none() || module) {
             pending.flush(index_file - 1, emit);
         }
-        if f.skip {
+        if original.skip || matches!(original.language.as_str(), "Verilog" | "SystemVerilog") {
             continue;
         }
-        if f.language == "Apex" {
-            apex.resolve(f, emit);
+        if original.language == "Pascal" {
+            pascal.scan(original, emit);
             continue;
         }
-        if f.language == "PowerShell" {
-            powershell.resolve(f, emit);
+        if original.language == "Apex" {
+            apex.resolve(original, emit);
             continue;
         }
+        if original.language == "PowerShell" {
+            powershell.resolve(original, emit);
+            continue;
+        }
+        let scope = original
+            .svelte_module
+            .as_ref()
+            .map(|range| crate::fallback::components::scope(original, range, module));
+        // The module's top-level callables participate in instance lookup,
+        // but only the module pass scans their bodies or emits their edges.
+        let inherited: Vec<_> = original
+            .svelte_module
+            .as_ref()
+            .filter(|_| !module)
+            .into_iter()
+            .flat_map(|range| {
+                original.symbols.iter().filter(|s| {
+                    range.contains(&s.source_start_byte)
+                        && !s.local
+                        && matches!(s.kind.as_str(), "function" | "class")
+                })
+            })
+            .collect();
+        let f = scope.as_ref().unwrap_or(original);
         let source = edge_source(f);
         if matches!(f.language.as_str(), "Blade" | "Liquid" | "Razor") {
             if f.language == "Razor" {
@@ -413,32 +464,48 @@ pub fn resolve_masked(
             templates.resolve(f, &source, inv.full, emit);
             continue;
         }
-        let (bindings, mut stores, tests) =
-            if let Some((bindings, stores, tests, imports)) = prepared.remove(f.path.as_str()) {
-                imports.into_iter().for_each(&mut *emit);
-                (bindings, stores, tests)
+        let (bindings, mut stores, tests) = if let Some((bindings, stores, tests, imports)) =
+            prepared.remove(f.path.as_str())
+        {
+            imports.into_iter().for_each(&mut *emit);
+            (bindings, stores, tests)
+        } else {
+            let mut bindings = if let Some((bindings, specs)) = deferred.remove(f.path.as_str()) {
+                imports::emit_specs(f, &modules, specs, emit);
+                bindings
             } else {
-                let bindings = if let Some((bindings, specs)) = deferred.remove(f.path.as_str()) {
-                    imports::emit_specs(f, &modules, specs, emit);
-                    bindings
-                } else {
-                    imports::scan(f, &source, &modules, emit)
-                };
-                let (stores, tests, scan) = prepare(
-                    f,
-                    &source,
-                    false,
-                    false,
-                    &mut failures,
-                    timed_out.contains(f.path.as_str()),
-                    None,
-                    &bindings,
-                );
-                if let Some(scan) = scan {
-                    js_scans.insert(f.path.as_str(), scan);
-                }
-                (bindings, stores, tests)
+                imports::scan(f, &source, &modules, emit)
             };
+            if let Some(outer) = module_bindings.take() {
+                for (local, binding) in outer {
+                    bindings.entry(local).or_insert(binding);
+                }
+            }
+            if scope.is_some() {
+                js_scans.remove(original.path.as_str());
+            }
+            let (stores, tests, scan) = prepare(
+                f,
+                &source,
+                scope.is_some(),
+                false,
+                &mut failures,
+                timed_out.contains(f.path.as_str()),
+                scope.as_ref().map(|_| {
+                    if module {
+                        template_imports.clear();
+                        ComponentScript::SvelteModule(&mut template_imports)
+                    } else {
+                        ComponentScript::SvelteInstance(&template_imports, &inherited)
+                    }
+                }),
+                &bindings,
+            );
+            if let Some(scan) = scan {
+                js_scans.insert(original.path.as_str(), scan);
+            }
+            (bindings, stores, tests)
+        };
         let direct = modules.module_calls(f, &global, &source, emit);
         let store = vue.bindings(f);
         if f.language == "F#" {
@@ -455,7 +522,7 @@ pub fn resolve_masked(
         if !scans(&f.language) && !inv.full {
             continue;
         }
-        let file = index(f.symbols.iter());
+        let file = index(f.symbols.iter().chain(inherited));
         let children = f
             .symbols
             .iter()
@@ -546,9 +613,9 @@ pub fn resolve_masked(
         let component = f
             .symbols
             .iter()
-            .find(|s| f.language == "Vue" && s.kind == "component");
+            .find(|s| s.kind == "component" && js(&f.language));
         for (index, from) in f.symbols.iter().enumerate() {
-            if f.language == "Vue"
+            if component.is_some()
                 && matches!(from.kind.as_str(), "document" | "component" | "element")
             {
                 continue;
@@ -770,7 +837,7 @@ pub fn resolve_masked(
             c.scan(f, None, &top, &calls.children, emit);
         } else if scans(&f.language) {
             if inv.full {
-                if let Some(owner) = component {
+                if let Some(owner) = component.filter(|_| f.language == "Vue") {
                     vue::channels(owner, &top, emit);
                 }
                 if let Some(bindings) = &store {
@@ -804,6 +871,11 @@ pub fn resolve_masked(
             signature::extensions(f, &global, emit);
         }
         renders.flush(downstream);
+        if module {
+            // The paired instance is next in the same file. Its own
+            // declarations and imports take precedence over this outer scope.
+            module_bindings = Some(bindings);
+        }
         // Only reopened namespaces are consulted after a file's turn.
         if js(&f.language)
             && js_scans
@@ -1255,6 +1327,85 @@ mod tests {
         }
         inv.full = false;
         assert!(resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn php_trait_scope_timeout_cannot_expose_shadowed_parent_members() {
+        let user = format!(
+            r"<?php namespace App;
+use Good\Actual as Alias;
+class User extends \Other\Base {{
+    use Alias;
+    function own() {{}}
+    function run() {{ $this->hit(); $this->client->work(); $this->own(); }}
+    function bulk() {{ {} }}
+}}",
+            "$x = 1;\n".repeat(2000)
+        );
+        let mut inv = Inventory {
+            full: true,
+            files: vec![
+                file(
+                    "trait.php",
+                    "PHP",
+                    r"<?php namespace Good;
+trait Actual { function hit(){} protected Worker $client; }
+class Worker { function work(){} }",
+                ),
+                file(
+                    "base.php",
+                    "PHP",
+                    r"<?php namespace Other;
+trait Alias { function hit(){} }
+class Wrong { function work(){} }
+class Base { function hit(){} private Wrong $client; }",
+                ),
+                file("user.php", "PHP", &user),
+            ],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty());
+        for timeout in [false, true] {
+            inv.scope_timeout = timeout.then(|| (1, "1µs".into()));
+            let mut edges = Vec::new();
+            let failures = resolve_masked(
+                &inv,
+                &mut |edge| {
+                    if matches!(edge.kind.as_str(), "CALLS" | "INHERITS") {
+                        edges.push((edge.kind, edge.to_id));
+                    }
+                },
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            let mut targets: Vec<_> = edges
+                .iter()
+                .map(|(kind, to)| (kind.as_str(), to.rsplit(':').next().unwrap()))
+                .collect();
+            targets.sort_unstable();
+            if timeout {
+                assert_eq!(targets, [("CALLS", "User.own"), ("INHERITS", "Base")]);
+                assert_eq!(failures.len(), 1);
+                let d = &failures[0];
+                assert_eq!(d.code, "E_PARSE_TIMEOUT");
+                assert_eq!(d.file_path, "user.php");
+                assert_eq!(d.effect_scope, "file");
+                assert!(d.effect_on_semantic_completeness.contains("trait"));
+            } else {
+                assert!(failures.is_empty());
+                assert_eq!(
+                    targets,
+                    [
+                        ("CALLS", "Actual.hit"),
+                        ("CALLS", "User.own"),
+                        ("CALLS", "Worker.work"),
+                        ("INHERITS", "Actual"),
+                        ("INHERITS", "Base")
+                    ]
+                );
+            }
+        }
     }
 
     #[test]
