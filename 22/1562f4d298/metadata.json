@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "221562f4d298",
+  "strategy": "manual-commit",
+  "branch": "codex/3430-templates",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/companion_install_test.go",
+    "internal/sem/rust_engine.go",
+    "rust/graph-core/src/edges/vue/templates.rs",
+    "rust/graph-core/src/fallback/templates.rs",
+    "rust/graph-core/src/fallback/vue.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/22/1562f4d298/0/metadata.json",
+      "transcript": "/22/1562f4d298/0/full.jsonl",
+      "compact_transcript": "/22/1562f4d298/0/transcript.jsonl",
+      "content_hash": "/22/1562f4d298/0/content_hash.txt",
+      "prompt": "/22/1562f4d298/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1540,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 232798,
+    "output_tokens": 230,
+    "api_call_count": 1
+  },
+  "redaction": {
+    "replacements": 435,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 403,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
