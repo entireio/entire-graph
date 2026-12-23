@@ -62,6 +62,27 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
                                 | b"constraint"
                                 | b"and"
                                 | b"or"
+                                | b"not"
+                                | b"when"
+                                | b"then"
+                                | b"else"
+                                | b"case"
+                                | b"add"
+                                | b"alter"
+                                | b"drop"
+                                | b"insert"
+                                | b"exec"
+                                | b"execute"
+                                | b"merge"
+                                | b"using"
+                                | b"return"
+                                | b"output"
+                                | b"having"
+                                | b"all"
+                                | b"database"
+                                | b"use"
+                                | b"trigger"
+                                | b"to"
                         )
                     {
                         continue;
@@ -282,4 +303,29 @@ fn entity(src: &[u8], start: usize, end: usize, kind: &str, name: String) -> Ent
     };
     e.fingerprint = fingerprint(&e, &block);
     e
+}
+
+#[test]
+fn bracket_projection_respects_expression_positions() {
+    for sql in [
+        "EXEC [dbo].[p]",
+        "ALTER TABLE t ADD [c] INT",
+        "CASE WHEN [x] = 1 THEN [y] ELSE [z] END",
+        "NOT [x]",
+        "INSERT [t]",
+    ] {
+        let mut masked = sql.as_bytes().to_vec();
+        prepare(sql.as_bytes(), &mut masked, &mut Vec::new());
+        assert!(!masked.contains(&b'['), "{sql}");
+    }
+    for sql in [
+        "SELECT ARRAY [foo]",
+        "SELECT items [idx]",
+        "SELECT (items) [idx]",
+        "SELECT items[foo] [idx]",
+    ] {
+        let mut masked = sql.as_bytes().to_vec();
+        prepare(sql.as_bytes(), &mut masked, &mut Vec::new());
+        assert_eq!(masked, sql.as_bytes(), "{sql}");
+    }
 }
