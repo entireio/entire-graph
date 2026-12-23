@@ -7,11 +7,11 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct Facts {
     pub imports: Vec<Import>,
     pub sites: Vec<Site>,
-    pub fields: HashMap<String, String>,
+    pub fields: HashMap<String, TypeRef>,
     // Per declaration offset, a duplicate member name has no unique type.
-    pub structs: HashMap<usize, HashMap<String, Option<String>>>,
+    pub structs: HashMap<usize, HashMap<String, Option<TypeRef>>>,
     pub private: HashSet<usize>,
-    pub parameters: HashMap<usize, Vec<String>>,
+    pub parameters: HashMap<usize, Vec<TypeRef>>,
 }
 
 #[derive(Default, Debug)]
@@ -33,13 +33,54 @@ pub(crate) struct Site {
 #[derive(Debug)]
 pub(crate) enum Kind {
     Base,
-    Using(String),
+    Using(TypeRef),
     Modifier,
     Emit(usize),
     Call {
-        local_type: Option<String>,
+        local_type: Option<TypeRef>,
         args: usize,
     },
+}
+
+// A nested mapping consists of an ordered list of keys and a final
+// value type. Parameter and mapping-entry names do not affect identity.
+#[derive(Debug)]
+pub(crate) enum TypeRef {
+    Single(String),
+    Mapping(Vec<String>),
+}
+
+impl TypeRef {
+    pub fn plain(&self) -> Option<&str> {
+        match self {
+            Self::Single(name) => Some(name),
+            Self::Mapping(_) => None,
+        }
+    }
+
+    pub fn parts(&self) -> &[String] {
+        match self {
+            Self::Single(name) => std::slice::from_ref(name),
+            Self::Mapping(parts) => parts,
+        }
+    }
+}
+
+fn type_ref(mut node: Node, src: &[u8]) -> TypeRef {
+    let mut parts = Vec::new();
+    while let (Some(key), Some(value)) = (node.field(b"key_type"), node.field(b"value_type")) {
+        if parts.len() == 16 {
+            return TypeRef::Single(String::new());
+        }
+        parts.push(text(key, src));
+        node = value;
+    }
+    if parts.is_empty() {
+        TypeRef::Single(text(node, src))
+    } else {
+        parts.push(text(node, src));
+        TypeRef::Mapping(parts)
+    }
 }
 
 fn line(node: Node) -> usize {
@@ -142,7 +183,7 @@ fn struct_members(node: Node, src: &[u8], facts: &mut Facts) {
             members
                 .entry(text(name, src))
                 .and_modify(|existing| *existing = None)
-                .or_insert_with(|| Some(text(ty, src)));
+                .or_insert_with(|| Some(type_ref(ty, src)));
         }
     }
 }
@@ -195,7 +236,11 @@ fn callable(node: Node, src: &[u8], facts: &mut Facts) {
         children
             .iter()
             .filter(|n| matches!(n.ty(), b"parameter" | b"event_parameter"))
-            .map(|n| n.field(b"type").map(|ty| text(ty, src)).unwrap_or_default())
+            .map(|n| {
+                n.field(b"type")
+                    .map(|ty| type_ref(ty, src))
+                    .unwrap_or_else(|| TypeRef::Single(String::new()))
+            })
             .collect(),
     );
     collect_sites(node, node.start(), src, facts);
@@ -210,7 +255,7 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
     struct Binding<'a> {
         end: usize,
         id: &'a [u8],
-        previous: Option<&'a [u8]>,
+        previous: Option<Node>,
     }
     let mut locals = HashMap::new();
     let mut bindings = Vec::<Binding>::new();
@@ -243,7 +288,7 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
             b"parameter" | b"variable_declaration" => {
                 if let (Some(id), Some(ty)) = (n.field(b"name"), n.field(b"type")) {
                     let id = id.text(src);
-                    let previous = locals.insert(id, ty.text(src));
+                    let previous = locals.insert(id, ty);
                     bindings.push(Binding { end, id, previous });
                 }
                 continue;
@@ -271,9 +316,9 @@ fn collect_sites(node: Node, owner: usize, src: &[u8], facts: &mut Facts) {
                     continue;
                 };
                 let local_type = match name.split_once('.') {
-                    Some((receiver, _)) => locals
-                        .get(receiver.as_bytes())
-                        .map(|ty| String::from_utf8_lossy(ty).into_owned()),
+                    Some((receiver, _)) => {
+                        locals.get(receiver.as_bytes()).map(|ty| type_ref(*ty, src))
+                    }
                     // Calling a local function pointer is dynamic. Never
                     // resolve it as a method or a same-named free function.
                     None if locals.contains_key(name.as_bytes()) => continue,
@@ -303,7 +348,7 @@ fn using(node: Node, src: &[u8], from: Option<usize>, line_offset: usize) -> Opt
         from,
         line: line(node) + line_offset,
         name: text(lib, src),
-        kind: Kind::Using(text(ty, src)),
+        kind: Kind::Using(type_ref(ty, src)),
     })
 }
 
@@ -330,7 +375,7 @@ fn file_using(parser: &mut Parser, error: Node, src: &[u8]) -> Option<Vec<Site>>
         match n.ty() {
             b"using_directive" => {
                 let site = using(n, &wrapped, None, line(error) - 1)?;
-                if matches!(&site.kind,Kind::Using(ty) if ty=="*") {
+                if matches!(&site.kind,Kind::Using(ty) if ty.plain() == Some("*")) {
                     return None;
                 }
                 directives.push(site);
@@ -418,10 +463,9 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             }
             match member.kind.as_str() {
                 "field" => {
-                    facts.fields.insert(
-                        member.name.clone(),
-                        String::from_utf8_lossy(item.field_type(src)).into_owned(),
-                    );
+                    if let Some(ty) = item.field(b"type") {
+                        facts.fields.insert(member.name.clone(), type_ref(ty, src));
+                    }
                     if let Some(value) = item.field(b"value") {
                         collect_sites(value, item.start(), src, &mut facts);
                     }

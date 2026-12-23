@@ -1,7 +1,7 @@
 //! Resolve only explicit Solidity visibility paths. A unique short name
 //! elsewhere in the repository is not sufficient evidence for a call.
 use super::*;
-use crate::syntax::solidity::{Facts, Import, Kind, Site};
+use crate::syntax::solidity::{Facts, Import, Kind, Site, TypeRef};
 
 struct Scope<'a> {
     file_id: &'a str,
@@ -9,6 +9,7 @@ struct Scope<'a> {
     by_offset: HashMap<usize, &'a Symbol>,
     names: ByName<'a>,
     imports: Vec<(&'a Import, &'a str)>,
+    external: Vec<(&'a Import, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,7 +20,7 @@ enum Access {
 }
 
 struct Extension<'a> {
-    target: &'a str,
+    target: &'a TypeRef,
     library: &'a Symbol,
     owner: Option<&'a Symbol>,
 }
@@ -140,6 +141,7 @@ impl<'a> Scope<'a> {
             by_offset.insert(s.source_start_byte, s);
         }
         let mut imports = Vec::new();
+        let mut external = Vec::new();
         for import in &facts.imports {
             let relative = import.path.starts_with("./") || import.path.starts_with("../");
             let path = modules::clean(if relative { directory(&f.path) } else { "" }, &import.path);
@@ -167,6 +169,7 @@ impl<'a> Scope<'a> {
                 edge.target_kind = "file".into();
                 edge.resolution = "import_resolved".into();
             } else {
+                external.push((import, path));
                 edge.to_id = format!("external:import:{}", import.path);
                 edge.confidence = 0.8;
                 edge.relation_scope = "external".into();
@@ -184,6 +187,7 @@ impl<'a> Scope<'a> {
             by_offset,
             names,
             imports,
+            external,
         }
     }
 
@@ -225,6 +229,20 @@ impl<'a> Scope<'a> {
     }
 }
 
+fn imported_name<'a>(import: &'a Import, local: &'a str) -> Option<&'a str> {
+    if let Some(namespace) = &import.namespace {
+        local.strip_prefix(namespace)?.strip_prefix('.')
+    } else if import.names.is_empty() {
+        Some(local)
+    } else {
+        import
+            .names
+            .iter()
+            .find(|(alias, _)| alias == local)
+            .map(|(_, original)| original.as_str())
+    }
+}
+
 impl<'a> Index<'a> {
     fn visible(
         &self,
@@ -255,20 +273,7 @@ impl<'a> Index<'a> {
                 continue;
             }
             for (import, target) in &scope.imports {
-                let original = if let Some(namespace) = &import.namespace {
-                    local
-                        .strip_prefix(namespace)
-                        .and_then(|s| s.strip_prefix('.'))
-                } else if !import.names.is_empty() {
-                    import
-                        .names
-                        .iter()
-                        .find(|(alias, _)| alias == local)
-                        .map(|(_, name)| name.as_str())
-                } else {
-                    Some(local)
-                };
-                if let Some(original) = original {
+                if let Some(original) = imported_name(import, local) {
                     pending.push((*target, original));
                 }
             }
@@ -354,12 +359,102 @@ impl<'a> Index<'a> {
             return false;
         };
         a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .all(|(a, b)| self.same_parameter(left, right, a.parts(), b.parts()))
+    }
+
+    fn same_parameter(&self, left: &Symbol, right: &Symbol, a: &[String], b: &[String]) -> bool {
+        a.len() == b.len()
             && a.iter().zip(b).all(|(a, b)| {
-                let Some(ty) = self.type_key(&left.file_path, self.owner(left), a) else {
-                    return false;
-                };
-                self.type_key(&right.file_path, self.owner(right), b) == Some(ty)
+                match (
+                    self.type_key(&left.file_path, self.owner(left), a),
+                    self.type_key(&right.file_path, self.owner(right), b),
+                ) {
+                    (Some(a), Some(b)) => a == b,
+                    (None, None) => {
+                        !a.is_empty() && a == b && self.same_unresolved_type(left, right, a)
+                    }
+                    _ => false,
+                }
             })
+    }
+
+    // Function types have no declaration of their own. For
+    // identical spellings, check that their constituent names agree too.
+    fn same_unresolved_type(&self, left: &Symbol, right: &Symbol, ty: &str) -> bool {
+        re!(r"[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*")
+            .find_iter(ty)
+            .all(|token| {
+                let name = token.as_str();
+                if matches!(
+                    name,
+                    "mapping"
+                        | "function"
+                        | "internal"
+                        | "external"
+                        | "pure"
+                        | "view"
+                        | "payable"
+                        | "returns"
+                        | "storage"
+                        | "memory"
+                        | "calldata"
+                ) {
+                    return true;
+                }
+                let key = |s: &Symbol| self.type_key(&s.file_path, self.owner(s), name);
+                match (key(left), key(right)) {
+                    (Some(a), Some(b)) => a == b,
+                    (None, None) => {
+                        self.external_origin(&left.file_path, name)
+                            .is_some_and(|origin| {
+                                Some(origin) == self.external_origin(&right.file_path, name)
+                            })
+                    }
+                    _ => false,
+                }
+            })
+    }
+
+    // A missing dependency is comparable by its import path and original
+    // member name. Re-exports may supply it, but conflicting origins cannot.
+    fn external_origin<'b>(&'b self, path: &'b str, name: &'b str) -> Option<(&'b str, &'b str)> {
+        let mut pending = vec![(path, name)];
+        let mut seen = HashSet::new();
+        let mut origin = None;
+        while let Some((path, local)) = pending.pop() {
+            if !seen.insert((path, local)) {
+                continue;
+            }
+            let scope = self.scopes.get(path)?;
+            if scope
+                .candidates(local, "receiver_type", None)
+                .next()
+                .is_some()
+            {
+                // An unsuccessful lookup in the presence of a declaration
+                // is ambiguous, not a missing external dependency.
+                return None;
+            }
+            for (import, target) in &scope.external {
+                if let Some(name) = imported_name(import, local) {
+                    let pair = (target.as_str(), name);
+                    if origin.is_some_and(|previous| previous != pair) {
+                        return None;
+                    }
+                    origin = Some(pair);
+                }
+            }
+            for (import, target) in &scope.imports {
+                if let Some(name) = imported_name(import, local) {
+                    pending.push((*target, name));
+                }
+            }
+        }
+        // Without an import, only identical names from the same source
+        // unit have a common lexical origin.
+        origin.or(Some((path, name)))
     }
 
     // Compare elementary aliases by their canonical spelling and named
@@ -413,12 +508,12 @@ impl<'a> Index<'a> {
     fn struct_receiver<'b>(
         &'b self,
         mut declared_at: &'b Symbol,
-        mut ty: &'b str,
+        mut ty: &'b TypeRef,
         members: impl Iterator<Item = &'b str>,
-    ) -> Option<&'a Symbol> {
+    ) -> Option<(&'b Symbol, &'b TypeRef)> {
         let mut seen = HashSet::new();
         for member in members {
-            let structure = self.receiver_type(declared_at, ty)?;
+            let structure = self.receiver_type(declared_at, ty.plain()?)?;
             if !seen.insert(structure.id.as_str()) {
                 return None;
             }
@@ -427,11 +522,10 @@ impl<'a> Index<'a> {
                 .structs
                 .get(&structure.source_start_byte)?
                 .get(member)?
-                .as_deref()?;
+                .as_ref()?;
             declared_at = structure;
         }
-        self.receiver_type(declared_at, ty)
-            .filter(|s| matches!(s.kind.as_str(), "interface" | "contract" | "library"))
+        Some((declared_at, ty))
     }
 
     fn target(&self, from: &Symbol, site: &Site) -> Option<&'a Symbol> {
@@ -440,7 +534,7 @@ impl<'a> Index<'a> {
         let (kind, args, local_type) = match &site.kind {
             Kind::Emit(n) => ("event", Some(*n), None),
             Kind::Modifier => ("modifier", None, None),
-            Kind::Call { local_type, args } => ("method", Some(*args), local_type.as_deref()),
+            Kind::Call { local_type, args } => ("method", Some(*args), local_type.as_ref()),
             _ => return None,
         };
         let Some((receiver, name)) = site.name.rsplit_once('.') else {
@@ -473,7 +567,7 @@ impl<'a> Index<'a> {
                 let field = field?;
                 let path = field.file_path.as_str();
                 let ty = self.scopes[path].facts.fields.get(&field.qualified_name)?;
-                Some((field, ty.as_str()))
+                Some((field, ty))
             } else {
                 None
             }
@@ -496,17 +590,23 @@ impl<'a> Index<'a> {
                 args,
             );
         };
-        // A typed root cannot be a namespace. A failed member lookup must
-        // not fall through to import or wildcard extension resolution.
-        if root != receiver {
+        // Preserve the terminal member's declaration scope for both direct
+        // methods and using-for extensions. An unknown path never becomes an
+        // import namespace or a wildcard extension receiver.
+        let (declared_at, ty) = if root != receiver {
             if !matches!(site.kind, Kind::Call { .. }) {
                 return None;
             }
-            let container = self.struct_receiver(declared_at, ty, parts)?;
-            return self.member(container, name, kind, args, Access::Qualified);
-        }
+            self.struct_receiver(declared_at, ty, parts)?
+        } else {
+            (declared_at, ty)
+        };
         let source = declared_at.file_path.as_str();
-        if let Some(container) = self.visible(source, ty, "container", None) {
+        if let Some(container) = ty
+            .plain()
+            .and_then(|name| self.receiver_type(declared_at, name))
+            .filter(|s| matches!(s.kind.as_str(), "interface" | "contract" | "library"))
+        {
             let (matched, target) =
                 self.lookup_member(container, name, kind, args, Access::Qualified);
             if matched {
@@ -522,10 +622,17 @@ impl<'a> Index<'a> {
                 .filter_map(|id| self.extensions.get(id))
                 .flatten()
                 .filter_map(|extension| {
-                    if extension.target != "*" {
-                        let receiver = self.type_key(source, self.owner(declared_at), ty)?;
-                        let target = self.type_key(path, extension.owner, extension.target)?;
-                        if target != receiver {
+                    let wildcard = extension.target.plain() == Some("*");
+                    let parts = ty.parts();
+                    if !wildcard && extension.target.parts().len() != parts.len() {
+                        return None;
+                    }
+                    for (i, part) in parts.iter().enumerate() {
+                        let receiver = self.type_key(source, self.owner(declared_at), part)?;
+                        if !wildcard
+                            && self.type_key(path, extension.owner, &extension.target.parts()[i])?
+                                != receiver
+                        {
                             return None;
                         }
                     }
@@ -1344,6 +1451,193 @@ mod tests {
                     "Child.run CALLS Child.f",
                     "Child.local CALLS Wrong.save",
                     "Child.list CALLS Many.all",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn using_for_matches_struct_members_and_mapping_components_in_scope() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "App.sol",
+                        r#"
+                    import {Base, State} from "./Base.sol";
+                    import {Token as Asset} from "./Api.sol";
+                    import {Token} from "./Other.sol";
+                    library Math { function twice(uint n) internal {} }
+                    library Book {
+                        function save(mapping(address => uint256) storage m) internal {}
+                        function log(mapping(Asset => mapping(uint => Asset)) storage m) internal {}
+                        function read(Asset x) internal {}
+                    }
+                    library Wrong {
+                        function log(mapping(Token => mapping(uint => Asset)) storage m) internal {}
+                        function read(Token x) internal {}
+                    }
+                    contract App is Base {
+                        using Math for uint;
+                        using Book for mapping(address => uint256);
+                        using Book for mapping(Asset => mapping(uint => Asset));
+                        using Book for Asset;
+                        using Wrong for mapping(Token => mapping(uint => Asset));
+                        using Wrong for Token;
+                        function run(State storage local) internal {
+                            state.x.twice();
+                            local.x.twice();
+                            state.token.read();
+                            balances.save();
+                            state.entries.log();
+                            wrong.save();
+                        }
+                    }
+                "#,
+                    ),
+                    source(
+                        "Base.sol",
+                        r#"
+                    import {Token} from "./Api.sol";
+                    struct State {
+                        uint256 x;
+                        Token token;
+                        mapping(Token => mapping(uint256 => Token)) entries;
+                    }
+                    contract Base {
+                        State internal state;
+                        mapping(address user => uint balance) balances;
+                        mapping(uint => address) wrong;
+                    }
+                "#,
+                    ),
+                    source("Api.sol", "interface Token {}"),
+                    source("Other.sol", "interface Token {}"),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "App.run CALLS Math.twice",
+                    "App.run CALLS Math.twice",
+                    "App.run CALLS Book.read",
+                    "App.run CALLS Book.save",
+                    "App.run CALLS Book.log",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn mapping_lookup_stops_at_the_nesting_limit() {
+        for depth in [16, 17] {
+            let ty = format!(
+                "{}uint{}",
+                "mapping(address => ".repeat(depth),
+                ")".repeat(depth)
+            );
+            let code = format!(
+                "library L {{ function save({ty} storage x) internal {{}} }}
+                contract C {{
+                    using L for {ty};
+                    {ty} data;
+                    function run() internal {{ data.save(); }}
+                }}"
+            );
+            let rows = profile_edges(vec![source("Nested.sol", &code)], false);
+            assert_eq!(
+                rows.iter().any(|row| row == "C.run CALLS L.save"),
+                depth == 16
+            );
+        }
+    }
+
+    #[test]
+    fn missing_parameter_types_need_one_consistent_origin() {
+        let rows = profile_edges(
+            vec![source(
+                "Unresolved.sol",
+                r#"
+            import {A as Conflict} from "one.sol";
+            import {B as Conflict} from "two.sol";
+            contract Base {
+                function f(Unknown t) internal virtual {}
+                function g(Conflict t) internal virtual {}
+            }
+            contract Child is Base {
+                function f(Unknown x) internal override {}
+                function g(Conflict x) internal override {}
+                function run(Unknown x, Conflict y) internal { f(x); g(y); }
+            }
+        "#,
+            )],
+            false,
+        );
+        assert_eq!(rows, ["Child.run CALLS Child.f"]);
+    }
+
+    #[test]
+    fn unresolved_override_parameters_require_matching_origins() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "Base.sol",
+                        r#"
+                    import {Token} from "vendor/Api.sol";
+                    import {Request} from "first/Types.sol";
+                    contract Base {
+                        function save(Token t) internal virtual {}
+                        function put(mapping(uint => Token) storage m) internal virtual {}
+                        function invoke(function(uint) internal cb) internal virtual {}
+                        function other(Request r) internal {}
+                        function nested(mapping(uint => Request) storage m) internal {}
+                        function different(function(string memory) internal cb) internal {}
+                    }
+                "#,
+                    ),
+                    source(
+                        "Child.sol",
+                        r#"
+                    import {Base} from "./Base.sol";
+                    import {Token} from "vendor/Api.sol";
+                    import {Request} from "second/Types.sol";
+                    contract Child is Base {
+                        mapping(uint => Token) data;
+                        mapping(uint => Request) requests;
+                        function save(Token x) internal override {}
+                        function put(mapping(uint => Token) storage x) internal override {}
+                        function invoke(function(uint) internal fn) internal override {}
+                        function other(Request x) internal {}
+                        function nested(mapping(uint => Request) storage m) internal {}
+                        function different(function(uint) internal cb) internal {}
+                        function run(Token t, Request r, function(uint) internal cb) internal {
+                            save(t); put(data); invoke(cb);
+                            other(r); nested(requests); different(cb);
+                        }
+                    }
+                "#,
+                    ),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Child.run CALLS Child.save",
+                    "Child.run CALLS Child.put",
+                    "Child.run CALLS Child.invoke",
                 ]
             );
         }
