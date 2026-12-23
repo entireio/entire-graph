@@ -908,6 +908,65 @@ mod tests {
     }
 
     #[test]
+    fn inheritance_arguments_belong_to_the_child_in_both_profiles() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "App.sol",
+                        r#"
+                        import {initial as feed} from "./Inputs.sol";
+                        import "./Helpers.sol" as Helpers;
+                        function seed() pure returns (uint) { return 1; }
+                        contract Base { constructor(uint value) {} }
+                        contract Child is Base(seed()) {}
+                        contract Explicit is Base(Helpers.pack({a: feed(), b: seed()})) {
+                            constructor() { seed(); }
+                        }
+                        contract Body is Base { constructor() Base(seed()) {} }
+                        contract Unresolved is Base(notImported()) {}
+                        "#,
+                    ),
+                    source(
+                        "Inputs.sol",
+                        r#"
+                        function initial() pure returns (uint) { return 2; }
+                        function notImported() pure returns (uint) { return 3; }
+                        "#,
+                    ),
+                    source(
+                        "Helpers.sol",
+                        "function pack(uint a, uint b) pure returns (uint) { return a + b; }",
+                    ),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Child CALLS seed",
+                    "Explicit CALLS pack",
+                    "Explicit CALLS initial",
+                    "Explicit CALLS seed",
+                    "Explicit.constructor CALLS seed",
+                    "Body.constructor CALLS seed",
+                ]
+            );
+            assert_eq!(
+                rows.iter()
+                    .filter(|row| row.ends_with(" INHERITS Base"))
+                    .count(),
+                if full { 4 } else { 0 }
+            );
+        }
+    }
+
+    #[test]
     fn field_initializers_own_calls_in_both_profiles() {
         for full in [false, true] {
             let rows = profile_edges(

@@ -435,17 +435,19 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             }
             continue;
         }
-        for base in node
-            .children()
-            .into_iter()
-            .filter_map(|n| n.field(b"ancestor"))
-        {
+        for specifier in node.children() {
+            let Some(base) = specifier.field(b"ancestor") else {
+                continue;
+            };
             facts.sites.push(Site {
                 from: Some(node.start()),
                 line: line(base),
                 name: text(base, src),
                 kind: Kind::Base,
             });
+            // Header arguments belong to the child. Base calls written in
+            // an explicit constructor are scanned with that constructor.
+            collect_sites(specifier, node.start(), src, &mut facts);
         }
         let Some(body) = node.field(b"body") else {
             continue;
