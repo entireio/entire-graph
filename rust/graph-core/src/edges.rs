@@ -80,6 +80,13 @@ fn stem(path: &str) -> &str {
         &path[..path.len() - ext.len() - 1]
     }
 }
+// Match the host's jsImporterExtension, including uppercase extensions.
+fn js_importer(path: &str) -> bool {
+    let ext = extension(path);
+    ["js", "jsx", "ts", "tsx", "vue"]
+        .iter()
+        .any(|s| ext.eq_ignore_ascii_case(s))
+}
 fn js(language: &str) -> bool {
     matches!(language, "JavaScript" | "TypeScript" | "Vue")
 }
@@ -668,7 +675,7 @@ impl Calls<'_> {
                         }
                         continue;
                     }
-                    if js(lang) {
+                    if js(lang) && !bound.missing_alias {
                         let mut exported = candidates.filter(|s| {
                             resolver::exported(s.signature.trim().as_bytes(), name.as_bytes())
                         });

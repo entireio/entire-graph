@@ -9,7 +9,7 @@ pub(super) struct Maps {
     private: Value,
     imports: Value,
     scopes: Vec<(String, Value)>,
-    paths: BTreeMap<String, String>,
+    paths: BTreeMap<String, Vec<String>>,
     base: Option<String>,
 }
 
@@ -55,6 +55,19 @@ pub(super) fn mapped(map: &Value, spec: &str) -> Option<String> {
     None
 }
 
+fn normalize(dir: &str, s: &str) -> String {
+    let s = s.trim();
+    if s.is_empty() || s.starts_with('/') {
+        return s.trim_start_matches('/').to_owned();
+    }
+    let path = clean(dir, s);
+    if path == ".." || path.starts_with("../") {
+        String::new()
+    } else {
+        path
+    }
+}
+
 impl Maps {
     pub fn new(inv: &Inventory) -> Self {
         let mut maps = Self::default();
@@ -73,52 +86,91 @@ impl Maps {
                     .sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
             }
         }
-        let mut path = "tsconfig.json".to_owned();
+        maps.load_tsconfig(inv);
+        maps
+    }
+
+    fn load_tsconfig(&mut self, inv: &Inventory) {
+        // Visit higher-precedence configs first: child, then parents from
+        // right to left. Shared ancestors and cycles need only one visit.
+        let mut stack = vec!["tsconfig.json".to_owned()];
         let mut seen = HashSet::new();
-        // Visit the child first; an explicitly defined pattern overrides a base.
-        while seen.insert(path.clone()) {
-            let Some(cfg) = read(inv, &path) else { break };
+        let mut aliases = BTreeMap::new();
+        while let Some(path) = stack.pop() {
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let Some(cfg) = read(inv, &path) else {
+                continue;
+            };
             let dir = directory(&path);
             let opts = &cfg["compilerOptions"];
-            let normalize = |s: &str| {
-                if s.starts_with('/') {
-                    s.trim_start_matches('/').to_owned()
-                } else {
-                    clean(dir, s.trim())
-                }
-            };
-            if maps.base.is_none() {
-                maps.base = opts["baseUrl"].as_str().map(normalize)
+            if self.base.is_none() {
+                self.base = opts["baseUrl"]
+                    .as_str()
+                    .map(|s| normalize(dir, if s.is_empty() { "." } else { s }));
             }
             if let Some(paths) = opts["paths"].as_object() {
                 for (pat, targets) in paths {
-                    if let Some(to) = targets
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(normalize)
-                        .find(|s| !s.is_empty() && !s.starts_with("../"))
-                    {
-                        maps.paths.entry(pat.trim().to_owned()).or_insert(to);
+                    if let Some(values) = targets.as_array().filter(|v| !v.is_empty()) {
+                        aliases
+                            .entry(pat.trim().to_owned())
+                            .or_insert_with(|| (dir.to_owned(), values.clone()));
                     }
                 }
             }
-            let Some(parent) = cfg["extends"]
-                .as_str()
-                .filter(|s| s.starts_with("./") || s.starts_with("../"))
-            else {
-                break;
-            };
-            path = clean(dir, parent);
-            if path.starts_with("../") || path == ".." {
-                break;
-            }
-            if extension(&path).is_empty() {
-                path.push_str(".json")
+            let extends = &cfg["extends"];
+            let parents = extends
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_else(|| std::slice::from_ref(extends));
+            for parent in parents.iter().filter_map(Value::as_str) {
+                let parent = parent.trim().trim_matches(['\'', '"']);
+                if !parent.starts_with("./") && !parent.starts_with("../") {
+                    continue;
+                }
+                let mut path = clean(dir, parent);
+                if path.starts_with("../") || path == ".." {
+                    continue;
+                }
+                // A literal file wins even when the name has a dotted stem.
+                if !path.ends_with(".json")
+                    && !super::modules::manifest_sources(inv).any(|(p, _)| p == path)
+                {
+                    path.push_str(".json")
+                }
+                stack.push(path);
             }
         }
-        maps
+        // Resolve aliases only after the effective baseUrl is known.
+        for (pat, (dir, targets)) in aliases {
+            let root = self.base.as_deref().unwrap_or(&dir);
+            let targets: Vec<_> = targets
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| normalize(root, s))
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !targets.is_empty() && !pat.is_empty() {
+                self.paths.insert(pat, targets);
+            }
+        }
+    }
+
+    // Exact aliases win, otherwise use the longest matching prefix.
+    pub(super) fn ts_targets<'a>(&self, spec: &'a str) -> Option<(&str, &[String], &'a str)> {
+        if let Some((pattern, targets)) = self.paths.get_key_value(spec) {
+            return Some((pattern, targets, ""));
+        }
+        self.paths
+            .iter()
+            .filter_map(|(pat, targets)| {
+                let (pre, suf) = pat.split_once('*')?;
+                let rest = spec.strip_prefix(pre)?.strip_suffix(suf)?;
+                Some((pre.len(), pat.as_str(), targets.as_slice(), rest))
+            })
+            .min_by_key(|(len, ..)| std::cmp::Reverse(*len))
+            .map(|(_, pattern, targets, rest)| (pattern, targets, rest))
     }
 
     pub fn resolve(
@@ -126,6 +178,7 @@ impl Maps {
         path: &str,
         spec: &str,
         find: impl Fn(&str) -> Option<usize>,
+        find_file: impl Fn(&str) -> Option<usize>,
     ) -> Option<(usize, f64, &'static str)> {
         let lookup = |target: &str| {
             let item = target
@@ -157,22 +210,24 @@ impl Maps {
         if let Some(i) = mapped(&self.imports, spec).and_then(|s| lookup(&s)) {
             return Some((i, 0.89, "JS/TS import resolved through import map"));
         }
-        for (pat, to) in &self.paths {
-            let value = if let Some((a, b)) = pat.split_once('*') {
-                let Some(rest) = spec.strip_prefix(a).and_then(|s| s.strip_suffix(b)) else {
-                    continue;
-                };
-                to.replacen('*', rest, 1)
-            } else if pat == spec {
-                to.clone()
+        let lookup_ts = |target: &str| {
+            if matches!(
+                extension(target).to_ascii_lowercase().as_str(),
+                "ts" | "tsx"
+            ) {
+                find_file(target)
             } else {
-                continue;
-            };
-            if let Some(i) = lookup(&value) {
-                return Some((i, 0.9, "JS/TS path alias resolved through tsconfig.json"));
+                lookup(target)
+            }
+        };
+        if let Some((_, targets, wildcard)) = self.ts_targets(spec) {
+            for target in targets {
+                if let Some(i) = lookup_ts(&target.replacen('*', wildcard, 1)) {
+                    return Some((i, 0.9, "JS/TS path alias resolved through tsconfig.json"));
+                }
             }
         }
-        let i = lookup(&clean(self.base.as_ref()?, spec))?;
+        let i = lookup_ts(&clean(self.base.as_ref()?, spec))?;
         Some((
             i,
             0.88,
@@ -185,6 +240,36 @@ impl Maps {
 mod tests {
     use super::*;
     use crate::model::File;
+
+    #[test]
+    fn inherited_aliases_choose_exact_then_longest_prefix() {
+        let inv = Inventory {
+            files: vec![
+                File {
+                    path: "tsconfig.json".into(),
+                    content: br#"{"extends":["./tsconfig.base"],"compilerOptions":{"paths":{"@/shared/foo":["foo.ts"]}}}"#.to_vec(),
+                    ..Default::default()
+                },
+                File {
+                    path: "tsconfig.base.json".into(),
+                    content: br#"{"compilerOptions":{"baseUrl":"src","paths":{"@/*":["wide/*"],"@/shared/*.view":["other/*"],"@/shared/*":["local/*"]}}}"#.to_vec(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let maps = Maps::new(&inv);
+        for (spec, expected, rest) in [
+            ("@/shared/foo", "src/foo.ts", ""),
+            ("@/shared/bar", "src/local/*", "bar"),
+            ("@/shared/page.view", "src/local/*", "page.view"),
+            ("@/bar", "src/wide/*", "bar"),
+        ] {
+            let (_, targets, wildcard) = maps.ts_targets(spec).unwrap();
+            assert_eq!(targets, &[expected]);
+            assert_eq!(wildcard, rest);
+        }
+    }
 
     #[test]
     fn non_object_manifests_are_ignored_and_scope_beats_global_imports() {
@@ -209,8 +294,20 @@ mod tests {
         };
         let maps = Maps::new(&inv);
         let locate = |path: &str| ["shared", "src/local"].iter().position(|s| *s == path);
-        assert_eq!(maps.resolve("src/app.ts", "feature", locate).unwrap().0, 1);
-        assert_eq!(maps.resolve("root.ts", "feature", locate).unwrap().0, 0);
-        assert!(maps.resolve("src/app.ts", "#invalid", locate).is_none());
+        assert_eq!(
+            maps.resolve("src/app.ts", "feature", locate, |_| None)
+                .unwrap()
+                .0,
+            1
+        );
+        assert_eq!(
+            maps.resolve("root.ts", "feature", locate, |_| None)
+                .unwrap()
+                .0,
+            0
+        );
+        assert!(maps
+            .resolve("src/app.ts", "#invalid", locate, |_| None)
+            .is_none());
     }
 }
