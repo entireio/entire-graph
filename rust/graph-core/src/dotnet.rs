@@ -63,6 +63,7 @@ struct Index<'a> {
     names: HashMap<String, Option<&'a Symbol>>,
     imports: HashMap<String, Vec<&'a str>>,
     projects: HashMap<String, Option<&'a Symbol>>,
+    vb_roots: HashMap<&'a str, String>,
 }
 
 impl<'a> Index<'a> {
@@ -71,20 +72,36 @@ impl<'a> Index<'a> {
         // Group partial declarations only within the same language and
         // enclosing project. Multiple projects in one folder are ambiguous.
         let mut project_dirs = HashMap::new();
+        let mut roots = HashMap::new();
         for f in inv
             .files
             .iter()
-            .filter(|f| !f.skip && f.language == MSBUILD && !markup::solution(&f.path))
+            .filter(|f| !f.skip && f.language == MSBUILD)
         {
+            let lang = match markup::extension(&f.path).as_str() {
+                "vbproj" => {
+                    if let Ok(parsed) =
+                        markup::scan(&f.path, &String::from_utf8_lossy(&f.content), false)
+                    {
+                        if !parsed.root_namespace.is_empty() {
+                            roots.insert(f.path.as_str(), parsed.root_namespace);
+                        }
+                    }
+                    VB
+                }
+                "csproj" => "C#",
+                _ => continue,
+            };
             let dir = std::path::Path::new(&f.path)
                 .parent()
                 .unwrap_or_else(|| std::path::Path::new(""));
             project_dirs
-                .entry(dir)
+                .entry((dir, lang))
                 .and_modify(|p| *p = None)
                 .or_insert(Some(f.path.as_str()));
         }
         let mut partials = HashSet::new();
+        let mut vb_types = HashMap::<_, Vec<&Symbol>>::new();
         let needs_types = inv
             .files
             .iter()
@@ -102,13 +119,19 @@ impl<'a> Index<'a> {
             if !needs_types || !matches!(file.language.as_str(), VB | "C#") {
                 continue;
             }
-            // Existing C# IDs omit namespace prefixes. Qualify only our
-            // private lookup keys, leaving C# symbols and IDs unchanged.
+            // Both source languages expose lexical names. Apply project or
+            // namespace prefixes to private lookups only, never symbol IDs.
             let project = std::path::Path::new(&file.path)
                 .ancestors()
                 .skip(1)
-                .find_map(|dir| project_dirs.get(dir).copied())
+                .find_map(|dir| project_dirs.get(&(dir, file.language.as_str())).copied())
                 .unwrap_or(Some(""));
+            let root = project
+                .and_then(|p| roots.get(p))
+                .map_or("", String::as_str);
+            if !root.is_empty() {
+                idx.vb_roots.insert(&file.path, root.to_owned());
+            }
             let source = String::from_utf8_lossy(&file.content);
             // Track file-scoped and nested namespaces at each symbol's
             // byte offset. Braces in comments and literals do not end a scope.
@@ -140,7 +163,11 @@ impl<'a> Index<'a> {
                         }
                     }
                 }
-                let key = qualify(&prefix, &s.qualified_name).to_lowercase();
+                let key = if file.language == VB {
+                    vb::compiled_name(root, &s.qualified_name)
+                } else {
+                    qualify(&prefix, &s.qualified_name).to_lowercase()
+                };
                 let owner = key.rsplit_once('.').map_or("", |p| p.0);
                 match s.kind.as_str() {
                     "class" | "interface" | "struct" | "enum" | "module" => {
@@ -166,22 +193,37 @@ impl<'a> Index<'a> {
                     }
                     _ => continue,
                 }
-                // Keep the first declaration as the representative. Still index
-                // every part's methods and import paths. Never merge overloads.
-                if s.kind == "class"
-                    && project.is_some()
-                    && re!(r"(?i)\bpartial\b.*\bclass\b").is_match(&s.signature)
-                {
-                    let name = if file.language == VB {
-                        key.clone()
-                    } else {
-                        qualify(&prefix, &s.qualified_name)
-                    };
-                    if !partials.insert((project, file.language.as_str(), name)) {
+                // VB allows just one declaration to carry Partial, even if
+                // that declaration comes last. Decide after seeing all parts.
+                if let Some(project) = project {
+                    if file.language == VB
+                        && matches!(s.kind.as_str(), "class" | "struct" | "interface")
+                    {
+                        vb_types
+                            .entry((project, s.kind.as_str(), key))
+                            .or_default()
+                            .push(s);
+                        continue;
+                    }
+                    if s.kind == "class"
+                        && re!(r"(?i)\bpartial\b.*\bclass\b").is_match(&s.signature)
+                        && !partials.insert((project, qualify(&prefix, &s.qualified_name)))
+                    {
                         continue;
                     }
                 }
                 idx.insert(key, s);
+            }
+        }
+        for ((_, _, key), parts) in vb_types {
+            if parts.len() > 1
+                && !parts.iter().any(|s| {
+                    re!(r"(?i)\bpartial\b.*\b(class|structure|interface)\b").is_match(&s.signature)
+                })
+            {
+                idx.names.insert(key, None);
+            } else {
+                idx.insert(key, parts[0]);
             }
         }
         idx

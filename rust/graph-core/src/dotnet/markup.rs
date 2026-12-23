@@ -1,7 +1,7 @@
 use super::*;
 use quick_xml::{events::Event, name::ResolveResult, NsReader};
 
-fn extension(path: &str) -> String {
+pub(super) fn extension(path: &str) -> String {
     path.rsplit_once('.')
         .map_or("", |p| p.1)
         .to_ascii_lowercase()
@@ -32,6 +32,7 @@ fn project_path(path: &str, reference: &str) -> Option<String> {
 
 #[derive(Default)]
 pub(super) struct Markup {
+    pub(super) root_namespace: String,
     class: Option<String>,
     types: Vec<(usize, String)>,
     handlers: Vec<(usize, String)>,
@@ -66,6 +67,8 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
     let mut xml = NsReader::from_str(text);
     let mut depth = 0usize;
     let mut root = false;
+    let mut property_group = false;
+    let mut ambiguous_root = false;
     let mut line = 1;
     let mut offset = 0;
     loop {
@@ -114,9 +117,11 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
                 out.types.push((line, q));
             }
         }
+        let mut conditional = false;
         for attr in element.attributes() {
             let attr = attr.map_err(|e| e.to_string())?;
             let key = std::str::from_utf8(attr.key.as_ref()).map_err(|e| e.to_string())?;
+            conditional |= key.eq_ignore_ascii_case("Condition");
             let value = attr
                 .unescape_value_with(quick_xml::escape::resolve_predefined_entity)
                 .map_err(|e| e.to_string())?;
@@ -141,10 +146,35 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
                 out.projects.push((line, value.into()));
             }
         }
+        // Only a literal project property can safely qualify VB names.
+        // Never evaluate build conditions or property expressions.
+        if ext == "vbproj" {
+            if depth == 1 {
+                property_group = name.eq_ignore_ascii_case("PropertyGroup") && !conditional;
+            }
+            if name.eq_ignore_ascii_case("RootNamespace") {
+                if depth != 2 || !property_group || conditional || !open {
+                    ambiguous_root = true;
+                } else {
+                    let raw = xml.read_text(element.name()).map_err(|e| e.to_string())?;
+                    let value = raw.trim().to_lowercase();
+                    if !re!(r"^[\p{L}_]\w*(?:\.[\p{L}_]\w*)*$").is_match(&value)
+                        || (!out.root_namespace.is_empty() && out.root_namespace != value)
+                    {
+                        ambiguous_root = true;
+                    }
+                    out.root_namespace = value;
+                    continue; // read_text consumed the matching end tag.
+                }
+            }
+        }
         depth += usize::from(open);
     }
     if !root || depth != 0 {
         return Err("missing or incomplete XML root".into());
+    }
+    if ambiguous_root {
+        out.root_namespace.clear();
     }
     Ok(out)
 }

@@ -102,8 +102,11 @@ companion passes the executable checks. The default Go engine inventories
 VB.NET declarations include modules, classes, structures, interfaces, enums,
 methods and properties. The structural scanner follows Imports, Inherits,
 Implements and calls to VB.NET and C# declarations in the repository.
-It leaves ambiguous overloads unresolved. Use the full profile for
-inheritance and type edges.
+For VB.NET files, the scanner uses a literal, unconditional `RootNamespace`
+from the nearest directory with a single `.vbproj`. An explicit
+`Namespace Global.X` bypasses that prefix. The prefix affects lookups only,
+so public symbol names and IDs stay stable. The scanner leaves ambiguous
+overloads unresolved. Use the full profile for inheritance and type edges.
 
 XAML links `x:Class` and local element types to classes with `USES_TYPE`.
 Event attributes produce `CALLS` when their values name unique methods

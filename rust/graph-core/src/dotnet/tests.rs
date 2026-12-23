@@ -348,3 +348,199 @@ fn xaml_keeps_distinct_projects_and_non_partial_classes_ambiguous() {
         assert!(edges.is_empty(), "{edges:?}");
     }
 }
+
+#[test]
+fn vb_accessor_attributes_preserve_property_and_later_members() {
+    let (inv, edges) = scan(&[(
+        "View.vb",
+        VB,
+        r#"Class View
+    Public ReadOnly Property Answer As Integer
+        <DebuggerStepThrough>
+        <DebuggerHidden>
+        Get
+            Return Compute()
+        End Get
+    End Property
+    Public Property Name As String
+        <DebuggerStepThrough> Get
+            Return ""
+        End Get
+        Private Set(value As String)
+        End Set
+    End Property
+    Public Property Auto As String
+    <DebuggerHidden>
+    Function Compute() As Integer
+        Return 42
+    End Function
+End Class"#,
+    )]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let members: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .filter(|s| matches!(s.kind.as_str(), "method" | "property"))
+        .map(|s| (s.name.as_str(), s.start_line, s.end_line, s.bodyless))
+        .collect();
+    assert_eq!(
+        members,
+        [
+            ("Answer", 2, 8, false),
+            ("Name", 9, 15, false),
+            ("Auto", 16, 16, true),
+            ("Compute", 18, 20, false)
+        ]
+    );
+    assert!(edges.iter().any(|e| e.kind == "CALLS"
+        && e.from_id.ends_with("View.Answer")
+        && e.to_id.ends_with("View.Compute")));
+}
+
+#[test]
+fn vb_single_partial_modifier_merges_project_types_in_both_orders() {
+    let ordinary = (
+        "ui/View.vb",
+        VB,
+        "Public Class View
+    Sub Loaded()
+    End Sub
+End Class
+Public Interface IView
+End Interface",
+    );
+    let designer = (
+        "ui/View.Designer.vb",
+        VB,
+        "Partial Class View\nEnd Class\nPartial Interface IView\nEnd Interface",
+    );
+    let project =
+        "<Project><PropertyGroup><RootNamespace>App</RootNamespace></PropertyGroup></Project>";
+    let page = "Class Page
+    Inherits View
+    Implements IView
+    Sub Run()
+        Dim v As New View()
+        v.Loaded()
+    End Sub
+End Class";
+    let client = "Imports App
+Module UseView
+    Sub Open()
+        Dim v As New View()
+    End Sub
+End Module";
+    for parts in [[ordinary, designer], [designer, ordinary]] {
+        let (inv, edges) = scan(&[
+            parts[0],
+            parts[1],
+            ("ui/App.vbproj", MSBUILD, project),
+            ("ui/Pages/Page.vb", VB, page),
+            (
+                "ui/View.xaml",
+                "XAML",
+                r#"<Window x:Class="App.View" Loaded="Loaded"/>"#,
+            ),
+            ("client/Use.vb", VB, client),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for (from, kind, to) in [
+            ("class:Page", "EXTENDS", "class:View"),
+            ("class:Page", "IMPLEMENTS", "interface:IView"),
+            ("method:Page.Run", "CONSTRUCTS", "class:View"),
+            ("method:Page.Run", "CALLS", "method:View.Loaded"),
+            ("document:View", "USES_TYPE", "class:View"),
+            ("document:View", "CALLS", "method:View.Loaded"),
+            ("file:client/Use.vb", "IMPORTS", "file:ui/View.vb"),
+            ("method:UseView.Open", "CONSTRUCTS", "class:View"),
+        ] {
+            assert!(
+                edges
+                    .iter()
+                    .any(|e| e.from_id.ends_with(from) && e.kind == kind && e.to_id.ends_with(to)),
+                "missing {from} {kind} {to}: {edges:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn vb_root_namespaces_follow_project_boundaries_and_global_escape() {
+    let app =
+        "<Project><PropertyGroup><RootNamespace>Demo.App</RootNamespace></PropertyGroup></Project>";
+    let lib =
+        "<Project><PropertyGroup><RootNamespace>Library</RootNamespace></PropertyGroup></Project>";
+    let source = "Namespace Views
+    Class Panel
+    End Class
+End Namespace
+Namespace Global.Shared
+    Class Icon
+    End Class
+End Namespace";
+    let window = r#"<Window xmlns:ui="clr-namespace:Demo.App.Views"
+        xmlns:g="clr-namespace:Shared" xmlns:l="clr-namespace:Library"
+        xmlns:a="clr-namespace:Demo.App">
+        <ui:Panel/><g:Icon/><l:Child/><a:Child/>
+    </Window>"#;
+    let (inv, edges) = scan(&[
+        ("app/App.vbproj", MSBUILD, app),
+        ("app/Other.csproj", MSBUILD, "<Project />"),
+        ("app/Views.vb", VB, source),
+        ("app/lib/Lib.vbproj", MSBUILD, lib),
+        ("app/lib/Child.vb", VB, "Class Child\nEnd Class"),
+        ("Window.xaml", "XAML", window),
+    ]);
+    assert!(inv.failures.is_empty());
+    let names: Vec<_> = edges
+        .iter()
+        .map(|e| e.evidence[0].detail.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["Demo.App.Views.Panel", "Shared.Icon", "Library.Child"]
+    );
+}
+
+#[test]
+fn vb_does_not_guess_ambiguous_or_dynamic_root_namespaces() {
+    for (property, second) in [
+        ("<RootNamespace>App</RootNamespace>", true),
+        ("<RootNamespace>$(Name)</RootNamespace>", false),
+        ("<RootNamespace Condition='test'>App</RootNamespace>", false),
+        (
+            "<RootNamespace>App</RootNamespace><RootNamespace>Other</RootNamespace>",
+            false,
+        ),
+    ] {
+        let project = format!("<Project><PropertyGroup>{property}</PropertyGroup></Project>");
+        let mut files = vec![
+            ("A.vbproj", MSBUILD, project.as_str()),
+            ("View.vb", VB, "Class View\nEnd Class"),
+            ("View.xaml", "XAML", r#"<Window x:Class="App.View"/>"#),
+        ];
+        if second {
+            files.push(("B.vbproj", MSBUILD, "<Project />"));
+        }
+        let (inv, edges) = scan(&files);
+        assert!(inv.failures.is_empty());
+        assert!(edges.is_empty(), "{edges:?}");
+    }
+}
+
+#[test]
+fn vb_partial_types_do_not_merge_across_projects_or_without_partial() {
+    let ordinary = "Public Class View\nEnd Class";
+    let partial = "Partial Class View\nEnd Class";
+    for (path, source) in [("other/View.vb", partial), ("ui/Other.vb", ordinary)] {
+        let (inv, edges) = scan(&[
+            ("ui/App.vbproj", MSBUILD, "<Project/>"),
+            ("other/Other.vbproj", MSBUILD, "<Project/>"),
+            ("ui/View.vb", VB, ordinary),
+            (path, VB, source),
+            ("ui/View.xaml", "XAML", r#"<Window x:Class="View"/>"#),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert!(edges.is_empty(), "{edges:?}");
+    }
+}

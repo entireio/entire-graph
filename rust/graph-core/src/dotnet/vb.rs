@@ -146,11 +146,17 @@ pub(super) fn declarations(text: &str, entities: &mut Vec<Entity>) -> Result<(),
             .rev()
             .find_map(|(_, index)| index.map(|i| &entities[i]));
         let name = qualify(owner.map_or("", |s| &s.name), &cap[2]);
+        // Accessor attributes can precede Get/Set on their own lines
+        // or share the declaration line with an access modifier.
         let auto = kind == "property"
-            && !statements.get(i + 1).is_some_and(|s| {
-                re!(r"(?i)^(?:(?:private|public|friend|protected)\s+)*(?:get|set)\b")
+            && !statements[i + 1..]
+                .iter()
+                .find(|s| !re!(r"^(?:<[^>]+>\s*)+$").is_match(&s.code))
+                .is_some_and(|s| {
+                    re!(r"(?ix) ^(?:<[^>]+>\s*)*
+                        (?:(?:private|public|friend|protected)\s+)*(?:get|set)\b")
                     .is_match(&s.code)
-            });
+                });
         let bodyless = matches!(kind, "method" | "property")
             && (auto
                 || owner.is_some_and(|s| s.kind == "interface")
@@ -181,6 +187,16 @@ pub(super) fn declarations(text: &str, entities: &mut Vec<Entity>) -> Result<(),
     match stack.last() {
         Some((name, _)) => Err(format!("missing End {name}")),
         None => Ok(()),
+    }
+}
+
+// Project namespaces affect resolution, never public names or compound IDs.
+// An explicit Namespace Global.X opts out of the implicit project prefix.
+pub(super) fn compiled_name(root: &str, name: &str) -> String {
+    let name = name.to_lowercase();
+    match name.strip_prefix("global.") {
+        Some(explicit) => explicit.to_owned(),
+        None => qualify(root, &name),
     }
 }
 
@@ -240,6 +256,10 @@ impl Scope {
 pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
     let file = edges.file;
     let mut scope = Scope::default();
+    let root = idx
+        .vb_roots
+        .get(file.path.as_str())
+        .map_or("", String::as_str);
     let mut symbols = file
         .symbols
         .iter()
@@ -253,7 +273,13 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
                 let (alias, name) = import
                     .split_once('=')
                     .map_or((None, import), |(a, b)| (Some(a.trim()), b));
-                let name = name.trim().trim_start_matches("global.");
+                let name = name.trim();
+                let rooted = compiled_name(root, name);
+                let name = if idx.imports.contains_key(&rooted) {
+                    rooted.as_str()
+                } else {
+                    name.trim_start_matches("global.")
+                };
                 if let Some(alias) = alias {
                     scope.aliases.insert(alias.into(), name.into());
                 } else {
@@ -290,11 +316,8 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
         let Some(&from) = stack.last() else {
             continue;
         };
-        let owner = from
-            .qualified_name
-            .rsplit_once('.')
-            .map_or("", |p| p.0)
-            .to_lowercase();
+        let compiled = compiled_name(root, &from.qualified_name);
+        let owner = compiled.rsplit_once('.').map_or("", |p| p.0);
         if matches!(from.kind.as_str(), "class" | "interface" | "struct") {
             if let Some(cap) = re!(r"^(inherits|implements)\s+(.+)$").captures(&code) {
                 let kind = if &cap[1] == "inherits" {
@@ -305,7 +328,7 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
                 for item in cap[2].split(',') {
                     let name = item.trim().split(['(', ' ']).next().unwrap_or("");
                     if let Some(to) = scope
-                        .lookup(idx, &owner, name)
+                        .lookup(idx, owner, name)
                         .filter(|s| matches!(s.kind.as_str(), "class" | "interface"))
                     {
                         edges.add(
@@ -339,7 +362,7 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
             let args = args.trim_start();
             if !args.starts_with(['(', '=']) && !re!(r"^(?:[+\-*/\\^&]|<<|>>)=").is_match(args) {
                 if let Some(to) = scope
-                    .lookup(idx, &owner, name)
+                    .lookup(idx, owner, name)
                     .filter(|s| s.kind == "method")
                 {
                     edges.add(
@@ -363,7 +386,7 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
             {
                 continue;
             }
-            let Some(to) = scope.lookup(idx, &owner, name) else {
+            let Some(to) = scope.lookup(idx, owner, name) else {
                 continue;
             };
             let kind = match (construct, to.kind.as_str()) {
