@@ -300,27 +300,15 @@ impl<'a> Index<'a> {
                 let root = spelling.split('.').next().unwrap();
                 let mut binding = bindings.and_then(|b| b.get(root));
                 let mut local = None;
-                let imported;
+                let mut imported = None;
                 if file.language == "Python" && (binding.is_some() || root != spelling) {
                     match scoped.get(i).copied().flatten() {
-                        Some(Binding::Import((member, module))) => {
-                            if root == spelling {
-                                leaf = member;
-                                imported = imports::Binding::python(module, member);
-                            } else {
-                                let sep = if module.ends_with('.') { "" } else { "." };
-                                imported =
-                                    imports::Binding::python(&format!("{module}{sep}{member}"), "");
-                            }
-                            binding = Some(&imported);
-                        }
-                        Some(Binding::Module(module)) if root != spelling => {
-                            let prefix = spelling.rsplit_once('.').unwrap().0;
-                            imported = imports::Binding::python(
-                                &format!("{module}{}", &prefix[root.len()..]),
-                                "",
-                            );
-                            binding = Some(&imported);
+                        Some(visible @ (Binding::Import(_) | Binding::Module(_))) => {
+                            imported = visible.imported_type(&spelling);
+                            let Some((_, member)) = &imported else {
+                                continue;
+                            };
+                            leaf = last_segment(member);
                         }
                         Some(Binding::Class(line)) => {
                             local = Some(line);
@@ -341,8 +329,11 @@ impl<'a> Index<'a> {
                             s.file_path == from.file_path && s.relation_start() == line
                         })
                 });
-                let choice =
-                    type_imports.choose(file, Some(from), &spelling, binding, candidates.clone());
+                let choice = if let Some((module, member)) = &imported {
+                    type_imports.python_type(file, module, member, candidates.clone())
+                } else {
+                    type_imports.choose(file, Some(from), &spelling, binding, candidates.clone())
+                };
                 if matches!(choice, type_imports::Choice::Blocked)
                     && candidates.clone().next().is_some()
                 {

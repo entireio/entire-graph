@@ -105,6 +105,57 @@ fn local_class_line(
     })
 }
 
+// Keep the module separate from the attributes read through the imported
+// name. An attribute may be a submodule or a class in the original module.
+impl<'a> Binding<'a> {
+    pub(crate) fn imported_type(self, spelling: &str) -> Option<(&'a str, String)> {
+        let root = spelling.split('.').next()?;
+        match self {
+            Binding::Import((name, module)) => {
+                Some((module, format!("{name}{}", &spelling[root.len()..])))
+            }
+            Binding::Module(module) => Some((module, spelling.split_once('.')?.1.to_owned())),
+            _ => None,
+        }
+    }
+}
+
+// Class frames follow their parents, so adding only final bindings below
+// an exported owner excludes function locals and rebound classes.
+pub(crate) fn exported_classes(source: &str, symbols: &[Symbol]) -> HashMap<String, usize> {
+    walk(source, symbols, |walker, malformed| {
+        if malformed {
+            return HashMap::new();
+        }
+        let mut paths = HashMap::new();
+        let mut exports = HashMap::new();
+        for (i, frame) in walker.frames.iter().enumerate() {
+            let (Some((name, _)), Some(parent)) = (frame.class_name, frame.parent) else {
+                continue;
+            };
+            let latest = walker.frames[parent]
+                .bindings
+                .get(name)
+                .and_then(|sites| sites.iter().rev().find(|(at, _)| *at != usize::MAX));
+            if frame.conditional_class
+                || !matches!(latest, Some((_, Binding::Class(line))) if *line == frame.class_line)
+            {
+                continue;
+            }
+            let path = if parent == 0 {
+                name.to_owned()
+            } else if let Some(owner) = paths.get(&parent) {
+                format!("{owner}.{name}")
+            } else {
+                continue;
+            };
+            paths.insert(i, path.clone());
+            exports.insert(path, frame.class_line);
+        }
+        exports
+    })
+}
+
 // Base expressions are evaluated before entering the class body. Keep
 // just the binding for each queried header during hierarchy construction.
 pub(crate) fn base_bindings<'a, 'b>(
@@ -182,27 +233,17 @@ pub(crate) fn annotations(
                 if !imported(root) && (!spelling.contains('.') || (visible.is_none() && generic)) {
                     continue;
                 }
-                let annotation = match (visible, spelling.rsplit_once('.')) {
-                    (Some(Binding::Import((member, module))), None) => Annotation::Imported {
-                        member: member.to_owned(),
-                        module: module.to_owned(),
-                    },
-                    (Some(Binding::Module(module)), Some((prefix, member))) => {
-                        Annotation::Imported {
-                            member: member.to_owned(),
-                            module: format!("{module}{}", &prefix[root.len()..]),
-                        }
-                    }
-                    (Some(Binding::Import((name, module))), Some((prefix, member))) => {
-                        let sep = if module.ends_with('.') { "" } else { "." };
-                        Annotation::Imported {
-                            member: member.to_owned(),
-                            module: format!("{module}{sep}{name}{}", &prefix[root.len()..]),
-                        }
-                    }
-                    (Some(Binding::Class(line)), _) => local_class_line(&classes, line, &spelling)
+                let annotation = match visible {
+                    Some(Binding::Class(line)) => local_class_line(&classes, line, &spelling)
                         .map_or(Annotation::Blocked, Annotation::Local),
-                    _ => Annotation::Blocked,
+                    other => other
+                        .and_then(|binding| binding.imported_type(&spelling))
+                        .map_or(Annotation::Blocked, |(module, member)| {
+                            Annotation::Imported {
+                                module: module.to_owned(),
+                                member,
+                            }
+                        }),
                 };
                 out.entry(from.id.clone())
                     .or_default()
@@ -796,9 +837,9 @@ impl<'a> Walker<'a> {
             }
             let owner = self.frames[scope].owner;
             let children = n.children();
-            // In source order, remember the active conditional region of
-            // each class suite. Nested class bodies have their own frames.
-            if self.frames[scope].kind == Kind::Class
+            // Each module and class suite tracks its own active conditional
+            // region. The last syntactic branch need not provide the class.
+            if matches!(self.frames[scope].kind, Kind::Class | Kind::Module)
                 && matches!(
                     n.ty(),
                     b"if_statement"
