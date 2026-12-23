@@ -384,8 +384,11 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 	failures := newRiskFailureScope(snapshot, diff.Warnings)
 	for _, item := range changes {
 		entry := buildRiskEntry(snapshot, item, readSource, evidenceAvailable, evidenceLimitation)
-		if entry.Level != riskNotAssessed && evidenceAvailable {
-			if files := failures.applicableTo(item.path, item.language); len(files) > 0 {
+		// Scope the failures even without evidence, so the report does not
+		// call them repository-wide; the entry's own limitation already says
+		// that no graph evidence was used.
+		if entry.Level != riskNotAssessed {
+			if files := failures.applicableTo(item.path, item.language); len(files) > 0 && evidenceAvailable {
 				entry.Limitations = append(entry.Limitations, riskEntryFailureLimitation(files))
 			}
 		}
@@ -543,6 +546,11 @@ func newRiskFailureScope(snapshot sem.ProviderSnapshot, diffWarnings []sem.Provi
 	for _, symbol := range snapshot.Symbols {
 		pathByID[symbol.ID] = filepath.ToSlash(symbol.FilePath)
 	}
+	for _, external := range snapshot.Externals {
+		if external.FilePath != "" {
+			pathByID[external.ID] = filepath.ToSlash(external.FilePath)
+		}
+	}
 	for _, relation := range snapshot.Relations {
 		from, to := pathByID[relation.FromID], pathByID[relation.ToID]
 		if from == "" || to == "" || from == to || !failed[from] && !failed[to] {
@@ -620,7 +628,7 @@ func (scope *riskFailureScope) report(report *riskReport) {
 	report.PartialFailuresOmitted = len(scope.listed) - len(shown)
 	if len(scope.applied) > 0 {
 		report.PartialFailureScope = "entities"
-		report.Limitations = append(report.Limitations, fmt.Sprintf("the graph could not fully read %d file%s (listed under PARTIAL FAILURES or WARNINGS); the entities whose callers or consumers they can hold say so", len(scope.failures), plural(len(scope.failures))))
+		report.Limitations = append(report.Limitations, fmt.Sprintf("the graph could not fully read %d file%s (listed under PARTIAL FAILURES or WARNINGS); some can hold callers or consumers of the changed entities", len(scope.failures), plural(len(scope.failures))))
 		return
 	}
 	report.PartialFailureScope = "repository"

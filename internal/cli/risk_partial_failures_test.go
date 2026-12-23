@@ -210,3 +210,42 @@ func TestSnapshotLeanHeaderSaysTotalsAreInTheSummary(t *testing.T) {
 		t.Fatalf("merged header totals_in_summary=%v failures=%v", snapshot.Header.TotalsInSummary, snapshot.Header.PartialFailures)
 	}
 }
+
+// With evidence omitted (a --head that is not the checkout) the failures are
+// still scoped, so a same-language failure is not called repository-wide.
+func TestRiskPartialFailureScopeWithoutEvidence(t *testing.T) {
+	diff := sem.Result{Files: []sem.FileChange{{Path: "lib.c", Language: "C", Changes: []sem.EntityChange{{Name: "helper", Kind: "function", Type: "body_changed"}}}}}
+	snapshot := sem.ProviderSnapshot{Files: []sem.FileRecord{
+		{ID: "f:lib.c", Path: "lib.c", Language: "C"},
+		{ID: "f:broken.c", Path: "broken.c", Language: "C"},
+	}}
+	snapshot.Header.PartialFailures = []sem.PartialFailure{{Code: "E_PARSE_ERROR", FilePath: "broken.c"}}
+	report := buildRiskReport(diff, snapshot, riskFlags{MaxEntities: defaultRiskMaxEntities}, nil, false, "graph evidence was omitted because the requested --head is not the current committed checkout")
+	if report.PartialFailureScope != "entities" {
+		t.Fatalf("scope = %q, want entities", report.PartialFailureScope)
+	}
+	var out bytes.Buffer
+	if err := writeRiskText(&out, report); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "repository-wide") {
+		t.Fatalf("text calls a same-language failure repository-wide:\n%s", out.String())
+	}
+}
+
+// A relation to an external endpoint recorded in the failed file joins it to
+// the entity's file too.
+func TestRiskPartialFailureRelatedThroughExternalEndpoint(t *testing.T) {
+	snapshot := sem.ProviderSnapshot{
+		Files: []sem.FileRecord{
+			{ID: "f:main.go", Path: "main.go", Language: "Go"},
+			{ID: "f:gen.py", Path: "gen.py", Language: "Python"},
+		},
+		Externals: []sem.ExternalRecord{{ID: "external:symbol:gen", FilePath: "gen.py"}},
+		Relations: []sem.RelationRecord{{Type: "CALLS", FromID: "f:main.go", ToID: "external:symbol:gen"}},
+	}
+	snapshot.Header.PartialFailures = []sem.PartialFailure{{Code: "E_PARSE_ERROR", FilePath: "gen.py"}}
+	if files := newRiskFailureScope(snapshot, nil).applicableTo("main.go", "Go"); len(files) != 1 {
+		t.Fatalf("external-endpoint relation applied as %v", files)
+	}
+}
