@@ -30,7 +30,8 @@ edges `type_inferred` and omits a Rust method call when the returned receiver
 is unknown and the only evidence is a unique method name. The Go engine keeps
 its existing behavior. Inspect differences against the
 [receiver fixtures](../rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs)
-and `TestRustTokioStyleBlockingSpawnEdges` in the Go host suite. Worker-order tests compare complete Rust streams against the checked-in fixtures.
+and the host tests `TestTypeScriptAbstractBaseMethodNeighborhood` and
+`TestRustTokioStyleBlockingSpawnEdges`. Worker-order tests compare complete Rust streams against the checked-in fixtures.
 
 ## Build and verify
 
