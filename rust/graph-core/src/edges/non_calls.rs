@@ -256,3 +256,21 @@ fn sql_do_language_body_calls_are_executable() {
         );
     }
 }
+
+#[test]
+fn reachable_calls_in_nested_scopes() {
+    only_real_calls_target("C", &[("live.c", "int target(void) { return 1; }\nint real(void) { goto live; return 0; { live: return target(); } }\n")]);
+    only_real_calls_target("Kotlin", &[("App.kt", "class App {\n fun target() {}\n fun real() { val a: (() -> Unit) -> Unit = { target -> target() }; val b: (Int) -> Unit = { n -> target() }; b(1) }\n}\n")]);
+    only_real_calls_target("Python", &[("local.py", "def target(): pass\ndef real():\n    class Local:\n        value = target()\ndef fake():\n    class Other:\n        def inner(self): pass\n")]);
+}
+#[test]
+fn escaped_postgres_do_calls() {
+    let sql="CREATE FUNCTION target() RETURNS INT AS $$ SELECT 1 $$ LANGUAGE SQL;\nDO E'BEGIN PERFORM target(); END';\n";
+    for full in [false, true] {
+        let rows = edges(full, "SQL", &[("do.sql", sql)]);
+        assert!(
+            rows.len() == 1 && rows[0].1.ends_with(":target"),
+            "{rows:?}"
+        );
+    }
+}

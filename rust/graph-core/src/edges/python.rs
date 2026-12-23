@@ -176,6 +176,8 @@ pub fn owner_block(
     if let Some(body) = scopes.nested_bodies.get(&owner.id) {
         hide(0..body.start.saturating_sub(offset).min(block.len()));
     }
+    // A local class executes in the outer call. Only the functions and
+    // methods declared inside it have deferred bodies.
     let mut covered = owner.relation_start();
     for child in symbols
         .iter()
@@ -183,7 +185,7 @@ pub fn owner_block(
     {
         if child.start_line <= covered
             || child.end_line > owner.end_line
-            || !matches!(child.kind.as_str(), "function" | "method" | "class")
+            || !matches!(child.kind.as_str(), "function" | "method")
         {
             continue;
         }
@@ -194,7 +196,7 @@ pub fn owner_block(
                     ..body.end.saturating_sub(offset).min(block.len()),
             );
         } else {
-            // Preserve the conservative fallback for malformed input and classes.
+            // Preserve the conservative fallback for malformed input.
             let start = child.relation_start() - owner.relation_start();
             let end = child.end_line - owner.relation_start() + 1;
             let line = |n| block.split_inclusive('\n').take(n).map(str::len).sum();

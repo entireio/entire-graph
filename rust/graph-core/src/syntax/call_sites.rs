@@ -25,7 +25,22 @@ pub(super) fn c_exclusions(root: Node) -> Vec<Range<usize>> {
                         dead = false;
                     }
                     if dead {
-                        ranges.push(child.start()..child.end());
+                        // A goto may enter a nested statement. Preserve the
+                        // reachable suffix and still scan it for further returns.
+                        let mut nested = vec![child];
+                        let mut resume = child.end();
+                        while let Some(n) = nested.pop() {
+                            if matches!(n.ty(), b"labeled_statement" | b"case_statement") {
+                                resume = n.start();
+                                break;
+                            }
+                            nested.extend(n.children().into_iter().rev());
+                        }
+                        ranges.push(child.start()..resume);
+                        if resume < child.end() {
+                            dead = false;
+                            todo.push(child);
+                        }
                     } else {
                         todo.push(child);
                         dead = child.ty() == b"return_statement";
@@ -89,6 +104,10 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
             syntax_quote(n, &mut ranges, &mut todo);
             continue;
         }
+        // Expire the preceding lambda before a sibling pushes a new binding.
+        while params.last().is_some_and(|(_, end)| *end <= n.start()) {
+            params.pop();
+        }
         let children = n.children();
         let exclude = match (lang, n.ty()) {
             (
@@ -123,9 +142,6 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                 false
             }
             (Language::Kotlin, b"call_expression") => {
-                while params.last().is_some_and(|(_, end)| *end <= n.start()) {
-                    params.pop();
-                }
                 // Only a bare callee can be mistaken for a member call.
                 // Retain receiver, declaration and argument text for inference.
                 if let Some(callee) = children.first().filter(|c| c.ty() == b"simple_identifier") {

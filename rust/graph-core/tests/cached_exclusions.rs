@@ -4,8 +4,8 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-fn provider(cached: Option<&[Value]>) -> Vec<Value> {
-    let files = [
+fn provider(cached: Option<&[Value]>, malformed: bool) -> Vec<Value> {
+    let mut files = vec![
         ("lib.h","C","int target(void);\n"),
         ("lib.c","C","int target(void) { return 0; }\nint fake(void) { return 0; target(); }\nint real(void) { return target(); }\n"),
         ("lib.clj","Clojure","(ns lib)\n(defn target [] 1)\n(defn fake [] '(target))\n(defn real [] (target))\n"),
@@ -15,6 +15,13 @@ fn provider(cached: Option<&[Value]>) -> Vec<Value> {
         ("fake.ts","TypeScript","export const fake=1;\n"),
         ("real.ts","TypeScript","export const real=1;\n"),
     ];
+    if malformed {
+        files.push((
+            "broken.ts",
+            "TypeScript",
+            "// import('./fake')\nfunction broken( {\n",
+        ));
+    }
     let mut child = Command::new(env!("CARGO_BIN_EXE_standalone-graph"))
         .arg("--provider-v2")
         .stdin(Stdio::piped())
@@ -51,14 +58,29 @@ fn provider(cached: Option<&[Value]>) -> Vec<Value> {
         .into_iter()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(frames.last().unwrap()["failures"], json!([]));
+
     frames
 }
 
 #[test]
 fn cached_symbols_keep_call_exclusions() {
-    let cold = provider(None);
-    let warm = provider(Some(&cold));
+    let cold = provider(None, false);
+    assert_eq!(cold.last().unwrap()["failures"], json!([]));
+    let warm = provider(Some(&cold), false);
     assert_eq!(warm[0], json!([2, 8, 8]));
     assert_eq!(warm[1..], cold[1..]);
+}
+
+#[test]
+fn cached_diagnostics_are_owned_by_host() {
+    let cold = provider(None, true);
+    let mut warm = provider(Some(&cold), true);
+    let failures = &cold.last().unwrap()["failures"];
+    assert_eq!(failures.as_array().unwrap().len(), 1);
+    assert_eq!(failures[0]["file_path"], "broken.ts");
+    let cached = &mut warm.last_mut().unwrap()["failures"];
+    assert_eq!(*cached, json!([]));
+    // The host appends the diagnostics stored alongside cached symbols.
+    *cached = failures.clone();
+    assert_eq!(cold[1..], warm[1..]);
 }

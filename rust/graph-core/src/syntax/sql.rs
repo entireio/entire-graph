@@ -100,7 +100,15 @@ fn scan(src: &[u8], mode: Mask) -> Vec<u8> {
             }
             if i > start + 1 && (mode == Mask::Literals || mode != Mask::Comments && quote == 39) {
                 let body = start + 1..i - usize::from(src[i - 1] == quote);
-                if mode == Mask::Calls && routine(&masked[..start]) {
+                // E immediately before a quote introduces an escape string.
+                let prefix_end = start
+                    - usize::from(
+                        escape
+                            && (start == 1
+                                || !src[start - 2].is_ascii_alphanumeric()
+                                    && src[start - 2] != b'_'),
+                    );
+                if mode == Mask::Calls && routine(&masked[..prefix_end]) {
                     // Collapse doubled delimiters without shifting later sites.
                     let mut inner = src[body.clone()].to_vec();
                     let mut j = 0;
@@ -233,7 +241,7 @@ fn replacement(span: &mut [u8], text: &[u8]) {
 
 fn project_do(masked: &mut [u8]) {
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)\bdo\s+(?:language\s+(['"\w]+)\s+)?(\$[\w]*\$)"#).unwrap()
+        Regex::new(r#"(?i)\bdo\s+(?:language\s+(['"\w]+)\s+)?(\$[\w]*\$|e?')"#).unwrap()
     });
     static SUFFIX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"(?i)^\s*(?:language\s+(['"\w]+)\s*)?;"#).unwrap());
@@ -252,11 +260,34 @@ fn project_do(masked: &mut [u8]) {
             continue;
         }
         let tag = cap.get(2).unwrap();
-        let Some(rel) = text[tag.end()..].find(tag.as_str()) else {
-            continue;
+        let (end, tail) = if tag.as_str().ends_with(39 as char) {
+            // A quoted DO body uses doubled quotes and, for E strings,
+            // backslash escapes. Do not consume an unterminated literal.
+            let mut pos = tag.end();
+            let escaped = tag.len() == 2;
+            while pos < original.len() {
+                if escaped && original[pos] == 92 {
+                    pos += 2;
+                } else if original[pos] == 39 {
+                    if original.get(pos + 1) != Some(&39) {
+                        break;
+                    }
+                    pos += 2;
+                } else {
+                    pos += 1
+                }
+            }
+            if pos >= original.len() {
+                break;
+            }
+            (pos, pos + 1)
+        } else {
+            let Some(rel) = text[tag.end()..].find(tag.as_str()) else {
+                continue;
+            };
+            let end = tag.end() + rel;
+            (end, end + tag.len())
         };
-        let end = tag.end() + rel;
-        let tail = end + tag.len();
         let Some(suffix) = SUFFIX.captures(&text[tail..]) else {
             continue;
         };
