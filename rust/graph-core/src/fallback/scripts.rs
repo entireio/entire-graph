@@ -725,6 +725,37 @@ mod tests {
     }
 
     #[test]
+    fn gdscript_parameters_shadow_script_imports() {
+        let result = edges(
+            "GDScript",
+            &[
+                (
+                    "main.gd",
+                    r#"class_name Runner
+var util = preload("a.gd")
+func run(util):
+    util.helper()
+func more(
+    size = Vector2(0, 1),
+    util: Node = null,
+) -> void:
+    util.helper()
+func inline(util): util.helper()
+func next(size = [1,2]): util.helper()
+"#,
+                ),
+                ("a.gd", "class_name A\nstatic func helper():\n    pass"),
+            ],
+        );
+        let calls: Vec<_> = result
+            .iter()
+            .filter(|e| e.1 == "CALLS")
+            .map(|e| (e.0.as_str(), e.2.as_str()))
+            .collect();
+        assert_eq!(calls, [("Runner.next", "A.helper")]);
+    }
+
+    #[test]
     fn gdscript_local_imports_follow_the_enclosing_block() {
         let source = r#"class_name Runner
 func first():
