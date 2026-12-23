@@ -2126,6 +2126,88 @@ fn php_external_function_identity_ignores_local_aliases() {
 }
 
 #[test]
+fn php_constructor_arguments_flow_to_types_not_functions() {
+    let local = fixture(
+        true,
+        &[(
+            "Caller.php",
+            "PHP",
+            "<?php class Item {} function run($value) { new Item($value); }",
+        )],
+    );
+    targets(&local, ":function:run", "DATA_FLOWS", ":class:Item");
+    let edge = local.iter().find(|r| r.kind == "DATA_FLOWS").unwrap();
+    assert_eq!(edge.resolution, "exact");
+    assert_eq!(edge.evidence[0].detail, "value -> Item()");
+
+    let caller = r"<?php namespace Client;
+use Good\{Item as Entry, function make as Entry};
+use Missing\Ghost as Absent;
+function mixed($a, $b, $shared) {
+    new Entry($a);
+    Entry($b);
+    new Entry($shared);
+    Entry($shared);
+}
+function qualified($p) { new /* type */ \Good\Item($p); }
+function missing($p) { new \Missing\Item($p); new Absent($p); }
+function namesakes($p) { new \Good\Item($p); new \Other\Item($p); }
+";
+    both_orders(
+        &[
+            (
+                "Good.php",
+                "PHP",
+                "<?php namespace Good; class Item {} function make($p) {}",
+            ),
+            (
+                "Other.php",
+                "PHP",
+                "<?php namespace Other; class Item {} class Absent {} function Absent($p) {}",
+            ),
+            ("Caller.php", "PHP", caller),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            let mut flows: Vec<_> = edges
+                .iter()
+                .filter(|r| r.kind == "DATA_FLOWS" && r.from_id.contains("Caller.php"))
+                .map(|r| {
+                    (
+                        r.from_id.rsplit(':').next().unwrap(),
+                        r.to_id.rsplit('/').next().unwrap(),
+                        r.evidence
+                            .iter()
+                            .map(|e| e.detail.as_str())
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect();
+            flows.sort_unstable();
+            assert_eq!(
+                flows,
+                [
+                    (
+                        "mixed",
+                        "Good.php:class:Item",
+                        vec!["a -> Entry()", "shared -> Entry()"]
+                    ),
+                    (
+                        "mixed",
+                        "Good.php:function:make",
+                        vec!["b -> Entry()", "shared -> Entry()"]
+                    ),
+                    ("namesakes", "Good.php:class:Item", vec!["p -> Item()"]),
+                    ("namesakes", "Other.php:class:Item", vec!["p -> Item()"]),
+                    ("qualified", "Good.php:class:Item", vec!["p -> Item()"]),
+                ],
+                "{edges:?}"
+            );
+        },
+    );
+}
+
+#[test]
 fn php_function_aliases_only_receive_bare_call_arguments() {
     let caller = r"<?php namespace Client;
 use function Good\first as invoke;
@@ -2454,5 +2536,41 @@ fn java_nested_signature_types_ignore_spacing_around_dots() {
                 }
             },
         );
+    }
+}
+
+#[test]
+fn java_signature_resolves_each_qualified_occurrence() {
+    let edges = fixture(true, &[
+        ("a/A.java", "Java", "package a; public class A { public static class Item {} }"),
+        ("b/B.java", "Java", "package b; class B { static class Item {} a.A.Item make(B.Item x) { return null; } B.Item take(a.A.Item x) { return null; } }"),
+    ]);
+    for (name, param, ret) in [
+        ("make", "b/B.java", "a/A.java"),
+        ("take", "a/A.java", "b/B.java"),
+    ] {
+        targets(&edges, name, "PARAM_TYPE", param);
+        targets(&edges, name, "RETURNS_TYPE", ret);
+        for path in [param, ret] {
+            assert!(
+                edges.iter().any(|r| r.from_id.ends_with(name)
+                    && r.kind == "USES_TYPE"
+                    && r.to_id.contains(path)
+                    && r.to_id.ends_with("Item")),
+                "{edges:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn python_signature_observes_rebinding_of_a_single_import() {
+    let edges = fixture(true, &[
+        ("a.py", "Python", "class Item: pass"),
+        ("client.py", "Python", "from a import Item\ndef before(x: Item) -> Item: pass\nclass Item: pass\ndef after(x: Item) -> Item: pass\n"),
+    ]);
+    for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+        targets(&edges, "before", kind, "a.py:class:Item");
+        targets(&edges, "after", kind, "client.py:class:Item");
     }
 }

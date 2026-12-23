@@ -383,7 +383,7 @@ impl<'a> Project<'a> {
                 // Forwarding resolves the terminal call name independently
                 // of module qualifiers, as in the provider's data-flow pass.
                 let body = raw[from.start_line - 1..from.end_line].join("\n");
-                let targets = |n: &str, _: &[usize]| {
+                let targets = |n: &str, _: &[usize], _: &str| {
                     self.resolve(index, from, n, None, true)
                         .into_iter()
                         .collect()
