@@ -1,0 +1,57 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "0c18fd60a1a0",
+  "strategy": "manual-commit",
+  "branch": "codex/3523-risk-failed-files",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/commands.md",
+    "docs/snapshot-format.md",
+    "internal/cli/risk.go",
+    "internal/cli/risk_partial_failures_test.go",
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "internal/sem/testdata/rust-provider.ndjson.golden",
+    "internal/sem/testdata/rust-streams.golden",
+    "internal/sem/testdata/rust-vue-helpdesk.ndjson.golden",
+    "rust/graph-core/src/stream.rs",
+    "rust/graph-core/src/syntax/c_family.rs",
+    "rust/graph-core/src/syntax/c_family/mask.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0c/18fd60a1a0/0/metadata.json",
+      "transcript": "/0c/18fd60a1a0/0/full.jsonl",
+      "compact_transcript": "/0c/18fd60a1a0/0/transcript.jsonl",
+      "content_hash": "/0c/18fd60a1a0/0/content_hash.txt",
+      "prompt": "/0c/18fd60a1a0/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 189,
+    "cache_creation_tokens": 199428,
+    "cache_read_tokens": 12341500,
+    "output_tokens": 57099,
+    "api_call_count": 95
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "2ce59ac04fcf23fd370de26450fecfceed4c4803"
+  ]
+}
