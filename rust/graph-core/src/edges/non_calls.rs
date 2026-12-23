@@ -415,6 +415,10 @@ fn python_complete_assignments_survive_partial_and_repeated_bindings() {
 def changed(client):
     client = Client()
     client.send()
+def class_body():
+    class Local:
+        client = Client()
+        client.send()
 def assigned_global():
     global client
     client = Client()
@@ -448,6 +452,7 @@ def overwritten():
         for name in [
             ":changed",
             ":repeated",
+            ":class_body",
             ":assigned_global",
             "assigned_nonlocal",
         ] {

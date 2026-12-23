@@ -215,7 +215,9 @@ impl<'a> Walker<'a> {
         loop {
             let scope = &self.frames[frame];
             if let Some(bindings) = scope.bindings.get(name) {
-                if scope.kind != Kind::Function {
+                // A class body runs immediately in its enclosing callable.
+                // Method and comprehension parents already skip class frames.
+                if !matches!(scope.kind, Kind::Function | Kind::Class) {
                     return None;
                 }
                 let mut instance = None;
