@@ -175,16 +175,31 @@ impl<'a> Scope<'a> {
     }
 
     fn symbol(&self, name: &str, kind: &str, args: Option<usize>) -> Option<&'a Symbol> {
-        unique(self.names.get(name)?.iter().copied().filter(|s| {
-            let matches_kind = if kind == "container" {
-                matches!(s.kind.as_str(), "contract" | "library" | "interface")
-            } else {
-                s.kind == kind
-            };
-            matches_kind
-                && args
-                    .is_none_or(|arity| self.facts.arity.get(&s.source_start_byte) == Some(&arity))
-        }))
+        unique(self.candidates(name, kind, args))
+    }
+
+    fn candidates<'b>(
+        &'b self,
+        name: &str,
+        kind: &'b str,
+        args: Option<usize>,
+    ) -> impl Iterator<Item = &'a Symbol> + 'b {
+        self.names
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |s| {
+                let matches_kind = if kind == "container" {
+                    matches!(s.kind.as_str(), "contract" | "library" | "interface")
+                } else {
+                    s.kind == kind
+                };
+                matches_kind
+                    && args.is_none_or(|arity| {
+                        self.facts.arity.get(&s.source_start_byte) == Some(&arity)
+                    })
+            })
     }
 }
 
@@ -208,7 +223,9 @@ impl<'a> Index<'a> {
             let Some(scope) = self.scopes.get(file) else {
                 continue;
             };
-            if let Some(symbol) = scope.symbol(local, kind, args) {
+            let mut matches = scope.candidates(local, kind, args).peekable();
+            if matches.peek().is_some() {
+                let symbol = unique(matches)?;
                 if found.is_some_and(|s| s.id != symbol.id) {
                     return None;
                 }
@@ -251,8 +268,11 @@ impl<'a> Index<'a> {
         {
             let qualified = format!("{}.{name}", container.name);
             let scope = self.scopes.get(container.file_path.as_str())?;
-            if let Some(target) = scope.symbol(&qualified, kind, args) {
-                return Some(target);
+            // A same-arity overload set shadows ancestors even when we
+            // cannot choose a single target without argument type info.
+            let mut matches = scope.candidates(&qualified, kind, args).peekable();
+            if matches.peek().is_some() {
+                return unique(matches);
             }
         }
         None
@@ -602,6 +622,27 @@ mod tests {
                 "E.run CALLS A.g"
             ]
         );
+    }
+
+    #[test]
+    fn same_arity_overrides_do_not_fall_back_to_ancestors() {
+        let rows = edges(vec![source(
+            "Overrides.sol",
+            r#"
+            contract A { function f(uint x) internal virtual {} }
+            contract B is A {
+                function f(uint x) internal override {}
+                function f(string memory x) internal {}
+                function run() public { f(1); }
+                function base() public { super.f(1); }
+            }
+        "#,
+        )]);
+        assert!(
+            !rows.iter().any(|r| r.starts_with("B.run CALLS ")),
+            "{rows:?}"
+        );
+        assert!(rows.iter().any(|r| r == "B.base CALLS A.f"), "{rows:?}");
     }
 
     #[test]
