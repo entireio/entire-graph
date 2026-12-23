@@ -273,11 +273,25 @@ fn verilog_source(data: &[u8]) -> bool {
     use regex::bytes::Regex;
     use std::sync::LazyLock;
     static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?s-u)//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|[0-9][0-9_]*'[sS]?[bBoOdDhH]|'(?:\\.|[^'\\\n])*'|\b(?:module|endmodule|primitive|endprimitive)\b"#).unwrap()
+        Regex::new(r#"(?s-u)//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\\n])*`|[0-9][0-9_]*'[sS]?[bBoOdDhH]|'(?:\\.|[^'\\\n])*'|\b(?:module|endmodule|primitive|endprimitive)\b"#).unwrap()
     });
     let mut module = false;
     let mut primitive = false;
-    for token in TOKENS.find_iter(data) {
+    let mut cursor = 0;
+    while let Some(token) = TOKENS.find_at(data, cursor) {
+        cursor = token.end();
+        // A second HDL apostrophe or backtick starts another number or
+        // macro (e.g. 'h0 ... 'h1 or `ifdef ... `endif). It cannot close
+        // a V literal immediately before an identifier. Resume inside
+        // the candidate span so intervening HDL declarations stay visible.
+        if matches!(token.as_bytes()[0], b'\'' | b'`')
+            && data
+                .get(cursor)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'$'))
+        {
+            cursor = token.start() + 1;
+            continue;
+        }
         match token.as_bytes() {
             b"module" => module = true,
             b"primitive" => primitive = true,
@@ -625,6 +639,53 @@ mod tests {
                 "module chip; assign a = 1'b0; endmodule // 'x'",
                 "Verilog",
             ),
+            (
+                "two.v",
+                "module a; assign b = 1'b0; endmodule module c; assign d = 1'b1; endmodule",
+                "Verilog",
+            ),
+            (
+                "tick.v",
+                "module main\nfn main() { println(`endmodule`) }",
+                "V",
+            ),
+            (
+                "conditional.v",
+                "`ifdef FLAG module x; endmodule `endif",
+                "Verilog",
+            ),
+            ("macro.v", "`FEATURE module x; endmodule `NEXT", "Verilog"),
+            (
+                "based.v",
+                "module a; assign b = 'hF; endmodule module c; assign d = 'sB10;",
+                "Verilog",
+            ),
+            (
+                "udp.v",
+                "primitive a; table 'o17; endprimitive primitive b; table 'd3;",
+                "Verilog",
+            ),
+            (
+                "fill.v",
+                "module a; assign b = '0; endmodule module c; assign d = '1;",
+                "Verilog",
+            ),
+            (
+                "single.v",
+                "module main\nfn main() { println('hello endmodule') }",
+                "V",
+            ),
+            (
+                "word.v",
+                "module main\nfn main() { println('hfeed endmodule') }",
+                "V",
+            ),
+            (
+                "escaped.v",
+                r#"module main
+fn main() { println(`hello \` endmodule`) }"#,
+                "V",
+            ),
             ("defs.vh", "parameter WIDTH = 4;", "Verilog"),
             (
                 "app.v",
@@ -632,7 +693,7 @@ mod tests {
                 "V",
             ),
         ] {
-            assert_eq!(fixture(path, source).files[0].language, expected);
+            assert_eq!(fixture(path, source).files[0].language, expected, "{path}");
         }
     }
 

@@ -49,7 +49,7 @@ fn scope_truncated(file: &File) -> Option<bool> {
     let mut src = Cow::Borrowed(file.content.as_slice());
     let grammar = unsafe {
         match file.path.rsplit('.').next()?.to_ascii_lowercase().as_str() {
-            "ts" | "vue" => {
+            "ts" | "ets" | "vue" => {
                 src = Cow::Owned(super::mask::typescript(&src, false));
                 tree_sitter_typescript()
             }
@@ -1052,7 +1052,7 @@ impl Scan {
         let masked = if flow {
             Some(super::flow::mask(src))
         } else {
-            (file.language == "Vue" || file.path.ends_with(".ts"))
+            (file.language == "Vue" || (file.language == "TypeScript" && !Self::is_jsx(file)))
                 .then(|| super::mask::typescript(src, false))
         };
         parser.parse(masked.as_deref().unwrap_or(src))
@@ -1457,6 +1457,41 @@ impl Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn arkts_scope_mask_and_truncation_match_typescript() {
+        let deep = format!("a{}", ".member".repeat(super::super::LIMIT as usize + 4));
+        // The TS recovery mask blanks the multiline generic until the
+        // empty line. Without it the chain exceeds the scope depth limit.
+        let masked = format!(
+            "const n = 1\n<\n{deep}\n\nnamespace Api {{ export function hit() {{}} }}\nApi.hit();"
+        );
+        let js = File {
+            path: "app.js".into(),
+            language: "JavaScript".into(),
+            content: masked.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(scope_truncated(&js), Some(true));
+        for path in ["app.ts", "app.ets", "app.ETS"] {
+            let mut file = File {
+                path: path.into(),
+                language: "TypeScript".into(),
+                id: "file".into(),
+                content: masked.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let tree = Scan::parse_tree(&file, None).unwrap();
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            assert_eq!(root.children()[0].end(), "const n = 1".len(), "{path}");
+            assert_eq!(scope_truncated(&file), Some(false), "{path}");
+            let scan =
+                Scan::new(&file, &HashSet::new(), None, &mut vec![], None, None, None).unwrap();
+            assert!(scan.calls["file"].contains("Api.hit"), "{path}");
+            file.content = deep.as_bytes().to_vec();
+            assert_eq!(scope_truncated(&file), Some(true), "{path}");
+        }
+    }
+
     #[test]
     fn lexical_receivers_beat_outer_bindings_and_respect_parameters() {
         let file = File {
