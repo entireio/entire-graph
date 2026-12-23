@@ -214,9 +214,6 @@ impl<'a> Walker<'a> {
         let owner = self.frames[frame].owner;
         loop {
             let scope = &self.frames[frame];
-            if scope.globals.contains(name) || scope.nonlocals.contains(name) {
-                return None;
-            }
             if let Some(bindings) = scope.bindings.get(name) {
                 if scope.kind != Kind::Function {
                     return None;
@@ -241,6 +238,11 @@ impl<'a> Walker<'a> {
                     }
                 }
                 return instance;
+            }
+            // An explicit write here establishes a type even for a global
+            // or nonlocal. Do not infer one from another scope's writes.
+            if scope.globals.contains(name) || scope.nonlocals.contains(name) {
+                return None;
             }
             frame = scope.parent?;
         }

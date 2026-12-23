@@ -415,6 +415,16 @@ fn python_complete_assignments_survive_partial_and_repeated_bindings() {
 def changed(client):
     client = Client()
     client.send()
+def assigned_global():
+    global client
+    client = Client()
+    client.send()
+def outer():
+    client = None
+    def assigned_nonlocal():
+        nonlocal client
+        client = Client()
+        client.send()
 def repeated(flag):
     if flag: client = Client(1)
     else: client = Client(2)
@@ -435,7 +445,12 @@ def overwritten():
                 &["E_PARSE_ERROR"]
             },
         );
-        for name in [":changed", ":repeated"] {
+        for name in [
+            ":changed",
+            ":repeated",
+            ":assigned_global",
+            "assigned_nonlocal",
+        ] {
             assert!(
                 rows.iter()
                     .any(|(from, to)| from.ends_with(name) && to.ends_with(":Client.send")),
