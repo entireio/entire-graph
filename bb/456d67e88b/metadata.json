@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "bb456d67e88b",
+  "strategy": "manual-commit",
+  "branch": "codex/3434-pascal",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/pascal/project.rs",
+    "rust/graph-core/src/pascal/regressions.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/bb/456d67e88b/0/metadata.json",
+      "transcript": "/bb/456d67e88b/0/full.jsonl",
+      "compact_transcript": "/bb/456d67e88b/0/transcript.jsonl",
+      "content_hash": "/bb/456d67e88b/0/content_hash.txt",
+      "prompt": "/bb/456d67e88b/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 519,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 56130,
+    "output_tokens": 123,
+    "api_call_count": 2
+  },
+  "redaction": {
+    "replacements": 167,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 135,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
