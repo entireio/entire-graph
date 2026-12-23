@@ -225,6 +225,34 @@ mod tests {
     }
 
     #[test]
+    fn quoted_column_aliases_do_not_mask_unquoted_procedures() {
+        for body in [
+            "SELECT name AS 'Customer' FROM dbo.clients;",
+            "BEGIN SELECT name AS 'Customer' FROM dbo.clients; DELETE FROM dbo.clients; END;",
+        ] {
+            let statement = format!("CREATE PROCEDURE fetch_clients AS {body}");
+            let edges = dependencies(
+                true,
+                &[
+                    ("schema.sql", "CREATE TABLE dbo.clients (name text);"),
+                    ("procedure.sql", &statement),
+                ],
+            );
+            let edge = edges
+                .iter()
+                .find(|r| {
+                    r.from_id.ends_with(":function:fetch_clients")
+                        && r.to_id.ends_with(":table:dbo.clients")
+                })
+                .unwrap_or_else(|| panic!("{body}: {edges:#?}"));
+            assert_eq!(edge.evidence[0].kind, "sql_read");
+            if body.contains("DELETE") {
+                assert!(edge.evidence.iter().any(|e| e.kind == "sql_write"));
+            }
+        }
+    }
+
+    #[test]
     fn table_impact_includes_constraints_views_routines_and_statements() {
         let files = [
             (

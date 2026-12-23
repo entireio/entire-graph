@@ -23,13 +23,19 @@ pub(crate) struct Site {
 // Expose only static SQL in a quoted SQL/PLpgSQL routine, keeping file offsets
 // intact. In particular, EXECUTE strings stay literals in the inner parse.
 fn project_routine(block: &mut [u8]) {
-    static BODY: LazyLock<regex::bytes::Regex> =
-        LazyLock::new(|| regex::bytes::Regex::new(r"(?i)\bas\s+(\$[a-z0-9_]*\$|')").unwrap());
+    static BODY: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+        regex::bytes::Regex::new(r"(?i)\bas\s+(?:(\$[a-z0-9_]*\$|')|(?:begin|select)\b)").unwrap()
+    });
     static LANGUAGE: LazyLock<regex::bytes::Regex> =
         LazyLock::new(|| regex::bytes::Regex::new(r#"(?i)\blanguage\s+["']?(\w+)"#).unwrap());
     let visible = scan(block, true);
-    let Some(tag) = BODY.captures(&visible).and_then(|c| c.get(1)) else {
-        // An unquoted SQL body already has its original syntax.
+    let Some(body) = BODY.captures(&visible) else {
+        return;
+    };
+    let Some(tag) = body.get(1) else {
+        // AS BEGIN / AS SELECT starts an unquoted body. Reuse the dialect
+        // projection so a later AS 'alias' cannot hide the surrounding SQL.
+        dialects::prepare(&block.to_vec(), block, &mut Vec::new());
         return;
     };
     let start = tag.end();
