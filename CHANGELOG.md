@@ -243,7 +243,8 @@ auto-generated notes on
   the project under `references` whose `files`, `include` and `exclude` list
   the file. Selective builds still read the configs their sources need. A
   config a source depends on that cannot be parsed is reported as an
-  `E_TSCONFIG_PARSE` partial failure naming it, and its aliases are not used.
+  `E_TSCONFIG_PARSE` partial failure naming it, and its aliases are not used,
+  including a referenced project in or above the source's folder.
   These changes apply to the default Rust engine.
 
 - Kotlin methods in single-line classes no longer trigger spurious parse

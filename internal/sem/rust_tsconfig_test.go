@@ -103,6 +103,61 @@ func TestRustTSConfigUnreadableConfigIsAPartialFailure(t *testing.T) {
 	}
 }
 
+// A solution config that references a broken project cannot tell which
+// sources the project lists, so the broken project is named and its aliases
+// are not guessed. This is the create-vite react-ts layout.
+func TestRustTSConfigUnreadableReferencedProjectIsAPartialFailure(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	for _, tc := range []struct {
+		name, app string
+		broken    bool
+	}{
+		{"broken", `{ "include": ["src"], "compilerOptions": { "paths": { "@/*": ["./src/*"] }`, true},
+		{"control", `{ "include": ["src"], "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			writeFile(t, repo, "tsconfig.json", `{ "files": [], "references": [ { "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" } ] }`)
+			writeFile(t, repo, "tsconfig.app.json", tc.app)
+			writeFile(t, repo, "tsconfig.node.json", `{ "files": ["vite.config.ts"] }`)
+			writeFile(t, repo, "src/lib/format.ts", "export function formatMoney() {}\n")
+			writeFile(t, repo, "src/app/page.ts", "import { formatMoney } from \"@/lib/format\";\nexport function render() { formatMoney(); }\n")
+			snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull})
+			if err != nil {
+				t.Fatal(err)
+			}
+			failures := snapshot.Header.PartialFailures
+			key := snapshot.Header.RepoKey
+			var imports []RelationRecord
+			for _, r := range snapshot.Relations {
+				if r.Type == "IMPORTS" && r.FromID == fileID(key, "src/app/page.ts") {
+					imports = append(imports, r)
+				}
+			}
+			if len(imports) != 1 {
+				t.Fatalf("imports = %+v", imports)
+			}
+			resolved := imports[0].ToID == fileID(key, "src/lib/format.ts") && imports[0].Resolution == "import_resolved"
+			if tc.broken {
+				if len(failures) != 1 || failures[0].Code != TSConfigParseCode || failures[0].FilePath != "tsconfig.app.json" ||
+					failures[0].EffectScope != EffectScopeSnapshot {
+					t.Fatalf("partial failures = %+v", failures)
+				}
+				if resolved {
+					t.Errorf("alias resolved through an unreadable project: %+v", imports[0])
+				}
+			} else {
+				if len(failures) != 0 {
+					t.Fatalf("partial failures = %+v", failures)
+				}
+				if !resolved {
+					t.Errorf("imports = %+v", imports[0])
+				}
+			}
+		})
+	}
+}
+
 // A selective build keeps the configs out of the inventory. The host still
 // hands Rust every config the sources depend on, including JSONC parents
 // without an extension and referenced projects.

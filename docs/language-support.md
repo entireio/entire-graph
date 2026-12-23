@@ -100,6 +100,10 @@ chains, and expand a leading `${configDir}`. A solution config (`"files": []`
 with no `include`) defers to the project in its `references` whose `files`,
 `include` and `exclude` list the file. A config a source depends on that
 cannot be parsed produces an `E_TSCONFIG_PARSE` partial failure naming it.
+That includes a referenced project in or above the file's folder, because
+whether it lists the file cannot be told; its aliases are not used. A
+reference to a missing file is skipped, as TypeScript builds the other
+references.
 `extends` from a package in `node_modules` is not followed. The Go fallback
 reads only the repository-root config.
 

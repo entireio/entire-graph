@@ -422,6 +422,19 @@ impl Maps {
         for f in inv.files.iter().filter(|f| super::js_importer(&f.path)) {
             for config in self.chain(&f.path) {
                 unreadable.extend(config.unreadable.iter());
+                // Whether a broken referenced project lists the source is
+                // unknown, so it is used whenever the source is below it.
+                for reference in config.references.iter().flatten() {
+                    let dir = directory(reference);
+                    if (dir.is_empty() || f.path.starts_with(&format!("{dir}/")))
+                        && self
+                            .configs
+                            .get(reference)
+                            .is_some_and(|c| c.unreadable.contains(reference))
+                    {
+                        unreadable.insert(reference);
+                    }
+                }
             }
         }
         self.failures = unreadable
@@ -991,5 +1004,80 @@ mod tests {
             Some("src/x")
         );
         assert_eq!(alias_target(&maps, "packages/web/src/a.ts", "@/x"), None);
+    }
+
+    #[test]
+    fn unreadable_referenced_projects_are_named_when_a_source_could_fall_under_them() {
+        // A solution config cannot tell whether a broken project lists a
+        // source, so the project is named and none of its aliases apply. A
+        // directory reference reads the folder's tsconfig.json.
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"files":[],"references":[{"path":"./tsconfig.app.json"},{"path":"./tsconfig.node.json"},{"path":"./packages/web"},{"path":"./tools/tsconfig.json"}]}"#,
+            ),
+            (
+                "tsconfig.app.json",
+                r#"{"include":["src"],"compilerOptions":{"paths":{"@/*":["./src/*"]}"#,
+            ),
+            (
+                "tsconfig.node.json",
+                r#"{"files":["vite.config.ts"],"compilerOptions":{"paths":{"@/*":["./node/*"]}}}"#,
+            ),
+            ("packages/web/tsconfig.json", "{"),
+            // A broken project that no source could fall under stays unnamed.
+            ("tools/tsconfig.json", "{"),
+            ("src/app/page.ts", ""),
+            ("vite.config.ts", ""),
+            ("packages/web/main.ts", ""),
+        ]));
+        let named: Vec<_> = maps.failures.iter().map(|f| f.file_path.as_str()).collect();
+        assert_eq!(named, ["packages/web/tsconfig.json", "tsconfig.app.json"]);
+        assert!(maps.failures.iter().all(|f| f.code == "E_TSCONFIG_PARSE"));
+        assert_eq!(alias_target(&maps, "src/app/page.ts", "@/x"), None);
+        assert_eq!(alias_target(&maps, "packages/web/main.ts", "@/x"), None);
+        // A readable sibling still owns the sources it lists.
+        assert_eq!(
+            alias_target(&maps, "vite.config.ts", "@/x").as_deref(),
+            Some("node/x")
+        );
+        // A referenced project whose extends target is broken is named for
+        // the sources it lists, and keeps its own aliases.
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"files":[],"references":[{"path":"./tsconfig.app.json"}]}"#,
+            ),
+            (
+                "tsconfig.app.json",
+                r#"{"extends":"./base.json","include":["src"],"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#,
+            ),
+            ("base.json", "{"),
+            ("src/main.ts", ""),
+        ]));
+        let named: Vec<_> = maps.failures.iter().map(|f| f.file_path.as_str()).collect();
+        assert_eq!(named, ["base.json"]);
+        assert_eq!(
+            alias_target(&maps, "src/main.ts", "@/x").as_deref(),
+            Some("src/x")
+        );
+        // A reference to a missing file is skipped, as TypeScript keeps
+        // building the other references; there is no file to name.
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"files":[],"references":[{"path":"./tsconfig.missing.json"},{"path":"./absent"},{"path":"./tsconfig.app.json"}]}"#,
+            ),
+            (
+                "tsconfig.app.json",
+                r#"{"include":["src"],"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#,
+            ),
+            ("src/main.ts", ""),
+        ]));
+        assert!(maps.failures.is_empty());
+        assert_eq!(
+            alias_target(&maps, "src/main.ts", "@/x").as_deref(),
+            Some("src/x")
+        );
     }
 }
