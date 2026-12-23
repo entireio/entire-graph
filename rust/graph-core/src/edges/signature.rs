@@ -278,8 +278,12 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         .map(|f| {
             let text = String::from_utf8_lossy(&f.content);
             let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
+            // A single module-level import still uses the ordinary file
+            // binding. Only scoped or competing imports need a lexical scan.
             let annotations = if f.language == "Python"
-                && !bindings.is_empty()
+                && bindings
+                    .values()
+                    .any(|b| b.raw.len() > 1 || !b.python_top_level)
                 && f.symbols.iter().any(|s| {
                     matches!(s.kind.as_str(), "function" | "method")
                         && (s.signature.contains(':') || s.signature.contains("->"))

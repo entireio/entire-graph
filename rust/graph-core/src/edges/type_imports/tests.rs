@@ -507,6 +507,7 @@ fn python_nested_annotations_respect_shadowing_and_source_order() {
 def before():
     def early(x: Item) -> Item: pass
     from z import Item
+    def after(x: Item) -> Item: pass
 def shadow(Item):
     def hidden(x: Item) -> Item: pass
 def replace():
@@ -528,6 +529,7 @@ def unrelated(x: Item) -> Item: pass
     );
     for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
         targets(&edges, "unrelated", kind, "a.py:class:Item");
+        targets(&edges, "after", kind, "z.py:class:Item");
         targets(&edges, "nearby", kind, "client.py:class:Item");
         for child in ["early", "hidden", "replaced"] {
             assert!(
