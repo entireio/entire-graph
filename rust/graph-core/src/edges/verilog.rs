@@ -13,6 +13,7 @@ struct Scope<'a> {
     imports: HashSet<(&'a str, &'a str)>,
     includes: HashSet<&'a str>,
     instances: HashMap<&'a str, &'a str>,
+    constructs: HashMap<usize, &'a Symbol>,
 }
 
 impl<'a> Scope<'a> {
@@ -103,9 +104,48 @@ impl<'a> Index<'a> {
         )
     }
 
+    // Instances are visible throughout their declaring scope. Collect them
+    // before looking up hierarchical calls, excluding nested declarations.
+    fn instances(&self, file: &'a File, ts: &[Token<'a>]) -> HashMap<usize, Scope<'a>> {
+        let mut scopes = HashMap::<usize, Scope>::new();
+        let mut owners = Vec::<&Symbol>::new();
+        let mut declarations = file.symbols.iter().peekable();
+        let mut header = true;
+        for (i, t) in ts.iter().enumerate() {
+            while owners.last().is_some_and(|s| s.source_end_byte <= t.start) {
+                owners.pop();
+            }
+            if declarations
+                .peek()
+                .is_some_and(|s| s.source_start_byte == t.start)
+            {
+                owners.push(declarations.next().unwrap());
+                header = true;
+            }
+            if t.text == ";" {
+                header = false;
+            }
+            let Some(owner) = owners.last() else { continue };
+            if header
+                || !matches!(owner.kind.as_str(), "module" | "interface")
+                || (i > 0 && ts[i - 1].text == ".")
+            {
+                continue;
+            }
+            if let Some(target) = self.top(t.text, &["module", "interface", "primitive"]) {
+                let scope = scopes.entry(owner.source_start_byte).or_default();
+                if scope.bind_instances(ts, i + 1, target) {
+                    scope.constructs.insert(t.start, target);
+                }
+            }
+        }
+        scopes
+    }
+
     fn scan(&self, file: &'a File, emit: &mut dyn FnMut(Relation)) {
         let (ts, _) = tokens(&file.content);
         let word = |i: usize| ts.get(i).map_or("", |t| t.text);
+        let mut bindings = self.instances(file, &ts);
         let mut scopes = vec![Scope::default()];
         let mut owners = Vec::<&Symbol>::new();
         let mut declarations = file.symbols.iter().peekable();
@@ -129,7 +169,7 @@ impl<'a> Index<'a> {
                 .is_some_and(|s| s.source_start_byte == token.start)
             {
                 owners.push(declarations.next().unwrap());
-                scopes.push(Scope::default());
+                scopes.push(bindings.remove(&token.start).unwrap_or_default());
                 header = true;
             }
             let owner = owners.last().copied();
@@ -196,17 +236,13 @@ impl<'a> Index<'a> {
             if !identifier(name) || next == "::" || header && !extends {
                 continue;
             }
-            if matches!(owner.kind.as_str(), "module" | "interface") && prev != "." {
-                if let Some(target) = self.top(name, &["module", "interface", "primitive"]) {
-                    if scopes.last_mut().unwrap().bind_instances(&ts, i, target) {
-                        edge(
-                            "CONSTRUCTS",
-                            &target.id,
-                            "symbol",
-                            "HDL module or interface instantiation",
-                        );
-                    }
-                }
+            if let Some(target) = scopes.last().unwrap().constructs.get(&token.start) {
+                edge(
+                    "CONSTRUCTS",
+                    &target.id,
+                    "symbol",
+                    "HDL module or interface instantiation",
+                );
             }
             let bare = next == ";"
                 && matches!(prev, ";" | "begin" | "initial" | "else" | ")" | "::" | ".");
@@ -288,6 +324,50 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn escaped_names_and_forward_instance_calls() {
+        for body in [
+            r"initial u.\tick.now (); \foo.bar u();",
+            r"\foo.bar u(); initial u.\tick.now ();",
+        ] {
+            let src = format!(
+                r"module \foo.bar ; task \tick.now (); endtask endmodule
+module board; {body} endmodule
+interface bus; initial u.\tick.now (); \foo.bar u(); endinterface
+module unrelated; initial u.\tick.now (); endmodule"
+            );
+            let mut inv = Inventory {
+                key: "fixture".into(),
+                full: true,
+                files: vec![File {
+                    id: "chip.sv".into(),
+                    path: "chip.sv".into(),
+                    language: "SystemVerilog".into(),
+                    content: src.into_bytes(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let symbols = &inv.files[0].symbols;
+            assert_eq!(symbols[0].name, r"\foo.bar");
+            assert_eq!(symbols[1].name, r"\tick.now");
+            assert_eq!(symbols[1].container_id, symbols[0].id);
+            let mut edges = Vec::new();
+            resolve(&inv, &mut |r| edges.push((r.from_id, r.kind, r.to_id)));
+            assert_eq!(edges.len(), 4, "{edges:?}");
+            for owner in &symbols[2..=3] {
+                for (kind, index) in [("CONSTRUCTS", 0), ("CALLS", 1)] {
+                    assert!(
+                        edges.contains(&(owner.id.clone(), kind.into(), symbols[index].id.clone())),
+                        "{edges:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn package_visibility_and_shadowing() {
         let mut inv = Inventory {

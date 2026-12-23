@@ -20,8 +20,19 @@ func TestVerilogEngineRouting(t *testing.T) {
 					t.Fatalf("unexpected support for %s", ext)
 				}
 			}
+			caps := Capabilities()
+			if enabled, present := caps.OptionalLocalOnlyFeatures["rust_verilog"]; enabled != rust || present != rust {
+				t.Fatalf("rust_verilog enabled=%v present=%v for %s", enabled, present, engine)
+			}
 			for _, lang := range []string{"Verilog", "SystemVerilog"} {
-				if slices.Contains(Capabilities().SemanticLanguages, lang) != rust {
+				var want []string
+				if rust {
+					want = []string{"CALLS", "CONSTRUCTS", "CONTAINS", "DEFINES", "EXTENDS", "IMPORTS"}
+				}
+				if got := caps.RelationSupportByLanguage[lang]; !slices.Equal(got, want) {
+					t.Errorf("%s relations = %v, want %v", lang, got, want)
+				}
+				if slices.Contains(caps.SemanticLanguages, lang) != rust {
 					t.Fatalf("incorrect tier for %s", lang)
 				}
 			}
@@ -45,8 +56,18 @@ func TestVerilogEngineRouting(t *testing.T) {
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(repo, "missing"))
-	if Supported("chip.sv") || slices.Contains(Capabilities().SemanticLanguages, "Verilog") {
+	if Supported("chip.sv") || Capabilities().OptionalLocalOnlyFeatures["rust_verilog"] || slices.Contains(Capabilities().SemanticLanguages, "Verilog") {
 		t.Fatal("invalid companion advertised HDL support")
+	}
+}
+
+func TestVerilogUsesSnapshotEngine(t *testing.T) {
+	// A worker must not re-read the selector after a scan chose its engine.
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	sc := sourceContext{key: "repo", read: func(string) (string, bool) { return "module chip; endmodule", true }}
+	file := readProviderFile(t.Context(), sc, resolveProfile(ProfileFull), defaultMaxParseBytes, 0, "chip.sv", true)
+	if file.file == nil || file.language != "SystemVerilog" {
+		t.Fatalf("lost scan selection: %+v", file)
 	}
 }
 

@@ -121,8 +121,21 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             }
             id.shrink_to_fit();
         }
+        // HDL escaped identifiers can contain dots. Only declaration byte
+        // spans distinguish an opaque name from a nested declaration, even
+        // when the parent and child occupy a single line.
+        let hdl = matches!(lang.as_str(), "Verilog" | "SystemVerilog");
         let mut lexical = None;
-        if e.start_line > 0 && e.end_line >= e.start_line {
+        if hdl {
+            while open
+                .last()
+                .is_some_and(|&j| entities[j].source_end_byte < e.source_end_byte)
+            {
+                open.pop();
+            }
+            lexical = open.last().copied();
+            open.push(i);
+        } else if e.start_line > 0 && e.end_line >= e.start_line {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
                     || entities[j].end_line < e.end_line
@@ -139,8 +152,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             open.push(i);
         }
         let owner = match parent(&e.name) {
-            Some(p) => names.get(p).copied(),
-            None => lexical,
+            Some(p) if !hdl => names.get(p).copied(),
+            _ => lexical,
         };
         let container_id = owner
             .map(|j| {
@@ -150,7 +163,13 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                     .clone()
             })
             .unwrap_or_default();
-        let name = e.name.rsplit('.').next().unwrap();
+        let name = if hdl {
+            owner
+                .and_then(|j| e.name.strip_prefix(&entities[j].name)?.strip_prefix('.'))
+                .unwrap_or(&e.name)
+        } else {
+            e.name.rsplit('.').next().unwrap()
+        };
         let aliases = if !matches!(lang.as_str(), "C" | "C++") {
             Vec::new()
         } else if type_like(&e.kind) {

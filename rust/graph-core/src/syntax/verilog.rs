@@ -187,10 +187,15 @@ pub(crate) fn parse(file: &File) -> Parsed {
             break;
         };
         // Extern, DPI and pure virtual prototypes have no matching end keyword.
+        let qualifier = tokens[..i]
+            .iter()
+            .rev()
+            .map(|t| t.text)
+            .find(|word| !matches!(*word, "virtual" | "static" | "protected" | "local"));
         let prototype = matches!(
-            prev,
-            "extern" | "import" | "export" | "\"DPI-C\"" | "\"DPI\"" | "context" | "pure"
-        ) || prev == "virtual" && i > 1 && tokens[i - 2].text == "pure";
+            qualifier,
+            Some("extern" | "import" | "export" | "\"DPI-C\"" | "\"DPI\"" | "context" | "pure")
+        );
         i = end + 1;
         if prototype {
             continue;
@@ -253,6 +258,36 @@ mod tests {
         ] {
             assert!(is_hdl(source.as_bytes()), "{source}");
         }
+    }
+
+    #[test]
+    fn qualified_prototypes_leave_class_scope_intact() {
+        let file = File {
+            path: "driver.sv".into(),
+            language: "SystemVerilog".into(),
+            content: br#"virtual class Driver;
+  extern virtual function void build_phase(int phase);
+  extern protected task drive();
+  extern static function int count();
+  extern local static task reset();
+  pure virtual protected task wait_for_data();
+  virtual function int value(); return 1; endfunction
+endclass
+module Board; endmodule"#
+                .to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let spans: Vec<_> = parsed
+            .entities
+            .iter()
+            .map(|e| (e.name.as_str(), e.start_line, e.end_line))
+            .collect();
+        assert_eq!(
+            spans,
+            [("Driver", 1, 8), ("Driver.value", 7, 7), ("Board", 9, 9)]
+        );
     }
 
     #[test]

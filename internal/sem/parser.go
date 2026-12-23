@@ -416,8 +416,11 @@ func parseStoppedStatus(ctx context.Context, where string) ParseStatus {
 
 // rawParserLanguage resolves the content-sensitive language of a raw parse.
 // Both change-analysis engines use it, including on an absent side of a diff.
-func rawParserLanguage(path, content string) (languageSpec, bool) {
-	spec, ok := languageForContent(path, content)
+func rawParserLanguage(path, content string, forRust bool) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, func() bool { return forRust })
+	if !ok {
+		spec, ok = languageForShebang(content)
+	}
 	if !ok {
 		return languageSpec{}, false
 	}
@@ -444,7 +447,7 @@ func rawParserLanguage(path, content string) (languageSpec, bool) {
 // larger term — it is superlinear in nesting depth and, before ctx reached it,
 // could run for minutes on one pathological file with nothing able to stop it.
 func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content string) ([]Entity, string, ParseStatus) {
-	spec, ok := rawParserLanguage(path, content)
+	spec, ok := rawParserLanguage(path, content, false)
 	if !ok {
 		return nil, "", ParseStatus{}
 	}
@@ -3912,6 +3915,12 @@ var rustHDLExtensions = map[string]languageSpec{
 }
 
 func languageForPath(path string) (languageSpec, bool) {
+	return languageForPathWithEngine(path, RustEngineEnabled)
+}
+
+// A snapshot supplies its already validated engine selection. Standalone
+// lookups check the companion only for a Rust-only extension.
+func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
 	base := strings.ToLower(filepath.Base(path))
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
 		return languageSpec{language: "Dockerfile"}, true
@@ -3926,7 +3935,7 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	if spec, ok := rustHDLExtensions[ext]; ok && RustEngineEnabled() {
+	if spec, ok := rustHDLExtensions[ext]; ok && rustEnabled() {
 		return spec, true
 	}
 	if spec, ok := treeSitterLanguages[ext]; ok {

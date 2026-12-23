@@ -46,7 +46,7 @@ func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entit
 		entities, language, status := (TreeSitterParser{}).ParseWithStatus(path, content)
 		return entities, language, status, nil
 	}
-	spec, ok := rawParserLanguage(path, content)
+	spec, ok := rawParserLanguage(path, content, true)
 	if !ok {
 		return nil, "", ParseStatus{}, nil
 	}

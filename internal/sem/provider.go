@@ -199,6 +199,13 @@ var heuristicRelationTypes = []string{
 
 var heuristicRelationTypeSet = relationTypeSet(heuristicRelationTypes...)
 
+// Rust-only parsers declare their own relations. They are only merged for
+// registered languages and never enable Go's generic resolution passes.
+var rustRelationSupport = map[string][]string{
+	"Verilog":       {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
+	"SystemVerilog": {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
+}
+
 // ooRelationSupport lists the additional (non-structural) relation types the
 // provider can extract for each language, used by the capabilities matrix.
 // OVERRIDES is derived from a resolved supertype's methods, so it is advertised
@@ -862,7 +869,11 @@ func resolveProfile(p Profile) profileSpec {
 }
 
 func Capabilities() CapabilityReport {
-	specs := supportedLanguageSpecs()
+	return capabilitiesForEngine(RustEngineEnabled())
+}
+
+func capabilitiesForEngine(rust bool) CapabilityReport {
+	specs := languageSpecsForEngine(rust)
 	extensions := make([]string, 0, len(specs))
 	languageSet := map[string]struct{}{}
 	semanticLanguageSet := map[string]struct{}{}
@@ -893,7 +904,7 @@ func Capabilities() CapabilityReport {
 	semanticLanguages := sortedSetKeys(semanticLanguageSet)
 	inventoryOnlyLanguages := sortedSetKeys(inventoryOnlyLanguageSet)
 
-	return CapabilityReport{
+	report := CapabilityReport{
 		SchemaVersion:                   SchemaVersion,
 		Provider:                        ProviderName,
 		SupportedFileExtensions:         extensions,
@@ -903,7 +914,7 @@ func Capabilities() CapabilityReport {
 		UnsupportedButDetectedLanguages: []string{},
 		ParserVersions:                  parserVersions(),
 		SupportedRelationTypes:          append([]string(nil), relationTypes...),
-		RelationSupportByLanguage:       relationSupportByLanguage(),
+		RelationSupportByLanguage:       relationSupportForSpecs(specs),
 		RelationSupportByProfile:        relationSupportByProfile(),
 		HeuristicRelationTypes:          append([]string(nil), heuristicRelationTypes...),
 		OptionalLocalOnlyFeatures: map[string]bool{
@@ -934,6 +945,10 @@ func Capabilities() CapabilityReport {
 			"network_discovery": false,
 		},
 	}
+	if rust {
+		report.OptionalLocalOnlyFeatures["rust_verilog"] = true
+	}
+	return report
 }
 
 func sortedSetKeys(set map[string]struct{}) []string {
@@ -965,11 +980,15 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 // tier reported per-repo matches `capabilities --json`, without duplicating
 // the semantic/inventory split.
 func languageTiers(languageSet map[string]struct{}) map[string]string {
+	return languageTiersForEngine(languageSet, RustEngineEnabled())
+}
+
+func languageTiersForEngine(languageSet map[string]struct{}, rust bool) map[string]string {
 	if len(languageSet) == 0 {
 		return nil
 	}
 	semantic := make(map[string]struct{})
-	for _, language := range Capabilities().SemanticLanguages {
+	for _, language := range capabilitiesForEngine(rust).SemanticLanguages {
 		semantic[language] = struct{}{}
 	}
 	tiers := make(map[string]string, len(languageSet))
@@ -991,14 +1010,18 @@ func languageTiers(languageSet map[string]struct{}) map[string]string {
 // they are detected by file-path and body patterns rather than per-language
 // grammar, so they are not attributed to individual languages here.
 func relationSupportByLanguage() map[string][]string {
+	return relationSupportForSpecs(supportedLanguageSpecs())
+}
+
+func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string {
 	importCapable := map[string]bool{}
-	for ext, spec := range supportedLanguageSpecs() {
+	for ext, spec := range specs {
 		if importCapableExtension(ext) {
 			importCapable[spec.language] = true
 		}
 	}
 	support := map[string][]string{}
-	for _, spec := range supportedLanguageSpecs() {
+	for _, spec := range specs {
 		mergeLanguageSupport(support, spec.language, spec, importCapable[spec.language])
 	}
 	for _, spec := range inventoryLanguageFilenames {
@@ -1011,6 +1034,10 @@ func relationSupportByLanguage() map[string][]string {
 }
 
 func supportedLanguageSpecs() map[string]languageSpec {
+	return languageSpecsForEngine(RustEngineEnabled())
+}
+
+func languageSpecsForEngine(rust bool) map[string]languageSpec {
 	specs := make(map[string]languageSpec, len(treeSitterLanguages)+len(inventoryLanguageExtensions))
 	for ext, spec := range treeSitterLanguages {
 		specs[ext] = spec
@@ -1018,7 +1045,7 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
-	if RustEngineEnabled() {
+	if rust {
 		for ext, spec := range rustHDLExtensions {
 			specs[ext] = spec
 		}
@@ -1043,14 +1070,11 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
 	}
-	if language == "Verilog" || language == "SystemVerilog" {
-		set["IMPORTS"] = true
-		set["EXTENDS"] = true
-		set["CALLS"] = true
-		set["CONSTRUCTS"] = true
-	}
 	if importCapable {
 		set["IMPORTS"] = true
+	}
+	for _, relation := range rustRelationSupport[language] {
+		set[relation] = true
 	}
 	for _, relation := range ooRelationSupport[language] {
 		set[relation] = true
@@ -1989,7 +2013,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	summary := SnapshotSummary{
 		RecordType:      "summary",
 		Languages:       sortedKeys(languageSet),
-		LanguageTiers:   languageTiers(languageSet),
+		LanguageTiers:   languageTiersForEngine(languageSet, engine != ""),
 		Warnings:        withWarningEffectScopes(warnings),
 		PartialFailures: withFailureEffectScopes(failures),
 		Stats: ProviderStats{

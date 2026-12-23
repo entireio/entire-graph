@@ -90,8 +90,13 @@ do not count as calls.
 - SystemVerilog
 - Verilog
 
-With a valid Rust companion selected, `.sv` and `.svh` select SystemVerilog
-and `.vh` selects Verilog. The shared `.v` extension retains the V inventory
+With a valid Rust companion selected, `capabilities --json` reports
+`optional_local_only_features.rust_verilog` and includes both languages in
+its semantic tier and relation matrix. The default Go report omits this flag
+and both languages.
+
+Files ending in `.sv` or `.svh` select SystemVerilog and `.vh` selects Verilog.
+The shared `.v` extension retains the V inventory
 unless the source contains HDL syntax such as a module header with a port
 list or semicolon. The default Go engine continues to inventory `.v` as V.
 
