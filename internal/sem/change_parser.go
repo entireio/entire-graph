@@ -154,6 +154,11 @@ type changeParseResponse struct {
 		}
 	}
 	Failures, Warnings []struct{ Code, Detail string }
+	// Change holds comment- and whitespace-insensitive keys, one per entity.
+	Change *struct {
+		Module   string
+		Entities []struct{ Signature, Body, Decoration string }
+	}
 }
 
 func (w *parsePipe) request(path, language, content string) ([]Entity, string, ParseStatus, error) {
@@ -217,7 +222,14 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		if language == "Julia" && item.Start >= 0 && item.Start < item.End && item.End <= len(content) {
 			e.similaritySource = content[item.Start:item.End]
 		}
+		if keys := reply.Change; keys != nil && len(keys.Entities) == len(reply.Entities) {
+			key := keys.Entities[i]
+			e.changeSignature, e.changeBody, e.changeDecoration, e.changeKeyed = key.Signature, key.Body, key.Decoration, true
+		}
 		entities[i] = e
+	}
+	if keys := reply.Change; keys != nil && len(keys.Entities) == len(reply.Entities) {
+		status.contentKey = keys.Module
 	}
 	return entities, reply.Language, status, nil
 }

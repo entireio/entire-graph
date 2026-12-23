@@ -84,6 +84,16 @@ type Entity struct {
 	paramTypeText       string
 	returnTypeText      string
 	signatureTypesKnown bool
+	// changeSignature, changeBody and changeDecoration are the Rust change
+	// worker's keys for this declaration: hashes of its header, its whole
+	// declaration with each nested declaration reduced to a placeholder, and
+	// its attributes, decorators, annotations and doc comments. Comments and
+	// the whitespace between tokens are left out of all three. changeKeyed
+	// marks them present; the diff uses them only when both sides have them.
+	changeSignature  string
+	changeBody       string
+	changeDecoration string
+	changeKeyed      bool
 }
 
 type EntityChange struct {
@@ -116,11 +126,15 @@ type EntityChange struct {
 }
 
 type FileChange struct {
-	Path     string         `json:"path"`
-	OldPath  string         `json:"old_path,omitempty"`
-	Status   string         `json:"status"`
-	Language string         `json:"language,omitempty"`
-	Changes  []EntityChange `json:"changes"`
+	Path     string `json:"path"`
+	OldPath  string `json:"old_path,omitempty"`
+	Status   string `json:"status"`
+	Language string `json:"language,omitempty"`
+	// Generated marks a file whose head (or, for a deletion, base) version
+	// carries a generated-code marker such as Go's "Code generated ... DO NOT
+	// EDIT." line, so a reader can tell tool output from hand-written edits.
+	Generated bool           `json:"generated,omitempty"`
+	Changes   []EntityChange `json:"changes"`
 }
 
 type Result struct {

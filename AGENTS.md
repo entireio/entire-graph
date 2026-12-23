@@ -130,7 +130,7 @@ provenance is marked in the note rather than in the version.
 **When:** ingesting the full graph into agent memory or a store such as Entire Brain, or exporting a navigation-oriented index to a SCIP consumer.
 
 ### 🧬 diff / analyze / commit / checkpoint — *what changed + risk*
-Entity-level change list (added / removed / renamed / signature-changed / body-changed) with a heuristic **dependent count**, so a signature change with many dependents stands out.
+Entity-level change list (added / removed / renamed / signature-changed / body-changed / decoration-changed) with a heuristic **dependent count**, so a signature change with many dependents stands out.
 
 ```sh
 entire graph commit HEAD --json                     # a commit vs its first parent

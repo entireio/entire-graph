@@ -1,0 +1,830 @@
+//! Change keys for the raw diff worker. A key is a hash of the source tokens
+//! that can change behaviour: comments and the whitespace between tokens are
+//! left out, string literals keep every byte, and the tree's node structure is
+//! kept so an indentation change that moves a statement still counts. A
+//! container's body key replaces each nested declaration with one placeholder,
+//! so an edit inside a method changes the method's key only. Attributes,
+//! decorators, annotations and doc comments get their own key. Snapshots never
+//! read these keys, so symbol records and IDs are unaffected.
+use super::*;
+use serde::Serialize;
+use std::ops::Range;
+
+extern "C" {
+    fn tree_sitter_c() -> *const c_void;
+    fn tree_sitter_cpp() -> *const c_void;
+}
+
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub(crate) struct Keys {
+    pub signature: String,
+    pub body: String,
+    pub decoration: String,
+}
+
+#[derive(Serialize, Default, Debug)]
+pub(crate) struct Change {
+    pub module: String,
+    pub entities: Vec<Keys>,
+}
+
+// Close markers are byte 1, so the placeholder uses byte 2.
+const NESTED: &str = "\u{2}";
+
+fn tree_grammar(language: &str, path: &str, src: &[u8]) -> Option<*const c_void> {
+    unsafe {
+        Some(match language {
+            "C" => tree_sitter_c(),
+            "C++" => tree_sitter_cpp(),
+            "Solidity" => tree_sitter_solidity::LANGUAGE.into_raw()().cast(),
+            "YAML" => tree_sitter_yaml(),
+            "Protocol Buffers" => tree_sitter_proto(),
+            _ => {
+                let flow = language == "JavaScript" && flow::detected(src);
+                let tsx = path.to_ascii_lowercase().ends_with(".tsx");
+                grammar_for(language, path, flow, tsx)?.1
+            }
+        })
+    }
+}
+
+/// Keys for one parsed file, aligned with `entities`. `None` means the file
+/// could not be keyed, and the host falls back to its text comparison.
+pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) -> Option<Change> {
+    let ranges: Vec<Range<usize>> = entities.iter().map(|e| span(e, src)).collect();
+    match tree_grammar(language, path, src) {
+        Some(grammar) => {
+            let mut parser = Parser::new(grammar);
+            let tree = parser.parse(src)?;
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            Some(tree_keys(root, language, src, entities, &ranges))
+        }
+        None => {
+            lexical::syntax(language).map(|syntax| lexical_keys(&syntax, src, entities, &ranges))
+        }
+    }
+}
+
+// The exact declaration bytes when the parser recorded them, else its lines.
+fn span(e: &Entity, src: &[u8]) -> Range<usize> {
+    if e.source_end_byte > e.source_start_byte && e.source_end_byte <= src.len() {
+        return e.source_start_byte..e.source_end_byte;
+    }
+    let mut starts = vec![0];
+    starts.extend(
+        src.iter()
+            .enumerate()
+            .filter(|(_, &b)| b == b'\n')
+            .map(|(i, _)| i + 1),
+    );
+    let line = |n: usize| {
+        starts
+            .get(n.saturating_sub(1))
+            .copied()
+            .unwrap_or(src.len())
+    };
+    let start = line(e.start_line.max(1));
+    let end = starts
+        .get(e.end_line.max(e.start_line).max(1))
+        .copied()
+        .unwrap_or(src.len());
+    start.min(src.len())..end.min(src.len()).max(start.min(src.len()))
+}
+
+fn is_comment(ty: &[u8]) -> bool {
+    ty.ends_with(b"comment") || ty == b"haddock" || ty == b"marginalia"
+}
+
+fn is_decoration(ty: &[u8], language: &str) -> bool {
+    if ty.windows(4).any(|w| w == b"type") || ty.starts_with(b"inner") {
+        return false;
+    }
+    ty.ends_with(b"decorator")
+        || ty.ends_with(b"attribute_item")
+        || ty.ends_with(b"attribute_list")
+        || ty.ends_with(b"annotation")
+        || ty == b"attribute_declaration"
+        || ty == b"attribute_specifier"
+        || (language == "Swift" && ty == b"attribute")
+}
+
+// String-like nodes keep their exact text, including inner whitespace that
+// some grammars leave between child nodes.
+fn is_atomic(ty: &[u8]) -> bool {
+    ["string", "heredoc", "nowdoc", "char", "rune", "regex"]
+        .iter()
+        .any(|t| ty.windows(t.len()).any(|w| w == t.as_bytes()))
+}
+
+fn doc_comment(text: &[u8], language: &str) -> bool {
+    let text = text.trim_ascii_start();
+    (text.starts_with(b"///") && !text.starts_with(b"////"))
+        || (text.starts_with(b"/**") && !text.starts_with(b"/**/"))
+        || text.starts_with(b"/*!")
+        || text.starts_with(b"(**")
+        || text.starts_with(b"{-|")
+        || text.starts_with(b"-- |")
+        || (language == "Lua" && text.starts_with(b"---"))
+        || (language == "R" && text.starts_with(b"#'"))
+        || (language == "Go" && text.starts_with(b"//"))
+}
+
+struct Walk<'a> {
+    src: &'a [u8],
+    // Skipped without a trace: decorations and comments.
+    skip: Vec<Range<usize>>,
+    // Replaced by one placeholder each: nested declarations.
+    nested: Vec<Range<usize>>,
+    out: Vec<u8>,
+}
+
+impl Walk<'_> {
+    fn token(&mut self, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            self.out.extend_from_slice(bytes);
+            self.out.push(0);
+        }
+    }
+
+    fn gap(&mut self, range: Range<usize>) {
+        if range.start >= range.end {
+            return;
+        }
+        let src = self.src;
+        for piece in src[range].split(|b| b.is_ascii_whitespace()) {
+            self.token(piece);
+        }
+    }
+
+    // Tokens of `node` clipped to `window`, in source order.
+    fn node(&mut self, root: Node, window: &Range<usize>) {
+        // Explicit stack: a generated file can nest far deeper than recursion allows.
+        enum Step {
+            Visit(Node),
+            Close,
+            Gap(usize, usize),
+        }
+        let mut stack = vec![Step::Visit(root)];
+        let mut placed = vec![false; self.nested.len()];
+        while let Some(step) = stack.pop() {
+            let n = match step {
+                Step::Close => {
+                    self.out.push(1);
+                    continue;
+                }
+                Step::Gap(a, b) => {
+                    self.gap(a.max(window.start)..b.min(window.end));
+                    continue;
+                }
+                Step::Visit(n) => n,
+            };
+            let (start, end) = (n.start(), n.end());
+            if end <= window.start || start >= window.end || start == end {
+                continue;
+            }
+            let ty = n.ty();
+            if is_comment(ty) || self.skip.iter().any(|r| r.start <= start && end <= r.end) {
+                continue;
+            }
+            if let Some(i) = self
+                .nested
+                .iter()
+                .position(|r| r.start <= start && end <= r.end)
+            {
+                if !placed[i] {
+                    placed[i] = true;
+                    self.token(NESTED.as_bytes());
+                }
+                continue;
+            }
+            let children = n.all_children();
+            if children.is_empty() || is_atomic(ty) {
+                let text = &self.src[start.max(window.start)..end.min(window.end)];
+                if text.iter().all(u8::is_ascii_whitespace) {
+                    // A newline token terminates a statement (Go, Python);
+                    // how many blank lines it spans does not matter.
+                    if text.contains(&b'\n') {
+                        self.token(b"\n");
+                    }
+                } else {
+                    self.token(text);
+                }
+                continue;
+            }
+            // Structure counts only for nodes wholly inside the window, so a
+            // wrapper such as a decorated definition or a block holding just
+            // this declaration leaves no trace.
+            if unsafe { ts_node_is_named(n) }
+                && window.start <= start
+                && end <= window.end
+                && (start, end) != (window.start, window.end)
+            {
+                self.token(ty);
+                stack.push(Step::Close);
+            }
+            // Pushed in reverse so the stack pops them in source order.
+            let mut at = end;
+            for child in children.iter().rev() {
+                stack.push(Step::Gap(child.end(), at));
+                stack.push(Step::Visit(*child));
+                at = child.start();
+            }
+            stack.push(Step::Gap(start, at));
+        }
+    }
+
+    fn take(&mut self) -> String {
+        let key = hash(&String::from_utf8_lossy(&self.out));
+        self.out.clear();
+        key
+    }
+}
+
+// Every node with exactly this byte range, outermost first.
+fn exact_nodes(root: Node, range: &Range<usize>) -> Vec<Node> {
+    let mut found = Vec::new();
+    let mut n = root;
+    loop {
+        if n.start() == range.start && n.end() == range.end {
+            found.push(n);
+        }
+        let Some(child) = n
+            .all_children()
+            .into_iter()
+            .find(|c| c.start() <= range.start && range.end <= c.end() && c.end() > c.start())
+        else {
+            break;
+        };
+        n = child;
+    }
+    found
+}
+
+// Decorations inside the header, and those attached in front of the
+// declaration: preceding attributes, decorators and doc comments.
+fn decorations(
+    node: Node,
+    header_end: usize,
+    root: Node,
+    src: &[u8],
+    language: &str,
+) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        if n.start() >= header_end {
+            continue;
+        }
+        if is_decoration(n.ty(), language) {
+            found.push(n.start()..n.end());
+        } else {
+            stack.extend(n.all_children());
+        }
+    }
+    let mut current = node;
+    for _ in 0..4 {
+        let Some(parent) = parent_of(root, current) else {
+            break;
+        };
+        let siblings = parent.all_children();
+        let Some(index) = siblings
+            .iter()
+            .position(|s| s.start() == current.start() && s.end() == current.end())
+        else {
+            break;
+        };
+        let mut next_start = current.start();
+        let mut reached_first = true;
+        for sibling in siblings[..index].iter().rev() {
+            let ty = sibling.ty();
+            let named = unsafe { ts_node_is_named(*sibling) };
+            if is_decoration(ty, language) {
+                found.push(sibling.start()..sibling.end());
+            } else if is_comment(ty) && doc_comment(sibling.text(src), language) {
+                // A Go doc comment must touch the declaration.
+                if language == "Go"
+                    && src[sibling.end()..next_start]
+                        .iter()
+                        .filter(|&&b| b == b'\n')
+                        .count()
+                        > 1
+                {
+                    reached_first = false;
+                    break;
+                }
+                found.push(sibling.start()..sibling.end());
+            } else if !named && sibling.text(src).iter().all(|b| b.is_ascii_alphabetic()) {
+                // A keyword such as `export` or `default` wraps the declaration.
+            } else {
+                reached_first = false;
+                break;
+            }
+            next_start = sibling.start();
+        }
+        if !reached_first || parent.start() == root.start() && parent.end() == root.end() {
+            break;
+        }
+        current = parent;
+    }
+    found
+}
+
+fn parent_of(root: Node, target: Node) -> Option<Node> {
+    let mut n = root;
+    loop {
+        let child = n.all_children().into_iter().find(|c| {
+            c.start() <= target.start() && target.end() <= c.end() && c.end() > c.start()
+        })?;
+        if child.id == target.id {
+            return Some(n);
+        }
+        n = child;
+    }
+}
+
+// Whether declaration `j` (its extent, and its own span) nests inside
+// declaration `i`. Of two declarations with the same span, such as a file's
+// document entity and the one root element it holds, the later one is the
+// inner one, so exactly one of them carries the content.
+fn contains(
+    outer: &Range<usize>,
+    extent: &Range<usize>,
+    i: usize,
+    j: usize,
+    span: &Range<usize>,
+) -> bool {
+    outer.start <= extent.start && extent.end <= outer.end && (span != outer || j > i)
+}
+
+fn tree_keys(
+    root: Node,
+    language: &str,
+    src: &[u8],
+    entities: &[Entity],
+    ranges: &[Range<usize>],
+) -> Change {
+    let mut walk = Walk {
+        src,
+        skip: Vec::new(),
+        nested: Vec::new(),
+        out: Vec::new(),
+    };
+    let whole = 0..src.len();
+    walk.node(root, &whole);
+    let module = walk.take();
+
+    // First pass: where each declaration's header ends and what decorates it.
+    struct Shape {
+        header: Option<Range<usize>>,
+        decorations: Vec<Range<usize>>,
+        extent: Range<usize>,
+    }
+    let shapes: Vec<Shape> = ranges
+        .iter()
+        .map(|range| {
+            let nodes = exact_nodes(root, range);
+            let Some(&outer) = nodes.first() else {
+                return Shape {
+                    header: None,
+                    decorations: Vec::new(),
+                    extent: range.clone(),
+                };
+            };
+            let declaration = nodes
+                .iter()
+                .copied()
+                .find(|n| n.header_end(src) < n.end())
+                .unwrap_or(outer);
+            let header_end = declaration.header_end(src);
+            let decorations = decorations(outer, header_end, root, src, language);
+            let extent_start = decorations
+                .iter()
+                .map(|r| r.start)
+                .chain([range.start])
+                .min()
+                .unwrap_or(range.start);
+            Shape {
+                header: Some(range.start..header_end),
+                decorations,
+                extent: extent_start..range.end,
+            }
+        })
+        .collect();
+
+    let mut keys = Vec::with_capacity(entities.len());
+    for (i, (entity, range)) in entities.iter().zip(ranges).enumerate() {
+        let shape = &shapes[i];
+        walk.nested = shapes
+            .iter()
+            .enumerate()
+            .filter(|&(j, other)| j != i && contains(range, &other.extent, i, j, &ranges[j]))
+            .map(|(_, other)| other.extent.clone())
+            .collect();
+        walk.skip = shape.decorations.clone();
+        for decoration in &shape.decorations {
+            walk.gap_free(root, decoration);
+        }
+        let decoration = walk.take();
+        let signature = match &shape.header {
+            Some(header) => {
+                walk.node(root, header);
+                walk.take()
+            }
+            // No declaration node: keep the parser's own signature.
+            None => hash(&entity.signature),
+        };
+        walk.node(root, range);
+        let body = walk.take();
+        keys.push(Keys {
+            signature,
+            body,
+            decoration,
+        });
+    }
+    Change {
+        module,
+        entities: keys,
+    }
+}
+
+impl Walk<'_> {
+    // A decoration's own tokens, ignoring the skip list that hides it elsewhere.
+    fn gap_free(&mut self, root: Node, range: &Range<usize>) {
+        let skip = std::mem::take(&mut self.skip);
+        let nested = std::mem::take(&mut self.nested);
+        if is_comment_range(root, range) {
+            // A doc comment's words are its content; whitespace is not.
+            let src = self.src;
+            for piece in src[range.clone()].split(|b| b.is_ascii_whitespace()) {
+                self.token(piece);
+            }
+        } else {
+            self.node(root, range);
+        }
+        self.skip = skip;
+        self.nested = nested;
+    }
+}
+
+fn is_comment_range(root: Node, range: &Range<usize>) -> bool {
+    exact_nodes(root, range).iter().any(|n| is_comment(n.ty()))
+}
+
+fn lexical_keys(
+    syntax: &lexical::Syntax,
+    src: &[u8],
+    entities: &[Entity],
+    ranges: &[Range<usize>],
+) -> Change {
+    let tokens = lexical::tokens(syntax, src);
+    let join = |selected: &mut dyn Iterator<Item = &[u8]>| {
+        let mut out = Vec::new();
+        for t in selected {
+            out.extend_from_slice(t);
+            out.push(0);
+        }
+        hash(&String::from_utf8_lossy(&out))
+    };
+    let module = join(&mut tokens.iter().map(|t| &src[t.clone()]));
+    let mut keys = Vec::with_capacity(entities.len());
+    for (i, (entity, range)) in entities.iter().zip(ranges).enumerate() {
+        let nested: Vec<&Range<usize>> = ranges
+            .iter()
+            .enumerate()
+            .filter(|&(j, r)| j != i && contains(range, r, i, j, r))
+            .map(|(_, r)| r)
+            .collect();
+        let mut placed = vec![false; nested.len()];
+        let mut selected: Vec<&[u8]> = Vec::new();
+        for t in tokens
+            .iter()
+            .filter(|t| range.start <= t.start && t.end <= range.end)
+        {
+            match nested
+                .iter()
+                .position(|r| r.start <= t.start && t.end <= r.end)
+            {
+                Some(n) if !placed[n] => {
+                    placed[n] = true;
+                    selected.push(NESTED.as_bytes());
+                }
+                Some(_) => {}
+                None => selected.push(&src[t.clone()]),
+            }
+        }
+        let body = join(&mut selected.into_iter());
+        let signature_tokens = lexical::tokens(syntax, entity.signature.as_bytes());
+        let signature = join(
+            &mut signature_tokens
+                .iter()
+                .map(|t| &entity.signature.as_bytes()[t.clone()]),
+        );
+        keys.push(Keys {
+            signature,
+            body,
+            decoration: String::new(),
+        });
+    }
+    Change {
+        module,
+        entities: keys,
+    }
+}
+
+/// A comment- and string-aware tokenizer for semantic languages that the diff
+/// cannot hand to a Tree-sitter grammar.
+pub(crate) mod lexical {
+    use std::ops::Range;
+
+    #[derive(Default)]
+    pub(crate) struct Syntax {
+        pub line: &'static [&'static str],
+        pub block: &'static [(&'static str, &'static str)],
+        pub strings: &'static [&'static str],
+        /// A line comment marker counts only at a line or cell start.
+        pub line_at_start: bool,
+        /// Newlines separate statements.
+        pub lines: bool,
+        /// Leading indentation is structure.
+        pub indent: bool,
+        /// Two or more spaces separate cells.
+        pub cells: bool,
+        /// Fixed-form column-7 comment lines (COBOL).
+        pub column7: bool,
+    }
+
+    pub(crate) fn syntax(language: &str) -> Option<Syntax> {
+        const C: &[&str] = &["//"];
+        const CB: &[(&str, &str)] = &[("/*", "*/")];
+        const HTML: &[(&str, &str)] = &[("<!--", "-->")];
+        const Q: &[&str] = &["\"", "'"];
+        Some(match language {
+            "Apex" => Syntax {
+                line: C,
+                block: CB,
+                strings: &["'"],
+                ..Default::default()
+            },
+            "Groovy" => Syntax {
+                line: C,
+                block: CB,
+                strings: &["\"\"\"", "'''", "\"", "'"],
+                ..Default::default()
+            },
+            "Verilog" | "SystemVerilog" => Syntax {
+                line: C,
+                block: CB,
+                strings: &["\""],
+                ..Default::default()
+            },
+            "DreamMaker" => Syntax {
+                line: C,
+                block: CB,
+                strings: Q,
+                indent: true,
+                lines: true,
+                ..Default::default()
+            },
+            "PowerShell" => Syntax {
+                line: &["#"],
+                block: &[("<#", "#>")],
+                strings: Q,
+                ..Default::default()
+            },
+            "GDScript" => Syntax {
+                line: &["#"],
+                strings: &["\"\"\"", "\"", "'"],
+                lines: true,
+                indent: true,
+                ..Default::default()
+            },
+            "Common Lisp" => Syntax {
+                line: &[";"],
+                block: &[("#|", "|#")],
+                strings: &["\""],
+                ..Default::default()
+            },
+            "Pascal" => Syntax {
+                line: C,
+                block: &[("(*", "*)"), ("{", "}")],
+                strings: &["'"],
+                ..Default::default()
+            },
+            "Fortran" => Syntax {
+                line: &["!"],
+                strings: Q,
+                lines: true,
+                ..Default::default()
+            },
+            "COBOL" => Syntax {
+                line: &["*>"],
+                strings: Q,
+                lines: true,
+                column7: true,
+                ..Default::default()
+            },
+            "Visual Basic .NET" => Syntax {
+                line: &["'"],
+                strings: &["\""],
+                lines: true,
+                ..Default::default()
+            },
+            "Robot Framework" => Syntax {
+                line: &["#"],
+                line_at_start: true,
+                lines: true,
+                cells: true,
+                ..Default::default()
+            },
+            "Markdown" => Syntax {
+                block: HTML,
+                ..Default::default()
+            },
+            "MSBuild Project" | "XAML" => Syntax {
+                block: HTML,
+                strings: &["\""],
+                ..Default::default()
+            },
+            "Liquid" => Syntax {
+                block: &[
+                    ("{% comment %}", "{% endcomment %}"),
+                    ("{% #", "%}"),
+                    ("<!--", "-->"),
+                ],
+                ..Default::default()
+            },
+            "Blade" => Syntax {
+                block: &[("{{--", "--}}"), ("<!--", "-->")],
+                ..Default::default()
+            },
+            "Razor" => Syntax {
+                line: C,
+                block: &[("@*", "*@"), ("<!--", "-->"), ("/*", "*/")],
+                strings: &["\""],
+                ..Default::default()
+            },
+            "Vue" | "Svelte" | "Astro" => Syntax {
+                line: C,
+                block: &[("<!--", "-->"), ("/*", "*/")],
+                strings: &["`", "\"", "'"],
+                ..Default::default()
+            },
+            _ => return None,
+        })
+    }
+
+    fn word(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
+    }
+
+    fn bracket(b: u8) -> bool {
+        matches!(b, b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b';')
+    }
+
+    /// Byte ranges of the tokens, comments dropped. A string is one token,
+    /// a run of operator characters is one token, and so is each bracket.
+    pub(crate) fn tokens(syntax: &Syntax, src: &[u8]) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        let mut line_start = true;
+        let mut cell_start = true;
+        // A run of newlines (blank lines included) is one token.
+        let mut newline: Option<usize> = None;
+        while i < src.len() {
+            let rest = &src[i..];
+            let b = src[i];
+            if b == b'\n' {
+                if syntax.lines && !out.is_empty() && newline.is_none() {
+                    newline = Some(i);
+                }
+                line_start = true;
+                cell_start = true;
+                i += 1;
+                continue;
+            }
+            if b.is_ascii_whitespace() {
+                let run = rest
+                    .iter()
+                    .take_while(|c| **c == b' ' || **c == b'\t' || **c == b'\r')
+                    .count();
+                // Whitespace before a line end or a comment carries nothing.
+                let at = i + run;
+                let carries = src.get(at).is_some_and(|c| !matches!(c, b'\n' | b'\r'))
+                    && !syntax
+                        .line
+                        .iter()
+                        .any(|m| src[at..].starts_with(m.as_bytes()))
+                    && !syntax
+                        .block
+                        .iter()
+                        .any(|(o, _)| src[at..].starts_with(o.as_bytes()));
+                let cell = syntax.cells && (run >= 2 || rest.starts_with(b"\t"));
+                if cell {
+                    cell_start = true;
+                }
+                if carries && ((line_start && syntax.indent) || cell) {
+                    if let Some(at) = newline.take() {
+                        out.push(at..at + 1);
+                    }
+                    out.push(i..i + if cell { run.min(2) } else { run });
+                }
+                i += run.max(1);
+                continue;
+            }
+            if syntax.column7 && line_start {
+                let col = src[..i].iter().rev().take_while(|c| **c != b'\n').count();
+                if col == 6 && matches!(b, b'*' | b'/') {
+                    while i < src.len() && src[i] != b'\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
+            }
+            let at_start = line_start || cell_start;
+            line_start = false;
+            cell_start = false;
+            if syntax
+                .line
+                .iter()
+                .any(|m| rest.starts_with(m.as_bytes()) && (!syntax.line_at_start || at_start))
+            {
+                while i < src.len() && src[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if let Some((open, close)) = syntax
+                .block
+                .iter()
+                .find(|(o, _)| rest.starts_with(o.as_bytes()))
+            {
+                let body = &src[i + open.len()..];
+                let end = body
+                    .windows(close.len())
+                    .position(|w| w == close.as_bytes())
+                    .map_or(src.len(), |p| i + open.len() + p + close.len());
+                i = end;
+                continue;
+            }
+            if let Some(at) = newline.take() {
+                out.push(at..at + 1);
+            }
+            if let Some(q) = syntax
+                .strings
+                .iter()
+                .find(|q| rest.starts_with(q.as_bytes()))
+            {
+                let multiline = q.len() == 3 || *q == "`";
+                let mut j = i + q.len();
+                while j < src.len() && !src[j..].starts_with(q.as_bytes()) {
+                    if src[j] == b'\n' && !multiline {
+                        break;
+                    }
+                    if src[j] == b'\\' && j + 1 < src.len() {
+                        j += 1;
+                    }
+                    j += 1;
+                }
+                let end = if src[j.min(src.len())..].starts_with(q.as_bytes()) {
+                    j + q.len()
+                } else {
+                    j
+                };
+                out.push(i..end.min(src.len()));
+                i = end.max(i + 1);
+                continue;
+            }
+            let start = i;
+            if word(b) {
+                while i < src.len() && word(src[i]) {
+                    i += 1;
+                }
+            } else if bracket(b) {
+                i += 1;
+            } else {
+                while i < src.len()
+                    && !word(src[i])
+                    && !bracket(src[i])
+                    && !src[i].is_ascii_whitespace()
+                    && !syntax
+                        .strings
+                        .iter()
+                        .any(|q| src[i..].starts_with(q.as_bytes()))
+                    && !syntax
+                        .line
+                        .iter()
+                        .any(|m| src[i..].starts_with(m.as_bytes()))
+                    && !syntax
+                        .block
+                        .iter()
+                        .any(|(o, _)| src[i..].starts_with(o.as_bytes()))
+                {
+                    i += 1;
+                }
+                i = i.max(start + 1);
+            }
+            out.push(start..i);
+        }
+        out
+    }
+}

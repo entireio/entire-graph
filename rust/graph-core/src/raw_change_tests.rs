@@ -1,0 +1,531 @@
+//! One fixture per semantic language: a comment-only edit and a
+//! whitespace-only edit change no key, and an edit inside one declaration
+//! changes that declaration's keys only, never its container's.
+use super::serve;
+use serde_json::Value;
+
+struct Case {
+    language: &'static str,
+    path: &'static str,
+    base: &'static str,
+    comment: &'static [(&'static str, &'static str)],
+    whitespace: &'static [(&'static str, &'static str)],
+    edit: (&'static str, &'static str),
+    edited: &'static str,
+}
+
+fn apply(base: &str, edits: &[(&str, &str)]) -> String {
+    let mut out = base.to_owned();
+    for (from, to) in edits {
+        assert!(
+            out.contains(from),
+            "fixture text {from:?} missing from {base:?}"
+        );
+        out = out.replacen(from, to, 1);
+    }
+    out
+}
+
+struct Reply {
+    module: String,
+    // kind, name and the three keys of each entity.
+    entities: Vec<(String, String, Value)>,
+}
+
+fn parse(language: &str, path: &str, sources: &[String]) -> Vec<Reply> {
+    let mut input = Vec::new();
+    for source in sources {
+        for field in [path, language, source.as_str()] {
+            input.extend((field.len() as u32).to_le_bytes());
+            input.extend(field.as_bytes());
+        }
+    }
+    let mut output = Vec::new();
+    serve(&input[..], &mut output).unwrap();
+    serde_json::Deserializer::from_slice(&output)
+        .into_iter::<Value>()
+        .map(|reply| {
+            let reply = reply.unwrap();
+            let change = &reply["change"];
+            assert!(change.is_object(), "{language}: no change keys in {reply}");
+            let keys = change["entities"].as_array().unwrap();
+            let entities = reply["entities"].as_array().unwrap();
+            assert_eq!(keys.len(), entities.len(), "{language}");
+            Reply {
+                module: change["module"].as_str().unwrap().to_owned(),
+                entities: entities
+                    .iter()
+                    .zip(keys)
+                    .map(|(e, k)| {
+                        (
+                            e["kind"].as_str().unwrap().to_owned(),
+                            e["name"].as_str().unwrap().to_owned(),
+                            k.clone(),
+                        )
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+fn names(reply: &Reply) -> Vec<(&str, &str)> {
+    reply
+        .entities
+        .iter()
+        .map(|(kind, name, _)| (kind.as_str(), name.as_str()))
+        .collect()
+}
+
+fn changed<'a>(before: &'a Reply, after: &Reply) -> Vec<&'a str> {
+    before
+        .entities
+        .iter()
+        .zip(&after.entities)
+        .filter(|((_, _, a), (_, _, b))| a != b)
+        .map(|((_, name, _), _)| name.as_str())
+        .collect()
+}
+
+fn check(case: &Case) {
+    let sources = [
+        case.base.to_owned(),
+        apply(case.base, case.comment),
+        apply(case.base, case.whitespace),
+        apply(case.base, &[case.edit]),
+    ];
+    let replies = parse(case.language, case.path, &sources);
+    let base = &replies[0];
+    assert!(
+        !base.entities.is_empty(),
+        "{}: no entities {:?}",
+        case.language,
+        names(base)
+    );
+    for (label, reply) in [("comment", &replies[1]), ("whitespace", &replies[2])] {
+        assert_eq!(names(base), names(reply), "{} {label}", case.language);
+        assert_eq!(
+            changed(base, reply),
+            Vec::<&str>::new(),
+            "{} {label}",
+            case.language
+        );
+        assert_eq!(
+            base.module, reply.module,
+            "{} {label} module",
+            case.language
+        );
+    }
+    let edit = &replies[3];
+    assert_eq!(names(base), names(edit), "{} edit", case.language);
+    assert_eq!(
+        changed(base, edit),
+        vec![case.edited],
+        "{} edit; entities {:?}",
+        case.language,
+        names(base)
+    );
+}
+
+#[rustfmt::skip]
+const CASES: &[Case] = &[
+    Case { language: "Apex", path: "Foo.cls",
+        base: "public class Foo {\n    public Integer m() {\n        return 1;\n    }\n    public Integer f() {\n        return 2;\n    }\n}\n",
+        comment: &[("        return 1;", "        // note\n        return 1;"), ("    public Integer f", "    // between\n\n    public Integer f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("f() {", "f(){"), ("    public Integer f", "\n    public Integer f")],
+        edit: ("return 1", "return 3"), edited: "Foo.m" },
+    Case { language: "Astro", path: "a.astro",
+        base: "---\nfunction m() {\n  return 1;\n}\nfunction f() {\n  return 2;\n}\n---\n<div>{m()}</div>\n",
+        comment: &[("  return 1;", "  // note\n  return 1;"), ("function f", "// between\n\nfunction f")],
+        whitespace: &[("return 1;", "return  1;"), ("f() {", "f(){")],
+        edit: ("return 1", "return 3"), edited: "m" },
+    Case { language: "Bash", path: "a.sh",
+        base: "m() {\n  echo 1\n}\n\nf() {\n  echo 2\n}\n",
+        comment: &[("  echo 1", "  # note\n  echo 1"), ("\nf()", "\n# between\n\nf()")],
+        whitespace: &[("echo 1", "echo  1"), ("f() {", "f()  {"), ("\nf()", "\n\n\nf()")],
+        edit: ("echo 1", "echo 3"), edited: "m" },
+    Case { language: "Blade", path: "a.blade.php",
+        base: "@section('one')\n  <h1>One</h1>\n@endsection\n\n@section('two')\n  <p>Two</p>\n@endsection\n",
+        comment: &[("  <h1>One</h1>", "  {{-- note --}}\n  <h1>One</h1>")],
+        whitespace: &[("<h1>One</h1>", "<h1>One</h1>  "), ("\n@section('two')", "\n\n@section('two')")],
+        edit: ("One</h1>", "Three</h1>"), edited: "a.blade" },
+    Case { language: "C", path: "a.c",
+        base: "struct S { int a; };\n\nint m(void) {\n    return 1;\n}\n\nint f(void) {\n    return 2;\n}\n",
+        comment: &[("    return 1;", "    // note\n    return 1;"), ("\nint f", "\n/* between */\n\nint f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("f(void) {", "f(void){")],
+        edit: ("return 1", "return 3"), edited: "m" },
+    Case { language: "C#", path: "a.cs",
+        base: "class C {\n    int M() {\n        return 1;\n    }\n    int F() {\n        return 2;\n    }\n}\n",
+        comment: &[("        return 1;", "        // note\n        return 1;"), ("    int F", "    // between\n\n    int F")],
+        whitespace: &[("return 1;", "return  1 ;"), ("F() {", "F(){")],
+        edit: ("return 1", "return 3"), edited: "C.M" },
+    Case { language: "C++", path: "a.cpp",
+        base: "class C {\npublic:\n    int m() {\n        return 1;\n    }\n};\n\nint f() {\n    return 2;\n}\n",
+        comment: &[("        return 1;", "        // note\n        return 1;"), ("\nint f", "\n/* between */\n\nint f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("f() {", "f(){")],
+        edit: ("return 1", "return 3"), edited: "C.m" },
+    Case { language: "COBOL", path: "a.cob",
+        base: "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DEMO.\n       PROCEDURE DIVISION.\n       MAIN-PARA.\n           DISPLAY \"ONE\".\n       OTHER-PARA.\n           DISPLAY \"TWO\".\n",
+        comment: &[("           DISPLAY \"ONE\".", "      * note\n           DISPLAY \"ONE\"."), ("       OTHER-PARA.", "           *> between\n       OTHER-PARA.")],
+        whitespace: &[("DISPLAY \"ONE\".", "DISPLAY  \"ONE\" ."), ("       OTHER-PARA.", "\n       OTHER-PARA.")],
+        edit: ("\"ONE\"", "\"THREE\""), edited: "DEMO.MAIN-PARA" },
+    Case { language: "CUE", path: "a.cue",
+        base: "package p\n\na: {\n\tx: 1\n}\n\nb: {\n\ty: 2\n}\n",
+        comment: &[("\tx: 1", "\t// note\n\tx: 1"), ("\nb: {", "\n// between\n\nb: {")],
+        whitespace: &[("x: 1", "x:  1"), ("b: {", "b:{")],
+        edit: ("x: 1", "x: 3"), edited: "x" },
+    Case { language: "Clojure", path: "a.clj",
+        base: "(ns demo.core)\n\n(defn m []\n  1)\n\n(defn f []\n  2)\n",
+        comment: &[("  1)", "  ; note\n  1)"), ("\n(defn f", "\n;; between\n\n(defn f")],
+        whitespace: &[("(defn m []", "(defn m  [ ]"), ("  1)", "  1 )")],
+        edit: ("  1)", "  3)"), edited: "m" },
+    Case { language: "ClojureScript", path: "a.cljs",
+        base: "(ns demo.core)\n\n(defn m []\n  1)\n\n(defn f []\n  2)\n",
+        comment: &[("  1)", "  ; note\n  1)"), ("\n(defn f", "\n;; between\n\n(defn f")],
+        whitespace: &[("(defn m []", "(defn m  [ ]"), ("  1)", "  1 )")],
+        edit: ("  1)", "  3)"), edited: "m" },
+    Case { language: "Common Lisp", path: "a.lisp",
+        base: "(defun m ()\n  1)\n\n(defun f ()\n  2)\n",
+        comment: &[("  1)", "  ; note\n  1)"), ("\n(defun f", "\n#| between |#\n\n(defun f")],
+        whitespace: &[("(defun m ()", "(defun m  ( )"), ("  1)", "  1 )")],
+        edit: ("  1)", "  3)"), edited: "m" },
+    Case { language: "Dart", path: "a.dart",
+        base: "class C {\n  int m() {\n    return 1;\n  }\n}\n\nint f() {\n  return 2;\n}\n",
+        comment: &[("    return 1;", "    // note\n    return 1;"), ("\nint f", "\n// between\n\nint f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("f() {", "f(){")],
+        edit: ("return 1", "return 3"), edited: "C.m" },
+    Case { language: "DreamMaker", path: "a.dm",
+        base: "/proc/m()\n\treturn 1\n\n/proc/f()\n\treturn 2\n",
+        comment: &[("\treturn 1", "\t// note\n\treturn 1"), ("\n/proc/f", "\n// between\n\n/proc/f")],
+        whitespace: &[("return 1", "return  1  "), ("\n/proc/f", "\n\n/proc/f")],
+        edit: ("return 1", "return 3"), edited: "m" },
+    Case { language: "Elixir", path: "a.ex",
+        base: "defmodule M do\n  def m do\n    1\n  end\n\n  def f do\n    2\n  end\nend\n",
+        comment: &[("    1\n", "    # note\n    1\n"), ("\n  def f", "\n  # between\n\n  def f")],
+        whitespace: &[("    1\n", "    1  \n"), ("def f do", "def  f  do")],
+        edit: ("    1\n", "    3\n"), edited: "M.m" },
+    Case { language: "Erlang", path: "a.erl",
+        base: "-module(a).\n\nm() ->\n    1.\n\nf() ->\n    2.\n",
+        comment: &[("    1.", "    % note\n    1."), ("\nf() ->", "\n%% between\n\nf() ->")],
+        whitespace: &[("m() ->", "m()->"), ("    1.", "    1 .")],
+        edit: ("    1.", "    3."), edited: "m" },
+    Case { language: "F#", path: "a.fs",
+        base: "module M\n\nlet m () =\n    1\n\nlet f () =\n    2\n",
+        comment: &[("    1\n", "    // note\n    1\n"), ("\nlet f", "\n(* between *)\n\nlet f")],
+        whitespace: &[("let m () =", "let m ()  ="), ("    1\n", "    1   \n")],
+        edit: ("    1\n", "    3\n"), edited: "m" },
+    Case { language: "Fortran", path: "a.f90",
+        base: "module demo\ncontains\n  function m() result(r)\n    integer :: r\n    r = 1\n  end function m\n  function f() result(r)\n    integer :: r\n    r = 2\n  end function f\nend module demo\n",
+        comment: &[("    r = 1", "    ! note\n    r = 1"), ("  function f", "  ! between\n\n  function f")],
+        whitespace: &[("r = 1", "r=1"), ("integer :: r\n    r = 2", "integer  ::  r\n    r = 2")],
+        edit: ("r = 1", "r = 3"), edited: "demo.m" },
+    Case { language: "GDScript", path: "a.gd",
+        base: "extends Node\n\nfunc m():\n\treturn 1\n\nfunc f():\n\treturn 2\n",
+        comment: &[("\treturn 1", "\t# note\n\treturn 1"), ("\nfunc f", "\n# between\n\nfunc f")],
+        whitespace: &[("return 1", "return  1"), ("func f():", "func f() :"), ("\nfunc f", "\n\nfunc f")],
+        edit: ("return 1", "return 3"), edited: "a.m" },
+    Case { language: "Go", path: "a.go",
+        base: "package p\n\ntype T struct{}\n\nfunc (t T) M() int {\n\treturn 1\n}\n\nfunc F() int {\n\treturn 2\n}\n",
+        comment: &[("\treturn 1", "\t// note\n\treturn 1"), ("\nfunc F", "\n// between\n\nfunc F")],
+        whitespace: &[("return 1", "return  1"), ("F() int {", "F() int{"), ("\nfunc F", "\n\n\nfunc F")],
+        edit: ("return 1", "return 3"), edited: "T.M" },
+    Case { language: "Groovy", path: "a.groovy",
+        base: "class C {\n    int m() {\n        return 1\n    }\n    int f() {\n        return 2\n    }\n}\n",
+        comment: &[("        return 1", "        // note\n        return 1"), ("    int f", "    /* between */\n\n    int f")],
+        whitespace: &[("return 1", "return  1"), ("f() {", "f(){")],
+        edit: ("return 1", "return 3"), edited: "C.m" },
+    Case { language: "HCL", path: "a.tf",
+        base: "resource \"a\" \"b\" {\n  x = 1\n}\n\nresource \"c\" \"d\" {\n  y = 2\n}\n",
+        comment: &[("  x = 1", "  # note\n  x = 1"), ("\nresource \"c\"", "\n// between\n\nresource \"c\"")],
+        whitespace: &[("x = 1", "x  =  1"), ("\nresource \"c\"", "\n\nresource \"c\"")],
+        edit: ("x = 1", "x = 3"), edited: "resource.a.b" },
+    Case { language: "Haskell", path: "a.hs",
+        base: "module A where\n\nm :: Int\nm = 1\n\nf :: Int\nf = 2\n",
+        comment: &[("m = 1", "-- note\nm = 1"), ("\nf :: Int", "\n{- between -}\n\nf :: Int")],
+        whitespace: &[("m = 1", "m  =  1"), ("\nf :: Int", "\n\nf :: Int")],
+        edit: ("m = 1", "m = 3"), edited: "m" },
+    Case { language: "Java", path: "a.java",
+        base: "class C {\n    int m() {\n        return 1;\n    }\n\n    int f() {\n        return 2;\n    }\n}\n",
+        comment: &[("        return 1;", "        // note\n        return 1;"), ("    int f", "    // between\n\n    int f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("f() {", "f(){")],
+        edit: ("return 1", "return 3"), edited: "C.m" },
+    Case { language: "JavaScript", path: "a.js",
+        base: "class C {\n  m() {\n    return 1;\n  }\n}\n\nfunction f() {\n  return 2;\n}\n",
+        comment: &[("    return 1;", "    // note\n    return 1;"), ("\nfunction f", "\n// between\n\nfunction f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("f() {", "f(){")],
+        edit: ("return 1", "return 3"), edited: "C.m" },
+    Case { language: "Julia", path: "a.jl",
+        base: "module A\n\nfunction m()\n    return 1\nend\n\nfunction f()\n    return 2\nend\n\nend\n",
+        comment: &[("    return 1", "    # note\n    return 1"), ("\nfunction f", "\n#= between =#\n\nfunction f")],
+        whitespace: &[("return 1", "return  1"), ("function f()", "function f( )")],
+        edit: ("return 1", "return 3"), edited: "A.m" },
+    Case { language: "Kotlin", path: "a.kt",
+        base: "class C {\n    fun m(): Int {\n        return 1\n    }\n}\n\nfun f(): Int {\n    return 2\n}\n",
+        comment: &[("        return 1", "        // note\n        return 1"), ("\nfun f", "\n// between\n\nfun f")],
+        whitespace: &[("return 1", "return  1"), ("f(): Int {", "f():Int{")],
+        edit: ("return 1", "return 3"), edited: "C.m" },
+    Case { language: "Liquid", path: "a.liquid",
+        base: "{% capture one %}\n  One\n{% endcapture %}\n\n{% capture two %}\n  Two\n{% endcapture %}\n",
+        comment: &[("  One\n", "  {% comment %} note {% endcomment %}\n  One\n")],
+        whitespace: &[("  One\n", "  One   \n"), ("\n{% capture two", "\n\n{% capture two")],
+        edit: ("One\n", "Three\n"), edited: "a" },
+    Case { language: "Lua", path: "a.lua",
+        base: "local M = {}\n\nfunction M.m()\n  return 1\nend\n\nfunction f()\n  return 2\nend\n",
+        comment: &[("  return 1", "  -- note\n  return 1"), ("\nfunction f", "\n--[[ between ]]\n\nfunction f")],
+        whitespace: &[("return 1", "return  1"), ("function f()", "function f ()")],
+        edit: ("return 1", "return 3"), edited: "M.m" },
+    Case { language: "MSBuild Project", path: "a.csproj",
+        base: "<Project>\n  <Target Name=\"A\">\n    <Message Text=\"one\" />\n  </Target>\n  <Target Name=\"B\">\n    <Message Text=\"two\" />\n  </Target>\n</Project>\n",
+        comment: &[("    <Message Text=\"one\" />", "    <!-- note -->\n    <Message Text=\"one\" />")],
+        whitespace: &[("<Message Text=\"one\" />", "<Message  Text=\"one\"/>"), ("  <Target Name=\"B\">", "\n  <Target Name=\"B\">")],
+        edit: ("\"one\"", "\"three\""), edited: "a" },
+    Case { language: "Markdown", path: "a.md",
+        base: "# Title\n\n## One\n\nAlpha text.\n\n## Two\n\nBeta text.\n",
+        comment: &[("Alpha text.", "<!-- note -->\nAlpha text.")],
+        whitespace: &[("Alpha text.", "Alpha  text.  ")],
+        edit: ("Alpha", "Gamma"), edited: "One" },
+    Case { language: "OCaml", path: "a.ml",
+        base: "let m () =\n  1\n\nlet f () =\n  2\n",
+        comment: &[("  1\n", "  (* note *)\n  1\n"), ("\nlet f", "\n(* between *)\n\nlet f")],
+        whitespace: &[("let m () =", "let m ( ) ="), ("  1\n", "  1  \n")],
+        edit: ("  1\n", "  3\n"), edited: "m" },
+    Case { language: "Objective-C", path: "a.m",
+        base: "@implementation C\n- (int)m {\n    return 1;\n}\n@end\n\nint f(void) {\n    return 2;\n}\n",
+        comment: &[("    return 1;", "    // note\n    return 1;"), ("\nint f", "\n/* between */\n\nint f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("f(void) {", "f(void){")],
+        edit: ("return 1", "return 3"), edited: "C.m" },
+    Case { language: "PHP", path: "a.php",
+        base: "<?php\nclass C {\n    function m() {\n        return 1;\n    }\n}\n\nfunction f() {\n    return 2;\n}\n",
+        comment: &[("        return 1;", "        // note\n        return 1;"), ("\nfunction f", "\n# between\n\nfunction f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("f() {", "f(){")],
+        edit: ("return 1", "return 3"), edited: "C.m" },
+    Case { language: "Pascal", path: "a.pas",
+        base: "unit A;\ninterface\nimplementation\nfunction M: Integer;\nbegin\n  Result := 1;\nend;\n\nfunction F: Integer;\nbegin\n  Result := 2;\nend;\nend.\n",
+        comment: &[("  Result := 1;", "  { note }\n  Result := 1;"), ("\nfunction F", "\n// between\n\nfunction F")],
+        whitespace: &[("Result := 1;", "Result  :=  1 ;"), ("\nfunction F", "\n\nfunction F")],
+        edit: ("Result := 1", "Result := 3"), edited: "M" },
+    Case { language: "Perl", path: "a.pl",
+        base: "package A;\n\nsub m {\n    return 1;\n}\n\nsub f {\n    return 2;\n}\n\n1;\n",
+        comment: &[("    return 1;", "    # note\n    return 1;"), ("\nsub f", "\n# between\n\nsub f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("sub f {", "sub f{")],
+        edit: ("return 1", "return 3"), edited: "A.m" },
+    Case { language: "PowerShell", path: "a.ps1",
+        base: "function M {\n    return 1\n}\n\nfunction F {\n    return 2\n}\n",
+        comment: &[("    return 1", "    # note\n    return 1"), ("\nfunction F", "\n<# between #>\n\nfunction F")],
+        whitespace: &[("return 1", "return  1"), ("function F {", "function F{")],
+        edit: ("return 1", "return 3"), edited: "M" },
+    Case { language: "Protocol Buffers", path: "a.proto",
+        base: "syntax = \"proto3\";\n\nmessage A {\n  int32 x = 1;\n}\n\nmessage B {\n  int32 y = 2;\n}\n",
+        comment: &[("  int32 x = 1;", "  // note\n  int32 x = 1;"), ("\nmessage B", "\n/* between */\n\nmessage B")],
+        whitespace: &[("int32 x = 1;", "int32  x=1 ;"), ("message B {", "message B{")],
+        edit: ("x = 1", "x = 3"), edited: "A" },
+    Case { language: "Python", path: "a.py",
+        base: "class C:\n    def m(self):\n        return 1\n\n\ndef f():\n    return 2\n",
+        comment: &[("        return 1", "        # note\n        return 1"), ("\ndef f", "\n# between\n\ndef f")],
+        whitespace: &[("return 1", "return  1"), ("def f():", "def f( ):"), ("\ndef f", "\n\n\ndef f")],
+        edit: ("return 1", "return 3"), edited: "C.m" },
+    Case { language: "R", path: "a.R",
+        base: "m <- function() {\n  1\n}\n\nf <- function() {\n  2\n}\n",
+        comment: &[("  1\n", "  # note\n  1\n"), ("\nf <-", "\n# between\n\nf <-")],
+        whitespace: &[("m <- function() {", "m<-function(){"), ("  1\n", "  1  \n")],
+        edit: ("  1\n", "  3\n"), edited: "m" },
+    Case { language: "Razor", path: "a.cshtml",
+        base: "@functions {\n    int M() {\n        return 1;\n    }\n    int F() {\n        return 2;\n    }\n}\n<p>@M()</p>\n",
+        comment: &[("        return 1;", "        // note\n        return 1;"), ("<p>", "@* between *@\n<p>")],
+        whitespace: &[("return 1;", "return  1 ;"), ("F() {", "F(){")],
+        edit: ("return 1", "return 3"), edited: "a.M" },
+    Case { language: "Robot Framework", path: "a.robot",
+        base: "*** Keywords ***\nDo One\n    Log    one\n\nDo Two\n    Log    two\n",
+        comment: &[("    Log    one", "    # note\n    Log    one"), ("\nDo Two", "\n# between\n\nDo Two")],
+        whitespace: &[("Log    one", "Log      one  "), ("\nDo Two", "\n\nDo Two")],
+        edit: ("one\n", "three\n"), edited: "Do One" },
+    Case { language: "Ruby", path: "a.rb",
+        base: "class C\n  def m\n    1\n  end\nend\n\ndef f\n  2\nend\n",
+        comment: &[("    1\n", "    # note\n    1\n"), ("\ndef f", "\n=begin\nbetween\n=end\n\ndef f")],
+        whitespace: &[("    1\n", "    1  \n"), ("def f", "def  f")],
+        edit: ("    1\n", "    3\n"), edited: "C.m" },
+    Case { language: "Rust", path: "a.rs",
+        base: "struct S;\n\nimpl S {\n    fn m(&self) -> i32 {\n        1\n    }\n}\n\nfn f(){\n    let _ = 2;\n}\n",
+        comment: &[("        1\n", "        // note\n        1\n"), ("\nfn f", "\n// between\n\nfn f")],
+        whitespace: &[("fn f(){", "fn f() {"), ("let _ = 2;", "let _=2 ;")],
+        edit: ("        1\n", "        3\n"), edited: "S.m" },
+    Case { language: "SQL", path: "a.sql",
+        base: "CREATE TABLE a (\n  x INT\n);\n\nCREATE VIEW v AS SELECT 1 AS y;\n",
+        comment: &[("  x INT", "  -- note\n  x INT"), ("\nCREATE VIEW", "\n/* between */\n\nCREATE VIEW")],
+        whitespace: &[("x INT", "x  INT"), ("SELECT 1 AS y", "SELECT  1  AS  y")],
+        edit: ("SELECT 1", "SELECT 3"), edited: "v" },
+    Case { language: "Scala", path: "a.scala",
+        base: "class C {\n  def m(): Int = {\n    1\n  }\n}\n\nobject O {\n  def f(): Int = 2\n}\n",
+        comment: &[("    1\n", "    // note\n    1\n"), ("\nobject O", "\n/* between */\n\nobject O")],
+        whitespace: &[("def m(): Int = {", "def m():Int={"), ("    1\n", "    1  \n")],
+        edit: ("    1\n", "    3\n"), edited: "C.m" },
+    Case { language: "Solidity", path: "a.sol",
+        base: "pragma solidity ^0.8.0;\n\ncontract C {\n    function m() public pure returns (uint) {\n        return 1;\n    }\n\n    function f() public pure returns (uint) {\n        return 2;\n    }\n}\n",
+        comment: &[("        return 1;", "        // note\n        return 1;"), ("    function f", "    /* between */\n\n    function f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("returns (uint) {\n        return 2", "returns(uint){\n        return 2")],
+        edit: ("return 1", "return 3"), edited: "C.m" },
+    Case { language: "Svelte", path: "a.svelte",
+        base: "<script>\n  function m() {\n    return 1;\n  }\n  function f() {\n    return 2;\n  }\n</script>\n\n<p>{m()}</p>\n",
+        comment: &[("    return 1;", "    // note\n    return 1;"), ("<p>", "<!-- between -->\n<p>")],
+        whitespace: &[("return 1;", "return  1;"), ("f() {", "f(){")],
+        edit: ("return 1", "return 3"), edited: "m" },
+    Case { language: "Swift", path: "a.swift",
+        base: "class C {\n    func m() -> Int {\n        return 1\n    }\n}\n\nfunc f() -> Int {\n    return 2\n}\n",
+        comment: &[("        return 1", "        // note\n        return 1"), ("\nfunc f", "\n/* between */\n\nfunc f")],
+        whitespace: &[("return 1", "return  1"), ("f() -> Int {", "f()->Int{")],
+        edit: ("return 1", "return 3"), edited: "C.m" },
+    Case { language: "SystemVerilog", path: "a.sv",
+        base: "module a;\n  function int m();\n    return 1;\n  endfunction\n  function int f();\n    return 2;\n  endfunction\nendmodule\n",
+        comment: &[("    return 1;", "    // note\n    return 1;"), ("  function int f", "  /* between */\n  function int f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("function int f();", "function int f ( ) ;")],
+        edit: ("return 1", "return 3"), edited: "a.m" },
+    Case { language: "TypeScript", path: "a.ts",
+        base: "class C {\n  m(): number {\n    return 1;\n  }\n}\n\nfunction f(): number {\n  return 2;\n}\n",
+        comment: &[("    return 1;", "    // note\n    return 1;"), ("\nfunction f", "\n// between\n\nfunction f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("f(): number {", "f():number{")],
+        edit: ("return 1", "return 3"), edited: "C.m" },
+    Case { language: "Verilog", path: "a.v",
+        base: "module a(input x);\n  wire y;\n  assign y = 1;\nendmodule\n\nmodule b(input z);\n  wire w;\nendmodule\n",
+        comment: &[("  assign y = 1;", "  // note\n  assign y = 1;"), ("\nmodule b", "\n/* between */\n\nmodule b")],
+        whitespace: &[("assign y = 1;", "assign  y=1 ;"), ("module b(input z);", "module b ( input z ) ;")],
+        edit: ("y = 1", "y = 3"), edited: "a" },
+    Case { language: "Visual Basic .NET", path: "a.vb",
+        base: "Class C\n    Function M() As Integer\n        Return 1\n    End Function\n    Function F() As Integer\n        Return 2\n    End Function\nEnd Class\n",
+        comment: &[("        Return 1", "        ' note\n        Return 1"), ("    Function F", "    ' between\n\n    Function F")],
+        whitespace: &[("Return 1", "Return  1  "), ("    Function F", "\n    Function F")],
+        edit: ("Return 1", "Return 3"), edited: "C.M" },
+    Case { language: "Vue", path: "a.vue",
+        base: "<template>\n  <p>{{ m() }}</p>\n</template>\n\n<script>\nexport default {\n  methods: {\n    m() {\n      return 1;\n    },\n    f() {\n      return 2;\n    },\n  },\n};\n</script>\n",
+        comment: &[("      return 1;", "      // note\n      return 1;"), ("<script>", "<!-- between -->\n<script>")],
+        whitespace: &[("return 1;", "return  1;"), ("f() {", "f(){")],
+        edit: ("return 1", "return 3"), edited: "m" },
+    Case { language: "XAML", path: "a.xaml",
+        base: "<Window x:Class=\"A.Main\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">\n  <Button x:Name=\"One\" Content=\"one\" />\n  <Button x:Name=\"Two\" Content=\"two\" />\n</Window>\n",
+        comment: &[("  <Button x:Name=\"One\"", "  <!-- note -->\n  <Button x:Name=\"One\"")],
+        whitespace: &[("Content=\"one\" />", "Content=\"one\"/>"), ("  <Button x:Name=\"Two\"", "\n  <Button  x:Name=\"Two\"")],
+        edit: ("\"one\"", "\"three\""), edited: "a" },
+    Case { language: "YAML", path: "a.yaml",
+        base: "a:\n  x: 1\nb:\n  y: 2\n",
+        comment: &[("  x: 1", "  # note\n  x: 1"), ("\nb:", "\n# between\nb:")],
+        whitespace: &[("x: 1", "x:   1  "), ("\nb:", "\n\nb:")],
+        edit: ("x: 1", "x: 3"), edited: "a" },
+    Case { language: "Zig", path: "a.zig",
+        base: "const S = struct {\n    fn m() i32 {\n        return 1;\n    }\n};\n\nfn f() i32 {\n    return 2;\n}\n",
+        comment: &[("        return 1;", "        // note\n        return 1;"), ("\nfn f", "\n// between\n\nfn f")],
+        whitespace: &[("return 1;", "return  1 ;"), ("f() i32 {", "f() i32{")],
+        edit: ("return 1", "return 3"), edited: "S.m" },
+    Case { language: "Zsh", path: "a.zsh",
+        base: "m() {\n  echo 1\n}\n\nf() {\n  echo 2\n}\n",
+        comment: &[("  echo 1", "  # note\n  echo 1"), ("\nf()", "\n# between\n\nf()")],
+        whitespace: &[("echo 1", "echo  1"), ("f() {", "f()  {"), ("\nf()", "\n\n\nf()")],
+        edit: ("echo 1", "echo 3"), edited: "m" },
+];
+
+#[test]
+fn every_semantic_language_ignores_comments_and_whitespace() {
+    let mut failures = Vec::new();
+    for case in CASES {
+        if let Err(panic) = std::panic::catch_unwind(|| check(case)) {
+            let message = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            failures.push(message);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+// Each edit decorates one declaration: only that declaration's decoration
+// key changes, never its signature or body, nor any other declaration.
+#[test]
+fn attributes_decorators_annotations_and_doc_comments_have_their_own_key() {
+    #[rustfmt::skip]
+    let cases: &[(&str, &str, &str, (&str, &str), &str)] = &[
+        ("Rust", "a.rs", "struct S;\n\nimpl S {\n    fn m(&self) -> i32 {\n        1\n    }\n}\n",
+            ("    fn m", "    #[inline]\n    fn m"), "S.m"),
+        ("Rust", "a.rs", "struct S;\n\nimpl S {\n    fn m(&self) -> i32 {\n        1\n    }\n}\n",
+            ("    fn m", "    /// Docs.\n    fn m"), "S.m"),
+        ("Rust", "a.rs", "#[derive(Debug)]\nstruct S;\n\nfn f() {}\n",
+            ("#[derive(Debug)]", "#[derive(Debug, Clone)]"), "S"),
+        ("Go", "a.go", "package p\n\nfunc F() int {\n\treturn 2\n}\n",
+            ("\nfunc F", "\n// F returns two.\nfunc F"), "F"),
+        ("Python", "a.py", "class C:\n    def m(self):\n        return 1\n",
+            ("    def m", "    @staticmethod\n    def m"), "C.m"),
+        ("Java", "a.java", "class C {\n    int m() {\n        return 1;\n    }\n}\n",
+            ("    int m", "    @Override\n    int m"), "C.m"),
+        ("Java", "a.java", "class C {\n    int m() {\n        return 1;\n    }\n}\n",
+            ("    int m", "    /** Docs. */\n    int m"), "C.m"),
+        ("TypeScript", "a.ts", "class C {\n  m(): number {\n    return 1;\n  }\n}\n",
+            ("  m()", "  @log\n  m()"), "C.m"),
+        ("TypeScript", "a.ts", "export function f(): number {\n  return 1;\n}\n",
+            ("export function", "/** Docs. */\nexport function"), "f"),
+        ("C#", "a.cs", "class C {\n    int M() {\n        return 1;\n    }\n}\n",
+            ("    int M", "    [Obsolete]\n    int M"), "C.M"),
+    ];
+    for &(language, path, base, (from, to), name) in cases {
+        let replies = parse(
+            language,
+            path,
+            &[base.to_owned(), base.replacen(from, to, 1)],
+        );
+        let (before, after) = (&replies[0], &replies[1]);
+        assert_eq!(names(before), names(after), "{language} {to:?}");
+        assert_eq!(changed(before, after), vec![name], "{language} {to:?}");
+        let key = |reply: &Reply| {
+            reply
+                .entities
+                .iter()
+                .find(|(_, n, _)| n == name)
+                .unwrap()
+                .2
+                .clone()
+        };
+        let (old, new) = (key(before), key(after));
+        assert_eq!(old["signature"], new["signature"], "{language} {to:?}");
+        assert_eq!(old["body"], new["body"], "{language} {to:?}");
+        assert_ne!(old["decoration"], new["decoration"], "{language} {to:?}");
+    }
+}
+
+// Changes the keys must NOT hide: whitespace or a comment marker inside a
+// string, a statement moved by indentation, and operators that only spacing
+// told apart. A Go comment separated from a declaration by a blank line is
+// not its documentation.
+#[test]
+fn real_changes_still_change_the_key() {
+    #[rustfmt::skip]
+    let changes: &[(&str, &str, &str, (&str, &str))] = &[
+        ("Go", "a.go", "package p\n\nfunc F() string {\n\treturn \"a b\"\n}\n", ("\"a b\"", "\"a  b\"")),
+        ("Go", "a.go", "package p\n\nfunc F() string {\n\treturn \"a\"\n}\n", ("\"a\"", "\"a // b\"")),
+        ("Rust", "a.rs", "fn f() -> &'static str {\n    \"a b\"\n}\n", ("\"a b\"", "\"a  b\"")),
+        ("Python", "a.py", "def f(x):\n    if x:\n        a()\n    b()\n", ("    b()", "        b()")),
+        ("C", "a.c", "int f(int a, int b) {\n    return a - -b;\n}\n", ("a - -b", "a --b")),
+        ("Apex", "Foo.cls", "public class Foo {\n    public String m() {\n        return 'a b';\n    }\n}\n", ("'a b'", "'a  b'")),
+        ("GDScript", "a.gd", "func f(x):\n\tif x:\n\t\ta()\n\tb()\n", ("\tb()", "\t\tb()")),
+        ("Robot Framework", "a.robot", "*** Keywords ***\nDo One\n    Log    one two\n", ("one two", "one    two")),
+    ];
+    for &(language, path, base, (from, to)) in changes {
+        let replies = parse(
+            language,
+            path,
+            &[base.to_owned(), base.replacen(from, to, 1)],
+        );
+        assert!(
+            !changed(&replies[0], &replies[1]).is_empty(),
+            "{language}: {from:?} -> {to:?} changed no key"
+        );
+    }
+    let base = "package p\n\nfunc F() int {\n\treturn 2\n}\n";
+    let replies = parse(
+        "Go",
+        "a.go",
+        &[
+            base.to_owned(),
+            base.replacen("\nfunc F", "\n// loose\n\nfunc F", 1),
+        ],
+    );
+    assert_eq!(changed(&replies[0], &replies[1]), Vec::<&str>::new());
+    assert_eq!(replies[0].module, replies[1].module);
+}

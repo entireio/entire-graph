@@ -14,6 +14,8 @@ struct Response<'a> {
     entities: &'a [Entity],
     failures: &'a [Diagnostic],
     warnings: &'a [Diagnostic],
+    // Comment- and whitespace-insensitive keys aligned with `entities`.
+    change: Option<crate::syntax::change::Change>,
 }
 
 fn field(input: &mut impl Read, max: usize) -> io::Result<Vec<u8>> {
@@ -108,6 +110,16 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             _ => crate::parse(&file),
         };
         combine_diagnostics(&mut parsed);
+        let change = (!unclassified)
+            .then(|| {
+                crate::syntax::change::keys(
+                    &file.path,
+                    &file.language,
+                    &file.content,
+                    &parsed.entities,
+                )
+            })
+            .flatten();
         sequence += 1;
         serde_json::to_writer(
             &mut output,
@@ -118,6 +130,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 entities: &parsed.entities,
                 failures: &parsed.failures,
                 warnings: &parsed.warnings,
+                change,
             },
         )?;
         output.write_all(b"\n")?;
@@ -236,3 +249,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "raw_change_tests.rs"]
+mod change_tests;

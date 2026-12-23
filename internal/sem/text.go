@@ -25,8 +25,13 @@ func writeText(out io.Writer, result Result) {
 		} else {
 			fmt.Fprint(out, styles.file(file.Path))
 		}
-		if file.Language != "" {
+		switch {
+		case file.Language != "" && file.Generated:
+			fmt.Fprintf(out, " %s", styles.dim("("+file.Language+", generated)"))
+		case file.Language != "":
 			fmt.Fprintf(out, " %s", styles.dim("("+file.Language+")"))
+		case file.Generated:
+			fmt.Fprintf(out, " %s", styles.dim("(generated)"))
 		}
 		fmt.Fprintln(out)
 		for _, change := range file.Changes {
@@ -78,6 +83,8 @@ func describe(change EntityChange) string {
 		return fmt.Sprintf("~ %s %s signature changed%s", change.Kind, change.Name, dependents)
 	case "body_changed":
 		return fmt.Sprintf("~ %s %s body changed%s", change.Kind, change.Name, dependents)
+	case "decoration_changed":
+		return fmt.Sprintf("~ %s %s decoration changed%s", change.Kind, change.Name, dependents)
 	default:
 		return fmt.Sprintf("~ %s %s changed%s", change.Kind, change.Name, dependents)
 	}
@@ -209,6 +216,8 @@ func (s textStyles) describe(change EntityChange) string {
 		return fmt.Sprintf("%s %s %s %s%s", s.changed("~"), change.Kind, s.file(change.Name), s.changed("signature changed"), dependents)
 	case "body_changed":
 		return fmt.Sprintf("%s %s %s %s%s", s.changed("~"), change.Kind, s.file(change.Name), s.changed("body changed"), dependents)
+	case "decoration_changed":
+		return fmt.Sprintf("%s %s %s %s%s", s.changed("~"), change.Kind, s.file(change.Name), s.changed("decoration changed"), dependents)
 	default:
 		return fmt.Sprintf("%s %s %s %s%s", s.changed("~"), change.Kind, s.file(change.Name), s.changed("changed"), dependents)
 	}

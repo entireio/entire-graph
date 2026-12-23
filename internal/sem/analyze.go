@@ -650,13 +650,20 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			return out
 		}
 		if !entitiesSkipped {
+			alignChangeKeys(beforeEntities, afterEntities)
 			changes, removed, added = compareEntities(beforeEntities, afterEntities, oneSidedSuppressed)
 		}
 		if len(changes) == 0 && len(removed) == 0 && len(added) == 0 {
 			// The file changed but no named symbol did: the edit lives at
 			// module scope (top-level statements, imports, comments). Surface
 			// it as a synthetic module-level change instead of dropping it.
-			mod, ok := moduleScopeChange(path, before, after, beforeOK, afterOK)
+			// Compare the worker's content keys when both sides have one, so
+			// a comment or blank line at module scope is not a change.
+			beforeContent, afterContent := before, after
+			if beforeStatus.contentKey != "" && afterStatus.contentKey != "" {
+				beforeContent, afterContent = beforeStatus.contentKey, afterStatus.contentKey
+			}
+			mod, ok := moduleScopeChange(path, beforeContent, afterContent, beforeOK, afterOK)
 			if !ok {
 				// A pure rename reaches here: both sides parse to the same
 				// entities and the bytes are identical, so there is no content
@@ -675,14 +682,19 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if reportedStatus != "" {
 			deltaStatus = reportedStatus
 		}
+		generatedSource := after
+		if !afterOK {
+			generatedSource = before
+		}
 		scan.delta = &fileDelta{
-			path:     path,
-			oldPath:  file.OldPath,
-			status:   deltaStatus,
-			language: language,
-			changes:  changes,
-			removed:  removed,
-			added:    added,
+			path:      path,
+			oldPath:   file.OldPath,
+			status:    deltaStatus,
+			language:  language,
+			generated: isGeneratedSource(generatedSource),
+			changes:   changes,
+			removed:   removed,
+			added:     added,
 		}
 		return scan
 	}
@@ -787,11 +799,12 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		}
 		sortChanges(changes)
 		result.Files = append(result.Files, FileChange{
-			Path:     delta.path,
-			OldPath:  delta.oldPath,
-			Status:   delta.status,
-			Language: delta.language,
-			Changes:  changes,
+			Path:      delta.path,
+			OldPath:   delta.oldPath,
+			Status:    delta.status,
+			Language:  delta.language,
+			Generated: delta.generated,
+			Changes:   changes,
 		})
 	}
 
@@ -1096,13 +1109,14 @@ func parseFailureWarning(path string, status ParseStatus, outcome diffParseOutco
 // fileDelta accumulates a file's resolved changes plus the removed/added
 // entities still eligible for cross-file move reconciliation.
 type fileDelta struct {
-	path     string
-	oldPath  string
-	status   string
-	language string
-	changes  []EntityChange
-	removed  []Entity
-	added    []Entity
+	path      string
+	oldPath   string
+	status    string
+	language  string
+	generated bool
+	changes   []EntityChange
+	removed   []Entity
+	added     []Entity
 }
 
 // reconcileMoves matches removed entities in one file against added entities in
@@ -1275,7 +1289,7 @@ func compareEntities(before, after []Entity, suppressOneSided bool) (changes []E
 			continue
 		}
 		switch {
-		case oldEntity.Signature != newEntity.Signature:
+		case signatureKey(oldEntity) != signatureKey(newEntity):
 			changes = append(changes, EntityChange{
 				Type:            "signature_changed",
 				Kind:            oldEntity.Kind,
@@ -1285,9 +1299,17 @@ func compareEntities(before, after []Entity, suppressOneSided bool) (changes []E
 				BeforeStartLine: oldEntity.StartLine,
 				AfterStartLine:  newEntity.StartLine,
 			})
-		case oldEntity.BodyHash != newEntity.BodyHash:
+		case bodyKey(oldEntity) != bodyKey(newEntity):
 			changes = append(changes, EntityChange{
 				Type:            "body_changed",
+				Kind:            oldEntity.Kind,
+				Name:            oldEntity.Name,
+				BeforeStartLine: oldEntity.StartLine,
+				AfterStartLine:  newEntity.StartLine,
+			})
+		case oldEntity.changeKeyed && oldEntity.changeDecoration != newEntity.changeDecoration:
+			changes = append(changes, EntityChange{
+				Type:            "decoration_changed",
 				Kind:            oldEntity.Kind,
 				Name:            oldEntity.Name,
 				BeforeStartLine: oldEntity.StartLine,
@@ -1824,6 +1846,42 @@ func moduleScopeChange(path, before, after string, beforeOK, afterOK bool) (Enti
 	}
 }
 
+// alignChangeKeys drops the change worker's keys unless every entity on both
+// sides has them: a keyed hash never equals an unkeyed signature or body hash.
+func alignChangeKeys(before, after []Entity) {
+	keyed := true
+	for _, side := range [][]Entity{before, after} {
+		for _, entity := range side {
+			keyed = keyed && entity.changeKeyed
+		}
+	}
+	if keyed {
+		return
+	}
+	for _, side := range [][]Entity{before, after} {
+		for i := range side {
+			side[i].changeKeyed = false
+		}
+	}
+}
+
+// signatureKey and bodyKey ignore comments and the whitespace between tokens
+// when the change worker keyed the entity, and fall back to the parser's
+// signature and body hash otherwise.
+func signatureKey(entity Entity) string {
+	if entity.changeKeyed {
+		return entity.changeSignature
+	}
+	return entity.Signature
+}
+
+func bodyKey(entity Entity) string {
+	if entity.changeKeyed {
+		return entity.changeBody
+	}
+	return entity.BodyHash
+}
+
 func removedChange(oldEntity Entity) EntityChange {
 	return EntityChange{
 		Type:            "removed",
@@ -2068,27 +2126,27 @@ func keyedEntityMaps(before, after []Entity) (map[string]Entity, map[string]Enti
 	for _, key := range groupKeys {
 		group := groups[key]
 		matchClass(group, func(entity Entity) (evidenceKey, bool) {
-			ok := entity.BodyHash != "" && entity.Fingerprint != ""
-			return evidenceKey{signature: entity.Signature, bodyHash: entity.BodyHash, fingerprint: entity.Fingerprint}, ok
+			ok := bodyKey(entity) != "" && entity.Fingerprint != ""
+			return evidenceKey{signature: signatureKey(entity), bodyHash: bodyKey(entity), fingerprint: entity.Fingerprint}, ok
 		})
 		matchClass(group, func(entity Entity) (evidenceKey, bool) {
-			return evidenceKey{signature: entity.Signature, bodyHash: entity.BodyHash}, entity.BodyHash != ""
+			return evidenceKey{signature: signatureKey(entity), bodyHash: bodyKey(entity)}, bodyKey(entity) != ""
 		})
 		matchClass(group, func(entity Entity) (evidenceKey, bool) {
-			return evidenceKey{signature: entity.Signature, fingerprint: entity.Fingerprint}, entity.Fingerprint != ""
+			return evidenceKey{signature: signatureKey(entity), fingerprint: entity.Fingerprint}, entity.Fingerprint != ""
 		})
 		matchClass(group, func(entity Entity) (evidenceKey, bool) {
-			return evidenceKey{signature: entity.Signature}, true
+			return evidenceKey{signature: signatureKey(entity)}, true
 		})
 		matchUnique(group, func(entity Entity) (evidenceKey, bool) {
-			ok := entity.BodyHash != "" && entity.Fingerprint != ""
-			return evidenceKey{bodyHash: entity.BodyHash, fingerprint: entity.Fingerprint}, ok
+			ok := bodyKey(entity) != "" && entity.Fingerprint != ""
+			return evidenceKey{bodyHash: bodyKey(entity), fingerprint: entity.Fingerprint}, ok
 		})
 		matchUnique(group, func(entity Entity) (evidenceKey, bool) {
 			return evidenceKey{fingerprint: entity.Fingerprint}, entity.Fingerprint != ""
 		})
 		matchUnique(group, func(entity Entity) (evidenceKey, bool) {
-			return evidenceKey{bodyHash: entity.BodyHash}, entity.BodyHash != ""
+			return evidenceKey{bodyHash: bodyKey(entity)}, bodyKey(entity) != ""
 		})
 		matchRemaining(group)
 	}

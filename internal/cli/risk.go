@@ -56,10 +56,12 @@ type riskEvidence struct {
 }
 
 type riskEntry struct {
-	Name            string       `json:"name"`
-	Kind            string       `json:"kind"`
-	ChangeType      string       `json:"change_type"`
-	FilePath        string       `json:"file_path,omitempty"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	ChangeType string `json:"change_type"`
+	FilePath   string `json:"file_path,omitempty"`
+	// Generated marks an entity in a file diff labelled as generated code.
+	Generated       bool         `json:"generated,omitempty"`
 	StartLine       int          `json:"start_line,omitempty"`
 	DependentsCount int          `json:"dependents_count"`
 	Level           riskLevel    `json:"level"`
@@ -280,6 +282,7 @@ type riskChangedEntity struct {
 	// has declarations but no resolved relations, so its risk is not assessed.
 	language   string
 	assessable bool
+	generated  bool
 }
 
 // riskChangeSeverity orders the entities that the per-entity impact analysis will
@@ -309,7 +312,7 @@ func riskChangeSeverity(change sem.EntityChange) int {
 		return 3
 	case "renamed":
 		return 2
-	case "body_changed":
+	case "body_changed", "decoration_changed":
 		return 1
 	default:
 		// "added", and anything a newer sem emits that this build does not rank.
@@ -339,7 +342,7 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 			if path == "" {
 				path = change.OldPath
 			}
-			changes = append(changes, riskChangedEntity{change: change, path: path, language: file.Language, assessable: assessable})
+			changes = append(changes, riskChangedEntity{change: change, path: path, language: file.Language, assessable: assessable, generated: file.Generated})
 		}
 	}
 	report.EntitiesChanged = len(changes)
@@ -432,7 +435,7 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 	if line == 0 {
 		line = change.BeforeStartLine
 	}
-	entry := riskEntry{Name: name, Kind: change.Kind, ChangeType: change.Type, FilePath: item.path, StartLine: line, DependentsCount: change.DependentsCount, Tests: []string{}}
+	entry := riskEntry{Name: name, Kind: change.Kind, ChangeType: change.Type, FilePath: item.path, Generated: item.generated, StartLine: line, DependentsCount: change.DependentsCount, Tests: []string{}}
 	if !item.assessable {
 		entry.Level = riskNotAssessed
 		entry.Inference = fmt.Sprintf("%s is inventory-only: the graph records its declarations but resolves no callers, so no risk was inferred.", item.language)
@@ -614,7 +617,11 @@ func writeRiskText(out io.Writer, report riskReport) error {
 	for _, entry := range report.Entries {
 		fmt.Fprintf(out, "\n%s %s  %s [%s]\n", riskIcon(entry.Level), riskLabel(entry.Level), entry.Name, entry.ChangeType)
 		if entry.FilePath != "" {
-			fmt.Fprintf(out, "  Evidence location: %s:%d (%s)\n", entry.FilePath, entry.StartLine, entry.Kind)
+			kind := entry.Kind
+			if entry.Generated {
+				kind += ", generated"
+			}
+			fmt.Fprintf(out, "  Evidence location: %s:%d (%s)\n", entry.FilePath, entry.StartLine, kind)
 		}
 		if entry.Level != riskNotAssessed {
 			fmt.Fprintln(out, "  Graph evidence:")
