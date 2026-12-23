@@ -64,24 +64,27 @@ impl<'a> Index<'a> {
     pub(in crate::edges) fn prepare_python(
         &mut self,
         file: &'a File,
+        initializer: Option<crate::syntax::python_scopes::Scopes>,
     ) -> Option<crate::syntax::python_scopes::Scopes> {
-        let source = String::from_utf8_lossy(&file.content);
-        // Only pre-scan possible singleton exporters. The scope walker
-        // checks actual syntax and rejects all rebindings before emitting.
-        if !re!(r"(?m)^[a-zA-Z_]\w*[ \t]*=[ \t]*[A-Z]\w*[ \t]*\(").is_match(&source) {
-            return None;
+        let mut scopes = if let Some(scopes) = initializer {
+            scopes
+        } else {
+            let source = String::from_utf8_lossy(&file.content);
+            // Only pre-scan possible singleton exporters. The scope walker
+            // checks actual syntax and rejects rebindings before emitting.
+            if !re!(r"(?m)^[a-zA-Z_]\w*[ \t]*=[ \t]*[A-Z]\w*[ \t]*\(").is_match(&source) {
+                return None;
+            }
+            crate::syntax::python_scopes::Scopes::new(&source, &file.symbols)
+        };
+        for (name, ty, module) in std::mem::take(&mut scopes.singletons) {
+            self.declared
+                .python_globals
+                .entry(name)
+                .or_default()
+                .push((&file.path, ty, module));
         }
-        Some(crate::syntax::python_scopes::Scopes::with_singletons(
-            &source,
-            &file.symbols,
-            |name, ty, module| {
-                self.declared
-                    .python_globals
-                    .entry(name.into())
-                    .or_default()
-                    .push((&file.path, ty.into(), module.into()));
-            },
-        ))
+        Some(scopes)
     }
 }
 
@@ -250,7 +253,7 @@ impl<'a> Calls<'a> {
         let name = binding
             .js_export_key
             .as_deref()
-            .or(binding.js_member.as_deref())
+            .or(binding.member.as_deref())
             .unwrap_or(receiver);
         let mut declarations = idx
             .declared
@@ -378,7 +381,7 @@ impl<'a> Calls<'a> {
         if &ty[1] == "Self" {
             Some(owner)
         } else {
-            self.nearest(idx, &ty[1], None)
+            self.nearest(idx, owner, &ty[1], None)
         }
     }
 
@@ -411,7 +414,7 @@ impl<'a> Calls<'a> {
                     tracked.insert(name);
                     if let Some(method) = init.get(3) {
                         if let Some(ret) = self
-                            .nearest(idx, &init[2], None)
+                            .nearest(idx, from, &init[2], None)
                             .and_then(|t| self.rust_factory(idx, t, method.as_str()))
                         {
                             ty = ret.name.clone();
@@ -482,7 +485,7 @@ impl<'a> Calls<'a> {
             from.cpp
                 .as_ref()
                 .and_then(|m| m.definition_name.rsplit_once("::"))
-                .and_then(|(path, _)| self.nearest(idx, hierarchy::last_segment(path), None))
+                .and_then(|(path, _)| self.nearest(idx, from, hierarchy::last_segment(path), None))
                 .map_or("", |s| s.id.as_str())
         } else {
             from.container_id.as_str()
@@ -556,7 +559,7 @@ impl<'a> Calls<'a> {
                         .map(|p| p.0)
                         .or_else(|| vars.methods.get(&c[1]).map(|p| p.0.as_str()))
                         .unwrap_or(&c[1]);
-                    let Some(parent) = self.nearest(idx, ty, None) else {
+                    let Some(parent) = self.nearest(idx, from, ty, None) else {
                         continue;
                     };
                     &parent.id
@@ -573,7 +576,7 @@ impl<'a> Calls<'a> {
                     .get(parent)
                     .and_then(|m| m.get(&c[2]))
                     .and_then(|field| extensions::field_type(field))
-                    .and_then(|t| self.nearest(idx, t, None))
+                    .and_then(|t| self.nearest(idx, from, t, None))
                 {
                     send(&ty.id, &c[3], c[0].trim_end_matches('('));
                 }
@@ -593,7 +596,7 @@ impl<'a> Calls<'a> {
                     if literal && rust_variant_prefix(&block[..name.start()]) {
                         continue;
                     }
-                    let Some(ty) = self.nearest(idx, &c[1], None) else {
+                    let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                         continue;
                     };
                     let ty = if lang == "Rust" && !literal {
@@ -624,7 +627,9 @@ impl<'a> Calls<'a> {
                     let ty = re!(r"@property\s*(?:\([^)]*\))?\s*([A-Z]\w*)\s*\*\s*(\w+)\s*;")
                         .captures_iter(&interface.signature)
                         .find(|p| p[2] == c[1]);
-                    if let Some(target) = ty.and_then(|p| self.nearest(idx, &p[1], Some(&c[2]))) {
+                    if let Some(target) =
+                        ty.and_then(|p| self.nearest(idx, from, &p[1], Some(&c[2])))
+                    {
                         send(&target.id, &c[2], &c[0]);
                     }
                 }
@@ -656,7 +661,7 @@ impl<'a> Calls<'a> {
                     let class = if matches!(&c[1], "static" | "self") {
                         owner
                     } else {
-                        let Some(ty) = self.nearest(idx, &c[1], None) else {
+                        let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                             continue;
                         };
                         &ty.id
@@ -760,7 +765,7 @@ impl<'a> Calls<'a> {
                         .js_constructors
                         .get(path)
                         .and_then(|bindings| bindings.get(ty));
-                    let name = imported.and_then(|b| b.js_member.as_deref()).unwrap_or(ty);
+                    let name = imported.and_then(|b| b.member.as_deref()).unwrap_or(ty);
                     let mut targets = self.named(name).filter(|s| {
                         is_type(s)
                             && !s.local

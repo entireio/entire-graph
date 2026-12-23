@@ -5,6 +5,7 @@ mod dynamic;
 mod extensions;
 mod idioms;
 mod swift;
+pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
 pub(super) use swift::swift_annotations;
 use variables::{Source, Variables};
@@ -164,6 +165,29 @@ impl Site<'_> {
     }
 }
 impl<'a> Calls<'a> {
+    fn qualified_receiver<'s>(&self, block: &'s str, token: regex::Match<'s>) -> &'s str {
+        let short = variables::receiver_name(&self.source.language, token.as_str());
+        let before = &block[..token.start()];
+        if matches!(
+            self.source.language.as_str(),
+            "Java" | "Swift" | "TypeScript"
+        ) && short.starts_with(char::is_uppercase)
+            && before.ends_with('.')
+        {
+            let prefix = before
+                .rsplit(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '_' | '.'))
+                .next()
+                .unwrap();
+            if prefix.starts_with(char::is_uppercase)
+                || self
+                    .bindings
+                    .contains_key(prefix.split('.').next().unwrap())
+            {
+                return &block[before.len() - prefix.len()..token.end()];
+            }
+        }
+        short
+    }
     fn named<'s>(&'s self, name: &str) -> impl Iterator<Item = &'a Symbol> + Clone + 's {
         self.global
             .get(name)
@@ -172,13 +196,61 @@ impl<'a> Calls<'a> {
             .copied()
             .filter(|s| compatible(&self.source.language, &s.language))
     }
-    fn nearest(&self, idx: &Index<'_>, name: &str, method: Option<&str>) -> Option<&'a Symbol> {
-        self.named(name).filter(|s| is_type(s)).min_by_key(|s| {
-            (
-                method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
-                rank(&s.file_path, &self.source.path),
-            )
-        })
+    fn receiver_types<'s>(
+        &'s self,
+        from: &Symbol,
+        name: &str,
+    ) -> (
+        type_imports::Choice<'a>,
+        impl Iterator<Item = &'a Symbol> + Clone + 's,
+    ) {
+        let candidates = self
+            .named(hierarchy::last_segment(self.type_imports.lookup_name(
+                self.source,
+                Some(from),
+                name,
+            )))
+            .filter(|s| is_type(s));
+        let choice = self.type_imports.choose(
+            self.source,
+            Some(from),
+            name,
+            self.bindings.get(name.split('.').next().unwrap()),
+            candidates.clone(),
+        );
+        (choice, candidates)
+    }
+    fn nearest(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        name: &str,
+        method: Option<&str>,
+    ) -> Option<&'a Symbol> {
+        let (choice, candidates) = self.receiver_types(from, name);
+        let owner = choice.or_else(|| {
+            candidates.clone().min_by_key(|s| {
+                (
+                    method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
+                    rank(&s.file_path, &self.source.path),
+                )
+            })
+        })?;
+        // Lookup chose a type. Its member may live in a different partial
+        // declaration of that same type, even if another namespace has a
+        // namesake with a matching method.
+        if from.language == "C#" {
+            if let Some(member) = method {
+                let mut parts = candidates.filter(|s| {
+                    self.type_imports.partial_class([owner, *s].into_iter())
+                        && idx.lookup(&s.id, member).is_some()
+                });
+                if let (Some(part), None) = (parts.next(), parts.next()) {
+                    return Some(part);
+                }
+            }
+        }
+        Some(owner)
     }
     fn definition<'s>(&self, method: &'s Symbol) -> &'s Symbol
     where
@@ -224,7 +296,7 @@ impl<'a> Calls<'a> {
             let mut factories = HashMap::new();
             for c in re!(r"\b(?:let\s+(?:mut\s+)?)?([A-Za-z_]\w*)\s*(?::[^=\n]+)?=\s*([A-Za-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\s*\(").captures_iter(&stripped) {
                 let Some((ty,_))=vars.methods.get(&c[2])else{continue};
-                let Some(owner)=self.nearest(idx,ty,None)else{continue};
+                let Some(owner)=self.nearest(idx, from,ty,None)else{continue};
                 let Some((factory,_))=idx.lookup(&owner.id,&c[3])else{continue};
                 let Some(ret)=idx.returns.get(factory.file_path.as_str()).and_then(|m|m.get(factory.name.as_str())).and_then(|v|v.first())else{continue};
                 let entry=factories.entry(c.get(1).unwrap().as_str()).or_insert(Some(ret));
@@ -247,6 +319,13 @@ impl<'a> Calls<'a> {
         }
         self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
         let mut seen = HashSet::new();
+        let capture = |open: usize| {
+            self.py
+                .as_ref()?
+                .captures
+                .get(&(offset + open))
+                .map(String::as_str)
+        };
         let mut calls = Vec::new();
         let javascript = from.language == "JavaScript";
         let python = from.language == "Python";
@@ -318,8 +397,11 @@ impl<'a> Calls<'a> {
                     continue;
                 }
                 if dot || from.language != "Java" && before.ends_with("->") {
-                    let segment = raw.as_str();
-                    if from.language != "Java" || self.nearest(idx, segment, None).is_none() {
+                    if from.language != "Java"
+                        || self
+                            .nearest(idx, from, self.qualified_receiver(&stripped, raw), None)
+                            .is_none()
+                    {
                         continue;
                     }
                 }
@@ -331,7 +413,7 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let receiver = variables::receiver_name(&from.language, raw.as_str());
+            let receiver = self.qualified_receiver(&stripped, raw);
             let method = c.get(2).unwrap().as_str();
             let open = c.get(0).unwrap().end() - 1;
             if python && self.python_object_name(idx, receiver) {
@@ -363,12 +445,13 @@ impl<'a> Calls<'a> {
                     }
                     continue;
                 }
-                if !vars.methods.contains_key(receiver) {
+                if !vars.methods.contains_key(receiver) && capture(open).is_none() {
                     continue;
                 }
             }
             if !receiver.is_empty()
-                && (vars.shadows.contains_key(receiver) || seen.insert((receiver, method)))
+                && (vars.shadows.contains_key(receiver)
+                    || seen.insert((receiver, method, capture(open))))
             {
                 calls.push(Site {
                     receiver,
@@ -382,7 +465,7 @@ impl<'a> Calls<'a> {
             for c in re!(r"\$(\w+)\s*\?->\s*(\w+)\s*\(").captures_iter(&stripped) {
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method)) {
+                if seen.insert((receiver, method, None)) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -396,9 +479,9 @@ impl<'a> Calls<'a> {
             for c in
                 re!(r"\b([A-Za-z_]\w*)\s*[!?]?\.\s*([A-Za-z_]\w*)\s*\(").captures_iter(&stripped)
             {
-                let receiver = c.get(1).unwrap().as_str();
+                let receiver = self.qualified_receiver(&stripped, c.get(1).unwrap());
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method)) {
+                if seen.insert((receiver, method, None)) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -435,7 +518,8 @@ impl<'a> Calls<'a> {
                 ) {
                     continue;
                 }
-                if (!dart && vars.shadows.contains_key(receiver)) || seen.insert((receiver, method))
+                if (!dart && vars.shadows.contains_key(receiver))
+                    || seen.insert((receiver, method, None))
                 {
                     calls.push(Site {
                         receiver,
@@ -452,7 +536,7 @@ impl<'a> Calls<'a> {
             {
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method)) {
+                if seen.insert((receiver, method, None)) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -470,7 +554,7 @@ impl<'a> Calls<'a> {
                 if after.starts_with('=') && !after.starts_with("==") {
                     continue;
                 }
-                if seen.insert((receiver, method)) {
+                if seen.insert((receiver, method, None)) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -488,6 +572,11 @@ impl<'a> Calls<'a> {
                     .arg_open
                     .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
             {
+                continue;
+            }
+            let (choice, mut types) = self.receiver_types(from, call.receiver);
+            if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained) {
+                // The typed pass below must choose the owner before looking up a method.
                 continue;
             }
             let qualified = call.detail();
@@ -539,10 +628,12 @@ impl<'a> Calls<'a> {
         } else {
             ""
         };
-        let variable = |name: &str| {
-            vars.methods
-                .get(name)
-                .map(|(ty, s)| (ty.as_str(), *s))
+        let variable = |name: &str, open: Option<usize>| {
+            // A constructor assignment at this Python call site is
+            // stronger evidence than an earlier parameter annotation.
+            open.and_then(capture)
+                .map(|ty| (ty, Source::Local))
+                .or_else(|| vars.methods.get(name).map(|(ty, s)| (ty.as_str(), *s)))
                 .or_else(|| {
                     let properties = properties?;
                     let compact;
@@ -595,9 +686,9 @@ impl<'a> Calls<'a> {
             } else if let Some((ty, source)) = call
                 .arg_open
                 .and_then(|pos| vars.shadow_at(name, pos))
-                .or_else(|| variable(name))
+                .or_else(|| variable(name, call.arg_open))
             {
-                let Some(owner) = self.nearest(idx, ty, Some(call.method)) else {
+                let Some(owner) = self.nearest(idx, from, ty, Some(call.method)) else {
                     continue;
                 };
                 protocol = owner.kind == "protocol";
@@ -613,7 +704,7 @@ impl<'a> Calls<'a> {
                     Source::Local => (0.85, "method call resolved via inferred receiver type"),
                 };
                 (&owner.id, score, why)
-            } else if let Some(ty) = self.nearest(idx, name, Some(call.method)) {
+            } else if let Some(ty) = self.nearest(idx, from, name, Some(call.method)) {
                 (
                     &ty.id,
                     0.82,
@@ -641,6 +732,18 @@ impl<'a> Calls<'a> {
                     .map(|m| (m, false));
                 reason = "method call resolved via PHP trait used by the receiver";
             }
+            if from.language == "Java" {
+                let methods = self
+                    .named(call.method)
+                    .filter(|s| s.kind == "method" && s.container_id == container);
+                if methods.clone().nth(1).is_some() {
+                    if let Some(target) = call.overload(idx, from, &stripped, methods) {
+                        resolved = Some((target, false));
+                        reason = "receiver call overload resolved from nested argument return type";
+                        confidence = 0.8;
+                    }
+                }
+            }
             if resolved.is_some() && setters.contains(&(call.receiver, call.method)) {
                 let mut owner = container;
                 for depth in 0..32 {
@@ -658,15 +761,19 @@ impl<'a> Calls<'a> {
                     owner = parent;
                 }
             }
-            if resolved.is_none() && protocol && from.language == "Swift" {
-                let mut candidates = self.named(call.method).filter(|s| s.kind == "method");
+            if protocol && from.language == "Swift" && resolved.is_none_or(|(s, _)| s.bodyless) {
+                let mut candidates = self
+                    .named(call.method)
+                    .filter(|s| s.language == "Swift" && s.kind == "method" && !s.bodyless);
                 if let (Some(to), None) = (candidates.next(), candidates.next()) {
                     if to.id != from.id {
                         emit(call.call(from,to,confidence.min(0.7),"protocol-typed receiver call resolved to the unique implementing method","name_only"));
                         call.resolved = true;
+                        continue;
                     }
                 }
-                continue;
+                // Without a unique implementation, retain the protocol
+                // requirement itself when one was declared.
             }
             if resolved.is_none() && from.language == "Ruby" && call.method == "new" {
                 resolved = idx.lookup(container, "initialize");
@@ -725,7 +832,7 @@ impl<'a> Calls<'a> {
                 if method.id == from.id || method.file_path != from.file_path {
                     continue;
                 }
-                if let Some((ty, _)) = variable(call.receiver) {
+                if let Some((ty, _)) = variable(call.receiver, call.arg_open) {
                     if self.type_resolves_elsewhere(idx, from, ty) {
                         continue;
                     }
@@ -778,9 +885,15 @@ impl<'a> Calls<'a> {
         self.chains(idx, from, &stripped, emit);
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
-        let imports_enabled =
-            from.language != "Python" || extension(&from.file_path).eq_ignore_ascii_case("py");
+        let imports_enabled = from.language != "Python"
+            || matches!(
+                extension(&from.file_path).to_ascii_lowercase().as_str(),
+                "py" | "pyi"
+            );
         for call in calls.iter().filter(|_| imports_enabled) {
+            if self.shadows_module(from, call.receiver, call.method) {
+                continue;
+            }
             let Some(binding) = self.bindings.get(call.receiver) else {
                 continue;
             };
@@ -792,6 +905,38 @@ impl<'a> Calls<'a> {
                 continue;
             }
             let namespace = self.js_namespace(idx, binding);
+            if from.language == "Python"
+                && (self.python_forwarded(binding, call.method).is_some()
+                    || self.py.as_ref().is_some_and(|py| {
+                        !py.imported_selector(Some(from), call.receiver, call.method)
+                    }))
+            {
+                continue;
+            }
+            if !binding.module && matches!(from.language.as_str(), "TypeScript" | "Python") {
+                let types = self.named(call.receiver).filter(|s| is_type(s));
+                if types.clone().next().is_some()
+                    && matches!(
+                        self.type_imports.choose(
+                            self.source,
+                            Some(from),
+                            call.receiver,
+                            self.bindings.get(call.receiver.split('.').next().unwrap()),
+                            types
+                        ),
+                        type_imports::Choice::Bound(_)
+                    )
+                {
+                    // The typed receiver pass owns methods of imported classes.
+                    continue;
+                }
+            }
+            if from.language == "TypeScript" && binding.external_package() {
+                for module in &binding.raw {
+                    external(from, module, call.method, &call.detail(), emit);
+                }
+                continue;
+            }
             let mut found = false;
             let mut single = None;
             let mut count = 0;
@@ -811,7 +956,11 @@ impl<'a> Calls<'a> {
                 )
                 .copied()
                 .filter(|s| !namespace || s.kind != "method")
-                .filter(|s| s.id != from.id && binding.matches(&from.file_path, &s.file_path))
+                .filter(|s| {
+                    s.id != from.id
+                        && !(binding.module && s.kind == "method" && !s.container_id.is_empty())
+                        && binding.matches_call(&from.file_path, &s.file_path)
+                })
             {
                 count += 1;
                 single = Some(to);
@@ -862,7 +1011,7 @@ impl<'a> Calls<'a> {
                 None => {}
             }
         }
-        if self.bindings.contains_key(name) {
+        if self.bindings.contains_key(name.split('.').next().unwrap()) {
             return true;
         }
         self.file
@@ -897,7 +1046,7 @@ impl<'a> Calls<'a> {
             from,
             block,
             &vars.fields,
-            |ty| self.nearest(idx, ty, None),
+            |ty| self.nearest(idx, from, ty, None),
             |container, name| idx.fields.get(container).and_then(|m| m.get(name)).copied(),
             emit,
         );
@@ -956,7 +1105,7 @@ impl<'a> Calls<'a> {
                 {
                     continue;
                 }
-                let receiver = variables::receiver_name(&from.language, c.get(1).unwrap().as_str());
+                let receiver = self.qualified_receiver(block, c.get(1).unwrap());
                 if receiver == "new"
                     || receiver.is_empty()
                     || (!ctor && receiver.as_bytes()[0].is_ascii_uppercase())
@@ -974,7 +1123,7 @@ impl<'a> Calls<'a> {
             }
         }
         let method = |name: &str, member: &str| {
-            let ty = self.named(name).find(|s| is_type(s))?;
+            let ty = self.nearest(idx, from, name, Some(member))?;
             idx.methods.get(ty.id.as_str())?.get(member).copied()
         };
         let returns = |file: &str, name: &str| {

@@ -34,32 +34,79 @@ weights are always stored as `settings.json` and `historical-weights.json`.
 The JSON schema identifiers keep their historical `entire-graph.windows-ci.*`
 prefix for both targets; the target is carried by `targetEnvironment`.
 
-GitHub-hosted macOS concurrency is capped per account, so on macOS the shards
-are the only jobs that compete for runners once the plan exists: the native
-vet and the harness unit tests are steps of the one short non-heavy job. When
-changing the macOS shard count, compare each shard job's queued and started
-times afterwards; a shard that queues costs more wall time than it saves. With
-twelve shards, all thirteen macOS jobs started within two seconds of the plan,
-so the account's cap is above thirteen; it has not been probed further.
-
 ## What bounds the wall time
 
-Each sharded target ends at compile-and-plan, plus its slowest shard, plus the
-aggregate job. Measured with twelve shards per target:
+These historical measurements used twelve shards per target. Use them as
+reference points when comparing runner types, shard counts and cache states.
 
-- Windows: each Depot Windows runner takes 80 to 175 s to start, and the
-  critical path pays that twice (compile-and-plan, then the shards), which is
-  more than a third of the target's time. Test steps take 100 to 140 s.
-- macOS: runners start at once; a shard spends 50 to 60 s on checkout, the Go
-  toolchain and the bundle before 70 to 130 s of tests. Hosted macOS runners
-  differ in speed by up to forty percent from one job to the next, which is
-  what is left of the spread between shards.
-- compile-and-plan is fast only while its Go build cache holds compiled test
-  packages (22 s to compile on macOS instead of 117 s). That job therefore
-  keeps a build cache of its own: every push to main saves a fresh entry under
-  its commit, every run restores the newest, and pull requests only restore.
-  The cache is content-addressed, so a stale or missing entry costs time, never
-  correctness.
+- On Depot Windows, runner startup took 80–175 seconds at each of two stages,
+  first for compile-and-plan and again for the shards. Together these waits
+  accounted for over a third of the elapsed time. Tests took 100–140 seconds.
+- On GitHub-hosted macOS, checkout, Go setup and bundle download typically
+  took 50–60 seconds before 70–130 seconds of tests. Runner speeds varied
+  by up to 40% between jobs.
+- In [run 42840857648](https://github.com/entireio/entire-graph/actions/runs/42840857648)
+  and [run 42843364246](https://github.com/entireio/entire-graph/actions/runs/42843364246),
+  all twelve macOS shards and the non-heavy job started 2–4 seconds after
+  planning finished. Those runs demonstrated capacity for at least thirteen
+  concurrent jobs. Measure queue delays again under concurrent PR load.
+- The macOS compile-and-plan step took 117 seconds cold and 22 seconds warm.
+  That difference is why the job keeps a dedicated Go build cache. PRs only
+  restore the newest entry. Pushes to main also save a fresh entry under the
+  commit. Go checks build inputs before reusing compiled packages.
+
+## Measuring time to merge
+
+The Go inventory and Rust companion build in parallel on each target. Shards
+and non-heavy packages wait for both. The aggregate then waits for all shards,
+non-heavy packages and native vet. Include runner queues and the aggregate's
+own verification time when comparing changes. Both test chains currently
+use GitHub-hosted runners. Other PRs can contend for the same capacity.
+
+### Compare a native subset with the full suite
+
+The optional `native shadow (windows)` and `native shadow (macos)` jobs run on
+manual dispatch or when the PR already has the `native-shadow` label at the
+time of a PR workflow trigger. Adding the label alone does not trigger a run.
+Each job shares the prepare and companion prerequisites of its target's
+shards. Neither required aggregate depends on the experiment.
+
+[The selection](native_shadow.py) lists exact Go roots for the three heavy
+packages. The experiment runs one shard per target using the same compiled
+binaries and companion as the full run. It checks the binary listing against
+the complete inventory and the events against the selected roots. A missing
+name fails the experiment. The `windows-shadow` and `macos-shadow` artifacts
+contain the selected plan, deferred names, execution evidence and verification
+report. All deferred roots still run in the required shards.
+
+From this checkout, use authenticated `gh` and the numeric run IDs at the end
+of Actions URLs. For example, reproduce the three baseline runs with
+
+```sh
+python3 tools/ci-bench/windows-production/merge_time.py 51328294336 51329862098 51331139937
+```
+
+- `required` measures seconds from workflow creation through the last successful
+  check required by the current main ruleset. Include all attempts of each run.
+  A new required check outside this workflow will show up as missing.
+- `shadowInputs` measures when both shadow jobs, native non-heavy tests and vet,
+  Rust tests and all remaining required checks finished. It omits the full
+  native aggregates. A future gate would still need final verification and
+  packaging checks. This timing alone cannot establish merge readiness.
+- The baseline includes every completed, uncancelled PR run where all required
+  checks passed. `nonRequiredFailureRuns` lists the run numbers where the
+  workflow still failed. `prOutcomes` counts overall PR workflow conclusions.
+- Compare `pairedRequired` and `pairedShadowInputs` on the same baseline runs
+  where all shadow inputs also passed. A failed shadow job excludes that pair
+  while preserving the required timing. An unrelated optional failure leaves
+  both samples intact. The report uses the median and nearest-rank p95. The
+  three baseline runs above predate shadow jobs, so they have zero pairs.
+  Inspect failures individually, including initial attempts that passed on retry.
+
+Sample concurrent PRs as well as quiet periods. The experiment itself adds
+one native job per target and can increase queueing. Keep full checks in
+place during comparison. The rollout targets are a median of at most six
+minutes and a p95 of at most eight minutes through the last required check.
 
 ## What the verifier trusts
 

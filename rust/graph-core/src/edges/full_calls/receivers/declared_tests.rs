@@ -49,13 +49,19 @@ fn check_profile(
     // As in the snapshot stream, the first resolution wins for a given
     // pair of IDs. A qualified static call can precede type inference.
     let mut seen = HashSet::new();
+    let mut hierarchy = HashSet::new();
     crate::edges::resolve(&inv, &mut |r| {
-        if language == "Kotlin" {
-            assert!(
-                !matches!(r.kind.as_str(), "EXTENDS" | "INHERITS" | "OVERRIDES"),
-                "{}",
-                r.kind
-            );
+        if language == "Kotlin"
+            && matches!(
+                r.kind.as_str(),
+                "EXTENDS" | "INHERITS" | "IMPLEMENTS" | "OVERRIDES"
+            )
+        {
+            hierarchy.insert((
+                r.kind.clone(),
+                symbols[r.from_id.as_str()],
+                symbols[r.to_id.as_str()],
+            ));
         }
         if r.kind == "CALLS" && seen.insert(crate::edge_key(&r)) {
             edges.push((
@@ -65,6 +71,19 @@ fn check_profile(
             ));
         }
     });
+    if language == "Kotlin" {
+        // Resolving super.hit() must preserve the superclass, interface
+        // and override relationships from the declaration pass.
+        assert_eq!(
+            hierarchy,
+            HashSet::from([
+                ("EXTENDS".into(), "Job", "Parent"),
+                ("INHERITS".into(), "Job", "Parent"),
+                ("IMPLEMENTS".into(), "Job", "Marker"),
+                ("OVERRIDES".into(), "Job.hit", "Parent.hit"),
+            ])
+        );
+    }
     for &(from, target) in expected {
         let actual = edges
             .iter()
@@ -423,8 +442,7 @@ if (!class_exists('Job')) {
         &[
             ("run", "Worker.hit"),
             ("alternate", "Wrong.hit"),
-            // The PHP frontend currently emits enum methods without an owner.
-            ("choose", "Worker.hit"),
+            ("Mode.choose", "Worker.hit"),
             ("Job.direct", "Worker.hit"),
             ("Job.viaTrait", "Actions.call"),
             ("Job.doc", "Wrong.hit"),
@@ -909,11 +927,9 @@ fn cpp_extern_singleton_uses_the_declared_type() {
 
 #[test]
 fn qualified_static_types_remain_receivers() {
-    check_resolution(
-        "Java",
-        &[(
-            "Use.java",
-            r#"
+    let sources = &[(
+        "Use.java",
+        r#"
 class Outer {
     static class Inner {
         static void hit(){}
@@ -925,10 +941,11 @@ class Use {
     void qualified(){ com.acme.Util.run(); }
 }
 "#,
-        )],
-        &[("Use.nested", "Inner.hit"), ("Use.qualified", "Util.run")],
-        "exact",
-    );
+    )];
+    // The type-import resolver identifies nested declarations by owner.
+    // An ordinary same-file class keeps its exact qualified method lookup.
+    check("Java", sources, &[("Use.nested", "Inner.hit")]);
+    check_resolution("Java", sources, &[("Use.qualified", "Util.run")], "exact");
 }
 
 #[test]

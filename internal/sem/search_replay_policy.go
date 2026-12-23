@@ -15,7 +15,7 @@ import (
 	"github.com/entireio/entire-graph/internal/gitutil"
 )
 
-const searchReplayPolicyVersion = "search-replay-policy-v4"
+const searchReplayPolicyVersion = "search-replay-policy-v5"
 
 const (
 	searchReplayViewHead = "head"
@@ -145,9 +145,6 @@ func (p SearchReplayPolicy) AllowsReplayPaths(paths []string) bool {
 	for _, value := range paths {
 		rel, _ := cleanSearchReplayPath(value)
 		cleaned = append(cleaned, rel)
-		if p.ignores.Ignored(rel, false) {
-			return false
-		}
 	}
 	if p.ctx == nil {
 		// Fail closed rather than root a fresh context here. The Git probes
@@ -185,7 +182,7 @@ func (p SearchReplayPolicy) allowsHeadReplayPaths(ctx context.Context, paths []s
 		}
 	}
 
-	ancestors, ok := searchReplayNestedIgnoreCandidates(paths)
+	ancestors, ok := searchReplayAncestorDirs(paths)
 	if !ok {
 		return false
 	}
@@ -201,55 +198,41 @@ func (p SearchReplayPolicy) allowsHeadReplayPaths(ctx context.Context, paths []s
 	if err != nil {
 		return false
 	}
+	ignores := p.ignores
+	ignores.nested = vendorRules.byDir
 	for _, rel := range paths {
-		if vendoredPath(rel, vendorRules) {
+		if ignores.Ignored(rel, false) || vendoredPath(rel, vendorRules) {
 			return false
 		}
 	}
 	return true
 }
 
-func selectedSearchReplayAncestorIgnores(ancestors, selected []string) []string {
-	wanted := make(map[string]struct{}, len(ancestors))
-	for _, candidate := range ancestors {
-		wanted[candidate] = struct{}{}
-	}
-	result := make([]string, 0, len(ancestors))
+func selectedSearchReplayAncestorIgnores(ancestors map[string]struct{}, selected []string) []string {
+	result := make([]string, 0, len(selected))
 	for _, candidate := range selected {
-		if _, exists := wanted[candidate]; exists {
+		if _, exists := ancestors[path.Dir(candidate)]; exists {
 			result = append(result, candidate)
 		}
 	}
 	return result
 }
 
-func searchReplayNestedIgnoreCandidates(paths []string) ([]string, bool) {
+// Both nested policy filenames are scoped to the directory that contains them.
+func searchReplayAncestorDirs(paths []string) (map[string]struct{}, bool) {
 	seen := make(map[string]struct{})
 	for _, rel := range paths {
 		for dir := path.Dir(rel); dir != "." && dir != "/"; dir = path.Dir(dir) {
-			candidate := path.Join(dir, ".gitignore")
-			if _, exists := seen[candidate]; exists {
-				continue
+			if _, exists := seen[dir]; exists {
+				break // Its ancestors were already visited.
 			}
-			seen[candidate] = struct{}{}
+			seen[dir] = struct{}{}
 			if len(seen) > maxNestedIgnoreFiles {
 				return nil, false
 			}
 		}
 	}
-	candidates := make([]string, 0, len(seen))
-	for candidate := range seen {
-		candidates = append(candidates, candidate)
-	}
-	sort.Slice(candidates, func(i, j int) bool {
-		leftDepth := strings.Count(candidates[i], "/")
-		rightDepth := strings.Count(candidates[j], "/")
-		if leftDepth != rightDepth {
-			return leftDepth < rightDepth
-		}
-		return candidates[i] < candidates[j]
-	})
-	return candidates, true
+	return seen, true
 }
 
 func writeSearchReplayHashPart(hash io.Writer, value string) {

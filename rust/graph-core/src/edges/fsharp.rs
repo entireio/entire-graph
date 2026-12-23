@@ -42,6 +42,64 @@ fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
+// F# symbols don't include their namespace in the emitted name. Share
+// the same namespace and module chain for F# calls and C# type references.
+pub(super) fn visit_scopes<'a>(
+    f: &'a File,
+    symbols: impl Iterator<Item = &'a Symbol>,
+    mut visit: impl FnMut(&'a Symbol, &str, String, Option<&'a Symbol>),
+) {
+    let src = String::from_utf8_lossy(&f.content);
+    let text = if src.contains("namespace") {
+        mask(&src)
+    } else {
+        String::new()
+    };
+    let mut namespaces = text
+        .lines()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            Some((
+                i + 1,
+                re!(r"^namespace[ \t]+(?:rec[ \t]+)?([A-Za-z_][A-Za-z0-9_'.]*)[ \t]*$")
+                    .captures(l)?
+                    .get(1)?
+                    .as_str(),
+            ))
+        })
+        .peekable();
+    let mut ns = "";
+    // Match the explicit containment chain. A same-line declaration
+    // can share the module's range without being its child.
+    let by_id: HashMap<_, _> = f.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    for s in symbols {
+        while namespaces.peek().is_some_and(|(n, _)| *n <= s.start_line) {
+            ns = namespaces.next().unwrap().1;
+        }
+        let mut modules = Vec::new();
+        let mut direct_module = None;
+        let mut parent_id = s.container_id.as_str();
+        for depth in 0..f.symbols.len() {
+            let Some(parent) = by_id.get(parent_id) else {
+                break;
+            };
+            if parent.kind == "module" {
+                modules.push(parent.name.as_str());
+                if depth == 0 {
+                    direct_module = Some(*parent);
+                }
+            }
+            parent_id = &parent.container_id;
+        }
+        let namespace = if ns == "global" { "" } else { ns };
+        if !namespace.is_empty() {
+            modules.push(ns);
+        }
+        modules.reverse();
+        visit(s, namespace, modules.join("."), direct_module);
+    }
+}
+
 impl<'a> Project<'a> {
     pub fn new(inv: &'a Inventory) -> Self {
         let mut project = Self {
@@ -57,62 +115,25 @@ impl<'a> Project<'a> {
             );
         }
         for f in inv.files.iter().filter(|f| f.language == "F#") {
-            let src = String::from_utf8_lossy(&f.content);
-            let text = if src.contains("namespace") {
-                mask(&src)
-            } else {
-                String::new()
-            };
-            let mut namespaces = text
-                .lines()
-                .enumerate()
-                .filter_map(|(i, l)| {
-                    Some((
-                        i + 1,
-                        re!(r"^namespace[ \t]+(?:rec[ \t]+)?([A-Za-z_][A-Za-z0-9_'.]*)[ \t]*$")
-                            .captures(l)?
-                            .get(1)?
-                            .as_str(),
-                    ))
-                })
-                .peekable();
-            let mut ns = "";
-            // Match the explicit containment chain. A same-line declaration
-            // can share the module's range without being its child.
-            let by_id: HashMap<_, _> = f.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
-            for s in &f.symbols {
-                while namespaces.peek().is_some_and(|(n, _)| *n <= s.start_line) {
-                    ns = namespaces.next().unwrap().1;
-                }
-                let mut modules = Vec::new();
-                let mut parent_id = s.container_id.as_str();
-                for depth in 0..f.symbols.len() {
-                    let Some(parent) = by_id.get(parent_id) else {
-                        break;
-                    };
-                    if parent.kind == "module" {
-                        modules.push(parent.name.as_str());
-                        if callable(s) && inv.full && depth == 0 {
-                            project
-                                .module_members
-                                .entry(short_name(parent))
-                                .or_default()
-                                .push((&parent.name, s));
-                        }
+            visit_scopes(f, f.symbols.iter(), |s, _, path, direct_module| {
+                if callable(s) && inv.full {
+                    if let Some(parent) = direct_module {
+                        project
+                            .module_members
+                            .entry(short_name(parent))
+                            .or_default()
+                            .push((&parent.name, s));
                     }
-                    parent_id = &parent.container_id;
                 }
-                if !ns.is_empty() && ns != "global" {
-                    modules.push(ns);
-                }
-                modules.reverse();
                 if s.kind == "module" {
-                    modules.push(&s.name);
-                    project.declared.insert(modules.join("."));
-                    modules.pop();
+                    project.declared.insert(if path.is_empty() {
+                        s.name.clone()
+                    } else {
+                        format!("{path}.{}", s.name)
+                    });
                 }
-                project.scopes.insert(&s.id, modules.join("."));
-            }
+                project.scopes.insert(&s.id, path);
+            });
         }
         project
     }

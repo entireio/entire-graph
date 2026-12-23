@@ -219,7 +219,7 @@ impl<'a> Calls<'a> {
                 let Some((ty, _)) = vars.methods.get(&c[1]) else {
                     continue;
                 };
-                let Some(owner) = self.nearest(idx, ty, None) else {
+                let Some(owner) = self.nearest(idx, from, ty, None) else {
                     continue;
                 };
                 &owner.id
@@ -233,7 +233,7 @@ impl<'a> Calls<'a> {
                 continue;
             };
             let Some(to) = self
-                .nearest(idx, ty, Some(&c[3]))
+                .nearest(idx, from, ty, Some(&c[3]))
                 .and_then(|o| idx.lookup(&o.id, &c[3]))
                 .map(|p| p.0)
                 .or_else(|| {

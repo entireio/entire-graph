@@ -42,7 +42,7 @@ func sourceFileLanguage(path, language string) (string, bool) {
 	case "", "Markdown", "reStructuredText", "Textile", "TeX", "BibTeX",
 		"Mermaid", "VuePress", "Diff", "Patch", "JSON", "JSON5", "YAML",
 		"TOML", "XML", "INI", "RON", "Property List", "HCL", "CUE",
-		"Kustomize", "Dockerfile", "Make", "CMake", "Cabal", "MSBuild Project",
+		"Go Module", "Kustomize", "Dockerfile", "Make", "CMake", "Cabal", "MSBuild Project",
 		"Bicep", "Dhall", "Nix", "Puppet", "Augeas", "Babel Config",
 		"EditorConfig", "Dotenv", "Git Ignore", "NPM Config", "Homebrew Bundle",
 		"Bundler", "Pip Requirements", "RubyGems", "Just", "Rake":
