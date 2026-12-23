@@ -436,21 +436,10 @@ impl Maps {
         // Report an unreadable config once, and only when a source uses it.
         let mut unreadable = BTreeSet::new();
         for f in inv.files.iter().filter(|f| super::js_importer(&f.path)) {
+            let mut seen = HashSet::new();
             for config in self.chain(&f.path) {
                 unreadable.extend(config.unreadable.iter());
-                // Whether a broken referenced project lists the source is
-                // unknown, so it is used whenever the source is below it.
-                for reference in config.references.iter().flatten() {
-                    let dir = directory(reference);
-                    if (dir.is_empty() || f.path.starts_with(&format!("{dir}/")))
-                        && self
-                            .configs
-                            .get(reference)
-                            .is_some_and(|c| c.unreadable.contains(reference))
-                    {
-                        unreadable.insert(reference);
-                    }
-                }
+                self.broken_references(config, &f.path, &mut seen, &mut unreadable);
             }
         }
         self.failures = unreadable
@@ -468,6 +457,32 @@ impl Maps {
                 ..Default::default()
             })
             .collect();
+    }
+
+    // Whether a broken referenced project lists the source is unknown, so it
+    // is used whenever the source is below it, also behind nested solutions.
+    fn broken_references<'a>(
+        &'a self,
+        config: &'a Config,
+        path: &str,
+        seen: &mut HashSet<&'a str>,
+        out: &mut BTreeSet<&'a String>,
+    ) {
+        for reference in config.references.iter().flatten() {
+            let dir = directory(reference);
+            if !(dir.is_empty() || path.starts_with(&format!("{dir}/"))) || !seen.insert(reference)
+            {
+                continue;
+            }
+            let Some(next) = self.configs.get(reference) else {
+                continue;
+            };
+            if next.unreadable.contains(reference) {
+                out.insert(reference);
+            } else {
+                self.broken_references(next, path, seen, out);
+            }
+        }
     }
 
     // The config in the nearest directory above path.
@@ -1091,6 +1106,30 @@ mod tests {
             Some("src/x")
         );
         assert_eq!(alias_target(&maps, "packages/web/src/a.ts", "@/x"), None);
+    }
+
+    #[test]
+    fn unreadable_projects_behind_a_nested_solution_are_named() {
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"files":[],"references":[{"path":"./tsconfig.build.json"}]}"#,
+            ),
+            (
+                "tsconfig.build.json",
+                r#"{"files":[],"references":[{"path":"./tsconfig.app.json"},{"path":"./tsconfig.json"},{"path":"./tools/tsconfig.json"}]}"#,
+            ),
+            (
+                "tsconfig.app.json",
+                r#"{"include":["src"],"compilerOptions":{"paths":{"@/*":["./src/*"]}"#,
+            ),
+            // A broken project that no source could fall under stays unnamed.
+            ("tools/tsconfig.json", "{"),
+            ("src/main.ts", ""),
+        ]));
+        let named: Vec<_> = maps.failures.iter().map(|f| f.file_path.as_str()).collect();
+        assert_eq!(named, ["tsconfig.app.json"]);
+        assert_eq!(alias_target(&maps, "src/main.ts", "@/x"), None);
     }
 
     #[test]
