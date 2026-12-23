@@ -201,9 +201,10 @@ pub fn resolve_masked(
         });
         let collisions = js_calls::collisions(f, &bindings);
         let aliases = inv.full
-            && f.language == "JavaScript"
+            && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
             && source.contains("this")
-            && (re!(r"\bconst\s+[\w$]+\s*=\s*this\s*(?:[;,}/\n]|$)").is_match(source)
+            && (re!(r"\bconst\s+[\w$]+\s*(?::\s*[\w$]+\s*)?=\s*this\s*(?:[;,}/\n]|$)")
+                .is_match(source)
                 || source.contains("class") && source.contains("function"));
         let scan = if !skip_scope
             && (namespace

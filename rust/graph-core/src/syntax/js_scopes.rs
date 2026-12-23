@@ -678,6 +678,14 @@ impl Context {
                     hidden.push((text(src, id), Span::new(n), Some(n.start())));
                 }
             }
+            // Field initializers have the receiver of the instance (or
+            // class for static fields). An arrow inherits that receiver.
+            b"field_definition" | b"public_field_definition" | b"class_static_block" => {
+                self.this_owner = Some(n.start());
+                if n.ty() == b"class_static_block" {
+                    self.function = Span::new(n);
+                }
+            }
             b"lexical_declaration" => return Binding::Variables(self.lexical),
             b"variable_declaration" => return Binding::Variables(self.function),
             b"for_in_statement" => {
@@ -1909,6 +1917,34 @@ mod tests {
             ]
         );
         assert!(!summary.commonjs_object);
+    }
+
+    #[test]
+    fn class_field_and_static_block_this_owners() {
+        let source = "class Job { static { const that = this; that.hit(); } }";
+        for (language, path) in [("JavaScript", "job.js"), ("TypeScript", "job.ts")] {
+            let file = File {
+                path: path.into(),
+                language: language.into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let scan = Scan::new(
+                &file,
+                ScopeRequest {
+                    aliases: true,
+                    ..ScopeRequest::bare(&HashSet::new())
+                },
+                None,
+                &mut vec![],
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(scan.aliases["that"][0].this_owner, source.find("static"));
+            assert!(scan.dynamic_this.is_empty());
+        }
     }
 
     #[test]

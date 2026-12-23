@@ -71,11 +71,12 @@ fn check_profile(
             .filter(|(f, to, _)| *f == from && to.rsplit('.').next() == target.rsplit('.').next())
             .map(|(_, to, r)| (*to, r.as_str()))
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(
-            actual,
-            [(target, resolution)].into_iter().collect(),
-            "{language} {from}: {edges:?}"
-        );
+        let wanted = expected
+            .iter()
+            .filter(|(f, to)| *f == from && to.rsplit('.').next() == target.rsplit('.').next())
+            .map(|(_, to)| (*to, resolution))
+            .collect();
+        assert_eq!(actual, wanted, "{language} {from}: {edges:?}");
     }
     assert!(
         !edges
@@ -258,6 +259,21 @@ fn objective_c_typed_message_receivers() {
 - (void)run:(Worker *)worker { [worker hit]; }
 - (void)inside { Worker *x = [Worker new]; [x hit]; }
 - (void)property { [self.worker hit]; }
+- (void)restored:(Worker *)item { { Wrong *item = nil; } [item hit]; }
+- (void)before:(Worker *)item { [item hit]; { Wrong *item = nil; } }
+- (void)shadow:(Worker *)item { { Wrong *item = nil; [item hit]; } }
+- (void)local { Worker *item = nil; { Wrong *item = nil; } [item hit]; }
+- (void)nested { Wrong *item = nil; { Worker *item = nil; [item hit]; } }
+- (void)sibling { { Wrong *item = nil; } { Worker *item = nil; [item hit]; } }
+- (void)both:(Worker *)item { [item hit]; { Wrong *item = nil; [item hit]; } }
+- (void)block:(Worker *)item { void (^f)(Wrong *) = ^(Wrong *item) { [item hit]; }; }
+- (void)afterBlock:(Worker *)item { void (^f)(Wrong *) = ^(Wrong *item) {}; [item hit]; }
+- (void)opaque_unknown:(Worker *)item { { id item = nil; [item hit]; } }
+- (void)inLoop:(Worker *)item { for (Wrong *item in items) { [item hit]; } }
+- (void)afterLoop:(Worker *)item { for (Wrong *item in items) {} [item hit]; }
+- (void)afterCatch:(Worker *)item { @try {} @catch (Wrong *item) {} [item hit]; }
+- (void)masked:(Worker *)item { /* Wrong *item = nil; { */ [item hit]; }
+- (void)expired_unknown { { Wrong *item = nil; } [item hit]; }
 @end
 "#,
         )],
@@ -265,6 +281,20 @@ fn objective_c_typed_message_receivers() {
             ("Job.run", "Worker.hit"),
             ("Job.inside", "Worker.hit"),
             ("Job.property", "Worker.hit"),
+            ("Job.restored", "Worker.hit"),
+            ("Job.before", "Worker.hit"),
+            ("Job.shadow", "Wrong.hit"),
+            ("Job.local", "Worker.hit"),
+            ("Job.nested", "Worker.hit"),
+            ("Job.sibling", "Worker.hit"),
+            ("Job.both", "Worker.hit"),
+            ("Job.both", "Wrong.hit"),
+            ("Job.block", "Wrong.hit"),
+            ("Job.afterBlock", "Worker.hit"),
+            ("Job.inLoop", "Wrong.hit"),
+            ("Job.afterLoop", "Worker.hit"),
+            ("Job.afterCatch", "Worker.hit"),
+            ("Job.masked", "Worker.hit"),
         ],
     );
 }
@@ -1319,6 +1349,74 @@ class Job {
             ("Job.captured", "Job.hit"),
             ("Job.restored", "Job.hit"),
         ],
+    );
+}
+
+#[test]
+fn class_field_arrows_inherit_this_but_functions_bind_their_own_receiver() {
+    for (language, path) in [("JavaScript", "job.js"), ("TypeScript", "job.ts")] {
+        check(
+            language,
+            &[(
+                path,
+                r#"
+class Job {
+ hit(){}
+ static call(){}
+ direct = () => { this.hit(); };
+ alias = () => { const that = this; that.hit(); };
+ save = () => { (() => this.hit())(); };
+ static directStatic = () => { this.call(); };
+ static aliasStatic = () => { const that = this; that.call(); };
+ captured = () => { const that = this; (function named(){ that.hit(); })(); };
+ named_unknown = function callback(){ const that = this; that.hit(); };
+ dynamic_unknown = () => { (function(){ this.hit(); })(); };
+ inner_unknown = () => { (function(){ const that = this; that.hit(); })(); };
+}
+"#,
+            )],
+            &[
+                ("Job.direct", "Job.hit"),
+                ("Job.alias", "Job.hit"),
+                ("Job.save", "Job.hit"),
+                ("Job.directStatic", "Job.call"),
+                ("Job.aliasStatic", "Job.call"),
+                ("Job.captured", "Job.hit"),
+            ],
+        );
+    }
+    check(
+        "TypeScript",
+        &[(
+            "handler.ts",
+            r#"
+class Client { hit(){} }
+class Job {
+ private client: Client;
+ public handle = () => { this.client.hit(); };
+ dynamic_unknown = () => { (function(){ this.client.hit(); })(); };
+ optional_unknown = () => { (function(){ this?.client.hit(); })(); };
+}
+"#,
+        )],
+        &[("Job.handle", "Client.hit")],
+    );
+}
+
+#[test]
+fn typescript_class_field_explicit_this_alias() {
+    check(
+        "TypeScript",
+        &[(
+            "job.ts",
+            r#"
+class Job {
+ hit(){}
+ public handle = () => { const that: this = this; that.hit(); };
+}
+"#,
+        )],
+        &[("Job.handle", "Job.hit")],
     );
 }
 

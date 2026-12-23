@@ -522,7 +522,7 @@ impl<'a> Calls<'a> {
                     send(owner, &c[1], c[0].trim_end_matches('('));
                 }
             }
-            "JavaScript" if block.contains("this") => {
+            "JavaScript" | "TypeScript" if block.contains("this") => {
                 if let (Some(scan), Some((class, _))) = (
                     self.js.get(self.source.path.as_str()),
                     from.qualified_name.rsplit_once('.'),

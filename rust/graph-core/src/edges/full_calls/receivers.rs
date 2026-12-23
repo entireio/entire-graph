@@ -94,6 +94,7 @@ impl<'a> Index<'a> {
 struct Site<'a> {
     receiver: &'a str,
     method: &'a str,
+    // Byte offset of the opening parenthesis or Objective-C message bracket.
     arg_open: Option<usize>,
     resolved: bool,
 }
@@ -108,6 +109,9 @@ impl Site<'_> {
         candidates: impl Iterator<Item = &'s Symbol>,
     ) -> Option<&'s Symbol> {
         let open = self.arg_open?;
+        if block.as_bytes().get(open) != Some(&b'(') {
+            return None;
+        }
         let returns = idx.returns.get(from.file_path.as_str())?;
         let end = idioms::after_args(block, open)?;
         let mut args = &block[open + 1..end - 1];
@@ -256,14 +260,31 @@ impl<'a> Calls<'a> {
         };
         for c in pattern.captures_iter(&stripped) {
             let raw = c.get(1).unwrap();
-            if javascript
-                && raw.as_str() == "this"
-                && self.js.get(from.file_path.as_str()).is_some_and(|scan| {
-                    scan.dynamic_this
-                        .contains(&(from.source_start_byte + raw.start()))
-                })
-            {
-                continue;
+            if javascript || from.language == "TypeScript" {
+                // The TS property scanner also sees the suffix in
+                // this.field.method(). Consult the owner of the same this.
+                let this = if raw.as_str() == "this" {
+                    Some(raw.start())
+                } else {
+                    stripped[..raw.start()]
+                        .trim_end()
+                        .strip_suffix('.')
+                        .and_then(|prefix| {
+                            prefix
+                                .strip_suffix('?')
+                                .unwrap_or(prefix)
+                                .trim_end()
+                                .strip_suffix("this")
+                        })
+                        .map(str::len)
+                };
+                if this.is_some_and(|pos| {
+                    self.js.get(from.file_path.as_str()).is_some_and(|scan| {
+                        scan.dynamic_this.contains(&(from.source_start_byte + pos))
+                    })
+                }) {
+                    continue;
+                }
             }
             // TypeScript also resolves this.field.method() through typed properties.
             // Keep those local receivers while excluding import-name suffixes.
@@ -370,11 +391,12 @@ impl<'a> Calls<'a> {
                 ) {
                     continue;
                 }
-                if seen.insert((receiver, method)) {
+                if (!dart && vars.shadows.contains_key(receiver)) || seen.insert((receiver, method))
+                {
                     calls.push(Site {
                         receiver,
                         method,
-                        arg_open: None,
+                        arg_open: (!dart).then_some(whole.start()),
                         resolved: false,
                     });
                 }
@@ -638,7 +660,12 @@ impl<'a> Calls<'a> {
         }
         if from.language == "TypeScript" && !from.container_id.is_empty() {
             for call in &calls {
-                if call.resolved || self.bindings.contains_key(call.receiver) {
+                if call.resolved
+                    || self.bindings.contains_key(call.receiver)
+                    || call
+                        .arg_open
+                        .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
+                {
                     continue;
                 }
                 let Some((method, _)) = idx.lookup(&from.container_id, call.method) else {
