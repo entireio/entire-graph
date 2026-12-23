@@ -639,6 +639,28 @@ Import-Module "$PSScriptRoot/Local.psm1"
     }
 
     #[test]
+    fn missing_cwd_paths_do_not_fall_back_to_a_nested_scripts_siblings() {
+        // A sibling alone is not evidence that the working directory changed.
+        for (base, expected) in [(".", 0), ("$PSScriptRoot", 2)] {
+            let script = format!(
+                ". {base}/common.ps1\nImport-Module {base}/Tools.psm1\nRead-Local\nUse-Tool"
+            );
+            let edges = run(&[
+                ("tools/build.ps1", &script),
+                ("tools/common.ps1", "function Read-Local {}"),
+                ("tools/Tools.psm1", "function Use-Tool {}"),
+            ]);
+            for kind in ["IMPORTS", "CALLS"] {
+                assert_eq!(
+                    edges.iter().filter(|r| r.kind == kind).count(),
+                    expected,
+                    "{base} {kind}: {edges:?}",
+                );
+            }
+        }
+    }
+
+    #[test]
     fn relative_dot_sources_and_module_names() {
         let edges = run(&[
             (
