@@ -311,7 +311,9 @@ impl<'a> Index<'a> {
         let mut owners = Vec::<&Symbol>::new();
         let mut declarations = file.symbols.iter().peekable();
         let mut header = false;
+        let mut default_end = 0;
         let mut case_label = false;
+        let mut group_end = 0;
         let mut i = 0;
         while i < ts.len() {
             let token = ts[i];
@@ -334,10 +336,21 @@ impl<'a> Index<'a> {
                 scopes.push(bindings.remove(&token.start).unwrap_or_default());
                 header = true;
             }
-            // Prototypes have no body symbol to enter. Their argument
-            // lists are declaration syntax, never calls from the class.
+            // Prototypes have no body symbol to enter. Only default values
+            // in an argument list can contribute calls to the current owner.
             if matches!(name, "function" | "task") {
                 header = true;
+            }
+            // Bound a header default by the next top-level separator.
+            // Jump over paired tokens here but visit their calls in the scan.
+            if header && name == "=" && i >= default_end {
+                default_end = i + 1;
+                while let Some(t) = ts.get(default_end) {
+                    if matches!(t.text, "," | ")" | ";" | "]" | "}") {
+                        break;
+                    }
+                    default_end = t.after;
+                }
             }
             let owner = owners.last().copied();
             let from = owner.map_or(&file.id, |s| &s.id);
@@ -366,7 +379,11 @@ impl<'a> Index<'a> {
             let scope = scopes.last_mut().unwrap();
             let after_case_label = case_label;
             case_label = false;
+            // The lexer already paired (), [] and {}. Their internal ranges,
+            // assignment patterns and ternaries cannot delimit a case item.
+            group_end = group_end.max(token.after);
             match name {
+                ":" | "?" | "default" if i < group_end => {}
                 "case" | "casez" | "casex" | "randcase" => scope.cases += 1,
                 "endcase" => scope.cases = scope.cases.saturating_sub(1),
                 // A conditional expression also uses a colon. Its false
@@ -424,7 +441,7 @@ impl<'a> Index<'a> {
                 first -= 2;
             }
             let extends = word(first.wrapping_sub(1)) == "extends";
-            if header && !extends {
+            if header && !extends && (i > default_end || next != "(") {
                 continue;
             }
             // Skip only the instance identifier. Parameter and port
@@ -654,6 +671,10 @@ mod tests {
                     initial case (1)
                         1: tick;
                         2: result = cond ? x : other;
+                        3: result = cond ? v[1:0] : other;
+                        4: result = cond ? {v[3:2], v[1:0]} : other;
+                        5: result = cond ? (sel ? x : v[3:2]) : other;
+                        6: result = cond ? '{default:0} : other;
                         default: fallback;
                     endcase
                     initial casez (bits)
@@ -683,6 +704,55 @@ mod tests {
                 symbols[1].id.clone()
             ]
         );
+    }
+
+    #[test]
+    fn header_defaults_resolve_calls_without_calling_declarations() {
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![File {
+                    path: "defaults.sv".into(),
+                    id: "defaults.sv".into(),
+                    language: "SystemVerilog".into(),
+                    content: b"package p;
+                        function int width(); return 8; endfunction
+                        function int sum(int x, int y); return x+y; endfunction
+                    endpackage
+                    module top #(parameter N = p::width()) ();
+                        task drive(input int n = p::sum(1, p::width())); endtask
+                    endmodule
+                    module second #(parameter N = p::sum(1, p::width()), parameter M = p::width()) (); endmodule"
+                        .to_vec(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let names: HashMap<_, _> = inv.files[0]
+                .symbols
+                .iter()
+                .map(|s| (&s.id, s.qualified_name.as_str()))
+                .collect();
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((names[&r.from_id], names[&r.to_id]));
+                }
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("top", "p.width"),
+                    ("top.drive", "p.sum"),
+                    ("top.drive", "p.width"),
+                    ("second", "p.sum"),
+                    ("second", "p.width"),
+                    ("second", "p.width"),
+                ]
+            );
+        }
     }
 
     #[test]
