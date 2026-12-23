@@ -1440,6 +1440,38 @@ fn csharp_relative_using_follows_the_declaring_namespace() {
 }
 
 #[test]
+fn csharp_imports_keep_source_spelling_across_namespace_scopes() {
+    let client = "namespace A { using B; using global::B; using global::Missing; class X {} }
+                  namespace C { using B; class Y {} }";
+    for full in [false, true] {
+        let edges = fixture(
+            full,
+            &[
+                ("A.cs", "C#", "namespace A.B { class One {} }"),
+                ("C.cs", "C#", "namespace C.B { class Two {} }"),
+                ("Root.cs", "C#", "namespace B { class Three {} }"),
+                ("Client.cs", "C#", client),
+            ],
+        );
+        let mut imports: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "IMPORTS" && r.from_id == "file:Client.cs")
+            .map(|r| (r.to_id.as_str(), r.evidence[0].detail.as_str()))
+            .collect();
+        imports.sort_unstable();
+        assert_eq!(
+            imports,
+            [
+                ("external:import:global::Missing", "global::Missing"),
+                ("file:A.cs", "B"),
+                ("file:C.cs", "B"),
+                ("file:Root.cs", "global::B"),
+            ]
+        );
+    }
+}
+
+#[test]
 fn csharp_using_and_global_qualification_can_differ_in_one_file() {
     both_orders(
         &[
