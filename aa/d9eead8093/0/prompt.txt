@@ -1,0 +1,8 @@
+<task-notification>
+<task-id>betpcuv82</task-id>
+<tool-use-id>toolu_01KwsXx6A6rhq5RS8g21tfRj</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/f2ea6778-a380-4906-a8ff-a4fcb7065c99/tasks/betpcuv82.output</output-file>
+<status>killed</status>
+<summary>Background command "Wait until all CI checks finish" was stopped after reaching its background time limit</summary>
+<note>If the work in progress still needs it, start it again with `run_in_background` and a longer `timeout`. If it already had the longest `timeout` allowed, do not restart it. Either way, report that it was stopped.</note>
+</task-notification>
