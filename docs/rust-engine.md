@@ -53,8 +53,10 @@ Rust output. The provider, mixed-language and Vue helpdesk examples keep
 their full-profile streams in `testdata/rust-*.ndjson.golden` for review.
 Other worker-order cases pin the record count and SHA-256 of the normalized
 Rust stream in `rust-streams.golden`.
-These checks include diagnostics and relation evidence. A mismatch prints
-the actual stream. Review it before accepting a change. To update a single
+These checks include diagnostics and relation evidence. For a readable
+fixture, a mismatch reports the first differing line and a short excerpt
+from both streams. Digest mismatches print the actual stream. Review the
+output before accepting a change. To update a single
 stream fixture on Unix, run its test with `-update`, as in the second
 command below.
 

@@ -260,8 +260,16 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if stream != normalizeSnapshotText(string(data)) {
-			t.Fatalf("Rust snapshot differs from %s; rerun this test with -update and review the diff", path)
+		want := normalizeSnapshotText(string(data))
+		if stream != want {
+			i := 0
+			for i < min(len(stream), len(want)) && stream[i] == want[i] {
+				i++
+			}
+			line := 1 + strings.Count(stream[:i], "\n")
+			start := max(0, i-80)
+			t.Fatalf("%s line %d differs at byte offset %d\nwant %q\n got %q", path, line, i,
+				want[start:min(len(want), i+160)], stream[start:min(len(stream), i+160)])
 		}
 		return
 	}
