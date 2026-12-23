@@ -20,6 +20,12 @@ enum Access {
     Instance,
 }
 
+#[derive(PartialEq, Eq)]
+enum ParameterType<'a> {
+    Known(&'a str, &'a str),
+    External(&'a str, &'a str, &'a str),
+}
+
 struct Extension<'a> {
     target: &'a TypeRef,
     library: &'a Symbol,
@@ -393,8 +399,8 @@ impl<'a> Index<'a> {
         a.len() == b.len()
             && a.iter().zip(b).all(|(a, b)| {
                 match (
-                    self.type_key(&left.file_path, self.owner(left), a),
-                    self.type_key(&right.file_path, self.owner(right), b),
+                    self.parameter_type(&left.file_path, self.owner(left), a),
+                    self.parameter_type(&right.file_path, self.owner(right), b),
                 ) {
                     (Some(a), Some(b)) => a == b,
                     (None, None) => {
@@ -429,18 +435,6 @@ impl<'a> Index<'a> {
             (Some(derived), Some(base)) => lineage(&self.bases, derived)
                 .iter()
                 .any(|ancestor| ancestor.id == base.id),
-            // External dependencies can have different local aliases on
-            // the caller and library sides of the same import.
-            (None, None) if actual != expected => {
-                let named = re!(r"^[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*$");
-                named.is_match(actual)
-                    && named.is_match(expected)
-                    && self
-                        .external_origin(&declared_at.file_path, actual)
-                        .is_some_and(|origin| {
-                            Some(origin) == self.external_origin(&method.file_path, expected)
-                        })
-            }
             _ => false,
         }
     }
@@ -520,6 +514,26 @@ impl<'a> Index<'a> {
         // Without an import, only identical names from the same source
         // unit have a common lexical origin.
         origin.or(Some((path, name)))
+    }
+
+    // Imported aliases can name the same missing dependency. Compare
+    // only the element name by origin and keep the full array shape.
+    fn parameter_type<'b>(
+        &'b self,
+        path: &'b str,
+        owner: Option<&'a Symbol>,
+        ty: &'b str,
+    ) -> Option<ParameterType<'b>> {
+        if let Some((id, dimensions)) = self.type_key(path, owner, ty) {
+            return Some(ParameterType::Known(id, dimensions));
+        }
+        let (name, dimensions) = ty.split_at(ty.find('[').unwrap_or(ty.len()));
+        let name = name.trim();
+        if !re!(r"^[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*$").is_match(name) {
+            return None;
+        }
+        let (source, original) = self.external_origin(path, name)?;
+        (source != path).then_some(ParameterType::External(source, original, dimensions))
     }
 
     // Compare elementary aliases by their canonical spelling and named
@@ -700,13 +714,16 @@ impl<'a> Index<'a> {
                     // struct paths need a known terminal type for a wildcard.
                     if !wildcard || root != receiver {
                         for (i, part) in parts.iter().enumerate() {
-                            let receiver = self.type_key(source, self.owner(declared_at), part)?;
+                            let key = self.parameter_type(source, self.owner(declared_at), part)?;
+                            if root != receiver && matches!(key, ParameterType::External(..)) {
+                                return None;
+                            }
                             if !wildcard
-                                && self.type_key(
+                                && self.parameter_type(
                                     path,
                                     extension.owner,
                                     &extension.target.parts()[i],
-                                )? != receiver
+                                )? != key
                             {
                                 return None;
                             }
@@ -2037,6 +2054,72 @@ mod tests {
             assert_eq!(
                 calls,
                 ["Client.run CALLS Good.save", "Client.run CALLS Good.read"]
+            );
+        }
+    }
+
+    #[test]
+    fn external_array_aliases_preserve_origins_and_dimensions() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "App.sol",
+                        r#"
+                        import {Token as Asset} from "vendor/Token.sol";
+                        import {Token as Other} from "elsewhere/Token.sol";
+                        import {Coin} from "vendor/Token.sol";
+                        import {Lib, Base} from "./Lib.sol";
+                        contract App is Base {
+                            using Lib for *;
+                            mapping(uint => Asset[]) entries;
+                            function update(Asset[] memory xs) internal override {}
+                            function run(Asset[] memory xs, Asset[2][] memory ys) internal {
+                                xs.save(); ys.batch(); entries.put(); update(xs);
+                            }
+                            function invalid(Other[] memory xs, Coin[] memory coins,
+                                    Asset[2] memory fixedSize, Asset[][2] memory reversed,
+                                    Asset[3][] memory longer) internal {
+                                xs.save(); coins.save(); fixedSize.save(); reversed.batch(); longer.batch();
+                            }
+                        }
+                        contract Explicit {
+                            using Lib for Asset[];
+                            function run(Asset[] memory xs) internal { xs.save(); }
+                        }
+                        "#,
+                    ),
+                    source(
+                        "Lib.sol",
+                        r#"
+                        import {Token} from "vendor/Token.sol";
+                        library Lib {
+                            function save(Token[] memory xs) internal {}
+                            function batch(Token[2][] memory xs) internal {}
+                            function put(mapping(uint256 => Token[]) storage entries) internal {}
+                        }
+                        contract Base {
+                            function update(Token[] memory xs) internal virtual {}
+                        }
+                        "#,
+                    ),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "App.run CALLS Lib.save",
+                    "App.run CALLS Lib.batch",
+                    "App.run CALLS Lib.put",
+                    "App.run CALLS App.update",
+                    "Explicit.run CALLS Lib.save",
+                ]
             );
         }
     }
