@@ -1,0 +1,21 @@
+You are a worker for the repository `entireio/entire-graph`, running headless in the primary checkout `/Users/thomi/Projects/entire-graph`. The user asked for this task. You run unattended; if blocked on something only a person can decide or permit, stop and report. If a tool call is denied, do not get the same thing done another way.
+
+## Task: get the current Claude Code hook configuration onto `main` through a pull request
+
+Background: `entire status` reports "Claude Code hooks out of date" in any worktree cut from `origin/main`, because the committed `.claude/settings.json` is the old hook config. The user has already updated the hooks in the primary checkout (`entire agent add claude-code`), which left an UNCOMMITTED change to `.claude/settings.json` there (adds a `timeout` to every hook, replaces the `TaskCreate|TaskUpdate` -> `post-todo` hook with a `Skill` -> `post-task` hook, adds `StopFailure` and `SubagentStart` hooks). That change must reach `main` so new worktrees have current hooks.
+
+Rules:
+- Do NOT edit, commit, stash, restore or switch branches in the primary checkout. Its uncommitted change stays exactly as it is. Other headless workers are running from it right now.
+- Do not push to `main`, do not merge, approve or enable auto-merge. No force-push.
+- Change only `.claude/settings.json` (and nothing else unless `entire` itself requires a second hook file to be current; if so, say which and why).
+- Do not remove or loosen any `permissions` rule in `.claude/settings.json`. If the tool you run rewrites `permissions` (for example removes the deny rule `Read(./.entire/metadata/**)`), revert just that part and say so in the report, so that the pull request changes hooks only.
+
+Steps:
+1. `git fetch origin`. Create a new worktree outside the primary checkout's tracked tree, on a new branch from `origin/main`, e.g. `git worktree add -b chore/claude-hooks-current ~/.cache/entire-graph-orchestrator/wt-claude-hooks origin/main`. Work only there. For mise in that worktree, export `MISE_TRUSTED_CONFIG_PATHS=<that worktree path>` for your own commands; do not run `mise trust`.
+2. In that worktree confirm `entire status` shows "Claude Code hooks out of date". Then apply the primary checkout's uncommitted hook change: `git -C /Users/thomi/Projects/entire-graph diff -- .claude/settings.json | git apply` (read the diff first). If it does not apply cleanly because `origin/main` moved, run `entire agent add claude-code` in the new worktree instead (take its flags from `entire agent-help agent add`; the user has authorised this one setup command for this worktree only).
+3. Verify: `entire status` in the new worktree no longer prints "Claude Code hooks out of date"; the file is valid JSON; `git diff --stat` shows only `.claude/settings.json`; the `permissions` block is unchanged from `origin/main`.
+4. Because Entire binds your session to the directory it started in, before committing run, inside the new worktree, `entire session adopt <your-session-id> --from /Users/thomi/Projects/entire-graph` (your id from `entire session current --json`; adopt only your own).
+5. Commit with a message explaining what changed and why (end the message with the line `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`), push the branch, and open a pull request against `main` with `gh pr create -R entireio/entire-graph`. The description says: what the hooks change is, that it was produced by `entire agent add claude-code` with the installed Entire CLI (state `entire version`), that the permissions block is untouched, and how you verified it. End the description with the line `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+6. Wait for CI (`gh pr checks <n> --watch`, bounded). If a check fails for a reason caused by this change, fix it; if it fails for an unrelated reason, report the failing check and its log excerpt. Do not skip or weaken anything.
+
+Final report (your last printed message): branch, pull request number and URL, the exact diff summary, `entire status` before and after in the new worktree, CI results, anything left open, your session id.
