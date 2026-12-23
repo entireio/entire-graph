@@ -329,9 +329,13 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
 fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
     let full = inv.full;
     let mut bridges = edges::services::Bridges::default();
+    let mut rust_tests = full.then(|| edges::rust_tests::Scopes::new(inv));
     let mut observe = |r: Relation| {
         if full {
             bridges.observe(&r)
+        }
+        if let Some(tests) = rust_tests.as_mut() {
+            tests.observe(&r)
         }
         emit(r)
     };
@@ -380,6 +384,11 @@ fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
     syntax::registrations::mounted(inv, &mut observe);
     if full {
         bridges.finish(inv, &mut emit);
+    }
+    // Ahead of the naming-convention TESTS pass: when both relate one pair,
+    // the scope-evidenced relation is the one kept, so the test stays marked.
+    if let Some(tests) = rust_tests {
+        tests.finish(&mut emit);
     }
     if full {
         edges::signature::resolve(inv, &mut emit);

@@ -64,6 +64,7 @@ var snapshotScopedDiagnosticCodes = map[string]bool{
 	"W_INVENTORY_MENTIONS_UNMODELLED":     true,
 	"W_MOVE_AMBIGUOUS":                    true,
 	"W_NEWER_SCHEMA_MINOR":                true,
+	PathFilterNoMatchCode:                 true,
 	repoIgnoreDisclosureCode:              true,
 	SearchStoreUnavailableCode:            true,
 	SnapshotNotCachedCode:                 true,
