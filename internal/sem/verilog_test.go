@@ -11,10 +11,10 @@ func TestVerilogEngineRouting(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "main.v", "module main\nfn main() { println('module chip; endmodule') }\n")
 	writeFile(t, repo, "chip.v", "module chip; endmodule\n")
-	for _, engine := range overlayEngines() {
+	for _, engine := range []string{"", "rust", "go"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			rust := engine == "rust"
+			rust := engine != "go"
 			for _, ext := range []string{".sv", ".SVH", ".vh"} {
 				if Supported("chip"+ext) != rust {
 					t.Fatalf("unexpected support for %s", ext)

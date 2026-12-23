@@ -13,10 +13,10 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Default Go engine counts:
+Default Rust engine counts:
 
-- Supported language/filetype names: 185
-- Semantic languages: 37
+- Supported language/filetype names: 187
+- Semantic languages: 39
 - Inventory-only languages: 148
 
 ## Semantic Languages
@@ -53,7 +53,9 @@ Default Go engine counts:
 - SQL
 - Scala
 - Swift
+- SystemVerilog
 - TypeScript
+- Verilog
 - Vue
 - YAML
 - Zig
@@ -85,20 +87,16 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
 
-## Additional Semantic Languages in the Rust Preview
+## Verilog and SystemVerilog
 
-- SystemVerilog
-- Verilog
-
-With a valid Rust companion selected, `capabilities --json` reports
-`optional_local_only_features.rust_verilog` and includes both languages in
-its semantic tier and relation matrix. The default Go report omits this flag
-and both languages.
+The default Rust engine advertises `optional_local_only_features.rust_verilog`
+in `capabilities --json` and includes both languages in its semantic tier and
+relation matrix. The legacy Go engine omits this flag and both languages.
 
 Files ending in `.sv` or `.svh` select SystemVerilog and `.vh` selects Verilog.
-The shared `.v` extension retains the V inventory
-unless the source contains HDL syntax such as a module header with a port
-list or semicolon. The default Go engine continues to inventory `.v` as V.
+The shared `.v` extension retains the V inventory unless the source contains
+HDL syntax such as a module header with a port list or semicolon. The legacy
+Go engine inventories `.v` files as V.
 
 The structural parser recognizes modules, interfaces, packages, classes,
 functions and tasks. `CONSTRUCTS` links a module to its instantiated module
