@@ -10,12 +10,15 @@ extern "C" {
 }
 
 /// A declaration's byte range and the type parameter names it binds. A
-/// barrier hides the names of enclosing scopes, as a Java static member does.
+/// barrier hides the names of enclosing scopes, as a Java static member does;
+/// `hides` lists names the declaration itself defines, as a Python class body
+/// does, so an enclosing parameter of that name is not in scope inside it.
 pub(crate) struct Scope {
     start: usize,
     end: usize,
     row: (usize, usize),
     names: Vec<String>,
+    hides: Vec<String>,
     barrier: bool,
 }
 
@@ -36,7 +39,8 @@ impl Scope {
     }
 }
 
-/// Whether `name` is a type parameter in scope at `at`.
+/// Whether `name` is a type parameter in scope at `at`: the innermost
+/// enclosing scope that binds or hides it decides.
 pub(crate) fn binds(scopes: &[Scope], at: At, name: &str) -> bool {
     let inner = scopes
         .iter()
@@ -44,9 +48,12 @@ pub(crate) fn binds(scopes: &[Scope], at: At, name: &str) -> bool {
         .map(|s| s.start)
         .max()
         .unwrap_or(0);
+    let has = |names: &[String]| names.iter().any(|n| n == name);
     scopes
         .iter()
-        .any(|s| s.start >= inner && s.contains(at) && s.names.iter().any(|n| n == name))
+        .filter(|s| s.start >= inner && s.contains(at) && (has(&s.names) || has(&s.hides)))
+        .max_by_key(|s| (s.start, has(&s.names)))
+        .is_some_and(|s| has(&s.names))
 }
 
 pub(crate) fn supported(language: &str) -> bool {
@@ -188,9 +195,13 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
         if depth >= LIMIT {
             continue;
         }
-        let names = bound(n, language, src);
+        let mut names = bound(n, language, src);
         let barrier = barrier(n, language, src);
-        if !names.is_empty() || barrier {
+        let mut hides = Vec::new();
+        if language == "Python" && n.ty() == b"class_definition" {
+            python_members(n, src, &mut names, &mut hides);
+        }
+        if !names.is_empty() || barrier || !hides.is_empty() {
             // `const id = <T,>(x: T) => x` names the function outside its node.
             let mut node = n;
             let parent = unsafe { ts_node_parent(n) };
@@ -214,6 +225,7 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
                 end: node.end(),
                 row: (start.row as usize, end.row as usize),
                 names,
+                hides,
                 barrier,
             });
         }
@@ -227,6 +239,7 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
                 end: src.len(),
                 row: (0, usize::MAX),
                 names,
+                hides: Vec::new(),
                 barrier: false,
             });
         }
@@ -403,31 +416,56 @@ fn receiver_arguments(list: Node, src: &[u8], names: &mut Vec<String>) {
     }
 }
 
+// Names a Python class body defines directly, by a nested class or an
+// assignment, hide the module's names of that spelling from its methods. A
+// TypeVar assigned in the body binds instead.
+fn python_members(class: Node, src: &[u8], names: &mut Vec<String>, hides: &mut Vec<String>) {
+    let Some(body) = class.field(b"body") else {
+        return;
+    };
+    for statement in body.children() {
+        if let Some(n) = python_type_var(statement, src) {
+            names.push(n);
+            continue;
+        }
+        let target = match statement.ty() {
+            b"class_definition" => statement.field(b"name"),
+            b"decorated_definition" => statement
+                .field(b"definition")
+                .filter(|d| d.ty() == b"class_definition")
+                .and_then(|d| d.field(b"name")),
+            b"expression_statement" => statement
+                .children()
+                .into_iter()
+                .find(|c| c.ty() == b"assignment")
+                .and_then(|a| a.field(b"left")),
+            _ => None,
+        };
+        hides.extend(target.filter(|t| identifier(*t)).and_then(|t| name(t, src)));
+    }
+}
+
 // Module assignments such as `T = TypeVar("T")` bind T for the whole file.
 fn python_type_vars(root: Node, src: &[u8]) -> Vec<String> {
-    let mut names = Vec::new();
-    for statement in root.children() {
-        let Some(assignment) = statement
-            .children()
-            .into_iter()
-            .find(|c| c.ty() == b"assignment")
-        else {
-            continue;
-        };
-        let (Some(left), Some(right)) = (assignment.field(b"left"), assignment.field(b"right"))
-        else {
-            continue;
-        };
-        let Some(function) = right.field(b"function").filter(|_| right.ty() == b"call") else {
-            continue;
-        };
-        let callee = trim(function.text(src));
-        let callee = callee.rsplit(|&b| b == b'.').next().unwrap_or_default();
-        if identifier(left) && matches!(callee, b"TypeVar" | b"ParamSpec" | b"TypeVarTuple") {
-            names.extend(name(left, src));
-        }
-    }
-    names
+    root.children()
+        .into_iter()
+        .filter_map(|statement| python_type_var(statement, src))
+        .collect()
+}
+
+// The name a statement such as `T = TypeVar("T")` assigns.
+fn python_type_var(statement: Node, src: &[u8]) -> Option<String> {
+    let assignment = statement
+        .children()
+        .into_iter()
+        .find(|c| c.ty() == b"assignment")?;
+    let (left, right) = (assignment.field(b"left")?, assignment.field(b"right")?);
+    let function = right.field(b"function").filter(|_| right.ty() == b"call")?;
+    let callee = trim(function.text(src));
+    let callee = callee.rsplit(|&b| b == b'.').next().unwrap_or_default();
+    (identifier(left) && matches!(callee, b"TypeVar" | b"ParamSpec" | b"TypeVarTuple"))
+        .then(|| name(left, src))
+        .flatten()
 }
 
 #[cfg(test)]

@@ -400,3 +400,32 @@ fn spaced_and_multi_line_type_parameter_lists() {
     );
     assert_eq!(edges, control("control", "T", "V"));
 }
+
+#[test]
+fn python_class_members_shadow_module_type_vars() {
+    let edges = type_edges(
+        "Python",
+        &[
+            (
+                "box.py",
+                r#"from typing import TypeVar
+T = TypeVar("T")
+class C:
+    class T: pass
+    def use(self, x: T) -> T: ...
+    def own[T](self, x: T) -> T: ...
+class D:
+    V = TypeVar("V")
+    def get(self, x: V) -> V: ...
+def free(x: T) -> T: ...
+"#,
+            ),
+            ("v.py", "class V: pass\n"),
+        ],
+    );
+    // In C's body `T` is the nested class; elsewhere it is the TypeVar, and a
+    // TypeVar assigned in D's body binds V for D's methods.
+    let mut want = control("C.use", "T", "T");
+    want.dedup();
+    assert_eq!(edges, want);
+}
