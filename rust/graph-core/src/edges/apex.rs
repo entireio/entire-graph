@@ -104,6 +104,67 @@ fn binding<'a>(t: &[Token<'a>], name: usize, body: usize) -> Option<&'a str> {
     allowed.then_some(if ty.ident() { ty.text } else { "" })
 }
 
+// Match each else with the closest unfinished if inside this body. Walk
+// control headers iteratively and remember nested loop boundaries so a
+// chain of unbraced loops does not rescan its entire tail at every level.
+fn statement_end(t: &[Token<'_>], mut i: usize, nested: &mut HashMap<usize, usize>) -> usize {
+    if let Some(close) = nested.remove(&i) {
+        return close;
+    }
+    let mut headers = Vec::new();
+    'statement: while i < t.len() {
+        let v = t[i];
+        if (v.is("if") || v.is("for") || v.is("while")) && t.get(i + 1).is_some_and(|v| v.is("(")) {
+            headers.push(i);
+            i = t[i + 1].pair + 1;
+            continue;
+        }
+        if v.is("do") {
+            headers.push(i);
+            i += 1;
+            continue;
+        }
+        let mut close = if v.is("{") {
+            v.pair
+        } else if v.is("switch") || v.is("try") {
+            // These statements end at a block, with optional handlers.
+            loop {
+                let (open, _) = declaration_end(t, i + 1);
+                if !t.get(open).is_some_and(|v| v.is("{")) {
+                    return open;
+                }
+                let close = t[open].pair;
+                i = close + 1;
+                if !v.is("try") || !t.get(i).is_some_and(|v| v.is("catch") || v.is("finally")) {
+                    break close;
+                }
+            }
+        } else {
+            // Jump over argument lists, indexing and collection literals.
+            while i < t.len() && !matches!(t[i].text, ";" | "}") {
+                i = i.max(t[i].pair) + 1;
+            }
+            i
+        };
+        while let Some(h) = headers.pop() {
+            if t[h].is("if") && t.get(close + 1).is_some_and(|v| v.is("else")) {
+                i = close + 2;
+                continue 'statement;
+            }
+            if t[h].is("for") {
+                nested.insert(t[h + 1].pair + 1, close);
+            } else if t[h].is("do")
+                && t.get(close + 1).is_some_and(|v| v.is("while"))
+                && t.get(close + 2).is_some_and(|v| v.is("("))
+            {
+                close = t[close + 2].pair + 1;
+            }
+        }
+        return close;
+    }
+    t.len()
+}
+
 // Skip paired annotation arguments, which can contain '='. In a field
 // signature the declared name directly precedes the initializer or the end.
 fn initializer(t: &[Token<'_>], mut i: usize, end: usize) -> Option<usize> {
@@ -342,6 +403,7 @@ impl<'a> Index<'a> {
         let mut bindings = HashMap::new();
         let mut changes = Vec::new();
         let mut scopes = Vec::new();
+        let mut nested_ends = HashMap::new();
         let mut declarators = HashMap::new();
         let mut local_end = 0;
         let mut i = start;
@@ -357,11 +419,7 @@ impl<'a> Index<'a> {
             if (v.is("for") || v.is("catch")) && i < end && t[i].is("(") {
                 let stmt = t[i].pair.saturating_add(1);
                 if stmt < end {
-                    let close = if t[stmt].is("{") {
-                        t[stmt].pair
-                    } else {
-                        (stmt..end).find(|&n| t[n].is(";")).unwrap_or(end)
-                    };
+                    let close = statement_end(&t[..end], stmt, &mut nested_ends);
                     scopes.push((close, changes.len()));
                 }
             } else if v.is("{") {
@@ -773,6 +831,90 @@ mod tests {
             let t = tokens(code).unwrap();
             let name = t.iter().position(|v| v.is("w")).unwrap();
             assert_eq!(binding(&t, name, 0), expected, "{code}");
+        }
+    }
+
+    #[test]
+    fn compound_body_end_stops_before_the_following_statement() {
+        for stmt in [
+            "if (flag) do w.work(); while (flag); else w.work();",
+            "while (flag) if (other) w.work(); else w.work();",
+            "if (flag) switch on value { when 1 { w.work(); } } else w.work();",
+            "try { w.work(); } catch (Exception e) {} finally { w.work(); }",
+            "items = new List<Worker>{w};",
+        ] {
+            let code = format!("{stmt} after();");
+            let t = tokens(&code).unwrap();
+            let end = statement_end(&t, 0, &mut HashMap::new());
+            assert_eq!(t[end + 1].text, "after", "{stmt}");
+        }
+    }
+
+    #[test]
+    fn loop_binding_lasts_through_exactly_its_own_conditional() {
+        let mut inv = Inventory::default();
+        for (path, text) in [
+            ("Worker.cls", "class Worker { void work() {} }"),
+            ("Other.cls", "class Other { void work() {} }"),
+            (
+                "C.cls",
+                r#"class C {
+                Other w;
+                void run(List<Worker> ws, Boolean flag) {
+                    for (Worker w : ws)
+                        if (flag) w.work();
+                        else w.work();
+                    w.work();
+                    if (flag)
+                        for (Worker w : ws)
+                            if (flag) { w.work(); }
+                            else w.work();
+                    else w.work();
+                    for (Worker w : ws)
+                        if (flag)
+                            for (Integer i=0; i<2; i++)
+                                if (flag) w.work();
+                                else w.work();
+                        else if (!flag) w.work();
+                        else { w.work(); }
+                    w.work();
+                }
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+                if r.kind == "CALLS" {
+                    let to = inv
+                        .files
+                        .iter()
+                        .flat_map(|f| &f.symbols)
+                        .find(|s| s.id == r.to_id)
+                        .unwrap();
+                    calls.push((
+                        to.qualified_name.as_str(),
+                        r.evidence.iter().map(|e| e.start_line).collect::<Vec<_>>(),
+                    ));
+                }
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("Worker.work", vec![5, 6, 10, 11, 16, 17, 18, 19]),
+                    ("Other.work", vec![7, 12, 20])
+                ]
+            );
         }
     }
 

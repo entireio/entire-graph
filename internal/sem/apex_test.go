@@ -172,3 +172,69 @@ func TestRustApexRelationCapabilities(t *testing.T) {
 		t.Fatalf("Apex emitted %v but advertises %v", got, want)
 	}
 }
+
+func TestRustApexClassChangesFollowContent(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("Apex requires the Rust companion")
+	}
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	git(t, repo, "commit", "--allow-empty", "-m", "empty")
+	const name = "Shared.CLS"
+	const tex = "\\ProvidesClass{article}\n"
+	const vb = "VERSION 1.0 CLASS\nBEGIN\nEND\nAttribute VB_Name = \"Foo\"\n"
+	const apex = "public class Shared {}"
+	for _, step := range []struct {
+		label, path, source, status string
+		unsupported                 bool
+	}{
+		{"add TeX", name, tex, "", true},
+		{"edit TeX", name, tex + "% comment\n", "", true},
+		{"change to VB", name, vb, "", true},
+		{"enter Apex", name, apex, "A", true},
+		{"leave Apex", name, tex, "D", true},
+		{"delete TeX", name, "", "", true},
+		{"add Apex", name, apex, "A", false},
+		{"delete Apex", name, "", "D", false},
+		{"add trigger", "Shared.trigger", "trigger Shared on Account (before insert) {}", "A", false},
+		{"delete trigger", "Shared.trigger", "", "D", false},
+	} {
+		base := rev(t, repo, "HEAD")
+		if step.source == "" {
+			git(t, repo, "rm", step.path)
+		} else {
+			writeFile(t, repo, step.path, step.source)
+			git(t, repo, "add", step.path)
+		}
+		git(t, repo, "commit", "-m", step.label)
+		head := rev(t, repo, "HEAD")
+		t.Run(step.label, func(t *testing.T) {
+			result, err := AnalyzeGitRange(t.Context(), repo, base, head, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if step.status == "" {
+				if len(result.Files) != 0 {
+					t.Errorf("unexpected module change: %+v", result.Files)
+				}
+			} else if len(result.Files) != 1 || result.Files[0].Language != "Apex" || result.Files[0].Status != step.status ||
+				result.Files[0].Path != step.path || len(result.Files[0].Changes) != 1 || result.Files[0].Changes[0].Name != "Shared" {
+				t.Errorf("want %s for Shared, got %+v", step.status, result.Files)
+			}
+			found := false
+			for _, w := range result.Warnings {
+				if w.Code == "W_UNSUPPORTED_FILE" && w.FilePath == step.path {
+					found = true
+				}
+				if w.Code == "E_PARSE_ERROR" {
+					t.Errorf("unexpected failure: %+v", w)
+				}
+			}
+			if found != step.unsupported {
+				t.Errorf("unexpected warnings: %+v", result.Warnings)
+			}
+		})
+	}
+}
