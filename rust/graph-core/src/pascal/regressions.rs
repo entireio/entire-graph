@@ -1071,3 +1071,91 @@ begin end.",
         ]
     );
 }
+
+#[test]
+fn inherited_receivers_keep_the_declaring_units_types_and_shadowing() {
+    let workers = r"unit Workers;
+interface
+type TWorker = class procedure Execute; end;
+implementation
+procedure TWorker.Execute; begin end;
+end.";
+    let base = r"unit Base;
+interface
+uses Workers;
+type TBase = class
+  Worker: TWorker;
+  property Service: TWorker read Worker;
+end;
+implementation
+end.";
+    let child = r"unit Children;
+interface
+uses Base;
+type
+  TWorker = class procedure Execute; end;
+  TMiddle = class(TBase) end;
+  TChild = class(TMiddle) procedure Run; end;
+  TOther = class(TMiddle) Worker: TWorker; procedure Run; end;
+  TScoped = class(TMiddle) procedure Run(Worker: TWorker); end;
+implementation
+procedure TWorker.Execute; begin end;
+procedure TChild.Run;
+begin
+  Self.Worker.Execute;
+  Worker.Execute;
+  Self.Service.Execute;
+  Service.Execute;
+  with Self.Worker do Execute;
+  with Service do Execute;
+end;
+procedure TOther.Run; begin Worker.Execute; Self.Worker.Execute; end;
+procedure TScoped.Run(Worker: TWorker); begin Worker.Execute; Self.Worker.Execute; end;
+end.";
+    let inv = workspace(&[
+        ("children.pas", child),
+        ("base.pas", base),
+        ("workers.pas", workers),
+    ]);
+    let project = Project::new(&inv);
+    let mut targets = vec![];
+    project.scan(&inv.files[0], &mut |r| {
+        if r.kind == "CALLS" {
+            targets.push(r.to_id);
+        }
+    });
+    let worker = |i: usize| {
+        inv.files[i]
+            .symbols
+            .iter()
+            .find(|s| s.qualified_name == "TWorker.Execute")
+            .unwrap()
+            .id
+            .clone()
+    };
+    let mut expected = vec![worker(2); 6];
+    expected.extend([worker(0), worker(0), worker(0), worker(2)]);
+    assert_eq!(targets, expected);
+}
+
+#[test]
+fn inherited_receiver_search_stops_at_unknown_fields_and_cycles() {
+    let source = r"program App;
+type
+  TWorker = class procedure Execute; end;
+  TBase = class Worker: TWorker; end;
+  TChild = class(TBase) procedure Run; end;
+  TShadow = class(TChild) Worker: TMissing; procedure Run; end;
+  TA = class(TB) procedure Run; end;
+  TB = class(TA) end;
+procedure TWorker.Execute; begin end;
+procedure TChild.Run; begin Self.Worker.Execute; Worker.Execute; end;
+procedure TShadow.Run; begin Worker.Execute; Self.Worker.Execute; end;
+procedure TA.Run; begin Self.Worker.Execute; end;
+begin end.";
+    let inv = workspace(&[("app.dpr", source)]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        vec![("TChild.Run".into(), "TWorker.Execute".into()); 2]
+    );
+}

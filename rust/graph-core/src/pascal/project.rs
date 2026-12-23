@@ -8,8 +8,16 @@ pub(crate) struct Project<'a> {
     full: bool,
     units: HashMap<String, Option<&'a File>>,
     classes: HashMap<String, Vec<&'a File>>,
+    base_fields: HashMap<&'a str, HashMap<String, Option<&'a Symbol>>>,
     bases: HashMap<&'a str, &'a Symbol>,
     names: HashMap<&'a str, HashMap<String, Option<&'a Symbol>>>,
+}
+
+// Preserve the defining unit for inherited fields. The caller may have
+// its own unrelated type with exactly the same name.
+enum Receiver<'a> {
+    Named(String),
+    Inherited(Option<&'a Symbol>),
 }
 
 fn insert_unique<'a, T>(map: &mut HashMap<String, Option<&'a T>>, name: String, item: &'a T) {
@@ -71,8 +79,12 @@ impl<'a> Project<'a> {
             p.names.insert(&f.path, names);
         }
         if p.full {
-            for f in files {
+            for f in files.clone() {
                 p.index_bases(f);
+            }
+            let parents: HashSet<_> = p.bases.values().map(|s| s.id.as_str()).collect();
+            for f in files {
+                p.index_base_fields(f, &parents);
             }
         }
         p
@@ -112,24 +124,78 @@ impl<'a> Project<'a> {
             let parent = if let Some(local) = self.names[f.path.as_str()].get(&name) {
                 *local
             } else {
-                let imports = imports.get_or_insert_with(|| {
-                    let text = String::from_utf8_lossy(&f.content);
-                    let ts: Vec<_> = tokens(&text).collect();
-                    uses(&ts)
-                        .into_iter()
-                        .filter_map(|(_, name)| {
-                            let key = name.to_lowercase();
-                            let unit = self.units.get(&key).copied().flatten()?;
-                            Some((key, unit))
-                        })
-                        .collect::<Vec<_>>()
-                });
+                let imports = imports.get_or_insert_with(|| self.unit_imports(f));
                 self.visible(&f.path, imports, &name)
             };
             if let Some(base) = parent.filter(|s| s.kind == "class") {
                 self.bases.insert(&class.id, base);
             }
         }
+    }
+
+    fn index_base_fields(&mut self, f: &'a File, parents: &HashSet<&str>) {
+        let mut imports = None;
+        for class in f.symbols.iter().filter(|s| parents.contains(s.id.as_str())) {
+            let Some(bytes) = f
+                .content
+                .get(class.source_start_byte..class.source_end_byte)
+            else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(bytes);
+            let ts: Vec<_> = tokens(&text).collect();
+            let mut fields = HashMap::new();
+            for (name, ty) in member_bindings(&ts) {
+                let ty = self.base_name(class, ty);
+                let ty = if let Some(local) = self.names[f.path.as_str()].get(&ty) {
+                    *local
+                } else {
+                    self.visible(
+                        &f.path,
+                        imports.get_or_insert_with(|| self.unit_imports(f)),
+                        &ty,
+                    )
+                };
+                fields.insert(
+                    name,
+                    ty.filter(|s| matches!(s.kind.as_str(), "class" | "record" | "interface")),
+                );
+            }
+            self.base_fields.insert(&class.id, fields);
+        }
+    }
+
+    fn unit_imports(&self, f: &'a File) -> Vec<(String, &'a File)> {
+        let text = String::from_utf8_lossy(&f.content);
+        let ts: Vec<_> = tokens(&text).collect();
+        uses(&ts)
+            .into_iter()
+            .filter_map(|(_, name)| {
+                let key = name.to_lowercase();
+                let unit = self.units.get(&key).copied().flatten()?;
+                Some((key, unit))
+            })
+            .collect()
+    }
+
+    fn inherited_field(&self, mut base: Option<&'a Symbol>, name: &str) -> Option<Receiver<'a>> {
+        let mut seen = HashSet::new();
+        while let Some(class) = base {
+            if !seen.insert(class.id.as_str()) {
+                break;
+            }
+            if let Some(ty) = self.base_fields.get(class.id.as_str())?.get(name) {
+                // An unknown field type still hides names in earlier ancestors.
+                return Some(Receiver::Inherited(*ty));
+            }
+            if self.names[class.file_path.as_str()]
+                .contains_key(&format!("{}.{name}", class.qualified_name.to_lowercase()))
+            {
+                break;
+            }
+            base = self.bases.get(class.id.as_str()).copied();
+        }
+        None
     }
 
     fn method(&self, caller: &str, mut class: &'a Symbol, name: &str) -> Option<&'a Symbol> {
@@ -302,12 +368,7 @@ impl<'a> Project<'a> {
                     continue;
                 }
                 "class" | "interface" | "record" => {
-                    // Generic constraints before '=' are not members.
-                    let members = block
-                        .iter()
-                        .position(|t| t.is("="))
-                        .map_or(block, |i| &block[i + 1..]);
-                    fields.insert(s.qualified_name.to_lowercase(), bindings(members));
+                    fields.insert(s.qualified_name.to_lowercase(), member_bindings(block));
                     if let Some(open) = base_start(block).filter(|_| self.full) {
                         let mut j = open + 2;
                         while j < block.len() && block[j].ident() {
@@ -399,7 +460,29 @@ impl<'a> Project<'a> {
             let base = self
                 .lookup(&f.path, owner)
                 .and_then(|class| self.bases.get(class.id.as_str()));
-            let mut withs = Vec::<(usize, Option<String>)>::new();
+            let field = |name: &str| {
+                fields
+                    .get(owner)?
+                    .get(name)
+                    .cloned()
+                    .map(Receiver::Named)
+                    .or_else(|| self.inherited_field(base.copied(), name))
+            };
+            let receiver = |name: &str| {
+                if let Some(name) = name.strip_prefix("self.") {
+                    return field(name);
+                }
+                local(name)
+                    .cloned()
+                    .map(Receiver::Named)
+                    .or_else(|| field(name))
+                    .or_else(|| globals.get(name).cloned().map(Receiver::Named))
+            };
+            let resolve = |ty: &Receiver<'a>, name: &str| match ty {
+                Receiver::Named(ty) => member(ty, name),
+                Receiver::Inherited(ty) => ty.and_then(|class| self.method(&f.path, class, name)),
+            };
+            let mut withs = Vec::<(usize, Option<Receiver>)>::new();
             let mut limits = None;
             let mut pending_with = None;
             let mut i = begin + 1;
@@ -425,7 +508,8 @@ impl<'a> Project<'a> {
                             let ty = if let Some(cast) = expr.iter().rposition(|t| t.is("as")) {
                                 let mut first = cast + 1;
                                 let ty = declared_name(expr, &mut first).to_lowercase();
-                                (first == expr.len() && !ty.is_empty()).then_some(ty)
+                                (first == expr.len() && !ty.is_empty())
+                                    .then_some(Receiver::Named(ty))
                             } else if j < expr.len() {
                                 // A typecast can look like a function invocation.
                                 // All other computed receivers shadow conservatively.
@@ -434,16 +518,11 @@ impl<'a> Project<'a> {
                                     && find(&raw).is_some_and(|s| {
                                         matches!(s.kind.as_str(), "class" | "record" | "interface")
                                     }))
-                                .then_some(raw)
+                                .then_some(Receiver::Named(raw))
                             } else if raw == "self" {
-                                Some(owner.to_owned())
-                            } else if let Some(field) = raw.strip_prefix("self.") {
-                                fields.get(owner).and_then(|vars| vars.get(field)).cloned()
+                                Some(Receiver::Named(owner.to_owned()))
                             } else {
-                                local(&raw)
-                                    .or_else(|| fields.get(owner)?.get(&raw))
-                                    .or_else(|| globals.get(&raw))
-                                    .cloned()
+                                receiver(&raw)
                             };
                             withs.push((limit, ty));
                         }
@@ -484,21 +563,15 @@ impl<'a> Project<'a> {
                     // An unresolved ancestor must never fall through to the
                     // overriding method and create a false recursive call.
                     base.and_then(|base| self.method(&f.path, base, &name))
-                } else if let Some((receiver, method)) = name.rsplit_once('.') {
-                    if receiver == "self" {
+                } else if let Some((object, method)) = name.rsplit_once('.') {
+                    if object == "self" {
                         member(owner, method)
-                    } else if let Some(field) = receiver.strip_prefix("self.") {
-                        fields
-                            .get(owner)
-                            .and_then(|vars| vars.get(field))
-                            .and_then(|ty| member(ty, method))
-                    } else if let Some(ty) = local(receiver)
-                        .or_else(|| fields.get(owner)?.get(receiver))
-                        .or_else(|| globals.get(receiver))
-                    {
-                        member(ty, method)
+                    } else if let Some(ty) = receiver(object) {
+                        resolve(&ty, method)
+                    } else if object.starts_with("self.") {
+                        None
                     } else {
-                        member(receiver, method)
+                        member(object, method)
                     }
                 } else if let Some(target) =
                     withs.iter().rev().enumerate().find_map(|(depth, (_, ty))| {
@@ -510,9 +583,12 @@ impl<'a> Project<'a> {
                         // A known receiver without this member permits lookup in
                         // the next scope. An unknown receiver or field blocks it.
                         let Some(ty) = ty else { return Some(None) };
-                        if let Some(target) = member(ty, &name) {
+                        if let Some(target) = resolve(ty, &name) {
                             return Some(Some(target));
                         }
+                        let Receiver::Named(ty) = ty else {
+                            return Some(None);
+                        };
                         if self.names[f.path.as_str()].contains_key(&format!("{ty}.{name}"))
                             || !fields.get(ty).is_some_and(|vars| !vars.contains_key(&name))
                         {
@@ -536,10 +612,7 @@ impl<'a> Project<'a> {
                             // Nested routines and methods take precedence over
                             // outer bindings. A field or property read must
                             // not fall through to a same-named unit function.
-                            if fields
-                                .get(owner)
-                                .is_some_and(|vars| vars.contains_key(&name))
-                            {
+                            if field(&name).is_some() {
                                 break None;
                             }
                             if let Some(method) =
@@ -673,6 +746,12 @@ fn parameter_bindings(ts: &[Token]) -> Option<HashMap<String, String>> {
         .position(|t| t.is("("))?;
     let close = balanced(ts, open, "(", ")")?;
     Some(bindings(&ts[open + 1..close]))
+}
+
+fn member_bindings(block: &[Token]) -> HashMap<String, String> {
+    // Generic constraints before '=' are not members.
+    let start = block.iter().position(|t| t.is("=")).map_or(0, |i| i + 1);
+    bindings(&block[start..])
 }
 
 fn bindings(ts: &[Token]) -> HashMap<String, String> {
