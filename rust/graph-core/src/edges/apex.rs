@@ -67,15 +67,29 @@ fn binding<'a>(t: &[Token<'a>], name: usize) -> Option<&'a str> {
     Some(ty.text)
 }
 
+// Skip paired annotation arguments, which can contain '='. In a field
+// signature the declared name directly precedes the initializer or the end.
+fn initializer(t: &[Token<'_>], mut i: usize, end: usize) -> Option<usize> {
+    while i < end {
+        if t[i].is("=") {
+            return Some(i);
+        }
+        i = i.max(t[i].pair) + 1;
+    }
+    None
+}
+
 pub(super) struct Index<'a> {
     full: bool,
     names: HashMap<String, Option<&'a Symbol>>,
+    members: HashMap<String, Option<&'a Symbol>>,
     methods: HashMap<(String, usize), Option<&'a Symbol>>,
 }
 
 impl<'a> Index<'a> {
     pub fn new(inv: &'a Inventory) -> Self {
         let mut names = HashMap::new();
+        let mut members = HashMap::new();
         let mut methods = HashMap::new();
         for s in inv
             .files
@@ -93,7 +107,13 @@ impl<'a> Index<'a> {
                 }
                 continue;
             }
-            names
+            // A nested type and a field can share a case-folded spelling.
+            let table = if matches!(s.kind.as_str(), "field" | "property") {
+                &mut members
+            } else {
+                &mut names
+            };
+            table
                 .entry(name)
                 .and_modify(|v| *v = None)
                 .or_insert(Some(s));
@@ -101,6 +121,7 @@ impl<'a> Index<'a> {
         Self {
             methods,
             names,
+            members,
             full: inv.full,
         }
     }
@@ -119,15 +140,9 @@ impl<'a> Index<'a> {
             let start = t.partition_point(|v| v.start < from.source_start_byte);
             let end = t.partition_point(|v| v.start < from.source_end_byte);
             let body = if from.kind == "field" {
-                // Skip paired annotation arguments, which can contain '='.
-                // A collection literal's opening brace is part of the RHS.
-                let mut i = start;
-                while i < end && !t[i].is("=") {
-                    i = i.max(t[i].pair) + 1;
-                }
-                if i >= end {
+                let Some(i) = initializer(&t, start, end) else {
                     continue;
-                }
+                };
                 i
             } else if let Some(open) = (start..end).find(|&i| t[i].is("{")) {
                 open
@@ -393,21 +408,22 @@ impl<'a> Index<'a> {
     }
 
     fn member_type(&self, owner: &str, name: &str) -> Option<&'a str> {
-        let s = self.lookup(&format!("{owner}.{name}"))?;
-        if !matches!(s.kind.as_str(), "field" | "property") {
-            return None;
-        }
+        let Some(s) = self
+            .members
+            .get(&format!("{owner}.{name}").to_ascii_lowercase())?
+        else {
+            return Some("");
+        };
         // A known field still shadows a type if its own type is a
         // collection or another unsupported declaration.
         let Ok(decl) = tokens(&s.signature) else {
             return Some("");
         };
-        Some(
-            decl.windows(2)
-                .position(|w| w[1].is(name) && (w[0].ident() || w[0].is(">") || w[0].is("]")))
-                .filter(|&i| decl[i].ident())
-                .map_or("", |i| self.type_at(owner, &decl, i)),
-        )
+        let end = initializer(&decl, 0, decl.len()).unwrap_or(decl.len());
+        if end < 2 || !decl[end - 1].is(name) || !decl[end - 2].ident() {
+            return Some("");
+        }
+        Some(self.type_at(owner, &decl, end - 2))
     }
 }
 
@@ -484,6 +500,59 @@ mod tests {
                 ("A.ignore".into(), vec![9])
             ]
         );
+    }
+
+    #[test]
+    fn field_and_property_names_can_repeat_the_type_ignoring_case() {
+        for (member, expected) in [
+            ("private Worker worker;", "Worker.work"),
+            (
+                "@InvocableVariable(label='worker') public WORKER worker = new Worker();",
+                "Worker.work",
+            ),
+            (
+                "@AuraEnabled public Worker WoRkEr { get; set; }",
+                "Worker.work",
+            ),
+            (
+                "class Worker { void work() {} } private Worker worker;",
+                "C.Worker.work",
+            ),
+        ] {
+            let source = format!(
+                "class C {{ {member} void run() {{ worker.work(); this.WORKER.work(); }} }}"
+            );
+            let mut inv = Inventory::default();
+            for (path, text) in [
+                ("Worker.cls", "class Worker { void work() {} }"),
+                ("C.cls", source.as_str()),
+            ] {
+                inv.files.push(File {
+                    path: path.into(),
+                    language: "Apex".into(),
+                    content: text.as_bytes().to_vec(),
+                    ..Default::default()
+                });
+            }
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            for full in [false, true] {
+                inv.full = full;
+                let mut calls = Vec::new();
+                Index::new(&inv).resolve(&inv.files[1], &mut |r| {
+                    if r.kind == "CALLS" {
+                        let to = inv
+                            .files
+                            .iter()
+                            .flat_map(|f| &f.symbols)
+                            .find(|s| s.id == r.to_id)
+                            .unwrap();
+                        calls.push((to.qualified_name.as_str(), r.evidence.len()));
+                    }
+                });
+                assert_eq!(calls, [(expected, 2)], "{member}");
+            }
+        }
     }
 
     #[test]
