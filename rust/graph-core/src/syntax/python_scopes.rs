@@ -12,6 +12,12 @@ pub(crate) struct AttributeCall {
     pub(crate) same_method: bool,
 }
 
+pub(crate) enum Annotation {
+    Imported { member: String, module: String },
+    Local(usize),
+    Blocked,
+}
+
 pub(crate) struct NestedDefinition {
     pub(crate) name: std::ops::Range<usize>,
     pub(crate) body: std::ops::Range<usize>,
@@ -32,6 +38,209 @@ pub(crate) struct Scopes {
     generic: HashMap<String, HashMap<String, bool>>,
 }
 
+// Do not let tree-sitter nodes escape the lifetime of the parsed tree.
+fn walk<'a, T: Default>(
+    source: &'a str,
+    symbols: &'a [Symbol],
+    finish: impl FnOnce(Walker<'a>, bool) -> T,
+) -> T {
+    let mut parser = Parser::new(unsafe { tree_sitter_python() });
+    let Some(tree) = parser.parse(source.as_bytes()) else {
+        return T::default();
+    };
+    let tree = super::reparse::recover(
+        &mut parser,
+        tree,
+        source.as_bytes(),
+        super::Language::Python,
+    );
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    // Preserve complete receiver sites in partial trees. Annotations
+    // and module bindings require a clean scope walk.
+    let mut walker = Walker {
+        source,
+        symbols,
+        frames: vec![Frame::default()],
+        rebound_modules: HashMap::new(),
+        calls: Vec::new(),
+        selectors: Vec::new(),
+        conditional: root
+            .children()
+            .into_iter()
+            .filter(|n| {
+                matches!(
+                    n.ty(),
+                    b"try_statement" | b"if_statement" | b"match_statement"
+                )
+            })
+            .map(|n| n.start()..n.end())
+            .collect(),
+        class_bodies: HashMap::new(),
+        receivers: Vec::new(),
+        nested_bodies: HashMap::new(),
+    };
+    walker.collect(root);
+    finish(walker, root.has_error())
+}
+
+// A local class is not a module. Follow each attribute in that class's
+// own namespace, never by the leaf name in a sibling class or another file.
+fn local_class_line(
+    classes: &HashMap<usize, &Frame<'_>>,
+    line: usize,
+    spelling: &str,
+) -> Option<usize> {
+    spelling.split('.').skip(1).try_fold(line, |owner, member| {
+        let (line, competing) = classes.get(&owner)?.last_class(member)?;
+        (!competing || !classes.get(&line)?.conditional_class).then_some(line)
+    })
+}
+
+// Keep the module separate from the attributes read through the imported
+// name. An attribute may be a submodule or a class in the original module.
+impl<'a> Binding<'a> {
+    pub(crate) fn imported_type(self, spelling: &str) -> Option<(&'a str, String)> {
+        let root = spelling.split('.').next()?;
+        match self {
+            Binding::Import((name, module)) => {
+                Some((module, format!("{name}{}", &spelling[root.len()..])))
+            }
+            Binding::Module(module) => Some((module, spelling.split_once('.')?.1.to_owned())),
+            _ => None,
+        }
+    }
+}
+
+// Class frames follow their parents, so adding only final bindings below
+// an exported owner excludes function locals and rebound classes.
+pub(crate) fn exported_classes(source: &str, symbols: &[Symbol]) -> HashMap<String, usize> {
+    // A syntax error elsewhere in the module need not invalidate recovered
+    // classes. Each segment still needs a matching declaration and owner.
+    walk(source, symbols, |walker, _| {
+        let mut paths = HashMap::new();
+        let mut exports = HashMap::new();
+        for (i, frame) in walker.frames.iter().enumerate() {
+            let (Some((name, _)), Some(parent)) = (frame.class_name, frame.parent) else {
+                continue;
+            };
+            let Some((line, competing)) = walker.frames[parent].last_class(name) else {
+                continue;
+            };
+            if line != frame.class_line || (competing && frame.conditional_class) {
+                continue;
+            }
+            let path = if parent == 0 {
+                name.to_owned()
+            } else if let Some(owner) = paths.get(&parent) {
+                format!("{owner}.{name}")
+            } else {
+                continue;
+            };
+            paths.insert(i, path.clone());
+            exports.insert(path, frame.class_line);
+        }
+        exports
+    })
+}
+
+// Base expressions are evaluated before entering the class body. Keep
+// just the binding for each queried header during hierarchy construction.
+pub(crate) fn base_bindings<'a, 'b>(
+    source: &'a str,
+    symbols: &'a [Symbol],
+    queries: impl Iterator<Item = (usize, &'b str)>,
+) -> Vec<Option<Binding<'a>>> {
+    walk(source, symbols, |walker, malformed| {
+        if malformed {
+            return Default::default();
+        }
+        let classes: HashMap<_, _> = walker
+            .frames
+            .iter()
+            .filter(|f| f.class_name.is_some())
+            .map(|f| (f.class_line, f))
+            .collect();
+        queries
+            .map(|(line, spelling)| {
+                let frame = classes.get(&line)?;
+                let class = frame.class_name?;
+                let root = spelling.split('.').next()?;
+                let (binding, generic) =
+                    walker.binding(frame.parent?, root, class.1, false, Some(class));
+                Some(match binding {
+                    None if generic => return None,
+                    Some(Binding::Class(line)) => local_class_line(&classes, line, spelling)
+                        .map_or(Binding::Other, Binding::Class),
+                    other => other.unwrap_or(Binding::Other),
+                })
+            })
+            .collect()
+    })
+}
+
+// A function or method annotation uses the enclosing scope at the
+// definition, before parameters or body imports can rebind the name.
+// Signature resolution needs neither call targets nor receiver analysis.
+pub(crate) fn annotations(
+    source: &str,
+    symbols: &[Symbol],
+    imported: impl Fn(&str) -> bool,
+) -> HashMap<String, HashMap<String, Annotation>> {
+    walk(source, symbols, |walker, malformed| {
+        if malformed {
+            return Default::default();
+        }
+        let mut out = HashMap::<String, HashMap<String, Annotation>>::new();
+        let classes: HashMap<_, _> = walker
+            .frames
+            .iter()
+            .filter(|f| f.class_name.is_some())
+            .map(|f| (f.class_line, f))
+            .collect();
+        for (from, definition, header) in walker.frames.iter().filter_map(|f| f.definition) {
+            let params = definition
+                .field(b"parameters")
+                .into_iter()
+                .flat_map(Node::children)
+                .filter_map(|param| param.field(b"type"));
+            let mut types: Vec<_> = params.chain(definition.field(b"return_type")).collect();
+            while let Some(ty) = types.pop() {
+                match ty.ty() {
+                    b"identifier" | b"attribute" => {}
+                    _ => {
+                        types.extend(ty.children());
+                        continue;
+                    }
+                }
+                let spelling = walker.text(ty).split_whitespace().collect::<String>();
+                let root = spelling.split('.').next().unwrap();
+                let (visible, generic) = walker.binding(header, root, ty.start(), false, None);
+                // Only genuinely unknown roots may fall back to a leaf.
+                // A later assignment reserves the name throughout a function.
+                if !imported(root) && (!spelling.contains('.') || (visible.is_none() && generic)) {
+                    continue;
+                }
+                let annotation = match visible {
+                    Some(Binding::Class(line)) => local_class_line(&classes, line, &spelling)
+                        .map_or(Annotation::Blocked, Annotation::Local),
+                    other => other
+                        .and_then(|binding| binding.imported_type(&spelling))
+                        .map_or(Annotation::Blocked, |(module, member)| {
+                            Annotation::Imported {
+                                module: module.to_owned(),
+                                member,
+                            }
+                        }),
+                };
+                out.entry(from.id.clone())
+                    .or_default()
+                    .insert(spelling, annotation);
+            }
+        }
+        out
+    })
+}
+
 impl Scopes {
     pub(crate) fn new(source: &str, symbols: &[Symbol]) -> Self {
         Self::with_module_bindings(source, symbols, |_, _| {})
@@ -42,101 +251,79 @@ impl Scopes {
         symbols: &[Symbol],
         mut visit: impl FnMut(&str, Option<(&str, &str)>),
     ) -> Self {
-        let mut state = Self::default();
-        let mut parser = Parser::new(unsafe { tree_sitter_python() });
-        let Some(tree) = parser.parse(source.as_bytes()) else {
-            return state;
-        };
-        let tree = super::reparse::recover(
-            &mut parser,
-            tree,
-            source.as_bytes(),
-            super::Language::Python,
-        );
-        let root = unsafe { ts_tree_root_node(tree.0) };
-        // Retain receiver information from complete nodes in a partial
-        // tree. Import resolution still uses the malformed-file fallback.
-        state.malformed = root.has_error();
-        let mut walker = Walker {
-            source,
-            symbols,
-            frames: vec![Frame::default()],
-            rebound_modules: HashMap::new(),
-            calls: Vec::new(),
-            selectors: Vec::new(),
-            conditional: root
-                .children()
-                .into_iter()
-                .filter(|n| {
-                    matches!(
-                        n.ty(),
-                        b"try_statement" | b"if_statement" | b"match_statement"
-                    )
-                })
-                .map(|n| n.start()..n.end())
-                .collect(),
-            class_bodies: &mut state.class_bodies,
-            receivers: Vec::new(),
-            nested_bodies: HashMap::new(),
-        };
-        walker.collect(root);
-        for &(frame, receiver, pos) in &walker.receivers {
-            if let Some(ty) = walker.captured_type(frame, receiver, pos) {
-                state.captures.insert(pos, ty.to_owned());
+        walk(source, symbols, |mut walker, malformed| {
+            let mut state = Self {
+                malformed,
+                class_bodies: std::mem::take(&mut walker.class_bodies),
+                ..Self::default()
+            };
+            for &(frame, receiver, pos) in &walker.receivers {
+                if let Some(ty) = walker.captured_type(frame, receiver, pos) {
+                    state.captures.insert(pos, ty.to_owned());
+                }
             }
-        }
-        if state.malformed {
-            return state;
-        }
-        state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
-        state.attribute_calls = walker.attribute_calls();
-        state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
-        // Package attribute lookup uses the final binding in the module
-        // frame. A later assignment or declaration replaces an import.
-        for (&name, events) in &walker.frames[0].bindings {
-            if let Some((_, binding)) = events.iter().rev().find(|(at, _)| *at != usize::MAX) {
-                visit(
-                    name,
-                    match binding {
-                        Binding::Import(pair) => Some(*pair),
+            if state.malformed {
+                return state;
+            }
+            state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
+            state.attribute_calls = walker.attribute_calls();
+            state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
+            // Package attribute lookup uses the final binding in the module
+            // frame. A later assignment or declaration replaces an import.
+            for (&name, events) in &walker.frames[0].bindings {
+                let mut sites = events.iter().rev().filter(|(at, _)| *at != usize::MAX);
+                if let Some((at, binding)) = sites.next() {
+                    // The last branch of a conditional is not necessarily the
+                    // active export. Identical imports still denote one target.
+                    let export = match binding {
+                        Binding::Import(pair) => {
+                            let competing = sites.any(|(_, other)| !matches!(other, Binding::Import(prior) if prior == pair));
+                            let ambiguous = competing
+                                && walker.conditional.iter().any(|region| region.contains(at));
+                            (!ambiguous).then_some(*pair)
+                        }
                         _ => None,
-                    },
-                );
+                    };
+                    visit(name, export);
+                }
             }
-        }
-        for &(frame, object, member, pos) in &walker.selectors {
-            if walker.lookup_binding(frame, object, pos, true).0.is_some() {
-                state.selectors.insert((
-                    walker.frames[frame].owner.into(),
-                    object.into(),
-                    member.into(),
-                ));
+            for &(frame, object, member, pos) in &walker.selectors {
+                if matches!(
+                    walker.binding(frame, object, pos, true, None).0,
+                    Some(Binding::Module(_) | Binding::Import(_))
+                ) {
+                    state.selectors.insert((
+                        walker.frames[frame].owner.into(),
+                        object.into(),
+                        member.into(),
+                    ));
+                }
             }
-        }
-        for (frame, name, pos) in &walker.calls {
-            let (binding, generic) = walker.lookup(*frame, name, *pos);
-            let owner = walker.frames[*frame].owner;
-            // A name can be called several times with different bindings. One
-            // unshadowed site is enough to allow ordinary workspace resolution.
-            *state
-                .generic
-                .entry(owner.to_owned())
-                .or_default()
-                .entry((*name).to_owned())
-                .or_default() |= generic;
-            if let Some((target, module)) = binding {
-                let targets = state
-                    .calls
+            for (frame, name, pos) in &walker.calls {
+                let (binding, generic) = walker.lookup(*frame, name, *pos);
+                let owner = walker.frames[*frame].owner;
+                // A name can be called several times with different bindings. One
+                // unshadowed site is enough to allow ordinary workspace resolution.
+                *state
+                    .generic
                     .entry(owner.to_owned())
                     .or_default()
                     .entry((*name).to_owned())
-                    .or_default();
-                if !targets.iter().any(|(t, m)| t == target && m == module) {
-                    targets.push((target.to_owned(), module.to_owned()));
+                    .or_default() |= generic;
+                if let Some((target, module)) = binding {
+                    let targets = state
+                        .calls
+                        .entry(owner.to_owned())
+                        .or_default()
+                        .entry((*name).to_owned())
+                        .or_default();
+                    if !targets.iter().any(|(t, m)| t == target && m == module) {
+                        targets.push((target.to_owned(), module.to_owned()));
+                    }
                 }
             }
-        }
-        state
+            state
+        })
     }
 
     // The definition itself looks like a call to the text scanner.
@@ -190,8 +377,8 @@ enum Kind {
 
 type Imported<'a> = (&'a str, &'a str);
 #[derive(Clone, Copy)]
-enum Binding<'a> {
-    Class,
+pub(crate) enum Binding<'a> {
+    Class(usize),
     Module(&'a str),
     Instance(&'a str),
     Import(Imported<'a>),
@@ -200,7 +387,7 @@ enum Binding<'a> {
 
 #[derive(Default)]
 struct Frame<'a> {
-    method: Option<(&'a Symbol, Node, usize)>,
+    definition: Option<(&'a Symbol, Node, usize)>,
     attribute_owner: Option<usize>,
     class_body: bool,
     attributes: Vec<(Node, usize)>,
@@ -213,10 +400,34 @@ struct Frame<'a> {
     // The class body sees the old outer binding. Deferred code in a method
     // skips the class frame and sees the new class.
     class_name: Option<(&'a str, usize)>,
+    class_line: usize,
+    conditional_class: bool,
+    conditional_end: usize,
 }
 
-struct Walker<'a, 'b> {
-    class_bodies: &'b mut HashMap<String, String>,
+impl<'a> Frame<'a> {
+    // A single guarded definition is still unambiguous. When a previous
+    // binding competes with it, only an unconditional definition wins.
+    fn last_class(&self, name: &str) -> Option<(usize, bool)> {
+        let mut sites = self
+            .bindings
+            .get(name)?
+            .iter()
+            .rev()
+            .filter(|(at, _)| *at != usize::MAX);
+        let (_, Binding::Class(line)) = sites.next()? else {
+            return None;
+        };
+        Some((*line, sites.next().is_some()))
+    }
+
+    fn method(&self) -> Option<(&'a Symbol, Node, usize)> {
+        self.definition.filter(|(s, _, _)| s.kind == "method")
+    }
+}
+
+struct Walker<'a> {
+    class_bodies: HashMap<String, String>,
     source: &'a str,
     symbols: &'a [Symbol],
     frames: Vec<Frame<'a>>,
@@ -228,21 +439,26 @@ struct Walker<'a, 'b> {
     nested_bodies: HashMap<String, NestedDefinition>,
 }
 
-impl<'a> Walker<'a, '_> {
+impl<'a> Walker<'a> {
     fn text(&self, n: Node) -> &'a str {
         &self.source[n.start()..n.end()]
     }
     fn lookup(&self, i: usize, name: &str, pos: usize) -> (Option<Imported<'a>>, bool) {
-        self.lookup_binding(i, name, pos, false)
+        let (binding, generic) = self.binding(i, name, pos, false, None);
+        match binding {
+            Some(Binding::Import(member)) => (Some(member), generic),
+            _ => (None, generic),
+        }
     }
-    fn lookup_binding(
+    fn binding(
         &self,
         mut i: usize,
         name: &str,
         pos: usize,
         selector: bool,
-    ) -> (Option<Imported<'a>>, bool) {
-        let mut hidden = None;
+        mut hidden: Option<(&'a str, usize)>,
+    ) -> (Option<Binding<'a>>, bool) {
+        let header = hidden.is_some() || self.frames[i].kind == Kind::Header;
         let mut deferred = false;
         loop {
             let frame = &self.frames[i];
@@ -269,14 +485,14 @@ impl<'a> Walker<'a, '_> {
                     {
                         // A visible local class is a constructor target even inside a
                         // closure. A later assignment or parameter hides it again.
-                        return match binding {
-                            Binding::Class => (None, true),
-                            Binding::Import(member) => (Some(member), member.0 == name),
-                            Binding::Module(module) if selector => (Some(("", module)), false),
+                        let generic = match binding {
+                            Binding::Class(_) => true,
+                            Binding::Import(member) => member.0 == name,
                             Binding::Module(_) | Binding::Instance(_) | Binding::Other => {
-                                (None, frame.owner.is_empty())
+                                frame.owner.is_empty()
                             }
                         };
+                        return (Some(binding), generic);
                     }
                 }
                 if matches!(frame.kind, Kind::Function | Kind::Comprehension)
@@ -293,7 +509,13 @@ impl<'a> Walker<'a, '_> {
                 let Some(parent) = frame.parent else {
                     return (None, true);
                 };
-                parent
+                // A header sees its immediate enclosing class, but
+                // that class cannot capture another class's namespace.
+                if header && frame.kind == Kind::Class {
+                    self.parent(parent)
+                } else {
+                    parent
+                }
             };
         }
     }
@@ -430,10 +652,10 @@ impl<'a> Walker<'a, '_> {
                 frame,
                 local,
                 node.start(),
-                node.field(b"module_name")
-                    .map_or(Binding::Module(name), |m| {
-                        Binding::Import((name, self.text(m)))
-                    }),
+                node.field(b"module_name").map_or(
+                    Binding::Module(if alias.is_some() { name } else { local }),
+                    |m| Binding::Import((name, self.text(m))),
+                ),
             );
         }
     }
@@ -484,7 +706,10 @@ impl<'a> Walker<'a, '_> {
         let mut types = HashMap::new();
         let mut calls = Vec::new();
         for (frame_id, frame) in self.frames.iter().enumerate() {
-            let Some((from, params, header)) = frame.method else {
+            let Some((from, definition, header)) = frame.method() else {
+                continue;
+            };
+            let Some(params) = definition.field(b"parameters") else {
                 continue;
             };
             let params = params.children();
@@ -620,6 +845,21 @@ impl<'a> Walker<'a, '_> {
             }
             let owner = self.frames[scope].owner;
             let children = n.children();
+            // Each module and class suite tracks its own active conditional
+            // region. The last syntactic branch need not provide the class.
+            if matches!(self.frames[scope].kind, Kind::Class | Kind::Module)
+                && matches!(
+                    n.ty(),
+                    b"if_statement"
+                        | b"try_statement"
+                        | b"match_statement"
+                        | b"for_statement"
+                        | b"while_statement"
+                )
+            {
+                self.frames[scope].conditional_end =
+                    self.frames[scope].conditional_end.max(n.end());
+            }
             match n.ty() {
                 b"function_definition" | b"lambda" => {
                     let Some(body) = n.field(b"body") else {
@@ -627,7 +867,7 @@ impl<'a> Walker<'a, '_> {
                     };
                     let mut header = scope;
                     let mut id = owner;
-                    let mut method = None;
+                    let mut definition = None;
                     if let Some(name) = n.field(b"name") {
                         let name_range = name.start()..name.end();
                         let name = self.text(name);
@@ -664,16 +904,14 @@ impl<'a> Walker<'a, '_> {
                         } else {
                             header = self.child(scope, Kind::Header, id);
                         }
-                        if f.kind == "method" {
-                            method = n.field(b"parameters").map(|p| (f, p, header));
-                        }
+                        definition = Some((f, n, header));
                     }
                     let child = self.child(self.parent(scope), Kind::Function, id);
-                    self.frames[child].method = method;
+                    self.frames[child].definition = definition;
                     self.targets(child, n.field(b"parameters"), 0, false);
                     // Only nested writes to a captured self can invalidate
                     // an enclosing method's receiver type.
-                    self.frames[child].attribute_owner = if method.is_some() {
+                    self.frames[child].attribute_owner = if self.frames[child].method().is_some() {
                         Some(child)
                     } else {
                         self.frames[scope].attribute_owner
@@ -738,8 +976,12 @@ impl<'a> Walker<'a, '_> {
                     };
                     let child = self.child(scope, Kind::Class, symbol.map_or(owner, |s| &s.id));
                     self.frames[child].class_body = symbol.is_some();
+                    self.frames[child].conditional_class =
+                        n.start() < self.frames[scope].conditional_end;
                     if let Some(name) = n.field(b"name") {
-                        self.bind(scope, self.text(name), n.start(), Binding::Class);
+                        let line = unsafe { ts_node_start_point(n).row } as usize + 1;
+                        self.bind(scope, self.text(name), n.start(), Binding::Class(line));
+                        self.frames[child].class_line = line;
                         self.frames[child].class_name = Some((self.text(name), n.start()));
                     }
                     todo.extend(children.into_iter().rev().map(|n| (n, child)));
@@ -780,7 +1022,7 @@ impl<'a> Walker<'a, '_> {
                             calls.push_str("()\n");
                         }
                     }
-                    if self.frames[scope].method.is_some() {
+                    if self.frames[scope].method().is_some() {
                         self.frames[scope].attributes.push((n, scope));
                     }
                     if let Some(f) = n.field(b"function") {
@@ -827,7 +1069,7 @@ impl<'a> Walker<'a, '_> {
                     };
                     if n.ty() == b"assignment"
                         && at != usize::MAX
-                        && self.frames[scope].method.is_some()
+                        && self.frames[scope].method().is_some()
                         && n.field(b"left").and_then(|l| self.self_field(l)).is_some()
                     {
                         self.frames[scope].attributes.push((n, scope));

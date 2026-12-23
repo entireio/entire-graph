@@ -33,6 +33,14 @@ pub(super) fn last_segment(text: &str) -> &str {
         .unwrap_or("")
         .trim()
 }
+pub(in crate::edges) fn has_bases(file: &File) -> bool {
+    matches!(file.language.as_str(), "Python" | "TypeScript")
+        && file
+            .symbols
+            .iter()
+            .any(|s| is_type(s) && !bases(s).is_empty())
+}
+
 fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
     let mut out = vec![];
     let lang = symbol.language.as_str();
@@ -46,7 +54,11 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
                 let interface = lang == "C#"
                     && name.starts_with('I')
                     && name.as_bytes().get(1).is_some_and(u8::is_ascii_uppercase);
-                out.push((name.to_owned(), extends && !interface));
+                let spelling = item.trim().trim_end_matches('{').trim();
+                // Compare qualified names by component even when the source
+                // leaves whitespace around a dot, as in Java's Outer . Base.
+                let spelling = re!(r"\s*\.\s*").replace_all(spelling, ".").into_owned();
+                out.push((spelling, extends && !interface));
             }
         }
     };
@@ -131,21 +143,24 @@ fn php_returns(source: &str) -> HashMap<&str, String> {
     let mut out = HashMap::new();
     for c in re!(r"(?s)/\*\*(.*?)\*/\s*(?:(?:abstract|final|public|protected|private|static)\s+)*function\s+&?([A-Za-z_]\w*)\s*\(").captures_iter(source) {
         let Some(tag)=re!(r"@return\s+([\\\w|]+)").captures(&c[1]) else{continue};
-        for ty in tag[1].split('|').map(last_segment){
+        for spelling in tag[1].split('|'){
+            let ty = last_segment(spelling);
             if !ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase) || matches!(ty.to_ascii_lowercase().as_str(),
                 "array"|"bool"|"boolean"|"callable"|"false"|"float"|"int"|"integer"|"iterable"|"mixed"|"never"|"null"|"object"|"resource"|"self"|"static"|"string"|"true"|"void"|"this"){continue}
-            out.entry(c.get(2).unwrap().as_str()).or_insert_with(||ty.into());
+            out.entry(c.get(2).unwrap().as_str()).or_insert_with(||spelling.into());
             break;
         }
     }
     out
 }
 impl<'a> Index<'a> {
-    pub(in crate::edges) fn new(
+    pub(in crate::edges) fn new<'b>(
         inv: &'a Inventory,
         vue: &vue::Vue<'a>,
         modules: &modules::Modules<'a>,
+        bindings: impl Fn(&str) -> Option<&'b imports::Bindings<'b>>,
     ) -> Self {
+        let type_imports = &modules.type_imports;
         let mut index = Self::default();
         let mut ambiguous = HashSet::new();
         let mut types: ByName<'a> = HashMap::new();
@@ -258,19 +273,85 @@ impl<'a> Index<'a> {
                         .map(|(name, extends)| (from, name, extends, confidence)),
                 );
             }
-            for (from, name, extends, confidence) in edges {
-                let pool = types.get(name.as_str()).map_or(&[][..], Vec::as_slice);
-                let to = pool
-                    .iter()
-                    .copied()
-                    .find(|s| s.file_path == from.file_path)
-                    .filter(|s| s.id != from.id)
-                    .or_else(|| {
-                        pool.iter()
-                            .copied()
-                            .find(|s| compatible(&from.language, &s.language))
-                            .filter(|s| s.id != from.id)
-                    });
+            if edges.is_empty() {
+                continue;
+            }
+            let bindings = bindings(&file.path);
+            use crate::syntax::python_scopes::{self, Binding};
+            let source;
+            let scoped = if file.language == "Python"
+                && edges.iter().any(|(_, spelling, _, _)| {
+                    spelling.contains('.') || bindings.is_some_and(|map| map.contains_key(spelling))
+                }) {
+                source = edge_source(file);
+                python_scopes::base_bindings(
+                    &source,
+                    &file.symbols,
+                    edges
+                        .iter()
+                        .map(|(s, spelling, _, _)| (s.relation_start(), spelling.as_str())),
+                )
+            } else {
+                Vec::new()
+            };
+            for (i, (from, spelling, extends, confidence)) in edges.into_iter().enumerate() {
+                let name = last_segment(&spelling).to_owned();
+                let mut leaf = last_segment(type_imports.lookup_name(file, Some(from), &spelling));
+                let root = spelling.split('.').next().unwrap();
+                let mut binding = bindings.and_then(|b| b.get(root));
+                let mut local = None;
+                let mut imported = None;
+                if file.language == "Python" && (binding.is_some() || root != spelling) {
+                    match scoped.get(i).copied().flatten() {
+                        Some(visible @ (Binding::Import(_) | Binding::Module(_))) => {
+                            imported = visible.imported_type(&spelling);
+                            let Some((_, member)) = &imported else {
+                                continue;
+                            };
+                            leaf = last_segment(member);
+                        }
+                        Some(Binding::Class(line)) => {
+                            local = Some(line);
+                            binding = None;
+                        }
+                        Some(_) => continue,
+                        // A clean walk with no visible binding cannot borrow
+                        // an import from a sibling or a later statement.
+                        None if binding.is_some() && !scoped.is_empty() => continue,
+                        None => binding = binding.filter(|b| b.python_top_level),
+                    }
+                }
+                let pool = types.get(leaf).map_or(&[][..], Vec::as_slice);
+                let candidates = pool.iter().copied().filter(|s| {
+                    s.id != from.id
+                        && compatible(&from.language, &s.language)
+                        && local.is_none_or(|line| {
+                            s.file_path == from.file_path && s.relation_start() == line
+                        })
+                });
+                let choice = if let Some((module, member)) = &imported {
+                    type_imports.python_type(
+                        modules,
+                        file,
+                        from,
+                        module,
+                        member,
+                        candidates.clone(),
+                    )
+                } else {
+                    type_imports.choose(file, Some(from), &spelling, binding, candidates.clone())
+                };
+                if matches!(choice, type_imports::Choice::Blocked)
+                    && candidates.clone().next().is_some()
+                {
+                    continue;
+                }
+                let to = choice.or_else(|| {
+                    candidates
+                        .clone()
+                        .find(|s| s.file_path == from.file_path)
+                        .or_else(|| candidates.into_iter().next())
+                });
                 let extends = extends
                     && !(matches!(from.language.as_str(), "Swift" | "Kotlin" | "Scala")
                         && !matches!(from.kind.as_str(), "interface" | "protocol" | "trait")
@@ -420,21 +501,30 @@ impl<'a> Index<'a> {
                 }) {
                     continue;
                 }
-                for name in names.get(1).unwrap().as_str().split(',').map(last_segment) {
+                for spelling in names.get(1).unwrap().as_str().split(',').map(str::trim) {
+                    let name = last_segment(spelling);
                     if name.is_empty() || !seen.insert(name) {
                         continue;
                     }
-                    let to = file
-                        .symbols
-                        .iter()
-                        .chain(calls.global.get(name).into_iter().flatten().copied())
-                        .chain(self.other_named.get(name).into_iter().flatten().copied())
-                        .find(|t| {
+                    let lookup =
+                        last_segment(calls.type_imports.lookup_name(file, Some(anchor), spelling));
+                    let candidates = calls
+                        .global
+                        .get(lookup)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .chain(self.other_named.get(lookup).into_iter().flatten().copied())
+                        .filter(|t| {
                             t.language == anchor.language
                                 && t.id != anchor.id
-                                && t.name == name
+                                && t.name == lookup
                                 && (is_type(t) || t.kind == "module")
                         });
+                    let to = calls
+                        .type_imports
+                        .choose(file, Some(anchor), spelling, None, candidates.clone())
+                        .or_else(|| candidates.min_by_key(|s| s.file_path != file.path));
                     let local = to.is_some_and(|t| t.file_path == file.path);
                     let mut r = Relation {
                         from_id: anchor.id.clone(),

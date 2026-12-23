@@ -19,6 +19,32 @@ impl Calls<'_> {
         allow_methods: bool,
         sites: Option<&crate::syntax::js_scopes::ScopedUse>,
     ) -> Vec<Relation> {
+        // Flow and asynchronous call sites reuse direct resolution without
+        // going through the PHP call scanner.
+        if let Some(from) = from.filter(|_| self.source.language == "PHP") {
+            if let Some(spec) = self.type_imports.php_function_import(
+                &self.source.path,
+                from.source_start_byte,
+                name,
+            ) {
+                return self
+                    .modules
+                    .php_function(spec)
+                    .filter(|to| to.id != from.id)
+                    .map(|to| {
+                        resolved_call(
+                            from,
+                            to,
+                            0.86,
+                            "direct call expression resolved through import path",
+                            "module",
+                            "import_resolved",
+                        )
+                    })
+                    .into_iter()
+                    .collect();
+            }
+        }
         if let Some(scopes) = &self.py {
             let bindings = scopes.targets(from, name);
             if !bindings.is_empty() {
@@ -163,6 +189,7 @@ impl Calls<'_> {
             s.kind != "macro"
                 && self.direct_candidate(s)
                 && (methods || s.kind != "method")
+                && (lang != "PHP" || !is_type(s))
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
         };
@@ -178,6 +205,15 @@ impl Calls<'_> {
                 target_kind: "symbol".into(),
                 ..Default::default()
             };
+        let mut imported = Vec::new();
+        if self
+            .constructor(from, name, binding, eligible)
+            .emit_constructor(|to, confidence, reason, resolution| {
+                imported.push(build(to, confidence, reason, "module", resolution))
+            })
+        {
+            return imported;
+        }
         let mut local = local_name
             .and_then(|local| self.file.get(local))
             .into_iter()
