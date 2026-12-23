@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "11399e9583a3",
+  "session_id": "01a2a111-5553-7ac2-8d9b-9d36dea59f5c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T18:43:42.422523Z",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/script_languages_test.go",
+    "rust/graph-core/src/fallback/scripts.rs",
+    "rust/graph-core/tests/data/shared-scripts.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "previous_checkpoint_id": "e8d6bdb4404a",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 2312,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 283683,
+    "output_tokens": 456,
+    "api_call_count": 2
+  },
+  "redaction": {
+    "replacements": 1982,
+    "layers": {
+      "betterleaks": 36,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1946,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  }
+}
