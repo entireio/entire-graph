@@ -138,6 +138,13 @@ impl Calls<'_> {
             }
             let tail = pieces.collect::<Vec<_>>().join("/");
             if tail.is_empty() {
+                if self
+                    .py
+                    .as_ref()
+                    .is_some_and(|py| !py.imported_selector(from, alias, name))
+                {
+                    continue;
+                }
                 if let Some(target) = self.python_forwarded(bound, name) {
                     emit(self.python_module_call(from, target, name));
                     continue;

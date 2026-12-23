@@ -15,6 +15,7 @@ pub(crate) struct AttributeCall {
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
+    selectors: HashSet<(String, String, String)>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
@@ -51,6 +52,7 @@ impl Scopes {
             symbols,
             frames: vec![Frame::default()],
             calls: Vec::new(),
+            selectors: Vec::new(),
         };
         walker.collect(root);
         // Package attribute lookup uses the final binding in the module
@@ -67,6 +69,15 @@ impl Scopes {
             }
         }
         state.attribute_calls = walker.attribute_calls();
+        for &(frame, object, member, pos) in &walker.selectors {
+            if walker.lookup_binding(frame, object, pos, true).0.is_some() {
+                state.selectors.insert((
+                    walker.frames[frame].owner.into(),
+                    object.into(),
+                    member.into(),
+                ));
+            }
+        }
         for (frame, name, pos) in &walker.calls {
             let (binding, generic) = walker.lookup(*frame, name, *pos);
             let owner = walker.frames[*frame].owner;
@@ -103,6 +114,19 @@ impl Scopes {
                 || !self.targets(Some(s), name).is_empty())
     }
 
+    pub(crate) fn imported_selector(
+        &self,
+        from: Option<&Symbol>,
+        object: &str,
+        name: &str,
+    ) -> bool {
+        self.malformed
+            || self.selectors.contains(&(
+                from.map_or("", |s| s.id.as_str()).into(),
+                object.into(),
+                name.into(),
+            ))
+    }
     pub(crate) fn generic_allowed(&self, from: Option<&Symbol>, local: &str) -> bool {
         self.generic
             .get(from.map_or("", |s| s.id.as_str()))
@@ -133,6 +157,7 @@ type Imported<'a> = (&'a str, &'a str);
 #[derive(Clone, Copy)]
 enum Binding<'a> {
     Class,
+    Module(&'a str),
     Import(Imported<'a>),
     Other,
 }
@@ -158,13 +183,23 @@ struct Walker<'a> {
     symbols: &'a [Symbol],
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
+    selectors: Vec<(usize, &'a str, &'a str, usize)>,
 }
 
 impl<'a> Walker<'a> {
     fn text(&self, n: Node) -> &'a str {
         &self.source[n.start()..n.end()]
     }
-    fn lookup(&self, mut i: usize, name: &str, pos: usize) -> (Option<Imported<'a>>, bool) {
+    fn lookup(&self, i: usize, name: &str, pos: usize) -> (Option<Imported<'a>>, bool) {
+        self.lookup_binding(i, name, pos, false)
+    }
+    fn lookup_binding(
+        &self,
+        mut i: usize,
+        name: &str,
+        pos: usize,
+        selector: bool,
+    ) -> (Option<Imported<'a>>, bool) {
         let mut hidden = None;
         loop {
             let frame = &self.frames[i];
@@ -176,7 +211,8 @@ impl<'a> Walker<'a> {
                         return match binding {
                             Binding::Class => (None, true),
                             Binding::Import(member) => (Some(member), member.0 == name),
-                            Binding::Other => (None, frame.owner.is_empty()),
+                            Binding::Module(module) if selector => (Some(("", module)), false),
+                            Binding::Module(_) | Binding::Other => (None, frame.owner.is_empty()),
                         };
                     }
                 }
@@ -291,7 +327,9 @@ impl<'a> Walker<'a> {
                 local,
                 node.start(),
                 node.field(b"module_name")
-                    .map_or(Binding::Other, |m| Binding::Import((name, self.text(m)))),
+                    .map_or(Binding::Module(name), |m| {
+                        Binding::Import((name, self.text(m)))
+                    }),
             );
         }
     }
@@ -513,6 +551,19 @@ impl<'a> Walker<'a> {
                     }
                     if let Some(f) = n.field(b"function").filter(|f| f.ty() == b"identifier") {
                         self.calls.push((scope, self.text(f), f.start()));
+                    } else if let Some(f) = n.field(b"function").filter(|f| f.ty() == b"attribute")
+                    {
+                        if let (Some(object), Some(member)) = (
+                            f.field(b"object").filter(|v| v.ty() == b"identifier"),
+                            f.field(b"attribute"),
+                        ) {
+                            self.selectors.push((
+                                scope,
+                                self.text(object),
+                                self.text(member),
+                                object.start(),
+                            ));
+                        }
                     }
                 }
                 b"assignment" | b"augmented_assignment" => {

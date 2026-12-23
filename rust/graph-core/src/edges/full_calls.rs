@@ -452,6 +452,23 @@ async function shadow(work){ work() }"#,
     }
 
     #[test]
+    fn module_reassignment_blocks_forwarded_selectors() {
+        for full in [false, true] {
+            let rows=snapshot(&[
+                ("pkg/__init__.py","from .helpers import send\n"),
+                ("pkg/helpers.py","def send(): pass\n"),
+                ("app.py","import pkg as api\nclass LocalClient:\n    def send(self): pass\napi=LocalClient()\napi.send()\ndef shadow(api): api.send()\n"),
+            ],full);
+            assert!(
+                !rows
+                    .iter()
+                    .any(|r| r.kind == "CALLS" && r.to_id.ends_with("helpers.py:function:send")),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
     fn class_attributes_are_not_package_exports() {
         for full in [false, true] {
             let rows=snapshot(&[
