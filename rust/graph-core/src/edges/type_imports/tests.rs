@@ -711,3 +711,132 @@ fn imported_static_overload_uses_factory_return_type() {
         assert_eq!(targets, HashSet::from([expected.id.clone()]));
     });
 }
+
+#[test]
+fn csharp_partial_declarations_share_type_and_member_owners() {
+    for (local, other) in [("a.cs", "z.cs"), ("z.cs", "a.cs")] {
+        let mut files = [
+            (
+                local,
+                "C#",
+                "namespace N { partial class Item { void Run(Item x) { x.Ping(); } } }",
+            ),
+            (
+                other,
+                "C#",
+                "namespace N { partial class Item { public void Ping() {} } }",
+            ),
+            (
+                "consumer.cs",
+                "C#",
+                "using N; class Client { void Use(Item x) { x.Ping(); } }",
+            ),
+            (
+                "decoy.cs",
+                "C#",
+                "namespace Other { class Item { public void Ping() {} } }",
+            ),
+        ];
+        files.sort_by_key(|f| f.0);
+        let edges = fixture(true, &files);
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&edges, "Item.Run", kind, local);
+            targets(&edges, "Client.Use", kind, "a.cs");
+        }
+        for source in ["Item.Run", "Client.Use"] {
+            targets(&edges, source, "CALLS", other);
+        }
+    }
+}
+
+#[test]
+fn csharp_namespace_declarations_and_imports_follow_lexical_order() {
+    for (client, expected) in [
+        ("namespace A { namespace B { class Client { void Run(Item x) { x.Ping(); } } } }", "A.cs"),
+        ("namespace A.B { class Client { void Run(Item x) { x.Ping(); } } }", "A.cs"),
+        ("namespace A.B; class Client { void Run(Item x) { x.Ping(); } }", "A.cs"),
+        ("namespace A { namespace B { using Inner; class Client { void Run(Item x) { x.Ping(); } } } }", "Inner.cs"),
+        ("namespace C { using Inner; namespace B { class Client { void Run(Item x) { x.Ping(); } } } }", "Inner.cs"),
+        ("namespace C { using Inner; } namespace C { class Client { void Run(Item x) { x.Ping(); } } }", "Other.cs"),
+    ] {
+        both_orders(&[
+            ("A.cs", "C#", "namespace A { class Item { public void Ping() {} } }"),
+            ("Other.cs", "C#", "namespace Other { class Item { public void Ping() {} } }"),
+            ("Inner.cs", "C#", "namespace Inner { class Item { public void Ping() {} } }"),
+            ("Client.cs", "C#", &format!("using Other; {client}")),
+        ], |files| {
+            let edges = fixture(true, files);
+            for kind in ["PARAM_TYPE", "USES_TYPE", "CALLS"] {
+                targets(&edges, "Client.Run", kind, expected);
+            }
+        });
+    }
+}
+
+#[test]
+fn csharp_parent_types_own_bases_and_constructors() {
+    for (here, other) in [("a.cs", "z.cs"), ("z.cs", "a.cs")] {
+        let mut files = [
+            (here, "C#", "using Other; namespace A { class Item {} namespace B { class Client : Item { void Run(Item x) { new Item(); } } } }"),
+            (other, "C#", "namespace Other { class Item {} }"),
+        ];
+        files.sort_by_key(|f| f.0);
+        let edges = fixture(true, &files);
+        targets(&edges, "Client", "EXTENDS", here);
+        for kind in ["USES_TYPE", "PARAM_TYPE", "CONSTRUCTS"] {
+            targets(&edges, "Client.Run", kind, here);
+        }
+        targets(&fixture(false, &files), "Client.Run", "CONSTRUCTS", here);
+    }
+}
+
+#[test]
+fn csharp_equal_priority_imports_do_not_collapse_distinct_partial_types() {
+    both_orders(
+        &[
+            ("Left.cs", "C#", "namespace Left { partial class Item {} }"),
+            (
+                "Right.cs",
+                "C#",
+                "namespace Right { partial class Item {} }",
+            ),
+            (
+                "Client.cs",
+                "C#",
+                "using Left; using Right; namespace App { class Client { void Run(Item x) {} } }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            assert!(
+                !edges.iter().any(|r| r.from_id.ends_with("Client.Run")
+                    && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE")),
+                "{edges:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn csharp_unique_partial_type_keeps_static_calls_without_explicit_using() {
+    both_orders(
+        &[
+            (
+                "Extra.cs",
+                "C#",
+                "namespace Lib { static partial class Item {} }",
+            ),
+            (
+                "Methods.cs",
+                "C#",
+                "namespace Lib { static partial class Item { public static void Ping() {} } }",
+            ),
+            (
+                "Client.cs",
+                "C#",
+                "namespace App { class Client { void Run() { Item.Ping(); } } }",
+            ),
+        ],
+        |files| targets(&fixture(true, files), "Client.Run", "CALLS", "Methods.cs"),
+    );
+}

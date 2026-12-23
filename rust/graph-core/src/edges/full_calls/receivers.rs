@@ -183,19 +183,8 @@ impl<'a> Calls<'a> {
         let candidates = self
             .named(hierarchy::last_segment(name))
             .filter(|s| is_type(s));
-        // Partial C# declarations form one type. Only the declaration
-        // supplying the requested member can own this call.
-        if from.language == "C#" && self.type_imports.partial_class(candidates.clone()) {
-            if let Some(member) = method {
-                let mut owners = candidates
-                    .clone()
-                    .filter(|s| idx.lookup(&s.id, member).is_some());
-                if let (Some(owner), None) = (owners.next(), owners.next()) {
-                    return Some(owner);
-                }
-            }
-        }
-        self.type_imports
+        let owner = self
+            .type_imports
             .choose(
                 self.source,
                 Some(from),
@@ -204,13 +193,28 @@ impl<'a> Calls<'a> {
                 candidates.clone(),
             )
             .or_else(|| {
-                candidates.min_by_key(|s| {
+                candidates.clone().min_by_key(|s| {
                     (
                         method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
                         rank(&s.file_path, &self.source.path),
                     )
                 })
-            })
+            })?;
+        // Lookup chose a type. Its member may live in a different partial
+        // declaration of that same type, even if another namespace has a
+        // namesake with a matching method.
+        if from.language == "C#" {
+            if let Some(member) = method {
+                let mut parts = candidates.filter(|s| {
+                    self.type_imports.partial_class([owner, *s].into_iter())
+                        && idx.lookup(&s.id, member).is_some()
+                });
+                if let (Some(part), None) = (parts.next(), parts.next()) {
+                    return Some(part);
+                }
+            }
+        }
+        Some(owner)
     }
     pub(in crate::edges) fn receivers(
         &self,

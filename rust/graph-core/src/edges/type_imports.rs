@@ -81,14 +81,11 @@ impl Scope {
                     if !php && !parent.namespace.is_empty() {
                         namespace = format!("{}.{namespace}", parent.namespace);
                     }
-                    let mut scope = Scope {
+                    let scope = Scope {
                         namespace,
                         span: at..text.len() + 1,
                         ..Default::default()
                     };
-                    if !php {
-                        scope.opened.clone_from(&parent.opened);
-                    }
                     if c[0].ends_with('{') {
                         depth += 1;
                     }
@@ -231,6 +228,24 @@ impl<'a> Index<'a> {
             })
     }
 
+    // Resolve the namespace before grouping partial declarations. A namesake
+    // from an unrelated namespace must neither join nor split the group.
+    fn scoped_target<'s>(
+        &self,
+        file: &File,
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Choice<'s> {
+        let result = best(&file.path, candidates.clone());
+        if matches!(result, Choice::Blocked) && self.partial_class(candidates.clone()) {
+            // Prefer the declaring part for local references. From another
+            // file use a stable representative, independent of inventory order.
+            return candidates
+                .min_by_key(|s| (s.file_path != file.path, &s.file_path, &s.id))
+                .map_or(Choice::Blocked, Choice::Bound);
+        }
+        result
+    }
+
     pub(super) fn choose<'s>(
         &self,
         file: &File,
@@ -322,7 +337,7 @@ impl<'a> Index<'a> {
                     }),
                 );
             }
-            if spelling.contains('.') {
+            if lang != "C#" && spelling.contains('.') {
                 // A Java nested constructor can omit its package (and even
                 // the import in an incomplete example). Require one complete
                 // owner suffix, never a unique leaf name.
@@ -353,31 +368,62 @@ impl<'a> Index<'a> {
                     }),
                 );
             }
-            if !scope.opened.is_empty() || !scope.namespace.is_empty() {
-                // An indexed top-level name without a prefix belongs to
-                // the global namespace. A missing index entry is distinct.
-                let in_ns =
-                    |s: &'s Symbol| path(s).map(|p| p.rsplit_once('.').map_or("", |(ns, _)| ns));
-                let same = candidates
-                    .clone()
-                    .filter(|s| in_ns(s) == Some(&scope.namespace));
-                if same.clone().next().is_some() {
-                    return best(&file.path, same);
-                }
-                let imported = candidates
-                    .clone()
-                    .filter(|s| in_ns(s).is_some_and(|n| scope.opened.contains(n)));
-                if let Some(first) = imported.clone().next() {
-                    // Project proximity only distinguishes copies of the same
-                    // import. It cannot decide between two open namespaces.
-                    if imported.clone().any(|s| in_ns(s) != in_ns(first)) {
-                        return Blocked;
+            let csharp = lang == "C#";
+            if !scope.opened.is_empty()
+                || !scope.namespace.is_empty()
+                || csharp && (spelling.contains('.') || candidates.clone().nth(1).is_some())
+            {
+                // A complete type name can include a nested type or a
+                // relative namespace. Only a whole suffix can match.
+                let in_ns = |s: &'s Symbol| {
+                    let prefix = path(s)?.strip_suffix(spelling)?;
+                    if prefix.is_empty() {
+                        Some("")
+                    } else {
+                        prefix.strip_suffix('.')
                     }
-                    return best(&file.path, imported);
+                };
+                let mut active = scopes
+                    .iter()
+                    .rev()
+                    .filter(|s| s.span.contains(&at))
+                    .peekable();
+                let mut namespace = scope.namespace.as_str();
+                loop {
+                    let same = candidates.clone().filter(|s| in_ns(s) == Some(namespace));
+                    if same.clone().next().is_some() {
+                        return self.scoped_target(file, same);
+                    }
+                    // Each C# namespace contributes its own usings *after*
+                    // its declarations. A.B includes an implicit A scope,
+                    // which has no directives unless lexically present.
+                    if let Some(level) = active.next_if(|s| s.namespace == namespace) {
+                        let imported = candidates
+                            .clone()
+                            .filter(|s| in_ns(s).is_some_and(|n| level.opened.contains(n)));
+                        if let Some(first) = imported.clone().next() {
+                            if imported.clone().any(|s| in_ns(s) != in_ns(first)) {
+                                return Blocked;
+                            }
+                            return self.scoped_target(file, imported);
+                        }
+                    }
+                    if !csharp || namespace.is_empty() {
+                        break;
+                    }
+                    namespace = namespace.rsplit_once('.').map_or("", |(parent, _)| parent);
+                }
+                if spelling.contains('.') {
+                    return Blocked;
                 }
             }
         }
         if candidates.clone().nth(1).is_some() {
+            // In an incomplete C# file (for example, an omitted global
+            // using), all parts of one class still denote a unique type.
+            if lang == "C#" && self.partial_class(candidates.clone()) {
+                return self.scoped_target(file, candidates);
+            }
             let mut local = candidates.filter(|s| s.file_path == file.path);
             return match (local.next(), local.next()) {
                 (Some(_), None) => Unconstrained,
