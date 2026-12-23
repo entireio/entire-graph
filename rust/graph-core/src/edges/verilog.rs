@@ -49,65 +49,134 @@ impl<'a> Scope<'a> {
 
 // Prefer local declarations and explicit imports to wildcard imports. An
 // ambiguous match in an inner scope still shadows names in outer scopes.
-fn visible<'a>(
-    candidates: impl Iterator<Item = &'a Symbol> + Clone,
-    file: &File,
-    scopes: &[Scope],
-    owners: &[&Symbol],
-    extends: bool,
-) -> Option<&'a Symbol> {
-    for (level, scope) in scopes.iter().enumerate().rev() {
-        let container = level.checked_sub(1).map_or("", |n| owners[n].id.as_str());
-        let mut local = candidates
-            .clone()
-            .filter(|s| s.container_id == container && (level > 0 || s.file_path == file.path))
-            .peekable();
-        if local.peek().is_some() {
-            return unique(local);
-        }
-        for wildcard in [false, true] {
-            let mut imported = candidates
+impl<'a> Index<'a> {
+    fn visible(
+        &self,
+        candidates: impl Iterator<Item = &'a Symbol> + Clone,
+        file: &File,
+        scopes: &[Scope],
+        owners: &[&Symbol],
+        extends: bool,
+    ) -> Option<&'a Symbol> {
+        for (level, scope) in scopes.iter().enumerate().rev() {
+            let container = level.checked_sub(1).map_or("", |n| owners[n].id.as_str());
+            let mut local = candidates
                 .clone()
-                .filter(|s| {
-                    if s.container_id.is_empty() {
-                        return !wildcard && scope.includes.contains(s.file_path.as_str());
-                    }
-                    let item = if wildcard { "*" } else { s.name.as_str() };
-                    scope.imports.contains(&(s.container_id.as_str(), item))
-                })
+                .filter(|s| self.parent(s) == container && (level > 0 || s.file_path == file.path))
                 .peekable();
-            if imported.peek().is_some() {
-                return unique(imported);
+            if local.peek().is_some() {
+                return unique(local);
             }
-        }
-        // An out-of-class definition has a semantic parent that is
-        // absent from the lexical stack. Consult it before file scope.
-        if let Some(owner) = level.checked_sub(1).map(|n| owners[n]) {
-            let parent = owner.container_id.as_str();
-            if !parent.is_empty() && (level == 1 || owners[level - 2].id != parent) {
-                let mut members = candidates
+            for wildcard in [false, true] {
+                let mut imported = candidates
                     .clone()
-                    .filter(|s| s.container_id == parent)
+                    .filter(|s| {
+                        if self.parent(s).is_empty() {
+                            return !wildcard && scope.includes.contains(s.file_path.as_str());
+                        }
+                        let item = if wildcard { "*" } else { s.name.as_str() };
+                        scope.imports.contains(&(self.parent(s), item))
+                    })
                     .peekable();
-                if members.peek().is_some() {
-                    return unique(members);
+                if imported.peek().is_some() {
+                    return unique(imported);
+                }
+            }
+            // An out-of-class definition has a semantic parent that is
+            // absent from the lexical stack. Consult it before file scope.
+            if let Some(owner) = level.checked_sub(1).map(|n| owners[n]) {
+                let parent = self.parent(owner);
+                if !parent.is_empty() && (level == 1 || owners[level - 2].id != parent) {
+                    let mut members = candidates
+                        .clone()
+                        .filter(|s| self.parent(s) == parent)
+                        .peekable();
+                    if members.peek().is_some() {
+                        return unique(members);
+                    }
                 }
             }
         }
-    }
-    if extends {
-        unique(candidates.filter(|s| s.container_id.is_empty()))
-    } else {
-        None
+        if extends {
+            unique(candidates.filter(|s| self.parent(s).is_empty()))
+        } else {
+            None
+        }
     }
 }
-
 struct Index<'a> {
     files: HashMap<&'a str, &'a File>,
     names: ByName<'a>,
+    parents: HashMap<&'a str, &'a str>,
 }
 
 impl<'a> Index<'a> {
+    fn parent<'s>(&'s self, s: &'s Symbol) -> &'s str {
+        self.parents
+            .get(s.id.as_str())
+            .copied()
+            .unwrap_or(s.container_id.as_str())
+    }
+
+    fn include(&self, file: &File, token: &str) -> Option<&'a File> {
+        let path = token.strip_prefix('"')?.strip_suffix('"')?;
+        let rel = modules::clean(directory(&file.path), path);
+        self.files
+            .get(rel.as_str())
+            .or_else(|| self.files.get(path))
+            .copied()
+    }
+
+    // File-local symbol records are cacheable without the included files.
+    // Bind extern definitions to classes in their visible headers only in
+    // the resolution index, retaining the emitted declaration IDs.
+    fn bind_externs(&mut self, file: &'a File) {
+        let mut pending = file
+            .symbols
+            .iter()
+            .filter(|s| {
+                s.container_id.is_empty()
+                    && matches!(s.kind.as_str(), "function" | "task")
+                    && !s.name.contains('\\')
+                    && s.name.contains('.')
+            })
+            .peekable();
+        if pending.peek().is_none() {
+            return;
+        }
+        let (ts, _) = tokens(&file.content);
+        let mut includes = ts.windows(2).filter(|w| w[0].text == "`include").peekable();
+        let mut classes: HashMap<&str, Option<&Symbol>> = HashMap::new();
+        let mut seen = HashSet::new();
+        for s in pending {
+            while let Some(pair) = includes.next_if(|w| w[0].start < s.source_start_byte) {
+                let Some(header) = self.include(file, pair[1].text) else {
+                    continue;
+                };
+                if !seen.insert(header.path.as_str()) {
+                    continue;
+                }
+                for class in header
+                    .symbols
+                    .iter()
+                    .filter(|s| s.kind == "class" && s.container_id.is_empty())
+                {
+                    classes
+                        .entry(&class.name)
+                        .and_modify(|slot| *slot = None)
+                        .or_insert(Some(class));
+                }
+            }
+            let Some((owner, method)) = s.name.rsplit_once('.') else {
+                continue;
+            };
+            if let Some(Some(class)) = classes.get(owner) {
+                self.parents.insert(&s.id, &class.id);
+                self.names.entry(method).or_default().push(s);
+            }
+        }
+    }
+
     fn top(&self, name: &str, kinds: &[&str]) -> Option<&'a Symbol> {
         unique(
             self.names
@@ -216,16 +285,9 @@ impl<'a> Index<'a> {
             };
             i += 1;
             if name == "`include" {
-                if let Some(path) = next.strip_prefix('"').and_then(|p| p.strip_suffix('"')) {
-                    let rel = modules::clean(directory(&file.path), path);
-                    if let Some(f) = self
-                        .files
-                        .get(rel.as_str())
-                        .or_else(|| self.files.get(path))
-                    {
-                        scopes.last_mut().unwrap().includes.insert(&f.path);
-                        edge("IMPORTS", &f.id, "file", "Verilog include resolved by path");
-                    }
+                if let Some(f) = self.include(file, next) {
+                    scopes.last_mut().unwrap().includes.insert(&f.path);
+                    edge("IMPORTS", &f.id, "file", "Verilog include resolved by path");
                 }
                 continue;
             }
@@ -296,17 +358,15 @@ impl<'a> Index<'a> {
                         .rev()
                         .find(|s| s.kind == "class")
                         .map(|s| s.id.as_str())
-                        .or_else(|| {
-                            (!owner.container_id.is_empty()).then_some(owner.container_id.as_str())
-                        }),
+                        .or_else(|| (!self.parent(owner).is_empty()).then_some(self.parent(owner))),
                     _ => scopes
                         .iter()
                         .rev()
                         .find_map(|scope| scope.instances.get(before).copied()),
                 };
-                receiver.and_then(|id| unique(matches().filter(|s| s.container_id == id)))
+                receiver.and_then(|id| unique(matches().filter(|s| self.parent(s) == id)))
             } else {
-                visible(matches(), file, &scopes, &owners, extends)
+                self.visible(matches(), file, &scopes, &owners, extends)
             };
             if let Some(target) = target.filter(|s| s.id != owner.id) {
                 if extends {
@@ -337,12 +397,16 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut index = Index {
         files: HashMap::new(),
         names: HashMap::new(),
+        parents: HashMap::new(),
     };
     for f in files.clone() {
         index.files.insert(&f.path, f);
         for s in &f.symbols {
             index.names.entry(&s.name).or_default().push(s);
         }
+    }
+    for f in files.clone() {
+        index.bind_externs(f);
     }
     for f in files {
         index.scan(f, emit);
@@ -425,6 +489,43 @@ module unrelated; initial u.\tick.now (); endmodule"
                         "{edges:?}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn extern_methods_in_an_included_class_resolve_without_rekeying() {
+        for include in [true, false] {
+            let mut inv = Inventory {
+                full: true,
+                ..Default::default()
+            };
+            let header = if include { "`include \"c.svh\"\n" } else { "" };
+            for (path,src) in [
+                ("hdl/c.svh","class C; extern static function int f(); extern static task g(); endclass".to_string()),
+                ("hdl/main.sv",format!("{header}function int C::f(); g(); return 0; endfunction\ntask C::g(); endtask\nmodule top; initial C::f(); endmodule")),
+            ] {
+                inv.files.push(File{path:path.into(),id:path.into(),language:"SystemVerilog".into(),content:src.into_bytes(),..Default::default()});
+            }
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((r.from_id, r.to_id));
+                }
+            });
+            if include {
+                let defs = &inv.files[1].symbols;
+                assert_eq!(
+                    calls,
+                    [
+                        (defs[0].id.clone(), defs[1].id.clone()),
+                        (defs[2].id.clone(), defs[0].id.clone())
+                    ]
+                );
+            } else {
+                assert!(calls.is_empty(), "{calls:?}");
             }
         }
     }
