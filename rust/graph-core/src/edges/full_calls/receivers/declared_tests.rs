@@ -132,6 +132,8 @@ impl Job {
  fn literal(&self){ Worker {}.hit(); }
  fn ctor(&self){ Worker::new().hit(); }
  fn local(&self){ let x = Worker::new(); x.hit(); }
+ fn shadow(&self){ let x = Worker::new(); let x = Wrong {}; x.hit(); }
+ fn reverse(&self){ let x = Wrong {}; let x = Worker::new(); x.hit(); }
 }
 fn unknown(){ missing().hit(); }
 struct Outer { job: Leaf }
@@ -145,6 +147,8 @@ fn chain_unknown(obj: &Outer, job: &Job){ obj.job.worker.hit(); }
             ("Job.literal", "Worker.hit"),
             ("Job.ctor", "Worker.hit"),
             ("Job.local", "Worker.hit"),
+            ("Job.shadow", "Wrong.hit"),
+            ("Job.reverse", "Worker.hit"),
         ],
     );
 }
@@ -361,6 +365,29 @@ class Job {
             ),
         ],
         &[("run", "Worker.hit"), ("Job.inside", "Job.hit")],
+    );
+}
+
+#[test]
+fn python_singleton_import_alias_belongs_to_exporter() {
+    check(
+        "Python",
+        &[
+            ("worker.py", "class Worker:\n    def hit(self): pass\n"),
+            (
+                "api.py",
+                "from worker import Worker as Client\nclient = Client()\n",
+            ),
+            (
+                "other.py",
+                "class Client:\n    def hit(self): pass\nclass Worker:\n    def hit(self): pass\n",
+            ),
+            (
+                "use.py",
+                "from api import client\ndef run():\n    client.hit()\n",
+            ),
+        ],
+        &[("run", "Worker.hit")],
     );
 }
 

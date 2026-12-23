@@ -23,13 +23,13 @@ pub(crate) struct Scopes {
 
 impl Scopes {
     pub(crate) fn new(source: &str, symbols: &[Symbol]) -> Self {
-        Self::with_singletons(source, symbols, |_, _| {})
+        Self::with_singletons(source, symbols, |_, _, _| {})
     }
 
     pub(crate) fn with_singletons(
         source: &str,
         symbols: &[Symbol],
-        mut emit: impl FnMut(&str, &str),
+        mut emit: impl FnMut(&str, &str, &str),
     ) -> Self {
         let mut state = Self::default();
         let mut parser = Parser::new(unsafe { tree_sitter_python() });
@@ -95,7 +95,9 @@ impl Scopes {
                     .iter()
                     .any(|frame| frame.globals.contains(name) && frame.bindings.contains_key(name))
             {
-                emit(name, ty);
+                let (import, _) = walker.lookup(0, ty, ctor.start());
+                let (original, module) = import.unwrap_or((ty, ""));
+                emit(name, original, module);
             }
         }
         state.attribute_calls = walker.attribute_calls();

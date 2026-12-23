@@ -6,7 +6,7 @@ use super::*;
 pub(in crate::edges::full_calls) struct Declarations<'a> {
     js_instances: HashSet<&'a str>,
     js_constructors: HashMap<&'a str, imports::Bindings<'a>>,
-    python_globals: HashMap<String, Vec<(&'a str, String)>>,
+    python_globals: HashMap<String, Vec<(&'a str, String, String)>>,
     pub(super) properties: HashMap<&'a str, HashMap<String, String>>,
     constants: HashMap<&'a str, HashSet<String>>,
     pub(super) traits: HashMap<&'a str, Vec<String>>,
@@ -62,12 +62,12 @@ impl<'a> Index<'a> {
         Some(crate::syntax::python_scopes::Scopes::with_singletons(
             &source,
             &file.symbols,
-            |name, ty| {
+            |name, ty, module| {
                 self.declared
                     .python_globals
                     .entry(name.into())
                     .or_default()
-                    .push((&file.path, ty.into()));
+                    .push((&file.path, ty.into(), module.into()));
             },
         ))
     }
@@ -161,7 +161,7 @@ impl<'a> Calls<'a> {
         &self,
         idx: &'s Index<'_>,
         receiver: &str,
-    ) -> Option<(&'s str, &'s str)> {
+    ) -> Option<(&'s str, &'s str, &'s str)> {
         let binding = self.bindings.get(receiver)?;
         if binding.js_namespace {
             return None;
@@ -176,9 +176,9 @@ impl<'a> Calls<'a> {
                 .python_globals
                 .get(name)?
                 .iter()
-                .filter(|(path, _)| binding.matches(&self.source.path, path));
+                .filter(|(path, _, _)| binding.matches(&self.source.path, path));
             return match (globals.next(), globals.next()) {
-                (Some((path, ty)), None) => Some((ty, path)),
+                (Some((path, ty, module)), None) => Some((ty, path, module)),
                 _ => None,
             };
         }
@@ -196,7 +196,7 @@ impl<'a> Calls<'a> {
             return None;
         }
         let ctor = re!(r"=\s*new\s+([A-Z]\w*)\s*(?:<[^>]*>)?\s*\(").captures(&s.signature)?;
-        Some((ctor.get(1)?.as_str(), s.file_path.as_str()))
+        Some((ctor.get(1)?.as_str(), s.file_path.as_str(), ""))
     }
 
     pub(super) fn trait_method(
@@ -270,10 +270,17 @@ impl<'a> Calls<'a> {
         };
         if matches!(lang, "Java" | "C++" | "Rust") {
             if lang == "Rust" {
-                for c in re!(r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*(?:\w+::)*([A-Z]\w*)::new\s*\(")
-                    .captures_iter(block)
+                // Process struct literals and factories together so a
+                // later shadowing declaration wins in either order.
+                for c in re!(
+                    r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*(?:\w+::)*?([A-Z]\w*)\s*(?:(::new)\s*\(|\{)"
+                )
+                .captures_iter(block)
                 {
-                    if let Some(ty) = self
+                    if c.get(3).is_none() {
+                        vars.methods
+                            .insert(c[1].into(), (c[2].into(), Source::Local));
+                    } else if let Some(ty) = self
                         .nearest(idx, &c[2], None)
                         .and_then(|t| self.rust_new(idx, t))
                     {
@@ -456,7 +463,7 @@ impl<'a> Calls<'a> {
                 {
                     continue;
                 }
-                let Some((ty, path)) = self.singleton(idx, &c[1]) else {
+                let Some((ty, path, module)) = self.singleton(idx, &c[1]) else {
                     continue;
                 };
                 if lang == "JavaScript" {
@@ -471,6 +478,20 @@ impl<'a> Calls<'a> {
                             && imported.map_or(s.file_path == path, |b| {
                                 !b.js_namespace && b.matches_call(path, &s.file_path)
                             })
+                    });
+                    if let (Some(target), None) = (targets.next(), targets.next()) {
+                        send(&target.id, &c[2], c[0].trim_end_matches('('));
+                    }
+                    continue;
+                }
+                if !module.is_empty() {
+                    let imported = imports::Binding::python(module, ty);
+                    let mut targets = self.named(ty).filter(|s| {
+                        s.language == "Python"
+                            && is_type(s)
+                            && !s.local
+                            && s.container_id.is_empty()
+                            && imported.matches(path, &s.file_path)
                     });
                     if let (Some(target), None) = (targets.next(), targets.next()) {
                         send(&target.id, &c[2], c[0].trim_end_matches('('));
