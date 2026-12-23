@@ -120,6 +120,15 @@ func TestVueJSResolution(t *testing.T) {
 		t.Run(string(profile), func(t *testing.T) {
 			opts.Profile = profile
 			assertSnapshotWorkerOrder(t, repo, opts)
+			assertRustSnapshotParity(t, repo, opts,
+				barrel("src/barrel.ts", "src/typed.ts"),
+				barrel("src/barrel.ts", "src/named.js"),
+				barrel("src/default-barrel.js", "src/default-list.js"),
+				barrel("src/default-barrel.js", "src/default-arrow.js"),
+				barrel("src/default-barrel.js", "src/common-load.js"),
+				barrel("src/anonymous/bridge.js", "src/anonymous/loader.js"),
+				barrel("src/anonymous/bridge.js", "src/anonymous/fetch-page.worker.ts"),
+			)
 		})
 	}
 }
@@ -167,6 +176,12 @@ func TestVueJSReexportTargets(t *testing.T) {
 		t.Run(string(profile), func(t *testing.T) {
 			opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
 			assertSnapshotWorkerOrder(t, repo, opts)
+			assertRustSnapshotParity(t, repo, opts,
+				barrel("bridge.js", "loader.js"),
+				barrel("bridge.js", "star.js"),
+				barrel("another.js", "bridge.js"),
+				barrel("star.js", "loader.js"),
+			)
 			if profile == ProfileSyntaxOnly {
 				return
 			}

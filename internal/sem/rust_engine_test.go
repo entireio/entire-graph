@@ -4,9 +4,23 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestRustSourceExtensions(t *testing.T) {
+	for _, engine := range []string{"go", "rust"} {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		reported := Capabilities().SupportedFileExtensions
+		for ext, want := range map[string]string{".mjs": "JavaScript", ".cjs": "JavaScript", ".mts": "TypeScript", ".cts": "TypeScript", ".pyi": "Python"} {
+			spec, ok := languageForPath("example" + ext)
+			if ok != (engine == "rust") || ok && spec.language != want || ok != slices.Contains(reported, ext) {
+				t.Errorf("%s routing %s: language=%q supported=%t", engine, ext, spec.language, ok)
+			}
+		}
+	}
+}
 
 func TestEngineSelection(t *testing.T) {
 	exe, err := os.Executable()

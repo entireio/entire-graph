@@ -43,6 +43,19 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
+// Additional suffixes handled by the companion. Keep the native parser's
+// extension table unchanged when the Go engine is selected.
+var rustSourceExtensions = map[string]string{
+	".mjs": ".js", ".cjs": ".js", ".mts": ".ts", ".cts": ".ts", ".pyi": ".py",
+}
+
+func rustExtensions() map[string]string {
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust" {
+		return rustSourceExtensions
+	}
+	return nil
+}
+
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {

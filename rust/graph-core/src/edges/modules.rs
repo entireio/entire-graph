@@ -30,12 +30,14 @@ pub struct Modules<'a> {
     go: HashMap<String, usize>,
     packages_by_name: packages::Packages,
     python: python_modules::Registry,
+    python_exports: HashMap<usize, HashMap<String, Option<(usize, String)>>>,
     python_suffixes: HashSet<&'a str>,
     csharp: csharp::Registry,
     rust: rust_modules::Registry,
     pub(super) js_maps: js_maps::Maps,
     javascript: HashMap<&'a str, usize>,
     packages: Vec<Package>,
+    pub(super) reexports: HashMap<&'a str, Vec<String>>,
     exports: HashMap<usize, HashMap<String, Vec<usize>>>,
     local_exports: HashMap<usize, HashMap<String, String>>,
     named_exports: HashMap<usize, HashMap<String, Vec<(usize, String)>>>,
@@ -46,27 +48,29 @@ struct Package {
     name: String,
     exports: Value,
 }
-pub(super) fn target(value: &Value) -> Option<&str> {
+pub(super) fn target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a str> {
     match value {
         Value::String(s) => Some(s.trim()).filter(|s| !s.is_empty()),
-        Value::Array(values) => values.iter().find_map(target),
-        Value::Object(m) => ["import", "module", "browser", "default", "types", "require"]
+        Value::Array(values) => values.iter().find_map(|v| target(v, conditions)),
+        Value::Object(m) => conditions
             .iter()
-            .filter_map(|&k| m.get(k))
+            .map(String::as_str)
+            .chain(["import", "module", "browser", "default", "types", "require"])
+            .filter_map(|k| m.get(k))
             .chain(m.values())
-            .find_map(target),
+            .find_map(|v| target(v, conditions)),
         _ => None,
     }
 }
 
-fn lookup_export(exports: &Value, key: &str) -> Option<String> {
+fn lookup_export(exports: &Value, key: &str, conditions: &[String]) -> Option<String> {
     if exports
         .as_object()
         .is_some_and(|m| m.keys().any(|k| k.starts_with('.')))
     {
-        js_maps::mapped(exports, key)
+        js_maps::mapped(exports, key, conditions)
     } else if key == "." {
-        target(exports).map(str::to_owned)
+        target(exports, conditions).map(str::to_owned)
     } else {
         None
     }
@@ -85,12 +89,59 @@ pub fn clean(root: &str, module: &str) -> String {
     }
     parts.join("/")
 }
-fn go_module(content: &[u8]) -> Option<&str> {
-    std::str::from_utf8(content).ok()?.lines().find_map(|s| {
-        s.trim()
-            .strip_prefix("module ")
-            .map(|s| s.trim().trim_matches('"'))
-    })
+// Keep file-level imports and the full call pass on the same module roots.
+pub(super) fn go_roots(inv: &Inventory) -> HashMap<&str, &str> {
+    inv.manifests
+        .iter()
+        .filter(|(path, _)| path.as_str() == "go.mod" || path.ends_with("/go.mod"))
+        .filter_map(|(path, bytes)| {
+            let source = std::str::from_utf8(bytes).ok()?;
+            let mut lines = source
+                .lines()
+                .map(|line| line.split("//").next().unwrap().trim())
+                .filter(|s| !s.is_empty());
+            let declaration = lines
+                .find_map(|s| {
+                    s.strip_prefix("module")
+                        .filter(|rest| rest.starts_with(char::is_whitespace))
+                })?
+                .trim();
+            let name = if let Some(rest) = declaration.strip_prefix('(') {
+                let rest = rest.trim();
+                let value = if rest.is_empty() { lines.next()? } else { rest };
+                if let Some(value) = value.strip_suffix(')') {
+                    value.trim()
+                } else if lines.next()? == ")" {
+                    value
+                } else {
+                    return None;
+                }
+            } else {
+                declaration
+            };
+            let name = name.trim_matches(['"', '\x60']);
+            (!name.is_empty() && !name.contains(char::is_whitespace))
+                .then_some((directory(path), name))
+        })
+        .collect()
+}
+
+pub(super) fn go_package(roots: &HashMap<&str, &str>, dir: &str) -> Option<String> {
+    let mut root = dir;
+    loop {
+        if let Some(module) = roots.get(root) {
+            let sub = dir[root.len()..].trim_start_matches('/');
+            return Some(if sub.is_empty() {
+                module.to_string()
+            } else {
+                format!("{module}/{sub}")
+            });
+        }
+        if root.is_empty() {
+            return None;
+        }
+        root = directory(root);
+    }
 }
 
 // A selective inventory may omit a manifest while retaining sources whose
@@ -128,6 +179,7 @@ impl<'a> Modules<'a> {
             go: HashMap::new(),
             packages_by_name: packages::Packages::new(inv),
             python: python_modules::Registry::new(inv),
+            python_exports: HashMap::new(),
             python_suffixes: HashSet::new(),
             csharp: csharp::Registry::new(inv),
             rust: rust_modules::Registry::new(inv),
@@ -135,10 +187,11 @@ impl<'a> Modules<'a> {
             javascript: HashMap::new(),
             packages: Vec::new(),
             exports: HashMap::new(),
+            reexports: HashMap::new(),
             named_exports: HashMap::new(),
             local_exports: HashMap::new(),
         };
-        let module = inv.manifests.get("go.mod").and_then(|s| go_module(s));
+        let roots = go_roots(inv);
         for (i, f) in inv.files.iter().enumerate() {
             this.local.push_file(&f.path, i);
             // Strict dotted Python calls accept any source root. Index
@@ -159,12 +212,7 @@ impl<'a> Modules<'a> {
             }
             let dir = directory(&f.path);
             if f.path.ends_with(".go") {
-                if let Some(module) = module {
-                    let key = if dir.is_empty() {
-                        module.to_owned()
-                    } else {
-                        format!("{module}/{dir}")
-                    };
+                if let Some(key) = go_package(&roots, dir) {
                     let old = this.go.entry(key).or_insert(i);
                     if inv.files[*old].path.ends_with("_test.go") && !f.path.ends_with("_test.go") {
                         *old = i;
@@ -181,6 +229,29 @@ impl<'a> Modules<'a> {
                 if let Some(root) = key.strip_suffix("/index") {
                     this.javascript.entry(root).or_insert(i);
                 }
+            }
+        }
+        for (i, file) in inv.files.iter().enumerate().filter(|(_, file)| {
+            file.language == "Python" && stem(&file.path).ends_with("/__init__")
+        }) {
+            let mut exports = HashMap::new();
+            let content = python::mask(&String::from_utf8_lossy(&file.content));
+            imports::python_from(&content, true, |module, items| {
+                let Some((to, ..)) = this.resolve(&file.path, module) else {
+                    return;
+                };
+                for item in items.split(',') {
+                    let (member, public) = imports::names(item);
+                    if !member.is_empty() && member != "*" {
+                        exports
+                            .entry(public.into())
+                            .and_modify(|e| *e = None)
+                            .or_insert(Some((to, member.into())));
+                    }
+                }
+            });
+            if !exports.is_empty() {
+                this.python_exports.insert(i, exports);
             }
         }
         for (path, content) in manifest_sources(inv) {
@@ -268,20 +339,23 @@ impl<'a> Modules<'a> {
                 }
             }
             for cap in
-                re!(r#"(?m)^\s*export\s+(?:type\s+)?(?:\{([^}]+)\}|\*)\s+from\s+['"]([^'"]+)['"]"#)
+                re!(r#"(?m)(?:^|[;}])\s*(export)\s+(?:type\s+)?(?:\{([^}]*)\}|\*(?:\s+as\s+([A-Za-z_$][\w$]*))?)\s*from\s*['"]([^'"]+)['"]"#)
                     .captures_iter(&source)
             {
                 if !code
-                    .get(cap.get(0).unwrap().range())
-                    .is_some_and(|text| text.trim_start().starts_with("export"))
+                    .get(cap.get(1).unwrap().range())
+                    .is_some_and(|text| text == "export")
                 {
                     continue;
                 }
-                let Some((to, ..)) = this.resolve(&file.path, &cap[2]) else {
+                this.reexports.entry(&file.path).or_default().push(cap[4].to_owned());
+                let Some((to, ..)) = this.resolve(&file.path, &cap[4]) else {
                     continue;
                 };
                 let entries = this.exports.entry(i).or_default();
-                if let Some(names) = cap.get(1) {
+                if let Some(namespace)=cap.get(3) {
+                    this.named_exports.entry(i).or_default().entry(namespace.as_str().into()).or_default().push((to,"*".into()));
+                } else if let Some(names) = cap.get(2) {
                     let Some(names) = code.get(names.range()) else {
                         continue;
                     };
@@ -309,6 +383,17 @@ impl<'a> Modules<'a> {
 
     fn javascript_target(&self, pkg: &Package, module: &str) -> Option<usize> {
         let module = module.trim().strip_prefix("./").unwrap_or(module);
+        if matches!(extension(module), "mjs" | "cjs" | "mts" | "cts") {
+            let target = clean(&pkg.root, module);
+            return self
+                .local
+                .file(&target)
+                .or_else(|| match extension(module) {
+                    "mjs" => self.local.file(&format!("{}.mts", stem(&target))),
+                    "cjs" => self.local.file(&format!("{}.cts", stem(&target))),
+                    _ => None,
+                });
+        }
         let module = if matches!(extension(module), "js" | "jsx" | "ts" | "tsx") {
             stem(module)
         } else {
@@ -337,7 +422,14 @@ impl<'a> Modules<'a> {
                 .packages_by_name
                 .resolve(path, spec)
                 .filter(|(i, _, _)| different(i)),
-            "py" => self.python.resolve(spec).filter(|(i, _, _)| different(i)),
+            "py" | "pyi" if !spec.starts_with('.') => self
+                .python
+                .resolve(spec)
+                .or_else(|| {
+                    let sibling = clean(directory(path), &spec.replace('.', "/"));
+                    self.python.resolve(&sibling.replace('/', "."))
+                })
+                .filter(|(i, _, _)| different(i)),
             "cs" => self.csharp.resolve(spec).filter(|(i, _, _)| different(i)),
             "rs" => self.rust.resolve(path, spec).filter(different).map(|i| {
                 (
@@ -362,9 +454,13 @@ impl<'a> Modules<'a> {
                     }
                     let key = format!(".{rest}");
                     let root = pkg.root.is_empty();
-                    if let Some(i) = lookup_export(&pkg.exports, &key)
-                        .and_then(|v| self.javascript_target(pkg, &v))
-                        .filter(different)
+                    if let Some(i) = lookup_export(
+                        &pkg.exports,
+                        &key,
+                        self.js_maps.conditions.as_deref().unwrap_or_default(),
+                    )
+                    .and_then(|v| self.javascript_target(pkg, &v))
+                    .filter(different)
                     {
                         return Some(if root {
                             (
@@ -406,6 +502,29 @@ impl<'a> Modules<'a> {
             }
             _ => None,
         }
+    }
+
+    pub(super) fn python_origin(
+        &self,
+        path: &str,
+        module: &str,
+        name: &str,
+    ) -> Option<(&'a str, &str)> {
+        let (mut i, ..) = self.resolve(path, module)?;
+        let mut member = name;
+        for _ in 0..8 {
+            let (to, original) = self.python_exports.get(&i)?.get(member)?.as_ref()?;
+            if !self
+                .python_exports
+                .get(to)
+                .is_some_and(|exports| exports.contains_key(original))
+            {
+                return Some((self.path(*to), original));
+            }
+            i = *to;
+            member = original;
+        }
+        None
     }
 
     pub(super) fn local_export(&self, i: usize, name: &str) -> Option<&str> {

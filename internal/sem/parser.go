@@ -3919,6 +3919,9 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
+	if canonical, ok := rustSourceExtensions[ext]; ok && rustExtensions() != nil {
+		ext = canonical
+	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true
 	}

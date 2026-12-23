@@ -179,6 +179,24 @@ impl Calls<'_> {
                 continue;
             }
             let tail = pieces.collect::<Vec<_>>().join(".");
+            if tail.is_empty() {
+                if let Some(target) = self.python_forwarded(bound, name) {
+                    let mut r = resolved_call(
+                        from,
+                        target,
+                        0.86,
+                        "direct call expression resolved through import path",
+                        "module",
+                        "import_resolved",
+                    );
+                    if is_type(target) {
+                        r.kind = "CONSTRUCTS".into();
+                    }
+                    evidence(&mut r, from, "call_site", name);
+                    emit(r);
+                    continue;
+                }
+            }
             let group = groups.entry(name).or_default();
             let bases = if tail.is_empty() {
                 &bound.raw

@@ -911,7 +911,19 @@ impl<'a> LexicalScopes<'a> {
                                 }
                                 hidden.push((text(src, id), scope, Some(child.start())));
                             } else {
+                                let first = hidden.len();
                                 bindings(src, name, scope, &mut hidden);
+                                if name.is_some_and(|n| n.ty() == b"object_pattern")
+                                    && child
+                                        .field(b"value")
+                                        .is_some_and(|v| v.ty() == b"await_expression")
+                                {
+                                    // Retain the declaration offset so a destructured
+                                    // import can resolve only in its lexical scope.
+                                    for (_, _, decl) in &mut hidden[first..] {
+                                        *decl = Some(child.start());
+                                    }
+                                }
                             }
                             if ref_scope.is_some_and(|body| scope.0 < 0 || scope == body) {
                                 if let Some(id) = name.filter(|id| id.ty() == b"identifier") {
@@ -1052,8 +1064,11 @@ impl Scan {
         let masked = if flow {
             Some(super::flow::mask(src))
         } else {
-            (file.language == "Vue" || file.path.ends_with(".ts"))
-                .then(|| super::mask::typescript(src, false))
+            (file.language == "Vue"
+                || file.path.ends_with(".ts")
+                || file.path.ends_with(".mts")
+                || file.path.ends_with(".cts"))
+            .then(|| super::mask::typescript(src, false))
         };
         parser.parse(masked.as_deref().unwrap_or(src))
     }

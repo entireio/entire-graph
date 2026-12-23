@@ -16,7 +16,12 @@ impl Registry {
             .files
             .iter()
             .enumerate()
-            .filter_map(|(i, f)| f.path.strip_suffix(".py").map(|path| (path, i)))
+            .filter_map(|(i, f)| {
+                f.path
+                    .strip_suffix(".py")
+                    .or_else(|| f.path.strip_suffix(".pyi"))
+                    .map(|path| (path, i))
+            })
             .collect();
         if paths.is_empty() {
             return result;

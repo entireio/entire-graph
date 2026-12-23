@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -190,7 +191,101 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
 			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			const use = "file:dispatch/other/use.go"
+			const factory = "Go:dispatch/other/use.go:function:Factory"
+			const run = "Python:main.py:function:run"
+			expected := []providerEdge{
+				{"go", "IMPORTS", use, "external:import:example.org/dispatch", "name_only"},
+				{"rust", "IMPORTS", use, "file:dispatch/defaults.go", "import_resolved"},
+				{"rust", "CALLS", run, "Python:src/pkg/lib.py:function:read", "import_resolved"},
+			}
+			if profile == ProfileFull {
+				expected = append(expected,
+					providerEdge{"go", "CALLS", factory, "external:symbol:example.org/dispatch.NewPrimary", "import_external"},
+					providerEdge{"rust", "CALLS", factory, "Go:dispatch/worker.go:function:NewPrimary", "import_resolved"},
+					providerEdge{"go", "CALLS", run, "external:symbol:pkg.read", "import_external"},
+					providerEdge{"go", "CALLS", run, "external:symbol:src.pkg.read", "import_external"},
+				)
+			}
+			assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile}, expected...)
 		})
+	}
+}
+
+type providerEdge struct{ engine, kind, from, to, resolution string }
+
+func barrel(from, to string) providerEdge {
+	return providerEdge{"rust", "IMPORTS", "file:" + from, "file:" + to, "import_resolved"}
+}
+
+// Pin each intentional engine difference separately. Compare the remaining
+// ordered records byte for byte. For divergent fixtures, independently check
+// each summary's totals against all records received, including those edges.
+func assertRustSnapshotParity(t *testing.T, repo string, opts ProviderSnapshotOptions, changes ...providerEdge) {
+	t.Helper()
+	export := func(engine string) []byte {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		var b bytes.Buffer
+		encode := json.NewEncoder(&b).Encode
+		expected := map[providerEdge]bool{}
+		external := map[string]bool{}
+		if opts.Profile != ProfileSyntaxOnly {
+			for _, edge := range changes {
+				if edge.engine != engine {
+					continue
+				}
+				expected[edge] = true
+				if strings.HasPrefix(edge.to, "external:") {
+					external[edge.to] = true
+				}
+			}
+		}
+		counts := map[string]int{}
+		total := 0
+		key := "local/" + filepath.Base(repo) + ":"
+		if err := StreamSnapshot(t.Context(), repo, "test", opts, func(record any) error {
+			if len(changes) == 0 || opts.Profile == ProfileSyntaxOnly {
+				return encode(record)
+			}
+			switch r := record.(type) {
+			case RelationRecord:
+				counts[r.Type]++
+				total++
+				edge := providerEdge{engine, r.Type, strings.TrimPrefix(r.FromID, key), strings.TrimPrefix(r.ToID, key), r.Resolution}
+				if expected[edge] {
+					delete(expected, edge)
+					return nil
+				}
+			case ExternalRecord:
+				if external[r.ID] {
+					delete(external, r.ID)
+					return nil
+				}
+			case SnapshotSummary:
+				if r.Stats.Relations != total || !maps.Equal(r.Completeness.Relations, counts) {
+					t.Errorf("%s totals disagree with the stream: %+v, %v vs %d, %v", engine, r.Stats, r.Completeness.Relations, total, counts)
+				}
+				// Compare all fields except the two counts checked above.
+				r.Stats.Relations = 0
+				r.Completeness.Relations = nil
+				return encode(r)
+			}
+			return encode(record)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(expected) != 0 || len(external) != 0 {
+			t.Errorf("%s missing expected edges %v or endpoints %v", engine, expected, external)
+		}
+		return b.Bytes()
+	}
+	want, got := export("go"), export("rust")
+	if !bytes.Equal(want, got) {
+		i := 0
+		for i < min(len(want), len(got)) && want[i] == got[i] {
+			i++
+		}
+		t.Errorf("snapshot byte %d differs\nGo: %s\nRust: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
 	}
 }
 

@@ -59,6 +59,29 @@ pub fn mask(source: &str) -> String {
 }
 
 impl Calls<'_> {
+    // "import pkg; pkg.api()" and "from pkg import api; api()" must
+    // follow the same initializer chain. Do not guess across shadowed imports.
+    pub(super) fn python_forwarded<'a>(
+        &'a self,
+        bound: &imports::Binding<'_>,
+        name: &str,
+    ) -> Option<&'a Symbol> {
+        let [module] = bound.raw.as_slice() else {
+            return None;
+        };
+        let (path, original) = self
+            .modules
+            .python_origin(&self.source.path, module, name)?;
+        let mut targets = self
+            .global
+            .get(original)?
+            .iter()
+            .copied()
+            .filter(|s| s.file_path == path && s.kind != "method" && !s.local);
+        let target = targets.next()?;
+        targets.next().is_none().then_some(target)
+    }
+
     /// Dotted module calls use a strict match, independent of the bare-name
     /// matcher. A matching module may be a file or a package initializer.
     pub fn dotted(&self, from: &Symbol, source: &str, emit: &mut dyn FnMut(Relation)) {
@@ -78,6 +101,23 @@ impl Calls<'_> {
                 continue;
             }
             let tail = pieces.collect::<Vec<_>>().join("/");
+            if tail.is_empty() {
+                if let Some(target) = self.python_forwarded(bound, name) {
+                    let mut r = resolved_call(
+                        from,
+                        target,
+                        0.86,
+                        "direct call expression resolved through import path",
+                        "module",
+                        "import_resolved",
+                    );
+                    if is_type(target) {
+                        r.kind = "CONSTRUCTS".into();
+                    }
+                    emit(r);
+                    continue;
+                }
+            }
             // os.path delegates to these local stdlib modules. Do not
             // turn those fallback hints into external imports.
             if bound.raw.iter().any(|module| {
@@ -95,9 +135,8 @@ impl Calls<'_> {
             if tail.is_empty() && bound.raw.iter().all(|s| s.trim_start_matches('.') == alias) {
                 continue;
             }
-            // A single selector after "from pkg import member" targets
-            // pkg, even if pkg/member.py also exists. Longer chains use
-            // the verified submodule as their base.
+            // A verified submodule is already the raw target of a single
+            // selector. Longer chains use the imported module root.
             let bases = if tail.is_empty() {
                 &bound.raw
             } else {

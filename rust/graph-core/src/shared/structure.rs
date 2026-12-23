@@ -205,7 +205,8 @@ impl Index {
                         }
                     })
             }
-            b".ts" | b".tsx" | b".js" | b".jsx" | b".vue" => {
+            b".ts" | b".tsx" | b".js" | b".jsx" | b".vue" | b".mts" | b".cts" | b".mjs"
+            | b".cjs" => {
                 if !spec.starts_with(b"./") && !spec.starts_with(b"../") {
                     return None;
                 }
@@ -221,15 +222,27 @@ impl Index {
                             return find(&[stem, b".ts"].concat())
                                 .or_else(|| find(&[stem, b".tsx"].concat()))
                         }
+                        b".mjs" => return find(&[stem, b".mts"].concat()),
+                        b".cjs" => return find(&[stem, b".cts"].concat()),
                         b".jsx" => return find(&[stem, b".tsx"].concat()),
-                        b".ts" | b".tsx" | b".vue" => return None,
+                        b".ts" | b".tsx" | b".vue" | b".mts" | b".cts" => return None,
                         _ if base.starts_with(b"../") || base == b".." => return None,
                         // Other suffixes may be part of the stem, e.g. foo.shared.ts.
                         _ => {}
                     }
                 }
                 for prefix in [base.clone(), join(&base, b"index")] {
-                    for suffix in [b".ts".as_slice(), b".tsx", b".js", b".jsx", b".vue"] {
+                    for suffix in [
+                        b".ts".as_slice(),
+                        b".tsx",
+                        b".js",
+                        b".jsx",
+                        b".vue",
+                        b".mts",
+                        b".cts",
+                        b".mjs",
+                        b".cjs",
+                    ] {
                         if let Some(i) = find(&[prefix.as_slice(), suffix].concat()) {
                             return Some(i);
                         }
@@ -237,7 +250,7 @@ impl Index {
                 }
                 None
             }
-            b".py" if spec.starts_with(b".") => {
+            b".py" | b".pyi" if spec.starts_with(b".") => {
                 let dots = spec.iter().take_while(|&&b| b == b'.').count();
                 let mut parent = dir;
                 for _ in 1..dots {
@@ -252,6 +265,8 @@ impl Index {
                 let base = join(parent, &module);
                 find(&[base.as_slice(), b".py"].concat())
                     .or_else(|| find(&join(&base, b"__init__.py")))
+                    .or_else(|| find(&[base.as_slice(), b".pyi"].concat()))
+                    .or_else(|| find(&join(&base, b"__init__.pyi")))
             }
             _ => None,
         }

@@ -1013,6 +1013,9 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	for ext, spec := range treeSitterLanguages {
 		specs[ext] = spec
 	}
+	for ext, canonical := range rustExtensions() {
+		specs[ext] = treeSitterLanguages[canonical]
+	}
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
