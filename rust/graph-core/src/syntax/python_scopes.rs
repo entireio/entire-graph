@@ -15,7 +15,10 @@ pub(crate) struct AttributeCall {
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
-    imported_receivers: HashMap<String, HashSet<(String, String)>>,
+    // Owner and absolute opening parenthesis identify a selector even
+    // when the same name is rebound between two calls in one function.
+    imported_receivers: HashMap<String, HashMap<usize, usize>>,
+    receiver_imports: Vec<(String, String)>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
@@ -118,17 +121,27 @@ impl Scopes {
             }
         }
         state.attribute_calls = walker.attribute_calls();
-        for &(frame, receiver, method, at) in &walker.selectors {
-            if walker.lookup(frame, receiver, at).0.is_some() {
+        // A long import path may be used by many selectors. Keep one
+        // owned copy of a binding, not both strings at every call site.
+        let mut imports = HashMap::new();
+        for &(frame, receiver, at, open) in &walker.selectors {
+            if let Some((member, module)) = walker.lookup(frame, receiver, at, true).0 {
+                let binding = imports.entry((member, module)).or_insert_with(|| {
+                    let id = state.receiver_imports.len();
+                    state
+                        .receiver_imports
+                        .push((member.to_owned(), module.to_owned()));
+                    id
+                });
                 state
                     .imported_receivers
                     .entry(walker.frames[frame].owner.to_owned())
                     .or_default()
-                    .insert((receiver.to_owned(), method.to_owned()));
+                    .insert(open, *binding);
             }
         }
         for (frame, name, pos) in &walker.calls {
-            let (binding, generic) = walker.lookup(*frame, name, *pos);
+            let (binding, generic) = walker.lookup(*frame, name, *pos, false);
             let owner = walker.frames[*frame].owner;
             // A name can be called several times with different bindings. One
             // unshadowed site is enough to allow ordinary workspace resolution.
@@ -163,10 +176,10 @@ impl Scopes {
                 || !self.targets(Some(s), name).is_empty())
     }
 
-    pub(crate) fn imported_receiver(&self, owner: &str, receiver: &str, method: &str) -> bool {
-        self.imported_receivers
-            .get(owner)
-            .is_some_and(|set| set.contains(&(receiver.to_owned(), method.to_owned())))
+    pub(crate) fn imported_receiver(&self, owner: &str, open: usize) -> Option<(&str, &str)> {
+        let id = self.imported_receivers.get(owner)?.get(&open)?;
+        let (member, module) = &self.receiver_imports[*id];
+        Some((member, module))
     }
     pub(crate) fn generic_allowed(&self, from: Option<&Symbol>, local: &str) -> bool {
         self.generic
@@ -199,6 +212,7 @@ type Imported<'a> = (&'a str, &'a str);
 enum Binding<'a> {
     Class,
     Import(Imported<'a>),
+    Module(&'a str),
     Other,
 }
 
@@ -223,14 +237,20 @@ struct Walker<'a> {
     symbols: &'a [Symbol],
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
-    selectors: Vec<(usize, &'a str, &'a str, usize)>,
+    selectors: Vec<(usize, &'a str, usize, usize)>,
 }
 
 impl<'a> Walker<'a> {
     fn text(&self, n: Node) -> &'a str {
         &self.source[n.start()..n.end()]
     }
-    fn lookup(&self, mut i: usize, name: &str, pos: usize) -> (Option<Imported<'a>>, bool) {
+    fn lookup(
+        &self,
+        mut i: usize,
+        name: &str,
+        pos: usize,
+        receiver: bool,
+    ) -> (Option<Imported<'a>>, bool) {
         let mut hidden = None;
         loop {
             let frame = &self.frames[i];
@@ -242,7 +262,8 @@ impl<'a> Walker<'a> {
                         return match binding {
                             Binding::Class => (None, true),
                             Binding::Import(member) => (Some(member), member.0 == name),
-                            Binding::Other => (None, frame.owner.is_empty()),
+                            Binding::Module(module) if receiver => (Some(("", module)), false),
+                            Binding::Module(_) | Binding::Other => (None, frame.owner.is_empty()),
                         };
                     }
                 }
@@ -356,8 +377,10 @@ impl<'a> Walker<'a> {
                 frame,
                 local,
                 node.start(),
-                node.field(b"module_name")
-                    .map_or(Binding::Other, |m| Binding::Import((name, self.text(m)))),
+                node.field(b"module_name").map_or(
+                    Binding::Module(if alias.is_some() { name } else { local }),
+                    |m| Binding::Import((name, self.text(m))),
+                ),
             );
         }
     }
@@ -391,7 +414,7 @@ impl<'a> Walker<'a> {
                 if module_bindings > 1 {
                     return None;
                 }
-                let (imported, generic) = self.lookup(scope, name, node.start());
+                let (imported, generic) = self.lookup(scope, name, node.start(), false);
                 if let Some(binding) = imported {
                     return Some(binding);
                 }
@@ -626,16 +649,12 @@ impl<'a> Walker<'a> {
                         self.calls.push((scope, self.text(f), f.start()));
                     } else if let Some(f) = n.field(b"function").filter(|f| f.ty() == b"attribute")
                     {
-                        if let (Some(obj), Some(method)) = (
+                        if let (Some(obj), Some(args)) = (
                             f.field(b"object").filter(|o| o.ty() == b"identifier"),
-                            f.field(b"attribute"),
+                            n.field(b"arguments"),
                         ) {
-                            self.selectors.push((
-                                scope,
-                                self.text(obj),
-                                self.text(method),
-                                obj.start(),
-                            ));
+                            self.selectors
+                                .push((scope, self.text(obj), obj.start(), args.start()));
                         }
                     }
                 }

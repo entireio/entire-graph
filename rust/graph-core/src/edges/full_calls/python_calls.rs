@@ -9,6 +9,7 @@ impl Calls<'_> {
         index: &Index<'_>,
         from: Option<&Symbol>,
         block: &str,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
         // Keep the CONSTRUCTS edge on the subclass. The code that actually
@@ -110,7 +111,7 @@ impl Calls<'_> {
         if let Some(from) = from.filter(|_| {
             !self.bindings.is_empty() && extension(&self.source.path).eq_ignore_ascii_case("py")
         }) {
-            self.python_selectors(index, from, &block, emit);
+            self.python_selectors(index, from, &block, offset, emit);
         }
     }
 
@@ -189,6 +190,7 @@ impl Calls<'_> {
         index: &Index<'_>,
         from: &Symbol,
         block: &str,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
         let mut groups = BTreeMap::<&str, Vec<(String, bool)>>::new();
@@ -207,15 +209,27 @@ impl Calls<'_> {
             }
             let tail = pieces.collect::<Vec<_>>().join(".");
             let group = groups.entry(name).or_default();
-            let bases = if tail.is_empty() {
-                &bound.raw
-            } else {
+            let scoped;
+            let bases: &[String] = if !tail.is_empty() {
                 &bound.python_modules
+            } else if self.python_object_name(index, alias) {
+                let open = offset + c.get(0).unwrap().end() - 1;
+                let Some(("", module)) = self
+                    .py
+                    .as_ref()
+                    .and_then(|py| py.imported_receiver(&from.id, open))
+                else {
+                    continue;
+                };
+                scoped = [module.to_owned()];
+                &scoped
+            } else {
+                &bound.raw
             };
             for module in bases {
                 let target = if !tail.is_empty() {
                     format!("{module}.{tail}")
-                } else if module == alias {
+                } else if module == alias && !self.python_object_name(index, alias) {
                     continue;
                 } else if module == "os" && alias == "path" {
                     "os.path".to_owned()

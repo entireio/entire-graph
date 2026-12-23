@@ -165,6 +165,26 @@ impl<'a> Declarations<'a> {
     }
 }
 
+// Python package siblings are distinct modules even when their classes
+// and exports have the same names. Relative imports resolve at the importer.
+fn python_module<'a>(from: &'a str, module: &str) -> impl Fn(&str) -> bool + 'a {
+    let relative = module
+        .starts_with('.')
+        .then(|| imports::Binding::python(module, ""));
+    let suffix = module.replace('.', "/");
+    move |path| {
+        if let Some(binding) = &relative {
+            return binding.matches(from, path);
+        }
+        let base = stem(path);
+        let base = base.strip_suffix("/__init__").unwrap_or(base);
+        base == suffix
+            || base
+                .strip_suffix(&suffix)
+                .is_some_and(|prefix| prefix.ends_with('/'))
+    }
+}
+
 impl<'a> Calls<'a> {
     // All exporting modules are scanned before call resolution, including
     // those later in the inventory than the importer.
@@ -179,30 +199,14 @@ impl<'a> Calls<'a> {
 
     // The declaration must be unique within the imported module. An alias
     // refers to the exported spelling, not to a same-named local.
-    pub(super) fn singleton<'s>(
+    pub(super) fn js_singleton<'s>(
         &self,
         idx: &'s Index<'_>,
         receiver: &str,
-    ) -> Option<(&'s str, &'s str, &'s str)> {
+    ) -> Option<(&'s str, &'s str)> {
         let binding = self.bindings.get(receiver)?;
         if binding.js_namespace || binding.js_whole_require {
             return None;
-        }
-        if self.source.language == "Python" {
-            let name = binding
-                .python_aliases
-                .first()
-                .map_or(receiver, |(_, member)| member);
-            let mut globals = idx
-                .declared
-                .python_globals
-                .get(name)?
-                .iter()
-                .filter(|(path, _, _)| binding.matches(&self.source.path, path));
-            return match (globals.next(), globals.next()) {
-                (Some((path, ty, module)), None) => Some((ty, path, module)),
-                _ => None,
-            };
         }
         let name = binding
             .js_export_key
@@ -216,9 +220,65 @@ impl<'a> Calls<'a> {
             .iter()
             .filter(|(path, _)| binding.matches_call(&self.source.path, path));
         match (declarations.next(), declarations.next()) {
-            (Some((path, ty)), None) => Some((ty, path, "")),
+            (Some((path, ty)), None) => Some((ty, path)),
             _ => None,
         }
+    }
+
+    pub(in crate::edges::full_calls) fn python_singleton<'s>(
+        &self,
+        idx: &'s Index<'_>,
+        member: &str,
+        module: &str,
+    ) -> Option<(&'s str, &'s str, &'s str)> {
+        let candidates = idx.declared.python_globals.get(member)?;
+        let matches = python_module(&self.source.path, module);
+        let mut globals = candidates.iter().filter(|(path, _, _)| matches(path));
+        match (globals.next(), globals.next()) {
+            (Some((path, ty, module)), None) => Some((ty, path, module)),
+            _ => None,
+        }
+    }
+
+    pub(in crate::edges::full_calls) fn python_object_name(
+        &self,
+        idx: &Index<'_>,
+        receiver: &str,
+    ) -> bool {
+        let Some(binding) = self.bindings.get(receiver) else {
+            return false;
+        };
+        *binding.python_has_object.get_or_init(|| {
+            binding
+                .raw
+                .iter()
+                .any(|spec| self.python_singleton(idx, receiver, spec).is_some())
+                || binding
+                    .python_aliases
+                    .iter()
+                    .any(|(spec, member)| self.python_singleton(idx, member, spec).is_some())
+        })
+    }
+
+    pub(super) fn python_imported_class(
+        &self,
+        idx: &Index<'a>,
+        from: &Symbol,
+        member: &str,
+        module: &str,
+        method: &str,
+    ) -> Option<&'a Symbol> {
+        if member.is_empty() || self.python_singleton(idx, member, module).is_some() {
+            return None;
+        }
+        let matches = python_module(&from.file_path, module);
+        let mut classes = self.named(member).filter(|s| {
+            s.kind == "class" && !s.local && s.container_id.is_empty() && matches(&s.file_path)
+        });
+        let (Some(class), None) = (classes.next(), classes.next()) else {
+            return None;
+        };
+        idx.lookup(&class.id, method).map(|(to, _)| to)
     }
 
     pub(super) fn trait_method(
@@ -344,6 +404,7 @@ impl<'a> Calls<'a> {
         idx: &Index<'_>,
         from: &Symbol,
         block: &str,
+        offset: usize,
         vars: &mut Variables,
         emit: &mut dyn FnMut(Relation),
     ) {
@@ -590,18 +651,10 @@ impl<'a> Calls<'a> {
                 {
                     continue;
                 }
-                if lang == "Python"
-                    && !self
-                        .py
-                        .as_ref()
-                        .is_some_and(|py| py.imported_receiver(&from.id, &c[1], &c[2]))
-                {
-                    continue;
-                }
-                let Some((ty, path, module)) = self.singleton(idx, &c[1]) else {
-                    continue;
-                };
                 if lang == "JavaScript" {
+                    let Some((ty, path)) = self.js_singleton(idx, &c[1]) else {
+                        continue;
+                    };
                     let at = from.source_start_byte + c.get(1).unwrap().start();
                     if ty.is_empty()
                         || self
@@ -629,29 +682,35 @@ impl<'a> Calls<'a> {
                     }
                     continue;
                 }
+                let open = offset + c.get(0).unwrap().end() - 1;
+                let Some((member, spec)) = self
+                    .py
+                    .as_ref()
+                    .and_then(|py| py.imported_receiver(&from.id, open))
+                else {
+                    continue;
+                };
+                let Some((ty, path, module)) = self.python_singleton(idx, member, spec) else {
+                    continue;
+                };
                 // A Python instance can have a shadowed or unbound constructor.
                 if ty.is_empty() {
                     continue;
                 }
-                if !module.is_empty() {
-                    let imported = imports::Binding::python(module, ty);
-                    let mut targets = self.named(ty).filter(|s| {
-                        s.language == "Python"
-                            && is_type(s)
-                            && !s.local
-                            && s.container_id.is_empty()
-                            && imported.matches(path, &s.file_path)
-                    });
-                    if let (Some(target), None) = (targets.next(), targets.next()) {
-                        send(&target.id, &c[2], c[0].trim_end_matches('('));
-                    }
-                    continue;
-                }
-                let mut local = self.named(ty).filter(|s| {
-                    s.file_path == path && is_type(s) && !s.local && s.container_id.is_empty()
+                let imported = python_module(path, module);
+                let mut targets = self.named(ty).filter(|s| {
+                    s.language == "Python"
+                        && is_type(s)
+                        && !s.local
+                        && s.container_id.is_empty()
+                        && if module.is_empty() {
+                            s.file_path == path
+                        } else {
+                            imported(&s.file_path)
+                        }
                 });
-                if let (Some(t), None) = (local.next(), local.next()) {
-                    send(&t.id, &c[2], c[0].trim_end_matches('('))
+                if let (Some(target), None) = (targets.next(), targets.next()) {
+                    send(&target.id, &c[2], c[0].trim_end_matches('('));
                 }
             }
         }

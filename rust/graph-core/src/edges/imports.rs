@@ -20,6 +20,9 @@ pub struct Binding<'a> {
     // Preserve renamed members for parse recovery, when the AST cannot
     // provide lexical import contexts. An empty member is a module object.
     pub(super) python_aliases: Vec<(String, String)>,
+    // Whether any import for this local names an exported instance.
+    // The actual binding is still selected separately at every call.
+    pub(super) python_has_object: std::sync::OnceLock<bool>,
     pub(super) resolved: HashSet<&'a str>,
     pub(super) missing_alias: bool,
 }

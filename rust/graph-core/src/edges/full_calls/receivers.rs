@@ -195,7 +195,7 @@ impl<'a> Calls<'a> {
         idx: &Index<'_>,
         from: &Symbol,
         block: &str,
-        _offset: usize,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
         if is_type(from)
@@ -240,10 +240,11 @@ impl<'a> Calls<'a> {
         if matches!(from.language.as_str(), "Kotlin" | "C#") {
             self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
-        self.declared_calls(idx, from, &stripped, &mut vars, emit);
+        self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
         let mut seen = HashSet::new();
         let mut calls = Vec::new();
         let javascript = from.language == "JavaScript";
+        let python = from.language == "Python";
         let pattern = if javascript {
             js_receiver_calls()
         } else if from.language == "C++"
@@ -323,13 +324,47 @@ impl<'a> Calls<'a> {
             }
             let receiver = variables::receiver_name(&from.language, raw.as_str());
             let method = c.get(2).unwrap().as_str();
+            let open = c.get(0).unwrap().end() - 1;
+            if python && self.python_object_name(idx, receiver) {
+                // Never use the merged module fallback for a name that
+                // denotes an object in another scope. Module calls are
+                // handled by python_selectors, instances by declared_calls.
+                if let Some((member, module)) = self
+                    .py
+                    .as_ref()
+                    .and_then(|py| py.imported_receiver(&from.id, offset + open))
+                {
+                    if let Some(to) = self
+                        .python_imported_class(idx, from, member, module, method)
+                        .filter(|s| s.id != from.id)
+                    {
+                        let site = Site {
+                            receiver,
+                            method,
+                            arg_open: Some(open),
+                            resolved: true,
+                        };
+                        emit(site.call(
+                            from,
+                            to,
+                            0.84,
+                            "receiver call resolved through imported module path",
+                            "import_resolved",
+                        ));
+                    }
+                    continue;
+                }
+                if !vars.methods.contains_key(receiver) {
+                    continue;
+                }
+            }
             if !receiver.is_empty()
                 && (vars.shadows.contains_key(receiver) || seen.insert((receiver, method)))
             {
                 calls.push(Site {
                     receiver,
                     method,
-                    arg_open: Some(c.get(0).unwrap().end() - 1),
+                    arg_open: Some(open),
                     resolved: false,
                 });
             }
@@ -439,6 +474,13 @@ impl<'a> Calls<'a> {
         // Qualified calls take precedence over inferred types, including for
         // static methods whose receiver also names a type.
         for call in &mut calls {
+            if from.language == "C++"
+                && call
+                    .arg_open
+                    .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
+            {
+                continue;
+            }
             let qualified = call.detail();
             let candidates = self.named(call.method).filter(|s| {
                 s.kind == "method"
@@ -735,8 +777,8 @@ impl<'a> Calls<'a> {
             };
             // An imported object is not a namespace. Only methods on its
             // constructed type are candidates, even for unresolved calls.
-            if matches!(from.language.as_str(), "JavaScript" | "Python")
-                && self.singleton(idx, call.receiver).is_some()
+            if javascript && self.js_singleton(idx, call.receiver).is_some()
+                || python && self.python_object_name(idx, call.receiver)
             {
                 continue;
             }

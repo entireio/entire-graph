@@ -90,7 +90,7 @@ impl Calls<'_> {
         index: Option<&Index<'_>>,
         from: Option<&Symbol>,
         block: &str,
-        _offset: usize,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
         let Some(index) = index else {
@@ -101,7 +101,7 @@ impl Calls<'_> {
             return self.scan(from, block, emit);
         }
         if lang == "Python" {
-            self.python_calls(index, from, block, emit);
+            self.python_calls(index, from, block, offset, emit);
         } else {
             self.direct(from, block, emit);
         }

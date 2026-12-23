@@ -450,6 +450,124 @@ class Job {
 }
 
 #[test]
+fn python_singleton_uses_the_import_at_the_call_site() {
+    check("Python", &[
+        ("worker.py", "class Client:\n    def hit(self): pass\n"),
+        ("api.py", "from worker import Client\nclient = Client()\n"),
+        ("other.py", "class Wrong:\n    def hit(self): pass\ndef make(): return Wrong()\nclient = make()\n"),
+        ("second.py", "class Second:\n    def hit(self): pass\nclient = Second()\nbackup = Second()\n"),
+        ("use.py", r#"
+def first():
+    from api import client
+    client.hit()
+def other_unknown():
+    from other import client
+    client.hit()
+def second():
+    from second import client
+    client.hit()
+def aliased():
+    from api import client as local
+    local.hit()
+def different():
+    from second import backup as local
+    local.hit()
+def changed():
+    from api import client
+    client.hit()
+    from second import client
+    client.hit()
+def parameter_unknown(client):
+    client.hit()
+def shadow_unknown():
+    from api import client
+    client = make()
+    client.hit()
+def loop_unknown(items):
+    from api import client
+    for client in items:
+        client.hit()
+"#),
+    ], &[("first", "Client.hit"), ("second", "Second.hit"), ("aliased", "Client.hit"),
+        ("different", "Second.hit"), ("changed", "Client.hit"), ("changed", "Second.hit")]);
+}
+
+#[test]
+fn python_singleton_does_not_borrow_a_sibling_module_or_class_alias() {
+    let sources = [
+        (
+            "api.py",
+            "class Worker:\n    def hit(self): pass\nclient = Worker()\n",
+        ),
+        ("tools.py", "def hit(): pass\n"),
+        (
+            "other.py",
+            "class Other:\n    @staticmethod\n    def hit(): pass\n",
+        ),
+        (
+            "use.py",
+            r#"
+def object_call():
+    from api import client
+    client.hit()
+def class_call():
+    from other import Other as client
+    client.hit()
+def module_call():
+    import tools as client
+    client.hit()
+"#,
+        ),
+    ];
+    check("Python", &sources, &[("object_call", "Worker.hit")]);
+    check_resolution(
+        "Python",
+        &sources,
+        &[("class_call", "Other.hit"), ("module_call", "hit")],
+        "import_resolved",
+    );
+}
+
+#[test]
+fn python_singleton_distinguishes_dotted_sibling_modules() {
+    check(
+        "Python",
+        &[
+            (
+                "pkg/api.py",
+                "class Client:\n    def hit(self): pass\nclient = Client()\n",
+            ),
+            (
+                "pkg/other.py",
+                "class Second:\n    def hit(self): pass\nclient = Second()\n",
+            ),
+            (
+                "pkg/use.py",
+                r#"
+from pkg.api import client
+def first():
+    client.hit()
+def second():
+    from pkg.other import client
+    client.hit()
+def relative():
+    from .other import client
+    client.hit()
+def again():
+    client.hit()
+"#,
+            ),
+        ],
+        &[
+            ("first", "Client.hit"),
+            ("second", "Second.hit"),
+            ("relative", "Second.hit"),
+            ("again", "Client.hit"),
+        ],
+    );
+}
+
+#[test]
 fn python_singleton_import_alias_belongs_to_exporter() {
     check(
         "Python",
@@ -1286,6 +1404,53 @@ class Job {
         ("api.py", "class Client:\n    def hit(self): pass\nclient = Client()\n"),
         ("use.py", "from api import client\ndef run(): client.hit()\ndef nested_unknown(obj): obj.client.hit()\n"),
     ], &[("run", "Client.hit")]);
+}
+
+#[test]
+fn cpp_externs_respect_auto_and_nested_local_receivers() {
+    check(
+        "C++",
+        &[(
+            "scope.cpp",
+            r#"
+class Worker { public: void hit(){} void done(){} };
+class Wrong { public: void hit(){} void done(){} };
+extern Worker client;
+void plain(){ client.hit(); }
+void alias_unknown(Wrong& replacement){ auto client = replacement; client.hit(); }
+void ref_unknown(Wrong& replacement){ const auto& client = replacement; client.hit(); }
+void ptr_unknown(Wrong* replacement){ auto *client = replacement; client->hit(); }
+void const_unknown(Wrong& replacement){ auto const& client = replacement; client.hit(); }
+void decltype_unknown(Wrong& replacement){ decltype(auto) client = replacement; client.hit(); }
+void loop_unknown(Wrong *items){ for (auto& client : items) { client.hit(); } }
+void after_loop(Wrong *items){ for (auto& client : items) { } client.hit(); }
+void condition_unknown(Wrong *replacement){ if (auto client = replacement) { client->hit(); } }
+void lambda_unknown(){ auto consume = [](auto& client){ client.hit(); }; }
+void nested(Wrong& replacement){ { auto client = replacement; client.hit(); } client.done(); }
+void restored(Wrong& replacement){ { auto client = replacement; } client.hit(); }
+void before(Wrong& replacement){ client.hit(); { auto client = replacement; } }
+void typed(){ { Wrong client; client.hit(); } client.done(); }
+void constructor(){ { auto client = Wrong{}; client.hit(); } client.done(); }
+void explicit_global(Wrong& replacement){ auto client = replacement; ::client.hit(); }
+void typed_sibling(){ { Wrong client; } { client.hit(); } }
+void masked(){ /* auto client = replacement; */ client.hit(); }
+"#,
+        )],
+        &[
+            ("plain", "Worker.hit"),
+            ("after_loop", "Worker.hit"),
+            ("nested", "Worker.done"),
+            ("restored", "Worker.hit"),
+            ("before", "Worker.hit"),
+            ("typed", "Wrong.hit"),
+            ("typed", "Worker.done"),
+            ("constructor", "Wrong.hit"),
+            ("constructor", "Worker.done"),
+            ("explicit_global", "Worker.hit"),
+            ("typed_sibling", "Worker.hit"),
+            ("masked", "Worker.hit"),
+        ],
+    );
 }
 
 #[test]

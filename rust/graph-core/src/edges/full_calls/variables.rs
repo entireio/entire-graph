@@ -140,7 +140,11 @@ impl Variables {
             {
                 methods.insert(c[2].into(), (c[1].into(), Source::Parameter));
             }
-            shadows = super::super::full_c::cpp_locals(block, &mut methods);
+            shadows = super::super::full_c::cpp_locals(
+                block,
+                &mut methods,
+                index.properties.contains_key(from.file_path.as_str()),
+            );
         }
         if from.language == "Objective-C" {
             for c in re!(r":\s*\(\s*([A-Z]\w*)\s*\*\s*\)\s*(\w+)").captures_iter(&from.signature) {
@@ -228,6 +232,15 @@ impl Variables {
                 let factory=receiver_name(&from.language, &c[2]);
                 if factory=="new"||factory.as_bytes().first().is_some_and(u8::is_ascii_uppercase){continue}
                 if let Some(ty)=returns.get(factory).and_then(|v|v.first()){
+                    if from.language == "C++" {
+                        if let Some(shadow) = shadows.get_mut(name).and_then(|locals| locals.iter_mut().rev().find(|s| s.range.contains(&c.get(1).unwrap().start()))) {
+                            if shadow.ty.is_empty() && shadow.range.start == c.get(1).unwrap().start() {
+                                shadow.ty.clone_from(ty);
+                                shadow.source = Source::Factory;
+                            }
+                            continue;
+                        }
+                    }
                     methods.entry(name.into()).and_modify(|v|v.1=Source::Factory).or_insert((ty.clone(),Source::Factory));
                 }
             }

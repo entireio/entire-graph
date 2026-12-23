@@ -339,15 +339,25 @@ impl<'a> Index<'a> {
 pub(super) fn cpp_locals(
     block: &str,
     methods: &mut super::full_calls::variables::Types,
+    has_externs: bool,
 ) -> Shadows {
     use super::full_calls::variables::Source;
     let mut shadows = Shadows::new();
     let mut scopes = Vec::<Vec<(&str, usize)>>::new();
     let mut cursor = 0;
     let mut declared = HashMap::new();
-    let decl = re!(
-        r"(?m)(?:^|[;{}])[ \t]*(?:(?:const|constexpr|consteval|static|volatile|mutable|thread_local|inline|extern|register|struct|class|typename|unsigned|signed)[ \t]+)*(?:[A-Za-z_][A-Za-z_0-9]*[ \t]*::[ \t]*)*([A-Z][A-Za-z_0-9]*)(?:[ \t]*<[^<>;{}()]*>)?(?:[ \t]*[*&]+[ \t]*|[ \t]+)([A-Za-z_][A-Za-z_0-9]*)[ \t]*(?:;|\(|\{|=[^=])"
-    );
+    let decl = re!(r"(?mx)
+        (?: ^ | [;{}] ) \s*
+        (?:(?:const|constexpr|consteval|static|volatile|mutable|thread_local|inline|extern|register|struct|class|typename|unsigned|signed) \s+)*
+        (?:[A-Za-z_]\w* \s* :: \s*)*
+        (auto | decltype\s*\(\s*auto\s*\) | [A-Z][A-Za-z_0-9]*)
+        (?:\s* <[^<>;{}()]*>)? (?:\s+ (?:const|volatile))?
+        (?:\s* [*&]+ \s* | \s+) ([A-Za-z_][A-Za-z_0-9]*) \s*
+        (?: ; | \( | \{ | =[^=] )
+        | (?P<header> (?: \b(?:for|if|while|switch) | \] ) \s*
+          \( (?: [^(){}] | \([^(){}]*\) )* \) \s* (?: mutable \s*)? \{ )
+    ");
+    let constructor = re!(r"^\s*=\s*(?:new\s+)?(?:\w+::)*([A-Z]\w*)\s*[(\{]");
     // Restart at the delimiter so consecutive declarations keep their
     // original offsets in the same masked text used by the call scanner.
     let mut start = 0;
@@ -367,14 +377,55 @@ pub(super) fn cpp_locals(
     };
     while let Some(c) = decl.captures_at(block, start) {
         start = c.get(0).unwrap().end() - 1;
+        // Parameters and loop/condition variables belong to the
+        // following compound statement rather than the surrounding block.
+        if let Some(header) = c.name("header") {
+            if !has_externs {
+                continue;
+            }
+            advance(header.end(), &mut scopes, &mut shadows);
+            for param in re!(r"\bauto(?:\s+const)?(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)")
+                .captures_iter(header.as_str())
+            {
+                let name = param.get(1).unwrap();
+                let entries = shadows.entry(name.as_str().to_owned()).or_default();
+                scopes
+                    .last_mut()
+                    .unwrap()
+                    .push((name.as_str(), entries.len()));
+                entries.push(Shadow {
+                    range: header.start() + name.start()..block.len(),
+                    ty: String::new(),
+                    source: Source::Local,
+                });
+            }
+            continue;
+        }
         let ty = c.get(1).unwrap().as_str();
         let name = c.get(2).unwrap().as_str();
         let keyword = |word: &str| matches!(word, "NULL" | "TRUE" | "FALSE" | "return");
         if keyword(ty) || keyword(name) {
             continue;
         }
-        if matches!(methods.get(name), Some((_, Source::Parameter))) {
-            let pos = c.get(2).unwrap().start();
+        let parameter = matches!(methods.get(name), Some((_, Source::Parameter)));
+        let deduced = ty == "auto" || ty.starts_with("decltype");
+        if has_externs || parameter {
+            let id = c.get(2).unwrap();
+            let pos = id.start();
+            // A declaration wins over the extern even when deduction is
+            // unavailable. Only a direct constructor provides a known type.
+            let ty = if deduced {
+                constructor
+                    .captures(&block[id.end()..])
+                    .and_then(|c| c.get(1))
+                    .map_or("", |m| m.as_str())
+            } else {
+                ty
+            };
+            if !parameter {
+                // Remove any whole-body constructor guess for this local.
+                methods.remove(name);
+            }
             advance(pos, &mut scopes, &mut shadows);
             let entries = shadows.entry(name.to_owned()).or_default();
             if let Some(scope) = scopes.last_mut() {
@@ -385,6 +436,9 @@ pub(super) fn cpp_locals(
                 ty: ty.to_owned(),
                 source: Source::Local,
             });
+            continue;
+        }
+        if deduced {
             continue;
         }
         let value = declared.entry(name).or_insert(Some(ty));
@@ -500,7 +554,7 @@ mod tests {
         let mut methods = Types::new();
         methods.insert("ledger".into(), ("Ledger".into(), Source::Parameter));
         methods.insert("ptr".into(), ("acct".into(), Source::Local));
-        cpp_locals("if (x) { Account ledger; } Ledger a; Ledger b(seed); const Ledger c{arg}; acct::Ledger* ptr = new acct::Ledger(); Ledger tmp; Account tmp;", &mut methods);
+        cpp_locals("if (x) { Account ledger; } Ledger a; Ledger b(seed); const Ledger c{arg}; acct::Ledger* ptr = new acct::Ledger(); Ledger tmp; Account tmp;", &mut methods, false);
         for name in ["ledger", "a", "b", "c", "ptr"] {
             assert_eq!(methods[name].0, "Ledger");
         }
