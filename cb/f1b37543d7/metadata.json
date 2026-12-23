@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "cbf1b37543d7",
+  "strategy": "manual-commit",
+  "branch": "codex/3466-skip-report",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/skipped_paths_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/cb/f1b37543d7/0/metadata.json",
+      "transcript": "/cb/f1b37543d7/0/full.jsonl",
+      "compact_transcript": "/cb/f1b37543d7/0/transcript.jsonl",
+      "content_hash": "/cb/f1b37543d7/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 16747,
+    "cache_read_tokens": 5260759,
+    "output_tokens": 5609,
+    "api_call_count": 14
+  },
+  "redaction": {
+    "replacements": 9,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 7,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "c37d108e37e0425b4adf637aee418a499a663389"
+  ]
+}
