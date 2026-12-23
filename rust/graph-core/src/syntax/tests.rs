@@ -386,6 +386,7 @@ fn valid_syntax_keeps_declarations() {
         ("Dart", "void f() { final (a,b) = pair(1); print(a); }", &["f"]),
         ("Dart", "void f(Object x) { if (x case [int a, int b]) { print(a); } }", &["f"]),
         ("Dart", "String show(Object x) => switch (x) { int n => '$n', _ => '?' };", &["show"]),
+        ("C#", "class extension { extension(string s) { if (s != null) { } } }", &["extension"]),
         ("C#", "static class E { extension<T>(List<T> list) { public bool Empty() => list.Count == 0; } }", &["E", "E.Empty"]),
         ("C#", "public static class Extensions { extension(string text) { public int Size => text.Length; public int Count() => text.Length; } }", &["Extensions","Extensions.Size","Extensions.Count"]),
         ("Elixir", "defmodule K do\n def foo, do: 1\n defp bar do\n :ok\n end\n def echo x, do: x\n def inc(x) when is_integer(x), do: x+1\nend", &["K", "K.foo", "K.bar", "K.echo", "K.inc"]),
@@ -428,6 +429,10 @@ fn valid_syntax_does_not_hide_invalid_neighbors() {
             "CREATE PROC Bad AS BEGIN SELECT 1;\nGO\nCREATE PROC Good AS BEGIN SELECT 2; END;",
         ),
         ("Kotlin", "class K { val x = }"),
+        (
+            "Dart",
+            "Object f(Object x) => switch (x) { [int a int b] => 1, _ => 0 };",
+        ),
         ("Dart", "extension type Id(int value) { int get next => ; }"),
         ("Dart", "(int,int) pair() => (1, 2 +);"),
         ("Dart", "void f() { final (a b, c) = pair(); }"),

@@ -75,6 +75,17 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
         PATTERN_FIELD,
         r"^\s*(?:\w*:\s*)?(?:(?:var|final|int|double|num|String|bool|Object|[A-Z][\w.]*)\s+)?[\w$]+\s*$"
     );
+    let fields_valid = |value: &[u8]| {
+        let Some(open) = value.iter().position(|&b| matches!(b, b'(' | b'[')) else {
+            return true;
+        };
+        let fields = value[open + 1..value.len() - 1].trim_ascii();
+        fields
+            .strip_suffix(b",")
+            .unwrap_or(fields)
+            .split(|&b| b == b',')
+            .all(|field| PATTERN_FIELD.is_match(field))
+    };
     let code = crate::c::strip(out);
     for c in EXTENSION.captures_iter(&code) {
         let span = &mut out[c.get(1).unwrap().range()];
@@ -89,19 +100,8 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
         (&CASE, true, true),
     ] {
         for c in pat.captures_iter(&code) {
-            if check_fields {
-                let value = &c[1];
-                if let Some(open) = value.iter().position(|&b| matches!(b, b'(' | b'[')) {
-                    let fields = value[open + 1..value.len() - 1].trim_ascii();
-                    if !fields
-                        .strip_suffix(b",")
-                        .unwrap_or(fields)
-                        .split(|&b| b == b',')
-                        .all(|field| PATTERN_FIELD.is_match(field))
-                    {
-                        continue;
-                    }
-                }
+            if check_fields && !fields_valid(&c[1]) {
+                continue;
             }
             let span = &mut out[c.get(1).unwrap().range()];
             blank(span);
@@ -119,7 +119,11 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
         }
     }
     for c in SWITCH.captures_iter(&code) {
-        if !ARM.is_match(&c[1]) {
+        if !ARM.is_match(&c[1])
+            || ARM
+                .captures_iter(&c[1])
+                .any(|arm| !fields_valid(arm[1].strip_suffix(b"=>").unwrap().trim_ascii()))
+        {
             continue;
         }
         let start = c.get(0).unwrap().start();
@@ -557,7 +561,33 @@ pub(super) fn csharp(src: &[u8]) -> Vec<u8> {
         r"(?:^|[{};])\s*(extension(?:\s*<[^;{}()]+>)?\s*\(\s*[\w@.<>?,\[\]]+(?:\s+\w+)*\s*\)\s*(?:where\s+[^;{}]+)?)\{"
     );
     if src.windows(9).any(|w| w == b"extension") {
-        for cap in EXTENSION.captures_iter(&crate::c::strip(src)) {
+        // A constructor of a type literally named extension has the
+        // same spelling. Track the immediate containing declaration.
+        pattern!(
+            NAMED_EXTENSION,
+            r"\b(?:class|struct|record)\s+@?extension\b[^;{}]*\{"
+        );
+        let code = crate::c::strip(src);
+        let mut declarations = NAMED_EXTENSION
+            .find_iter(&code)
+            .map(|m| m.end() - 1)
+            .peekable();
+        let mut stack = Vec::new();
+        let mut at = 0;
+        for cap in EXTENSION.captures_iter(&code) {
+            while at < cap.get(1).unwrap().start() {
+                match code[at] {
+                    b'{' => stack.push(declarations.next_if_eq(&at).is_some()),
+                    b'}' => {
+                        stack.pop();
+                    }
+                    _ => {}
+                }
+                at += 1;
+            }
+            if stack.last() == Some(&true) {
+                continue;
+            }
             let header = &mut out[cap.get(1).unwrap().range()];
             blank(header);
             header[..7].copy_from_slice(b"class X");

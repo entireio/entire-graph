@@ -530,8 +530,21 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
         }
     };
     if lang == Language::Sql {
-        let (masked, mut ddl, invalid_hint) = sql::prepare(src);
-        let mut parsed = parse_masked(path, src, masked.into(), lang, grammar, 0, inline_vue);
+        let sql::Prepared {
+            masked,
+            mut ddl,
+            invalid_hint,
+            tree,
+        } = sql::prepare(src);
+        let mut parsed = parse_masked(
+            path,
+            src,
+            (masked.into(), tree),
+            lang,
+            grammar,
+            0,
+            inline_vue,
+        );
         if let Some(at) = invalid_hint.filter(|_| parsed.failures.is_empty()) {
             parsed.failures.push(diagnostic(
                 path,
@@ -563,14 +576,14 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
         Language::ObjectiveC => std::borrow::Cow::Owned(mask::objc(src)),
         _ => std::borrow::Cow::Borrowed(src),
     };
-    parse_masked(path, src, masked, lang, grammar, 0, inline_vue)
+    parse_masked(path, src, (masked, None), lang, grammar, 0, inline_vue)
 }
 
 pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
     parse_masked(
         path,
         src,
-        masked.into(),
+        (masked.into(), None),
         Language::Yaml,
         unsafe { tree_sitter_yaml() },
         0,
@@ -582,7 +595,7 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
     parse_masked(
         path,
         src,
-        masked.into(),
+        (masked.into(), None),
         Language::Proto,
         unsafe { tree_sitter_proto() },
         line_offset,
@@ -593,7 +606,7 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
 fn parse_masked(
     path: &str,
     src: &[u8],
-    mut masked: std::borrow::Cow<[u8]>,
+    (mut masked, mut initial): (std::borrow::Cow<[u8]>, Option<Tree>),
     lang: Language,
     grammar: *const c_void,
     line_offset: usize,
@@ -603,7 +616,7 @@ fn parse_masked(
     let mut parsed = Parsed::default();
     let js = matches!(lang, Language::TypeScript | Language::JavaScript);
     for pass in 0..=4 {
-        let Some(tree) = parser.parse(&masked) else {
+        let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
             parsed.failures.push(diagnostic(
                 path,
                 "E_PARSE_TIMEOUT",

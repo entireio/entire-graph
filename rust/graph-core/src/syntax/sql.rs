@@ -86,10 +86,24 @@ fn scan(src: &[u8], literals: bool) -> Vec<u8> {
     masked
 }
 
-pub(super) fn prepare(src: &[u8]) -> (Vec<u8>, Vec<Entity>, Option<usize>) {
+pub(super) struct Prepared {
+    pub masked: Vec<u8>,
+    pub ddl: Vec<Entity>,
+    pub invalid_hint: Option<usize>,
+    pub tree: Option<Tree>,
+}
+
+fn clean_tree(sql: &[u8]) -> Option<Tree> {
+    let mut parser = Parser::new(unsafe { tree_sitter_sql() });
+    let tree = parser.parse(sql)?;
+    let tree = reparse::recover(&mut parser, tree, sql, Language::Sql);
+    (!unsafe { ts_tree_root_node(tree.0) }.has_error()).then_some(tree)
+}
+
+pub(super) fn prepare(src: &[u8]) -> Prepared {
     prepared(src, true)
 }
-fn prepared(src: &[u8], project: bool) -> (Vec<u8>, Vec<Entity>, Option<usize>) {
+fn prepared(src: &[u8], project: bool) -> Prepared {
     static DDL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?is)\bcreate\s+(?:(?:or\s+replace\s+)?(?:function|procedure)\s+(?:if\s+not\s+exists\s+)?([^;(]+)\([^;]*?\bas\s+(?:\$[a-z0-9_]*\$.*?\$[a-z0-9_]*\$|'[^']+'(?:\s*,\s*'[^']+')?)(?:\s+(?:language|set|immutable|stable|volatile|strict|called|returns|leakproof|not|external|security|parallel|cost|rows|window|support|transform)\b[^;]*)?|policy\s+("[^"]+"|[^\s;]+)(?:[^;']|'(?:[^']|'')*')*);"#).unwrap()
     });
@@ -109,7 +123,12 @@ fn prepared(src: &[u8], project: bool) -> (Vec<u8>, Vec<Entity>, Option<usize>) 
     }
     let mut result = Vec::new();
     let Ok(text) = std::str::from_utf8(&masked) else {
-        return (masked, result, None);
+        return Prepared {
+            masked,
+            ddl: result,
+            invalid_hint: None,
+            tree: None,
+        };
     };
     let mut offset = 0;
     let mut line = 1;
@@ -164,18 +183,23 @@ fn prepared(src: &[u8], project: bool) -> (Vec<u8>, Vec<Entity>, Option<usize>) 
     if ambiguous {
         let mut original = masked.clone();
         let hint = clauses(&mut original);
-        let mut parser = Parser::new(unsafe { tree_sitter_sql() });
-        if parser
-            .parse(&original)
-            .map(|tree| reparse::recover(&mut parser, tree, &original, Language::Sql))
-            .is_some_and(|tree| !unsafe { ts_tree_root_node(tree.0) }.has_error())
-        {
-            return (original, result, hint);
+        if let Some(tree) = clean_tree(&original) {
+            return Prepared {
+                masked: original,
+                ddl: result,
+                invalid_hint: hint,
+                tree: Some(tree),
+            };
         }
     }
     dialects::prepare(src, &mut masked, &mut result);
     let invalid_hint = clauses(&mut masked);
-    (masked, result, invalid_hint)
+    Prepared {
+        masked,
+        ddl: result,
+        invalid_hint,
+        tree: None,
+    }
 }
 
 fn replacement(span: &mut [u8], text: &[u8]) {
@@ -239,13 +263,8 @@ fn project_do(masked: &mut [u8]) {
             any = true
         }
         if any {
-            let (sql, _, _) = prepared(projection, false);
-            let mut parser = Parser::new(unsafe { tree_sitter_sql() });
-            if !parser
-                .parse(&sql)
-                .map(|tree| reparse::recover(&mut parser, tree, &sql, Language::Sql))
-                .is_some_and(|tree| !unsafe { ts_tree_root_node(tree.0) }.has_error())
-            {
+            let sql = prepared(projection, false);
+            if sql.tree.is_none() && clean_tree(&sql.masked).is_none() {
                 blank(projection)
             }
         }
@@ -677,6 +696,6 @@ fn valid_postgres_tokens_survive_dialect_recovery() {
         "CREATE VIEW v AS SELECT items [idx] FROM t;",
         "CREATE VIEW v AS SELECT cardinality(ARRAY [foo]) FROM t;",
     ] {
-        assert_eq!(prepare(src.as_bytes()).0, src.as_bytes(), "{src}");
+        assert_eq!(prepare(src.as_bytes()).masked, src.as_bytes(), "{src}");
     }
 }
