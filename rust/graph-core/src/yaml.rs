@@ -43,6 +43,7 @@ fn ignored(line: &str) -> bool {
     matches!(line, "" | "---" | "...") || line.starts_with('#')
 }
 fn separator(line: &str, sep: u8) -> Option<usize> {
+    let mut depth = 0usize;
     let mut quote = 0;
     let mut escaped = false;
     for (i, c) in line.bytes().enumerate() {
@@ -57,7 +58,13 @@ fn separator(line: &str, sep: u8) -> Option<usize> {
             escaped = false;
         } else if matches!(c, b'\'' | b'"') {
             quote = c
-        } else if c == sep && (c != b'#' || i == 0 || line.as_bytes()[i - 1].is_ascii_whitespace())
+        } else if sep == b',' && matches!(c, b'[' | b'{') {
+            depth += 1;
+        } else if sep == b',' && matches!(c, b']' | b'}') {
+            depth = depth.saturating_sub(1);
+        } else if c == sep
+            && depth == 0
+            && (c != b'#' || i == 0 || line.as_bytes()[i - 1].is_ascii_whitespace())
         {
             return Some(i);
         }
@@ -757,6 +764,18 @@ spec:
     fn monitor_namespace_selectors_apply_to_labels_and_expressions() {
         let services = "kind: Service\nmetadata:\n  name: api\n  namespace: blue\n  labels: {app: web}\n---\nkind: Service\nmetadata:\n  name: other\n  namespace: red\n  labels: {app: web}\n";
         for (scope, want) in [
+            (
+                "  namespaceSelector: {any: false, matchNames: [blue]}\n",
+                vec!["Service.api"],
+            ),
+            (
+                "  namespaceSelector: {matchNames: [red, blue], any: false}\n",
+                vec!["Service.api", "Service.other"],
+            ),
+            (
+                "  namespaceSelector: {matchNames: ['blue'], any: true}\n",
+                vec!["Service.api", "Service.other"],
+            ),
             ("", vec![]),
             (
                 "  namespaceSelector:\n    matchNames:\n      - blue\n",

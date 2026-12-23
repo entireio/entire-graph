@@ -596,8 +596,19 @@ impl<'a> Namespaces<'a> {
         };
         let mut names = vec![];
         let mut read_names = false;
-        let source = std::iter::once(selector.value.trim_matches(['{', '}']))
-            .chain(lines[selector.start + 1..selector.end].iter().copied());
+        // A flow mapping can put both keys on one line. Split outside
+        // quoted scalars and sequences so matchNames stays intact.
+        let mut rest = selector.value.trim_matches(['{', '}']);
+        let fields = std::iter::from_fn(|| {
+            if rest.is_empty() {
+                return None;
+            }
+            let end = separator(rest, b',').unwrap_or(rest.len());
+            let field = &rest[..end];
+            rest = rest.get(end + 1..).unwrap_or_default();
+            Some(field)
+        });
+        let source = fields.chain(lines[selector.start + 1..selector.end].iter().copied());
         for line in source {
             let line = line[..separator(line, b'#').unwrap_or(line.len())].trim();
             if read_names {
