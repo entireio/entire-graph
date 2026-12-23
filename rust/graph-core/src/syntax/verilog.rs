@@ -127,7 +127,9 @@ fn header(tokens: &[Token<'_>], i: usize, kind: &str) -> Option<(usize, usize)> 
         let t = tokens.get(j)?;
         match t.text {
             ";" => return identifier(tokens[name].text).then_some((name, j)),
-            "(" => ports = true,
+            // A #(...) group parameterizes the return type. The
+            // following identifier is still part of the declaration.
+            "(" if tokens[j - 1].text != "#" => ports = true,
             word if !ports && matches!(kind, "function" | "task") && identifier(word) => name = j,
             _ => {}
         }
@@ -284,6 +286,26 @@ mod tests {
         ] {
             assert!(is_hdl(source.as_bytes()), "{source}");
         }
+    }
+
+    #[test]
+    fn parameterized_return_types_are_not_function_names() {
+        let file = File {
+            path: "factory.sv".into(),
+            language: "SystemVerilog".into(),
+            content: b"function Box#(int) make(); return null; endfunction\nfunction pkg::Box#(.T(int)) get(int x); return null; endfunction".to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        assert_eq!(
+            parsed
+                .entities
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>(),
+            ["make", "get"]
+        );
     }
 
     #[test]
