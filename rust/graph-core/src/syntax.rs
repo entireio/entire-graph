@@ -19,11 +19,13 @@ mod reparse;
 mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};
+pub(crate) mod java_scopes;
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
 mod mask;
 pub(crate) mod module_sites;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
+pub(crate) mod php_scopes;
 pub(crate) mod powershell;
 mod proto;
 pub(crate) mod python_scopes;
@@ -32,6 +34,7 @@ pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
 mod secondary;
+pub(crate) mod solidity;
 mod sql;
 pub(crate) use sql::tables as sql_tables;
 
@@ -157,6 +160,39 @@ impl Parser {
         };
         (!tree.is_null()).then(|| Tree(tree))
     }
+}
+
+// Full-profile receiver facts have an independent deadline. Preserve
+// declaration results when the second parse cannot complete.
+fn receiver_tree(
+    file: &File,
+    source: &str,
+    budget: Option<&(u64, String)>,
+) -> Result<Tree, Diagnostic> {
+    let grammar = unsafe {
+        match file.language.as_str() {
+            "Java" => tree_sitter_java(),
+            "PHP" => tree_sitter_php(),
+            _ => unreachable!(),
+        }
+    };
+    let mut parser = Parser::new(grammar);
+    if let Some((micros, _)) = budget {
+        unsafe { ts_parser_set_timeout_micros(parser.0, (*micros).max(1)) };
+    }
+    parser.parse(source.as_bytes()).ok_or_else(|| {
+        let duration = budget.map_or("5s", |(_, label)| label.as_str());
+        let mut d = diagnostic(
+            &file.path,
+            "E_PARSE_TIMEOUT",
+            format!(
+                "context deadline exceeded: tree-sitter receiver scope parse exceeded {duration}"
+            ),
+        );
+        d.effect_on_semantic_completeness =
+            "relation-phase scope parse failed; receiver calls may be missing".into();
+        d
+    })
 }
 
 impl Node {
@@ -495,6 +531,7 @@ pub fn supports(language: &str) -> bool {
             | "R"
             | "Scala"
             | "SQL"
+            | "Solidity"
             | "Swift"
             | "Zig"
             | "Zsh"
@@ -584,6 +621,9 @@ fn grammar_for(
 fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed {
     if language == "Apex" {
         return apex::parse(path, src);
+    }
+    if language == "Solidity" {
+        return solidity::parse(path, src);
     }
     if language == "Groovy" {
         return groovy::parse(path, src);

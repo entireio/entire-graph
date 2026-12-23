@@ -632,6 +632,49 @@ pub unsafe extern "C" fn rust_free_names(spans: *mut Text, count: usize) {
     }
 }
 
+// Flow facts retain the offset of the terminal identifier, whereas a PHP
+// constructor can name an absolute, relative or imported namespace path.
+#[cfg(feature = "standalone")]
+pub(crate) fn php_constructor_start(bytes: &[u8], mut start: usize) -> Option<usize> {
+    if start > 0 && bytes[start - 1] == b'\\' {
+        while start > 0 && (word(bytes[start - 1]) || bytes[start - 1] == b'\\') {
+            start -= 1;
+        }
+    }
+    let end = skip_back(bytes, start);
+    (end >= 3
+        && bytes[end - 3..end].eq_ignore_ascii_case(b"new")
+        && (end == 3 || !word(bytes[end - 4])))
+    .then_some(start)
+}
+
+// PHP functions and types have independent name tables. Preserve both
+// entry() and new entry(), and keep qualified constructor names intact.
+#[cfg(feature = "standalone")]
+pub(crate) fn scan_php_names<'a>(
+    content: &'a str,
+    masked: &str,
+) -> (
+    Vec<(&'a str, usize)>,
+    std::collections::BTreeSet<(&'a str, usize)>,
+) {
+    let bytes = masked.as_bytes();
+    let mut spans = Vec::new();
+    bare_calls(bytes, false, &mut spans);
+    let mut names = Vec::new();
+    let mut constructors = std::collections::BTreeSet::new();
+    for token in spans {
+        if let Some(start) = php_constructor_start(bytes, token.start) {
+            constructors.insert((&content[start..token.start + token.size], start));
+        } else {
+            // A single top-level scan can cover multiple namespace blocks.
+            // Defer deduplication until imports have been selected at each site.
+            names.push((&content[token.start..token.start + token.size], token.start));
+        }
+    }
+    (names, constructors)
+}
+
 // Safe, allocation-bounded scanner entry point for the standalone provider.
 // Spans refer to the unmasked source. Masking preserves byte positions.
 #[cfg(feature = "standalone")]

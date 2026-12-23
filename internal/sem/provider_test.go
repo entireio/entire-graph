@@ -12799,12 +12799,12 @@ func TestCapabilitiesAdvertiseExpandedLanguageSet(t *testing.T) {
 			t.Fatalf("capabilities should classify %q as semantic, got semantic=%#v inventory=%#v", want, caps.SemanticLanguages, caps.InventoryOnlyLanguages)
 		}
 	}
-	for _, language := range []string{"Razor", "Blade"} {
+	for _, language := range []string{"Razor", "Blade", "Solidity"} {
 		if semanticSeen[language] != RustEngineEnabled() || inventorySeen[language] == RustEngineEnabled() {
 			t.Errorf("unexpected tier for %s", language)
 		}
 	}
-	for _, want := range []string{"Bicep", "Solidity", "Nix"} {
+	for _, want := range []string{"Bicep", "Nix"} {
 		if !inventorySeen[want] {
 			t.Fatalf("capabilities should classify %q as inventory-only, got semantic=%#v inventory=%#v", want, caps.SemanticLanguages, caps.InventoryOnlyLanguages)
 		}
@@ -16974,7 +16974,6 @@ impl Builder {
 		}
 	}
 	for _, want := range []string{
-		"Builder.spawn_blocking_on->Spawner.spawn_blocking_inner",
 		"Spawner.spawn_blocking_inner->blocking_task",
 		"Spawner.spawn_blocking_inner->Id.as_u64",
 	} {
@@ -16982,7 +16981,15 @@ impl Builder {
 			t.Fatalf("missing Rust Tokio-style CALLS edge %s in %#v", want, calls)
 		}
 	}
-	if got := calls["Builder.spawn_blocking_on->Spawner.spawn_blocking_inner"].Reason; got != "Rust returned receiver call matched globally unique method name" {
+	// This fixture declares no blocking_spawner method on scheduler::Handle.
+	// Go retains its historical name-only fallback. Rust requires
+	// receiver evidence before adding an edge for a returned value.
+	const edge = "Builder.spawn_blocking_on->Spawner.spawn_blocking_inner"
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
+		if got, ok := calls[edge]; ok {
+			t.Fatalf("inferred an undeclared Rust receiver: %#v", got)
+		}
+	} else if got := calls[edge].Reason; got != "Rust returned receiver call matched globally unique method name" {
 		t.Fatalf("spawn_blocking_inner resolved for the wrong reason %q", got)
 	}
 }

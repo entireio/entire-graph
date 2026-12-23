@@ -15,10 +15,11 @@ competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
 The default Rust engine supports 188 languages and filetypes, including
-43 semantic and 145 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Blade, Markdown and Razor move to inventory-only coverage. Go lists Arduino
-and Metal separately and omits Apex, Go Module, Liquid, PowerShell and Verilog.
-This leaves 37 semantic and 148 inventory-only languages for the Go engine.
+44 semantic and 144 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Blade, Markdown, Razor and Solidity move to inventory-only coverage. Go lists
+Arduino and Metal separately and omits Apex, Go Module, Liquid, PowerShell
+and Verilog. This leaves 37 semantic and 148 inventory-only languages for
+the Go engine.
 
 ## Semantic Languages
 
@@ -59,6 +60,7 @@ This leaves 37 semantic and 148 inventory-only languages for the Go engine.
 - Rust
 - SQL
 - Scala
+- Solidity
 - Swift
 - TypeScript
 - Vue
@@ -200,6 +202,20 @@ Liquid (`.liquid`) resolves literal `render` and `include` tags to
 snippets and `section` tags to sections. Dynamic template
 names, ambiguous targets and expressions inside markup are outside this scope.
 
+## Solidity
+
+The default Rust engine recognizes contracts, interfaces, libraries, structs,
+enums, events, custom errors, modifiers, functions, methods and state fields.
+
+The fast and full profiles resolve file imports, including named and aliased
+imports and bindings exposed through plain imports. They emit `CALLS` for
+function and modifier invocations. Inherited methods and `super` follow
+Solidity's C3 order and match overloads by argument count. Typed receivers
+can use library extensions declared at file or contract scope. Full analysis
+adds `INHERITS` for `is`, `USES_TYPE` for `using Library for Type`, and
+`EMITS` for emitted events. Resolution uses source declarations and repository
+paths. External remappings, bytecode and ABI analysis are outside its scope.
+
 ## Inventory-Only Languages
 
 The Rust engine records the module declaration in each `go.mod` file as
@@ -321,7 +337,6 @@ The Go engine uses these files only to resolve imports.
 - Scheme
 - ShaderLab
 - Slim
-- Solidity
 - Stan
 - Starlark
 - Stylus

@@ -13,6 +13,8 @@ html-escape = { version = "0.3", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 percent-encoding = "2"
 tree-sitter-powershell = "=0.25.9"
+# Version 1.2.12+ needs Tree-sitter ABI 15. The host pins ABI 14.
+tree-sitter-solidity = "=1.2.11"
 
 [build-dependencies]
 cc = "1"
