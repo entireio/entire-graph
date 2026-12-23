@@ -53,11 +53,14 @@ impl Scopes {
                 if !matches!(s.kind.as_str(), "function" | "method") {
                     continue;
                 }
-                let line = s.relation_start();
-                let Some(&(start, end)) = ranges.iter().find(|(a, b)| *a <= line && line <= *b)
+                let Some(&GatedItem {
+                    lines: (start, end),
+                    ..
+                }) = ranges.iter().find(|r| r.contains(s))
                 else {
                     continue;
                 };
+                let line = s.relation_start();
                 let header = s.name_line.max(line);
                 let test = tests.iter().any(|&l| s.start_line <= l && l <= header);
                 let (kind, reason) = if test {
@@ -145,16 +148,39 @@ impl Scopes {
     }
 }
 
+/// An item gated by cfg(test): one-based, inclusive lines and byte offsets.
+#[derive(Clone, Copy)]
+struct GatedItem {
+    lines: (usize, usize),
+    bytes: (usize, usize),
+}
+
+impl GatedItem {
+    /// Whether a function is declared in this item. Its last byte decides
+    /// when the symbol has a byte span: lines alone would take in
+    /// `#[cfg(test)] mod tests {} pub fn prod() {}`, written on one line, and
+    /// the last byte is inside the item whether or not the span starts at
+    /// the function's own attributes.
+    fn contains(&self, s: &Symbol) -> bool {
+        if s.source_start_byte < s.source_end_byte {
+            let last = s.source_end_byte - 1;
+            return self.bytes.0 <= last && last <= self.bytes.1;
+        }
+        let line = s.relation_start();
+        self.lines.0 <= line && line <= self.lines.1
+    }
+}
+
 /// One-based, inclusive line ranges of items gated by `#[cfg(test)]` (or
 /// `cfg(all(test, ...))`), and for an inner `#![cfg(test)]` the block it is in,
 /// or the whole file at the root.
 /// An item without a body, such as `mod tests;`, has no range here.
 #[cfg(test)]
 fn test_ranges(src: &[u8]) -> Vec<(usize, usize)> {
-    ranges_in(&mask(src))
+    ranges_in(&mask(src)).iter().map(|r| r.lines).collect()
 }
 
-fn ranges_in(code: &[u8]) -> Vec<(usize, usize)> {
+fn ranges_in(code: &[u8]) -> Vec<GatedItem> {
     let newlines: Vec<usize> = code
         .iter()
         .enumerate()
@@ -162,6 +188,10 @@ fn ranges_in(code: &[u8]) -> Vec<(usize, usize)> {
         .map(|(i, _)| i)
         .collect();
     let line = |pos: usize| newlines.partition_point(|&n| n < pos) + 1;
+    let range = |from: usize, to: usize| GatedItem {
+        lines: (line(from), line(to)),
+        bytes: (from, to),
+    };
     let mut ranges = Vec::new();
     let mut i = 0;
     while i < code.len() {
@@ -195,17 +225,17 @@ fn ranges_in(code: &[u8]) -> Vec<(usize, usize)> {
             // At the root an inner attribute gates the whole file; inside an
             // inline module or other block, only that block.
             match enclosing_brace(code, start) {
-                None => ranges.push((1, line(code.len().saturating_sub(1)))),
+                None => ranges.push(range(0, code.len().saturating_sub(1))),
                 Some(open) => {
                     if let Some(end) = matching(code, open, b'{', b'}') {
-                        ranges.push((line(open), line(end)));
+                        ranges.push(range(open, end));
                     }
                 }
             }
             continue;
         }
         if let Some(end) = item_end(code, close + 1) {
-            ranges.push((line(start), line(end)));
+            ranges.push(range(start, end));
         }
     }
     ranges
@@ -564,6 +594,53 @@ fn lifetimes<'a>(x: &'a str) -> char { let _ = x; '{' }
                 )
             })
             .collect()
+    }
+
+    /// A symbol with the byte span the parser gives it: from `start` to the end
+    /// of the first `}` after it.
+    fn spanned(src: &[u8], id: &str, start: &str) -> Symbol {
+        let from = src
+            .windows(start.len())
+            .position(|w| w == start.as_bytes())
+            .unwrap();
+        let to = from + src[from..].iter().position(|&b| b == b'}').unwrap() + 1;
+        let line = src[..from].iter().filter(|&&b| b == b'\n').count() + 1;
+        Symbol {
+            source_start_byte: from,
+            source_end_byte: to,
+            ..symbol(id, "function", line)
+        }
+    }
+
+    /// A production function written on the same line as the end of a gated
+    /// module is outside it, and so is one on the line the module starts.
+    #[test]
+    fn scope_membership_follows_bytes_not_lines() {
+        let src = b"pub fn target() {}\npub fn before() { target(); } #[cfg(test)] mod tests { #[test] fn t() { super::target(); } } pub fn prod() { target(); }\n";
+        let inv = rust_file(
+            src,
+            vec![
+                spanned(src, "target", "pub fn target"),
+                spanned(src, "before", "pub fn before"),
+                spanned(src, "t", "fn t()"),
+                spanned(src, "prod", "pub fn prod"),
+            ],
+        );
+        let out = run(
+            &inv,
+            vec![
+                call("before", "target"),
+                call("t", "target"),
+                call("prod", "target"),
+            ],
+        );
+        assert_eq!(
+            summary(&out),
+            vec![
+                ("t", "file:src/lib.rs", TEST_SCOPE),
+                ("t", "target", TEST_SCOPE),
+            ]
+        );
     }
 
     #[test]
