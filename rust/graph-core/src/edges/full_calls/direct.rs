@@ -141,6 +141,12 @@ impl Calls<'_> {
             );
         let eligible = |s: &&Symbol| {
             s.kind != "macro"
+                // Anonymous mixin classes borrow their enclosing factory's
+                // name for type edges. A call invokes the factory itself.
+                && !(s.language == "TypeScript" && s.kind == "class"
+                    && self.global.get(s.name.as_str()).is_some_and(|symbols| symbols.iter().any(|factory|
+                        factory.kind=="function" && factory.file_path==s.file_path
+                        && factory.source_start_byte < s.source_start_byte && s.source_end_byte <= factory.source_end_byte)))
                 // C# constructor declarations share the type's name. A new
                 // expression targets the type even when it has overloads.
                 && !(s.language == "C#" && s.kind == "method"
