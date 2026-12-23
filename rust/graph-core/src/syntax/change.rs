@@ -13,13 +13,12 @@ use std::ops::Range;
 extern "C" {
     fn tree_sitter_c() -> *const c_void;
     fn tree_sitter_cpp() -> *const c_void;
-    fn ts_node_parent(n: Node) -> Node;
     fn ts_node_prev_sibling(n: Node) -> Node;
     fn ts_node_descendant_for_byte_range(n: Node, start: u32, end: u32) -> Node;
 }
 
 // The smallest node spanning `range`. Starting each walk there instead of at
-// the root keeps keying a file with thousands of declarations linear.
+// the root means a walk never enumerates the siblings of its ancestors.
 fn spanning(root: Node, range: &Range<usize>) -> Node {
     let (Ok(start), Ok(end)) = (u32::try_from(range.start), u32::try_from(range.end)) else {
         return root;
@@ -30,11 +29,6 @@ fn spanning(root: Node, range: &Range<usize>) -> Node {
     } else {
         n
     }
-}
-
-fn parent(n: Node) -> Option<Node> {
-    let p = unsafe { ts_node_parent(n) };
-    (!p.id.is_null()).then_some(p)
 }
 
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
@@ -73,7 +67,8 @@ fn tree_grammar(language: &str, path: &str, src: &[u8]) -> Option<*const c_void>
 /// Keys for one parsed file, aligned with `entities`. `None` means the file
 /// could not be keyed, and the host falls back to its text comparison.
 pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) -> Option<Change> {
-    let ranges: Vec<Range<usize>> = entities.iter().map(|e| span(e, src)).collect();
+    let mut starts = Vec::new();
+    let ranges: Vec<Range<usize>> = entities.iter().map(|e| span(e, src, &mut starts)).collect();
     match tree_grammar(language, path, src) {
         Some(grammar) => {
             let mut parser = Parser::new(grammar);
@@ -88,17 +83,20 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
 }
 
 // The exact declaration bytes when the parser recorded them, else its lines.
-fn span(e: &Entity, src: &[u8]) -> Range<usize> {
+// `starts` caches the line-start index across a file's entities.
+fn span(e: &Entity, src: &[u8], starts: &mut Vec<usize>) -> Range<usize> {
     if e.source_end_byte > e.source_start_byte && e.source_end_byte <= src.len() {
         return e.source_start_byte..e.source_end_byte;
     }
-    let mut starts = vec![0];
-    starts.extend(
-        src.iter()
-            .enumerate()
-            .filter(|(_, &b)| b == b'\n')
-            .map(|(i, _)| i + 1),
-    );
+    if starts.is_empty() {
+        starts.push(0);
+        starts.extend(
+            src.iter()
+                .enumerate()
+                .filter(|(_, &b)| b == b'\n')
+                .map(|(i, _)| i + 1),
+        );
+    }
     let line = |n: usize| {
         starts
             .get(n.saturating_sub(1))
@@ -115,6 +113,59 @@ fn span(e: &Entity, src: &[u8]) -> Range<usize> {
 
 fn is_comment(ty: &[u8]) -> bool {
     ty.ends_with(b"comment") || ty == b"haddock" || ty == b"marginalia"
+}
+
+// Comments that tools read: they change what is built or how, so they stay
+// in every key. A shebang, Go build constraints and cgo directives, the cgo
+// preamble (the comment right before `import "C"`), TypeScript triple-slash
+// references and checker pragmas, Flow and JSX pragmas, and Python encoding
+// declarations.
+fn directive(text: &[u8], start: usize, src: &[u8], language: &str) -> bool {
+    if start == 0 && text.starts_with(b"#!") {
+        return true;
+    }
+    let has = |prefixes: &[&str]| prefixes.iter().any(|p| text.starts_with(p.as_bytes()));
+    match language {
+        "Go" => {
+            has(&["//go:", "// +build", "//line ", "//export ", "//extern "])
+                || cgo_preamble(start + text.len(), src)
+        }
+        "TypeScript" | "JavaScript" => has(&[
+            "/// <reference",
+            "/// <amd-",
+            "// @ts-",
+            "/* @ts-",
+            "// @flow",
+            "/* @flow",
+            "/** @flow",
+            "/** @jsx",
+            "/* @jsx",
+        ]),
+        "Python" => {
+            src[..start].iter().filter(|&&b| b == b'\n').count() < 2
+                && text.windows(6).any(|w| w == b"coding")
+        }
+        _ => false,
+    }
+}
+
+// Whether only whitespace and comments separate `end` from `import "C"`.
+fn cgo_preamble(end: usize, src: &[u8]) -> bool {
+    let mut rest = &src[end.min(src.len())..];
+    loop {
+        rest = rest.trim_ascii_start();
+        if rest.starts_with(b"//") {
+            let line = rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
+            rest = &rest[line..];
+        } else if rest.starts_with(b"/*") {
+            match rest.windows(2).position(|w| w == b"*/") {
+                Some(close) => rest = &rest[close + 2..],
+                None => return false,
+            }
+        } else {
+            return rest.starts_with(b"import \"C\"") || rest.starts_with(b"import \"C\"\n");
+        }
+    }
 }
 
 fn is_decoration(ty: &[u8], language: &str) -> bool {
@@ -153,6 +204,7 @@ fn doc_comment(text: &[u8], language: &str) -> bool {
 
 struct Walk<'a> {
     src: &'a [u8],
+    language: &'a str,
     // Skipped without a trace: decorations and comments.
     skip: Vec<Range<usize>>,
     // Replaced by one placeholder each: nested declarations.
@@ -206,7 +258,9 @@ impl Walk<'_> {
                 continue;
             }
             let ty = n.ty();
-            if is_comment(ty) || self.skip.iter().any(|r| r.start <= start && end <= r.end) {
+            if (is_comment(ty) && !directive(n.text(self.src), start, self.src, self.language))
+                || self.skip.iter().any(|r| r.start <= start && end <= r.end)
+            {
                 continue;
             }
             if let Some(i) = self
@@ -269,7 +323,7 @@ fn exact_nodes(root: Node, range: &Range<usize>) -> Vec<Node> {
     let mut n = spanning(root, range);
     while n.start() == range.start && n.end() == range.end {
         found.push(n);
-        match parent(n) {
+        match n.parent() {
             Some(p) => n = p,
             None => break,
         }
@@ -351,7 +405,27 @@ fn parent_of(root: Node, target: Node) -> Option<Node> {
     if target.id == root.id {
         return None;
     }
-    parent(target)
+    target.parent()
+}
+
+// Declaration indexes sorted by start offset, so the candidates nested in a
+// range are found by binary search instead of a scan of every declaration.
+fn by_start(starts: impl Iterator<Item = usize>) -> Vec<(usize, usize)> {
+    let mut order: Vec<(usize, usize)> = starts.enumerate().map(|(i, s)| (s, i)).collect();
+    order.sort_unstable();
+    order
+}
+
+fn starting_within<'a>(
+    order: &'a [(usize, usize)],
+    range: &Range<usize>,
+) -> impl Iterator<Item = usize> + 'a {
+    let first = order.partition_point(|&(start, _)| start < range.start);
+    let end = range.end;
+    order[first..]
+        .iter()
+        .take_while(move |&&(start, _)| start <= end)
+        .map(|&(_, j)| j)
 }
 
 // Whether declaration `j` (its extent, and its own span) nests inside
@@ -377,6 +451,7 @@ fn tree_keys(
 ) -> Change {
     let mut walk = Walk {
         src,
+        language,
         skip: Vec::new(),
         nested: Vec::new(),
         out: Vec::new(),
@@ -423,14 +498,13 @@ fn tree_keys(
         })
         .collect();
 
+    let order = by_start(shapes.iter().map(|shape| shape.extent.start));
     let mut keys = Vec::with_capacity(entities.len());
     for (i, (entity, range)) in entities.iter().zip(ranges).enumerate() {
         let shape = &shapes[i];
-        walk.nested = shapes
-            .iter()
-            .enumerate()
-            .filter(|&(j, other)| j != i && contains(range, &other.extent, i, j, &ranges[j]))
-            .map(|(_, other)| other.extent.clone())
+        walk.nested = starting_within(&order, range)
+            .filter(|&j| j != i && contains(range, &shapes[j].extent, i, j, &ranges[j]))
+            .map(|j| shapes[j].extent.clone())
             .collect();
         walk.skip = shape.decorations.clone();
         for decoration in &shape.decorations {
@@ -498,13 +572,12 @@ fn lexical_keys(
         hash(&String::from_utf8_lossy(&out))
     };
     let module = join(&mut tokens.iter().map(|t| &src[t.clone()]));
+    let order = by_start(ranges.iter().map(|r| r.start));
     let mut keys = Vec::with_capacity(entities.len());
     for (i, (entity, range)) in entities.iter().zip(ranges).enumerate() {
-        let nested: Vec<&Range<usize>> = ranges
-            .iter()
-            .enumerate()
-            .filter(|&(j, r)| j != i && contains(range, r, i, j, r))
-            .map(|(_, r)| r)
+        let nested: Vec<&Range<usize>> = starting_within(&order, range)
+            .filter(|&j| j != i && contains(range, &ranges[j], i, j, &ranges[j]))
+            .map(|j| &ranges[j])
             .collect();
         let mut placed = vec![false; nested.len()];
         let mut selected: Vec<&[u8]> = Vec::new();
@@ -566,6 +639,46 @@ pub(crate) mod lexical {
         pub cells: bool,
         /// Fixed-form column-7 comment lines (COBOL).
         pub column7: bool,
+        /// Comment markers that count only inside the file's script regions,
+        /// so `//` in markup text (a URL, say) stays content.
+        pub script_line: &'static [&'static str],
+        pub script_block: &'static [(&'static str, &'static str)],
+        pub regions: Option<fn(&[u8]) -> Vec<Range<usize>>>,
+        /// A line comment that opens with one of these is a directive and
+        /// stays a token (PowerShell `#Requires`).
+        pub directives: &'static [&'static str],
+    }
+
+    // The bodies of `<script>` elements.
+    fn script_elements(src: &[u8]) -> Vec<Range<usize>> {
+        let lower = src.to_ascii_lowercase();
+        let mut out = Vec::new();
+        let mut at = 0;
+        while let Some(open) = find(&lower[at..], b"<script").map(|p| at + p) {
+            let Some(body) = find(&lower[open..], b">").map(|p| open + p + 1) else {
+                break;
+            };
+            let end = find(&lower[body..], b"</script").map_or(src.len(), |p| body + p);
+            out.push(body..end);
+            at = end;
+        }
+        out
+    }
+
+    // Astro: the leading `---` frontmatter fence plus `<script>` elements.
+    fn astro_regions(src: &[u8]) -> Vec<Range<usize>> {
+        let mut out = script_elements(src);
+        let trimmed = src.len() - src.trim_ascii_start().len();
+        if src[trimmed..].starts_with(b"---") {
+            let body = trimmed + 3;
+            let end = find(&src[body..], b"\n---").map_or(src.len(), |p| body + p);
+            out.push(body..end);
+        }
+        out
+    }
+
+    fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        haystack.windows(needle.len()).position(|w| w == needle)
     }
 
     pub(crate) fn syntax(language: &str) -> Option<Syntax> {
@@ -604,6 +717,7 @@ pub(crate) mod lexical {
                 line: &["#"],
                 block: &[("<#", "#>")],
                 strings: Q,
+                directives: &["#requires", "#Requires", "#REQUIRES"],
                 ..Default::default()
             },
             "GDScript" => Syntax {
@@ -657,7 +771,7 @@ pub(crate) mod lexical {
             },
             "MSBuild Project" | "XAML" => Syntax {
                 block: HTML,
-                strings: &["\""],
+                strings: Q,
                 ..Default::default()
             },
             "Liquid" => Syntax {
@@ -666,21 +780,30 @@ pub(crate) mod lexical {
                     ("{% #", "%}"),
                     ("<!--", "-->"),
                 ],
+                strings: Q,
                 ..Default::default()
             },
             "Blade" => Syntax {
                 block: &[("{{--", "--}}"), ("<!--", "-->")],
+                strings: Q,
                 ..Default::default()
             },
+            // Razor mixes C# into markup without a cheap boundary, so only its
+            // own and HTML comments are dropped; a C# `//` comment counts.
             "Razor" => Syntax {
-                line: C,
-                block: &[("@*", "*@"), ("<!--", "-->"), ("/*", "*/")],
+                block: &[("@*", "*@"), ("<!--", "-->")],
                 strings: &["\""],
                 ..Default::default()
             },
             "Vue" | "Svelte" | "Astro" => Syntax {
-                line: C,
-                block: &[("<!--", "-->"), ("/*", "*/")],
+                block: HTML,
+                script_line: C,
+                script_block: CB,
+                regions: Some(if language == "Astro" {
+                    astro_regions
+                } else {
+                    script_elements
+                }),
                 strings: &["`", "\"", "'"],
                 ..Default::default()
             },
@@ -699,6 +822,33 @@ pub(crate) mod lexical {
     /// Byte ranges of the tokens, comments dropped. A string is one token,
     /// a run of operator characters is one token, and so is each bracket.
     pub(crate) fn tokens(syntax: &Syntax, src: &[u8]) -> Vec<Range<usize>> {
+        let regions = syntax.regions.map_or_else(Vec::new, |find| find(src));
+        let in_script = |at: usize| regions.iter().any(|r| r.contains(&at));
+        let line_marker = |at: usize| {
+            let rest = &src[at..];
+            syntax
+                .line
+                .iter()
+                .chain(if in_script(at) {
+                    syntax.script_line
+                } else {
+                    &[]
+                })
+                .any(|m| rest.starts_with(m.as_bytes()))
+        };
+        let block_marker = |at: usize| {
+            let rest = &src[at..];
+            syntax
+                .block
+                .iter()
+                .chain(if in_script(at) {
+                    syntax.script_block
+                } else {
+                    &[]
+                })
+                .find(|(o, _)| rest.starts_with(o.as_bytes()))
+                .copied()
+        };
         let mut out = Vec::new();
         let mut i = 0;
         let mut line_start = true;
@@ -725,14 +875,8 @@ pub(crate) mod lexical {
                 // Whitespace before a line end or a comment carries nothing.
                 let at = i + run;
                 let carries = src.get(at).is_some_and(|c| !matches!(c, b'\n' | b'\r'))
-                    && !syntax
-                        .line
-                        .iter()
-                        .any(|m| src[at..].starts_with(m.as_bytes()))
-                    && !syntax
-                        .block
-                        .iter()
-                        .any(|(o, _)| src[at..].starts_with(o.as_bytes()));
+                    && !line_marker(at)
+                    && block_marker(at).is_none();
                 let cell = syntax.cells && (run >= 2 || rest.starts_with(b"\t"));
                 if cell {
                     cell_start = true;
@@ -758,21 +902,24 @@ pub(crate) mod lexical {
             let at_start = line_start || cell_start;
             line_start = false;
             cell_start = false;
-            if syntax
-                .line
-                .iter()
-                .any(|m| rest.starts_with(m.as_bytes()) && (!syntax.line_at_start || at_start))
-            {
+            if line_marker(i) && (!syntax.line_at_start || at_start) {
+                let start = i;
                 while i < src.len() && src[i] != b'\n' {
                     i += 1;
                 }
+                // A shebang or a directive is read by a tool, so it stays.
+                let comment = &src[start..i];
+                if (start == 0 && comment.starts_with(b"#!"))
+                    || syntax
+                        .directives
+                        .iter()
+                        .any(|d| comment.starts_with(d.as_bytes()))
+                {
+                    out.push(start..i);
+                }
                 continue;
             }
-            if let Some((open, close)) = syntax
-                .block
-                .iter()
-                .find(|(o, _)| rest.starts_with(o.as_bytes()))
-            {
+            if let Some((open, close)) = block_marker(i) {
                 let body = &src[i + open.len()..];
                 let end = body
                     .windows(close.len())
@@ -825,14 +972,8 @@ pub(crate) mod lexical {
                         .strings
                         .iter()
                         .any(|q| src[i..].starts_with(q.as_bytes()))
-                    && !syntax
-                        .line
-                        .iter()
-                        .any(|m| src[i..].starts_with(m.as_bytes()))
-                    && !syntax
-                        .block
-                        .iter()
-                        .any(|(o, _)| src[i..].starts_with(o.as_bytes()))
+                    && !line_marker(i)
+                    && block_marker(i).is_none()
                 {
                     i += 1;
                 }

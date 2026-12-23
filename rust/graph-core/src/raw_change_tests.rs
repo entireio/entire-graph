@@ -331,7 +331,7 @@ const CASES: &[Case] = &[
         edit: ("  1\n", "  3\n"), edited: "m" },
     Case { language: "Razor", path: "a.cshtml",
         base: "@functions {\n    int M() {\n        return 1;\n    }\n    int F() {\n        return 2;\n    }\n}\n<p>@M()</p>\n",
-        comment: &[("        return 1;", "        // note\n        return 1;"), ("<p>", "@* between *@\n<p>")],
+        comment: &[("        return 1;", "        @* note *@\n        return 1;"), ("<p>", "@* between *@\n<p>")],
         whitespace: &[("return 1;", "return  1 ;"), ("F() {", "F(){")],
         edit: ("return 1", "return 3"), edited: "a.M" },
     Case { language: "Robot Framework", path: "a.robot",
@@ -528,4 +528,57 @@ fn real_changes_still_change_the_key() {
     );
     assert_eq!(changed(&replies[0], &replies[1]), Vec::<&str>::new());
     assert_eq!(replies[0].module, replies[1].module);
+}
+
+// Comments that tools read, and text that only looks like a comment, still
+// change a key (the module key when no declaration holds them).
+#[test]
+fn directives_and_markup_text_still_change_a_key() {
+    #[rustfmt::skip]
+    let changes: &[(&str, &str, &str, (&str, &str))] = &[
+        ("Go", "a.go", "//go:build linux\n\npackage p\n\nfunc F() {}\n", ("linux", "darwin")),
+        ("Go", "a.go", "// +build linux\n\npackage p\n\nfunc F() {}\n", ("linux", "darwin")),
+        ("Go", "a.go", "package p\n\n// #include <stdio.h>\nimport \"C\"\n\nfunc F() {}\n", ("stdio.h", "stdlib.h")),
+        ("Go", "a.go", "package p\n\n//go:noinline\nfunc F() {}\n", ("noinline", "nosplit")),
+        ("TypeScript", "a.ts", "/// <reference types=\"node\" />\nexport function f(): number {\n  return 1;\n}\n", ("node", "deno")),
+        ("TypeScript", "a.ts", "export function f(): number {\n  // @ts-ignore\n  return g();\n}\n", ("@ts-ignore", "@ts-expect-error")),
+        ("Bash", "a.sh", "#!/bin/bash\nf() {\n  echo 1\n}\n", ("bash", "zsh")),
+        ("Python", "a.py", "# -*- coding: utf-8 -*-\ndef f():\n    return 1\n", ("utf-8", "latin-1")),
+        ("PowerShell", "a.ps1", "#Requires -Version 5\nfunction M {\n    return 1\n}\n", ("5", "7")),
+        ("Vue", "a.vue", "<template>\n  <p>see https://one.example</p>\n</template>\n\n<script>\nexport default {\n  methods: {\n    m() {\n      return 1;\n    },\n  },\n};\n</script>\n", ("one.example", "two.example")),
+        ("Svelte", "a.svelte", "<script>\n  function m() {\n    return 1;\n  }\n</script>\n\n<p>see https://one.example</p>\n", ("one.example", "two.example")),
+        ("Astro", "a.astro", "---\nfunction m() {\n  return 1;\n}\n---\n<p>see https://one.example</p>\n", ("one.example", "two.example")),
+        ("Razor", "a.cshtml", "@functions {\n    int M() {\n        return 1;\n    }\n}\n<p>see https://one.example</p>\n", ("one.example", "two.example")),
+        ("Liquid", "a.liquid", "{% capture one %}\n  {{ \"hello world\" }}\n{% endcapture %}\n", ("\"hello world\"", "\"hello  world\"")),
+        ("Blade", "a.blade.php", "@section('one')\n  {{ \"hello world\" }}\n@endsection\n", ("\"hello world\"", "\"hello  world\"")),
+        ("XAML", "a.xaml", "<Window x:Class=\"A.Main\">\n  <Button x:Name=\"One\" Content='a b' />\n</Window>\n", ("'a b'", "'a  b'")),
+    ];
+    for &(language, path, base, (from, to)) in changes {
+        let replies = parse(
+            language,
+            path,
+            &[base.to_owned(), base.replacen(from, to, 1)],
+        );
+        let (before, after) = (&replies[0], &replies[1]);
+        assert!(
+            before.module != after.module || !changed(before, after).is_empty(),
+            "{language}: {from:?} -> {to:?} changed no key"
+        );
+    }
+    // Inside a script region `//` is still a comment.
+    let base = "<script>\n  function m() {\n    return 1;\n  }\n</script>\n";
+    let replies = parse(
+        "Svelte",
+        "a.svelte",
+        &[
+            base.to_owned(),
+            base.replacen(
+                "    return 1;",
+                "    // https://one.example\n    return 1;",
+                1,
+            ),
+        ],
+    );
+    assert_eq!(replies[0].module, replies[1].module);
+    assert_eq!(changed(&replies[0], &replies[1]), Vec::<&str>::new());
 }
