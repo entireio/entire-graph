@@ -33,7 +33,7 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 		switch {
 		case entry.Detail == impactMentionDetail:
 			mentions = append(mentions, entry)
-		case isConventionalTestPath(entry.Endpoint.FilePath):
+		case endpointIsTest(entry.Endpoint):
 			tests = append(tests, entry)
 		default:
 			callers = append(callers, entry)

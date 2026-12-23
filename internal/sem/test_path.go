@@ -5,6 +5,30 @@ import (
 	"strings"
 )
 
+// TestScopeEvidenceKind is the evidence kind on a TESTS relation whose source
+// is test code by its enclosing scope rather than by its file path: a Rust
+// function inside a #[cfg(test)] module, in a file such as src/lib.rs.
+const TestScopeEvidenceKind = "test_scope"
+
+// TestScopedSymbolIDs returns the symbols that test-scope TESTS relations mark
+// as test code. Path conventions cannot see them, so callers that separate
+// tests from production code combine this set with IsConventionalTestPath.
+func TestScopedSymbolIDs(relations []RelationRecord) map[string]bool {
+	ids := map[string]bool{}
+	for _, relation := range relations {
+		if relation.Type != "TESTS" {
+			continue
+		}
+		for _, evidence := range relation.Evidence {
+			if evidence.Kind == TestScopeEvidenceKind {
+				ids[relation.FromID] = true
+				break
+			}
+		}
+	}
+	return ids
+}
+
 // IsConventionalTestPath identifies file endpoints omitted by --exclude-tests.
 // The JS/TS scan uses the same rule to classify specs and reject test targets.
 func IsConventionalTestPath(path string) bool {
@@ -29,7 +53,8 @@ func IsConventionalTestPath(path string) bool {
 		strings.HasSuffix(lowerBase, "_test.py") ||
 		strings.HasPrefix(lowerBase, "test_") && strings.HasSuffix(lowerBase, ".py") ||
 		strings.HasSuffix(lowerBase, "_spec.rb") ||
-		lowerBase == "test.rs" || lowerBase == "tests.rs" {
+		lowerBase == "test.rs" || lowerBase == "tests.rs" ||
+		strings.HasSuffix(lowerBase, "_test.rs") || strings.HasSuffix(lowerBase, "_tests.rs") {
 		return true
 	}
 

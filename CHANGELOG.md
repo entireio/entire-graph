@@ -234,6 +234,23 @@ auto-generated notes on
 
 ### Fixed
 
+- `risk` no longer prints a risk level when it had nothing to judge. An
+  empty range, or a change whose entities are all in languages Graph only
+  inventories (CoffeeScript or CSS, for example), reports `NOT ASSESSED` with
+  the reason. JSON reports `overall_risk: "not_assessed"` and
+  `not_assessed_reason`. A mixed change is judged on its analyzable entities,
+  and `entities_not_assessed` counts the rest. `risk` also accepts a
+  `BASE..HEAD` range.
+- Tests are no longer counted as callers. `risk` reports them as
+  `test_callers` and recommends their files, but they do not raise the level.
+  `neighbors` lists them under `Test callers`, `impact` under `Tests`, and
+  both drop them with `--exclude-tests`. JSON endpoints carry `test: true`.
+  Rust functions inside a `#[cfg(test)]` module and files named `*_tests.rs`
+  or `*_test.rs` are now tests. In the full profile they get `TESTS` edges
+  with `test_scope` evidence to the code they call through resolved calls.
+- `diff` dependent counts only include references from the changed entity's
+  language family. A TypeScript `parse()` no longer counts as a dependent of a
+  Rust `parse()`.
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls
   to functions that share a method’s name and constructors captured by

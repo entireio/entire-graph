@@ -89,6 +89,10 @@ In Go these include Test, Fuzz, Example and Benchmark entry points.
 Listing a benchmark does not run it.
 It follows calls through shared helpers and always expands the focus.
 `--exclude-tests` skips test paths and test sources. Containment, co-change and similarity cannot bridge two paths.
+A test is a symbol in a conventional test path or a `TESTS` source. In Rust
+this includes functions in a `#[cfg(test)]` module and `*_tests.rs` files.
+`neighbors` and the depth-one and depth-two `impact` overview use the same rule
+to list tests apart from production callers.
 A missing path never proves a change is safe.
 
 Text shows covering tests first, then dependents, with one chain per row.
@@ -127,7 +131,7 @@ same profile, cache directory, and ignore/include policy. See the
 | `commit <ref>` | Entity-level change list for a commit vs its first parent, with heuristic dependent counts. |
 | `diff --base A --head B` | The same between two refs. `analyze` is an alias of `diff`. |
 | `checkpoint <id>` | Analyzes the commit behind an Entire-Checkpoint trailer. |
-| `risk` | Combines semantic diff and impact to classify risk and recommend tests. Defaults to `HEAD~1` through `HEAD` and up to five entities. Use `--base A --head B` or `--checkpoint <id>` to select the change. |
+| `risk` | Combines semantic diff and impact to classify risk and recommend tests. Defaults to `HEAD~1` through `HEAD` and up to five entities. Use `--base A --head B`, a `A..B` range or `--checkpoint <id>` to select the change. Tests that call a changed entity are listed separately and do not raise its level. A change with nothing to judge, such as an empty range or one only in inventory-only languages, reports `NOT ASSESSED` with the reason instead of a level. |
 
 ## Export
 

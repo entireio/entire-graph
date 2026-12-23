@@ -114,6 +114,18 @@ In the full profile, a trigger uses `USES_TYPE` to point to its Salesforce objec
 (for example, `external:type:Account`) and `CALLS` for resolved handlers.
 SOQL and metadata XML are outside the Apex analysis.
 
+## Rust tests
+
+Rust tests often live in the file they test. In the full profile, the Rust
+engine finds items under `#[cfg(test)]` or `#[cfg(all(test, ...))]`, and whole
+files under `#![cfg(test)]`. Each resolved call from a function in those items
+to code outside them also gets a `TESTS` edge. Name-only calls do not, so a
+test whose only calls are name-only is not recognized. Its first evidence item has kind
+`test_scope` and spans the test item. `neighbors`, `impact` and `risk` use it to
+treat the function as a test. Files named `tests.rs`, `test.rs`, `*_tests.rs`
+or `*_test.rs` are tests by path. The fast and syntax-only profiles emit no
+`TESTS` edges, so they rely on file paths alone.
+
 ## Markdown sections
 
 The default Rust engine provides semantic Markdown coverage. Check

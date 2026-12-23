@@ -143,8 +143,9 @@ func namedImpactTest(s sem.SymbolRecord) bool {
 
 func indexImpactPaths(ctx context.Context, snapshot sem.ProviderSnapshot, excludeTests bool) (impactGraphIndex, error) {
 	g := impactGraphIndex{edges: snapshot.Relations, incoming: make(map[string][]int), tests: make(map[string]bool), testPaths: make(map[string]bool), excludeTests: excludeTests}
+	scoped := sem.TestScopedSymbolIDs(snapshot.Relations)
 	for _, symbol := range snapshot.Symbols {
-		if isConventionalTestPath(symbol.FilePath) {
+		if isConventionalTestPath(symbol.FilePath) || scoped[symbol.ID] {
 			g.testPaths[symbol.ID] = true
 			if namedImpactTest(symbol) {
 				g.tests[symbol.ID] = true

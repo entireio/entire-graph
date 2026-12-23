@@ -27,6 +27,9 @@ const (
 	riskHigh   riskLevel = "high"
 	riskMedium riskLevel = "medium"
 	riskLow    riskLevel = "low"
+	// riskNotAssessed is a verdict withheld, never a level: the graph had no
+	// relationship evidence it could have judged the change by.
+	riskNotAssessed riskLevel = "not_assessed"
 )
 
 type riskFlags struct {
@@ -39,12 +42,17 @@ type riskFlags struct {
 	MaxEntities int
 }
 
+// riskEvidence counts production callers only: a test that calls the changed
+// symbol is a way to verify the change, not something it can break, so tests
+// are counted and listed separately and never raise the risk level.
 type riskEvidence struct {
 	DirectCallers     int                `json:"direct_callers"`
 	TransitiveCallers int                `json:"transitive_callers"`
+	TestCallers       int                `json:"test_callers"`
 	TypeConsumers     int                `json:"type_consumers"`
 	Callees           int                `json:"callees"`
 	TopCallers        []neighborEndpoint `json:"top_callers"`
+	TopTestCallers    []neighborEndpoint `json:"top_test_callers,omitempty"`
 }
 
 type riskEntry struct {
@@ -62,23 +70,29 @@ type riskEntry struct {
 }
 
 type riskReport struct {
-	FormatVersion    int                   `json:"format_version"`
-	Base             string                `json:"base,omitempty"`
-	Head             string                `json:"head,omitempty"`
-	Checkpoint       string                `json:"checkpoint,omitempty"`
-	OverallRisk      riskLevel             `json:"overall_risk"`
-	EntitiesChanged  int                   `json:"entities_changed"`
-	EntitiesAnalyzed int                   `json:"entities_analyzed"`
-	EntitiesSkipped  int                   `json:"entities_skipped,omitempty"`
-	Entries          []riskEntry           `json:"entries"`
-	RecommendedTests []string              `json:"recommended_tests"`
-	Warnings         []sem.ProviderWarning `json:"warnings,omitempty"`
-	Limitations      []string              `json:"limitations,omitempty"`
+	FormatVersion int       `json:"format_version"`
+	Base          string    `json:"base,omitempty"`
+	Head          string    `json:"head,omitempty"`
+	Checkpoint    string    `json:"checkpoint,omitempty"`
+	OverallRisk   riskLevel `json:"overall_risk"`
+	// NotAssessedReason says why OverallRisk is not_assessed: nothing in the
+	// changeset gave the graph relationship evidence to judge it by.
+	NotAssessedReason string `json:"not_assessed_reason,omitempty"`
+	EntitiesChanged   int    `json:"entities_changed"`
+	// EntitiesAnalyzed counts entities whose risk was assessed; an entity in a
+	// language the graph only inventories is counted in EntitiesNotAssessed.
+	EntitiesAnalyzed    int                   `json:"entities_analyzed"`
+	EntitiesNotAssessed int                   `json:"entities_not_assessed,omitempty"`
+	EntitiesSkipped     int                   `json:"entities_skipped,omitempty"`
+	Entries             []riskEntry           `json:"entries"`
+	RecommendedTests    []string              `json:"recommended_tests"`
+	Warnings            []sem.ProviderWarning `json:"warnings,omitempty"`
+	Limitations         []string              `json:"limitations,omitempty"`
 }
 
 func parseRiskFlags(args []string) (riskFlags, error) {
 	flags := riskFlags{Base: "HEAD~1", Head: "HEAD", Format: "text", Profile: "full", MaxEntities: defaultRiskMaxEntities}
-	baseSet, headSet := false, false
+	baseSet, headSet, rangeSet := false, false, false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		value := func() (string, error) {
@@ -145,11 +159,30 @@ func parseRiskFlags(args []string) (riskFlags, error) {
 			}
 			flags.MaxEntities = count
 		default:
-			return flags, fmt.Errorf("risk received unexpected argument %q", arg)
+			base, head, isRange := strings.Cut(arg, "..")
+			if !isRange || strings.HasPrefix(arg, "-") {
+				return flags, fmt.Errorf("risk received unexpected argument %q", arg)
+			}
+			if rangeSet || baseSet || headSet {
+				return flags, errors.New("risk accepts one BASE..HEAD range, which cannot be combined with --base or --head")
+			}
+			if strings.HasPrefix(head, ".") {
+				return flags, fmt.Errorf("risk range %q: a three-dot range is not supported; pass --base $(git merge-base A B) --head B", arg)
+			}
+			if err := validateRevision("range base", base); err != nil {
+				return flags, err
+			}
+			if err := validateRevision("range head", head); err != nil {
+				return flags, err
+			}
+			flags.Base, flags.Head, rangeSet = base, head, true
 		}
 	}
-	if flags.Checkpoint != "" && (baseSet || headSet) {
-		return flags, errors.New("risk --checkpoint cannot be combined with --base or --head")
+	if rangeSet && (baseSet || headSet) {
+		return flags, errors.New("risk accepts one BASE..HEAD range, which cannot be combined with --base or --head")
+	}
+	if flags.Checkpoint != "" && (baseSet || headSet || rangeSet) {
+		return flags, errors.New("risk --checkpoint cannot be combined with --base, --head or a range")
 	}
 	if flags.Format != "text" && flags.Format != "json" {
 		return flags, fmt.Errorf("risk --format must be text or json, got %q", flags.Format)
@@ -243,6 +276,10 @@ func riskEvidenceMatchesHead(ctx context.Context, repo, head string, snapshot se
 type riskChangedEntity struct {
 	change sem.EntityChange
 	path   string
+	// language is the changed file's language. An inventory-only language
+	// has declarations but no resolved relations, so its risk is not assessed.
+	language   string
+	assessable bool
 }
 
 // riskChangeSeverity orders the entities that the per-entity impact analysis will
@@ -286,8 +323,14 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 	if !evidenceAvailable && evidenceLimitation != "" {
 		report.Limitations = append(report.Limitations, evidenceLimitation)
 	}
+	semantic := map[string]bool{}
+	for _, language := range sem.Capabilities().SemanticLanguages {
+		semantic[language] = true
+	}
 	var changes []riskChangedEntity
 	for _, file := range diff.Files {
+		// An unknown language keeps the historical behaviour: assess it.
+		assessable := file.Language == "" || semantic[file.Language]
 		for _, change := range file.Changes {
 			path := change.NewPath
 			if path == "" {
@@ -296,12 +339,16 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 			if path == "" {
 				path = change.OldPath
 			}
-			changes = append(changes, riskChangedEntity{change: change, path: path})
+			changes = append(changes, riskChangedEntity{change: change, path: path, language: file.Language, assessable: assessable})
 		}
 	}
 	report.EntitiesChanged = len(changes)
 	sort.SliceStable(changes, func(i, j int) bool {
 		left, right := changes[i], changes[j]
+		// Spend the entity cap on changes the graph can judge.
+		if left.assessable != right.assessable {
+			return left.assessable
+		}
 		if ls, rs := riskChangeSeverity(left.change), riskChangeSeverity(right.change); ls != rs {
 			return ls > rs
 		}
@@ -319,19 +366,41 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 		report.Limitations = append(report.Limitations, fmt.Sprintf("analysis is capped at %d entities; %d entity changes were skipped, ordered by change type (removals and signature changes first) and then by a short-name dependent count that can collide on common names", flags.MaxEntities, report.EntitiesSkipped))
 	}
 	tests := map[string]bool{}
+	notAssessedLanguages := map[string]bool{}
 	for _, item := range changes {
 		entry := buildRiskEntry(snapshot, item, readSource, evidenceAvailable, evidenceLimitation)
 		for _, test := range entry.Tests {
 			tests[test] = true
 		}
+		if entry.Level == riskNotAssessed {
+			report.EntitiesNotAssessed++
+			notAssessedLanguages[item.language] = true
+		} else {
+			report.EntitiesAnalyzed++
+		}
 		report.Entries = append(report.Entries, entry)
 	}
-	report.EntitiesAnalyzed = len(report.Entries)
 	for test := range tests {
 		report.RecommendedTests = append(report.RecommendedTests, test)
 	}
 	sort.Strings(report.RecommendedTests)
 	report.OverallRisk = classifyChangesetRisk(report.Entries)
+	languages := sortedSetKeys(notAssessedLanguages)
+	switch {
+	case report.EntitiesAnalyzed > 0:
+		if report.EntitiesNotAssessed > 0 {
+			report.Limitations = append(report.Limitations, fmt.Sprintf("%d changed entit%s in %s were not assessed: the graph inventories these languages but resolves no callers in them", report.EntitiesNotAssessed, pluralY(report.EntitiesNotAssessed), strings.Join(languages, ", ")))
+		}
+	case len(diff.Files) == 0:
+		report.OverallRisk = riskNotAssessed
+		report.NotAssessedReason = "no files changed between base and head"
+	case report.EntitiesChanged == 0:
+		report.OverallRisk = riskNotAssessed
+		report.NotAssessedReason = fmt.Sprintf("%d changed file%s contain no entities Entire Graph parses", len(diff.Files), plural(len(diff.Files)))
+	default:
+		report.OverallRisk = riskNotAssessed
+		report.NotAssessedReason = fmt.Sprintf("every changed entity is in a language Entire Graph inventories but does not resolve callers in (%s)", strings.Join(languages, ", "))
+	}
 	if len(snapshot.Header.PartialFailures) > 0 {
 		report.Limitations = append(report.Limitations, "the graph reported partial parse/index failures; inspect the evidence before relying on a complete blast radius")
 	}
@@ -355,6 +424,11 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 		line = change.BeforeStartLine
 	}
 	entry := riskEntry{Name: name, Kind: change.Kind, ChangeType: change.Type, FilePath: item.path, StartLine: line, DependentsCount: change.DependentsCount, Tests: []string{}}
+	if !item.assessable {
+		entry.Level = riskNotAssessed
+		entry.Inference = fmt.Sprintf("%s is inventory-only: the graph records its declarations but resolves no callers, so no risk was inferred.", item.language)
+		return entry
+	}
 	if !evidenceAvailable {
 		entry.Limitations = append(entry.Limitations, evidenceLimitation)
 		entry.Level = classifyEntityRisk(change, riskEvidence{})
@@ -373,9 +447,16 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 		return entry
 	}
 	annotateImpactCallSites(&impact, readSource)
-	evidence := riskEvidence{DirectCallers: impact.Callers.Direct, TransitiveCallers: impact.Callers.Transitive, TypeConsumers: impact.TypeConsumers.Total, Callees: impact.Callees.Total, TopCallers: []neighborEndpoint{}}
+	evidence := riskEvidence{
+		DirectCallers: impact.Callers.Direct - impact.Callers.TestsDirect, TransitiveCallers: impact.Callers.Transitive - (impact.Callers.Tests - impact.Callers.TestsDirect),
+		TestCallers: impact.Callers.Tests, TypeConsumers: impact.TypeConsumers.Total, Callees: impact.Callees.Total, TopCallers: []neighborEndpoint{},
+	}
 	for _, caller := range impact.Callers.Entries {
-		evidence.TopCallers = append(evidence.TopCallers, caller.Endpoint)
+		if endpointIsTest(caller.Endpoint) {
+			evidence.TopTestCallers = append(evidence.TopTestCallers, caller.Endpoint)
+		} else {
+			evidence.TopCallers = append(evidence.TopCallers, caller.Endpoint)
+		}
 	}
 	entry.Evidence = evidence
 	entry.Tests = collectAffectedTests(impact)
@@ -406,6 +487,8 @@ func classifyEntityRisk(change sem.EntityChange, evidence riskEvidence) riskLeve
 	return riskLow
 }
 
+// classifyChangesetRisk ignores not-assessed entries; buildRiskReport withholds
+// the overall level when no entry was assessed at all.
 func classifyChangesetRisk(entries []riskEntry) riskLevel {
 	level := riskLow
 	for _, entry := range entries {
@@ -423,7 +506,7 @@ func collectAffectedTests(impact impactResponse) []string {
 	seen := map[string]bool{}
 	collect := func(section impactSection) {
 		for _, item := range section.Entries {
-			if isConventionalTestPath(item.Endpoint.FilePath) {
+			if endpointIsTest(item.Endpoint) {
 				seen[item.Endpoint.FilePath] = true
 			}
 		}
@@ -451,6 +534,22 @@ func riskInference(change sem.EntityChange, level riskLevel, evidence riskEviden
 	return fmt.Sprintf("%s change has no resolved graph callers or dependents → %s risk.", change.Type, strings.ToUpper(string(level)))
 }
 
+func pluralY(count int) string {
+	if count == 1 {
+		return "y"
+	}
+	return "ies"
+}
+
+func sortedSetKeys(set map[string]bool) []string {
+	keys := make([]string, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 func plural(count int) string {
 	if count == 1 {
 		return ""
@@ -460,7 +559,10 @@ func plural(count int) string {
 
 func writeRiskText(out io.Writer, report riskReport) error {
 	out = termsafe.NewWriter(out)
-	fmt.Fprintf(out, "CHANGESET RISK: %s %s  (%d entities changed, %d analyzed)\n", strings.ToUpper(string(report.OverallRisk)), riskIcon(report.OverallRisk), report.EntitiesChanged, report.EntitiesAnalyzed)
+	fmt.Fprintf(out, "CHANGESET RISK: %s %s  (%d entities changed, %d analyzed)\n", riskLabel(report.OverallRisk), riskIcon(report.OverallRisk), report.EntitiesChanged, report.EntitiesAnalyzed)
+	if report.NotAssessedReason != "" {
+		fmt.Fprintf(out, "Not assessed: %s\n", report.NotAssessedReason)
+	}
 	if report.Checkpoint != "" {
 		fmt.Fprintf(out, "Checkpoint: %s\n", report.Checkpoint)
 	} else {
@@ -470,14 +572,22 @@ func writeRiskText(out io.Writer, report riskReport) error {
 		fmt.Fprintln(out, "No semantic entity changes detected.")
 	}
 	for _, entry := range report.Entries {
-		fmt.Fprintf(out, "\n%s %s  %s [%s]\n", riskIcon(entry.Level), strings.ToUpper(string(entry.Level)), entry.Name, entry.ChangeType)
+		fmt.Fprintf(out, "\n%s %s  %s [%s]\n", riskIcon(entry.Level), riskLabel(entry.Level), entry.Name, entry.ChangeType)
 		if entry.FilePath != "" {
 			fmt.Fprintf(out, "  Evidence location: %s:%d (%s)\n", entry.FilePath, entry.StartLine, entry.Kind)
 		}
-		fmt.Fprintln(out, "  Graph evidence:")
-		fmt.Fprintf(out, "    %d direct callers, %d transitive callers, %d type consumers, %d callees\n", entry.Evidence.DirectCallers, entry.Evidence.TransitiveCallers, entry.Evidence.TypeConsumers, entry.Evidence.Callees)
-		for _, caller := range entry.Evidence.TopCallers {
-			fmt.Fprintf(out, "    - %s:%d  %s\n", caller.FilePath, caller.StartLine, caller.Name)
+		if entry.Level != riskNotAssessed {
+			fmt.Fprintln(out, "  Graph evidence:")
+			fmt.Fprintf(out, "    %d direct callers, %d transitive callers, %d type consumers, %d callees\n", entry.Evidence.DirectCallers, entry.Evidence.TransitiveCallers, entry.Evidence.TypeConsumers, entry.Evidence.Callees)
+			for _, caller := range entry.Evidence.TopCallers {
+				fmt.Fprintf(out, "    - %s:%d  %s\n", caller.FilePath, caller.StartLine, caller.Name)
+			}
+			if entry.Evidence.TestCallers > 0 {
+				fmt.Fprintf(out, "  Tests that call it (not counted as callers): %d\n", entry.Evidence.TestCallers)
+				for _, caller := range entry.Evidence.TopTestCallers {
+					fmt.Fprintf(out, "    - %s:%d  %s\n", caller.FilePath, caller.StartLine, caller.Name)
+				}
+			}
 		}
 		fmt.Fprintf(out, "  Our inference: %s\n", entry.Inference)
 		for _, limitation := range entry.Limitations {
@@ -513,12 +623,18 @@ func writeRiskText(out io.Writer, report riskReport) error {
 	return nil
 }
 
+func riskLabel(level riskLevel) string {
+	return strings.ToUpper(strings.ReplaceAll(string(level), "_", " "))
+}
+
 func riskIcon(level riskLevel) string {
 	switch level {
 	case riskHigh:
 		return "🔴"
 	case riskMedium:
 		return "🟡"
+	case riskNotAssessed:
+		return "⚪"
 	default:
 		return "🟢"
 	}

@@ -436,6 +436,7 @@ func TestConventionalTestPath(t *testing.T) {
 		"tests/unit/foo.go", "src/__tests__/foo.ts", "pkg/testdata/input.go",
 		"pkg/foo_test.go", "src/foo.test.ts", "src/foo.spec.jsx",
 		"src/test_foo.py", "src/foo_test.py", "spec/foo_spec.rb", "src/FooTest.java",
+		"src/helpers_tests.rs", "src/parser_test.rs", "src/tests.rs",
 	} {
 		if !isConventionalTestPath(path) {
 			t.Errorf("isConventionalTestPath(%q) = false, want true", path)
@@ -443,6 +444,7 @@ func TestConventionalTestPath(t *testing.T) {
 	}
 	for _, path := range []string{
 		"src/contest.go", "src/latest.py", "src/testing/helpers.go", "src/specification.ts",
+		"src/contest.rs", "src/latests.rs",
 	} {
 		if isConventionalTestPath(path) {
 			t.Errorf("isConventionalTestPath(%q) = true, want false", path)
