@@ -322,8 +322,99 @@ fn template_decltypes(src: &mut [u8]) {
     }
 }
 
+// Keep byte positions and newlines so markers can be checked against the
+// original spelling. The fast C scanner deliberately retains legacy comment
+// handling and cannot skip C++ raw strings or adjacent block comments.
+pub(super) fn code(src: &[u8]) -> Vec<u8> {
+    pattern!(
+        SKIP,
+        r#"(?s)//(?:\\\r?\n|[^\n])*|/\*.*?(?:\*/|\z)|R"([^\s()\\]{0,16})\(|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'"#
+    );
+    let mut out = src.to_vec();
+    let mut pos = 0;
+    while let Some(cap) = SKIP.captures_at(src, pos) {
+        let span = cap.get(0).unwrap();
+        pos = span.end();
+        if let Some(delimiter) = cap.get(1) {
+            let close = [b")", delimiter.as_bytes(), b"\""].concat();
+            pos = find(&src[pos..], &close).map_or(src.len(), |i| pos + i + close.len());
+        }
+        for b in &mut out[span.start()..pos] {
+            if !matches!(*b, b'\r' | b'\n') {
+                *b = b' ';
+            }
+        }
+    }
+    out
+}
+
+// Unexpanded pointer-declaration macros look like calls to the grammar,
+// which treats a trailing "*" in an argument as an incomplete product.
+// Replace each simple pointer type with a single identifier in local macros.
+// Preserve byte offsets and leave malformed arguments for the grammar.
+pub(in crate::syntax) fn declaration_pointers(src: &[u8], out: &mut [u8]) {
+    pattern!(
+        DIRECTIVE,
+        r"(?m)^[ \t]*#\s*(define|undef)\s+([A-Za-z_]\w*)([^\n]*)"
+    );
+    pattern!(
+        DECLARATION,
+        r"^\(([^)]*)\)\s+[\w \t]+\(\s*\*\s*(\w+)\s*\)\s*\("
+    );
+    pattern!(CALL, r"(?m)^[ \t]*([A-Za-z_]\w*)\s*\(([\w\s*,]+)\)\s*;");
+    pattern!(
+        POINTER,
+        r"^\s*(?:(?:const|volatile|struct|union|enum|unsigned|signed)\s+)*[A-Za-z_]\w*\s*(?:\*\s*)+$"
+    );
+    if !src.contains(&b'#') || !src.contains(&b'*') {
+        return;
+    }
+    let code = code(src);
+    let mut directives = DIRECTIVE.captures_iter(&code).peekable();
+    let mut names = std::collections::HashMap::new();
+    for call in CALL.captures_iter(&code) {
+        let args = call.get(2).unwrap();
+        if !args.as_bytes().contains(&b'*') {
+            continue;
+        }
+        while let Some(d) = directives.next_if(|d| d.get(0).unwrap().start() < args.start()) {
+            let name = d.get(2).unwrap().as_bytes();
+            names.remove(name);
+            if &d[1] == b"define" {
+                if let Some(decl) = DECLARATION.captures(&d[3]) {
+                    if let Some(index) = decl[1]
+                        .split(|&b| b == b',')
+                        .position(|param| param.trim_ascii() == &decl[2])
+                    {
+                        names.insert(name, index);
+                    }
+                }
+            }
+        }
+        let Some(&binding) = names.get(&call[1]) else {
+            continue;
+        };
+        let mut start = args.start();
+        for (idx, arg) in args.as_bytes().split(|&c| c == b',').enumerate() {
+            if idx != binding && POINTER.is_match(arg) {
+                let mut placeholder = b'T';
+                for (i, &b) in arg.iter().enumerate() {
+                    if !b.is_ascii_whitespace() {
+                        out[start + i] = placeholder;
+                        placeholder = b' ';
+                    }
+                }
+            }
+            start += arg.len() + 1;
+        }
+    }
+}
+
 pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
     let mut result = src.to_vec();
+    if !cpp {
+        declaration_pointers(src, &mut result);
+    }
     let libcxx = cpp && src.windows(8).any(|s| s == b"_LIBCPP_");
     if libcxx {
         libcxx_checks(&mut result);

@@ -116,6 +116,7 @@ type cachedSearchSnapshot struct {
 	// consumes them. Preserve those internal fields so a complete preindex can
 	// derive an exact selective view without reparsing source files.
 	FileLines        map[string]int                   `json:"file_lines,omitempty"`
+	SymbolTestRoles  map[string]string                `json:"symbol_test_roles,omitempty"`
 	LocalSymbolIDs   []string                         `json:"local_symbol_ids,omitempty"`
 	SymbolByteRanges map[string]cachedSymbolByteRange `json:"symbol_byte_ranges,omitempty"`
 	// A nested declaration may be visible in only part of its container.
@@ -1003,7 +1004,17 @@ func needsJSObjectOwner(symbol *SymbolRecord) bool {
 	return symbol.Kind == "method" && symbol.ContainerID == "" && (symbol.Language == "JavaScript" || symbol.Language == "TypeScript")
 }
 
+func (cache *cachedSearchSnapshot) addTestRole(id, role string) {
+	if role != "" {
+		if cache.SymbolTestRoles == nil {
+			cache.SymbolTestRoles = make(map[string]string)
+		}
+		cache.SymbolTestRoles[id] = role
+	}
+}
+
 func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
+	cache.addTestRole(symbol.ID, symbol.TestRole)
 	if needsJSObjectOwner(&symbol) || symbol.jsObjectOwner != 0 {
 		if cache.SymbolJSObjectOwners == nil {
 			cache.SymbolJSObjectOwners = make(map[string]uint32)
@@ -1091,6 +1102,7 @@ func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 			symbol.cLinkage, symbol.cPlusPlusOwners, symbol.cPlusPlusDefinitionName = cpp.Linkage, cpp.Owners, cpp.Definition
 		}
 		symbol.Local = localIDs[symbol.ID]
+		symbol.TestRole = cache.SymbolTestRoles[symbol.ID]
 		symbol.bodyless = bodylessIDs[symbol.ID]
 		symbol.nameLine = cache.SymbolNameLines[symbol.ID]
 		symbol.declarationLine = cache.SymbolDeclarationLines[symbol.ID]

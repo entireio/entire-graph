@@ -147,6 +147,10 @@ type impactResponse struct {
 	Completeness           sem.CompletenessReport `json:"completeness"`
 	// CompletenessScope is the query-relative reading of the diagnostics above.
 	CompletenessScope completenessScope `json:"completeness_scope"`
+	// These counts exclude documentation mentions and precede the row limit.
+	// Callers retains the combined relation list for existing JSON consumers.
+	ProductionCallers int `json:"production_callers"`
+	TestCallers       int `json:"test_callers"`
 }
 
 func runImpact(ctx context.Context, opts Options, args []string) error {
@@ -552,7 +556,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	}
 
 	allowed := func(endpoint neighborEndpoint) bool {
-		return !flags.ExcludeTests || !isConventionalTestPath(endpoint.FilePath)
+		return !flags.ExcludeTests || !endpoint.testOnly()
 	}
 
 	// One pass over the relation stream: collect the full incoming call
@@ -689,6 +693,11 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 					callers = append(callers, entry)
 					continue
 				}
+				if endpoint.testOnly() {
+					response.TestCallers++
+				} else {
+					response.ProductionCallers++
+				}
 				callers = append(callers, entry)
 				next = append(next, callerNode{id: relation.FromID, name: endpointDisplayName(endpoint)})
 			}
@@ -701,17 +710,19 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 		if symbol.ID == focus.ID {
 			continue
 		}
+		// Container membership is structural evidence, so it is always confirmed.
+		var detail string
 		switch {
 		case focus.ContainerID != "" && symbol.ContainerID == focus.ContainerID:
-			// Sibling/member is a structural fact read straight off container membership,
-			// not a resolved relation the graph could have gotten wrong through dynamic
-			// dispatch or reflection, so it is always Confirmed.
-			siblings = append(siblings, impactEntry{
-				Endpoint: endpointForSymbol(symbol), Detail: "sibling", EvidenceState: sem.EvidenceConfirmed,
-			})
+			detail = "sibling"
 		case symbol.ContainerID == focus.ID:
+			detail = "member"
+		default:
+			continue
+		}
+		if endpoint := endpointForSymbol(symbol); allowed(endpoint) {
 			siblings = append(siblings, impactEntry{
-				Endpoint: endpointForSymbol(symbol), Detail: "member", EvidenceState: sem.EvidenceConfirmed,
+				Endpoint: endpoint, Detail: detail, EvidenceState: sem.EvidenceConfirmed,
 			})
 		}
 	}
@@ -966,6 +977,9 @@ func writeImpactSection(out io.Writer, header string, section impactSection, arr
 		}
 		fmt.Fprintf(out, "- %s%s", prefix, formatImpactEntryLocation(entry))
 		annotations := make([]string, 0, 4)
+		if entry.Endpoint.TestRole == "helper" {
+			annotations = append(annotations, "test helper")
+		}
 		if entry.CallSite != nil && entry.CallSite.AdditionalSites > 0 {
 			annotations = append(annotations,
 				fmt.Sprintf("+%d more call site%s", entry.CallSite.AdditionalSites, pluralSuffix(entry.CallSite.AdditionalSites)))

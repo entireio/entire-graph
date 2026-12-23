@@ -3,6 +3,7 @@
 use super::*;
 mod linkage;
 mod mask;
+pub(super) use mask::declaration_pointers;
 mod order;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -21,14 +22,47 @@ fn text(node: Node, src: &[u8]) -> &str {
 fn line(node: Node) -> usize {
     unsafe { ts_node_start_point(node).row as usize + 1 }
 }
+// Inspect the code at each marker, not examples in comments or strings.
+// Keep offsets into the original for @"..." and quoted #import paths.
+fn objective_c_header(src: &[u8]) -> bool {
+    use regex::bytes::Regex;
+    static MARKER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r#"(?m-u)@(?:["'({\[\d]|(?:interface|implementation|protocol|class|end|selector|YES|NO)\b)"#,
+            r#"|^[ \t]*(#\s*import\s+[<"])"#,
+            // A message receiver and selector. Exclude C array qualifiers below.
+            r"|\[\s*([a-zA-Z_]\w*)\s+[a-zA-Z_]\w*\s*[:\]]",
+            // Block literals in an assignment, argument or return position.
+            r"|(?:[=(,:]|\breturn)\s*\^\s*(?:\([^(){};]*\)\s*)?\{",
+        )).unwrap()
+    });
+    let code = LazyLock::new(|| mask::code(src));
+    MARKER.captures_iter(src).any(|cap| {
+        if let Some(receiver) = cap.get(2) {
+            if matches!(
+                receiver.as_bytes(),
+                b"static"
+                    | b"const"
+                    | b"volatile"
+                    | b"restrict"
+                    | b"sizeof"
+                    | b"alignof"
+                    | b"not"
+                    | b"compl"
+                    | b"new"
+                    | b"delete"
+                    | b"using"
+            ) {
+                return false;
+            }
+        }
+        let start = cap.get(1).or_else(|| cap.get(0)).unwrap().start();
+        code[start] == src[start]
+    })
+}
+
 pub(crate) fn classify(file: &mut File) {
     use regex::bytes::Regex;
-    static OBJC: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r#"(?m-u)^\s*(?:@(?:interface|implementation|protocol|class|end)\b|#import\s+[<"])"#,
-        )
-        .unwrap()
-    });
     static CPP: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?m-u)^\s*(?:namespace|template\s*<|class\s+\w|struct\s+\w+\s*:|using\s+\w+\s*=|(?:inline\s+)?auto\s+\w+\s*\()|extern "C"|::"#).unwrap()
     });
@@ -38,7 +72,7 @@ pub(crate) fn classify(file: &mut File) {
             .rsplit_once('.')
             .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("h"))
     {
-        if OBJC.is_match(&file.content) {
+        if objective_c_header(&file.content) {
             file.language = "Objective-C".into();
         } else if CPP.is_match(&file.content) {
             file.language = "C++".into();
@@ -116,7 +150,7 @@ fn entity(node: Node, src: &[u8], kind: &str, name: String, decls: &[Node]) -> E
     e.fingerprint = fingerprint(&e, block);
     e
 }
-fn declarators(n: Node) -> Vec<Node> {
+pub(super) fn declarators(n: Node) -> Vec<Node> {
     n.all_children()
         .into_iter()
         .enumerate()
@@ -606,6 +640,105 @@ mod tests {
             content: content.as_bytes().to_vec(),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn header_objective_c_expressions_without_imports() {
+        for body in [
+            r#"return @"ok";"#,
+            "return @[value];",
+            "return [Widget new];",
+            "return [self run:arg];",
+            "return ^(int x) { return x; };",
+            "return ^{ return 1; };",
+        ] {
+            let mut f = File {
+                path: "sample.h".into(),
+                language: "C".into(),
+                content: format!("// header\nstatic id value(void) {{ {body} }}\n").into(),
+                ..Default::default()
+            };
+            classify(&mut f);
+            assert_eq!(f.language, "Objective-C", "{body}");
+            let parsed = parse(&f);
+            assert!(parsed.failures.is_empty(), "{body}: {parsed:?}");
+            assert!(parsed
+                .entities
+                .iter()
+                .any(|e| e.name == "value" && e.start_line == 2));
+        }
+    }
+
+    #[test]
+    fn header_ignores_objective_c_lookalikes() {
+        for (src, expected) in [
+            ("/*\n@interface Foo\n@end\n*/\n// @\"ok\"\nint n;", "C"),
+            (r#"char *s = "[Widget new] @\"ok\" ^{ @[] }";"#, "C"),
+            (
+                "int foo(int n, int array[static n]) { return n ^ (array[0]); }",
+                "C",
+            ),
+            (r#"/* a *//* @"demo" */ int n;"#, "C"),
+            (
+                r#"namespace A { auto s = R"(say "[Widget new]")"; }"#,
+                "C++",
+            ),
+            ("int n; char bytes[sizeof n];", "C"),
+            ("namespace A { /* [Foo bar] */ class Widget {}; }", "C++"),
+        ] {
+            let mut f = File {
+                path: "sample.h".into(),
+                language: "C".into(),
+                content: src.into(),
+                ..Default::default()
+            };
+            classify(&mut f);
+            assert_eq!(f.language, expected, "{src}");
+        }
+    }
+
+    #[test]
+    fn header_objective_c_struct_members_keep_declarator_names() {
+        let p = raw(
+            "Objective-C",
+            "typedef struct { Word first, second; Status (*read)(void *); } Table;",
+        );
+        for name in ["Table.first", "Table.second", "Table.read"] {
+            assert!(
+                p.entities
+                    .iter()
+                    .any(|e| e.name == name && e.kind == "field"),
+                "{p:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn header_local_declaration_macro_pointer_arguments() {
+        let src = concat!(
+            "#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)\n",
+            "DECL(make, void, void *, int *);\n",
+            "DECL(other, Result, void *,\n",
+            "     CustomRef *, uint64_t, const char **);\n",
+            "#undef DECL\n",
+            "static int next(void) { return 1; }\n",
+        );
+        for language in ["C", "Objective-C"] {
+            let parsed = raw(language, src);
+            assert!(parsed.failures.is_empty(), "{language}: {parsed:?}");
+            let next = parsed.entities.iter().find(|e| e.name == "next").unwrap();
+            assert_eq!(next.start_line, 6);
+            assert_eq!(next.source_start_byte, src.find("static int").unwrap());
+            let broken_binding = src.replace("DECL(make,", "DECL(make *,");
+            assert!(
+                !raw(language, &broken_binding).failures.is_empty(),
+                "{language}"
+            );
+            for broken in ["DECL(bad, void, int *);", "static int oops = ;"] {
+                let p = raw(language, &format!("{src}{broken}\n"));
+                assert!(!p.failures.is_empty(), "{language} {broken}: {p:?}");
+            }
+        }
     }
 
     #[test]

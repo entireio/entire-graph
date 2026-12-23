@@ -110,6 +110,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 						Start: s.sourceStartByte, End: s.sourceEndByte,
 						JSBlock:       [2]uint32{s.jsBlock.start, s.jsBlock.end},
 						JSObjectOwner: s.jsObjectOwner,
+						TestRole:      s.TestRole,
 						Line:          s.nameLine, Declaration: s.declarationLine,
 						Owners: s.cPlusPlusOwners, Definition: s.cPlusPlusDefinitionName,
 					}
@@ -156,6 +157,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 // The private fields below are consumed by search, SCIP and SQLite caches.
 // They must never become part of the public SymbolRecord serialization.
 type rustSymbol struct {
+	TestRole                      string `json:"test_role,omitempty"`
 	Symbol                        SymbolRecord
 	Local, Bodyless, Linkage      bool
 	Start, End, Line, Declaration int
@@ -168,6 +170,7 @@ type rustSymbol struct {
 
 func (m rustSymbol) record() SymbolRecord {
 	s := m.Symbol
+	s.TestRole = m.TestRole
 	s.declarationLine = m.Declaration
 	s.Local, s.bodyless, s.cLinkage = m.Local, m.Bodyless, m.Linkage
 	s.sourceStartByte, s.sourceEndByte, s.nameLine = m.Start, m.End, m.Line

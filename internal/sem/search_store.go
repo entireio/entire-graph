@@ -310,7 +310,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	defer putSymbol.Close()
 	if err := cache.forEachIndexSymbol(ctx, func(symbol *SymbolRecord) error {
-		record, err := json.Marshal(symbol)
+		record, err := json.Marshal(storedSymbol{symbol, cache.SymbolTestRoles[symbol.ID]})
 		if err != nil {
 			return err
 		}
@@ -636,6 +636,13 @@ func scanSearchStoreExternal(scan rowScanner) (ExternalRecord, error) {
 	return external, err
 }
 
+// Keep the role with the private SQLite row so focused reads can restore
+// just the selected symbols without changing the public snapshot schema.
+type storedSymbol struct {
+	*SymbolRecord
+	TestRole string `json:"test_role,omitempty"`
+}
+
 const searchStoreSymbolColumns = `record, local, bodyless, name_line, declaration_line, byte_start, byte_end, js_block_start, js_block_end,
 	param_names, param_names_known, sig_param_types, sig_return_types, has_signature_types`
 
@@ -672,13 +679,19 @@ func decodeSearchStoreSymbols(cache *cachedSearchSnapshot, symbolRows []searchSt
 	// nil the producer leaves behind.
 	cache.Snapshot.Symbols = make([]SymbolRecord, len(symbolRows))
 	if err := decodeSearchStoreParallel(len(symbolRows), func(index int) error {
-		return json.Unmarshal([]byte(symbolRows[index].record), &cache.Snapshot.Symbols[index])
+		row := storedSymbol{SymbolRecord: &cache.Snapshot.Symbols[index]}
+		if err := json.Unmarshal([]byte(symbolRows[index].record), &row); err != nil {
+			return err
+		}
+		cache.Snapshot.Symbols[index].TestRole = row.TestRole
+		return nil
 	}); err != nil {
 		return err
 	}
 	for index := range symbolRows {
 		row := &symbolRows[index]
 		id := cache.Snapshot.Symbols[index].ID
+		cache.addTestRole(id, cache.Snapshot.Symbols[index].TestRole)
 		if row.local {
 			cache.LocalSymbolIDs = append(cache.LocalSymbolIDs, id)
 		}

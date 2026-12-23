@@ -56,6 +56,7 @@ type neighborEndpoint struct {
 	EndLine  int    `json:"end_line,omitempty"`
 	Language string `json:"language,omitempty"`
 	External bool   `json:"external,omitempty"`
+	TestRole string `json:"test_role,omitempty"`
 }
 
 type neighborEdge struct {
@@ -554,7 +555,7 @@ func endpointForSymbol(symbol sem.SymbolRecord) neighborEndpoint {
 	return neighborEndpoint{
 		ID: symbol.ID, Name: symbol.Name, QualifiedName: symbol.QualifiedName,
 		Kind: symbol.Kind, FilePath: symbol.FilePath, StartLine: symbol.StartLine,
-		EndLine: symbol.EndLine, Language: symbol.Language,
+		EndLine: symbol.EndLine, Language: symbol.Language, TestRole: symbol.TestRole,
 	}
 }
 
@@ -637,11 +638,15 @@ func isCallRelation(relationType string) bool {
 // symbolRef, so the path spellings a caller might type have to normalize identically for all
 // three rather than only for the verb that grew the fix.
 
+func (endpoint neighborEndpoint) testOnly() bool {
+	return endpoint.TestRole != "" || isConventionalTestPath(endpoint.FilePath)
+}
+
 func neighborEndpointAllowed(endpoint neighborEndpoint, flags neighborFlags) bool {
 	if flags.InternalOnly && endpoint.External {
 		return false
 	}
-	return !flags.ExcludeTests || !isConventionalTestPath(endpoint.FilePath)
+	return !flags.ExcludeTests || !endpoint.testOnly()
 }
 
 func isConventionalTestPath(path string) bool {
@@ -748,7 +753,7 @@ func neighborEndpointTier(endpoint neighborEndpoint) int {
 	if endpoint.External {
 		return 2
 	}
-	if isConventionalTestPath(endpoint.FilePath) {
+	if endpoint.testOnly() {
 		return 1
 	}
 	return 0

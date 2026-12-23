@@ -428,6 +428,7 @@ pattern!(
 );
 pub(super) fn objc(input: &[u8]) -> Vec<u8> {
     let mut src = input.to_vec();
+    super::c_family::declaration_pointers(input, &mut src);
     for line in src.split_mut(|&b| b == b'\n') {
         if OBJC_AUDIT.is_match(super::trim(line)) {
             blank(line)

@@ -32,8 +32,19 @@ pub enum VueDeclaration {
     },
 }
 
+// Test-only helpers are excluded alongside tests, but a coverage path
+// should continue through a helper until it reaches an actual entry point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TestRole {
+    Entry,
+    Helper,
+}
+
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Entity {
+    #[serde(skip)]
+    pub test_role: Option<TestRole>,
     #[serde(skip)]
     pub vue: Option<Box<VueDeclaration>>,
     pub cpp: Option<Box<CppMetadata>>,
@@ -173,6 +184,8 @@ impl std::fmt::Display for SharedText {
 #[derive(Default, Debug, Clone, serde::Deserialize)]
 #[serde(default)]
 pub struct Symbol {
+    #[serde(skip)]
+    pub test_role: Option<TestRole>,
     #[serde(skip)]
     pub vue: Option<Box<VueDeclaration>>,
     pub name_line: usize,

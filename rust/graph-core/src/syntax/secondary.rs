@@ -25,11 +25,56 @@ fn impl_type(n: Node, src: &[u8]) -> Option<&[u8]> {
     None
 }
 
+const TEST_ONLY: u32 = 8;
+const TEST_ENTRY: u32 = 16;
+
+pub(super) fn test_role(flags: u32) -> Option<TestRole> {
+    if flags & TEST_ENTRY != 0 {
+        Some(TestRole::Entry)
+    } else if flags & TEST_ONLY != 0 {
+        Some(TestRole::Helper)
+    } else {
+        None
+    }
+}
+
+// Rust outer attributes are siblings of the item they decorate. Read only
+// the contiguous attributes and comments directly before a declaration.
+// A nested declaration inherits the test-only scope, never the entry point.
+fn rust_test_flags(item: Node, previous: &[Node], src: &[u8], inherited: u32) -> u32 {
+    let mut flags = inherited & TEST_ONLY;
+    if !item.ty().ends_with(b"_item") || item.ty() == b"attribute_item" {
+        return flags;
+    }
+    for sibling in previous.iter().rev() {
+        match sibling.ty() {
+            b"line_comment" | b"block_comment" => continue,
+            b"attribute_item" => {
+                let attr: Vec<_> = sibling
+                    .text(src)
+                    .iter()
+                    .copied()
+                    .filter(|b| !b.is_ascii_whitespace())
+                    .collect();
+                match attr.as_slice() {
+                    b"#[test]" if item.ty() == b"function_item" => return TEST_ONLY | TEST_ENTRY,
+                    b"#[cfg(test)]" => flags |= TEST_ONLY,
+                    _ => {}
+                }
+            }
+            _ => break,
+        }
+    }
+    flags
+}
+
 pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
     let mut out = Declarations::default();
     let mut scopes = Vec::<Vec<u8>>::new();
-    let mut stack = vec![(root, 0, None::<usize>, false, false, false)];
-    while let Some((n, depth, mut scope, mut callable, mut local, overload)) = stack.pop() {
+    let mut stack = vec![(root, 0, None::<usize>, false, false, false, 0)];
+    while let Some((n, depth, mut scope, mut callable, mut local, overload, test_flags)) =
+        stack.pop()
+    {
         if depth >= LIMIT {
             out.exceeded = true;
             continue;
@@ -54,6 +99,21 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             b"struct_item" => Some(Kind::Struct),
             b"enum_item" => Some(Kind::Enum),
             b"trait_item" => Some(Kind::Trait),
+            // A typedef name can precede multiple fields or a function pointer.
+            // Emit each declarator instead of mistaking the type for the field.
+            b"field_declaration" if lang == Language::ObjectiveC => {
+                if let Some(owner) = scope {
+                    for d in c_family::declarators(n) {
+                        let name = d.first_name(src, LIMIT);
+                        if !name.is_empty() {
+                            let full = [scopes[owner].as_slice(), b".", name].concat();
+                            let id = out.emit(n, Kind::Field, None, &full, 0);
+                            out.rows[id].unqualified = name.len();
+                        }
+                    }
+                }
+                None
+            }
             b"field_declaration" if scope.is_some() => Some(Kind::Field),
             _ => None,
         };
@@ -81,7 +141,7 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             };
             if !name.is_empty() {
                 let is_fn = matches!(kind, Kind::Function | Kind::Method);
-                let flags = if is_fn && local { LOCAL } else { 0 };
+                let flags = test_flags | if is_fn && local { LOCAL } else { 0 };
                 if is_fn && scope.is_some() && !callable && lang != Language::Perl {
                     kind = Kind::Method
                 }
@@ -125,12 +185,14 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             }
         }
         let overload = n.ty() == b"decorated_definition" && overloaded(&children, src);
-        stack.extend(
-            children
-                .into_iter()
-                .rev()
-                .map(|child| (child, depth + 1, scope, callable, local, overload)),
-        );
+        for (i, &child) in children.iter().enumerate().rev() {
+            let flags = if lang == Language::Rust {
+                rust_test_flags(child, &children[..i], src, test_flags)
+            } else {
+                0
+            };
+            stack.push((child, depth + 1, scope, callable, local, overload, flags));
+        }
     }
     out
 }

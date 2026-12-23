@@ -117,8 +117,8 @@ type impactGraphIndex struct {
 	excludeTests bool
 }
 
-// Explicit TESTS edges take precedence. For call-only coverage, require
-// a test entry point as well as a test path. Helpers remain traversable.
+// Explicit TESTS edges take precedence. Use naming conventions only
+// when the parser did not distinguish an entry point from a helper.
 func namedImpactTest(s sem.SymbolRecord) bool {
 	if s.Kind != "function" && s.Kind != "method" && s.Kind != "test" {
 		return false
@@ -144,9 +144,9 @@ func namedImpactTest(s sem.SymbolRecord) bool {
 func indexImpactPaths(ctx context.Context, snapshot sem.ProviderSnapshot, excludeTests bool) (impactGraphIndex, error) {
 	g := impactGraphIndex{edges: snapshot.Relations, incoming: make(map[string][]int), tests: make(map[string]bool), testPaths: make(map[string]bool), excludeTests: excludeTests}
 	for _, symbol := range snapshot.Symbols {
-		if isConventionalTestPath(symbol.FilePath) {
+		if endpointForSymbol(symbol).testOnly() {
 			g.testPaths[symbol.ID] = true
-			if namedImpactTest(symbol) {
+			if symbol.TestRole == "entry" || symbol.TestRole == "" && namedImpactTest(symbol) {
 				g.tests[symbol.ID] = true
 			}
 		}

@@ -85,7 +85,15 @@ overview. Larger depths and `all` load the full snapshot and walk incoming
 `EXTENDS`, `INHERITS`, `IMPLEMENTS` and `OVERRIDES` edges. The walk ends at
 `TESTS` sources, including Jest and Vitest spec files, and named test functions
 in conventional test paths.
-In Go these include Test, Fuzz, Example and Benchmark entry points.
+In Rust, `#[test]` functions are entry points even in production files.
+Impact and neighbor endpoints use `test_role` to mark these functions as `entry`
+and other declarations inside `#[cfg(test)]` scopes as `helper`.
+Both `neighbors` and `impact` omit these roles with `--exclude-tests`.
+The impact JSON keeps all caller relations in `callers` and reports
+`production_callers` and `test_callers` separately before applying the
+row limit. Neither count includes documentation mentions.
+
+Go entry points include Test, Fuzz, Example and Benchmark functions.
 Listing a benchmark does not run it.
 It follows calls through shared helpers and always expands the focus.
 `--exclude-tests` skips test paths and test sources. Containment, co-change and similarity cannot bridge two paths.

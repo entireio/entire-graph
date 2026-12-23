@@ -319,6 +319,7 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
         name,
         start_line: unsafe { ts_node_start_point(n).row as usize + 1 },
         end_line: unsafe { ts_node_end_point(n).row as usize + 1 },
+        test_role: secondary::test_role(row.flags),
         local: row.flags & LOCAL != 0,
         bodyless: row.flags & BODYLESS != 0,
         source_start_byte: n.start(),
@@ -798,6 +799,35 @@ mod tests {
             1
         );
         assert!(lookup(&parsed, "function", "C.f.nested").local);
+    }
+
+    #[test]
+    fn rust_inline_tests_keep_scope_and_distinguish_helpers() {
+        let src = br##"
+            #[test] fn standalone() {}
+            #[cfg( test )]
+            mod fixtures {
+                mod nested {
+                    fn test_helper() {}
+                    #[test]
+                    // Attributes still apply across comments.
+                    #[should_panic]
+                    fn checks() { test_helper(); }
+                }
+            }
+            // #[test]
+            fn production() { let _ = "#[test]"; }
+            #[cfg(not(test))]
+            fn normal() {}
+        "##;
+        let parsed = parse("lib.rs", "Rust", src);
+        assert!(parsed.failures.is_empty());
+        let role = |name| lookup(&parsed, "function", name).test_role;
+        assert_eq!(role("standalone"), Some(TestRole::Entry));
+        assert_eq!(role("checks"), Some(TestRole::Entry));
+        assert_eq!(role("test_helper"), Some(TestRole::Helper));
+        assert_eq!(role("production"), None);
+        assert_eq!(role("normal"), None);
     }
 
     #[test]

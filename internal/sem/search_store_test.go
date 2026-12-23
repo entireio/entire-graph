@@ -16,6 +16,7 @@ import (
 // record stream, every side map the private symbol fields travel in, and the
 // envelope scalars.
 func TestSearchStoreRoundTripsSnapshot(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	dir := t.TempDir()
 	write := func(name, content string) {
 		t.Helper()
@@ -29,6 +30,7 @@ func TestSearchStoreRoundTripsSnapshot(t *testing.T) {
 	// line), and a second language.
 	write("main.go", "package sample\n\ntype Widget struct{ Name string }\n\nfunc NewWidget(name string) *Widget { return &Widget{Name: name} }\n\nfunc Render(w *Widget) string {\n\thelper := func() string { return w.Name }\n\treturn helper()\n}\n")
 	write("util.py", "import functools\n\ndef fetch(url):\n    return url\n\n@functools.cache\ndef main():\n    v = fetch(\"x\")\n    return v\n")
+	write("lib.rs", "#[cfg(test)] mod cases { fn helper() {} #[test] fn checks() { helper(); } }\n")
 	write("menu.js", "export const Menu = { Item() { return null } }")
 	write("scope.js", "export function use() { if (flag) { function local() {} } }")
 	write("lib.ts", "export function load(path: string): string;\nexport function load(path: string, mode: string): string;\nexport function load(path: string, mode?: string): string { return path; }\n")
@@ -39,6 +41,9 @@ func TestSearchStoreRoundTripsSnapshot(t *testing.T) {
 	}
 	cache := newCachedSearchSnapshot("store-test", "commit-a", "tree-a", ProviderSnapshotOptions{}, snapshot, t.Context())
 
+	if len(cache.SymbolTestRoles) != 2 {
+		t.Fatalf("missing test roles in cache: %v", cache.SymbolTestRoles)
+	}
 	// Reference: the gz JSON container production serves today.
 	entry, err := newCacheEntry(t.TempDir(), "search", "test-v1", validTestCacheKey(t))
 	if err != nil {
@@ -96,6 +101,7 @@ func diffSearchStoreCaches(t *testing.T, g, w cachedSearchSnapshot) string {
 	check("parameter names", g.SymbolParameterNames, w.SymbolParameterNames)
 	check("parameter known ids", g.SymbolParameterNamesKnownIDs, w.SymbolParameterNamesKnownIDs)
 	check("signature types", g.SymbolSignatureTypes, w.SymbolSignatureTypes)
+	check("test roles", g.SymbolTestRoles, w.SymbolTestRoles)
 	check("local ids", g.LocalSymbolIDs, w.LocalSymbolIDs)
 	check("bodyless ids", g.BodylessSymbolIDs, w.BodylessSymbolIDs)
 	return report

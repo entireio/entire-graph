@@ -177,6 +177,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         };
         names.insert(&e.name, i);
         out.push(Symbol {
+            test_role: e.test_role,
             cpp: e.cpp.clone(),
             vue: e.vue.clone(),
             id,

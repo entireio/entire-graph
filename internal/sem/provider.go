@@ -54,6 +54,9 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 21: Objective-C headers can change language and symbol IDs.
+	// Refresh snapshots to include inline Rust test roles as well.
+	//
 	// Revision 20: the Rust preview retains Unicode in Markdown section IDs,
 	// suppresses headings in comments and metadata, and indexes whole sections.
 	//
@@ -141,7 +144,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "20"
+	IdentityRevision     = "21"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -503,6 +506,9 @@ type SymbolRecord struct {
 	// table (commands/<name>.json -> "function": handler). Additive & schema-safe:
 	// omitempty keeps symbols without aliases serializing unchanged.
 	Aliases []string `json:"aliases,omitempty"`
+	// TestRole records Rust test entry points ("entry") and test-only
+	// declarations ("helper") in files that can also contain production code.
+	TestRole string `json:"-"`
 	// Local: a callable defined inside another function (nested/closure). Only
 	// callable within its enclosing function, so it is excluded from cross-scope
 	// name-match call resolution. Not serialized (internal to resolution).

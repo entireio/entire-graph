@@ -30,6 +30,8 @@ struct Source {
 #[serde(rename_all = "PascalCase")]
 struct Cached {
     symbol: Symbol,
+    #[serde(rename = "test_role")]
+    test_role: Option<TestRole>,
     local: bool,
     bodyless: bool,
     start: usize,
@@ -50,6 +52,7 @@ struct Cached {
 impl Cached {
     fn restore(self) -> Symbol {
         let mut s = self.symbol;
+        s.test_role = self.test_role;
         s.local = self.local;
         s.bodyless = self.bodyless;
         s.source_start_byte = self.start;
@@ -74,6 +77,8 @@ impl Cached {
 #[derive(Serialize)]
 struct Metadata<'a> {
     symbol: &'a Symbol,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    test_role: Option<TestRole>,
     local: bool,
     bodyless: bool,
     start: usize,
@@ -188,6 +193,7 @@ pub(crate) fn run() -> io::Result<()> {
                 &mut out,
                 Metadata {
                     symbol: s,
+                    test_role: s.test_role,
                     local: s.local,
                     bodyless: s.bodyless,
                     start: s.source_start_byte,

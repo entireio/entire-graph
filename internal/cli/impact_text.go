@@ -28,12 +28,14 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	fmt.Fprint(out, "\n\nSummary:\n")
 
 	var callers, tests, mentions, callees, flows []impactEntry
+	hasTestHelper := false
 	seen := map[string]bool{}
 	for _, entry := range response.Callers.Entries {
 		switch {
 		case entry.Detail == impactMentionDetail:
 			mentions = append(mentions, entry)
-		case isConventionalTestPath(entry.Endpoint.FilePath):
+		case entry.Endpoint.testOnly():
+			hasTestHelper = hasTestHelper || entry.Endpoint.TestRole == "helper"
 			tests = append(tests, entry)
 		default:
 			callers = append(callers, entry)
@@ -123,7 +125,11 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 		writeImpactSection(out, header, impactSection{Total: total, Entries: entries}, arrows)
 	}
 	section(fmt.Sprintf("Callers (%d) — may break if behavior changes", len(callers)), callers, len(callers), false)
-	section(fmt.Sprintf("Tests (%d) — run these after editing", len(tests)), tests, len(tests), false)
+	testHeading := "Tests (%d) — run these after editing"
+	if hasTestHelper {
+		testHeading = "Test code (%d) — includes helpers"
+	}
+	section(fmt.Sprintf(testHeading, len(tests)), tests, len(tests), false)
 	section(fmt.Sprintf("Documentation mentions (%d)", len(mentions)), mentions, len(mentions), false)
 	// A response decoded from capped JSON may lack rows needed to classify its
 	// totals. Disclose those omissions instead of guessing their categories.

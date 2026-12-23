@@ -56,8 +56,8 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
             tasks.push(scope.spawn(move || {
                 let mut warnings = Vec::new();
                 for f in files.iter_mut().filter(|f| !f.skip) {
+                    syntax::c_family::classify(f);
                     let parsed = if full && matches!(f.language.as_str(), "C" | "C++") {
-                        syntax::c_family::classify(f);
                         syntax::c_family::parse(f)
                     } else {
                         parse(f)
