@@ -58,7 +58,19 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     },
                 ),
                 ("Fortran", "subroutine" | "function" | "interface") => {
-                    add(members.entry(&s.container_id).or_default(), &s.name, s);
+                    // A generic interface may have the same name as one
+                    // of its specifics. Bind calls to the generic. Continue
+                    // treating duplicate specifics as ambiguous.
+                    let scope = members.entry(&s.container_id).or_default();
+                    let name = s.name.to_ascii_lowercase();
+                    if s.kind == "interface" {
+                        scope.insert(name, Some(s));
+                    } else if !scope
+                        .get(&name)
+                        .is_some_and(|slot| slot.is_some_and(|v| v.kind == "interface"))
+                    {
+                        add(scope, &name, s);
+                    }
                 }
                 _ => {}
             }

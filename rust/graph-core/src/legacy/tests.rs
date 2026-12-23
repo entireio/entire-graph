@@ -113,7 +113,7 @@ end
 #[test]
 fn fixed_form_comments_continuation_and_arrays() {
     let (inv, edges) = graph(&[
-        ("Fortran", "main.F", "      PROGRAM P\n      INTEGER VALUES(4)\nC     CALL DOIT\n  100 CALL\n     + DOIT(VALUES(1))\n      END\n"),
+        ("Fortran", "main.F", "      PROGRAM P\n      INTEGER VALUES(4)\nC     CALL DOIT\n  100 CALL\n     + DOIT(VALUES(1))\n  ! indented comment\n      END\n"),
         ("Fortran", "util.f90", "subroutine doit(x)\nend\nfunction values(x)\nend"),
     ]);
     assert!(inv.failures.is_empty());
@@ -335,4 +335,88 @@ fn cached_references_allow_boundary_suffix_but_require_declared_prefix() {
     assert!(cached_references(f).is_err());
     f.symbols.clear();
     assert!(cached_references(f).is_err());
+}
+
+#[test]
+fn free_cobol_preserves_long_indented_sentences() {
+    let source = format!(
+        "program-id. APP.\nprocedure division.\n{}CALL 'SUB'.\n{}PERFORM FINISH.\nFINISH.\nEXIT.\n",
+        " ".repeat(80),
+        " ".repeat(80)
+    );
+    let (inv, edges) = graph(&[
+        ("COBOL", "free.cbl", &source),
+        ("COBOL", "sub.cbl", "program-id. SUB."),
+    ]);
+    assert!(inv.failures.is_empty());
+    assert_eq!(edges.len(), 2);
+    assert_eq!(edges[0].to_id, inv.files[1].symbols[0].id);
+    assert_eq!(edges[1].to_id, inv.files[0].symbols[1].id);
+}
+
+#[test]
+fn numbered_cobol_ignores_sequence_tail_until_source_format_switches() {
+    let source = format!(
+        "   100 PROGRAM-ID. APP.\n   200 PROCEDURE DIVISION.\n{:<72}CALL 'SUB'.\n       >>SOURCE FORMAT IS FREE\n{}CALL 'SUB'.\n",
+        "   300     CONTINUE.", " ".repeat(80)
+    );
+    let (inv, edges) = graph(&[
+        ("COBOL", "mixed.cbl", &source),
+        ("COBOL", "sub.cbl", "program-id. SUB."),
+    ]);
+    assert!(inv.failures.is_empty());
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].evidence[0].start_line, 5);
+}
+
+#[test]
+fn unpadded_fortran_preserves_c_statements_and_skips_comment_markers() {
+    let (inv, edges) = graph(&[(
+        "Fortran",
+        "driver.F",
+        r#"program driver
+character names(3)
+C     CALL ignored
+call emit(names(1))
+contains
+subroutine emit(x)
+end
+subroutine ignored
+end
+function names(i)
+end
+end program"#,
+    )]);
+    assert!(inv.failures.is_empty());
+    assert_eq!(edges.len(), 1, "{edges:?}");
+    assert_eq!(edges[0].to_id, inv.files[0].symbols[1].id);
+}
+
+#[test]
+fn generic_interface_shares_its_name_with_a_specific_procedure() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "module.f90",
+            r#"module ledger
+interface post
+module procedure POST
+end interface
+contains
+subroutine POST(x)
+end subroutine
+end module"#,
+        ),
+        (
+            "Fortran",
+            "user.f90",
+            "program user\nuse ledger, only: send => post\ncall send(1)\nend",
+        ),
+    ]);
+    assert!(inv.failures.is_empty());
+    let generic = &inv.files[0].symbols[1];
+    assert_eq!(generic.kind.as_str(), "interface");
+    assert_eq!(edges.len(), 2);
+    assert_eq!(edges[1].kind, "CALLS");
+    assert_eq!(edges[1].to_id, generic.id);
 }

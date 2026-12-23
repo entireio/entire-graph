@@ -1,19 +1,27 @@
 use super::Source;
 
-// Remove sequence numbers and indicator columns only on fixed-form lines.
-// Quoted operands stay intact, even if they contain periods or comment text.
-fn code(line: &str) -> &str {
-    if line
+// Indentation alone is not evidence of fixed form. Use sequence numbers
+// as a hint and honor explicit source-format directives as the file changes.
+fn code<'a>(line: &'a str, fixed: &mut bool) -> &'a str {
+    let sequence_area = line
         .get(..6)
-        .is_some_and(|s| s.bytes().all(|b| b == b' ' || b.is_ascii_digit()))
-    {
+        .is_some_and(|s| s.bytes().all(|b| b == b' ' || b.is_ascii_digit()));
+    let text = if sequence_area {
         match line.as_bytes().get(6) {
             Some(b'*' | b'/') => return "",
-            Some(b' ' | b'-') => return line.get(7..72).unwrap_or(&line[7..]),
-            _ => {}
+            Some(b' ' | b'-') if *fixed => line.get(7..72).unwrap_or(&line[7..]),
+            _ => line,
         }
+    } else {
+        line
+    };
+    if let Some(c) =
+        re!(r"(?i)^\s*>>\s*source\s+(?:format\s+)?(?:is\s+)?(free|fixed)\b").captures(text)
+    {
+        *fixed = c[1].eq_ignore_ascii_case("fixed");
+        return "";
     }
-    line
+    text
 }
 
 fn label(word: &str) -> bool {
@@ -44,6 +52,15 @@ fn label(word: &str) -> bool {
 }
 
 pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
+    let mut fixed = lines.iter().any(|line| {
+        // Allow space-padded sequence numbers. A short data level such
+        // as "    01" on a free-form line is not a sequence number.
+        matches!(line.as_bytes().get(6), Some(b' ' | b'*' | b'/'))
+            && line.get(..6).is_some_and(|s| {
+                let digits = s.trim_matches(' ');
+                digits.len() >= 3 && digits.bytes().all(|b| b.is_ascii_digit())
+            })
+    });
     let mut procedure = false;
     let mut first = None;
     if path.to_ascii_lowercase().ends_with(".cpy") {
@@ -59,7 +76,7 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
         .enumerate()
         .flat_map(|(i, line)| {
             re!(r#"\*>.*|'(?:''|[^'])*'|"(?:""|[^"])*"|[A-Za-z0-9_-]+|\."#)
-                .find_iter(code(line))
+                .find_iter(code(line, &mut fixed))
                 .map(|m| m.as_str())
                 .take_while(|s| !s.starts_with("*>"))
                 .map(move |text| (text, i + 1))

@@ -1,7 +1,18 @@
 use super::{Source, Use};
 
 pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
-    let fixed = path.to_ascii_lowercase().ends_with(".f");
+    let legacy = path.to_ascii_lowercase().ends_with(".f");
+    // A statement in the label columns (e.g. PROGRAM or END) indicates
+    // unpadded source. In that case CALL, CHARACTER and CONTAINS are code.
+    let fixed = legacy
+        && lines.iter().all(|line| {
+            line.trim().is_empty()
+                || line.trim_start().starts_with('!')
+                || line.starts_with(['c', 'C', '*'])
+                || line
+                    .get(..5)
+                    .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit() || b == b' '))
+        });
     let mut statement = String::new();
     let mut start = 0;
     let mut continued = false;
@@ -14,16 +25,16 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     };
     for (i, &line) in lines.iter().enumerate() {
         // Fixed form reserves 1-5 for a label, 6 for continuation and 73+
-        // for sequencing. Also accept unpadded statements in .f files.
-        if fixed && line.starts_with(['c', 'C', '*', '!']) {
+        // for sequencing. A separate C comment marker also occurs in
+        // otherwise unpadded .f sources.
+        if legacy
+            && (line.starts_with(['*', '!'])
+                || line.starts_with(['c', 'C'])
+                    && (fixed || line[1..].starts_with(char::is_whitespace)))
+        {
             continue;
         }
-        let columns = fixed
-            && line.len() >= 6
-            && line.is_char_boundary(6)
-            && line
-                .get(..5)
-                .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit() || b == b' '));
+        let columns = fixed && line.is_char_boundary(6);
         let continuation = if fixed {
             columns && !matches!(line.as_bytes()[5], b' ' | b'0')
         } else {
