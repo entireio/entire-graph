@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "9feb36d034e2",
+  "strategy": "manual-commit",
+  "branch": "codex/3449-native-shadow",
+  "checkpoints_count": 5,
+  "files_touched": [
+    ".github/workflows/test.yml",
+    "tools/ci-bench/windows-production/README.md",
+    "tools/ci-bench/windows-production/merge_time.py",
+    "tools/ci-bench/windows-production/native_shadow.py",
+    "tools/ci-bench/windows-production/tests/test_merge_time.py",
+    "tools/ci-bench/windows-production/tests/test_native_shadow.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/9f/eb36d034e2/0/metadata.json",
+      "transcript": "/9f/eb36d034e2/0/full.jsonl",
+      "compact_transcript": "/9f/eb36d034e2/0/transcript.jsonl",
+      "content_hash": "/9f/eb36d034e2/0/content_hash.txt",
+      "prompt": "/9f/eb36d034e2/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 135151,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5563269,
+    "output_tokens": 20017,
+    "api_call_count": 70,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 82,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 83,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

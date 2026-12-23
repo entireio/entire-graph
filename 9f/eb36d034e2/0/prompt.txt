@@ -1,0 +1,21 @@
+Review the plan for trail 3449
+
+---
+
+Why do we go with fewer shards first?
+
+---
+
+What cost?
+
+---
+
+The only thing that matters is speed and wall time. Update your findings and recommendation accordingly.
+
+---
+
+Update trail 3449 with the revised findings and recommendation. Remove all cost considerations and focus on reducing wall time to merge. Then start the implementation.
+
+---
+
+Commit and push the changes, open a PR linked to trail 3449, and run the shadow suites on hosted runners. Report the actual wall time improvements.
