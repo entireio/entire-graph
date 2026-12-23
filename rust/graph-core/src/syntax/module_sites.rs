@@ -8,7 +8,7 @@ pub(crate) struct Sites {
     pub imports: Vec<Import>,
     pub calls: Vec<Call>,
     pub locals: HashMap<String, Vec<Local>>,
-    pub clauses: HashMap<usize, usize>,
+    pub clauses: HashMap<usize, std::ops::RangeInclusive<usize>>,
 }
 
 #[derive(Debug)]
@@ -251,7 +251,21 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         } else {
                             head
                         };
-                        sites.clauses.insert(n.start(), elixir_arity(head));
+                        let arity = elixir_arity(head);
+                        // Only top-level default operators introduce extra callable
+                        // arities. Nested expressions and guards are not parameters.
+                        let defaults = head.child(b"arguments").map_or(0, |args| {
+                            args.children()
+                                .iter()
+                                .filter(|arg| {
+                                    arg.ty() == b"binary_operator"
+                                        && arg
+                                            .field(b"operator")
+                                            .is_some_and(|op| text(op) == r"\\")
+                                })
+                                .count()
+                        });
+                        sites.clauses.insert(n.start(), (arity - defaults)..=arity);
                     }
                 } else if matches!(text(target), "alias" | "import" | "require" | "use") {
                     let Some(args) = n.child(b"arguments") else {

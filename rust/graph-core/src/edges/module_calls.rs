@@ -171,7 +171,11 @@ impl Modules<'_> {
                                 .and_then(|i| self.inv.files[i].module_sites.as_deref());
                             if let Some(target) = target {
                                 selected.retain(|s| {
-                                    target.clauses.get(&s.source_start_byte) == call.arity.as_ref()
+                                    target
+                                        .clauses
+                                        .get(&s.source_start_byte)
+                                        .zip(call.arity.as_ref())
+                                        .is_some_and(|(range, arity)| range.contains(arity))
                                 });
                                 selected.sort_by_key(|s| s.source_start_byte);
                                 selected.truncate(1);
@@ -663,6 +667,32 @@ function ok() tools.ping() end
             panic!("no unique module should win")
         });
         assert_eq!(direct, source);
+    }
+
+    #[test]
+    fn elixir_default_argument_arity_selects_the_right_declaration() {
+        let (inv, rows) = fixture("Elixir",true,&[
+            ("client.ex","defmodule Client do\n def run(), do: Lib.ping(1)\n def both(), do: Lib.ping(1,2)\nend\n"),
+            ("lib.ex",r#"defmodule Lib do
+  def ping(), do: 0
+  def ping(x, y \\ 0) when is_integer(x), do: x+y
+end
+"#)
+        ]);
+        let expected = &inv.files[1]
+            .symbols
+            .iter()
+            .find(|s| s.start_line == 3)
+            .unwrap()
+            .id;
+        for from in [":Client.run", ":Client.both"] {
+            let targets = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(from))
+                .map(|r| &r.to_id)
+                .collect::<Vec<_>>();
+            assert_eq!(targets, [expected], "{rows:?}");
+        }
     }
 
     #[test]
