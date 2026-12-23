@@ -1,7 +1,7 @@
 // The markup view preserves line positions and contains only template bodies.
 // Keep template references separate from ordinary JS and TS expression scans.
 use super::*;
-use crate::fallback::vue::{attributes, comment, pre, raw_text, raw_text_end, tag};
+use crate::fallback::vue::{attributes, comment, pre, raw_text, raw_text_end, tag, void_element};
 use crate::syntax::js_scopes::stores::{Access, Stores};
 use crate::syntax::js_scopes::InlineBindings;
 
@@ -639,24 +639,7 @@ fn tags(text: &str, mut line: usize, mut visit: impl FnMut(&str, &str, usize, &T
         } else if let Some((name, attrs, end)) =
             rest.starts_with('<').then(|| tag(text, at)).flatten()
         {
-            let closed = attrs.trim_end().ends_with('/')
-                || matches!(
-                    name,
-                    "area"
-                        | "base"
-                        | "br"
-                        | "col"
-                        | "embed"
-                        | "hr"
-                        | "img"
-                        | "input"
-                        | "link"
-                        | "meta"
-                        | "param"
-                        | "source"
-                        | "track"
-                        | "wbr"
-                );
+            let closed = attrs.trim_end().ends_with('/') || void_element(name);
             let (end, closed) = if !closed && raw_text(name) {
                 (raw_text_end(text, name, end), true)
             } else {

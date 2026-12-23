@@ -194,24 +194,7 @@ fn component_tag<'a>(
     if name.as_bytes()[0].is_ascii_uppercase() {
         visit(pos, Site::Component(name));
     }
-    let void = matches!(
-        name,
-        "area"
-            | "base"
-            | "br"
-            | "col"
-            | "embed"
-            | "hr"
-            | "img"
-            | "input"
-            | "link"
-            | "meta"
-            | "param"
-            | "source"
-            | "track"
-            | "wbr"
-    );
-    if void || tag[0].ends_with("/>") {
+    if vue::void_element(name) || tag[0].ends_with("/>") {
         Some((end, false))
     } else if vue::raw_text(name) {
         Some((vue::raw_text_end(text, name, end), false))
