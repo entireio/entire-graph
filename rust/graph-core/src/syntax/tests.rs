@@ -393,6 +393,21 @@ fn valid_syntax_keeps_declarations() {
         ("C#", "static class E { extension<T>(List<T> list) { public bool Empty() => list.Count == 0; } }", &["E", "E.Empty"]),
         ("C#", "public static class Extensions { extension(string text) { public int Size => text.Length; public int Count() => text.Length; } }", &["Extensions","Extensions.Size","Extensions.Count"]),
         ("Elixir", "defmodule K do\n def foo, do: 1\n defp bar do\n :ok\n end\n def echo x, do: x\n def inc(x) when is_integer(x), do: x+1\nend", &["K", "K.foo", "K.bar", "K.echo", "K.inc"]),
+        ("Elixir", r#"defmodule K do
+  def(
+    # comment
+    foo(x), do: x
+  )
+  defp(
+    # first
+    # second
+    bar(x) when is_integer(x), do: x
+  )
+  def(
+    # zero arity
+    baz, do: :ok
+  )
+end"#, &["K", "K.foo", "K.bar", "K.baz"]),
         ("C", "struct Bits { unsigned a:3; unsigned :2; unsigned :0; unsigned b:4; };", &["Bits","Bits.a","Bits.b"]),
         ("C++", "#define REGISTER(x) int x;\nREGISTER(value)\nint after() { return 1; }", &["REGISTER","after"]),
         ("SQL", "CREATE PROCEDURE [dbo].[GetOne] @Id INT AS BEGIN SET NOCOUNT ON; SELECT * FROM [dbo].[Foo] WHERE id = @Id; END;\nGO\n", &["dbo.GetOne"]),

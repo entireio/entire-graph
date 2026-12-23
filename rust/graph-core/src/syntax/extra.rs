@@ -410,7 +410,10 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
             b"defmodule" => return Some((Module, n.find(&[b"alias"])?.text(src))),
             b"def" | b"defp" => {
                 let args = n.child(b"arguments")?;
-                let mut head = *args.children().first()?;
+                let mut head = args
+                    .children()
+                    .into_iter()
+                    .find(|child| child.ty() != b"comment")?;
                 if head.ty() == b"binary_operator" && head.field(b"operator")?.text(src) == b"when"
                 {
                     head = head.field(b"left")?;
