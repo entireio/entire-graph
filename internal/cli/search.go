@@ -467,6 +467,9 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 			replayable,
 		)
 	}
+	if len(response.Results) == 0 {
+		return noMatchError("query", "no results for %q", flags.Query)
+	}
 	return nil
 }
 
@@ -3538,14 +3541,13 @@ func parseSearchFlags(args []string) (searchFlags, []string, error) {
 		case "--head":
 			flags.Worktree = false
 		default:
-			// A single trailing argument is shorthand for --query. Never consume
-			// unknown flags or override an explicitly supplied (even empty) query.
-			if i == len(args)-1 && !queryProvided && len(rest) == 0 && !strings.HasPrefix(args[i], "-") {
-				flags.Query = args[i]
-			} else {
-				rest = append(rest, args[i])
-			}
+			rest = append(rest, args[i])
 		}
+	}
+	// A single positional argument, anywhere among the flags, is shorthand for --query. Never
+	// consume unknown flags or override an explicitly supplied (even empty) query.
+	if len(rest) == 1 && !queryProvided && !strings.HasPrefix(rest[0], "-") {
+		flags.Query, rest = rest[0], nil
 	}
 	return flags, rest, nil
 }

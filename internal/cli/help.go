@@ -73,12 +73,13 @@ var commandDocs = []commandDoc{
 		name:    "health",
 		group:   groupMeta,
 		summary: "Report committed-tree indexing health, including healthy results",
-		usage:   []string{"entire graph health [--repo path] [--json] [--refresh]"},
+		usage:   []string{"entire graph health [--repo path] [--format json] [--refresh] [--strict]"},
 		long:    "Reports unique flagged source files, percentages, the inclusive 5% degradation threshold, language and diagnostic breakdowns, affected files and parser diagnostic locations. Documentation, configuration and data do not dilute the source denominator. Intentional skips are listed separately; stronger unsafe and unusable-graph safeguards still apply. Parser limitations do not establish invalid source code.\n\nDefaults to committed HEAD and the full profile. Reuses a matching index or builds one, announcing the build on stderr. --refresh rebuilds and invalidates derived query caches. Older health calculations are invalidated by cache versioning. Matching means the same tree, profile, provider and indexing policy; it does not include uncommitted source edits. doctor remains the provider capability check.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 			{name: "--json", desc: "Emit structured health JSON instead of text"},
 			{name: "--refresh", desc: "Rebuild even when a matching index exists"},
+			{name: "--strict", desc: "Exit 4 when any file failed to analyze or health is not ok; the report is still printed"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Index profile"},
 			{name: "--cache-dir", arg: "path", desc: "Override the shared index cache directory"},
 			{name: "--format", arg: "text|json|auto", def: "text", desc: "Report format"},
@@ -144,7 +145,7 @@ var commandDocs = []commandDoc{
 		name:    "index",
 		group:   groupSetup,
 		summary: "Build/warm a committed-tree cache variant for matching queries",
-		usage:   []string{"entire graph index --repo . [--head] [--force] [--profile syntax-only|fast|full] [--cache-dir path] [--report GRAPH_REPORT.md] [--format text|json|auto]"},
+		usage:   []string{"entire graph index --repo . [--head] [--force] [--strict] [--profile syntax-only|fast|full] [--cache-dir path] [--report GRAPH_REPORT.md] [--format text|json|auto]"},
 		long: "Prebuilds a durable, complete committed-tree snapshot. Later --head searches/neighbors can reuse it when caching is enabled and they resolve the same cache directory, profile, and ordered ignore/include inputs, with unchanged input-file contents and .graphignore. index defaults to full while query defaults to fast, so a default index does not warm a default query --head. Re-running index refreshes that cache variant: an unchanged tree hits, while a changed tree rebuilds. Pass --force to rebuild and overwrite the entry even when the tree is unchanged.\n\n" +
 			"At a terminal it draws a live progress bar on stderr (only when it actually builds — a cache hit returns instantly) and prints a readable summary; piped or with --format json it emits the schema-versioned JSON summary that agents and CI consume. --report writes a human-readable GRAPH_REPORT.md rendered from the snapshot, so the same tree always renders the same bytes. The cache defaults to the platform per-user cache dir (macOS ~/Library/Caches/entire-graph; XDG_CACHE_HOME or ~/.cache elsewhere); --cache-dir and ENTIRE_PLUGIN_DATA_DIR override it.\n\n" +
 			"A repo-root .graphignore (gitignore syntax) is honored by every graph command, on top of .gitignore. Use it for tracked-but-vendored/generated sources — e.g. tree-sitter parser.c blobs — that otherwise surface as E_FILE_TOO_LARGE/E_PARSE_ERROR partial failures and a \"degraded\" completeness. Oversized/minified skips also no longer count toward \"degraded\" on their own.",
@@ -152,6 +153,7 @@ var commandDocs = []commandDoc{
 			{name: "--repo", arg: "path", desc: "Repository to index (default: current repo)"},
 			{name: "--head", desc: "Accepted for symmetry with the query commands; index is always HEAD-only, so this is a no-op"},
 			{name: "--force", desc: "Rebuild from scratch and overwrite the cache even if the tree is unchanged"},
+			{name: "--strict", desc: "Exit 4 when any file failed to analyze or health is not ok; the partial graph is still cached and reported"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth; full favors call-graph correctness"},
 			{name: "--cache-dir", arg: "path", desc: "Override the committed-tree cache directory"},
 			{name: "--report", arg: "path", desc: "Also write a human-readable GRAPH_REPORT.md"},
@@ -689,6 +691,11 @@ func renderRootHelp(w io.Writer) {
 	}
 
 	fmt.Fprintln(w, "\nUse \"entire graph <command> --help\" for details on a command.")
+	fmt.Fprintln(w, "Flags accept --flag value or --flag=value, in any order with positional arguments.")
+	fmt.Fprintln(w, "A flag that takes one value may be given once. --format json selects JSON on every")
+	fmt.Fprintln(w, "command that has it; --json is the same.")
+	fmt.Fprintln(w, "\nExit status: 0 found, 1 error, 2 no match, 3 ambiguous name, 4 incomplete graph")
+	fmt.Fprintln(w, "(--strict). The answer is printed either way; stderr carries a one-line reason.")
 	fmt.Fprintln(w, "For coding agents: run \"entire graph agent-guide\" or \"entire graph setup\".")
 }
 
