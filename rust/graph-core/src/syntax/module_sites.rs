@@ -93,7 +93,9 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
         return None;
     }
     let src = std::str::from_utf8(src).ok()?;
-    let text = |node: Node| &src[node.start()..node.end()];
+    // A heredoc mask can place a node boundary inside an original UTF-8
+    // character. A split token is not a usable command or argument.
+    let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
     let mut sites = Sites::default();
     let mut lua_loaders = Vec::new();
     let mut stack = vec![(root, root, root.end(), 0)];
@@ -146,7 +148,11 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             // The Lua grammar can include a preceding newline in the
             // callee identifier immediately after an end keyword.
             if lang == Lua {
-                line += src[n.start()..span.start].matches('\n').count();
+                line += src
+                    .get(n.start()..span.start)
+                    .unwrap_or_default()
+                    .matches('\n')
+                    .count();
             }
             sites.calls.push(Call {
                 name,
@@ -215,7 +221,9 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     continue;
                 };
                 let span = first.start()..args.start();
-                call(src[span.clone()].split_whitespace().collect(), span, false);
+                if let Some(name) = src.get(span.clone()) {
+                    call(name.split_whitespace().collect(), span, false);
+                }
             }
             (Dart, b"selector") if n.child(b"argument_part").is_some() => {
                 let Some(mut head) = n.sibling(false) else {
@@ -235,7 +243,9 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 }
                 if head.ty() == b"identifier" {
                     let span = head.start()..n.start();
-                    call(src[span.clone()].split_whitespace().collect(), span, false);
+                    if let Some(name) = src.get(span.clone()) {
+                        call(name.split_whitespace().collect(), span, false);
+                    }
                 }
             }
             (Elixir, b"call") => {

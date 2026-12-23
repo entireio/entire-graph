@@ -22073,12 +22073,24 @@ var manifestImportFiles = []string{
 // this list, including negative reads of inferred module manifests. Verification
 // also supplies listed Cargo manifests to check their implicit crate roots.
 // The Rust bridge sends those manifests as source files already.
-func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
+func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
 	paths := append([]string{}, manifestImportFiles...)
 	paths = append(paths, "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
 	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
 	paths = append(paths, cargoPaths...)
 	paths = append(paths, inferCargoManifestsFromRustPaths(rustPaths, read)...)
+	// The nearest pubspec defines a Dart package even if it is excluded
+	// from the inventory. Check negative lookups on worktree reuse too.
+	dirs := make(map[string]bool)
+	for _, file := range dartPaths {
+		for dir := path.Dir(file); !dirs[dir]; dir = path.Dir(dir) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			dirs[dir] = true
+			paths = append(paths, path.Join(dir, "pubspec.yaml"))
+		}
+	}
 	seen := map[string]bool{}
 	for path, source := range tsConfigs(read) {
 		seen[path] = true

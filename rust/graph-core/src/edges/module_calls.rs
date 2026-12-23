@@ -452,6 +452,29 @@ mod tests {
     }
 
     #[test]
+    fn masked_heredoc_does_not_split_original_utf8() {
+        for full in [false, true] {
+            let (_, edges) = fixture(
+                "Bash",
+                full,
+                &[
+                    (
+                        "main.sh",
+                        "abcé <<EOF| cat\nignored\nEOF\nsource ./tool.sh\nrun() { ping; }\n",
+                    ),
+                    ("tool.sh", "ping() { true; }\n"),
+                ],
+            );
+            assert!(
+                edges
+                    .iter()
+                    .any(|e| e.kind == "CALLS" && e.to_id.ends_with(":ping")),
+                "{edges:?}"
+            );
+        }
+    }
+
+    #[test]
     fn dart_combinators_and_awaited_calls() {
         for filter in ["show pong", "hide ping"] {
             let source=format!("import 'a.dart' {filter};\nimport 'b.dart';\nFuture<void> run() async {{ await ping(); }}");

@@ -81,3 +81,81 @@ func TestModuleCallsByEngine(t *testing.T) {
 		})
 	}
 }
+
+func TestDartPackageManifestOutsideSelection(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, ".graphignore", "pubspec.yaml\n")
+	writeFile(t, repo, "pubspec.yaml", "name: parent\n")
+	writeFile(t, repo, "app/pubspec.yaml", "name: demo\n")
+	writeFile(t, repo, "app/bin/main.dart", "import 'package:demo/tools.dart';\nvoid main() { ping(); }\n")
+	writeFile(t, repo, "app/lib/tools.dart", "void ping() {}\n")
+	writeFile(t, repo, "lib/tools.dart", "void ping() {}\n")
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	for _, profile := range []Profile{ProfileFast, ProfileFull} {
+		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range snap.Files {
+			if strings.HasSuffix(f.Path, "pubspec.yaml") {
+				t.Fatalf("manifest became endpoint: %q", f.Path)
+			}
+		}
+		var imported, called bool
+		for _, edge := range snap.Relations {
+			if edge.Resolution != "import_resolved" || !strings.Contains(edge.FromID, "app/bin/main.dart") {
+				continue
+			}
+			if edge.Type == "IMPORTS" && strings.HasSuffix(edge.ToID, ":file:app/lib/tools.dart") {
+				imported = true
+			}
+			if edge.Type == "CALLS" && strings.HasSuffix(edge.ToID, ":app/lib/tools.dart:function:ping") {
+				called = true
+			}
+		}
+		if !imported || !called {
+			t.Fatalf("%s: imported=%v called=%v: %+v", profile, imported, called, snap.Relations)
+		}
+	}
+}
+
+func TestDartManifestChangesInvalidateWorktreeReuse(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	for _, tracked := range []bool{true, false} {
+		repo, cache := cacheTestRepo(t), t.TempDir()
+		write(t, repo, "lib/main.dart", "import 'package:demo/tools.dart';\nvoid main() { ping(); }\n")
+		write(t, repo, "lib/tools.dart", "void ping() {}\n")
+		if tracked {
+			write(t, repo, ".graphignore", "pubspec.yaml\n")
+			write(t, repo, "pubspec.yaml", "name: other\n")
+		} else {
+			write(t, repo, ".gitignore", "pubspec.yaml\n")
+		}
+		ancestorTestCommit(t, repo, "Dart sources")
+		opts := ProviderSnapshotOptions{Profile: ProfileFull}
+		base, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.Worktree = true
+		if compareWorktree(t.Context(), repo, opts) == nil {
+			t.Fatalf("unchanged pubspec prevented reuse (tracked=%t)", tracked)
+		}
+		write(t, repo, "pubspec.yaml", "name: demo\n")
+		got, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test", opts, cache, false)
+		if err != nil || hit {
+			t.Fatalf("changed pubspec (tracked=%t): hit=%t err=%v", tracked, hit, err)
+		}
+		hasCall := func(snapshot ProviderSnapshot) bool {
+			for _, r := range snapshot.Relations {
+				if r.Type == "CALLS" && strings.Contains(r.FromID, ":lib/main.dart:") && strings.Contains(r.ToID, ":lib/tools.dart:") && r.Resolution == "import_resolved" {
+					return true
+				}
+			}
+			return false
+		}
+		if hasCall(base) || !hasCall(got) {
+			t.Fatalf("changed pubspec did not enable self import (tracked=%t)", tracked)
+		}
+	}
+}
