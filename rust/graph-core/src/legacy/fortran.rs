@@ -75,27 +75,35 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
 fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
     let text = re!(r"^\d+\s+").replace(text, "");
     let text = text.as_ref();
-    if let Some(c) =
-        re!(r"(?i)^end\s*(program|module|subroutine|function|type|interface)?(?:\s+[a-z]\w*(?:\s*\([^)]*\))?)?$")
-            .captures(text)
-    {
-        if c.get(1).is_none() && !text.eq_ignore_ascii_case("end") {
-            return;
-        } // END IF, END DO...
-        if src.stack.is_empty() && (text.eq_ignore_ascii_case("end") || text.eq_ignore_ascii_case("end program")) {
+    let ending = re!(
+        r"(?i)^end\s*(?:(program|module|submodule|procedure|subroutine|function|type|interface)|(block\s*data))?(?:\s+[a-z]\w*(?:\s*\([^)]*\))?)?$"
+    );
+    if let Some(c) = ending.captures(text) {
+        let kind = c
+            .get(1)
+            .map(|m| m.as_str())
+            .or_else(|| c.get(2).map(|_| "block_data"));
+        if kind.is_none() && !text.eq_ignore_ascii_case("end") {
+            return; // END IF, END DO, END BLOCK...
+        }
+        if src.stack.is_empty()
+            && (text.eq_ignore_ascii_case("end") || text.eq_ignore_ascii_case("end program"))
+        {
             src.open("program", "anonymous", "program", line);
         }
         if let Some(&open) = src.stack.last() {
-            if c.get(1)
-                .is_some_and(|m| !m.as_str().eq_ignore_ascii_case(&src.entities[open].kind))
-            {
+            if kind.is_some_and(|k| !k.eq_ignore_ascii_case(&src.entities[open].kind)) {
                 src.error.get_or_insert(line);
             }
             src.close_to(src.stack.len() - 1, end);
         }
         return;
     }
-    let decl = declaration(text);
+    let module_scope = src
+        .stack
+        .last()
+        .is_some_and(|&i| matches!(src.entities[i].kind.as_str(), "module" | "submodule"));
+    let decl = declaration(text, module_scope);
     // The PROGRAM statement is optional. A specification or executable
     // statement outside any unit begins an unnamed main program.
     if src.stack.is_empty() && matches!(decl, None | Some(("type" | "interface", _))) {
@@ -201,7 +209,22 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
     }
 }
 
-fn declaration(text: &str) -> Option<(&'static str, &str)> {
+fn declaration(text: &str, module_scope: bool) -> Option<(&'static str, &str)> {
+    if let Some(c) =
+        re!(r"(?i)^submodule\s*\(\s*[a-z]\w*(?:\s*:\s*[a-z]\w*)?\s*\)\s*([a-z]\w*)$").captures(text)
+    {
+        return Some(("submodule", c.get(1)?.as_str()));
+    }
+    if let Some(c) = re!(r"(?i)^block\s*data(?:\s+([a-z]\w*))?$").captures(text) {
+        return Some(("block_data", c.get(1).map_or("anonymous", |m| m.as_str())));
+    }
+    // Inside an interface MODULE PROCEDURE names a specific binding.
+    // Only a module or submodule can contain a separate procedure body.
+    if module_scope {
+        if let Some(c) = re!(r"(?i)^module\s+procedure\s+([a-z]\w*)$").captures(text) {
+            return Some(("procedure", c.get(1)?.as_str()));
+        }
+    }
     let procedure = re!(
         r"(?i)^(?:(?:pure|impure|recursive|non_recursive|elemental|module|integer|logical|real|double\s+precision|complex|character|type|class)(?:\s*(?:\([^)]*\)|\*\d+))?\s+)*(subroutine|function)\s+([a-z]\w*)"
     );

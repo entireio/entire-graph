@@ -355,6 +355,25 @@ fn free_cobol_preserves_long_indented_sentences() {
 }
 
 #[test]
+fn blank_sequence_area_with_identification_tags() {
+    let source = format!(
+        "{:<72}CHG00001\n{:<72}CHG00002\n{:<72}GHOST.\n{:<72}CHG00004\n",
+        "       PROGRAM-ID. APP.",
+        "       PROCEDURE DIVISION.",
+        "           CONTINUE.",
+        "           CALL 'SUB'."
+    );
+    let (inv, edges) = graph(&[
+        ("COBOL", "app.cbl", &source),
+        ("COBOL", "sub.cbl", "program-id. SUB."),
+    ]);
+    assert!(inv.failures.is_empty());
+    assert_eq!(inv.files[0].symbols.len(), 1);
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].to_id, inv.files[1].symbols[0].id);
+}
+
+#[test]
 fn numbered_cobol_ignores_sequence_tail_until_source_format_switches() {
     let source = format!(
         "   100 PROGRAM-ID. APP.\n   200 PROCEDURE DIVISION.\n{:<72}CALL 'SUB'.\n       >>SOURCE FORMAT IS FREE\n{}CALL 'SUB'.\n",
@@ -419,4 +438,84 @@ end module"#,
     assert_eq!(edges.len(), 2);
     assert_eq!(edges[1].kind, "CALLS");
     assert_eq!(edges[1].to_id, generic.id);
+}
+
+#[test]
+fn fortran_submodule_and_separate_procedure_scopes() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "parent.f08",
+            r#"module ledger
+interface
+    module subroutine post()
+    end subroutine
+end interface
+end module ledger"#,
+        ),
+        (
+            "Fortran",
+            "child.f08",
+            r#"submodule (ledger) implementation
+contains
+    module procedure post
+        call audit()
+    end procedure post
+    subroutine audit()
+    end subroutine
+end submodule implementation"#,
+        ),
+        (
+            "Fortran",
+            "descendant.F08",
+            r#"SUBMODULE (ledger : implementation) helpers
+CONTAINS
+    MODULE FUNCTION calc()
+    END FUNCTION
+ENDSUBMODULE helpers"#,
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let child = &inv.files[1].symbols;
+    assert_eq!(child.len(), 3);
+    assert_eq!(child[0].kind.as_str(), "submodule");
+    assert_eq!(child[0].end_line, 8);
+    assert_eq!(child[1].kind.as_str(), "procedure");
+    assert_eq!(child[1].qualified_name, "implementation.post");
+    assert_eq!((child[1].start_line, child[1].end_line), (3, 5));
+    assert_eq!(child[2].qualified_name, "implementation.audit");
+    assert_eq!(child[1].container_id.as_str(), child[0].id);
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].from_id, child[1].id);
+    assert_eq!(edges[0].to_id, child[2].id);
+    assert_eq!(inv.files[2].symbols[1].qualified_name, "helpers.calc");
+}
+
+#[test]
+fn fortran_block_data_units_close_before_the_next_program_unit() {
+    let (inv, _) = graph(&[(
+        "Fortran",
+        "init.f08",
+        r#"block data defaults
+    common /settings/ count
+    data count /1/
+end block data defaults
+BLOCKDATA
+ENDBLOCKDATA
+program runner
+    block
+    end block
+end program"#,
+    )]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(symbols.len(), 3);
+    assert_eq!(symbols[0].kind.as_str(), "block_data");
+    assert_eq!(symbols[0].qualified_name, "defaults");
+    assert_eq!(symbols[0].end_line, 4);
+    assert_eq!(symbols[1].kind.as_str(), "block_data");
+    assert_eq!(symbols[1].qualified_name, "anonymous");
+    assert_eq!(symbols[1].end_line, 6);
+    assert_eq!(symbols[2].qualified_name, "runner");
+    assert_eq!(symbols[2].end_line, 10);
 }

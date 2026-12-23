@@ -53,6 +53,20 @@ fn label(word: &str) -> bool {
 
 pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     let mut fixed = lines.iter().any(|line| {
+        // A blank sequence area with a separated identification
+        // field in columns 73–80 is another fixed-format convention.
+        // Require code before the padding, so late free-form statements
+        // do not become identification text merely by indentation.
+        if line.starts_with("       ")
+            && line
+                .get(7..72)
+                .is_some_and(|code| !code.trim().is_empty() && code.ends_with("  "))
+            && line
+                .get(72..)
+                .is_some_and(|tag| !tag.trim().is_empty() && tag.len() <= 8)
+        {
+            return true;
+        }
         // Allow space-padded sequence numbers. A short data level such
         // as "    01" on a free-form line is not a sequence number.
         matches!(line.as_bytes().get(6), Some(b' ' | b'*' | b'/'))
