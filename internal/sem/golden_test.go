@@ -621,15 +621,7 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read golden (run with -update to create): %v", err)
 			}
-			// Revision 21 rekeys Rust-only symbols outside the golden corpus.
-			// Keep the original fixtures and require the new global header.
-			// No records after the header are eligible for substitution.
-			header, records, ok := bytes.Cut(want, []byte("\n"))
-			if ok && IdentityRevision == "21" {
-				header = bytes.Replace(header, []byte(`"identity_revision":"19"`), []byte(`"identity_revision":"21"`), 1)
-				want = bytes.Join([][]byte{header, records}, []byte("\n"))
-			}
-			if got != normalizeSnapshotText(string(want)) {
+			if goldenSnapshotRecords(t, got, true) != goldenSnapshotRecords(t, string(want), false) {
 				t.Fatalf("snapshot for %s does not match golden; run:\n\tgo test ./internal/sem -run TestProviderGoldenSnapshots -update\n\n--- got ---\n%s", name, got)
 			}
 		})
@@ -731,6 +723,30 @@ func normalizeSnapshotRoot(snapshot, dir string) string {
 	}
 	escaped := strings.Trim(string(encoded), `"`)
 	return strings.ReplaceAll(snapshot, escaped, "<repo>")
+}
+
+// Parser revisions apply to the whole repository, including languages
+// absent from a fixture. Check the live revision separately and compare
+// every other byte. -update still writes the full, current snapshot.
+func goldenSnapshotRecords(t *testing.T, snapshot string, live bool) string {
+	t.Helper()
+	text := normalizeSnapshotText(snapshot)
+	header, records, ok := strings.Cut(text, "\n")
+	var meta struct {
+		Revision string `json:"identity_revision"`
+	}
+	if !ok || json.Unmarshal([]byte(header), &meta) != nil || meta.Revision == "" {
+		t.Fatal("missing snapshot identity revision")
+	}
+	if live && meta.Revision != IdentityRevision {
+		t.Fatalf("snapshot identity %q, want %q", meta.Revision, IdentityRevision)
+	}
+	value, err := json.Marshal(meta.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := `"identity_revision":` + string(value)
+	return strings.Replace(header, field, `"identity_revision":"<revision>"`, 1) + "\n" + records
 }
 
 func normalizeSnapshotText(snapshot string) string {
