@@ -3084,11 +3084,20 @@ func cleanIgnorePath(value string) string {
 }
 
 func literalPatternPrefix(pattern string) string {
-	index := strings.IndexAny(pattern, "*?[")
-	if index >= 0 {
-		pattern = pattern[:index]
+	// Rule escapes are portable and must not be interpreted as OS separators.
+	var literal strings.Builder
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '\\':
+			if i+1 < len(pattern) {
+				i++
+			}
+		case '*', '?', '[':
+			return strings.Trim(literal.String(), "/")
+		}
+		literal.WriteByte(pattern[i])
 	}
-	return strings.Trim(strings.TrimRight(cleanIgnorePath(pattern), "/"), "/")
+	return strings.Trim(literal.String(), "/")
 }
 
 func globPatternExpression(pattern string) string {

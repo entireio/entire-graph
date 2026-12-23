@@ -1597,7 +1597,11 @@ func newDiffIndexPolicies(
 	// below is proved against.
 	base := diffIndexPolicy{ignores: ignores, vendorRules: ignoreMatcher{}, enabled: true}
 	head := base
-	if !changedFilesNeedNestedRules(changed) {
+	needed, err := changedFilesNeedNestedRules(ctx, repo, baseTree, headTree, changed)
+	if err != nil {
+		return diffIndexPolicy{}, diffIndexPolicy{}, err
+	}
+	if !needed {
 		return base, head, nil
 	}
 	baseRules, err := treeVendorIgnoreRules(ctx, repo, baseTree, ignores)
@@ -1628,17 +1632,41 @@ func newDiffIndexPolicies(
 	return base, head, nil
 }
 
-// Root files cannot be affected by nested policy. For every other path
-// a nested .graphignore can decide membership, even outside vendor trees.
-func changedFilesNeedNestedRules(changed []gitutil.ChangedFile) bool {
+// Outside vendored trees only ancestor .graphignore files can change a
+// path's membership. Probe both sides of a rename with literal pathspecs.
+// Fall back to the bounded listing for large ranges instead of issuing
+// unbounded batches of git subprocesses.
+func changedFilesNeedNestedRules(ctx context.Context, repo, baseTree, headTree string, changed []gitutil.ChangedFile) (bool, error) {
+	const maxProbes = 256
+	seen := make(map[string]bool)
+	var probes []string
 	for _, file := range changed {
 		for _, name := range []string{file.Path, file.OldPath} {
-			if strings.Contains(filepath.ToSlash(name), "/") {
-				return true
+			if name == "" {
+				continue
+			}
+			rel := filepath.ToSlash(name)
+			if vendoredPath(rel, ignoreMatcher{}) {
+				return true, nil
+			}
+			for dir := path.Dir(rel); dir != "." && dir != "/" && !seen[dir]; dir = path.Dir(dir) {
+				if len(probes) == maxProbes {
+					return true, nil
+				}
+				seen[dir] = true
+				probes = append(probes, path.Join(dir, graphIgnoreFileName))
 			}
 		}
 	}
-	return false
+	if len(probes) == 0 {
+		return false, nil
+	}
+	matches, err := gitutil.TreeContainsPaths(ctx, repo, baseTree, probes)
+	if err != nil || len(matches) > 0 || baseTree == headTree {
+		return len(matches) > 0, err
+	}
+	matches, err = gitutil.TreeContainsPaths(ctx, repo, headTree, probes)
+	return len(matches) > 0, err
 }
 
 // treeVendorIgnoreRules loads one compared tree's nested .gitignore rules the way

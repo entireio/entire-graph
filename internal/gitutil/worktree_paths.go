@@ -142,13 +142,18 @@ func BoundedTreeNestedIgnorePaths(ctx context.Context, repo, treeish string, lim
 // An explicit scan root can lie below a directory ignored by its parent.
 // Reopen only the literal directory chain, preserving Git's exclusions for
 // files within the scope. The policy and source listings need identical flags.
-func scopedWorktreeArgs(ctx context.Context, repo string, args ...string) []string {
-	if _, err := os.Lstat(filepath.Join(repo, ".git")); !os.IsNotExist(err) {
-		return args
+func scopedWorktreeArgs(ctx context.Context, repo string, args ...string) ([]string, error) {
+	if _, err := os.Lstat(filepath.Join(repo, ".git")); err == nil {
+		return args, nil
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("inspect worktree root: %w", err)
 	}
-	prefix, err := RepoPrefix(ctx, repo)
-	if err != nil || prefix == "" {
-		return args
+	prefix, err := repoTreePath(ctx, repo, "")
+	if err != nil {
+		return nil, fmt.Errorf("resolve worktree scope: %w", err)
+	}
+	if prefix == "" {
+		return args, nil
 	}
 	escape := strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?", "[", "\\[")
 	scoped := []string{args[0]}
@@ -157,7 +162,7 @@ func scopedWorktreeArgs(ctx context.Context, repo string, args ...string) []stri
 			scoped = append(scoped, "--exclude=!/"+escape.Replace(prefix[:i+1]))
 		}
 	}
-	return append(scoped, args[1:]...)
+	return append(scoped, args[1:]...), nil
 }
 
 // FirstWorktreeNestedIgnorePaths returns the first limit nested .gitignore or .graphignore
@@ -180,7 +185,11 @@ func FirstWorktreeNestedIgnorePaths(
 		"ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
 		":(glob)**/.gitignore", ":(glob)**/.graphignore",
 	}
-	paths, err := firstNestedIgnorePaths(ctx, repo, scopedWorktreeArgs(ctx, repo, eligibleArgs...), limit, nil)
+	eligibleArgs, err := scopedWorktreeArgs(ctx, repo, eligibleArgs...)
+	if err != nil {
+		return nil, err
+	}
+	paths, err := firstNestedIgnorePaths(ctx, repo, eligibleArgs, limit, nil)
 	if err != nil || len(paths) >= limit || includeIgnored == nil {
 		return paths, err
 	}
@@ -193,7 +202,11 @@ func FirstWorktreeNestedIgnorePaths(
 		"--directory", "--no-empty-directory", "--",
 		":(glob)**/.gitignore", ":(glob)**/.graphignore",
 	}
-	ignored, err := firstNestedIgnorePaths(ctx, repo, scopedWorktreeArgs(ctx, repo, ignoredArgs...), limit-len(paths), includeIgnored)
+	ignoredArgs, err = scopedWorktreeArgs(ctx, repo, ignoredArgs...)
+	if err != nil {
+		return nil, err
+	}
+	ignored, err := firstNestedIgnorePaths(ctx, repo, ignoredArgs, limit-len(paths), includeIgnored)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +233,11 @@ func BoundedWorktreeNestedIgnorePaths(
 		"ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
 		":(glob)**/.gitignore", ":(glob)**/.graphignore",
 	}
-	paths, err := boundedNestedIgnorePaths(ctx, repo, scopedWorktreeArgs(ctx, repo, eligibleArgs...), limit, nil, nil)
+	eligibleArgs, err := scopedWorktreeArgs(ctx, repo, eligibleArgs...)
+	if err != nil {
+		return nil, err
+	}
+	paths, err := boundedNestedIgnorePaths(ctx, repo, eligibleArgs, limit, nil, nil)
 	if err != nil || includeIgnored == nil {
 		return paths, err
 	}
@@ -231,7 +248,11 @@ func BoundedWorktreeNestedIgnorePaths(
 		"--directory", "--no-empty-directory", "--",
 		":(glob)**/.gitignore", ":(glob)**/.graphignore",
 	}
-	return boundedNestedIgnorePaths(ctx, repo, scopedWorktreeArgs(ctx, repo, ignoredArgs...), limit, includeIgnored, paths)
+	ignoredArgs, err = scopedWorktreeArgs(ctx, repo, ignoredArgs...)
+	if err != nil {
+		return nil, err
+	}
+	return boundedNestedIgnorePaths(ctx, repo, ignoredArgs, limit, includeIgnored, paths)
 }
 
 // VisitWorktreePaths streams Git's provider candidate listing one NUL-safe path
@@ -255,7 +276,11 @@ func VisitWorktreePaths(
 	} else {
 		args = append(args, "--cached")
 	}
-	return visitBoundedWorktreePathOutput(newCmd(ctx, repo, "git", scopedWorktreeArgs(ctx, repo, args...)...), visit)
+	args, err := scopedWorktreeArgs(ctx, repo, args...)
+	if err != nil {
+		return err
+	}
+	return visitBoundedWorktreePathOutput(newCmd(ctx, repo, "git", args...), visit)
 }
 
 // VisitWorktreeDirectoryEntries streams only the collapsed directory records
@@ -277,7 +302,11 @@ func VisitWorktreeDirectoryEntries(
 	} else {
 		args = append(args, "--cached")
 	}
-	return visitWorktreeDirectoryEntryOutput(newCmd(ctx, repo, "git", scopedWorktreeArgs(ctx, repo, args...)...), visit)
+	args, err := scopedWorktreeArgs(ctx, repo, args...)
+	if err != nil {
+		return err
+	}
+	return visitWorktreeDirectoryEntryOutput(newCmd(ctx, repo, "git", args...), visit)
 }
 
 // visitWorktreeDirectoryEntryOutput applies the production directory filter
@@ -722,7 +751,11 @@ func listLiteralWorktreePathBatch(
 		known[path] = struct{}{}
 	}
 
-	result, err := runBoundedPathOutput(newCmd(ctx, repo, "git", scopedWorktreeArgs(ctx, repo, args...)...), known)
+	args, err := scopedWorktreeArgs(ctx, repo, args...)
+	if err != nil {
+		return nil, err
+	}
+	result, err := runBoundedPathOutput(newCmd(ctx, repo, "git", args...), known)
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files literal worktree probe: %w", err)
 	}

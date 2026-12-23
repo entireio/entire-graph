@@ -127,3 +127,15 @@ func TestNestedGraphIgnorePolicy(t *testing.T) {
 		t.Errorf("worktree policy: %v", got)
 	}
 }
+
+func TestIgnoreEscapedDescendant(t *testing.T) {
+	for pattern, dir := range map[string]string{`foo\[bar\]`: "foo[bar]", `a\*b\?`: "a*b?", `a\\b`: `a\b`} {
+		rule, ok := parseIgnoreRule("!"+pattern+"/keep.go", false, graphIgnoreOrigin())
+		if !ok || !rule.mayMatchDescendant(dir) {
+			t.Errorf("failed to reopen %q", dir)
+		}
+		if got, ok := negationPathScope(rule, "pkg"); !ok || got != "pkg/"+dir+"/keep.go" {
+			t.Errorf("scope %q, %v", got, ok)
+		}
+	}
+}

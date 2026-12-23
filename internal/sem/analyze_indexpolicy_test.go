@@ -544,3 +544,20 @@ func TestAnalyzeGitRangeAcceptsEveryRootTreeSpelling(t *testing.T) {
 		})
 	}
 }
+
+func TestDiffProbesOnlyRelevantNestedRules(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "pkg[1]/.graphignore", "*.go\n")
+	tree := initializeIgnorePolicyRepo(t, repo)
+	for _, tc := range []struct {
+		name, old string
+		want      bool
+	}{
+		{"pkg1/deep/code.go", "", false}, {"new/code.go", "pkg[1]/deep/code.go", true}, {"pkg[1]/deep/new.go", "", true}, {"vendor/lib/dep.go", "", true},
+	} {
+		got, err := changedFilesNeedNestedRules(t.Context(), repo, tree, tree, []gitutil.ChangedFile{{Path: tc.name, OldPath: tc.old}})
+		if err != nil || got != tc.want {
+			t.Errorf("%+v: got %v, %v", tc, got, err)
+		}
+	}
+}
