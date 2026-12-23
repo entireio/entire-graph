@@ -416,3 +416,26 @@ fun callOwner(d: Dog): String = d.owner()
     assert_eq!(owner.len(), 1, "{owner:?}");
     assert_eq!(owner[0].0, "Dog.owner");
 }
+
+#[test]
+fn an_abstract_redeclaration_hides_the_default_it_overrides() {
+    let source = r#"
+interface I { default String f() { return "i"; } }
+interface J extends I { String f(); }
+abstract class C implements I, J {}
+class Callers { String call(C c) { return c.f(); } }
+"#;
+    let all = relations("Java", &[("App.java", source)]);
+    assert!(edges(&all, "CALLS", "Callers.call").is_empty());
+    // Control: a subinterface default overrides the one it extends.
+    let source = r#"
+interface I { default String f() { return "i"; } }
+interface J extends I { default String f() { return "j"; } }
+class C implements I, J {}
+class Callers { String call(C c) { return c.f(); } }
+"#;
+    let all = relations("Java", &[("App.java", source)]);
+    let calls = edges(&all, "CALLS", "Callers.call");
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].0, "J.f");
+}

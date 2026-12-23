@@ -333,3 +333,59 @@ func TestImpactPathsThroughABaseAreNotConfirmed(t *testing.T) {
 		t.Fatalf("exact direct path report is %q", response.Traversal.EvidenceState)
 	}
 }
+
+// Break caught: the overridden methods were pre-marked as seen, so a base
+// method that really calls the focus was dropped from its callers.
+func TestImpactKeepsAnOverriddenMethodThatCallsTheFocus(t *testing.T) {
+	t.Parallel()
+	snapshot := impactThroughSnapshot()
+	// Base.run(s) delegates to s.run(): a genuine caller of Sub.run.
+	snapshot.Relations = append(snapshot.Relations,
+		sem.RelationRecord{FromID: "base.run", ToID: "sub.run", Type: "CALLS", Resolution: "type_inferred", Confidence: 0.8})
+	response := buildImpactResponseOnDisk(snapshot, impactFlags{Symbol: "Sub.run", Depth: 2, Limit: defaultImpactSectionLimit})
+	if entry := impactCaller(t, response.Callers, "base.run"); entry.Depth != 1 || entry.Detail != "" {
+		t.Fatalf("base method calling the focus = %#v", entry)
+	}
+	flags, err := parseImpactFlags([]string{"--symbol", "Sub.run", "--depth", "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deep, err := buildImpactAnalysis(t.Context(), snapshot, flags, nil)
+	if err != nil || deep.Traversal == nil {
+		t.Fatalf("impact: %v, %#v", err, deep)
+	}
+	for _, result := range deep.Traversal.Results {
+		if result.Endpoint.ID == "base.run" && len(result.Paths[0].Steps) == 1 && result.Paths[0].Steps[0].Relation == "CALLS" {
+			return
+		}
+	}
+	t.Fatalf("deep walk lacks the base method that calls the focus: %#v", deep.Traversal.Results)
+}
+
+// Negative: Middle.run's super call reaches Base.run statically and never
+// dispatches to Sub.run, so it is not a caller of Sub.run through the base.
+func TestImpactDoesNotListSuperCallsBetweenOverriddenMethods(t *testing.T) {
+	t.Parallel()
+	snapshot := impactThroughSnapshot()
+	snapshot.Relations = append(snapshot.Relations,
+		sem.RelationRecord{FromID: "middle.run", ToID: "base.run", Type: "CALLS", Resolution: "exact", Confidence: 0.9})
+	response := buildImpactResponseOnDisk(snapshot, impactFlags{Symbol: "Sub.run", Depth: 2, Limit: defaultImpactSectionLimit})
+	for _, entry := range response.Callers.Entries {
+		if entry.Endpoint.ID == "middle.run" {
+			t.Fatalf("a super call between overridden methods is listed as a caller: %#v", entry)
+		}
+	}
+	flags, err := parseImpactFlags([]string{"--symbol", "Sub.run", "--depth", "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deep, err := buildImpactAnalysis(t.Context(), snapshot, flags, nil)
+	if err != nil || deep.Traversal == nil {
+		t.Fatalf("impact: %v, %#v", err, deep)
+	}
+	for _, result := range deep.Traversal.Results {
+		if result.Endpoint.ID == "middle.run" {
+			t.Fatalf("deep walk lists a super call between overridden methods: %#v", result.Paths)
+		}
+	}
+}

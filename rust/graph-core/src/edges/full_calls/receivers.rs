@@ -140,27 +140,25 @@ impl<'a> Index<'a> {
         result
     }
     /// A Java or Kotlin interface method with a body that `owner` inherits
-    /// without redefining it, when exactly one supertype supplies one.
+    /// without redefining it. Only the most specific declarations count, so
+    /// an abstract redeclaration in a subinterface hides the default it
+    /// overrides; exactly one remaining default resolves.
     fn interface_default(&self, owner: &str, name: &str) -> Option<&'a Symbol> {
         let mut queue = std::collections::VecDeque::from([(owner, 0)]);
         let mut seen = HashSet::new();
-        let mut result: Option<&Symbol> = None;
+        let mut declared: Vec<(&str, &Symbol)> = Vec::new();
         while let Some((o, depth)) = queue.pop_front() {
             if depth > 32 || !seen.insert(o) {
                 continue;
             }
             if depth > 0 && self.interfaces.contains(o) {
-                if let Some(m) = self.methods.get(o).and_then(|m| m.get(name)) {
-                    let default = match m.language.as_str() {
-                        "Java" => re!(r"\bdefault\s").is_match(&m.signature),
-                        _ => !m.bodyless,
-                    };
-                    if default {
-                        if result.is_some_and(|s| s.id != m.id) {
-                            return None;
-                        }
-                        result = Some(*m);
-                    }
+                if let Some(m) = self
+                    .methods
+                    .get(o)
+                    .and_then(|m| m.get(name))
+                    .filter(|m| !is_static(m))
+                {
+                    declared.push((o, *m));
                     continue;
                 }
             }
@@ -168,7 +166,40 @@ impl<'a> Index<'a> {
                 queue.push_back((next, depth + 1));
             }
         }
-        result
+        let specific: Vec<_> = declared
+            .iter()
+            .filter(|(o, _)| {
+                !declared
+                    .iter()
+                    .any(|(other, _)| other != o && self.extends(other, o))
+            })
+            .map(|(_, m)| *m)
+            .collect();
+        let [only] = specific[..] else {
+            return None;
+        };
+        let default = match only.language.as_str() {
+            "Java" => re!(r"\bdefault\s").is_match(&only.signature),
+            _ => !only.bodyless,
+        };
+        default.then_some(only)
+    }
+    /// Whether `ancestor` is a supertype of `owner`, at any distance.
+    fn extends(&self, owner: &str, ancestor: &str) -> bool {
+        let mut stack = vec![(owner, 0)];
+        let mut seen = HashSet::new();
+        while let Some((o, depth)) = stack.pop() {
+            if depth > 32 || !seen.insert(o) {
+                continue;
+            }
+            for &next in self.supers.get(o).into_iter().flatten() {
+                if next == ancestor {
+                    return true;
+                }
+                stack.push((next, depth + 1));
+            }
+        }
+        false
     }
 }
 // Past this many implementations an interface call is left at the

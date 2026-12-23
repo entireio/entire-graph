@@ -654,18 +654,23 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 		detail string
 		state  sem.EvidenceState
 	}
+	//
+	// Those symbols are not callers of one another: a super call or a call
+	// between members never dispatches to the focus. One that calls the focus
+	// itself, or a caller of it, is still listed.
 	callers := make([]impactEntry, 0)
 	seenCaller := map[string]bool{focus.ID: true}
 	frontier := []callerNode{{id: focus.ID, state: sem.EvidenceConfirmed}}
+	throughIDs := map[string]bool{}
 	for _, t := range through {
-		seenCaller[t.id] = true
+		throughIDs[t.id] = true
 		frontier = append(frontier, callerNode{id: t.id, name: t.name, detail: t.detail, state: t.state})
 	}
 	for depth := 1; depth <= flags.Depth; depth++ {
 		var next []callerNode
 		for _, node := range frontier {
 			for _, relation := range callsIn[node.id] {
-				if seenCaller[relation.FromID] {
+				if seenCaller[relation.FromID] || (node.detail != "" && throughIDs[relation.FromID]) {
 					continue
 				}
 				endpoint, ok := endpoints[relation.FromID]

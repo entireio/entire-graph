@@ -239,11 +239,12 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, through []
 		id    string
 		path  impactPath
 		state sem.EvidenceState
+		seed  bool
 	}
 	// Work is taken in order of path length. A seed's path already has
 	// steps, so it waits for its level: in one FIFO queue it could reach a
 	// node by a longer path first, and the shorter path is never expanded.
-	levels := [][]node{{{focus, impactPath{WeakestConfidence: 1}, sem.EvidenceConfirmed}}}
+	levels := [][]node{{{focus, impactPath{WeakestConfidence: 1}, sem.EvidenceConfirmed, false}}}
 	push := func(n node) {
 		for len(levels) <= len(n.path.Steps) {
 			levels = append(levels, nil)
@@ -252,11 +253,13 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, through []
 	}
 	// Index into the two sections by ID. Mark the focus separately so
 	// a self-call or a back edge never turns it into its own dependent.
+	// A seed is not a dependent of another seed (a super call never
+	// dispatches to the focus), but it can still depend on the focus.
 	positions := map[string]int{}
-	skip := map[string]bool{focus: true}
+	seeds := map[string]bool{}
 	for _, t := range through {
-		skip[t.id] = true
-		push(node{t.id, t.path(), t.state})
+		seeds[t.id] = true
+		push(node{t.id, t.path(), t.state, true})
 		r.Through = append(r.Through, endpoints[t.id])
 	}
 	for level := 0; level < len(levels); level++ {
@@ -287,7 +290,7 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, through []
 				r.ExaminedEdges++
 				id := edge.FromID
 				endpoint, ok := endpoints[id]
-				if !ok || skip[id] || endpoint.External || impactNonCodeMention(edge, endpoint, header) {
+				if !ok || id == focus || (current.seed && seeds[id]) || endpoint.External || impactNonCodeMention(edge, endpoint, header) {
 					continue
 				}
 				// Jest and Vitest callbacks use the spec file as the TESTS source.
@@ -333,7 +336,7 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, through []
 					*section = append(*section, impactPathResult{Endpoint: endpoint})
 					r.VisitedNodes++
 					if !g.tests[id] {
-						push(node{id, path, state})
+						push(node{id, path, state, false})
 					}
 				}
 				result := &(*section)[pos]
