@@ -148,6 +148,10 @@ files by default. The Go fallback skips these files.
 The Rust engine indexes functions (including filters), classes, methods
 and enums. Fast and full profiles resolve static dot-sourcing and
 `Import-Module` within the repository, including `$PSScriptRoot` paths.
+Graph assumes the working directory is the repository root throughout
+execution. Relative paths such as `./helpers.ps1` use this directory even
+inside a dot-sourced script. `$PSScriptRoot` uses the directory of the
+script containing the reference. Runtime directory changes are not modeled.
 For a manifest import, the import edge targets the `.psd1` file. Graph
 follows a literal `RootModule` or `ModuleToProcess` to find functions.
 Without either key, Graph records the import without inferring a script.

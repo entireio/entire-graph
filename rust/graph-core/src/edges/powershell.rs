@@ -26,17 +26,24 @@ fn bind<'a, K: std::hash::Hash + Eq>(
         .or_insert(Some(symbol));
 }
 
-fn literal(text: &str) -> Option<String> {
+struct LiteralPath {
+    path: String,
+    script_relative: bool,
+}
+
+fn literal(text: &str) -> Option<LiteralPath> {
     let path = match text.chars().next()? {
         quote @ ('\'' | '"') => text[1..].strip_suffix(quote)?,
         _ => text,
     };
     let mut path = path.replace('\\', "/").to_lowercase();
+    let mut script_relative = false;
     if !text.starts_with('\'') {
         for prefix in ["$psscriptroot/", "${psscriptroot}/"] {
             if path.starts_with(prefix) {
                 // Preserve the explicit directory. A missing rooted path
                 // must never fall back to name-only module resolution.
+                script_relative = true;
                 path.replace_range(..prefix.len(), "./");
                 break;
             }
@@ -45,7 +52,10 @@ fn literal(text: &str) -> Option<String> {
     (!path.is_empty()
         && !path.starts_with('/')
         && !path.contains(['$', '`', '*', '?', ':', '"', '\'']))
-    .then_some(path)
+    .then_some(LiteralPath {
+        path,
+        script_relative,
+    })
 }
 
 fn literal_prefix(text: &str) -> Option<&str> {
@@ -152,7 +162,15 @@ impl<'a> Index<'a> {
             Invocation::Module(import) => (literal(&import.path)?, true),
             Invocation::Call(_) => return None,
         };
-        let path = modules::clean(&directory(&from.path).to_lowercase(), &spec);
+        // The static execution model starts at the repository root.
+        // Dot-sourcing changes $PSScriptRoot, not the working directory.
+        let base = if spec.script_relative {
+            directory(&from.path)
+        } else {
+            ""
+        };
+        let spec = spec.path;
+        let path = modules::clean(&base.to_lowercase(), &spec);
         if let Some(target) = self.paths.get(&path) {
             if !module && path.ends_with(".psd1") {
                 return None;
@@ -201,13 +219,12 @@ impl<'a> Index<'a> {
         }
         // A same-named script is not loaded by a manifest without a root.
         let root = target.powershell.as_ref()?.root_module.as_deref()?;
-        let root = modules::clean(directory(&path), &literal(root)?);
+        let root = modules::clean(directory(&path), &literal(root)?.path);
         self.paths.get(&root).copied().flatten()
     }
 
-    // Top-level dot-sources execute in the same scope. Resolve each path
-    // relative to the script containing it and visit each file at most once,
-    // even when two scripts source one another.
+    // Top-level dot-sources execute in the same scope. Visit each file
+    // at most once, even when two scripts source one another.
     fn scope_files(&self, root: &'a File) -> Vec<&'a File> {
         let mut files = vec![root];
         let mut seen = HashSet::from([root.path.as_str()]);
@@ -575,6 +592,50 @@ Get-Thing"#,
                 ":PowerShell:Other.psm1:function:Get-Thing"
             ]
         );
+    }
+
+    #[test]
+    fn dot_sources_preserve_cwd_and_expand_the_current_script_root() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                ". ./scripts/lib.ps1\nFromRoot\nFromChild\nFromSibling",
+            ),
+            (
+                "scripts/lib.ps1",
+                r#". ./helpers.ps1
+. "${PSScriptRoot}\sibling.ps1"
+Import-Module ./Tools.psm1
+Import-Module "$PSScriptRoot/Local.psm1"
+"#,
+            ),
+            ("helpers.ps1", "function FromRoot {}"),
+            ("scripts/helpers.ps1", "function FromChild {}"),
+            ("scripts/sibling.ps1", "function FromSibling {}"),
+            ("Tools.psm1", "function Top {}"),
+            ("scripts/Tools.psm1", "function Shadow {}"),
+            ("scripts/Local.psm1", "function Local {}"),
+        ]);
+        let targets: Vec<_> = edges
+            .iter()
+            .filter(|r| r.from_id == "scripts/lib.ps1")
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                "helpers.ps1",
+                "scripts/sibling.ps1",
+                "Tools.psm1",
+                "scripts/Local.psm1"
+            ]
+        );
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect();
+        assert_eq!(calls, ["FromRoot", "FromSibling"]);
     }
 
     #[test]
@@ -1183,10 +1244,13 @@ Internal
 function Setup { . ./private.ps1 }
 "#,
             ),
-            ("src/lib.ps1", ". ./shared.ps1\nfunction Get-Thing {}"),
+            (
+                "src/lib.ps1",
+                ". $PSScriptRoot/shared.ps1\nfunction Get-Thing {}",
+            ),
             (
                 "src/shared.ps1",
-                ". ./lib.ps1\nfunction Outer { function Get-Nested {} }",
+                ". $PSScriptRoot/lib.ps1\nfunction Outer { function Get-Nested {} }",
             ),
             ("private.ps1", "function Get-Private {}"),
         ]);
