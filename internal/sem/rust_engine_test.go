@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -28,6 +29,18 @@ func TestEngineSelection(t *testing.T) {
 	} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", test.engine)
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", test.binary)
+		wantRust := test.want != ""
+		caps := Capabilities()
+		for ext, lang := range rustSourceLanguages {
+			if Supported("source"+strings.ToUpper(ext)) != (wantRust || ext == ".cob") ||
+				slices.Contains(caps.SupportedFileExtensions, ext) != (wantRust || ext == ".cob") ||
+				slices.Contains(caps.SemanticLanguages, lang) != wantRust ||
+				slices.Contains(caps.InventoryOnlyLanguages, lang) != (!wantRust && lang == "COBOL") ||
+				slices.Contains(caps.RelationSupportByLanguage[lang], "CALLS") != wantRust ||
+				slices.Contains(caps.RelationSupportByLanguage[lang], "IMPORTS") != wantRust {
+				t.Errorf("engine %q companion %q: unexpected capabilities for %s", test.engine, test.binary, ext)
+			}
+		}
 		got, err := rustEnginePath()
 		if got != test.want || (err != nil) != test.invalid {
 			t.Errorf("engine %q companion %q resolved to %q, err=%v", test.engine, test.binary, got, err)

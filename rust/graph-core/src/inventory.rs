@@ -296,7 +296,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     } = blob;
     let Some(language) = languages::for_path(path).or_else(|| shebang(&data)) else {
         if let Some((_, ext)) = path.rsplit_once('.') {
-            if matches!(ext.to_ascii_lowercase().as_str(), "f90" | "for" | "fsharp") {
+            if matches!(ext.to_ascii_lowercase().as_str(), "for" | "fsharp") {
                 inv.failures.push(failure(
                     path,
                     "E_UNSUPPORTED_LANGUAGE",

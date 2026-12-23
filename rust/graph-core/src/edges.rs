@@ -31,7 +31,7 @@ pub(crate) mod signature;
 mod swift_exposure;
 mod vue;
 
-fn resolved_call(
+pub(crate) fn resolved_call(
     from: &Symbol,
     to: &Symbol,
     confidence: f64,
@@ -163,6 +163,7 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    crate::legacy::resolve(inv, emit);
     let modules = modules::Modules::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);

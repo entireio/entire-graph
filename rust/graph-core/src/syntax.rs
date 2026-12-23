@@ -347,7 +347,7 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
     entity
 }
 
-fn diagnostic(path: &str, code: &str, detail: String) -> Diagnostic {
+pub(crate) fn diagnostic(path: &str, code: &str, detail: String) -> Diagnostic {
     Diagnostic{
         code:code.into(),detail,file_path:path.into(),severity:"warning".into(),effect_scope:"file".into(),
         effect_on_semantic_completeness:match code{

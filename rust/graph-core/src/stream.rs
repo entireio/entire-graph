@@ -72,7 +72,7 @@ impl<W: Write> Stream<W> {
             schema_version: "1.6",
             provider: "entire-graph",
             provider_version: "dev",
-            identity_revision: "11",
+            identity_revision: "27",
             repo_root: &inv.root,
             repo_key: &inv.key,
             commit: &inv.commit,
@@ -420,6 +420,8 @@ fn tier(l: &str) -> &'static str {
             | "C"
             | "C++"
             | "YAML"
+            | "COBOL"
+            | "Fortran"
             | "Rust"
             | "Python"
             | "Protocol Buffers"

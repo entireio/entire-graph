@@ -6,6 +6,7 @@ mod edges;
 mod fallback;
 mod hcl;
 mod inventory;
+mod legacy;
 mod model;
 mod provider;
 mod raw;
@@ -26,6 +27,7 @@ fn parse(file: &File) -> Parsed {
         file.content.as_slice(),
     );
     match l {
+        "COBOL" | "Fortran" => legacy::parse(file),
         "C" | "C++" => Parsed {
             entities: c::extract(s),
             ..Default::default()
@@ -71,6 +73,9 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                             f.vue_setup = view.setup;
                             f.vue_template = view.markup;
                         }
+                    }
+                    if !syntax_only {
+                        f.legacy = parsed.legacy;
                     }
                     f.failures.extend(parsed.failures);
                     if !syntax_only {

@@ -621,7 +621,17 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read golden (run with -update to create): %v", err)
 			}
-			if got != normalizeSnapshotText(string(want)) {
+			// These fixtures predate the Rust-only languages. Pin the exact
+			// transition, without accepting any other stored or live revision.
+			expected := normalizeSnapshotText(string(want))
+			if IdentityRevision == "27" {
+				header, records, ok := strings.Cut(expected, "\n")
+				if !ok {
+					t.Fatal("missing golden snapshot header")
+				}
+				expected = strings.Replace(header, `"identity_revision":"19"`, `"identity_revision":"27"`, 1) + "\n" + records
+			}
+			if got != expected {
 				t.Fatalf("snapshot for %s does not match golden; run:\n\tgo test ./internal/sem -run TestProviderGoldenSnapshots -update\n\n--- got ---\n%s", name, got)
 			}
 		})

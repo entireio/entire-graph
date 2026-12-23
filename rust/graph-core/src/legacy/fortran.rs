@@ -1,0 +1,191 @@
+use super::{Source, Use};
+
+pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
+    let fixed = path.to_ascii_lowercase().ends_with(".f");
+    let mut statement = String::new();
+    let mut start = 0;
+    let mut continued = false;
+    let mut last = 0;
+    let flush = |s: &mut String, start, end, src: &mut Source| {
+        for part in s.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            parse_statement(part, start, end, src);
+        }
+        s.clear();
+    };
+    for (i, &line) in lines.iter().enumerate() {
+        // Fixed form reserves 1-5 for a label, 6 for continuation and 73+
+        // for sequencing. Also accept unpadded statements in .f files.
+        if fixed && line.starts_with(['c', 'C', '*', '!']) {
+            continue;
+        }
+        let columns = fixed
+            && line.len() >= 6
+            && line.is_char_boundary(6)
+            && line
+                .get(..5)
+                .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit() || b == b' '));
+        let continuation = if fixed {
+            columns && !matches!(line.as_bytes()[5], b' ' | b'0')
+        } else {
+            continued
+        };
+        let code = if columns {
+            line.get(6..72).unwrap_or(&line[6..])
+        } else {
+            line
+        };
+        let code = re!(r#"'(?:''|[^'])*'|"(?:""|[^"])*"|!.*"#).replace_all(code, " ");
+        let code = code.trim();
+        if code.is_empty() {
+            continue;
+        }
+        if !continuation {
+            flush(&mut statement, start, last, src);
+            start = i + 1;
+        } else if statement.is_empty() {
+            start = i + 1;
+        }
+        last = i + 1;
+        continued = !fixed && code.ends_with('&');
+        let code = code.trim_start_matches('&').trim_end_matches('&');
+        statement.push_str(code);
+        if !continued {
+            statement.push(' ');
+        }
+    }
+    flush(&mut statement, start, last, src);
+    if let Some(&open) = src.stack.last() {
+        src.error.get_or_insert(src.entities[open].start_line);
+    } else if start != 0 && src.entities.is_empty() {
+        src.error.get_or_insert(start);
+    }
+}
+
+fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
+    let text = re!(r"^\d+\s+").replace(text, "");
+    let text = text.as_ref();
+    if let Some(c) =
+        re!(r"(?i)^end\s*(program|module|subroutine|function|type|interface)?(?:\s+[a-z]\w*)?$")
+            .captures(text)
+    {
+        if c.get(1).is_none() && !text.eq_ignore_ascii_case("end") {
+            return;
+        } // END IF, END DO...
+        if let Some(&open) = src.stack.last() {
+            if c.get(1)
+                .is_some_and(|m| !m.as_str().eq_ignore_ascii_case(&src.entities[open].kind))
+            {
+                src.error.get_or_insert(line);
+            }
+            src.close_to(src.stack.len() - 1, end);
+        }
+        return;
+    }
+    if let Some((kind, name)) = declaration(text) {
+        // Bound nested name growth and repeated body hashing on malformed input.
+        if src.stack.len() >= 16 {
+            src.error.get_or_insert(line);
+            return;
+        }
+        src.open(kind, name, text, line);
+        return;
+    }
+    let Some(&owner) = src.stack.last() else {
+        return;
+    };
+    let lower = text.to_ascii_lowercase();
+    let use_stmt = re!(
+        r"^use\b\s*(?:,\s*(non_intrinsic|intrinsic)\s*)?(?:::\s*)?([a-z]\w*)\s*(?:,\s*(only\s*:)?(.*))?$"
+    );
+    if let Some(c) = use_stmt.captures(&lower) {
+        if c.get(1).is_some_and(|m| m.as_str() == "intrinsic") {
+            return;
+        }
+        let names = c
+            .get(4)
+            .map_or("", |m| m.as_str())
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                let (local, remote) = s.split_once("=>").unwrap_or((s, s));
+                (local.trim().into(), remote.trim().into())
+            })
+            .collect();
+        src.refs.uses.push(Use {
+            owner,
+            line,
+            module: c[2].into(),
+            only: c.get(3).is_some(),
+            names,
+        });
+        return;
+    }
+    // An array reference has the same spelling as a function call.
+    let data_decl = re!(
+        r"^(?:(?:integer|logical|real|double\s+precision|complex|character|dimension)\b|type\s*\(|class\s*\()[^=]*"
+    );
+    if let Some(decl) = data_decl.find(&lower) {
+        let (attr, vars) = decl
+            .as_str()
+            .split_once("::")
+            .unwrap_or(("", decl.as_str()));
+        for token in re!(r"\b([a-z]\w*)\s*\(").captures_iter(vars) {
+            src.refs.arrays.insert((owner, token[1].into()));
+        }
+        if attr.contains("dimension") {
+            for name in vars.split(',') {
+                src.refs.arrays.insert((owner, name.trim().into()));
+            }
+        }
+        return;
+    }
+    let sub = re!(r"\bcall\s+([a-z]\w*)")
+        .captures(&lower)
+        .and_then(|c| c.get(1));
+    if let Some(name) = sub {
+        if !lower[name.end()..].trim_start().starts_with('%') {
+            src.call("subroutine", name.as_str(), line);
+        }
+    }
+    for c in re!(r"\b([a-z]\w*)\s*\(").captures_iter(&lower) {
+        let name = c.get(1).unwrap();
+        if sub.is_some_and(|s| s.start() == name.start())
+            || lower[..name.start()].trim_end().ends_with('%')
+        {
+            continue;
+        }
+        src.call("function", name.as_str(), line);
+    }
+}
+
+fn declaration(text: &str) -> Option<(&'static str, &str)> {
+    let procedure = re!(
+        r"(?i)^(?:(?:pure|impure|recursive|non_recursive|elemental|module|integer|logical|real|double\s+precision|complex|character|type|class)(?:\s*(?:\([^)]*\)|\*\d+))?\s+)*(subroutine|function)\s+([a-z]\w*)"
+    );
+    if let Some(c) = procedure.captures(text) {
+        let kind = if c[1].eq_ignore_ascii_case("function") {
+            "function"
+        } else {
+            "subroutine"
+        };
+        return Some((kind, c.get(2)?.as_str()));
+    }
+    if let Some(c) = re!(r"(?i)^(program|module)\s+([a-z]\w*)\s*$").captures(text) {
+        let kind = if c[1].eq_ignore_ascii_case("program") {
+            "program"
+        } else {
+            "module"
+        };
+        return Some((kind, c.get(2)?.as_str()));
+    }
+    if let Some(c) = re!(r"(?i)^type\b\s*(?:,[^:]+)?(?:::\s*)?([a-z]\w*)\b").captures(text) {
+        if !c[1].eq_ignore_ascii_case("is") {
+            return Some(("type", c.get(1)?.as_str()));
+        }
+    }
+    if let Some(c) = re!(r"(?i)^(?:abstract\s+)?interface(?:\s+(.+))?$").captures(text) {
+        return Some(("interface", c.get(1).map_or("anonymous", |m| m.as_str())));
+    }
+    None
+}

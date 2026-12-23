@@ -13,7 +13,7 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts:
+Default Go engine counts:
 
 - Supported language/filetype names: 185
 - Semantic languages: 37
@@ -84,6 +84,28 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
+
+## Additional Semantic Languages in the Rust Preview
+
+- COBOL
+- Fortran
+
+Select the Rust companion with `ENTIRE_GRAPH_ENGINE=rust`. With a valid
+companion, the preview lists 186 languages and filetypes, including 39 semantic
+and 147 inventory-only. The default engine still inventories `.cob` files and
+reports `.f90` as unsupported.
+
+COBOL (`.cbl`, `.cob`, `.cobol`, `.cpy`) indexes programs, procedure sections,
+paragraphs and copybooks. `COPY` imports a matching copybook file. A literal
+`CALL` resolves by program ID, and `PERFORM` by section or paragraph in the
+current program. Calls through data names, preprocessor dialects and embedded
+SQL are outside the scanner's scope.
+
+Fortran supports fixed form (`.f`) and free form (`.f90`, `.f95`, `.f03`, `.f08`),
+including uppercase extensions. Symbols include programs, modules, subroutines,
+functions, derived types and interfaces. `use` imports a module symbol.
+Procedure calls respect enclosing scopes, `only` lists and renames. Both
+scanners match names without regard to case and leave ambiguous calls unresolved.
 
 ## Inventory-Only Languages
 

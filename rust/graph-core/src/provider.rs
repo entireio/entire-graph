@@ -163,6 +163,9 @@ pub(crate) fn run() -> io::Result<()> {
             f.script_sources = view.sources;
         }
         if !syntax_only {
+            if matches!(f.language.as_str(), "COBOL" | "Fortran") {
+                f.legacy = Some(crate::legacy::cached_references(f)?);
+            }
             crate::syntax::js_scopes::check_truncation(f);
             inv.failures.append(&mut f.failures);
         }

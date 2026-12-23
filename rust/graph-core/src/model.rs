@@ -72,6 +72,7 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub legacy: Option<Box<crate::legacy::References>>,
     pub entities: Vec<Entity>,
     pub failures: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
@@ -86,6 +87,8 @@ pub struct File {
     pub bytes: usize,
     #[serde(skip)]
     pub content: Vec<u8>,
+    #[serde(skip)]
+    pub legacy: Option<Box<crate::legacy::References>>,
     #[serde(skip)]
     pub script_sources: Vec<String>,
     #[serde(skip)]
