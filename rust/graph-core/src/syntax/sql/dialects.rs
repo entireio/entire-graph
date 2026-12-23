@@ -90,7 +90,7 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
         } else {
             // SQL Server uses a batch delimiter to close a procedure.
             // A semicolon terminates only one statement in the body.
-            let batch = src[..limit].trim_ascii_end();
+            let batch = code[..limit].trim_ascii_end();
             let end = batch
                 .strip_suffix(b";")
                 .unwrap_or(batch)

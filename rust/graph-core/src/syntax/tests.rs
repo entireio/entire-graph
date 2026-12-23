@@ -493,7 +493,7 @@ fn valid_syntax_retains_original_source_ranges() {
         &src[read.source_start_byte..read.source_end_byte],
         b"CREATE PROC [dbo].[Read] AS SELECT * FROM [dbo].[Items]"
     );
-    let src = b"CREATE PROC p AS SELECT 1;\nSELECT 2;\nGO\nSELECT 3;";
+    let src = b"CREATE PROC p AS SELECT 1;\nSELECT 2; -- note\nGO\nSELECT 3;";
     let p = parse("batch.sql", "SQL", src);
     assert!(p.failures.is_empty(), "{p:?}");
     let read = tests::lookup(&p, "function", "p");
