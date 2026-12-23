@@ -575,7 +575,16 @@ pub fn resolve_masked(
                     flows::scan(
                         from,
                         executable,
-                        |name| calls.scoped_use(Some(from), name).is_some(),
+                        |name| {
+                            if from.language == "PHP" {
+                                calls
+                                    .type_imports
+                                    .php_function_import(&f.path, from.source_start_byte, name)
+                                    .is_some()
+                            } else {
+                                calls.scoped_use(Some(from), name).is_some()
+                            }
+                        },
                         |name, offsets| {
                             if let Some(go) = go {
                                 go.targets(from, name)

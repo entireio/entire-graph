@@ -477,7 +477,11 @@ pub(super) fn scan(
     if !block.contains('(') {
         return;
     }
-    let text = resolver::masked(block);
+    let text = if from.language == "PHP" {
+        full_calls::php_mask(block)
+    } else {
+        resolver::masked(block)
+    };
     let mut facts = Facts::new();
     return_flows(&text, &from.language, &mut facts);
     forwarding(&text, from, &mut facts);
@@ -486,6 +490,16 @@ pub(super) fn scan(
     let mut current = vec![];
     for ((name, kind, detail), offsets) in facts {
         if name == from.name {
+            continue;
+        }
+        // Screen each fact before looking up the cached target. A bare and
+        // a qualified call can forward different parameters under one name.
+        if from.language == "PHP"
+            && scoped(&name)
+            && !offsets
+                .iter()
+                .any(|&at| full_calls::php_bare_call(&text, at))
+        {
             continue;
         }
         // Only scoped names can resolve to different targets at each call site.

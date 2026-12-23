@@ -760,6 +760,17 @@ pub(super) fn declarations<'a>(
     (bindings, specs)
 }
 
+// PHP's namespace scanner expands groups into individual specs. Strip
+// the marker and local alias only for identity, keeping the spec as evidence.
+pub(super) fn php_function_path(spec: &str) -> Option<&str> {
+    let mut parts = spec.split_whitespace();
+    if !parts.next()?.eq_ignore_ascii_case("function") {
+        return None;
+    }
+    let path = parts.next()?.trim_start_matches('\\');
+    (!path.is_empty()).then_some(path)
+}
+
 pub(super) fn emit_specs(
     f: &File,
     modules: &modules::Modules<'_>,
@@ -781,7 +792,10 @@ pub(super) fn emit_specs(
             r.resolution = "import_resolved".into();
             r.target_kind = "file".into();
         } else {
-            r.to_id = format!("external:import:{spec}");
+            r.to_id = match (ext == "php").then(|| php_function_path(&spec)).flatten() {
+                Some(path) => format!("external:import:function {path}"),
+                None => format!("external:import:{spec}"),
+            };
             r.confidence = 0.8;
             r.reason = "import declaration matched by language-specific scanner".into();
             r.relation_scope = "external".into();
