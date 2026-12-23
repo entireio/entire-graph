@@ -88,11 +88,15 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
             }
             (head.end(), end.start(), end.start() + 3)
         } else {
-            let end = code[head.end()..limit]
-                .iter()
-                .position(|b| *b == b';')
-                .map_or(limit, |n| head.end() + n);
-            (keyword.start(), end, code[..end].trim_ascii_end().len())
+            // SQL Server uses a batch delimiter to close a procedure.
+            // A semicolon terminates only one statement in the body.
+            let batch = src[..limit].trim_ascii_end();
+            let end = batch
+                .strip_suffix(b";")
+                .unwrap_or(batch)
+                .trim_ascii_end()
+                .len();
+            (keyword.start(), limit, end)
         };
         let name = String::from_utf8_lossy(&src[cap.get(1).unwrap().range()])
             .split('.')
@@ -196,15 +200,16 @@ fn packages(src: &[u8], masked: &mut [u8], code: &[u8], result: &mut Vec<Entity>
         .unwrap()
     });
     static ROUTINE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+        let parameter = r"[a-z_][\w$]*\s+(?:(?:in(?:\s+out)?|out)\s+)?(?:nocopy\s+)?[a-z_][\w$]*(?:\.[\w$]+)*(?:%(?:rowtype|type))?";
+        Regex::new(&format!(
             r"(?ix)
             ^\s*((procedure|function)\s+(\w+)\s*
-                (?:\([\w\s,.$%]*\))?\s*(return\s+[\w.%]+)?\s*
+                (?:\(\s*{parameter}(?:\s*,\s*{parameter})*\s*\))?\s*(return\s+[\w.%]+)?\s*
                 (?:(?:is|as)\s+begin\s+
                     ((?:(?:return\s+[^;]+|null|[\w.]+\s*\([^;]*\))\s*;\s*)+)
                     end(?:\s+(\w+))?\s*)?;)
         ",
-        )
+        ))
         .unwrap()
     });
     static END: LazyLock<Regex> =

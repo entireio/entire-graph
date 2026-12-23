@@ -396,6 +396,7 @@ fn valid_syntax_keeps_declarations() {
         ("SQL", "CREATE PROCEDURE [dbo].[GetOne] @Id INT AS BEGIN SET NOCOUNT ON; SELECT * FROM [dbo].[Foo] WHERE id = @Id; END;\nGO\n", &["dbo.GetOne"]),
         ("SQL", "CREATE PROC [dbo].[Rank] AS BEGIN SELECT 1; END\nGO", &["dbo.Rank"]),
         ("SQL", "CREATE PROC [dbo].[Read] AS SELECT 1\nGO\n", &["dbo.Read"]),
+        ("SQL", "CREATE PACKAGE p AS PROCEDURE f(x IN NUMBER, y IN OUT VARCHAR2); END p;", &["p","p.f"]),
         ("SQL", "CREATE PACKAGE BODY p AS FUNCTION f RETURN NUMBER IS BEGIN RETURN 1 + 2; END f; END p;", &["p","p.f"]),
         ("SQL", "CREATE OR REPLACE PACKAGE BODY util AS FUNCTION id(x VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN x; END id; END util;\n/", &["util","util.id"]),
         ("SQL", "CREATE VIEW v AS SELECT cardinality(ARRAY [foo]) FROM t;", &["v"]),
@@ -429,6 +430,10 @@ fn valid_syntax_does_not_hide_invalid_neighbors() {
         (
             "SQL",
             "CREATE PROC Bad AS BEGIN SELECT 1;\nGO\nCREATE PROC Good AS BEGIN SELECT 2; END;",
+        ),
+        (
+            "SQL",
+            "CREATE PACKAGE p AS PROCEDURE f(x NUMBER y NUMBER); END p;",
         ),
         ("Kotlin", "class K { val x = }"),
         (
@@ -487,6 +492,14 @@ fn valid_syntax_retains_original_source_ranges() {
     assert_eq!(
         &src[read.source_start_byte..read.source_end_byte],
         b"CREATE PROC [dbo].[Read] AS SELECT * FROM [dbo].[Items]"
+    );
+    let src = b"CREATE PROC p AS SELECT 1;\nSELECT 2;\nGO\nSELECT 3;";
+    let p = parse("batch.sql", "SQL", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    let read = tests::lookup(&p, "function", "p");
+    assert_eq!(
+        &src[read.source_start_byte..read.source_end_byte],
+        b"CREATE PROC p AS SELECT 1;\nSELECT 2"
     );
     let src = b"extension type Id(int value) {\n int next() => value + 1;\n}";
     let p = parse("id.dart", "Dart", src);
