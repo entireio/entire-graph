@@ -22,7 +22,9 @@ pub(crate) struct Scopes {
     pub(crate) malformed: bool,
     pub(crate) rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
     pub(crate) nested_bodies: HashMap<String, NestedDefinition>,
-    pub(crate) captures: HashMap<String, HashMap<String, String>>,
+    // The argument opener identifies an exact call even when a local
+    // class and its enclosing function share a symbol and receiver name.
+    pub(crate) captures: HashMap<usize, String>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
@@ -57,11 +59,7 @@ impl Scopes {
         walker.collect(root);
         for &(frame, receiver, pos) in &walker.receivers {
             if let Some(ty) = walker.captured_type(frame, receiver, pos) {
-                state
-                    .captures
-                    .entry(walker.frames[frame].owner.to_owned())
-                    .or_default()
-                    .insert(receiver.to_owned(), ty.to_owned());
+                state.captures.insert(pos, ty.to_owned());
             }
         }
         if state.malformed {
@@ -637,8 +635,13 @@ impl<'a> Walker<'a> {
                                 if let Some(object) =
                                     f.field(b"object").filter(|o| o.ty() == b"identifier")
                                 {
-                                    self.receivers
-                                        .push((scope, self.text(object), object.start()));
+                                    if let Some(args) = n.field(b"arguments") {
+                                        self.receivers.push((
+                                            scope,
+                                            self.text(object),
+                                            args.start(),
+                                        ));
+                                    }
                                 }
                             }
                             _ => {}

@@ -163,7 +163,7 @@ impl<'a> Calls<'a> {
         idx: &Index<'_>,
         from: &Symbol,
         block: &str,
-        _offset: usize,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
         if is_type(from)
@@ -209,6 +209,13 @@ impl<'a> Calls<'a> {
             self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
         let mut seen = HashSet::new();
+        let capture = |open: usize| {
+            self.py
+                .as_ref()?
+                .captures
+                .get(&(offset + open))
+                .map(String::as_str)
+        };
         let mut calls = Vec::new();
         for c in re!(r"([A-Za-z_$][a-zA-Z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n;{}()]*>)?\(").captures_iter(&stripped) {
             // Never treat the tail of self.field.method() as a local Python
@@ -220,8 +227,9 @@ impl<'a> Calls<'a> {
             let raw=c.get(1).unwrap().as_str();
             let receiver=raw.strip_prefix('$').unwrap_or(raw);
             let method=c.get(2).unwrap().as_str();
-            if !receiver.is_empty() && seen.insert((receiver,method)) {
-                calls.push(Site { receiver, method, arg_open: Some(c.get(0).unwrap().end()-1), resolved: false });
+            let open = c.get(0).unwrap().end()-1;
+            if !receiver.is_empty() && seen.insert((receiver, method, capture(open))) {
+                calls.push(Site { receiver, method, arg_open: Some(open), resolved: false });
             }
         }
         if from.language == "Swift" {
@@ -230,7 +238,7 @@ impl<'a> Calls<'a> {
             {
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method)) {
+                if seen.insert((receiver, method, None)) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -267,7 +275,7 @@ impl<'a> Calls<'a> {
                 ) {
                     continue;
                 }
-                if seen.insert((receiver, method)) {
+                if seen.insert((receiver, method, None)) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -283,7 +291,7 @@ impl<'a> Calls<'a> {
             {
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method)) {
+                if seen.insert((receiver, method, None)) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -301,7 +309,7 @@ impl<'a> Calls<'a> {
                 if after.starts_with('=') && !after.starts_with("==") {
                     continue;
                 }
-                if seen.insert((receiver, method)) {
+                if seen.insert((receiver, method, None)) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -357,13 +365,13 @@ impl<'a> Calls<'a> {
                 call.resolved = true;
             }
         }
-        let captures = self.py.as_ref().and_then(|py| py.captures.get(&from.id));
         let properties = idx.properties.get(self.source.path.as_str());
-        let variable = |name: &str| {
-            vars.methods
-                .get(name)
-                .map(|(ty, s)| (ty.as_str(), *s))
-                .or_else(|| captures?.get(name).map(|ty| (ty.as_str(), Source::Local)))
+        let variable = |name: &str, open: Option<usize>| {
+            // A constructor assignment at this Python call site is
+            // stronger evidence than an earlier parameter annotation.
+            open.and_then(capture)
+                .map(|ty| (ty, Source::Local))
+                .or_else(|| vars.methods.get(name).map(|(ty, s)| (ty.as_str(), *s)))
                 .or_else(|| {
                     properties?
                         .get(name)
@@ -383,7 +391,7 @@ impl<'a> Calls<'a> {
                         0.9,
                         "method call on this/self resolved to the enclosing type",
                     )
-                } else if let Some((ty, source)) = variable(name) {
+                } else if let Some((ty, source)) = variable(name, call.arg_open) {
                     let Some(owner) = self.nearest(idx, ty, Some(call.method)) else {
                         continue;
                     };
@@ -511,7 +519,7 @@ impl<'a> Calls<'a> {
                 if method.id == from.id || method.file_path != from.file_path {
                     continue;
                 }
-                if let Some((ty, _)) = variable(call.receiver) {
+                if let Some((ty, _)) = variable(call.receiver, call.arg_open) {
                     if self.type_resolves_elsewhere(idx, from, ty) {
                         continue;
                     }

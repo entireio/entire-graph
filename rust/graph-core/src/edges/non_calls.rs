@@ -412,6 +412,13 @@ fn python_complete_assignments_survive_partial_and_repeated_bindings() {
         let code = format!(
             r#"class Client:
     def send(self): pass
+    def close(self): pass
+class Old:
+    def before(self): pass
+def typed(client: Old):
+    client.before()
+    client = Client()
+    client.send()
 def changed(client):
     client = Client()
     client.send()
@@ -419,6 +426,11 @@ def class_body():
     class Local:
         client = Client()
         client.send()
+def isolated(client):
+    class Local:
+        client = Client()
+        client.send()
+    client.close()
 def assigned_global():
     global client
     client = Client()
@@ -449,10 +461,17 @@ def overwritten():
                 &["E_PARSE_ERROR"]
             },
         );
+        assert!(
+            rows.iter()
+                .any(|(from, to)| from.ends_with(":typed") && to.ends_with(":Old.before")),
+            "{rows:?}"
+        );
         for name in [
             ":changed",
+            ":typed",
             ":repeated",
             ":class_body",
+            ":isolated",
             ":assigned_global",
             "assigned_nonlocal",
         ] {
@@ -462,6 +481,12 @@ def overwritten():
                 "{suffix}: {rows:?}"
             );
         }
+        assert!(
+            !rows
+                .iter()
+                .any(|(from, to)| from.ends_with(":isolated") && to.ends_with(":Client.close")),
+            "{rows:?}"
+        );
         assert!(
             !rows
                 .iter()
