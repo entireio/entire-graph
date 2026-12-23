@@ -439,7 +439,7 @@ var commandDocs = []commandDoc{
 			"entire graph diff --base <rev> --head <rev> [--json] [--progress] [--max-seconds n] [--repo path] [-- path...]",
 			"entire graph diff <base> <head> [--json] [-- path...]",
 		},
-		long: "Entity-level change list between two refs, with heuristic dependent counts. High dependent counts on a signature change mean run tests first. `analyze` is an alias for this command." + analysisBudgetNote + " --repo must name the checkout root. Subdirectories are rejected. Exactly two positional revisions are the base and head. Any other positional argument must name a path; an unknown revision is an error. A path filter after `--` that matches no file changed in the range is reported as W_PATH_FILTER_NO_MATCH.",
+		long: "Entity-level change list between two refs, with heuristic dependent counts. High dependent counts on a signature change mean run tests first. `analyze` is an alias for this command." + analysisBudgetNote + " --repo must name the checkout root. Subdirectories are rejected. Exactly two positional revisions are the base and head. Any other positional argument must name a path; an unknown revision is an error. A path filter after `--` that matches no file changed in the range, or only files the graph does not index, is reported as W_PATH_FILTER_NO_MATCH.",
 		flags: append([]flagDoc{
 			{name: "--base", arg: "rev", def: "HEAD~1", desc: "Base revision"},
 			{name: "--head", arg: "rev", def: "HEAD", desc: "Head revision"},

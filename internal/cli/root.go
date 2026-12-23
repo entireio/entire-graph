@@ -1465,9 +1465,7 @@ func runDiff(ctx context.Context, opts Options, args []string) error {
 	return analyzeAndPrint(ctx, opts, repo, parsed.base, parsed.head, parsed.paths, parsed.common)
 }
 
-// resolveDiffPositionals decides what the arguments before `--` mean. The natural spelling
-// `diff HEAD~1 HEAD` used to be read as two path filters that matched nothing, and the command
-// exited 0 with "No semantic entity changes detected": a false all-clear.
+// resolveDiffPositionals decides what the arguments before `--` mean.
 //
 // Exactly two positional arguments without --base/--head are the base and head when both resolve
 // to a tree and neither names a path; paths after `--` still filter, as in `git diff A B -- path`. Otherwise every positional
@@ -1530,13 +1528,10 @@ func resolveDiffPositionals(ctx context.Context, repo string, parsed *diffFlags)
 }
 
 // diffArgumentNamesPath reports whether arg names a path in the working tree, matches a file in
-// the index, or names a path in one of the given revisions.
+// the index, or names a path in one of the given revisions. The working-tree check stays on the
+// repository's volume, so an ancestor link to a network share is not followed.
 func diffArgumentNamesPath(ctx context.Context, repo, arg string, revisions ...string) (bool, error) {
-	path := arg
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(repo, arg)
-	}
-	if _, err := os.Lstat(path); err == nil {
+	if sem.WorktreePathExists(repo, arg) {
 		return true, nil
 	}
 	for _, rev := range revisions {

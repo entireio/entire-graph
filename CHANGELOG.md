@@ -239,7 +239,8 @@ auto-generated notes on
   "No semantic entity changes detected" with exit 0. A positional argument
   that names no path, such as an unknown revision, is now an error that
   points to `--base` and `--head`. A filter after `--` that matches no file
-  changed in the range gets a `W_PATH_FILTER_NO_MATCH` warning.
+  changed in the range, or only files excluded by `.graphignore` or the
+  vendored-tree rule, gets a `W_PATH_FILTER_NO_MATCH` warning.
 
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls

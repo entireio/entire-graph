@@ -191,3 +191,43 @@ func TestDiffWarnsWhenAPathFilterMatchesNothing(t *testing.T) {
 		}
 	}
 }
+
+// TestDiffWarnsWhenAPathFilterMatchesOnlyExcludedFiles covers a filter whose changed files the
+// graph does not index: without a warning the output reads "No semantic entity changes detected".
+func TestDiffWarnsWhenAPathFilterMatchesOnlyExcludedFiles(t *testing.T) {
+	t.Parallel()
+	repo := twoCommitRepo(t)
+	write(t, repo, ".graphignore", "gen/\n")
+	write(t, repo, "gen/out.go", "package gen\n\nfunc one() {}\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "three")
+	write(t, repo, "gen/out.go", "package gen\n\nfunc one() {}\n\nfunc two() {}\n")
+	write(t, repo, "a.go", "package main\n\nfunc validate() bool { return false }\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "four")
+
+	for _, args := range [][]string{
+		{"--", "gen/out.go"},
+		{"--", "gen"},
+		{"--", "a.go", "gen"},
+	} {
+		out, err := runDiffCommand(t, repo, append([]string{"--base", "HEAD~1", "--head", "HEAD", "--json"}, args...)...)
+		if err != nil {
+			t.Fatalf("diff %v: %v", args, err)
+		}
+		if codes := diffWarningCodes(t, out); len(codes) != 1 || codes[0] != sem.PathFilterNoMatchCode {
+			t.Fatalf("diff %v warnings = %v; want one %s", args, codes, sem.PathFilterNoMatchCode)
+		}
+		if !strings.Contains(out, "all excluded from the graph") {
+			t.Fatalf("diff %v does not say the matched files are excluded:\n%s", args, out)
+		}
+	}
+	// Control: a filter that matches an indexed change carries no warning.
+	out, err := runDiffCommand(t, repo, "--base", "HEAD~1", "--head", "HEAD", "--json", "--", "a.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if codes := diffWarningCodes(t, out); len(codes) != 0 {
+		t.Fatalf("diff -- a.go warnings = %v; want none", codes)
+	}
+}

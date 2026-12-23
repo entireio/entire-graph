@@ -275,8 +275,8 @@ They reject subdirectories rather than silently analyzing the entire checkout.
 To narrow a diff, use root-relative path filters, for example
 `entire graph diff --repo /path/to/checkout --base main --head HEAD -- src/`.
 `diff main HEAD` is short for `--base main --head HEAD`. A path filter before
-`--` must name a path, and one after `--` that matches no changed file gets a
-`W_PATH_FILTER_NO_MATCH` warning.
+`--` must name a path, and one after `--` that matches no changed file, or
+only files the graph does not index, gets a `W_PATH_FILTER_NO_MATCH` warning.
 
 Queries can write a derivative local cache; they never modify repository files.
 Default working-tree queries compare the listed files and raw input bytes
