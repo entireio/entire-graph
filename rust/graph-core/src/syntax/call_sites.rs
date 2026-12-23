@@ -157,7 +157,7 @@ pub(crate) fn restore(f: &mut File, full: bool) {
         _ => return,
     };
     f.call_exclusions = parsed.call_exclusions;
-    f.failures.extend(parsed.failures);
+    // The host already owns cached diagnostics. Restore only the skip ranges.
 }
 
 pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
