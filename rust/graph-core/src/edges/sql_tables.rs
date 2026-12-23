@@ -6,11 +6,11 @@ use super::*;
 fn table_key(table: &Symbol) -> String {
     // Only a quoted identifier in the declaration name preserves case.
     // A column with the same spelling must not affect the table lookup.
-    let Some(header) = re!(r"(?i)\btable\s+(?:if\s+not\s+exists\s+)?").find(&table.signature)
-    else {
+    let signature = crate::syntax::sql_tables::declaration_text(&table.signature);
+    let Some(header) = re!(r"(?i)\btable\s+(?:if\s+not\s+exists\s+)?").find(&signature) else {
         return table.qualified_name.to_ascii_lowercase();
     };
-    let mut spelling = table.signature[header.end()..].trim_start();
+    let mut spelling = signature[header.end()..].trim_start();
     table
         .qualified_name
         .split('.')
@@ -350,6 +350,28 @@ CREATE FUNCTION f() RETURNS int AS $$ SELECT id FROM items; $$ LANGUAGE plpython
             )],
         );
         assert!(edges.is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn quoted_names_keep_case_around_comments() {
+        let edges = dependencies(
+            true,
+            &[(
+                "case.sql",
+                r#"CREATE TABLE /* note */ "Accounts" (id int);
+CREATE VIEW v AS SELECT * FROM "Accounts";
+CREATE VIEW negative AS SELECT * FROM accounts;
+CREATE TABLE "Sales" /* schema */ . /* table */ "Orders" (id int);
+CREATE VIEW orders_view AS SELECT * FROM "Sales"."Orders";"#,
+            )],
+        );
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        assert!(edges
+            .iter()
+            .any(|e| e.from_id.ends_with(":v") && e.to_id.ends_with(":Accounts")));
+        assert!(edges
+            .iter()
+            .any(|e| e.from_id.ends_with(":orders_view") && e.to_id.ends_with(":Sales.Orders")));
     }
 
     #[test]

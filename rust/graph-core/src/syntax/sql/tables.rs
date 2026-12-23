@@ -2,6 +2,16 @@
 //! ALTER TABLE, DELETE, foreign keys and routine bodies.
 use super::*;
 
+// Mask comments without losing quotes around individual schema or table names.
+pub(crate) fn declaration_text(signature: &str) -> std::borrow::Cow<'_, str> {
+    if !signature.contains("/*") && !signature.contains("--") {
+        return signature.into();
+    }
+    String::from_utf8(scan(signature.as_bytes(), false))
+        .expect("masking preserves UTF-8")
+        .into()
+}
+
 pub(crate) struct Site {
     pub offset: usize,
     pub line: usize,
