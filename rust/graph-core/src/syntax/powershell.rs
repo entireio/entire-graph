@@ -29,6 +29,7 @@ pub(crate) enum Invocation {
 pub(crate) struct ModuleImport {
     pub path: String,
     pub prefix: String,
+    pub global: bool,
     // None means all functions. An empty set keeps only the IMPORTS edge.
     pub functions: Option<regex::RegexSet>,
 }
@@ -123,6 +124,7 @@ fn module_import<'a>(mut args: impl Iterator<Item = &'a str>) -> Option<ModuleIm
     let mut prefix = None;
     let mut functions = None;
     let mut bind = true;
+    let mut global = None;
     while let Some(token) = args.next() {
         match token.to_ascii_lowercase().as_str() {
             "-name" => path = Some(args.next()?),
@@ -143,11 +145,33 @@ fn module_import<'a>(mut args: impl Iterator<Item = &'a str>) -> Option<ModuleIm
                 args.next()?;
                 functions.get_or_insert_with(regex::RegexSet::empty);
             }
-            "-scope" | "-erroraction" | "-warningaction" | "-informationaction"
-            | "-minimumversion" | "-maximumversion" | "-requiredversion" => {
+            "-scope" | "-global" => {
+                let requested = if token.eq_ignore_ascii_case("-global") {
+                    true
+                } else {
+                    match args
+                        .next()?
+                        .trim_matches(['\'', '"'])
+                        .to_ascii_lowercase()
+                        .as_str()
+                    {
+                        "global" => true,
+                        "local" => false,
+                        _ => {
+                            bind = false;
+                            false
+                        }
+                    }
+                };
+                if global.replace(requested).is_some() {
+                    bind = false;
+                }
+            }
+            "-erroraction" | "-warningaction" | "-informationaction" | "-minimumversion"
+            | "-maximumversion" | "-requiredversion" => {
                 args.next()?;
             }
-            "-force" | "-verbose" | "-global" | "-passthru" | "-disablenamechecking" => {}
+            "-force" | "-verbose" | "-passthru" | "-disablenamechecking" => {}
             "-noclobber" => bind = false,
             other if other.starts_with('-') => {
                 // Unknown options may consume a positional value. Retain
@@ -164,6 +188,7 @@ fn module_import<'a>(mut args: impl Iterator<Item = &'a str>) -> Option<ModuleIm
     }
     Some(ModuleImport {
         path: path?.into(),
+        global: global.unwrap_or_default(),
         prefix: prefix.unwrap_or_default().into(),
         functions,
     })

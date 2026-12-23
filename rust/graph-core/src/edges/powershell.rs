@@ -7,6 +7,23 @@ use crate::syntax::powershell::Invocation;
 pub(super) struct Index<'a> {
     paths: HashMap<String, Option<&'a File>>,
     modules: HashMap<String, Option<String>>,
+    scope_ids: HashMap<&'a str, Option<usize>>,
+    scopes: Vec<HashMap<String, Option<&'a Symbol>>>,
+}
+
+fn bind<'a, K: std::hash::Hash + Eq>(
+    bindings: &mut HashMap<K, Option<&'a Symbol>>,
+    key: K,
+    symbol: &'a Symbol,
+) {
+    bindings
+        .entry(key)
+        .and_modify(|v| {
+            if v.is_some_and(|s| s.id != symbol.id) {
+                *v = None;
+            }
+        })
+        .or_insert(Some(symbol));
 }
 
 fn literal(text: &str) -> Option<String> {
@@ -71,7 +88,16 @@ impl<'a> Index<'a> {
             .filter(|f| f.language == "PowerShell" && !f.skip)
         {
             let path = file.path.to_lowercase();
-            if path.ends_with(".psm1") || path.ends_with(".psd1") {
+            // A .psd1 can also hold settings or translated messages. A
+            // sibling .psm1 already registers the shared stem, so a lone
+            // data file needs a root declaration to enter the name index.
+            if path.ends_with(".psm1")
+                || (path.ends_with(".psd1")
+                    && file
+                        .powershell
+                        .as_ref()
+                        .is_some_and(|p| p.root_module.is_some()))
+            {
                 // Count distinct locations, not files. A module's
                 // manifest and its root script can share one stem.
                 let base = stem(&path);
@@ -92,6 +118,7 @@ impl<'a> Index<'a> {
                 .and_modify(|v| *v = None)
                 .or_insert(Some(file));
         }
+        index.index_scopes();
         index
     }
 
@@ -180,10 +207,128 @@ impl<'a> Index<'a> {
         files
     }
 
+    fn imported_functions(
+        &self,
+        target: &'a File,
+        kind: &Invocation,
+        mut add: impl FnMut(String, &'a Symbol),
+    ) {
+        let (prefix, filter) = if let Invocation::Module(import) = kind {
+            let Some(prefix) = module_prefix(&import.prefix, target) else {
+                return;
+            };
+            if import.functions.as_ref().is_some_and(|set| set.is_empty()) {
+                return;
+            }
+            (prefix, import.functions.as_ref())
+        } else {
+            ("", None)
+        };
+        let Some(source) = self.implementation(target) else {
+            return;
+        };
+        let scope = self.scope_files(source);
+        // Export-ModuleMember is additive across the entire script scope.
+        // A manifest can only narrow the resulting set of functions.
+        let exports: Vec<_> = scope
+            .iter()
+            .filter_map(|f| f.powershell.as_ref()?.exports.as_ref())
+            .collect();
+        let manifest_exports = (target.id != source.id)
+            .then(|| target.powershell.as_ref()?.exports.as_ref())
+            .flatten();
+        for s in scope
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .filter(|s| s.kind == "function" && !s.local)
+        {
+            if matches!(kind, Invocation::Module(_))
+                && (filter.is_some_and(|set| !set.is_match(&s.name))
+                    || (!exports.is_empty() && !exports.iter().any(|set| set.is_match(&s.name)))
+                    || manifest_exports.is_some_and(|set| !set.is_match(&s.name)))
+            {
+                continue;
+            }
+            add(binding_name(&s.name, prefix), s);
+        }
+    }
+
+    // A dot-sourced script participates in the loader's session state.
+    // Share one name table across the group. When independent roots load
+    // the same script, its caller context is unknown.
+    fn index_scopes(&mut self) {
+        let mut sourced = HashSet::new();
+        let mut roots = Vec::new();
+        for file in self.paths.values().flatten().copied() {
+            let Some(script) = &file.powershell else {
+                continue;
+            };
+            let mut loads = false;
+            for cmd in &script.commands {
+                if !matches!(cmd.kind, Invocation::Source(_)) {
+                    continue;
+                }
+                if let Some(target) = self.target(file, &cmd.kind) {
+                    sourced.insert(target.path.as_str());
+                    if cmd.owner.is_none() {
+                        loads = true;
+                    } else {
+                        self.scope_ids.insert(target.path.as_str(), None);
+                    }
+                }
+            }
+            if loads {
+                roots.push(file);
+            }
+        }
+        for root in roots {
+            if sourced.contains(root.path.as_str())
+                && !root.path.to_ascii_lowercase().ends_with(".psm1")
+            {
+                continue;
+            }
+            let mut names = HashMap::new();
+            let id = self.scopes.len();
+            for file in self.scope_files(root) {
+                self.scope_ids
+                    .entry(file.path.as_str())
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(id));
+                for s in file
+                    .symbols
+                    .iter()
+                    .filter(|s| s.kind == "function" && !s.local)
+                {
+                    bind(&mut names, s.name.to_lowercase(), s);
+                }
+                let Some(script) = &file.powershell else {
+                    continue;
+                };
+                for cmd in &script.commands {
+                    if cmd.owner.is_none() && matches!(cmd.kind, Invocation::Module(_)) {
+                        if let Some(target) = self.target(file, &cmd.kind) {
+                            self.imported_functions(target, &cmd.kind, |name, s| {
+                                bind(&mut names, name, s)
+                            });
+                        }
+                    }
+                }
+            }
+            self.scopes.push(names);
+        }
+    }
+
     pub(super) fn resolve(&self, file: &File, emit: &mut dyn FnMut(Relation)) {
         let Some(script) = file.powershell.as_ref() else {
             return;
         };
+        let shared = self
+            .scope_ids
+            .get(file.path.as_str())
+            .copied()
+            .flatten()
+            .map(|id| &self.scopes[id]);
+        let mut globals = HashMap::<usize, Vec<(String, &Symbol)>>::new();
         let mut imported = HashSet::new();
         let mut bindings = HashMap::<(Option<usize>, String), Option<&Symbol>>::new();
         for cmd in &script.commands {
@@ -216,52 +361,18 @@ impl<'a> Index<'a> {
                     ..Default::default()
                 });
             }
-            let (prefix, filter) = if let Invocation::Module(import) = &cmd.kind {
-                let Some(prefix) = module_prefix(&import.prefix, target) else {
-                    continue;
-                };
-                if import.functions.as_ref().is_some_and(|set| set.is_empty()) {
-                    continue;
-                }
-                (prefix, import.functions.as_ref())
-            } else {
-                ("", None)
-            };
-            let Some(source) = self.implementation(target) else {
-                continue;
-            };
-            let scope = self.scope_files(source);
-            // Export-ModuleMember is additive across the entire script scope.
-            // A manifest can only narrow the resulting set of functions.
-            let exports: Vec<_> = scope
-                .iter()
-                .filter_map(|f| f.powershell.as_ref()?.exports.as_ref())
-                .collect();
-            let manifest_exports = (target.id != source.id)
-                .then(|| target.powershell.as_ref()?.exports.as_ref())
-                .flatten();
-            for s in scope
-                .iter()
-                .flat_map(|f| &f.symbols)
-                .filter(|s| s.kind == "function" && !s.local)
-            {
-                if matches!(cmd.kind, Invocation::Module(_))
-                    && (filter.is_some_and(|set| !set.is_match(&s.name))
-                        || (!exports.is_empty()
-                            && !exports.iter().any(|set| set.is_match(&s.name)))
-                        || manifest_exports.is_some_and(|set| !set.is_match(&s.name)))
+            self.imported_functions(target, &cmd.kind, |name, symbol| {
+                if let Some(owner) = cmd
+                    .owner
+                    .filter(|_| matches!(&cmd.kind, Invocation::Module(m) if m.global))
                 {
-                    continue;
+                    globals
+                        .entry(owner)
+                        .or_default()
+                        .push((name.clone(), symbol));
                 }
-                bindings
-                    .entry((cmd.owner, binding_name(&s.name, prefix)))
-                    .and_modify(|v| {
-                        if v.is_some_and(|bound| bound.id != s.id) {
-                            *v = None
-                        }
-                    })
-                    .or_insert(Some(s));
-            }
+                bind(&mut bindings, (cmd.owner, name), symbol);
+            });
         }
         let mut locals = HashMap::new();
         let ids: HashMap<_, _> = file
@@ -288,7 +399,12 @@ impl<'a> Index<'a> {
                 if let Some(found) = locals.get(&key).or_else(|| bindings.get(&key)) {
                     break *found;
                 }
-                let Some(i) = key.0 else { break None };
+                let Some(i) = key.0 else {
+                    break shared
+                        .and_then(|scope| scope.get(&key.1))
+                        .copied()
+                        .flatten();
+                };
                 let Some(owner) = file.symbols.get(i) else {
                     break None;
                 };
@@ -298,6 +414,15 @@ impl<'a> Index<'a> {
                     .filter(|parent| *parent < i);
             };
             let Some(target) = target else { continue };
+            // Defining a function is not an invocation. Promote its explicit
+            // global imports only after a direct top-level call to the loader.
+            if cmd.owner.is_none() {
+                if let Some(exports) = ids.get(target.id.as_str()).and_then(|i| globals.remove(i)) {
+                    for (name, symbol) in exports {
+                        bind(&mut bindings, (None, name), symbol);
+                    }
+                }
+            }
             let local = target.file_path == file.path;
             let from = match cmd.owner {
                 Some(i) => {
@@ -434,6 +559,94 @@ Start-Work
         let parsed = crate::syntax::powershell::parse("bad.ps1", b"function Bad {");
         assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
         assert_eq!(parsed.failures[0].file_path, "bad.ps1");
+    }
+
+    #[test]
+    fn global_module_imports_take_effect_when_the_loader_is_called() {
+        for options in ["-Global", "-Scope Global", "-sCoPe 'GLOBAL'"] {
+            let main = format!(
+                "function Load {{ Import-Module ./Tools.psm1 {options} -Prefix Repo }}\n\
+                Get-RepoThing\nLoad\nGet-RepoThing\nGet-Thing"
+            );
+            let edges = run(&[
+                ("main.ps1", &main),
+                ("Tools.psm1", "function Get-Thing {}"),
+                ("other.ps1", "Get-RepoThing"),
+            ]);
+            let calls: Vec<_> = edges
+                .iter()
+                .filter(|r| r.kind == "CALLS")
+                .map(|r| {
+                    (
+                        r.from_id.as_str(),
+                        r.to_id.rsplit(':').next().unwrap(),
+                        r.evidence[0].start_line,
+                    )
+                })
+                .collect();
+            assert_eq!(
+                calls,
+                [("main.ps1", "Load", 3), ("main.ps1", "Get-Thing", 4)],
+                "{options}"
+            );
+        }
+    }
+
+    #[test]
+    fn shared_scope_includes_private_siblings_and_excludes_unrelated_files() {
+        let edges = run(&[
+            ("Tools.psm1", ". ./src/Public.ps1\n. ./Private.ps1\nfunction Root {}\nExport-ModuleMember -Function Public"),
+            ("src/Public.ps1", "function Public { Private; Root; Other; Duplicate }"),
+            ("Private.ps1", ". ./nested.ps1\nfunction Private {}\nfunction Duplicate {}"),
+            ("nested.ps1", "function Duplicate {}"),
+            ("Other.psm1", "function Other {}"),
+            ("main.ps1", "Import-Module Tools\nPublic\nPrivate\nRoot"),
+        ]);
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| {
+                (
+                    r.from_id.rsplit(':').next().unwrap(),
+                    r.to_id.rsplit(':').next().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("Public", "Private"),
+                ("Public", "Root"),
+                ("main.ps1", "Public")
+            ]
+        );
+        assert!(!edges
+            .iter()
+            .any(|e| e.from_id == "src/Public.ps1" && e.kind == "IMPORTS"));
+    }
+
+    #[test]
+    fn sourced_script_sees_only_top_level_imports_with_their_prefixes() {
+        let edges = run(&[
+            ("main.ps1", "Import-Module Tools -Prefix Repo\n. ./shared.ps1\nfunction Load { Import-Module Tools -Scope Local }"),
+            ("Tools.psm1", "function Get-Thing {}"),
+            ("shared.ps1", "function Public { Get-RepoThing\nGet-Thing }"),
+        ]);
+        let calls: Vec<_> = edges.iter().filter(|r| r.kind == "CALLS").collect();
+        assert_eq!(calls.len(), 1, "{edges:?}");
+        assert!(calls[0].from_id.ends_with(":Public"));
+        assert!(calls[0].to_id.ends_with(":Get-Thing"));
+        assert_eq!(calls[0].evidence[0].start_line, 1);
+    }
+
+    #[test]
+    fn a_shared_script_cannot_pick_between_loading_modules() {
+        let edges = run(&[
+            ("A.psm1", ". ./shared.ps1\nfunction Private {}"),
+            ("B.psm1", ". ./shared.ps1\nfunction Private {}"),
+            ("shared.ps1", "function Public { Private }"),
+        ]);
+        assert!(edges.iter().all(|r| r.kind == "IMPORTS"), "{edges:?}");
     }
 
     #[test]
@@ -574,6 +787,8 @@ Internal
     #[test]
     fn bare_module_name_honors_the_manifest_before_its_root() {
         let edges = run(&[
+            ("modules/Tools/en-US/Tools.psd1", "@{Message='Hello'}"),
+            ("settings/Tools.psd1", "@{Debug=$true}"),
             ("main.ps1", "Import-Module Tools\nGet-Thing\nGet-Hidden\n"),
             (
                 "modules/Tools/Tools.psd1",
