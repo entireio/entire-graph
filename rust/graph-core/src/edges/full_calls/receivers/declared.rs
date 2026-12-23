@@ -12,20 +12,33 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
     params: HashMap<&'a str, variables::Types>,
 }
 
+impl<'a> Index<'a> {
+    pub(in crate::edges) fn prepare_python(
+        &mut self,
+        file: &'a File,
+    ) -> Option<crate::syntax::python_scopes::Scopes> {
+        let source = String::from_utf8_lossy(&file.content);
+        // Only pre-scan possible singleton exporters. The scope walker
+        // checks actual syntax and rejects all rebindings before emitting.
+        if !re!(r"(?m)^[a-zA-Z_]\w*[ \t]*=[ \t]*[A-Z]\w*[ \t]*\(").is_match(&source) {
+            return None;
+        }
+        Some(crate::syntax::python_scopes::Scopes::with_singletons(
+            &source,
+            &file.symbols,
+            |name, ty| {
+                self.declared
+                    .python_globals
+                    .entry(name.into())
+                    .or_default()
+                    .push((&file.path, ty.into()));
+            },
+        ))
+    }
+}
+
 impl<'a> Declarations<'a> {
     pub(in crate::edges::full_calls) fn collect(&mut self, file: &'a File) {
-        if file.language == "Python" {
-            let source = python::mask(&String::from_utf8_lossy(&file.content));
-            for c in
-                re!(r"(?m)^([a-zA-Z_]\w*)[ \t]*=[ \t]*([A-Z]\w*)[ \t]*\(").captures_iter(&source)
-            {
-                self.python_globals
-                    .entry(c[1].into())
-                    .or_default()
-                    .push((&file.path, c[2].into()));
-            }
-            return;
-        }
         if !(file.language == "PHP"
             || file.language == "Java" && file.symbols.iter().any(|s| s.kind == "enum"))
         {
@@ -217,7 +230,19 @@ impl<'a> Calls<'a> {
             emit(r);
         };
         if matches!(lang, "Java" | "C++" | "Rust") {
-            if lang != "Rust" {
+            if lang == "Rust" {
+                for c in re!(r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*(?:\w+::)*([A-Z]\w*)::new\s*\(")
+                    .captures_iter(block)
+                {
+                    if let Some(ty) = self
+                        .nearest(idx, &c[2], None)
+                        .and_then(|t| self.rust_new(idx, t))
+                    {
+                        vars.methods
+                            .insert(c[1].into(), (ty.name.clone(), Source::Factory));
+                    }
+                }
+            } else {
                 for field in idx.fields.get(owner).into_iter().flat_map(|f| f.values()) {
                     if let Some(ty) = extensions::field_type(field) {
                         vars.methods
@@ -263,19 +288,6 @@ impl<'a> Calls<'a> {
         }
         match lang {
             "Rust" | "C#" => {
-                if lang == "Rust" {
-                    for c in re!(r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*(?:\w+::)*([A-Z]\w*)::new\s*\(")
-                        .captures_iter(block)
-                    {
-                        if let Some(ty) = self
-                            .nearest(idx, &c[2], None)
-                            .and_then(|t| self.rust_new(idx, t))
-                        {
-                            vars.methods
-                                .insert(c[1].into(), (ty.name.clone(), Source::Factory));
-                        }
-                    }
-                }
                 let pattern = if lang == "Rust" {
                     re!(r"\b([A-Z]\w*)\s*(?:::new\s*\([^()]*\)|\{[^{}]*\})\s*\.\s*(\w+)\s*\(")
                 } else {
@@ -363,7 +375,7 @@ impl<'a> Calls<'a> {
                     send(owner, &c[1], c[0].trim_end_matches('('));
                 }
             }
-            "JavaScript" | "TypeScript" if block.contains("this") => {
+            "JavaScript" if block.contains("this") => {
                 for c in re!(r"\bconst\s+([\w$]+)\s*=\s*this\s*(?:;|\n|$)").captures_iter(block) {
                     if let Some((ty, _)) = from.qualified_name.rsplit_once('.') {
                         vars.methods.insert(
@@ -375,7 +387,7 @@ impl<'a> Calls<'a> {
             }
             _ => {}
         }
-        if (js(lang) || lang == "Python") && !self.bindings.is_empty() {
+        if matches!(lang, "JavaScript" | "Python") && !self.bindings.is_empty() {
             // Untyped parameters and local bindings have no inferred type,
             // but still take precedence over an imported singleton.
             let mut shadowed = HashSet::new();

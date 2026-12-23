@@ -623,7 +623,7 @@ impl<'a> Calls<'a> {
             };
             // An imported object is not a namespace. Only methods on its
             // constructed type are candidates, even for unresolved calls.
-            if (js(&from.language) || from.language == "Python")
+            if matches!(from.language.as_str(), "JavaScript" | "Python")
                 && self.singleton(idx, call.receiver).is_some()
             {
                 continue;

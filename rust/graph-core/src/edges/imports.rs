@@ -458,6 +458,7 @@ fn scan_with_options<'a>(
                     }
                 }
             }
+            let mut namespaces = Vec::new();
             // Dynamic imports may use multiline strings, constants, templates
             // and concatenation. Ignore methods named "import" or "require".
             let values = std::cell::OnceCell::new();
@@ -489,6 +490,9 @@ fn scan_with_options<'a>(
                             if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
                                 for item in c.get(1).or_else(|| c.get(2)).unwrap().as_str().split(',') {
                                     let (member, local) = names(item);
+                                    if c.get(2).is_some() && call.as_str().starts_with("import") {
+                                        namespaces.push(local);
+                                    }
                                     bind_member(local, value.trim(), None, c.get(1).is_some() && member != "default");
                                 }
                             }
@@ -496,7 +500,6 @@ fn scan_with_options<'a>(
                     }
                 }
             }
-            let mut namespaces = Vec::new();
             for re in [
                 re!(
                     r#"(?m)^\s*import\s+\*\s+as\s+(?P<namespace>[A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]"#
@@ -505,7 +508,10 @@ fn scan_with_options<'a>(
                     r#"\b(?:const|let|var)\s+\{(?P<members>[^}]+)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
                 re!(
-                    r#"\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                    r#"\b(?:const|let|var)\s+(?P<namespace>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                ),
+                re!(
+                    r#"\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
             ] {
                 for c in re.captures_iter(content) {

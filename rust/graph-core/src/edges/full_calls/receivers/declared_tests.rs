@@ -555,3 +555,90 @@ fn cpp_extern_from_included_header_only() {
         &[("run", "Worker.hit")],
     );
 }
+
+#[test]
+fn python_singleton_requires_one_module_binding() {
+    check(
+        "Python",
+        &[
+            ("clients.py", "class Client:\n    def hit(self): pass\n"),
+            (
+                "api.py",
+                r#"
+from clients import Client
+client = Client()
+client = make_other()
+other = Client()
+if condition:
+    other = None
+stable = Client()
+def unrelated():
+    stable = make_other()
+"#,
+            ),
+            (
+                "use.py",
+                r#"
+from api import client, other, stable
+def first_unknown():
+    client.hit()
+def second_unknown():
+    other.hit()
+def use():
+    stable.hit()
+"#,
+            ),
+        ],
+        &[("use", "Client.hit")],
+    );
+}
+
+#[test]
+fn dynamic_import_is_a_namespace_even_when_a_singleton_has_its_name() {
+    check_resolution(
+        "JavaScript",
+        &[
+            ("worker.js", "export class Worker { hit(){} }"),
+            (
+                "api.js",
+                r#"
+import {Worker} from './worker';
+export const api = new Worker();
+export function hit(){}
+"#,
+            ),
+            (
+                "use.js",
+                r#"
+const api = await import('./api');
+function use(){ api.hit(); }
+"#,
+            ),
+        ],
+        &[("use", "hit")],
+        "import_resolved",
+    );
+}
+
+#[test]
+fn rust_field_lookup_uses_new_result_before_scanning_the_field() {
+    check(
+        "Rust",
+        &[(
+            "lib.rs",
+            r#"
+struct Job { worker: Worker }
+struct Factory { worker: Wrong }
+struct Worker;
+struct Wrong;
+impl Worker { fn hit(&self){} }
+impl Wrong { fn hit(&self){} }
+impl Factory {
+    fn new() -> Job { Job { worker: Worker } }
+}
+fn run() { let obj = Factory::new(); obj.worker.hit(); }
+"#,
+        )],
+        &[("run", "Worker.hit")],
+    );
+}

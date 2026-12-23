@@ -242,7 +242,19 @@ pub fn resolve_masked(
         prepared.insert(f.path.as_str(), (bindings, stores, tests, imports));
     }
 
-    let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
+    let mut extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
+    let mut python_scopes = HashMap::new();
+    if let Some(index) = extra.as_mut() {
+        for f in inv
+            .files
+            .iter()
+            .filter(|f| !f.skip && f.language == "Python")
+        {
+            if let Some(scopes) = index.prepare_python(f) {
+                python_scopes.insert(f.path.as_str(), scopes);
+            }
+        }
+    }
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -342,7 +354,11 @@ pub fn resolve_masked(
                 && (inv.full
                     || source.contains("import")
                     || f.symbols.iter().any(|s| s.kind == "method")))
-            .then(|| crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)),
+            .then(|| {
+                python_scopes.remove(f.path.as_str()).unwrap_or_else(|| {
+                    crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)
+                })
+            }),
         };
         let mut renders = js_scans
             .get(f.path.as_str())

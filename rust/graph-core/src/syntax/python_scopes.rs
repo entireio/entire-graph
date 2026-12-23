@@ -23,6 +23,14 @@ pub(crate) struct Scopes {
 
 impl Scopes {
     pub(crate) fn new(source: &str, symbols: &[Symbol]) -> Self {
+        Self::with_singletons(source, symbols, |_, _| {})
+    }
+
+    pub(crate) fn with_singletons(
+        source: &str,
+        symbols: &[Symbol],
+        mut emit: impl FnMut(&str, &str),
+    ) -> Self {
         let mut state = Self::default();
         let mut parser = Parser::new(unsafe { tree_sitter_python() });
         let Some(tree) = parser.parse(source.as_bytes()) else {
@@ -47,6 +55,49 @@ impl Scopes {
             selectors: Vec::new(),
         };
         walker.collect(root);
+        // Top-level constructor assignments are useful across modules only
+        // while no other assignment, import or declaration can replace them.
+        for stmt in root
+            .children()
+            .into_iter()
+            .filter(|n| n.ty() == b"expression_statement")
+        {
+            let Some(assignment) = stmt
+                .children()
+                .into_iter()
+                .find(|n| n.ty() == b"assignment")
+            else {
+                continue;
+            };
+            let Some(lhs) = assignment
+                .field(b"left")
+                .filter(|n| n.ty() == b"identifier")
+            else {
+                continue;
+            };
+            let Some(ctor) = assignment
+                .field(b"right")
+                .filter(|n| n.ty() == b"call")
+                .and_then(|n| n.field(b"function"))
+                .filter(|n| n.ty() == b"identifier")
+            else {
+                continue;
+            };
+            let name = walker.text(lhs);
+            let ty = walker.text(ctor);
+            if ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
+                && walker.frames[0]
+                    .bindings
+                    .get(name)
+                    .is_some_and(|writes| writes.len() == 1)
+                && !walker
+                    .frames
+                    .iter()
+                    .any(|frame| frame.globals.contains(name) && frame.bindings.contains_key(name))
+            {
+                emit(name, ty);
+            }
+        }
         state.attribute_calls = walker.attribute_calls();
         for &(frame, receiver, method, at) in &walker.selectors {
             if walker.lookup(frame, receiver, at).0.is_some() {
