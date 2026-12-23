@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "f04bdb23fa67",
+  "strategy": "manual-commit",
+  "branch": "codex/3423-sql-tables",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/sql_tables.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/sql.rs",
+    "rust/graph-core/src/syntax/sql/tables.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/f0/4bdb23fa67/0/metadata.json",
+      "transcript": "/f0/4bdb23fa67/0/full.jsonl",
+      "compact_transcript": "/f0/4bdb23fa67/0/transcript.jsonl",
+      "content_hash": "/f0/4bdb23fa67/0/content_hash.txt",
+      "prompt": "/f0/4bdb23fa67/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 133129,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7062751,
+    "output_tokens": 13965,
+    "api_call_count": 87,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 17,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 17,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
