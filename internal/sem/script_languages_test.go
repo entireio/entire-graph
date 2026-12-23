@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -128,6 +129,31 @@ func TestScriptCapabilitiesDoNotRequireCompanion(t *testing.T) {
 
 // Shared extensions are routing candidates, not unconditional claims. Verify
 // both transports and keep a valid script after a declined file in the stream.
+// Run the same full and truncated inputs as the Rust companion, including
+// cases rejected by the host before it sends any bytes to the companion.
+func TestSharedScriptClassificationMatchesCompanion(t *testing.T) {
+	data, err := os.ReadFile("../../rust/graph-core/tests/data/shared-scripts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Path, Language, Source string
+		Partial, Accept        bool
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		size := int64(len(tc.Source))
+		if tc.Partial {
+			size++
+		}
+		if got := scriptPrefixMatches(tc.Path, tc.Language, tc.Source, size); got != tc.Accept {
+			t.Errorf("%s: accepted=%t, want %t", tc.Path, got, tc.Accept)
+		}
+	}
+}
+
 func TestScriptSharedExtensions(t *testing.T) {
 	if !RustEngineEnabled() {
 		t.Skip("requires Rust companion")

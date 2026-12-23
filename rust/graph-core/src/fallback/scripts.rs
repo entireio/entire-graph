@@ -523,6 +523,31 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn shared_script_classification_matches_host() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            path: String,
+            language: String,
+            source: String,
+            #[serde(default)]
+            partial: bool,
+            accept: bool,
+        }
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../../tests/data/shared-scripts.json")).unwrap();
+        for case in cases {
+            let data = case.source.as_bytes();
+            let size = data.len() + usize::from(case.partial);
+            assert_eq!(
+                !unclassified_input(&case.path, &case.language, data, size),
+                case.accept,
+                "{}",
+                case.path
+            );
+        }
+    }
+
     fn edges(language: &str, sources: &[(&str, &str)]) -> Vec<(String, String, String)> {
         let mut inv = Inventory {
             full: true,
