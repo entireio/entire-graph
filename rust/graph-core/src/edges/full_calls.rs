@@ -92,6 +92,9 @@ impl Calls<'_> {
         _offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
+        if from.is_none() && self.source.language == "Python" && !self.bindings.is_empty() {
+            self.dotted(None, &python::mask(block), emit);
+        }
         let Some(index) = index else {
             return self.scan(from, block, emit);
         };
@@ -117,7 +120,7 @@ impl Calls<'_> {
         }
     }
 
-    fn call_site(&self, r: &mut Relation, from: Option<&Symbol>, name: &str) {
+    pub(super) fn call_site(&self, r: &mut Relation, from: Option<&Symbol>, name: &str) {
         if let Some(from) = from {
             evidence(r, from, "call_site", name)
         } else {
@@ -299,11 +302,17 @@ mod tests {
             ..Default::default()
         };
         for &(path, text) in files {
+            if path == "go.mod" || path.ends_with("/go.mod") {
+                inv.manifests.insert(path.into(), text.as_bytes().to_vec());
+                continue;
+            }
             let mut f = File {
                 id: format!("file:{path}"),
                 path: path.into(),
                 language: match extension(path) {
-                    "py" | "" => "Python",
+                    "py" | "pyi" | "" => "Python",
+                    "go" => "Go",
+                    "json" => "JSON",
                     "m" => "Objective-C",
                     "c" | "h" => "C",
                     "java" => "Java",
@@ -313,7 +322,7 @@ mod tests {
                     "kt" => "Kotlin",
                     "dart" => "Dart",
                     "jl" => "Julia",
-                    "js" => "JavaScript",
+                    "js" | "mjs" | "cjs" => "JavaScript",
                     "php" => "PHP",
                     "pm" => "Perl",
                     "swift" => "Swift",
@@ -336,6 +345,493 @@ mod tests {
         let mut rows = Vec::new();
         resolve(&inv, &mut |r| rows.push(r));
         rows
+    }
+
+    fn has_edge(rows: &[Relation], kind: &str, from: &str, to: &str) -> bool {
+        rows.iter().any(|r| {
+            r.kind == kind
+                && r.from_id.ends_with(from)
+                && r.to_id.ends_with(to)
+                && r.target_kind != "external"
+        })
+    }
+
+    #[test]
+    fn named_default_and_namespace_imports_follow_barrels() {
+        let files = [
+            (
+                "src/app.mts",
+                r#"import local, { source as renamed } from './impl.mjs';
+import { ns, X } from './index';
+export function run(){ local(); renamed(); ns.extra(); X() }"#,
+            ),
+            (
+                "src/impl.mts",
+                "export default function real() {}\nexport function source() {}",
+            ),
+            (
+                "src/index.ts",
+                r#"export * as ns from './more.cjs'; export { default as X } from './x.mjs';
+export * from './impl.mjs';
+// export * from './comment'"#,
+            ),
+            ("src/more.cts", "export function extra() {}"),
+            ("src/x.mjs", "export default function other() {}"),
+        ];
+        let rows = snapshot(&files, true);
+        for to in [
+            "src/impl.mts:function:real",
+            "src/impl.mts:function:source",
+            "src/x.mjs:function:other",
+            "src/more.cts:function:extra",
+        ] {
+            assert!(
+                has_edge(&rows, "CALLS", "app.mts:function:run", to),
+                "{to}: {rows:?}"
+            );
+        }
+        let sources: HashSet<_> = rows
+            .iter()
+            .filter(|r| r.kind == "IMPORTS" && r.from_id == "file:src/index.ts")
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert_eq!(
+            sources,
+            HashSet::from(["file:src/impl.mts", "file:src/x.mjs", "file:src/more.cts"])
+        );
+    }
+
+    #[test]
+    fn destructured_imports_follow_lexical_declarations() {
+        let files = [
+            ("a.cjs", "export function first() {}"),
+            ("b.mjs", "export function second() {}"),
+            (
+                "main.js",
+                r#"async function left(){ const {first: work} = await import('./a.cjs'); work() }
+async function right(){ const {second: work} = await import('./b.mjs'); work() }
+async function shadow(work){ work() }"#,
+            ),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            for (from, to) in [("left", "first"), ("right", "second")] {
+                assert!(
+                    has_edge(
+                        &rows,
+                        "CALLS",
+                        &format!(":function:{from}"),
+                        &format!(":function:{to}")
+                    ),
+                    "{rows:?}"
+                );
+            }
+            assert_eq!(
+                rows.iter().filter(|r| r.kind == "CALLS").count(),
+                2,
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tsconfig_conditions_and_config_dir_pick_the_intended_source() {
+        let rows=snapshot(&[
+            ("tsconfig.json",r#"{"extends":"./shared/base.json","compilerOptions":{"customConditions":["source"]}}"#),
+            ("shared/base.json",r#"{"compilerOptions":{"paths":{"@/*":["${configDir}/src/*"]}}}"#),
+            ("package.json",r##"{"name":"app","exports":{".":{"source":"./src/real.ts","default":"./fallback.ts"}},"imports":{"#private":{"source":"./src/real.ts","default":"./fallback.ts"}}}"##),
+            ("src/real.ts","export function chosen() {}"),
+            ("fallback.ts","export function chosen() {}"),
+            ("main.ts","import {chosen} from 'app';\nimport {chosen as privateFn} from '#private';\nimport {chosen as pathFn} from '@/real';\nfunction run(){chosen(); privateFn(); pathFn()}"),
+        ],true);
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "IMPORTS")
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert_eq!(targets, ["file:src/real.ts"; 3]);
+    }
+
+    #[test]
+    fn deferred_selectors_keep_late_and_conditional_imports() {
+        for full in [false, true] {
+            for code in [
+                "def run(): api.send()\nimport pkg as api\n",
+                "try:\n    import pkg as api\nexcept ImportError:\n    api = None\ndef run(): api.send()\n",
+                "import pkg as api\nif debug:\n    api = None\ndef run(): api.send()\n",
+                "import pkg as api\nclass Local: pass\nif debug:\n    api = Local()\ndef run(): api.send()\n",
+            ] {
+                for module in ["pkg.py", "pkg/__init__.py"] {
+                    let rows = snapshot(&[(module,"def send(): pass\n"),("app.py",code)],full);
+                    assert!(has_edge(&rows,"CALLS",":function:run",":function:send"), "{code}: {rows:?}");
+                }
+            }
+            let rows = snapshot(
+                &[
+                    ("pkg.py", "def send(): pass\n"),
+                    (
+                        "app.py",
+                        "import pkg as api\ndef run(): api.send()\napi = None\n",
+                    ),
+                ],
+                full,
+            );
+            assert!(
+                !has_edge(&rows, "CALLS", ":function:run", ":function:send"),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn module_reassignment_blocks_forwarded_selectors() {
+        for full in [false, true] {
+            let rows=snapshot(&[
+                ("pkg/__init__.py","from .helpers import send\n"),
+                ("pkg/helpers.py","def send(): pass\n"),
+                ("app.py","import pkg as api\nclass LocalClient:\n    def send(self): pass\napi=LocalClient()\napi.send()\ndef shadow(api): api.send()\n"),
+            ],full);
+            assert!(
+                !rows
+                    .iter()
+                    .any(|r| r.kind == "CALLS" && r.to_id.ends_with("helpers.py:function:send")),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn class_attributes_are_not_package_exports() {
+        for full in [false, true] {
+            let rows=snapshot(&[
+                ("pkg/__init__.py","from .impl import Client, send\n"),
+                ("pkg/impl.py","class Client:\n    @staticmethod\n    def send(): pass\ndef send(): pass\n"),
+                ("app.py","from pkg import Client\nimport pkg as api\ndef run(): Client.send()\ndef control(): api.send()\n"),
+            ],full);
+            assert!(
+                !has_edge(&rows, "CALLS", ":function:run", "impl.py:function:send"),
+                "{rows:?}"
+            );
+            assert!(
+                has_edge(&rows, "CALLS", ":function:control", "impl.py:function:send"),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn php_readonly_imports_use_the_declared_class() {
+        for modifier in ["readonly", "final readonly", "#[Entity] readonly"] {
+            let code = format!("<?php\nnamespace Lib;\n{modifier} class User {{ public static function speak(){{}} }}");
+            let rows = snapshot(
+                &[
+                    (
+                        "App.php",
+                        "<?php\nuse Lib\\User;\nfunction app(){ User::speak(); }",
+                    ),
+                    ("User.php", &code),
+                    (
+                        "Other.php",
+                        "<?php\nnamespace Other;\nclass User { public static function speak(){} }",
+                    ),
+                ],
+                true,
+            );
+            assert!(
+                has_edge(
+                    &rows,
+                    "CALLS",
+                    "App.php:function:app",
+                    "User.php:method:User.speak"
+                ),
+                "{modifier}: {rows:?}"
+            );
+            assert!(!has_edge(
+                &rows,
+                "CALLS",
+                "App.php:function:app",
+                "Other.php:method:User.speak"
+            ));
+        }
+    }
+
+    #[test]
+    fn ambiguous_php_use_does_not_guess_a_class() {
+        let rows = snapshot(
+            &[
+                (
+                    "App.php",
+                    "<?php\nuse Lib\\Foo;\nfunction app(){ Foo::bar(); }",
+                ),
+                (
+                    "a/Foo.php",
+                    "<?php\nnamespace Lib;\nclass Foo { public static function bar(){} }",
+                ),
+                (
+                    "b/Foo.php",
+                    "<?php\nnamespace Lib;\nclass Foo { public static function bar(){} }",
+                ),
+            ],
+            true,
+        );
+        assert!(
+            !has_edge(&rows, "CALLS", ":function:app", "Foo.php:method:Foo.bar"),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn python_submodules_reexports_stubs_and_siblings() {
+        let files=[
+            ("pkg/__init__.py","from .helpers import target as api\n"),
+            ("pkg/helpers.py","def target(): pass"),
+            ("pkg/util.py","def f(): pass"),
+            ("pkg/sibling.py","from . import util\n"),
+            ("top.py","import pkg\nfrom pkg import util\nutil.f()\npkg.api()\ndef call(): pkg.api()"),
+            ("stubs.pyi","def stub() -> None: ..."),
+            ("main.py","from pkg import util, api as renamed\nfrom stubs import stub\ndef run(): util.f(); renamed(); stub()"),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            for to in [
+                "pkg/helpers.py:function:target",
+                "pkg/util.py:function:f",
+                "stubs.pyi:function:stub",
+            ] {
+                assert!(
+                    has_edge(&rows, "CALLS", ":function:run", to),
+                    "{to}: {rows:?}"
+                );
+            }
+            for edge in rows
+                .iter()
+                .filter(|r| r.kind == "CALLS" && r.from_id == "file:top.py")
+            {
+                assert_eq!(edge.confidence, 0.8);
+                assert_eq!(edge.reason, "top-level call expression resolved to symbol");
+                assert_eq!(edge.evidence[0].kind, "top_level_call_site");
+                assert_eq!(edge.evidence[0].file_path, "top.py");
+            }
+            assert!(has_edge(
+                &rows,
+                "CALLS",
+                "file:top.py",
+                "pkg/helpers.py:function:target"
+            ));
+            assert!(has_edge(
+                &rows,
+                "CALLS",
+                "file:top.py",
+                "pkg/util.py:function:f"
+            ));
+            assert!(has_edge(
+                &rows,
+                "CALLS",
+                "top.py:function:call",
+                "pkg/helpers.py:function:target"
+            ));
+            assert!(has_edge(
+                &rows,
+                "IMPORTS",
+                "file:pkg/sibling.py",
+                "file:pkg/util.py"
+            ));
+        }
+    }
+
+    #[test]
+    fn python_package_attributes_win_over_submodules_and_replaced_imports() {
+        let files=[
+            ("pkg/__init__.py", "from .helpers import target as api, stale\nstale = None\ndef api(): pass\ndef util(): pass"),
+            ("pkg/helpers.py","def target(): pass\ndef stale(): pass"),
+            ("pkg/util.py","def util(): pass"),
+            ("app.py","from pkg import api, util, stale\ndef run(): api(); util(); stale()"),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            for name in ["api", "util"] {
+                assert!(
+                    has_edge(
+                        &rows,
+                        "CALLS",
+                        "app.py:function:run",
+                        &format!("pkg/__init__.py:function:{name}")
+                    ),
+                    "{rows:?}"
+                );
+            }
+            assert!(!has_edge(
+                &rows,
+                "IMPORTS",
+                "file:app.py",
+                "file:pkg/util.py"
+            ));
+            assert!(!rows.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.ends_with("app.py:function:run")
+                && (r.to_id.contains("pkg/helpers.py") || r.to_id.contains("pkg/util.py"))));
+        }
+    }
+
+    #[test]
+    fn python_implicit_sibling_resolution_is_only_for_scripts() {
+        let files = [
+            ("pkg/__init__.py", ""),
+            ("pkg/logging.py", "def log(): pass"),
+            (
+                "pkg/app.py",
+                "import logging as logger\ndef run(): logger.log()",
+            ),
+            ("scripts/utility.py", "def helper(): pass"),
+            ("scripts/tool.py", "import utility"),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            assert!(!rows.iter().any(|r|r.from_id.contains("pkg/app.py") && r.to_id.contains("pkg/logging.py")),"{rows:?}");
+            assert!(has_edge(
+                &rows,
+                "IMPORTS",
+                "file:scripts/tool.py",
+                "file:scripts/utility.py"
+            ));
+        }
+    }
+
+    #[test]
+    fn python_workspace_candidates_prefer_implementations_but_keep_stub_only_names() {
+        let mut files = [
+            ("mod.pyi", "def f() -> None: ...\ndef stub_only() -> None: ...\nclass Box:\n    def save(self) -> None: ..."),
+            ("mod.py", "def f(): pass\nclass Box:\n    def save(self): pass"),
+            ("app.py", "from mod import *\ndef run():\n    f()\n    stub_only()\n    box = Box()\n    box.save()"),
+        ];
+        for _ in 0..2 {
+            for full in [false, true] {
+                let rows = snapshot(&files, full);
+                let from = "app.py:function:run";
+                if !full {
+                    assert!(
+                        !rows
+                            .iter()
+                            .any(|r| r.from_id.ends_with(from) && r.resolution == "name_only"),
+                        "{rows:?}"
+                    );
+                    continue;
+                }
+                assert!(
+                    rows.iter().any(|r| r.from_id.ends_with(from)
+                        && r.to_id.ends_with("mod.py:function:f")
+                        && r.confidence == 0.68),
+                    "{rows:?}"
+                );
+                assert!(
+                    has_edge(&rows, "CALLS", from, "mod.pyi:function:stub_only"),
+                    "{rows:?}"
+                );
+                assert!(
+                    has_edge(&rows, "CONSTRUCTS", from, "mod.py:class:Box"),
+                    "{rows:?}"
+                );
+                assert!(
+                    has_edge(&rows, "CALLS", from, "mod.py:method:Box.save"),
+                    "{rows:?}"
+                );
+                assert!(
+                    !rows.iter().any(|r| r.from_id.ends_with(from)
+                        && r.to_id.contains("mod.pyi:")
+                        && !r.to_id.ends_with("stub_only")),
+                    "{rows:?}"
+                );
+            }
+            files.swap(0, 1);
+        }
+    }
+
+    #[test]
+    fn python_dotted_calls_prefer_implementation_over_stub() {
+        for app in ["app.py", "app.pyi"] {
+            let files = [
+                ("mod.pyi", "def f() -> None: ...\nclass Box: ..."),
+                ("mod.py", "def f(): pass\nclass Box: pass"),
+                (app, "import mod as m\nm.f()\ndef run(): m.f(); m.Box()"),
+            ];
+            for full in [false, true] {
+                let rows = snapshot(&files, full);
+                assert!(
+                    !rows
+                        .iter()
+                        .any(|r| r.from_id.contains(app) && r.to_id.contains("mod.pyi")),
+                    "{rows:?}"
+                );
+                assert!(has_edge(
+                    &rows,
+                    "CALLS",
+                    &format!("{app}:function:run"),
+                    "mod.py:function:f"
+                ));
+                assert!(has_edge(
+                    &rows,
+                    "CONSTRUCTS",
+                    &format!("{app}:function:run"),
+                    "mod.py:class:Box"
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn rust_and_php_imports_keep_the_original_member() {
+        let rows=snapshot(&[
+            ("src/main.rs","use crate::worker::real as alias;\nfn main(){alias();}"),
+            ("src/worker.rs","pub fn real() {}"),
+            ("App.php","<?php\nuse Lib\\User as Profile;\nuse function Lib\\greet as hello;\nfunction app(){ hello(); Profile::speak(); }"),
+            ("User.php","<?php\nnamespace Lib;\nclass User { public static function speak(){} }"),
+            ("Functions.php","<?php\nnamespace Lib;\nfunction greet() {}"),
+        ],true);
+        for (from, to) in [
+            ("main.rs:function:main", "worker.rs:function:real"),
+            ("App.php:function:app", "Functions.php:function:greet"),
+            ("App.php:function:app", "User.php:method:User.speak"),
+        ] {
+            assert!(has_edge(&rows, "CALLS", from, to), "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn nested_go_module_uses_nearest_manifest_in_both_passes() {
+        for declaration in [
+            "module example.org/tools // tool module",
+            "module (\n  \"example.org/tools\" // tool module\n)",
+        ] {
+            let rows = snapshot(
+                &[
+                    ("go.mod", "module other"),
+                    ("tools/go.mod", declaration),
+                    ("tools/lib/lib.go", "package lib\nfunc Work() {}"),
+                    (
+                        "tools/main.go",
+                        "package main\nimport \"example.org/tools/lib\"\nfunc main(){lib.Work()}",
+                    ),
+                ],
+                true,
+            );
+            assert!(
+                has_edge(
+                    &rows,
+                    "IMPORTS",
+                    "file:tools/main.go",
+                    "file:tools/lib/lib.go"
+                ),
+                "{rows:?}"
+            );
+            assert!(
+                has_edge(
+                    &rows,
+                    "CALLS",
+                    "main.go:function:main",
+                    "lib.go:function:Work"
+                ),
+                "{rows:?}"
+            );
+        }
     }
 
     #[test]

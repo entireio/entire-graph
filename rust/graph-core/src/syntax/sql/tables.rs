@@ -7,7 +7,7 @@ pub(crate) fn declaration_text(signature: &str) -> std::borrow::Cow<'_, str> {
     if !signature.contains("/*") && !signature.contains("--") {
         return signature.into();
     }
-    String::from_utf8(scan(signature.as_bytes(), false))
+    String::from_utf8(scan(signature.as_bytes(), Mask::Comments))
         .expect("masking preserves UTF-8")
         .into()
 }
@@ -28,7 +28,7 @@ fn project_routine(block: &mut [u8]) {
     });
     static LANGUAGE: LazyLock<regex::bytes::Regex> =
         LazyLock::new(|| regex::bytes::Regex::new(r#"(?i)\blanguage\s+["']?(\w+)"#).unwrap());
-    let visible = scan(block, true);
+    let visible = scan(block, Mask::Literals);
     let Some(body) = BODY.captures(&visible) else {
         return;
     };

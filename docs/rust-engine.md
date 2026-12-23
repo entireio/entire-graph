@@ -22,17 +22,42 @@ hard link support. For a read-only installation, unpack the full archive.
 After an upgrade, older digest-named copies can be removed when those
 versions are no longer running.
 
+## Intentional call and import differences
+
+Rust recognizes `.mjs`, `.cjs`, `.mts`, `.cts` and `.pyi` files and
+follows import aliases and package exports. These files and some
+`IMPORTS` and `CALLS` targets can differ under the Go fallback.
+The Rust snapshot fixtures pin these targets and their evidence.
+
+Rust filters call-like text in SQL comments and literals, C
+prototypes and unreachable statements, Clojure quoted and discarded forms,
+and PHP first-class callable references. TypeScript dynamic imports in text
+or comments produce no import edge. Rust also separates C# declarations on
+one line and respects Kotlin lambda parameters and Python import rebinding.
+
+In the multilang-relations fixture, the Kotlin declaration
+`class Session(val token: String)` does not instantiate `Session`.
+The Rust fixture includes the constructor declaration and omits the
+`CONSTRUCTS` edge from `Session.token` to `Session`. The separate Go
+reference retains that edge. The fixture quality report counts the
+reference files under `internal/sem/testdata/fixtures/`.
+
+In Python, Rust assigns nested calls to the function that executes them.
+Decorators and default arguments execute in the enclosing scope.
+`TestRustMixedLanguageWorkerOrder` checks the Rust output for those cases
+against pinned snapshots in all three profiles.
+
 ## Rust declaration coverage
 
 Rust indexes Go package variables, Swift protocol requirements, Kotlin
 constructors and TypeScript mixin classes. The Go fallback retains its
 previous extraction. `TestRustMixedLanguageWorkerOrder` verifies these
-records in the Rust stream. The Kotlin
-fixture pins each engine’s complete output.
+records in the Rust stream.
 
 The provider uses one identity revision for both engines. Revision 23
-invalidates existing snapshots and search caches so the Rust parser
-cannot reuse outdated symbol IDs. Revision numbers can skip values.
+changed method ownership. Revision 24 also qualifies Perl subroutines
+by package and Dart methods by owner. Each change invalidates existing
+snapshots and search caches.
 The selected engine also forms part of the cache key.
 
 ## Syntax recovery
@@ -46,6 +71,11 @@ Use Go 1.27.5 or newer with CGO, stable Rust and Cargo, Python 3.9 or
 newer, Git, and native C and C++ compilers. On Windows amd64 install
 MinGW and the `stable-x86_64-pc-windows-gnu` Rust toolchain. The build
 uses vendored grammars and the Tree-sitter module pinned in `go.mod`.
+Cargo also compiles the PowerShell parser and scanner from
+`tree-sitter-powershell` 0.25.9 (ABI 14). The release includes its
+[upstream license](../rust/graph-core/licenses/tree-sitter-powershell-0.25.9.LICENSE).
+`TestPowerShellEngineProfiles` checks PowerShell extraction in Rust and
+the Go fallback's exclusion of these files.
 
 ```sh
 mise run build
@@ -100,6 +130,11 @@ keys include a digest of the executable. Changing engines or replacing
 the companion with different bytes can cause a cold lookup. Rebuild the
 selected engine's committed index before using `store` or `context`.
 Switching back requires no deletion or migration.
+
+Record the selected engine alongside the identity revision when comparing
+snapshots from different builds. The revision is shared by both engines.
+For example, Rust qualifies a Perl subroutine as `Org::Tools.ping`, while
+the Go fallback retains `ping`. Rebuild references when switching engines.
 
 ## Release targets
 

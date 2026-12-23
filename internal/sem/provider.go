@@ -54,6 +54,8 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 24: Qualify Rust Perl subs by their package and Dart methods by their owner.
+	//
 	// Revision 23: Rust now scopes methods under Kotlin objects, JavaScript objects and TypeScript mixins.
 	//
 	// Revision 22: Dart methods now use the enclosing extension type in their Rust IDs.
@@ -148,7 +150,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "23"
+	IdentityRevision     = "24"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -962,7 +964,8 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	if spec.inventoryOnly {
 		return false
 	}
-	if spec.grammar != nil || spec.language == "Apex" || (spec.language == "Markdown" && RustEngineEnabled()) {
+	if spec.grammar != nil || spec.language == "Apex" || spec.language == "PowerShell" ||
+		rustTemplateLanguage(spec.language) || (spec.language == "Markdown" && RustEngineEnabled()) {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -1083,6 +1086,21 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	// Templates have a dedicated resolver, independent of the generic Go
+	// call scanner and its constructor pass.
+	if !spec.inventoryOnly && rustTemplateLanguage(language) {
+		set["CALLS"] = true
+		if language == "Razor" {
+			set["USES_TYPE"] = true
+			set["IMPORTS"] = true
+		}
+	}
+	// PowerShell resolves command nodes in the Rust companion independently
+	// of the generic call and import scans. It emits no CONSTRUCTS.
+	if language == "PowerShell" {
+		set["CALLS"] = true
+		set["IMPORTS"] = true
 	}
 	// Apex has its own Rust resolver, independent of the generic Go call scan.
 	// Full-profile PARAM_TYPE, RETURNS_TYPE and TESTS come from edges/signature.rs.
@@ -22180,12 +22198,24 @@ var manifestImportFiles = []string{
 // this list, including negative reads of inferred module manifests. Verification
 // also supplies listed Cargo manifests to check their implicit crate roots.
 // The Rust bridge sends those manifests as source files already.
-func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
+func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
 	paths := append([]string{}, manifestImportFiles...)
 	paths = append(paths, "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
 	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
 	paths = append(paths, cargoPaths...)
 	paths = append(paths, inferCargoManifestsFromRustPaths(rustPaths, read)...)
+	// The nearest pubspec defines a Dart package even if it is excluded
+	// from the inventory. Check negative lookups on worktree reuse too.
+	dirs := make(map[string]bool)
+	for _, file := range dartPaths {
+		for dir := path.Dir(file); !dirs[dir]; dir = path.Dir(dir) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			dirs[dir] = true
+			paths = append(paths, path.Join(dir, "pubspec.yaml"))
+		}
+	}
 	seen := map[string]bool{}
 	for path, source := range tsConfigs(read) {
 		seen[path] = true
