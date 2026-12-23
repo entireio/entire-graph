@@ -37,6 +37,7 @@ var fileScopedDiagnosticCodes = map[string]bool{
 	"W_ANALYSIS_BUDGET_EXCEEDED":     true,
 	GoGrammarGapCode:                 true,
 	"W_UNSUPPORTED_FILE":             true,
+	GeneratedFileCode:                true,
 }
 
 // snapshotScopedDiagnosticCodes describe the run rather than one file. Several

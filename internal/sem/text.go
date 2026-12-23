@@ -19,6 +19,7 @@ func writeText(out io.Writer, result Result) {
 		}
 	}
 
+	generated := GeneratedFiles(result.Warnings)
 	for _, file := range result.Files {
 		if file.OldPath != "" && file.OldPath != file.Path {
 			fmt.Fprintf(out, "%s %s %s", styles.file(file.OldPath), styles.dim("->"), styles.file(file.Path))
@@ -26,11 +27,11 @@ func writeText(out io.Writer, result Result) {
 			fmt.Fprint(out, styles.file(file.Path))
 		}
 		switch {
-		case file.Language != "" && file.Generated:
+		case file.Language != "" && generated[file.Path]:
 			fmt.Fprintf(out, " %s", styles.dim("("+file.Language+", generated)"))
 		case file.Language != "":
 			fmt.Fprintf(out, " %s", styles.dim("("+file.Language+")"))
-		case file.Generated:
+		case generated[file.Path]:
 			fmt.Fprintf(out, " %s", styles.dim("(generated)"))
 		}
 		fmt.Fprintln(out)
@@ -49,6 +50,14 @@ func writeText(out io.Writer, result Result) {
 // changes, since a suppressed parse failure is exactly the case where the diff
 // would otherwise look empty.
 func writeTextWarnings(out io.Writer, styles textStyles, warnings []ProviderWarning) {
+	// A generated file is labelled beside its path instead.
+	var kept []ProviderWarning
+	for _, warning := range warnings {
+		if warning.Code != GeneratedFileCode {
+			kept = append(kept, warning)
+		}
+	}
+	warnings = kept
 	if len(warnings) == 0 {
 		return
 	}

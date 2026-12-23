@@ -159,12 +159,12 @@ func TestAnalyzeLabelsGeneratedFiles(t *testing.T) {
 	} {
 		base := tc.header + "package p\n\nfunc F() int {\n\treturn 2\n}\n"
 		_, result := analyzeEdit(t, "p.go", base, strings.Replace(base, "return 2", "return 3", 1))
-		if len(result.Files) != 1 || result.Files[0].Generated != tc.generated {
-			t.Fatalf("%q: files = %#v, want generated=%v", tc.header, result.Files, tc.generated)
+		if len(result.Files) != 1 || GeneratedFiles(result.Warnings)["p.go"] != tc.generated {
+			t.Fatalf("%q: files = %#v, warnings = %#v, want generated=%v", tc.header, result.Files, result.Warnings, tc.generated)
 		}
 		var out bytes.Buffer
 		WriteText(&out, result)
-		if strings.Contains(out.String(), "(Go, generated)") != tc.generated {
+		if strings.Contains(out.String(), "(Go, generated)") != tc.generated || strings.Contains(out.String(), GeneratedFileCode) {
 			t.Fatalf("%q: text output:\n%s", tc.header, out.String())
 		}
 	}

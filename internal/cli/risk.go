@@ -331,6 +331,7 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 		semantic[language] = true
 	}
 	var changes []riskChangedEntity
+	generated := sem.GeneratedFiles(diff.Warnings)
 	for _, file := range diff.Files {
 		// An unknown language keeps the historical behaviour: assess it.
 		assessable := file.Language == "" || semantic[file.Language]
@@ -342,7 +343,7 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 			if path == "" {
 				path = change.OldPath
 			}
-			changes = append(changes, riskChangedEntity{change: change, path: path, language: file.Language, assessable: assessable, generated: file.Generated})
+			changes = append(changes, riskChangedEntity{change: change, path: path, language: file.Language, assessable: assessable, generated: generated[file.Path]})
 		}
 	}
 	report.EntitiesChanged = len(changes)
@@ -648,9 +649,16 @@ func writeRiskText(out io.Writer, report riskReport) error {
 	if len(report.RecommendedTests) > 0 {
 		fmt.Fprintln(out, "  Verify by running the relevant test files; recommendations are path-based, not coverage-based.")
 	}
-	if len(report.Warnings) > 0 {
+	var warnings []sem.ProviderWarning
+	for _, warning := range report.Warnings {
+		// Generated files are labelled on their entries instead.
+		if warning.Code != sem.GeneratedFileCode {
+			warnings = append(warnings, warning)
+		}
+	}
+	if len(warnings) > 0 {
 		fmt.Fprintln(out, "\nWARNINGS")
-		for _, warning := range report.Warnings {
+		for _, warning := range warnings {
 			fmt.Fprintf(out, "  %s", warning.Code)
 			if warning.FilePath != "" {
 				fmt.Fprintf(out, " %s", warning.FilePath)

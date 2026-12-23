@@ -799,13 +799,15 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		}
 		sortChanges(changes)
 		result.Files = append(result.Files, FileChange{
-			Path:      delta.path,
-			OldPath:   delta.oldPath,
-			Status:    delta.status,
-			Language:  delta.language,
-			Generated: delta.generated,
-			Changes:   changes,
+			Path:     delta.path,
+			OldPath:  delta.oldPath,
+			Status:   delta.status,
+			Language: delta.language,
+			Changes:  changes,
 		})
+		if delta.generated {
+			result.Warnings = append(result.Warnings, generatedFileWarning(delta.path))
+		}
 	}
 
 	// The dependents scan reads the whole head tree, so it needs the head tree's

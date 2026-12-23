@@ -540,9 +540,10 @@ auto-generated notes on
   `risk` no longer rates the class as a second entity. A changed attribute,
   decorator, annotation or doc comment (a Rust `#[inline]` or `///` line on a
   method used to report nothing) is reported as the new change type
-  `decoration_changed`. A file carrying a generated-code marker is labelled
-  `generated: true` in `diff` JSON, `(Language, generated)` in text, and
-  `generated` in `risk`. The Rust change worker computes the comparison keys
+  `decoration_changed`. A file carrying a generated-code marker on a leading
+  comment line gets an info warning `W_GENERATED_FILE` in `diff` JSON (the
+  persisted payload keeps its frozen shape), `(Language, generated)` in text,
+  and `generated` on its `risk` entries. The Rust change worker computes the comparison keys
   from the parse tree, or for languages without a bundled grammar from a
   comment- and string-aware tokenizer; snapshots and symbol IDs are unchanged.
 
