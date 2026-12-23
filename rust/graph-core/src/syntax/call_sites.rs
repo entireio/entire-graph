@@ -12,7 +12,28 @@ pub(super) fn c_exclusions(root: Node) -> Vec<Range<usize>> {
             // field resolution. Only a prototype should be excluded.
             b"function_definition" => todo.extend(node.field(b"body")),
             b"function_declarator" => {
-                ranges.push(node.start()..node.end());
+                // In void (*callbacks[n()])(void), n() sizes a local array.
+                // Follow only the declarator spine: bounds in a prototype's
+                // parameter list are not evaluated. Outer array dimensions
+                // come last in the source, so mask backwards around them.
+                let mut end = node.end();
+                let mut declarator = node.field(b"declarator");
+                while let Some(part) = declarator {
+                    if part.ty() == b"array_declarator" {
+                        if let Some(size) = part.field(b"size") {
+                            ranges.push(size.end()..end);
+                            end = size.start();
+                        }
+                    }
+                    declarator = if part.ty() == b"parenthesized_declarator" {
+                        part.children()
+                            .into_iter()
+                            .find(|child| child.ty().ends_with(b"declarator"))
+                    } else {
+                        part.field(b"declarator")
+                    };
+                }
+                ranges.push(node.start()..end);
             }
             b"compound_statement" => {
                 // Only a direct return terminates this block. A label can be

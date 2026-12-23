@@ -158,6 +158,26 @@ int real(int x) { if (x) return x; return target(); }
 }
 
 #[test]
+fn c_function_pointer_array_bounds_are_evaluated() {
+    let code = r#"int target(void) { return 2; }
+int ignored(void) { return 1; }
+void fake(void) {
+    void prototype(int values[ignored()]);
+    void (*callback)(int values[ignored()]);
+    return;
+    void (*dead[ignored()])(void);
+}
+void real(void) {
+    void (*callbacks[target()])(void);
+}
+"#;
+    for bounds in ["[target()]", "[1][target()]", "[target()][1]"] {
+        let src = code.replace("[target()]", bounds);
+        only_real_calls_target("C", &[("callbacks.c", &src)]);
+    }
+}
+
+#[test]
 fn python_nested_owner() {
     only_real_calls_target(
         "Python",
