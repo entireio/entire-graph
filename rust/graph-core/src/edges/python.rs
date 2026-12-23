@@ -58,12 +58,21 @@ pub fn mask(source: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 
-pub(super) fn shadows_module(from: &Symbol, name: &str) -> bool {
-    from.language == "Python"
-        && from
-            .parameter_names
+impl Calls<'_> {
+    pub(super) fn shadows_module(&self, from: &Symbol, name: &str, method: &str) -> bool {
+        from.language == "Python"
+            && from
+                .parameter_names
+                .as_ref()
+                .is_some_and(|params| params.iter().any(|p| p == name))
+            && !self.imported_receiver(from, name, method)
+    }
+    fn imported_receiver(&self, from: &Symbol, name: &str, method: &str) -> bool {
+        self.py
             .as_ref()
-            .is_some_and(|params| params.iter().any(|p| p == name))
+            .and_then(|py| py.rebound_modules.get(&from.id)?.get(name))
+            .is_some_and(|methods| methods.contains(method))
+    }
 }
 
 impl Calls<'_> {
@@ -75,13 +84,13 @@ impl Calls<'_> {
         for c in calls.captures_iter(source) {
             let mut pieces = c.get(1).unwrap().as_str().split('.').map(str::trim);
             let alias = pieces.next().unwrap();
-            if shadows_module(from, alias) {
+            let name = pieces.next_back().unwrap();
+            if self.shadows_module(from, alias, name) {
                 continue;
             }
             let Some(bound) = self.bindings.get(alias) else {
                 continue;
             };
-            let name = pieces.next_back().unwrap();
             if name == from.name
                 || self.bindings.contains_key(name)
                 || self.children.contains(&(from.id.as_str(), name))
@@ -103,7 +112,11 @@ impl Calls<'_> {
             }
             // An unrenamed relative import binds the module itself.
             // Single-selector method calls go through the receiver pass.
-            if tail.is_empty() && bound.raw.iter().all(|s| s.trim_start_matches('.') == alias) {
+            let rebound = self.imported_receiver(from, alias, name);
+            if !rebound
+                && tail.is_empty()
+                && bound.raw.iter().all(|s| s.trim_start_matches('.') == alias)
+            {
                 continue;
             }
             // A single selector after "from pkg import member" targets
@@ -115,7 +128,7 @@ impl Calls<'_> {
                 &bound.python_modules
             };
             for module in bases {
-                if module == alias && tail.is_empty() {
+                if !rebound && module == alias && tail.is_empty() {
                     continue;
                 }
                 let mut module = module.replace('.', "/");

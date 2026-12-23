@@ -15,6 +15,7 @@ pub(crate) struct AttributeCall {
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
+    pub(crate) rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
     pub(crate) nested_bodies: HashMap<String, std::ops::Range<usize>>,
     pub(crate) captures: HashMap<String, HashMap<String, String>>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
@@ -44,11 +45,13 @@ impl Scopes {
             source,
             symbols,
             frames: vec![Frame::default()],
+            rebound_modules: HashMap::new(),
             calls: Vec::new(),
             receivers: Vec::new(),
             nested_bodies: HashMap::new(),
         };
         walker.collect(root);
+        state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
         state.attribute_calls = walker.attribute_calls();
         for &(frame, receiver, pos) in &walker.receivers {
             if let Some(ty) = walker.captured_type(frame, receiver, pos) {
@@ -127,6 +130,7 @@ type Imported<'a> = (&'a str, &'a str);
 enum Binding<'a> {
     Class,
     Instance(&'a str),
+    Module,
     Import(Imported<'a>),
     Other,
 }
@@ -152,6 +156,7 @@ struct Walker<'a> {
     symbols: &'a [Symbol],
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
+    rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
     receivers: Vec<(usize, &'a str, usize)>,
     nested_bodies: HashMap<String, std::ops::Range<usize>>,
 }
@@ -172,7 +177,9 @@ impl<'a> Walker<'a> {
                         return match binding {
                             Binding::Class => (None, true),
                             Binding::Import(member) => (Some(member), member.0 == name),
-                            Binding::Other | Binding::Instance(_) => (None, frame.owner.is_empty()),
+                            Binding::Module | Binding::Other | Binding::Instance(_) => {
+                                (None, frame.owner.is_empty())
+                            }
                         };
                     }
                 }
@@ -309,8 +316,32 @@ impl<'a> Walker<'a> {
                 local,
                 node.start(),
                 node.field(b"module_name")
-                    .map_or(Binding::Other, |m| Binding::Import((name, self.text(m)))),
+                    .map_or(Binding::Module, |m| Binding::Import((name, self.text(m)))),
             );
+        }
+    }
+
+    // An import in a function can replace one of its parameters. Check
+    // the most recent binding at the selector, including later assignments.
+    fn rebound_selector(&self, scope: usize, selector: Node) -> Option<(&'a str, &'a str)> {
+        let mut object = selector.field(b"object")?;
+        while object.ty() == b"attribute" {
+            object = object.field(b"object")?;
+        }
+        if object.ty() != b"identifier" {
+            return None;
+        }
+        let alias = self.text(object);
+        let sites = self.frames[scope].bindings.get(alias)?;
+        if sites.len() < 2 {
+            return None;
+        }
+        let (_, binding) = sites.iter().rev().find(|(pos, _)| *pos <= object.start())?;
+        match binding {
+            Binding::Import(_) | Binding::Module => {
+                Some((alias, self.text(selector.field(b"attribute")?)))
+            }
+            _ => None,
         }
     }
 
@@ -535,18 +566,28 @@ impl<'a> Walker<'a> {
                     if self.frames[scope].method.is_some() {
                         self.frames[scope].attributes.push((n, scope));
                     }
-                    if let Some(f) = n.field(b"function").filter(|f| f.ty() == b"identifier") {
-                        self.calls.push((scope, self.text(f), f.start()));
-                    } else if let Some(object) = n
-                        .field(b"function")
-                        .filter(|f| f.ty() == b"attribute")
-                        .and_then(|f| f.field(b"object"))
-                        .filter(|o| {
-                            o.ty() == b"identifier" && self.nested_bodies.contains_key(owner)
-                        })
-                    {
-                        self.receivers
-                            .push((scope, self.text(object), object.start()));
+                    if let Some(f) = n.field(b"function") {
+                        match f.ty() {
+                            b"identifier" => self.calls.push((scope, self.text(f), f.start())),
+                            b"attribute" => {
+                                if let Some((alias, method)) = self.rebound_selector(scope, f) {
+                                    self.rebound_modules
+                                        .entry(owner.to_owned())
+                                        .or_default()
+                                        .entry(alias.to_owned())
+                                        .or_default()
+                                        .insert(method.to_owned());
+                                }
+                                if let Some(object) = f.field(b"object").filter(|o| {
+                                    o.ty() == b"identifier"
+                                        && self.nested_bodies.contains_key(owner)
+                                }) {
+                                    self.receivers
+                                        .push((scope, self.text(object), object.start()));
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 b"assignment" | b"augmented_assignment" => {

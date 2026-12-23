@@ -274,3 +274,28 @@ fn escaped_postgres_do_calls() {
         );
     }
 }
+
+#[test]
+fn python_import_rebinds_parameter_only_after_import() {
+    let source = r#"import lib
+def real(lib):
+    lib.before()
+    import lib
+    lib.target()
+    lib = object()
+    lib.after()
+def fake(lib):
+    lib.target()
+    import lib
+"#;
+    only_real_calls_target(
+        "Python",
+        &[
+            (
+                "lib.py",
+                "def before(): pass\ndef target(): pass\ndef after(): pass\n",
+            ),
+            ("use.py", source),
+        ],
+    );
+}

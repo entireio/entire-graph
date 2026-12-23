@@ -567,7 +567,7 @@ impl<'a> Calls<'a> {
         let imports_enabled =
             from.language != "Python" || extension(&from.file_path).eq_ignore_ascii_case("py");
         for call in calls.iter().filter(|_| imports_enabled) {
-            if python::shadows_module(from, call.receiver) {
+            if self.shadows_module(from, call.receiver, call.method) {
                 continue;
             }
             let Some(binding) = self.bindings.get(call.receiver) else {

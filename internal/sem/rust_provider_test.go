@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -190,7 +191,131 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
 			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
+			if profile == ProfileSyntaxOnly {
+				assertRustSnapshotParity(t, repo, opts)
+				return
+			}
+			run := func(engine string) []byte {
+				return checkMainNestedCalls(t, repo, profile, engine, snapshotParityStream(t, repo, opts, engine))
+			}
+			compareSnapshotStreams(t, run("go"), run("rust"))
 		})
+	}
+}
+
+// Go scans nested definitions as part of their enclosing Python functions.
+// Check the exact extra records in the Go stream and their absence in Rust.
+// The shared records, including the actual inner calls, retain wire parity.
+func checkMainNestedCalls(t *testing.T, repo string, profile Profile, engine string, stream []byte) []byte {
+	t.Helper()
+	prefix := "local/" + filepath.Base(repo) + ":Python:"
+	notices := prefix + "notifications.py:"
+	constructor := func(from, class string, start, end int) RelationRecord {
+		r := RelationRecord{
+			RecordType: "relation", FromID: notices + from, ToID: notices + "class:" + class, Type: "CONSTRUCTS",
+			Confidence: 0.92, Reason: "direct call expression resolved to same-file symbol",
+			RelationScope: "file", Resolution: "exact", TargetKind: "symbol", WarningCodes: []string{},
+		}
+		if profile == ProfileFull {
+			r.Evidence = []Evidence{{Kind: "call_site", FilePath: "notifications.py", StartLine: start, EndLine: end, Detail: class}}
+		}
+		return r
+	}
+	extras := []RelationRecord{
+		constructor("function:outer", "Mailer", 74, 81),
+		constructor("method:Captured.invoke", "Other", 96, 100),
+		constructor("method:Separate.notify", "Other", 105, 108),
+	}
+	if profile == ProfileFull {
+		extras = append([]RelationRecord{{
+			RecordType: "relation", FromID: prefix + "nested.py:function:outer", ToID: prefix + "main.py:function:run", Type: "CALLS",
+			Confidence: 0.68, Reason: "direct call expression matched globally unique symbol name",
+			RelationScope: "workspace", Resolution: "name_only", TargetKind: "symbol", WarningCodes: []string{},
+			Evidence: []Evidence{{Kind: "call_site", FilePath: "nested.py", StartLine: 1, EndLine: 11, Detail: "run"}},
+		}}, extras...)
+	}
+	var rest bytes.Buffer
+	counts := map[string]int{}
+	total, matched := 0, 0
+	summarySeen := false
+	for line := range bytes.Lines(stream) {
+		var row struct {
+			RecordType string `json:"record_type"`
+			FromID     string `json:"from_id"`
+			Type       string `json:"type"`
+		}
+		if err := json.Unmarshal(line, &row); err != nil {
+			t.Fatal(err)
+		}
+		switch row.RecordType {
+		case "relation":
+			counts[row.Type]++
+			total++
+			index := slices.IndexFunc(extras, func(extra RelationRecord) bool { return row.Type == extra.Type && row.FromID == extra.FromID })
+			if index >= 0 {
+				want, err := json.Marshal(extras[index])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if engine != "go" || index != matched || !bytes.Equal(bytes.TrimSuffix(line, []byte("\n")), want) {
+					t.Fatalf("%s: unexpected enclosing call %s", engine, line)
+				}
+				matched++
+				continue
+			}
+		case "summary":
+			var summary SnapshotSummary
+			if err := json.Unmarshal(line, &summary); err != nil {
+				t.Fatal(err)
+			}
+			if summarySeen || summary.Stats.Relations != total || !maps.Equal(summary.Completeness.Relations, counts) {
+				t.Fatalf("%s: inconsistent summary for %d relations: %s", engine, total, line)
+			}
+			summarySeen = true
+			// Only adjust counts for records already matched byte for byte.
+			if engine == "go" {
+				for _, extra := range extras[:matched] {
+					summary.Stats.Relations--
+					summary.Completeness.Relations[extra.Type]--
+				}
+				if err := json.NewEncoder(&rest).Encode(summary); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+		}
+		rest.Write(line)
+	}
+	if !summarySeen || engine == "go" && matched != len(extras) {
+		t.Fatalf("%s: matched %d of %d enclosing calls, summary present %t", engine, matched, len(extras), summarySeen)
+	}
+	return rest.Bytes()
+}
+
+func snapshotParityStream(t *testing.T, repo string, opts ProviderSnapshotOptions, engine string) []byte {
+	t.Helper()
+	t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+	var b bytes.Buffer
+	if err := StreamSnapshot(t.Context(), repo, "test", opts, json.NewEncoder(&b).Encode); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func assertRustSnapshotParity(t *testing.T, repo string, opts ProviderSnapshotOptions) {
+	t.Helper()
+	compareSnapshotStreams(t, snapshotParityStream(t, repo, opts, "go"), snapshotParityStream(t, repo, opts, "rust"))
+}
+
+func compareSnapshotStreams(t *testing.T, want, got []byte) {
+	t.Helper()
+	if !bytes.Equal(want, got) {
+		i := 0
+		for i < min(len(want), len(got)) && want[i] == got[i] {
+			i++
+		}
+		t.Errorf("snapshot byte %d differs\nGo: %s\nRust: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
 	}
 }
 

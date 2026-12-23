@@ -22,6 +22,24 @@ hard link support. For a read-only installation, unpack the full archive.
 After an upgrade, older digest-named copies can be removed when those
 versions are no longer running.
 
+## Intentional call and import differences
+
+Rust filters call-like text in SQL comments and literals, C
+prototypes and unreachable statements, Clojure quoted and discarded forms,
+and PHP first-class callable references. TypeScript dynamic imports in text
+or comments produce no import edge. Rust also separates C# declarations on
+one line and respects Kotlin lambda parameters and Python import rebinding.
+
+In Python, Rust assigns a nested function's calls to that function. Decorators
+and default arguments still execute in the enclosing scope. In the
+`TestRustMixedLanguageWorkerOrder` fixture, Go emits three additional `CONSTRUCTS` edges in
+both fast and full profiles. They originate in `notifications.py` from
+`outer`, `Captured.invoke` and `Separate.notify`. Full mode also links
+`nested.py`'s `outer` to `main.py`'s `run` because the nested class declares a
+method named `run`. The test verifies the exact Go records, their absence in
+Rust and both raw summaries before comparing the remaining stream byte for
+byte. Syntax-only output still matches in full.
+
 ## Build and verify
 
 Use Go 1.27.5 or newer with CGO, stable Rust and Cargo, Python 3.9 or
