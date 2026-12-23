@@ -338,7 +338,13 @@ fn swift_requirement_is_not_a_concrete_implementation() {
 
 #[test]
 fn multiline_mixin_calls_the_factory() {
-    let inv=fixture("TypeScript","types.ts", "class Root {}\nfunction Log(Base) {\n  return class extends Base {};\n}\nfunction build() { return Log(Root); }\n");
+    let source = r#"class Root {}
+function Log(Base) {
+  return class extends Base {};
+}
+function build() { return Log(Root); }
+"#;
+    let inv = fixture("TypeScript", "types.ts", source);
     let calls = relations(&inv, &["CALLS", "CONSTRUCTS"]);
     assert!(calls.iter().any(|c| c == "build:CALLS:Log"), "{calls:?}");
     assert!(

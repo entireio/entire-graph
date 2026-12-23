@@ -32,7 +32,8 @@ fixture pins each engine’s complete output.
 
 The provider uses one identity revision for both engines. Revision 23
 invalidates existing snapshots and search caches so the Rust parser
-cannot reuse outdated symbol IDs.
+cannot reuse outdated symbol IDs. Revision numbers can skip values.
+The selected engine also forms part of the cache key.
 
 
 ## Build and verify
