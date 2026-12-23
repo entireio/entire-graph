@@ -502,7 +502,10 @@ impl<'a> Walker<'a> {
                             continue;
                         };
                         id = &f.id;
-                        if self.frames[scope].kind == Kind::Function && owner != id {
+                        if !owner.is_empty()
+                            && matches!(self.frames[scope].kind, Kind::Function | Kind::Class)
+                            && owner != id
+                        {
                             // Defaults and decorators run in the enclosing scope.
                             self.nested_bodies
                                 .insert(id.to_owned(), body.start()..body.end());

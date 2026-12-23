@@ -259,6 +259,9 @@ fn sql_do_language_body_calls_are_executable() {
 
 #[test]
 fn reachable_calls_in_nested_scopes() {
+    only_real_calls_target("C", &[("loop.c", "int target(void) { return 0; }\nvoid real(void) { goto live; return; while (target()) { live: ; } }\nvoid fake(void) { return; while(target()) {} }\n")]);
+    only_real_calls_target("C", &[("step.c", "int target(void) { return 0; }\nvoid real(void) { goto live; return; for (; 0; target()) { live: ; } }\nvoid fake(void) { goto live; return; for(target(); 0;) { live: ; } }\n")]);
+    only_real_calls_target("Python", &[("default.py", "def target(): pass\ndef real():\n    class Local:\n        def inner(self, x=target()): pass\n")]);
     only_real_calls_target("C", &[("live.c", "int target(void) { return 1; }\nint real(void) { goto live; return 0; { live: return target(); } }\n")]);
     only_real_calls_target("Kotlin", &[("App.kt", "class App {\n fun target() {}\n fun real() { val a: (() -> Unit) -> Unit = { target -> target() }; val b: (Int) -> Unit = { n -> target() }; b(1) }\n}\n")]);
     only_real_calls_target("Python", &[("local.py", "def target(): pass\ndef real():\n    class Local:\n        value = target()\ndef fake():\n    class Other:\n        def inner(self): pass\n")]);

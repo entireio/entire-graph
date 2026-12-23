@@ -29,14 +29,31 @@ pub(super) fn c_exclusions(root: Node) -> Vec<Range<usize>> {
                         // reachable suffix and still scan it for further returns.
                         let mut nested = vec![child];
                         let mut resume = child.end();
+                        let mut loops = Vec::new();
                         while let Some(n) = nested.pop() {
                             if matches!(n.ty(), b"labeled_statement" | b"case_statement") {
                                 resume = n.start();
                                 break;
                             }
+                            if matches!(n.ty(), b"while_statement" | b"for_statement") {
+                                loops.push(n);
+                            }
                             nested.extend(n.children().into_iter().rev());
                         }
-                        ranges.push(child.start()..resume);
+                        // A jump into a loop bypasses its initializer but
+                        // reaches the update and condition on the back edge.
+                        let mut start = child.start();
+                        for enclosing in loops.into_iter().filter(|n| n.end() > resume) {
+                            for field in [b"condition".as_slice(), b"update"] {
+                                if let Some(part) = enclosing.field(field) {
+                                    if part.start() >= start && part.end() <= resume {
+                                        ranges.push(start..part.start());
+                                        start = part.end();
+                                    }
+                                }
+                            }
+                        }
+                        ranges.push(start..resume);
                         if resume < child.end() {
                             dead = false;
                             todo.push(child);
