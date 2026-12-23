@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "9eb7f3a455bc",
+  "strategy": "manual-commit",
+  "branch": "codex/3454-risk-not-assessed",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/impact_paths.go",
+    "internal/cli/impact_text.go",
+    "internal/cli/neighbors.go",
+    "internal/cli/risk.go",
+    "internal/sem/search_store_context.go",
+    "internal/sem/test_path.go",
+    "rust/graph-core/src/edges/rust_tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/9e/b7f3a455bc/0/metadata.json",
+      "transcript": "/9e/b7f3a455bc/0/full.jsonl",
+      "compact_transcript": "/9e/b7f3a455bc/0/transcript.jsonl",
+      "content_hash": "/9e/b7f3a455bc/0/content_hash.txt",
+      "prompt": "/9e/b7f3a455bc/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 120,
+    "cache_creation_tokens": 155690,
+    "cache_read_tokens": 7078545,
+    "output_tokens": 46700,
+    "api_call_count": 60
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "5d4f08d17b5fd38b948b5f72b771de819403b996"
+  ]
+}
