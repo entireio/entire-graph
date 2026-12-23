@@ -199,8 +199,8 @@ fn graphql_constants_do_not_become_resolver_maps() {
     let parsed = parse(
         "user.resolvers.ts",
         "TypeScript",
-        b"const apiUrl = 'https://example.com';
-          export const Settings = { apiUrl, url: API_URL, now: Date.now };
+        b"import { apiUrl } from './config'; import urlBase from './urls';
+          export const Settings = { apiUrl, urlBase, url: API_URL, now: Date.now };
           export const User = { id: userResolvers.id };
           const resolvers = { Post: { author: getAuthor } };",
     );

@@ -368,10 +368,16 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
     // local binding, excluding type-only imports.
     pattern!(IMPORT, r"\bimport\s+\{([^{}]+)\}\s+from\b");
     pattern!(DEFAULT, r"\bimport\s+([\w$]+)\s+from\b");
+    // A value import alone may just supply configuration data.
+    pattern!(
+        CALLBACK_NAME,
+        r"^(?:(?:get|set|fetch|find|load|resolve|list|create|update|delete|read|is|has)[A-Z_]|[\w$]+(?:Resolver|Handler)$)"
+    );
     callables.extend(
         DEFAULT
             .captures_iter(src)
-            .filter_map(|m| m.get(1).map(|v| v.as_bytes())),
+            .filter_map(|m| m.get(1).map(|v| v.as_bytes()))
+            .filter(|name| CALLBACK_NAME.is_match(name)),
     );
     for group in IMPORT.captures_iter(src) {
         for item in group.get(1).unwrap().as_bytes().split(|&b| b == b',') {
@@ -379,7 +385,10 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
                 .split(|b| b.is_ascii_whitespace())
                 .filter(|s| !s.is_empty());
             if let Some(name) = words.next().filter(|s| *s != b"type") {
-                callables.insert(words.next_back().unwrap_or(name));
+                let local = words.next_back().unwrap_or(name);
+                if CALLBACK_NAME.is_match(name) || CALLBACK_NAME.is_match(local) {
+                    callables.insert(local);
+                }
             }
         }
     }

@@ -87,7 +87,7 @@ fn attributes(src: &str, offsets: &[usize], s: &Symbol, token: Option<&str>) -> 
     // controller prefix alone if the action supplies no route template.
     let mut bare_verb = false;
     annotation_lines(src, offsets, s, '[', |line| {
-        for c in re!(r#"\[(?i:(Route|HttpGet|HttpPost|HttpPut|HttpPatch|HttpDelete|HttpHead|HttpOptions))\b\s*(?:\(\s*(?:"([^"]*)"|'([^']*)'))?"#).captures_iter(line) {
+        for c in re!(r#"\[(?i:(Route|HttpGet|HttpPost|HttpPut|HttpPatch|HttpDelete|HttpHead|HttpOptions)(?:Attribute)?)\b\s*(?:\(\s*(?:"([^"]*)"|'([^']*)'))?"#).captures_iter(line) {
             let Some(template) = c.get(2).or_else(||c.get(3)) else {
                 bare_verb |= !c[1].eq_ignore_ascii_case("Route");
                 continue;

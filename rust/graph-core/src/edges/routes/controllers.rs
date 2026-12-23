@@ -449,6 +449,7 @@ mod tests {
     #[test]
     fn class_and_method_annotations_compose() {
         for (path,lang,source,want) in [
+            ("Task.cs","C#","[RouteAttribute(\"api/[controller]\")]\nclass TaskController {\n[HttpGetter(\"bad\")]\n[HttpGetAttribute(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task/{id}"]),
             ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet]\n[Route(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task/{id}"]),
             ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet]\npublic void read() {}\n}",vec!["/api/task"]),
             ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task/{id}"]),
