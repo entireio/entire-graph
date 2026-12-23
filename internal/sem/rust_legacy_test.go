@@ -8,7 +8,7 @@ import (
 )
 
 // These formats deliberately differ across engines. Exercise the same inputs
-// in all three profiles without weakening the shared provider parity corpus.
+// in all three profiles and check the evidence callers see in each snapshot.
 func TestCOBOLFortranEngines(t *testing.T) {
 	repo := t.TempDir()
 	for _, dir := range []string{"cobol", "fortran"} {
@@ -33,6 +33,9 @@ func TestCOBOLFortranEngines(t *testing.T) {
 					t.Fatal(err)
 				}
 				head := snap.Header
+				if head.InventoryOnlyLanguage("COBOL") != (engine == "go") {
+					t.Fatalf("%s: incorrect COBOL inventory status for engine %q", profile, engine)
+				}
 				if engine == "go" {
 					if len(snap.Files) != 1 || len(snap.Symbols) != 1 || snap.Symbols[0].Kind != "document" || snap.Symbols[0].Name != "check" ||
 						head.LanguageTiers["COBOL"] != "inventory-only" || len(head.PartialFailures) != 1 || head.PartialFailures[0].Code != "E_UNSUPPORTED_LANGUAGE" ||

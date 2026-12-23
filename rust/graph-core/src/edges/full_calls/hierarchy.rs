@@ -33,6 +33,14 @@ pub(super) fn last_segment(text: &str) -> &str {
         .unwrap_or("")
         .trim()
 }
+pub(in crate::edges) fn has_bases(file: &File) -> bool {
+    matches!(file.language.as_str(), "Python" | "TypeScript")
+        && file
+            .symbols
+            .iter()
+            .any(|s| is_type(s) && !bases(s).is_empty())
+}
+
 fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
     let mut out = vec![];
     let lang = symbol.language.as_str();
@@ -46,7 +54,11 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
                 let interface = lang == "C#"
                     && name.starts_with('I')
                     && name.as_bytes().get(1).is_some_and(u8::is_ascii_uppercase);
-                out.push((name.to_owned(), extends && !interface));
+                let spelling = item.trim().trim_end_matches('{').trim();
+                // Compare qualified names by component even when the source
+                // leaves whitespace around a dot, as in Java's Outer . Base.
+                let spelling = re!(r"\s*\.\s*").replace_all(spelling, ".").into_owned();
+                out.push((spelling, extends && !interface));
             }
         }
     };
@@ -55,7 +67,27 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
             let signature = strip_generics(&symbol.signature);
             if let Some(c) = re!(r"(?is)\bextends\b(.*?)(?:\bimplements\b|$)").captures(&signature)
             {
-                add(&c[1], true)
+                if lang == "TypeScript" && signature.starts_with("class extends ") {
+                    // An anonymous mixin extends its factory parameter. The
+                    // concrete base is known at the application site below.
+                    return out;
+                }
+                if lang == "TypeScript" && c[1].contains('(') && !c[1].contains(',') {
+                    // Each unary mixin application contributes a base.
+                    let mut tail = c[1].trim();
+                    while let Some((factory, arg)) = tail.split_once('(') {
+                        let Some(inner) = arg.strip_suffix(')') else {
+                            break;
+                        };
+                        add(factory, true);
+                        tail = inner.trim();
+                    }
+                    if !tail.contains(',') {
+                        add(tail, true);
+                    }
+                } else {
+                    add(&c[1], true)
+                }
             }
             if let Some(c) = re!(r"(?is)\bimplements\b(.*)$").captures(&signature) {
                 add(&c[1], false)
@@ -72,7 +104,7 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
                 add(&strip_generics(&c[1]), true)
             }
         }
-        _ => {}
+        _ => return nominal::bases(symbol),
     }
     out
 }
@@ -111,18 +143,152 @@ fn php_returns(source: &str) -> HashMap<&str, String> {
     let mut out = HashMap::new();
     for c in re!(r"(?s)/\*\*(.*?)\*/\s*(?:(?:abstract|final|public|protected|private|static)\s+)*function\s+&?([A-Za-z_]\w*)\s*\(").captures_iter(source) {
         let Some(tag)=re!(r"@return\s+([\\\w|]+)").captures(&c[1]) else{continue};
-        for ty in tag[1].split('|').map(last_segment){
+        for spelling in tag[1].split('|'){
+            let ty = last_segment(spelling);
             if !ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase) || matches!(ty.to_ascii_lowercase().as_str(),
                 "array"|"bool"|"boolean"|"callable"|"false"|"float"|"int"|"integer"|"iterable"|"mixed"|"never"|"null"|"object"|"resource"|"self"|"static"|"string"|"true"|"void"|"this"){continue}
-            out.entry(c.get(2).unwrap().as_str()).or_insert_with(||ty.into());
+            out.entry(c.get(2).unwrap().as_str()).or_insert_with(||spelling.into());
             break;
         }
     }
     out
 }
 impl<'a> Index<'a> {
-    pub(in crate::edges) fn new(inv: &'a Inventory, vue: &vue::Vue<'a>) -> Self {
+    // Namespace transitions use source offsets because C++ free-function
+    // symbols have unqualified names, including in reopened namespaces.
+    pub(super) fn cpp_namespace(&self, path: &str, offset: usize) -> &str {
+        let Some(scopes) = self.cpp_namespaces.get(path) else {
+            return "";
+        };
+        let count = scopes.partition_point(|(pos, _)| *pos <= offset);
+        scopes[..count].last().map_or("", |(_, name)| name)
+    }
+
+    // Resolve extern declarations from the translation unit and directly
+    // included local headers. A plain .h with just an extern may be C.
+    fn cpp_externs(&mut self, inv: &'a Inventory) {
+        fn record(vars: &mut HashMap<String, String>, key: String, ty: &str) {
+            let value = vars.entry(key).or_insert_with(|| ty.to_owned());
+            // Preserve ambiguity so it cannot fall back to an outer scope.
+            if value != ty {
+                value.clear();
+            }
+        }
+
+        let mut declared = HashMap::new();
+        let mut includes = Vec::new();
+        let tokens = re!(r"(?mx)
+            \bnamespace\b\s*((?:\w+(?:\s*::\s*\w+)*)?)\s*\{
+            |\bextern\s+(?:const\s+)?([A-Z]\w*)\s+[*&]?\s*(\w+)\s*;
+            |\bextern\s*\{
+            |^[\x20\t]*\#[\x20\t]*include\b
+            |[{}]");
+        'files: for file in inv
+            .files
+            .iter()
+            .filter(|f| matches!(f.language.as_str(), "C++" | "C"))
+        {
+            let source = String::from_utf8_lossy(&file.content);
+            if !source.contains("extern") && !source.contains("include") {
+                continue;
+            }
+            let masked = resolver::masked(&source);
+            let mut vars = HashMap::new();
+            let mut local_includes = Vec::new();
+            let mut scope = String::new();
+            let mut scopes = Vec::new();
+            let mut braces = Vec::new();
+            let mut local_depth = 0;
+            for c in tokens.captures_iter(&masked) {
+                let token = c.get(0).unwrap();
+                if let Some(namespace) = c.get(1) {
+                    // Bound cloned paths even for malformed deeply nested
+                    // input. Discard partial facts rather than leaking scope.
+                    let segment = if namespace.is_empty() {
+                        "<anonymous>"
+                    } else {
+                        namespace.as_str()
+                    };
+                    if braces.len() >= 64 || scope.len() + segment.len() + 2 > 1024 {
+                        continue 'files;
+                    }
+                    braces.push(Some(scope.len()));
+                    for part in segment.split("::") {
+                        scope.push_str(part.trim());
+                        scope.push_str("::");
+                    }
+                    scopes.push((token.end(), scope.clone()));
+                } else if token.as_str() == "{" {
+                    // Function and class bodies are not file-wide declarations.
+                    braces.push(None);
+                    local_depth += 1;
+                } else if token.as_str() == "}" {
+                    match braces.pop() {
+                        Some(Some(len)) if len < scope.len() => {
+                            scope.truncate(len);
+                            scopes.push((token.end(), scope.clone()));
+                        }
+                        Some(None) => local_depth -= 1,
+                        _ => {}
+                    }
+                } else if token.as_str().ends_with('{') {
+                    // A language linkage block does not introduce a scope.
+                    braces.push(Some(scope.len()));
+                } else if local_depth == 0 {
+                    if let Some(ty) = c.get(2) {
+                        record(&mut vars, format!("{scope}{}", &c[3]), ty.as_str());
+                    } else if file.language == "C++" {
+                        let line = source[token.start()..].lines().next().unwrap_or_default();
+                        if let Some(c) = re!(r#"^\s*#\s*include\s*[<"]([^>"]+)[>"]"#).captures(line)
+                        {
+                            local_includes.push((
+                                file.path.as_str(),
+                                scope.clone(),
+                                modules::clean(directory(&file.path), &c[1]),
+                                c[1].to_owned(),
+                            ));
+                        }
+                    }
+                }
+            }
+            includes.extend(local_includes);
+            if !vars.is_empty() {
+                declared.insert(file.path.as_str(), vars);
+            }
+            if !scopes.is_empty() {
+                self.cpp_namespaces.insert(&file.path, scopes);
+            }
+        }
+        for (path, scope, relative, root) in includes {
+            let Some(vars) = declared
+                .get(relative.as_str())
+                .or_else(|| declared.get(root.as_str()))
+            else {
+                continue;
+            };
+            let visible = self.properties.entry(path).or_default();
+            for (name, ty) in vars {
+                record(visible, format!("{scope}{name}"), ty);
+            }
+        }
+        for (path, vars) in declared {
+            let visible = self.properties.entry(path).or_default();
+            for (name, ty) in vars {
+                record(visible, name, &ty);
+            }
+        }
+    }
+
+    pub(in crate::edges) fn new<'b>(
+        inv: &'a Inventory,
+        vue: &vue::Vue<'a>,
+        modules: &modules::Modules<'a>,
+        failures: &mut Vec<Diagnostic>,
+        bindings: impl Fn(&str) -> Option<&'b imports::Bindings<'b>>,
+    ) -> Self {
+        let type_imports = &modules.type_imports;
         let mut index = Self::default();
+        index.cpp_externs(inv);
         let mut ambiguous = HashSet::new();
         let mut types: ByName<'a> = HashMap::new();
         let files = inv
@@ -130,6 +296,11 @@ impl<'a> Index<'a> {
             .iter()
             .filter(|f| f.language == "C++" || (f.language != "Go" && scans(&f.language)));
         for file in files.clone() {
+            if !file.skip {
+                index
+                    .declared
+                    .collect(file, inv.scope_timeout.as_ref(), failures);
+            }
             if file.language == "Swift" && !file.skip {
                 let (props, cases) = receivers::swift_annotations(file);
                 index.properties.insert(&file.path, props);
@@ -141,7 +312,7 @@ impl<'a> Index<'a> {
                     index.properties.insert(&file.path, properties);
                 }
             }
-            for s in &file.symbols {
+            for s in modules.workspace_symbols(file) {
                 if s.language == "Swift" && s.kind == "field" {
                     index.swift_fields.entry(&s.name).or_default().push(s);
                 }
@@ -227,6 +398,23 @@ impl<'a> Index<'a> {
                 Vec::new()
             };
             for from in file.symbols.iter().filter(|s| is_type(s)) {
+                // Count even unresolved bases: a missing mixin can change
+                // the method-resolution order of otherwise known classes.
+                if from.language == "Python"
+                    && from
+                        .signature
+                        .split_once('(')
+                        .and_then(|(_, tail)| tail.rsplit_once(')'))
+                        .is_some_and(|(bases, _)| {
+                            bases
+                                .split(',')
+                                .filter(|s| !s.trim().is_empty() && !s.contains('='))
+                                .nth(1)
+                                .is_some()
+                        })
+                {
+                    index.python_multiple_bases.insert(&from.id);
+                }
                 let confidence = if from.language == "C#" { 0.7 } else { 0.9 };
                 edges.extend(
                     bases(from)
@@ -234,19 +422,92 @@ impl<'a> Index<'a> {
                         .map(|(name, extends)| (from, name, extends, confidence)),
                 );
             }
-            for (from, name, extends, confidence) in edges {
-                let pool = types.get(name.as_str()).map_or(&[][..], Vec::as_slice);
-                let to = pool
-                    .iter()
-                    .copied()
-                    .find(|s| s.file_path == from.file_path)
-                    .filter(|s| s.id != from.id)
-                    .or_else(|| {
-                        pool.iter()
-                            .copied()
-                            .find(|s| compatible(&from.language, &s.language))
-                            .filter(|s| s.id != from.id)
-                    });
+            if edges.is_empty() {
+                continue;
+            }
+            let bindings = bindings(&file.path);
+            use crate::syntax::python_scopes::{self, Binding};
+            let source;
+            let scoped = if file.language == "Python"
+                && bindings.is_some_and(|map| {
+                    edges.iter().any(|(_, spelling, _, _)| {
+                        map.contains_key(spelling.split('.').next().unwrap())
+                    })
+                }) {
+                source = edge_source(file);
+                python_scopes::base_bindings(
+                    &source,
+                    &file.symbols,
+                    edges.iter().map(|(s, spelling, _, _)| {
+                        (s.relation_start(), spelling.split('.').next().unwrap())
+                    }),
+                )
+            } else {
+                Vec::new()
+            };
+            for (i, (from, spelling, extends, confidence)) in edges.into_iter().enumerate() {
+                let name = last_segment(&spelling).to_owned();
+                let mut leaf = last_segment(type_imports.lookup_name(file, Some(from), &spelling));
+                let root = spelling.split('.').next().unwrap();
+                let mut binding = bindings.and_then(|b| b.get(root));
+                let mut local = None;
+                let imported;
+                if file.language == "Python" && binding.is_some() {
+                    match scoped.get(i).copied().flatten() {
+                        Some(Binding::Import((member, module))) => {
+                            if root == spelling {
+                                leaf = member;
+                                imported = imports::Binding::python(module, member);
+                            } else {
+                                let sep = if module.ends_with('.') { "" } else { "." };
+                                imported =
+                                    imports::Binding::python(&format!("{module}{sep}{member}"), "");
+                            }
+                            binding = Some(&imported);
+                        }
+                        Some(Binding::Module(module)) if root != spelling => {
+                            let prefix = spelling.rsplit_once('.').unwrap().0;
+                            imported = imports::Binding::python(
+                                &format!("{module}{}", &prefix[root.len()..]),
+                                "",
+                            );
+                            binding = Some(&imported);
+                        }
+                        Some(Binding::Class(line)) => {
+                            local = Some(line);
+                            binding = None;
+                        }
+                        Some(_) => continue,
+                        None => binding = binding.filter(|b| b.python_top_level),
+                    }
+                }
+                let pool = types.get(leaf).map_or(&[][..], Vec::as_slice);
+                let candidates = pool.iter().copied().filter(|s| {
+                    s.id != from.id
+                        && compatible(&from.language, &s.language)
+                        && local.is_none_or(|line| {
+                            s.file_path == from.file_path && s.relation_start() == line
+                        })
+                });
+                let choice =
+                    type_imports.choose(file, Some(from), &spelling, binding, candidates.clone());
+                if matches!(choice, type_imports::Choice::Blocked)
+                    && candidates.clone().next().is_some()
+                {
+                    continue;
+                }
+                let to = choice.or_else(|| {
+                    candidates
+                        .clone()
+                        .find(|s| s.file_path == from.file_path)
+                        .or_else(|| candidates.into_iter().next())
+                });
+                let extends = extends
+                    && !(matches!(from.language.as_str(), "Swift" | "Kotlin" | "Scala")
+                        && !matches!(from.kind.as_str(), "interface" | "protocol" | "trait")
+                        && to.is_some_and(|t| {
+                            matches!(t.kind.as_str(), "protocol" | "interface" | "trait")
+                        }));
                 if let Some(to) = to {
                     if from.language != "Rust" {
                         if extends {
@@ -390,21 +651,30 @@ impl<'a> Index<'a> {
                 }) {
                     continue;
                 }
-                for name in names.get(1).unwrap().as_str().split(',').map(last_segment) {
+                for spelling in names.get(1).unwrap().as_str().split(',').map(str::trim) {
+                    let name = last_segment(spelling);
                     if name.is_empty() || !seen.insert(name) {
                         continue;
                     }
-                    let to = file
-                        .symbols
-                        .iter()
-                        .chain(calls.global.get(name).into_iter().flatten().copied())
-                        .chain(self.other_named.get(name).into_iter().flatten().copied())
-                        .find(|t| {
+                    let lookup =
+                        last_segment(calls.type_imports.lookup_name(file, Some(anchor), spelling));
+                    let candidates = calls
+                        .global
+                        .get(lookup)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .chain(self.other_named.get(lookup).into_iter().flatten().copied())
+                        .filter(|t| {
                             t.language == anchor.language
                                 && t.id != anchor.id
-                                && t.name == name
+                                && t.name == lookup
                                 && (is_type(t) || t.kind == "module")
                         });
+                    let to = calls
+                        .type_imports
+                        .choose(file, Some(anchor), spelling, None, candidates.clone())
+                        .or_else(|| candidates.min_by_key(|s| s.file_path != file.path));
                     let local = to.is_some_and(|t| t.file_path == file.path);
                     let mut r = Relation {
                         from_id: anchor.id.clone(),

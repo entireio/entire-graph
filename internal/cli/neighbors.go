@@ -515,7 +515,7 @@ func buildNeighborResponseFromReader(
 		response.Warnings = withValueReferenceDisclosure(response.Warnings, endpointForSymbol(focuses[0]))
 		response.Warnings = withInventoryMentionDisclosure(response.Warnings, snapshot, endpointForSymbol(focuses[0]), readSource)
 	}
-	finalizeNeighborEvidence(&response, focuses)
+	finalizeNeighborEvidence(&response, focuses, &snapshot.Header)
 	return response
 }
 
@@ -524,7 +524,7 @@ func buildNeighborResponseFromReader(
 // language the graph only inventories. It runs once, on the finished response, for the same
 // reason impact's twin does (see impact.go's "EVIDENCE STATE" note): text and JSON must never
 // disagree about how much this answer can be trusted.
-func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRecord) {
+func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRecord, header *sem.SnapshotHeader) {
 	states := make([]sem.EvidenceState, 0, len(response.Matches)*2)
 	for _, match := range response.Matches {
 		for _, edge := range match.Incoming {
@@ -536,7 +536,7 @@ func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRe
 	}
 	worst := sem.WorstEvidenceState(states...)
 	for _, focus := range focuses {
-		worst = sem.WorstEvidenceState(worst, sem.LanguageEvidenceState(focus.Language))
+		worst = sem.WorstEvidenceState(worst, header.LanguageEvidenceState(focus.Language))
 	}
 	response.EvidenceState = worst
 	if worst == sem.EvidenceRequiresVerification {

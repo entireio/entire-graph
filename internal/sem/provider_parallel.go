@@ -87,7 +87,8 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	// already captured for free while streaming its digest, when the source
 	// kept one, so it does not fall through to "unsupported" purely because
 	// of its size.
-	if !Supported(path) {
+	pathSpec, pathKnown := languageForPathWithEngine(path, func() bool { return forRust })
+	if !pathKnown {
 		if sc.readPrefix != nil {
 			if prefix, prefixOK := sc.readPrefix(path, shebangSniffLimit); prefixOK {
 				routedLanguage, routedLanguageOK = languageForShebang(prefix)
@@ -151,8 +152,25 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		} else {
 			over, isOversize = sc.oversizeAt(path)
 		}
-		if isOversize {
-			langSpec, langOK := languageForPath(path)
+		// Shared extensions require evidence even when we cannot parse the
+		// file. An unavailable prefix is a read failure, not a negative match.
+		prefixOK := true
+		if isOversize && sharedScriptExtension(path, pathSpec.language) {
+			prefix := over.Prefix
+			prefixOK = prefix != ""
+			if !prefixOK && sc.readPrefix != nil {
+				prefix, prefixOK = sc.readPrefix(path, shebangSniffLimit)
+				if stop() {
+					return result
+				}
+				prefixOK = prefixOK && prefix != ""
+			}
+			if prefixOK && !scriptPrefixMatches(path, pathSpec.language, prefix, over.Bytes) {
+				return result
+			}
+		}
+		if isOversize && prefixOK {
+			langSpec, langOK := pathSpec, pathKnown
 			if !langOK && routedLanguageOK {
 				langSpec, langOK = routedLanguage, true
 			} else if !langOK && over.Prefix != "" {
@@ -211,7 +229,10 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	if stop() {
 		return providerFileResult{index: index, path: path}
 	}
-	langSpec, ok := languageForContent(path, content)
+	langSpec, ok := pathSpec, pathKnown
+	if !ok {
+		langSpec, ok = languageForShebang(content)
+	}
 	if !ok {
 		result.failures = append(result.failures, PartialFailure{
 			Code:                 "E_UNSUPPORTED_LANGUAGE",
@@ -242,6 +263,9 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		result.hasPrecomputedImports = true
 	}
 	if maxParseBytes > 0 && len(contentBytes) > maxParseBytes {
+		if !scriptContentMatches(path, language, content) {
+			return result
+		}
 		result.language = language
 		result.file = &file
 		result.failures = append(result.failures, PartialFailure{
@@ -260,6 +284,10 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		result.source = content
 	}
 	if looksMinified(content) {
+		// Skipped files bypass content classification in the Rust companion.
+		if forRust && !scriptContentMatches(path, language, content) {
+			return providerFileResult{index: index, path: path}
+		}
 		result.language = language
 		result.file = &file
 		result.failures = append(result.failures, PartialFailure{

@@ -171,10 +171,16 @@ func TestImpactDocMentionsDoNotCrowdOutRealCallersUnderLimit(t *testing.T) {
 func TestImpactNonCodeMention(t *testing.T) {
 	t.Parallel()
 	languages := map[string]string{
-		"md":    "Markdown",
-		"go":    "Go",
-		"cobol": "COBOL",
+		"md":     "Markdown",
+		"go":     "Go",
+		"cobol":  "COBOL",
+		"svelte": "Svelte",
+		"astro":  "Astro",
+		"docker": "Dockerfile",
 	}
+	header := sem.SnapshotHeader{LanguageTiers: map[string]string{
+		"Svelte": "semantic", "Astro": "inventory-only", "Dockerfile": "inventory-only", "COBOL": "inventory-only",
+	}}
 	cases := []struct {
 		name       string
 		resolution string
@@ -187,7 +193,10 @@ func TestImpactNonCodeMention(t *testing.T) {
 		{name: "name_only on a recorded fixture", resolution: "name_only", path: "testdata/case.json", id: "md", want: true},
 		{name: "resolved on markdown is not a mention", resolution: "import_resolved", path: "DESIGN.md", id: "md", want: false},
 		{name: "name_only between source files is a real edge", resolution: "name_only", path: "src/a.go", id: "go", want: false},
-		{name: "name_only on an inventory-only language", resolution: "name_only", path: "src/legacy.cbl", id: "cobol", want: true},
+		{name: "name_only on an inventory-only language", resolution: "name_only", path: "src/legacy.cob", id: "cobol", want: true},
+		{name: "semantic component caller", resolution: "name_only", path: "Panel.svelte", id: "svelte", want: false},
+		{name: "inventory component mention", resolution: "name_only", path: "Page.astro", id: "astro", want: true},
+		{name: "Dockerfile retains its config edges", resolution: "name_only", path: "Dockerfile", id: "docker", want: false},
 		{name: "empty resolution is not a mention", resolution: "", path: "DESIGN.md", id: "md", want: false},
 	}
 	for _, testCase := range cases {
@@ -196,8 +205,8 @@ func TestImpactNonCodeMention(t *testing.T) {
 			t.Parallel()
 			got := impactNonCodeMention(
 				sem.RelationRecord{Resolution: testCase.resolution},
-				neighborEndpoint{ID: testCase.id, FilePath: testCase.path},
-				languages,
+				neighborEndpoint{ID: testCase.id, FilePath: testCase.path, Language: languages[testCase.id]},
+				&header,
 			)
 			if got != testCase.want {
 				t.Fatalf("impactNonCodeMention = %v, want %v", got, testCase.want)
@@ -231,11 +240,12 @@ func TestNonProgramTextPathAndInventoryOnlyLanguage(t *testing.T) {
 			t.Fatalf("%q should be program text", path)
 		}
 	}
-	if !sem.InventoryOnlyLanguage("COBOL") {
-		t.Fatalf("COBOL should be inventory-only")
+	var header sem.SnapshotHeader
+	if got, want := header.InventoryOnlyLanguage("COBOL"), !sem.RustEngineEnabled(); got != want {
+		t.Fatalf("COBOL inventory status without tiers = %t, want %t", got, want)
 	}
 	for _, language := range []string{"Go", "TypeScript", "Markdown", ""} {
-		if sem.InventoryOnlyLanguage(language) {
+		if header.InventoryOnlyLanguage(language) {
 			t.Fatalf("%q should not be inventory-only", language)
 		}
 	}

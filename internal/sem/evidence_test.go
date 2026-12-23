@@ -90,11 +90,26 @@ func TestWorstEvidenceState(t *testing.T) {
 // no relation extraction backing it at all.
 func TestLanguageEvidenceStateFlagsInventoryOnlyLanguages(t *testing.T) {
 	t.Parallel()
-	if got := LanguageEvidenceState("Forth"); got != EvidenceRequiresVerification {
+	var header SnapshotHeader
+	if got := header.LanguageEvidenceState("Forth"); got != EvidenceRequiresVerification {
 		t.Fatalf("LanguageEvidenceState(Forth) = %q, want %q", got, EvidenceRequiresVerification)
 	}
-	if got := LanguageEvidenceState("Go"); got != EvidenceConfirmed {
+	if got := header.LanguageEvidenceState("Go"); got != EvidenceConfirmed {
 		t.Fatalf("LanguageEvidenceState(Go) = %q, want %q", got, EvidenceConfirmed)
+	}
+}
+
+func TestLanguageEvidenceStatePreservesConfigCoverage(t *testing.T) {
+	t.Parallel()
+	languages := map[string]struct{}{
+		"Dockerfile": {}, "Make": {}, "JSON": {}, "TOML": {}, "XML": {},
+		"Kustomize": {}, "HTML": {}, "CSS": {}, "Markdown": {},
+	}
+	header := SnapshotHeader{LanguageTiers: languageTiers(languages)}
+	for language := range languages {
+		if got := header.LanguageEvidenceState(language); got != EvidenceConfirmed {
+			t.Errorf("%s tier %q has evidence %q, want %q", language, header.LanguageTiers[language], got, EvidenceConfirmed)
+		}
 	}
 }
 
