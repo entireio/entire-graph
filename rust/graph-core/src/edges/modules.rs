@@ -29,6 +29,7 @@ pub(super) fn local_export_lists(code: &str) -> impl Iterator<Item = &str> {
 pub struct Modules<'a> {
     local: structure::Index,
     declared: HashMap<(&'a str, &'a str), Option<usize>>,
+    pubspecs: HashMap<&'a str, &'a str>,
     inv: &'a Inventory,
     go: HashMap<String, usize>,
     packages_by_name: packages::Packages,
@@ -128,6 +129,7 @@ impl<'a> Modules<'a> {
         let mut this = Self {
             local: Default::default(),
             declared: HashMap::new(),
+            pubspecs: HashMap::new(),
             inv,
             go: HashMap::new(),
             packages_by_name: packages::Packages::new(inv),
@@ -200,6 +202,15 @@ impl<'a> Modules<'a> {
             }
         }
         for (path, content) in manifest_sources(inv) {
+            if path == "pubspec.yaml" || path.ends_with("/pubspec.yaml") {
+                // A nested pubspec starts a new package even if its name
+                // cannot be read. Never fall through to the parent's lib/.
+                let name = std::str::from_utf8(content).ok().and_then(|text| {
+                    re!(r#"(?m)^name:[ \t]*['"]?([a-zA-Z_][a-zA-Z_0-9]*)['"]?[ \t]*(?:#.*)?\r?$"#)
+                        .captures(text)?.get(1).map(|v|v.as_str())
+                }).unwrap_or("");
+                this.pubspecs.insert(directory(path), name);
+            }
             if path == "package.json" || path.ends_with("/package.json") {
                 if let Ok(mut v) = serde_json::from_slice::<Value>(content) {
                     if let Some(name) = v

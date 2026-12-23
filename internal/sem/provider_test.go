@@ -14597,7 +14597,11 @@ abstract mixin class BaseClient implements Client {
 	// Request must not be dropped by the JS-builtin ignore list in Dart, and the
 	// decoy Request in other_pkg/ must lose to the same-directory class.
 	r, ok := edges["CONSTRUCTS BaseClient._sendUnstreamed->Request"]
-	if !ok || r.Resolution != "package" {
+	wantResolution := "package"
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust" {
+		wantResolution = "import_resolved"
+	}
+	if !ok || r.Resolution != wantResolution {
 		t.Fatalf("missing/weak _sendUnstreamed->Request construction: %#v", edges)
 	}
 	if !strings.Contains(r.ToID, "lib/src/request.dart") {

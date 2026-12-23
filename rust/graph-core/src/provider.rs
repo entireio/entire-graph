@@ -146,7 +146,8 @@ pub(crate) fn run() -> io::Result<()> {
                 record_type: "file",
                 bytes: src.size,
                 content,
-                skip: src.skip || src.cached.is_some(),
+                skip: src.skip && src.cached.is_none(),
+                cached: src.cached.is_some(),
                 ..Default::default()
             });
         }
@@ -156,20 +157,12 @@ pub(crate) fn run() -> io::Result<()> {
     // parser was skipped. Diagnostics for cached parses stay with the host.
     for &index in &cached {
         let f = &mut inv.files[index];
-        f.skip = false;
         if f.language == "Vue" {
             let view = crate::fallback::vue::view(&f.content);
             f.content = view.script;
             f.script_sources = view.sources;
         }
         if !syntax_only {
-            // Private cached rows retain declarations but no syntax tree.
-            if matches!(
-                f.language.as_str(),
-                "Dart" | "Bash" | "Lua" | "Perl" | "Elixir"
-            ) {
-                f.module_sites = crate::parse(f).module_sites;
-            }
             crate::syntax::js_scopes::check_truncation(f);
             inv.failures.append(&mut f.failures);
         }

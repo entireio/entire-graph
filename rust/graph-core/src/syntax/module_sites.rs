@@ -1,12 +1,21 @@
 //! Collect static module references before the native tree is released.
 //! Byte ranges keep call ownership precise even on shared lines.
 use super::*;
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 #[derive(Debug, Default)]
 pub(crate) struct Sites {
     pub imports: Vec<Import>,
     pub calls: Vec<Call>,
+    pub locals: HashMap<String, Vec<Local>>,
+    pub clauses: HashMap<usize, usize>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Local {
+    pub scope: Range<usize>,
+    // Only a local function has a declaration we can link to.
+    pub function: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -22,6 +31,7 @@ pub(crate) struct Call {
     pub span: Range<usize>,
     pub line: usize,
     pub script: bool,
+    pub arity: Option<usize>,
 }
 
 fn literal(s: &str) -> Option<&str> {
@@ -32,9 +42,52 @@ fn literal(s: &str) -> Option<&str> {
     (!raw.is_empty() && !raw.contains(['$', '`', '\\', '\n', '"', '\''])).then_some(raw)
 }
 
+pub(super) fn masked(lang: Language, src: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    match lang {
+        Language::Bash => mask::bash(src).into(),
+        Language::Dart => mask::dart(src).into(),
+        _ => src.into(),
+    }
+}
+
+fn supported(lang: Language) -> bool {
+    matches!(
+        lang,
+        Language::Bash | Language::Dart | Language::Elixir | Language::Lua | Language::Perl
+    )
+}
+
+// Cache hits need only the syntax tree, not a second declaration walk,
+// symbol reconstruction or another round of signature hashing.
+pub(crate) fn rebuild(f: &mut File) -> Option<Box<Sites>> {
+    let (lang, grammar) = grammar_for(&f.language, &f.path, false, false)?;
+    if !supported(lang) {
+        return None;
+    }
+    let mut parser = Parser::new(grammar);
+    let Some(tree) = parser.parse(&masked(lang, &f.content)) else {
+        f.failures.push(diagnostic(
+            &f.path,
+            "E_PARSE_TIMEOUT",
+            "tree-sitter parse exceeded 5s while recovering module references".into(),
+        ));
+        return None;
+    };
+    collect(unsafe { ts_tree_root_node(tree.0) }, &f.content, lang)
+}
+
+fn elixir_arity(call: Node) -> usize {
+    call.child(b"arguments").map_or(0, |args| {
+        args.children()
+            .iter()
+            .filter(|n| n.ty() != b"comment")
+            .count()
+    })
+}
+
 pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Sites>> {
     use Language::*;
-    if !matches!(lang, Bash | Dart | Elixir | Lua | Perl) {
+    if !supported(lang) {
         return None;
     }
     let src = std::str::from_utf8(src).ok()?;
@@ -45,8 +98,19 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
         if depth >= LIMIT {
             continue;
         }
-        let scope_end = match n.ty() {
-            b"do_block" | b"function_body" | b"function_definition" => n.end(),
+        let scope_end = match (lang, n.ty()) {
+            (Dart, node) if node.ends_with(b"_signature") => n
+                .sibling(true)
+                .or_else(|| parent.sibling(true))
+                .filter(|s| s.ty() == b"function_body")
+                .map_or(n.end(), Node::end),
+            (Dart, b"block" | b"function_expression" | b"type_alias")
+            | (
+                Lua,
+                b"do_statement" | b"if_statement" | b"while_statement" | b"for_statement"
+                | b"repeat_statement",
+            ) => n.end(),
+            (_, b"do_block" | b"function_body" | b"function_definition") => n.end(),
             _ => end,
         };
         stack.extend(
@@ -59,7 +123,11 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             sites.imports.push(Import {
                 spec: spec.to_owned(),
                 alias: alias.to_owned(),
-                scope: n.start()..end,
+                scope: if lang == Lua && parent.ty() == b"variable_declaration" {
+                    parent.end()
+                } else {
+                    n.start()
+                }..end,
             });
         };
         let mut call = |name: String, span: Range<usize>, script: bool| {
@@ -68,9 +136,36 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 span,
                 line: unsafe { ts_node_start_point(n).row as usize + 1 },
                 script,
+                arity: (lang == Elixir).then(|| elixir_arity(n)),
             });
         };
         match (lang, n.ty()) {
+            (Dart, b"formal_parameter" | b"initialized_variable_definition") => {
+                if let Some(id) = n.field(b"name") {
+                    sites
+                        .locals
+                        .entry(text(id).into())
+                        .or_default()
+                        .push(Local {
+                            scope: n.end()..end,
+                            function: None,
+                        });
+                }
+            }
+            (Dart, b"local_function_declaration") => {
+                if let Some(head) = n.find(&[b"function_signature"]) {
+                    if let Some(id) = head.field(b"name") {
+                        sites
+                            .locals
+                            .entry(text(id).into())
+                            .or_default()
+                            .push(Local {
+                                scope: n.start()..end,
+                                function: Some(head.start()),
+                            });
+                    }
+                }
+            }
             (Dart, b"import_specification") => {
                 if let Some(spec) = n.find(&[b"string_literal"]).map(text).and_then(literal) {
                     import(spec, n.child(b"identifier").map_or("", text));
@@ -122,6 +217,13 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                             false,
                         );
                     }
+                } else if matches!(text(target), "def" | "defp") {
+                    if let Some(head) = n
+                        .child(b"arguments")
+                        .and_then(|args| args.children().first().copied())
+                    {
+                        sites.clauses.insert(n.start(), elixir_arity(head));
+                    }
                 } else if matches!(text(target), "alias" | "import" | "require" | "use") {
                     let Some(args) = n.child(b"arguments") else {
                         continue;
@@ -131,11 +233,20 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     };
                     let alias = args
                         .child(b"keywords")
-                        .and_then(|k| k.child(b"pair"))
-                        .filter(|p| p.field(b"key").is_some_and(|k| text(k).trim() == "as:"))
+                        .and_then(|k| {
+                            k.children()
+                                .into_iter()
+                                .find(|p| p.field(b"key").is_some_and(|k| text(k).trim() == "as:"))
+                        })
                         .and_then(|p| p.field(b"value"))
                         .map(text)
-                        .unwrap_or_else(|| module.rsplit('.').next().unwrap());
+                        .unwrap_or_else(|| {
+                            if text(target) == "alias" {
+                                module.rsplit('.').next().unwrap()
+                            } else {
+                                ""
+                            }
+                        });
                     import(module, alias);
                 }
             }
@@ -161,6 +272,23 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         package.start()..member.end(),
                         false,
                     );
+                }
+            }
+            (Lua, b"parameter_list" | b"variable_declarator") => {
+                let scope = if n.ty() == b"parameter_list" {
+                    n.end()..parent.end()
+                } else {
+                    parent.end()..end
+                };
+                for name in n.children().into_iter().filter(|c| c.ty() == b"identifier") {
+                    sites
+                        .locals
+                        .entry(text(name).into())
+                        .or_default()
+                        .push(Local {
+                            scope: scope.clone(),
+                            function: None,
+                        });
                 }
             }
             (Lua, b"function_call") => {

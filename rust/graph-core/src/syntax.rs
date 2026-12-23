@@ -475,14 +475,14 @@ pub fn supports(language: &str) -> bool {
 pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
     parse_source(path, language, src, false)
 }
-pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: bool) -> Parsed {
-    if language == "Groovy" {
-        return groovy::parse(path, src);
-    }
-    let flow = language == "JavaScript" && flow::detected(src);
-    let tsx = path.to_ascii_lowercase().ends_with(".tsx");
-    let (lang, grammar) = unsafe {
-        match language {
+fn grammar_for(
+    language: &str,
+    path: &str,
+    flow: bool,
+    tsx: bool,
+) -> Option<(Language, *const c_void)> {
+    unsafe {
+        Some(match language {
             "Go" => (Language::Go, tree_sitter_go()),
             "TypeScript" => (
                 Language::TypeScript,
@@ -527,9 +527,19 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
             "Swift" => (Language::Swift, tree_sitter_swift()),
             "Zig" => (Language::Zig, tree_sitter_zig()),
             "Zsh" => (Language::Zsh, tree_sitter_zsh()),
-            _ => unreachable!("unexpected language {language}"),
-        }
-    };
+            _ => return None,
+        })
+    }
+}
+
+pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: bool) -> Parsed {
+    if language == "Groovy" {
+        return groovy::parse(path, src);
+    }
+    let flow = language == "JavaScript" && flow::detected(src);
+    let tsx = path.to_ascii_lowercase().ends_with(".tsx");
+    let (lang, grammar) = grammar_for(language, path, flow, tsx)
+        .unwrap_or_else(|| unreachable!("unexpected language {language}"));
     if lang == Language::Sql {
         let (masked, mut ddl, invalid_hint) = sql::prepare(src);
         let mut parsed = parse_masked(path, src, masked.into(), lang, grammar, 0, inline_vue);
@@ -548,10 +558,8 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
     }
     let masked = match lang {
         Language::TypeScript => std::borrow::Cow::Owned(mask::typescript(src, tsx)),
-        Language::Bash => std::borrow::Cow::Owned(mask::bash(src)),
         Language::Zsh => std::borrow::Cow::Owned(mask::zsh(src)),
         Language::Java => std::borrow::Cow::Owned(mask::java(src)),
-        Language::Dart => std::borrow::Cow::Owned(mask::dart(src)),
         Language::FSharp => std::borrow::Cow::Owned(mask::fsharp(src)),
         Language::CSharp => std::borrow::Cow::Owned(mask::csharp(src)),
         Language::Kotlin => std::borrow::Cow::Owned(mask::kotlin(src, path.ends_with(".kts"))),
@@ -562,7 +570,7 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
         Language::JavaScript if flow => std::borrow::Cow::Owned(flow::mask(src)),
         Language::Rust => std::borrow::Cow::Owned(mask::rust(src)),
         Language::ObjectiveC => std::borrow::Cow::Owned(mask::objc(src)),
-        _ => std::borrow::Cow::Borrowed(src),
+        _ => module_sites::masked(lang, src),
     };
     parse_masked(path, src, masked, lang, grammar, 0, inline_vue)
 }

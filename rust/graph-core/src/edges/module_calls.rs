@@ -16,6 +16,26 @@ impl Modules<'_> {
         }
         match lang {
             "Perl" | "Elixir" => self.declared.get(&(lang, spec)).copied().flatten(),
+            "Dart" if spec.starts_with("package:") => {
+                let (name, file) = spec.strip_prefix("package:")?.split_once('/')?;
+                if name.is_empty() || file.split('/').any(|c| matches!(c, "" | "." | "..")) {
+                    return None;
+                }
+                let mut root = directory(&f.path);
+                loop {
+                    if let Some(package) = self.pubspecs.get(root) {
+                        return if *package == name {
+                            local(&clean(root, &format!("lib/{file}")))
+                        } else {
+                            None
+                        };
+                    }
+                    if root.is_empty() {
+                        return None;
+                    }
+                    root = directory(root);
+                }
+            }
             "Dart" if !spec.contains(':') => relative(spec),
             "Bash" => relative(spec).or_else(|| local(&clean("", spec))),
             "Lua" => {
@@ -96,7 +116,16 @@ impl Modules<'_> {
             let (first, rest) = name.split_once('.').unwrap_or((name, ""));
             let alias = visible.clone().rev().find(|i| i.alias == first);
             let mut selected = vec![];
-            let qualified;
+            let shadow = sites
+                .locals
+                .get(first)
+                .filter(|_| alias.is_some() || (lang == "Dart" && rest.is_empty()))
+                .and_then(|declarations| {
+                    declarations.iter().rev().find(|local| {
+                        local.scope.contains(&at)
+                            && alias.is_none_or(|import| local.scope.start > import.scope.start)
+                    })
+                });
             let member = if lang == "Bash" {
                 name.as_str()
             } else {
@@ -109,20 +138,48 @@ impl Modules<'_> {
                 .copied()
                 .filter(|s| s.language == lang && !s.local);
             match lang {
+                "Lua" | "Dart" if shadow.is_some() => {
+                    // A parameter or local value has no static target. Suppress
+                    // bare-name fallback for it, but keep a nested function.
+                    if let Some(pos) = shadow.and_then(|s| s.function).filter(|_| rest.is_empty()) {
+                        selected.extend(
+                            candidates
+                                .filter(|s| s.file_path == f.path && s.source_start_byte == pos),
+                        );
+                    }
+                }
                 "Perl" | "Elixir" => {
                     let expected = if let Some(i) = alias {
                         format!("{}.{rest}", i.spec)
                     } else {
                         name.to_owned()
                     };
-                    qualified = true;
                     selected.extend(candidates.filter(|s| {
                         s.qualified_name == expected && !s.signature.starts_with("defp ")
                     }));
+                    if lang == "Elixir" && selected.len() > 1 {
+                        let first = selected[0];
+                        // Multiple clauses of one module/function/arity form
+                        // a single callable. Use its first source declaration.
+                        if selected.iter().all(|s| {
+                            s.file_path == first.file_path && s.container_id == first.container_id
+                        }) {
+                            let target = self
+                                .local
+                                .file(&first.file_path)
+                                .and_then(|i| self.inv.files[i].module_sites.as_deref());
+                            if let Some(target) = target {
+                                selected.retain(|s| {
+                                    target.clauses.get(&s.source_start_byte) == call.arity.as_ref()
+                                });
+                                selected.sort_by_key(|s| s.source_start_byte);
+                                selected.truncate(1);
+                            }
+                        }
+                    }
                 }
                 "Lua" => {
                     let Some(i) = alias else { continue };
-                    qualified = true;
                     if let Some(target) = self.module_file(f, &i.spec) {
                         selected.extend(candidates.filter(|s| s.file_path == self.path(target)));
                     }
@@ -132,8 +189,26 @@ impl Modules<'_> {
                     if lang == "Dart" && expected.starts_with('_') {
                         continue;
                     }
-                    let candidates = candidates.filter(|s| s.qualified_name == expected);
-                    if alias.is_none() {
+                    if lang == "Dart" && rest.is_empty() {
+                        if let Some(owner) = enclosing
+                            .last()
+                            .filter(|s| s.kind == "method" && !s.container_id.is_empty())
+                        {
+                            selected.extend(candidates.clone().filter(|s| {
+                                s.kind == "method"
+                                    && s.container_id == owner.container_id
+                                    && !s
+                                        .qualified_name
+                                        .rsplit_once('.')
+                                        .is_some_and(|(class, name)| class == name)
+                            }));
+                        }
+                    }
+                    let candidates = candidates.filter(|s| {
+                        s.qualified_name == expected
+                            && (lang != "Dart" || s.kind != "function" || s.container_id.is_empty())
+                    });
+                    if selected.is_empty() && alias.is_none() {
                         // A Dart default constructor and its class have the
                         // same short name. Only the class denotes construction.
                         selected.extend(candidates.clone().filter(|s| s.file_path == f.path));
@@ -151,12 +226,14 @@ impl Modules<'_> {
                             }
                         }
                     }
-                    qualified = alias.is_some();
                 }
                 _ => continue,
             }
             selected.dedup_by_key(|s| s.id.as_str());
-            if selected.is_empty() && !qualified {
+            // Unresolved or ambiguous calls remain available to the
+            // generic and receiver passes. Local values intentionally
+            // block their fallback to a same-named imported function.
+            if selected.len() != 1 && shadow.is_none() {
                 continue;
             }
             // Consume only the callee spelling. The generic scan must still
@@ -174,14 +251,6 @@ impl Modules<'_> {
                 let mut edge = relation();
                 if is_type(to) {
                     edge.kind = "CONSTRUCTS".into();
-                    if lang == "Dart"
-                        && alias.is_none()
-                        && directory(&to.file_path) == directory(&f.path)
-                    {
-                        edge.resolution = "package".into();
-                        edge.reason =
-                            "direct call expression resolved to same-directory symbol".into();
-                    }
                 }
                 if to.file_path == f.path {
                     edge.confidence = 0.92;
@@ -259,24 +328,11 @@ mod tests {
         ];
         for (language, caller, source, target, definition, decoy, other, callee) in cases {
             for full in [false, true] {
-                let mut inv = Inventory {
+                let (inv, edges) = fixture(
+                    language,
                     full,
-                    key: "local/test".into(),
-                    ..Default::default()
-                };
-                for (path, content) in [(caller, source), (target, definition), (decoy, other)] {
-                    inv.files.push(File {
-                        path: path.into(),
-                        id: format!("file:{path}"),
-                        language: language.into(),
-                        content: content.into(),
-                        ..Default::default()
-                    });
-                }
-                crate::populate_with_options(&mut inv, 1, false);
-                assert!(inv.failures.is_empty(), "{language}: {:?}", inv.failures);
-                let mut edges = Vec::new();
-                resolve(&inv, &mut |r| edges.push(r));
+                    &[(caller, source), (target, definition), (decoy, other)],
+                );
                 let symbol = |i: usize, name: &str| {
                     &inv.files[i]
                         .symbols
@@ -328,6 +384,228 @@ mod tests {
                     assert!(has("CALLS", caller, t, "import_resolved"))
                 }
             }
+        }
+    }
+
+    // Compare a cold parse with rebuilding sites in the worker pool. Leave
+    // declaration data intact on the second pass, as the provider does.
+    fn fixture(language: &str, full: bool, files: &[(&str, &str)]) -> (Inventory, Vec<Relation>) {
+        let mut inv = Inventory {
+            full,
+            key: "local/test".into(),
+            ..Default::default()
+        };
+        for &(path, content) in files {
+            inv.files.push(File {
+                path: path.into(),
+                id: format!("file:{path}"),
+                language: if path.ends_with(".yaml") {
+                    "YAML"
+                } else {
+                    language
+                }
+                .into(),
+                content: content.into(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 2, false);
+        assert!(inv.failures.is_empty(), "{language}: {:?}", inv.failures);
+        let mut edges = Vec::new();
+        resolve(&inv, &mut |r| edges.push(r));
+        for f in &mut inv.files {
+            f.module_sites = None;
+            f.cached = true;
+        }
+        crate::populate_with_options(&mut inv, 2, false);
+        let mut cached = Vec::new();
+        resolve(&inv, &mut |r| cached.push(r));
+        assert_eq!(
+            serde_json::to_string(&edges).unwrap(),
+            serde_json::to_string(&cached).unwrap()
+        );
+        (inv, edges)
+    }
+
+    #[test]
+    fn dart_self_package_imports_and_local_precedence() {
+        for full in [false, true] {
+            let (_, rows) = fixture(
+                "Dart",
+                full,
+                &[
+                    ("pubspec.yaml", "name: parent\n"),
+                    ("app/pubspec.yaml", "name: 'demo' # this package\n"),
+                    (
+                        "app/lib/main.dart",
+                        r#"import 'package:demo/tools.dart';
+import 'package:parent/tools.dart';
+class C { void ping() {} void run() { ping(); } }
+class Wrap {
+  Wrap();
+  static Wrap make() => Wrap();
+}
+void create() { Request(); }
+void shadow(Function ping) { ping(); }
+void nested() {
+  void ping() {}
+  ping();
+}
+void outer() { ping(); }
+"#,
+                    ),
+                    (
+                        "app/lib/tools.dart",
+                        "class Request { Request(); }\nvoid ping() {}\n",
+                    ),
+                    ("lib/tools.dart", "void ping() {}\n"),
+                ],
+            );
+            let has = |from: &str, to: &str, res: &str| {
+                rows.iter().any(|r| {
+                    r.from_id.ends_with(from) && r.to_id.ends_with(to) && r.resolution == res
+                })
+            };
+            assert!(has(
+                "file:app/lib/main.dart",
+                "file:app/lib/tools.dart",
+                "import_resolved"
+            ));
+            assert!(has(
+                "file:app/lib/main.dart",
+                "external:import:package:parent/tools.dart",
+                "name_only"
+            ));
+            assert!(has(":C.run", ":C.ping", "exact"));
+            assert!(!has(":C.ping", ":C.run", "exact"));
+            assert!(rows.iter().any(|r| r.kind == "CONSTRUCTS"
+                && r.from_id.ends_with(":Wrap.make")
+                && r.to_id.ends_with(":class:Wrap")));
+            assert!(has(":nested", "main.dart:function:ping", "exact"));
+            assert!(has(
+                ":outer",
+                "app/lib/tools.dart:function:ping",
+                "import_resolved"
+            ));
+            assert!(has(":create", ":class:Request", "import_resolved"));
+            assert!(!rows.iter().any(|r| r.kind == "CALLS"
+                && [":C.run", ":shadow", ":nested"]
+                    .iter()
+                    .any(|from| r.from_id.ends_with(from))
+                && r.to_id.contains("tools.dart")));
+        }
+    }
+
+    #[test]
+    fn lua_import_shadow_is_lexical() {
+        for full in [false, true] {
+            let (_, rows) = fixture(
+                "Lua",
+                full,
+                &[
+                    ("lib/tools.lua", "function M.ping() end\nreturn M\n"),
+                    (
+                        "main.lua",
+                        r#"local tools = require 'lib.tools'
+function by_arg(tools) tools.ping() end
+function by_local()
+  local tools = {}
+  tools.ping()
+end
+function ok() tools.ping() end
+"#,
+                    ),
+                ],
+            );
+            let callers = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS" && r.to_id.ends_with(":M.ping"))
+                .map(|r| r.from_id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(callers, ["local/test:Lua:main.lua:function:ok"]);
+        }
+    }
+
+    #[test]
+    fn elixir_directives_do_not_all_bind_aliases() {
+        for directive in [
+            "import Org.Tools, only: []",
+            "use Org.Tools",
+            "require Org.Tools",
+        ] {
+            let source =
+                format!("defmodule Client do\n {directive}\n def run(), do: Tools.ping()\nend\n");
+            let (_, rows) = fixture(
+                "Elixir",
+                true,
+                &[
+                    ("main.ex", &source),
+                    (
+                        "outer.ex",
+                        "defmodule Org.Tools do\n def ping(), do: 1\nend\n",
+                    ),
+                    ("tools.ex", "defmodule Tools do\n def ping(), do: 2\nend\n"),
+                ],
+            );
+            assert!(rows
+                .iter()
+                .any(|r| r.kind == "IMPORTS" && r.to_id == "file:outer.ex"));
+            let targets = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":Client.run"))
+                .map(|r| r.to_id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(targets, ["local/test:Elixir:tools.ex:method:Tools.ping"]);
+        }
+    }
+
+    #[test]
+    fn ambiguous_or_unknown_modules_leave_the_call_available_to_fallback() {
+        let (inv,_) = fixture("Elixir",true,&[
+            ("client.ex","defmodule Client do\n def run(), do: Other.ping()\n def next(), do: Missing.foo()\nend\n"),
+            ("a.ex","defmodule Other do\n def ping(), do: 1\nend\n"),
+            ("b.ex","defmodule Other do\n def ping(), do: 2\nend\n"),
+        ]);
+        let global = index(inv.files.iter().flat_map(|f| f.symbols.iter()));
+        let modules = Modules::new(&inv);
+        let client = &inv.files[0];
+        let source = std::str::from_utf8(&client.content).unwrap();
+        let direct = modules.module_calls(client, &global, source, &mut |_| {
+            panic!("no unique module should win")
+        });
+        assert_eq!(direct, source);
+    }
+
+    #[test]
+    fn elixir_aliases_resolve_clauses_by_arity_and_keep_nested_calls() {
+        let (inv,rows)=fixture("Elixir",true,&[
+            ("main.ex",r#"defmodule Client do
+  alias Org.Lib, warn: false, as: Util
+  defmodule Helper do
+    def go(), do: :ok
+  end
+  def nested(), do: Helper.go()
+  def run(), do: Util.ping(:a)
+  def zero(), do: Util.ping()
+end
+"#),
+            ("lib.ex","defmodule Org.Lib do\n def ping(), do: 0\n def ping(:a), do: 1\n def ping(:b), do: 2\nend\n"),
+        ]);
+        assert!(rows.iter().any(|r| r.kind == "CALLS"
+            && r.from_id.ends_with(":Client.nested")
+            && r.to_id.ends_with("Helper.go")));
+        for (name, line) in [(":Client.run", 3), (":Client.zero", 2)] {
+            let to = inv.files[1]
+                .symbols
+                .iter()
+                .find(|s| s.start_line == line)
+                .unwrap();
+            let targets = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(name))
+                .map(|r| r.to_id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(targets, [to.id.as_str()]);
         }
     }
 }

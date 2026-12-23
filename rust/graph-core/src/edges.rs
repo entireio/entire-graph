@@ -386,7 +386,7 @@ pub fn resolve_masked(
             {
                 continue;
             }
-            let range = if (js(&f.language) || f.language == "Julia")
+            let range = if (js(&f.language) || matches!(f.language.as_str(), "Julia" | "Dart"))
                 && from.source_start_byte < from.source_end_byte
                 && from.source_end_byte <= source.len()
             {
