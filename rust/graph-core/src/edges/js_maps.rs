@@ -112,6 +112,12 @@ struct Globs {
     exclude: bool,
 }
 
+// The include and exclude patterns of one config that are applied, and the
+// longest pattern; the rest are skipped and reported as
+// E_TSCONFIG_PATTERN_LIMIT.
+const MAX_PATTERNS: usize = 256;
+const MAX_PATTERN_BYTES: usize = 256;
+
 // Directories an include wildcard never enters.
 const IMPLICIT_EXCLUDES: [&str; 3] = ["node_modules", "bower_components", "jspm_packages"];
 
@@ -150,24 +156,37 @@ impl Globs {
             .any(|pattern| self.walk(pattern, &path))
     }
 
+    // matched[j] says whether the pattern segments from the current one on
+    // match path[j..]. Filling it from the last segment back decides each
+    // pair of pattern and path segment once, so repository patterns cannot
+    // make the match backtrack.
     fn walk(&self, pattern: &[String], path: &[&str]) -> bool {
-        match pattern.split_first() {
-            // An exclude also matches everything below what it names.
-            None => path.is_empty() || self.exclude,
-            Some((part, rest)) if part == "**" => (0..=path.len()).any(|n| {
-                // An include ** skips dotted and package directories.
-                (self.exclude
-                    || path[..n]
-                        .iter()
-                        .all(|d| !d.starts_with('.') && !IMPLICIT_EXCLUDES.contains(d)))
-                    && self.walk(rest, &path[n..])
-            }),
-            Some((part, rest)) => {
-                path.first()
-                    .is_some_and(|name| self.segment(part, name, path.len() == 1))
-                    && self.walk(rest, &path[1..])
+        let n = path.len();
+        // An exclude also matches everything below what it names.
+        let mut matched: Vec<bool> = (0..=n).map(|j| j == n || self.exclude).collect();
+        for part in pattern.iter().rev() {
+            let mut row = vec![false; n + 1];
+            if part == "**" {
+                // ** matches here or takes one more directory; an include
+                // ** skips dotted and package directories.
+                for j in (0..=n).rev() {
+                    step();
+                    row[j] = matched[j]
+                        || (j < n
+                            && row[j + 1]
+                            && (self.exclude
+                                || !(path[j].starts_with('.')
+                                    || IMPLICIT_EXCLUDES.contains(&path[j]))));
+                }
+            } else {
+                for j in 0..n {
+                    step();
+                    row[j] = matched[j + 1] && self.segment(part, path[j], j + 1 == n);
+                }
             }
+            matched = row;
         }
+        matched[0]
     }
 
     fn segment(&self, pattern: &str, name: &str, last: bool) -> bool {
@@ -197,38 +216,43 @@ impl Globs {
 
 // Matches one path segment. `star(i, leading)` says whether a * may consume
 // name[i], where `leading` marks a * that starts the pattern; a ? that starts
-// the pattern also needs it, as leading.
+// the pattern also needs it, as leading. matched[n] says whether the pattern
+// from the next character on matches name[n..], filled from the end of the
+// pattern back, so the work is the pattern length times the name length.
 fn wildcard(pattern: &[char], name: &[char], star: &dyn Fn(usize, bool) -> bool) -> bool {
-    fn go(
-        p: &[char],
-        at: usize,
-        n: usize,
-        name: &[char],
-        star: &dyn Fn(usize, bool) -> bool,
-    ) -> bool {
-        let leading = at == 0;
-        match p.get(at) {
-            None => n == name.len(),
-            Some('*') => {
-                // Only a leading * restricts its first character.
-                let mut i = n;
-                loop {
-                    if go(p, at + 1, i, name, star) {
-                        return true;
-                    }
-                    if i == name.len() || !star(i, leading && i == n) {
-                        return false;
-                    }
-                    i += 1;
-                }
-            }
-            Some('?') => {
-                n < name.len() && (!leading || star(n, true)) && go(p, at + 1, n + 1, name, star)
-            }
-            Some(c) => name.get(n) == Some(c) && go(p, at + 1, n + 1, name, star),
-        }
+    if !pattern.contains(&'*') && !pattern.contains(&'?') {
+        step();
+        return pattern == name;
     }
-    go(pattern, 0, 0, name, star)
+    let len = name.len();
+    let mut matched: Vec<bool> = (0..=len).map(|n| n == len).collect();
+    for (at, c) in pattern.iter().enumerate().rev() {
+        let leading = at == 0;
+        let mut row = vec![false; len + 1];
+        for n in (0..=len).rev() {
+            step();
+            row[n] = match c {
+                // A * matches here or takes name[n]. A leading * starts at
+                // the first character, and only that one is restricted.
+                '*' => matched[n] || (n < len && star(n, leading && n == 0) && row[n + 1]),
+                '?' => n < len && (!leading || star(n, true)) && matched[n + 1],
+                c => name.get(n) == Some(c) && matched[n + 1],
+            };
+        }
+        matched = row;
+    }
+    matched[0]
+}
+
+// Counts matcher steps, so tests can bound the work a pattern causes.
+#[cfg(test)]
+thread_local! {
+    static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn step() {
+    #[cfg(test)]
+    STEPS.with(|s| s.set(s.get() + 1));
 }
 
 impl Config {
@@ -329,6 +353,8 @@ fn targets<'c, 'a>(config: &'c Config, spec: &'a str) -> Option<(&'c str, &'c [S
 struct Loader<'a> {
     sources: HashMap<&'a str, &'a [u8]>,
     parsed: HashMap<String, Option<Result<Value, String>>>,
+    // Include and exclude patterns skipped over the limits, by config and key.
+    skipped: BTreeMap<(String, &'static str), usize>,
 }
 
 impl Loader<'_> {
@@ -389,11 +415,21 @@ impl Loader<'_> {
             ] {
                 if list.is_none() {
                     *list = cfg[key].as_array().map(|values| {
-                        values
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .filter_map(|s| pattern(dir, leaf_dir, s))
-                            .collect::<Vec<_>>()
+                        let mut kept = Vec::new();
+                        let mut skipped = 0;
+                        for s in values.iter().filter_map(Value::as_str) {
+                            if key != "files"
+                                && (kept.len() == MAX_PATTERNS || s.len() > MAX_PATTERN_BYTES)
+                            {
+                                skipped += 1;
+                                continue;
+                            }
+                            kept.extend(pattern(dir, leaf_dir, s));
+                        }
+                        if skipped > 0 {
+                            self.skipped.insert((path.clone(), key), skipped);
+                        }
+                        kept
                     });
                 }
             }
@@ -442,9 +478,12 @@ impl Loader<'_> {
                 stack.push(path);
             }
         }
+        config.include = globs(include.iter().flatten().map(String::as_str), false);
+        config.exclude = globs(exclude.iter().flatten().map(String::as_str), true);
         // A solution-style config lists no files of its own, counting the
-        // files and include it inherits; references are never inherited.
-        if no_files && include.is_none() {
+        // files and include it inherits, also when include is empty or holds
+        // only invalid patterns; references are never inherited.
+        if no_files && config.include.is_none() {
             let root = self.value(leaf).and_then(Result::ok).unwrap_or_default();
             let references = root["references"]
                 .as_array()
@@ -469,10 +508,8 @@ impl Loader<'_> {
         }
         // Without files or include, a config lists everything below it.
         if files.is_none() && include.is_none() {
-            include = Some(vec![clean(leaf_dir, "**/*")]);
+            config.include = globs(std::iter::once(clean(leaf_dir, "**/*").as_str()), false);
         }
-        config.include = globs(include.iter().flatten().map(String::as_str), false);
-        config.exclude = globs(exclude.iter().flatten().map(String::as_str), true);
         config.files = files.unwrap_or_default();
         // Resolve aliases only after the effective baseUrl is known.
         for (pat, (dir, targets)) in aliases {
@@ -517,6 +554,7 @@ impl Maps {
         let mut loader = Loader {
             sources: HashMap::new(),
             parsed: HashMap::new(),
+            skipped: BTreeMap::new(),
         };
         for (path, content) in super::modules::manifest_sources(inv) {
             loader.sources.entry(path).or_insert(content);
@@ -573,6 +611,16 @@ impl Maps {
                 ..Default::default()
             })
             .collect();
+        self.failures
+            .extend(loader.skipped.into_iter().map(|((path, key), skipped)| Diagnostic {
+                code: "E_TSCONFIG_PATTERN_LIMIT".into(),
+                severity: "warning".into(),
+                file_path: path,
+                effect_on_semantic_completeness: format!("{key} patterns over the limit in this TypeScript or JavaScript config were not applied; sources may be assigned to another project and resolve its aliases"),
+                effect_scope: "snapshot".into(),
+                detail: format!("{skipped} {key} patterns skipped: at most {MAX_PATTERNS} patterns of at most {MAX_PATTERN_BYTES} bytes are applied"),
+                ..Default::default()
+            }));
     }
 
     // Whether a broken referenced project lists the source is unknown, so it
@@ -1441,5 +1489,119 @@ mod tests {
             alias_target(&maps, "src/main.ts", "@/x").as_deref(),
             Some("src/x")
         );
+    }
+
+    // TypeScript treats a config with "files": [] that lists no sources and
+    // has references as a solution (tsserver's isSolution), so an empty or
+    // wholly invalid include, set or inherited, still defers to the
+    // referenced project; an include that lists sources does not.
+    #[test]
+    fn an_empty_include_still_makes_a_solution() {
+        let app = r#"{"include":["src"],"compilerOptions":{"paths":{"@/*":["./src/app/*"]}}}"#;
+        let refs = r#""files":[],"references":[{"path":"./tsconfig.app.json"}],"compilerOptions":{"paths":{"@/*":["./root/*"]}}"#;
+        for (root, base, expected) in [
+            (format!(r#"{{"include":[],{refs}}}"#), "{}", "src/app/x"),
+            (
+                format!(r#"{{"include":["src/**"],{refs}}}"#),
+                "{}",
+                "src/app/x",
+            ),
+            (
+                format!(r#"{{"extends":"./tsconfig.base.json",{refs}}}"#),
+                r#"{"include":[]}"#,
+                "src/app/x",
+            ),
+            // Controls: no include, and an include listing the source.
+            (format!(r#"{{{refs}}}"#), "{}", "src/app/x"),
+            (format!(r#"{{"include":["src"],{refs}}}"#), "{}", "root/x"),
+        ] {
+            let maps = Maps::new(&inventory(&[
+                ("tsconfig.json", root.as_str()),
+                ("tsconfig.base.json", base),
+                ("tsconfig.app.json", app),
+            ]));
+            assert_eq!(
+                alias_target(&maps, "src/main.ts", "@/x").as_deref(),
+                Some(expected),
+                "root {root}, base {base}"
+            );
+        }
+    }
+
+    fn steps(f: impl FnOnce() -> bool) -> (bool, usize) {
+        STEPS.with(|s| s.set(0));
+        let matched = f();
+        (matched, STEPS.with(|s| s.get()))
+    }
+
+    // Patterns come from repository files, so a hostile one must not make
+    // the matcher backtrack: the work stays within the pattern length times
+    // the path length.
+    #[test]
+    fn hostile_patterns_match_in_polynomial_steps() {
+        let stars = format!("src/{}b.ts", "*a".repeat(30));
+        let name = format!("src/{}.ts", "a".repeat(200));
+        let deep = format!("{}x.ts", "**/".repeat(20));
+        let path = format!("{}a.ts", "a/".repeat(60));
+        let stacked = format!("{}*a*a*a*a*a*a*a*a*b", "**/*a*/".repeat(10));
+        for (pattern, path) in [(&stars, &name), (&deep, &path), (&stacked, &path)] {
+            for exclude in [false, true] {
+                let globs = globs(std::iter::once(pattern.as_str()), exclude).unwrap();
+                let (matched, steps) = steps(|| globs.is_match(path));
+                assert!(!matched, "{pattern:?} against {path:?}");
+                let bound = (pattern.len() + 1) * (path.len() + 1);
+                assert!(steps <= bound, "{pattern:?}: {steps} steps, bound {bound}");
+            }
+        }
+        // The same patterns still match a path they describe.
+        let hit = format!("src/{}b.ts", "xa".repeat(30));
+        let globs = globs(std::iter::once(stars.as_str()), false).unwrap();
+        assert!(globs.is_match(&hit));
+        let globs = globs_of(&deep);
+        assert!(globs.is_match(&format!("{}x.ts", "d/".repeat(40))));
+    }
+
+    fn globs_of(pattern: &str) -> Globs {
+        globs(std::iter::once(pattern), false).unwrap()
+    }
+
+    // Patterns over the count or length limit are skipped and reported once
+    // for the config that sets them; the patterns within it still apply.
+    #[test]
+    fn patterns_over_the_limit_are_skipped_and_reported() {
+        let mut include: Vec<String> = (0..MAX_PATTERNS).map(|i| format!("pkg{i}")).collect();
+        include.push("late".to_owned());
+        include.insert(0, format!("{}/*.ts", "x".repeat(MAX_PATTERN_BYTES)));
+        let app = serde_json::json!({
+            "include": include,
+            "exclude": ["pkg1/skip.ts"],
+            "compilerOptions": {"paths": {"@/*": ["./app/*"]}},
+        })
+        .to_string();
+        let maps = Maps::new(&inventory(&[
+            (
+                "tsconfig.json",
+                r#"{"files":[],"references":[{"path":"./tsconfig.app.json"}]}"#,
+            ),
+            ("tsconfig.app.json", app.as_str()),
+        ]));
+        let failures: Vec<_> = maps
+            .failures
+            .iter()
+            .map(|f| (f.code.as_str(), f.file_path.as_str(), f.detail.as_str()))
+            .collect();
+        assert_eq!(
+            failures,
+            [(
+                "E_TSCONFIG_PATTERN_LIMIT",
+                "tsconfig.app.json",
+                "2 include patterns skipped: at most 256 patterns of at most 256 bytes are applied"
+            )]
+        );
+        let app = |path| alias_target(&maps, path, "@/x");
+        assert_eq!(app("pkg0/a.ts").as_deref(), Some("app/x"));
+        assert_eq!(app("pkg255/a.ts").as_deref(), Some("app/x"));
+        assert_eq!(app("pkg1/skip.ts"), None);
+        assert_eq!(app("late/a.ts"), None);
     }
 }

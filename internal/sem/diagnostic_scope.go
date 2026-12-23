@@ -67,6 +67,7 @@ var snapshotScopedDiagnosticCodes = map[string]bool{
 	repoIgnoreDisclosureCode:              true,
 	SearchStoreUnavailableCode:            true,
 	TSConfigParseCode:                     true,
+	TSConfigPatternLimitCode:              true,
 	"W_VALUE_REFERENCES_UNMODELLED":       true,
 	"W_WALK_MOUNT_SKIPPED":                true,
 	"W_WALK_UNREADABLE_DIRECTORY":         true,

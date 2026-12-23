@@ -246,6 +246,12 @@ auto-generated notes on
   config a source depends on that cannot be parsed is reported as an
   `E_TSCONFIG_PARSE` partial failure naming it, and its aliases are not used,
   including a referenced project in or above the source's folder.
+  A config with `"files": []` and an empty `include` is a solution config
+  too. Each config applies at most 256 `include` and 256 `exclude` patterns
+  of at most 256 bytes; the rest are skipped and reported as an
+  `E_TSCONFIG_PATTERN_LIMIT` partial failure naming the config, and matching
+  takes time proportional to pattern length times path length, so a crafted
+  pattern cannot stall indexing.
   These changes apply to the default Rust engine.
 
 - `diff A B` now compares the two revisions, as `--base A --head B` does.

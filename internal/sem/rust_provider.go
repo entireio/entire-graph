@@ -282,6 +282,11 @@ func mergeRustWarnings(cached, companion []ProviderWarning) []ProviderWarning {
 // with comments. Its aliases are lost for every source the config governs.
 const TSConfigParseCode = "E_TSCONFIG_PARSE"
 
+// TSConfigPatternLimitCode is the partial failure the Rust engine reports for
+// a tsconfig or jsconfig whose include or exclude patterns exceed the limits;
+// the patterns over them are not applied.
+const TSConfigPatternLimitCode = "E_TSCONFIG_PATTERN_LIMIT"
+
 type rustDiagnostics struct {
 	Failures []PartialFailure
 	Warnings []ProviderWarning
