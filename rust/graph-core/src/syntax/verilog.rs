@@ -161,13 +161,26 @@ pub(crate) fn parse(file: &File) -> Parsed {
             error = true;
             break;
         };
-        // Extern, DPI and pure virtual prototypes have no matching end keyword.
-        let qualifier = tokens[..i].iter().rev().map(|t| t.text).find(|word| {
-            !matches!(
-                *word,
-                "virtual" | "static" | "protected" | "local" | "forkjoin"
-            )
-        });
+        // Keep declaration modifiers in the source span. The preceding
+        // token still distinguishes a prototype from a definition.
+        let mut declaration = i;
+        while declaration > 0 {
+            let word = tokens[declaration - 1].text;
+            let modifier = match kind {
+                "task" | "function" => matches!(
+                    word,
+                    "virtual" | "static" | "protected" | "local" | "forkjoin"
+                ),
+                "class" => matches!(word, "virtual" | "interface"),
+                _ => false,
+            };
+            if !modifier {
+                break;
+            }
+            declaration -= 1;
+        }
+        let start = tokens[declaration];
+        let qualifier = tokens[..declaration].last().map(|t| t.text);
         // A DPI declaration may rename its C entry point before
         // 'function' or 'task'. A covergroup's with-function sample
         // clause also declares a signature without a definition.
@@ -286,6 +299,47 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["make", "get"]
         );
+    }
+
+    #[test]
+    fn method_qualifiers_are_part_of_the_signature_and_source_span() {
+        for (kind, ending) in [("function int f()", "endfunction"), ("task f()", "endtask")] {
+            let mut plain = None;
+            for modifiers in [
+                "",
+                "static ",
+                "virtual ",
+                "local ",
+                "protected ",
+                "protected\n  virtual ",
+            ] {
+                let src = format!("virtual class C;\n  {modifiers}{kind}; {ending}\nendclass");
+                let file = File {
+                    path: "methods.sv".into(),
+                    language: "SystemVerilog".into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                };
+                let parsed = parse(&file);
+                assert!(parsed.failures.is_empty(), "{parsed:?}");
+                assert_eq!(parsed.entities[0].signature, "virtual class C");
+                let f = &parsed.entities[1];
+                assert_eq!(f.name, "C.f");
+                assert_eq!(f.start_line, 2);
+                assert_eq!(f.name_line, if modifiers.contains('\n') { 3 } else { 2 });
+                assert_eq!(f.signature, normalize(&format!("{modifiers}{kind}")));
+                assert_eq!(
+                    &src[f.source_start_byte..f.source_end_byte],
+                    format!("{modifiers}{kind}; {ending}")
+                );
+                if let Some((ref body, ref fingerprint)) = plain {
+                    assert_ne!(body, &f.body_hash);
+                    assert_eq!(fingerprint, &f.fingerprint);
+                } else {
+                    plain = Some((f.body_hash.clone(), f.fingerprint.clone()));
+                }
+            }
+        }
     }
 
     #[test]
