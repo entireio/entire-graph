@@ -25,6 +25,7 @@ mod full_calls;
 mod full_go;
 mod haskell;
 mod julia;
+mod markdown;
 mod ocaml;
 pub(crate) mod services;
 pub(crate) mod signature;
@@ -164,6 +165,9 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    if inv.full {
+        markdown::resolve(inv, emit);
+    }
     let modules = modules::Modules::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);

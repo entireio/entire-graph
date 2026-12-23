@@ -43,6 +43,16 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
+// RustEngineEnabled reports whether Rust is available for file routing.
+// Release metadata is sufficient until an operation needs the worker.
+func RustEngineEnabled() bool {
+	if pinnedCompanionDigest() != nil {
+		return true
+	}
+	path, err := rustEnginePath()
+	return err == nil && path != ""
+}
+
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {

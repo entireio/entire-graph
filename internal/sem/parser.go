@@ -3919,6 +3919,9 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
+	if ext == ".mdx" && RustEngineEnabled() {
+		return treeSitterLanguages[".md"], true
+	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true
 	}
