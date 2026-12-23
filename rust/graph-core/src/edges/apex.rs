@@ -82,6 +82,17 @@ fn binding<'a>(t: &[Token<'a>], name: usize, body: usize) -> Option<&'a str> {
     allowed.then_some(if ty.ident() { ty.text } else { "" })
 }
 
+// Only "when Type name {" introduces a receiver. A single enum label,
+// a comma-separated list of labels and "when else" introduce none.
+fn when_pattern(t: &[Token<'_>], open: usize) -> Option<usize> {
+    let last = open.checked_sub(2)?;
+    if !t[last].ident() || !t[last + 1].ident() {
+        return None;
+    }
+    let keyword = type_start(t, last).checked_sub(1)?;
+    t[keyword].is("when").then_some(last + 1)
+}
+
 // Match each else with the closest unfinished if inside this body. Walk
 // control headers iteratively and remember nested loop boundaries so a
 // chain of unbraced loops does not rescan its entire tail at every level.
@@ -402,6 +413,20 @@ impl<'a> Index<'a> {
                 }
             } else if v.is("{") {
                 scopes.push((v.pair, changes.len()));
+                // Save the enclosing bindings before installing names implicit
+                // in this block. Even an unknown type hides the outer receiver.
+                let implicit = if from.kind == "property" && scopes.len() == 2 && t[i - 2].is("set")
+                {
+                    Some(("value", self.member_type(owner, &from.name).unwrap_or("")))
+                } else {
+                    when_pattern(t, i - 1)
+                        .map(|name| (t[name].text, self.type_at(owner, t, name - 1)))
+                };
+                if let Some((name, ty)) = implicit {
+                    let key = name.to_ascii_lowercase();
+                    let prev = bindings.insert(key.clone(), ty);
+                    changes.push((key, prev));
+                }
             }
             while scopes.last().is_some_and(|&(close, _)| close < i) {
                 let (_, base) = scopes.pop().unwrap();
@@ -819,6 +844,124 @@ mod tests {
             let end = statement_end(&t, 0, &mut HashMap::new());
             assert_eq!(t[end + 1].text, "after", "{stmt}");
         }
+    }
+
+    fn assert_scoped_calls(source: &str, expected: &[(usize, &str)]) {
+        let mut inv = Inventory::default();
+        for (path, text) in [
+            ("Other.cls", "class Other { void work() {} }"),
+            ("Worker.cls", "class Worker { void work() {} }"),
+            (
+                "Outer.cls",
+                "class Outer { class Worker { void work() {} } }",
+            ),
+            ("C.cls", source),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(inv.files.last().unwrap(), &mut |r| {
+                if r.kind == "CALLS" {
+                    let target = inv
+                        .files
+                        .iter()
+                        .flat_map(|f| &f.symbols)
+                        .find(|s| s.id == r.to_id)
+                        .unwrap();
+                    for site in r.evidence {
+                        calls.push((site.start_line, target.qualified_name.as_str()));
+                    }
+                }
+            });
+            calls.sort_unstable();
+            assert_eq!(calls, expected, "full={full}");
+        }
+    }
+
+    #[test]
+    fn typed_when_bindings_shadow_only_within_their_arm() {
+        assert_scoped_calls(
+            r#"class C {
+                Other w;
+                void run(SObject obj) {
+                    switch on obj {
+                        when Account w { w.work(); }
+                        WHEN outer.WORKER W {
+                            w?.work(); this.w.work();
+                            switch on obj {
+                                when Missing.Worker w { w.work(); }
+                                when Worker w { w.work(); }
+                                when else { w.work(); }
+                            }
+                            w.work();
+                        }
+                        when else { w.work(); }
+                    }
+                    w.work();
+                }
+                void byName(Worker w, SObject obj) {
+                    switch on obj { when Account W { w.work(); } }
+                    switch on mode { when W, OTHER { w.work(); } }
+                    w.work();
+                    switch on obj { when Account Worker { worker.work(); } }
+                }
+            }"#,
+            &[
+                (7, "Other.work"),
+                (7, "Outer.Worker.work"),
+                (10, "Worker.work"),
+                (11, "Outer.Worker.work"),
+                (13, "Outer.Worker.work"),
+                (15, "Other.work"),
+                (17, "Other.work"),
+                (21, "Worker.work"),
+                (22, "Worker.work"),
+            ],
+        );
+    }
+
+    #[test]
+    fn setter_value_is_typed_and_scoped_to_the_accessor() {
+        assert_scoped_calls(
+            r#"class C {
+                Other value;
+                String Text {
+                    get { value.work(); return ''; }
+                    set { value.work(); }
+                }
+                @AuraEnabled public Outer.Worker Current {
+                    private SET {
+                        VALUE?.work();
+                        { Worker value; value.work(); }
+                        switch on obj { when Account value { value.work(); } }
+                        value.work();
+                        this.VALUE.work();
+                    }
+                    get { value.work(); return null; }
+                }
+                List<Worker> Many { get; set { value.work(); } }
+                Missing.Worker Unknown { set { value.work(); } }
+                void run() { value.work(); }
+            }"#,
+            &[
+                (4, "Other.work"),
+                (9, "Outer.Worker.work"),
+                (10, "Worker.work"),
+                (12, "Outer.Worker.work"),
+                (13, "Other.work"),
+                (15, "Other.work"),
+                (19, "Other.work"),
+            ],
+        );
     }
 
     #[test]
