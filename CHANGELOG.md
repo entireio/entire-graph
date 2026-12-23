@@ -234,6 +234,15 @@ auto-generated notes on
 
 ### Fixed
 
+- Terraform `RESOURCE_DEPENDS_ON` edges stay inside the module directory
+  that declares their target. `var.cidr` in one module no longer binds to a
+  variable of the same name in another, and a resource reference no longer
+  binds to a resource declared in another module. `local.NAME` now resolves to
+  the `locals` block in the same module that declares `NAME`. A `module` block
+  with a local `./` or `../` source links its arguments to the child module's
+  variables, and `module.NAME.OUT` links to the child module's output. A name
+  declared twice in one module gets no edge.
+
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls
   to functions that share a method’s name and constructors captured by
