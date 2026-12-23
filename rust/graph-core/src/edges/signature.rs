@@ -127,16 +127,15 @@ fn compatible(from: &Symbol, to: &Symbol) -> bool {
 }
 fn qualified<'a, 'b>(
     sig: &'a str,
-    nested: bool,
     bindings: &'b imports::Bindings<'_>,
 ) -> HashMap<&'a str, Vec<&'a str>> {
     let mut result = HashMap::<_, Vec<_>>::new();
-    if (!nested && bindings.is_empty()) || !(sig.contains('.') || sig.contains("::")) {
+    if bindings.is_empty() || !(sig.contains('.') || sig.contains("::")) {
         return result;
     }
     for caps in re!(r"(?-u:\b)([A-Za-z_][A-Za-z0-9_]*)((?:[ \n\t\r\x0c]*(?:\.|::)[ \n\t\r\x0c]*[A-Za-z_][A-Za-z0-9_]*)+)").captures_iter(sig){
         let module=caps.get(1).unwrap().as_str();
-        if !nested && !bindings.contains_key(module){continue}
+        if !bindings.contains_key(module){continue}
         let name=caps.get(2).unwrap().as_str().rsplit(['.',':']).next().unwrap().trim();
         let word=|c:&u8|c.is_ascii_alphanumeric()||*c==b'_';
         let bare=sig.match_indices(name).any(|(i,_)|{
@@ -144,7 +143,7 @@ fn qualified<'a, 'b>(
             !prev.is_some_and(|c|word(c)||matches!(*c,b'.'|b':')) && !sig.as_bytes().get(i+name.len()).is_some_and(word)
         });
         if !bare {
-            let spelling = if nested || bindings.get(module).is_some_and(|b| b.module) { caps.get(0).unwrap().as_str() } else { module };
+            let spelling = if bindings.get(module).is_some_and(|b| b.module) { caps.get(0).unwrap().as_str() } else { module };
             result.entry(name).or_default().push(spelling);
         }
     }
@@ -279,12 +278,10 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         .map(|f| {
             let text = String::from_utf8_lossy(&f.content);
             let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
-            // A single module-level import still uses the ordinary file
-            // binding. Only scoped or competing imports need a lexical scan.
+            // Even one module-level import may be shadowed before a later
+            // annotation. Only walk files whose signatures mention a binding.
             let annotations = if f.language == "Python"
-                && bindings
-                    .values()
-                    .any(|b| b.raw.len() > 1 || !b.python_top_level)
+                && !bindings.is_empty()
                 && f.symbols.iter().any(|s| {
                     matches!(s.kind.as_str(), "function" | "method")
                         && (s.signature.contains(':') || s.signature.contains("->"))
@@ -316,27 +313,19 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 }
                 let test = pass == 2;
                 let apex = !test && s.language == "Apex";
-                let csharp = !test
-                    && f.language == "C#"
+                // Nested types in different positions can share a leaf.
+                // Keep their spelling through each parameter and return pass.
+                let nested = !test
+                    && matches!(f.language.as_str(), "C#" | "Java" | "Swift")
                     && (s.signature.contains('.') || s.signature.contains("::"));
                 let imports = annotations.get(&s.id);
                 let dotted =
-                    csharp || !test && imports.is_some_and(|m| m.keys().any(|k| k.contains('.')));
+                    nested || !test && imports.is_some_and(|m| m.keys().any(|k| k.contains('.')));
                 let php = !test && f.language == "PHP" && s.signature.contains('\\');
-                // Match both the qualified path and bare-name boundaries
-                // against the same spelling, including "Outer . Item".
-                let normalized;
                 let q = if test || apex || dotted || php {
                     HashMap::new()
                 } else {
-                    let nested = matches!(f.language.as_str(), "Java" | "Swift");
-                    let sig = if nested && s.signature.contains('.') {
-                        normalized = re!(r"\s*\.\s*").replace_all(&s.signature, ".");
-                        normalized.as_ref()
-                    } else {
-                        &s.signature
-                    };
-                    qualified(sig, nested, bindings)
+                    qualified(&s.signature, bindings)
                 };
                 let mut seen = HashSet::new();
                 let mut visit = |raw: &str, kind: &'static str, reason: &str| {
@@ -363,7 +352,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                     // Untracked Python paths still use leaf lookup. An import
                     // of bare Inner must not capture Outer.Inner.
-                    let untracked = dotted && !csharp && name != spelling && annotation.is_none();
+                    let untracked = dotted && !nested && name != spelling && annotation.is_none();
                     let qualified = if (dotted || php) && name != spelling && !untracked {
                         Some(std::slice::from_ref(&spelling))
                     } else {

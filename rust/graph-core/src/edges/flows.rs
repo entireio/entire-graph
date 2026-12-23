@@ -471,7 +471,7 @@ pub(super) fn scan(
     from: &Symbol,
     block: &str,
     scoped: impl Fn(&str) -> bool,
-    mut targets: impl FnMut(&str, &[usize]) -> Vec<Relation>,
+    mut targets: impl FnMut(&str, &[usize], &str) -> Vec<Relation>,
     emit: &mut dyn FnMut(Relation),
 ) {
     if !block.contains('(') {
@@ -492,19 +492,10 @@ pub(super) fn scan(
         if name == from.name {
             continue;
         }
-        // Screen each fact before looking up the cached target. A bare and
-        // a qualified call can forward different parameters under one name.
-        if from.language == "PHP"
-            && scoped(&name)
-            && !offsets
-                .iter()
-                .any(|&at| full_calls::php_bare_call(&text, at))
-        {
-            continue;
-        }
-        // Only scoped names can resolve to different targets at each call site.
-        if name != previous || (js(&from.language) && scoped(&name)) {
-            current = targets(&name, &offsets);
+        // PHP constructors and bare calls can share a name, so resolve each
+        // fact at its own offsets before combining evidence by target.
+        if name != previous || from.language == "PHP" || (js(&from.language) && scoped(&name)) {
+            current = targets(&name, &offsets, &text);
             previous = name
         }
         let forward = kind.ends_with("_forward_flow");
@@ -598,7 +589,7 @@ mod tests {
             &s,
             block,
             |_| false,
-            |name, _| {
+            |name, _, _| {
                 vec![Relation {
                     to_id: name.into(),
                     confidence: 0.9,
@@ -625,7 +616,7 @@ mod tests {
             &caller,
             block,
             |name| name == "run",
-            |_, offsets| {
+            |_, offsets, _| {
                 lookups.push(offsets.to_vec());
                 vec![]
             },
