@@ -17,6 +17,12 @@ pub(crate) fn supports(lang: &str) -> bool {
 // These extensions have non-script uses. Require a source marker in the
 // content before passing the candidate to snapshots, diffs or resolution.
 pub(crate) fn unclassified(path: &str, lang: &str, data: &[u8]) -> bool {
+    unclassified_input(path, lang, data, data.len())
+}
+
+// A retained prefix can end inside a license header. If no non-comment
+// line was available, keep the candidate for the oversized-file diagnostic.
+pub(crate) fn unclassified_input(path: &str, lang: &str, data: &[u8], size: usize) -> bool {
     let Some((_, ext)) = path.rsplit_once('.') else {
         return false;
     };
@@ -24,16 +30,31 @@ pub(crate) fn unclassified(path: &str, lang: &str, data: &[u8]) -> bool {
         "Common Lisp" if ext.eq_ignore_ascii_case("cl") => {
             // An OpenCL kernel also has parentheses, but its first source
             // line is a C declaration, directive or comment.
-            !String::from_utf8_lossy(data).trim_start_matches('\u{feff}').lines()
-                .map(str::trim).find(|line| !line.is_empty() && !line.starts_with(';'))
-                .is_some_and(|line| line.starts_with('(') || line.starts_with("#|")
-                  || line.starts_with("#+") || line.starts_with("#-"))
+            let source = String::from_utf8_lossy(data);
+            let first = source
+                .trim_start_matches('\u{feff}')
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with(';'));
+            first.map_or(data.len() == size, |line| {
+                !(line.starts_with('(')
+                    || line.starts_with("#|")
+                    || line.starts_with("#+")
+                    || line.starts_with("#-"))
+            })
         }
         "Robot Framework" if ext.eq_ignore_ascii_case("resource") => {
-            !re!(r"(?im)^[ \t]*\|?[ \t]*\*{3,}[ \t]*(?:settings?|variables?|keywords?|comments?|test cases?|tasks?)[ \t]*\*{3,}[ \t]*(?:\||#|\r?$)")
-            .is_match(String::from_utf8_lossy(data).trim_start_matches('\u{feff}'))
+            let source = String::from_utf8_lossy(data);
+            let source = source.trim_start_matches('\u{feff}');
+            let section = re!(r"(?im)^[ \t]*\|?[ \t]*\*{3,}[ \t]*(?:settings?|variables?|keywords?|comments?|test cases?|tasks?)[ \t]*\*{3,}[ \t]*(?:\||#|\r?$)").is_match(source);
+            !section
+                && (data.len() == size
+                    || source
+                        .lines()
+                        .map(str::trim)
+                        .any(|line| !line.is_empty() && !line.starts_with('#')))
         }
-        _ => false
+        _ => false,
     }
 }
 
@@ -59,6 +80,7 @@ struct Scan {
     defs: Vec<Declaration>,
     references: Vec<Reference>,
     imports: Vec<(String, usize)>,
+    resources: Vec<usize>, // Robot Resource entries in imports, excluding libraries
     aliases: HashMap<String, String>,
     error: Option<String>,
 }
@@ -244,7 +266,13 @@ impl<'a> Scope<'a> {
             } else if !owner.is_empty()
                 && !matches!((lang, owner), ("GDScript", "self") | ("DreamMaker", "src"))
             {
-                if key(lang, container) != key(lang, owner) {
+                if lang == "Robot Framework" {
+                    let base = s.file_path.rsplit('/').next().unwrap_or_default();
+                    let stem = base.rsplit_once('.').map_or(base, |p| p.0);
+                    if !linked || key(lang, stem) != key(lang, owner) {
+                        continue;
+                    }
+                } else if key(lang, container) != key(lang, owner) {
                     continue;
                 }
                 5
@@ -301,7 +329,31 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     }
     let files: HashMap<_, _> = inv.files.iter().map(|f| (f.path.as_str(), f)).collect();
     let mut index = HashMap::<(&str, String), Vec<&Symbol>>::new();
+    // Discover Resource links before resolving any callers. Reuse the scan in
+    // the emission pass so a shared resource is scanned once, in any file order.
+    let mut robot_scans = HashMap::new();
+    let mut links = HashMap::new();
     for file in scripts() {
+        if file.language == "Robot Framework" {
+            let path = file.path.as_str();
+            let parsed = scan(
+                path,
+                &file.language,
+                &String::from_utf8_lossy(&file.content),
+            );
+            let resources = parsed
+                .resources
+                .iter()
+                .filter_map(|&idx| {
+                    let target = import_path(path, &parsed.imports[idx].0)?;
+                    let resource = files.get(target.as_str())?;
+                    (resource.language == file.language && !resource.skip)
+                        .then_some(resource.path.as_str())
+                })
+                .collect();
+            links.insert(path, resources);
+            robot_scans.insert(path, parsed);
+        }
         for s in &file.symbols {
             if matches!(
                 s.kind.as_str(),
@@ -324,13 +376,19 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     }
     for file in scripts() {
         let lang = file.language.as_str();
-        let scan = scan(&file.path, lang, &String::from_utf8_lossy(&file.content));
+        let scan = robot_scans
+            .remove(file.path.as_str())
+            .unwrap_or_else(|| scan(&file.path, lang, &String::from_utf8_lossy(&file.content)));
         let local = |name: &str| files.get(import_path(&file.path, name)?.as_str()).copied();
-        let mut imported = HashSet::new();
+        let mut imported = if lang == "Robot Framework" && !scan.references.is_empty() {
+            robot::visible(&file.path, &links)
+        } else {
+            HashSet::new()
+        };
 
         for (name, line) in &scan.imports {
             let target = local(name);
-            if let Some(f) = target {
+            if let Some(f) = target.filter(|_| lang != "Robot Framework") {
                 imported.insert(f.path.as_str());
             }
             emit(import_edge(file, name, *line, target));
@@ -379,7 +437,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     .map(|idx| &scan.imports[idx].0)
                     .or_else(|| scan.aliases.get(&format!("{caller_owner}.{owner}")))
             } else {
-                scan.aliases.get(&key(lang, owner))
+                None
             };
             let target = if r.parent && name.ends_with(".gd") {
                 local(name).and_then(|f| f.symbols.iter().find(|s| s.kind == "class"))
@@ -711,5 +769,42 @@ func third():
         let names: Vec<_> = scan.defs.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["/obj", "/obj/child", "/obj.go"]);
         assert_eq!(scan.references.len(), 1);
+    }
+
+    #[test]
+    fn robot_resources_reexport_keywords_but_not_import_edges() {
+        let result = edges("Robot Framework", &[
+            ("suite.robot", "*** Settings ***\nResource    helpers/common.resource\n*** Test Cases ***\nCheck\n    Add Values\n    math.Subtract\n    Hidden\n    Shared"),
+            ("helpers/common.resource", "*** Settings ***\nResource    ${CURDIR}${/}math.resource\nLibrary    library.resource\n*** Keywords ***\nShared\n    No Operation"),
+            ("helpers/math.resource", "*** Settings ***\nResource    common.resource\n*** Keywords ***\nAdd Values\n    No Operation\nSubtract\n    No Operation\nShared\n    No Operation"),
+            ("helpers/library.resource", "*** Keywords ***\nHidden\n    No Operation"),
+        ]);
+        let edges: Vec<_> = result
+            .iter()
+            .map(|e| (e.0.as_str(), e.1.as_str(), e.2.as_str()))
+            .collect();
+        assert_eq!(
+            edges,
+            [
+                ("suite.robot", "IMPORTS", "helpers/common.resource"),
+                ("Check", "CALLS", "Add Values"),
+                ("Check", "CALLS", "Subtract"),
+                (
+                    "helpers/common.resource",
+                    "IMPORTS",
+                    "helpers/math.resource"
+                ),
+                (
+                    "helpers/common.resource",
+                    "IMPORTS",
+                    "helpers/library.resource"
+                ),
+                (
+                    "helpers/math.resource",
+                    "IMPORTS",
+                    "helpers/common.resource"
+                ),
+            ]
+        );
     }
 }

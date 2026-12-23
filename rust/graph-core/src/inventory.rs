@@ -127,7 +127,7 @@ struct Contents {
 }
 
 // Over-limit objects still contribute their file size and digest. Only their
-// first KiB is retained for shebang detection, never the entire blob.
+// first KiB is retained for language detection, never the entire blob.
 fn read_blob(r: &mut impl BufRead, oid: &str) -> io::Result<Contents> {
     let mut hdr = String::new();
     r.read_line(&mut hdr)?;
@@ -314,7 +314,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         }
         return;
     };
-    if crate::fallback::scripts::unclassified(path, language, &data) {
+    if crate::fallback::scripts::unclassified_input(path, language, &data, size) {
         return;
     }
     let language = classify_content(language, &data);
@@ -530,6 +530,8 @@ mod tests {
             ("other.resource", "<resources/>"),
             ("code.cl", "; comment\n(defun f () nil)"),
             ("suite.resource", "*** Keywords ***\n"),
+            ("license.cl", ";;; license continues beyond the prefix"),
+            ("license.resource", "# license continues beyond the prefix"),
         ] {
             include(
                 &mut inv,
@@ -541,7 +543,9 @@ mod tests {
                 },
             );
         }
-        assert_eq!(inv.files.len(), 2);
+        assert_eq!(inv.files.len(), 4);
+        assert_eq!(inv.files[2].path, "license.cl");
+        assert_eq!(inv.files[3].path, "license.resource");
         assert_eq!(inv.files[0].path, "code.cl");
         assert_eq!(inv.files[1].path, "suite.resource");
         for f in inv.files {

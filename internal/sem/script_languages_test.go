@@ -231,6 +231,8 @@ func TestScriptOversizeSharedExtensions(t *testing.T) {
 		"b.resource": "<resources/>\n",
 		"c.CL":       "\ufeff; a comment\r\n(defun f () nil)\r\n",
 		"d.resource": "| *** Keywords *** |\r\n",
+		"e.cl":       strings.Repeat(";;; license\n", 1024) + "(defun f () nil)\n",
+		"f.resource": strings.Repeat("# license\n", 1024) + "*** Keywords ***\n",
 	} {
 		writeFile(t, repo, path, prefix+strings.Repeat(" ", 2048))
 	}
@@ -241,7 +243,7 @@ func TestScriptOversizeSharedExtensions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(snap.Files) != 2 || snap.Files[0].Path != "c.CL" || snap.Files[1].Path != "d.resource" || len(snap.Header.PartialFailures) != 2 {
+		if len(snap.Files) != 4 || snap.Files[0].Path != "c.CL" || snap.Files[1].Path != "d.resource" || snap.Files[2].Path != "e.cl" || snap.Files[3].Path != "f.resource" || len(snap.Header.PartialFailures) != 4 {
 			t.Fatalf("worktree=%v files=%v failures=%v", worktree, snap.Files, snap.Header.PartialFailures)
 		}
 		for _, failure := range snap.Header.PartialFailures {
@@ -262,6 +264,29 @@ func TestScriptOversizePrefixReadError(t *testing.T) {
 		got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, "unknown.cl", true)
 		if got.file != nil || len(got.failures) != 1 || got.failures[0].Code != "E_FILE_READ" || got.failures[0].FilePath != "unknown.cl" {
 			t.Errorf("file=%v failures=%v", got.file, got.failures)
+		}
+	}
+}
+
+func TestScriptOversizeAvailableContent(t *testing.T) {
+	// When all bytes are available, use them even beyond the sniff limit.
+	for _, tc := range []struct {
+		path, source string
+		keep         bool
+	}{
+		{"test.cl", strings.Repeat(";;; license\n", 256) + "(defun f () nil)", true},
+		{"kernel.cl", strings.Repeat("; comment\n", 256) + "__kernel void f() {}", false},
+		{"test.resource", strings.Repeat("# license\n", 256) + "*** Keywords ***\n", true},
+		{"other.resource", strings.Repeat("# license\n", 256) + "<resources/>", false},
+	} {
+		sc := sourceContext{read: func(string) (string, bool) { return tc.source, true }}
+		got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, tc.path, true)
+		if tc.keep {
+			if got.file == nil || len(got.failures) != 1 || got.failures[0].Code != "E_FILE_TOO_LARGE" {
+				t.Errorf("%s: file=%v failures=%v", tc.path, got.file, got.failures)
+			}
+		} else if got.file != nil || len(got.failures) > 0 {
+			t.Errorf("%s: unexpectedly classified file=%v failures=%v", tc.path, got.file, got.failures)
 		}
 	}
 }

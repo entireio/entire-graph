@@ -36,10 +36,10 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         if section == "settings" {
             if first.eq_ignore_ascii_case("Resource") || first.eq_ignore_ascii_case("Library") {
                 if let Some(target) = cells.get(1).filter(|s| !s.is_empty()) {
-                    let path = target.trim_start_matches("${CURDIR}/").replace("${/}", "/");
-                    if let Some((stem, _)) = path.rsplit('/').next().unwrap().rsplit_once('.') {
-                        out.aliases
-                            .insert(key("Robot Framework", stem), path.clone());
+                    let expanded = target.replace("${/}", "/");
+                    let path = expanded.trim_start_matches("${CURDIR}/").to_owned();
+                    if first.eq_ignore_ascii_case("Resource") {
+                        out.resources.push(out.imports.len());
                     }
                     out.imports.push((path, line));
                 } else {
@@ -70,4 +70,24 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             out.call(caller, name, line);
         }
     }
+}
+
+// Only Resource settings re-export keywords. Traverse the direct graph instead
+// of copying imports into each caller or recursing through cycles.
+pub(super) fn visible<'a>(
+    source: &'a str,
+    links: &HashMap<&'a str, Vec<&'a str>>,
+) -> HashSet<&'a str> {
+    let mut visible = HashSet::new();
+    let mut pending = vec![source];
+    while let Some(path) = pending.pop() {
+        if let Some(targets) = links.get(path) {
+            for &target in targets {
+                if target != source && visible.insert(target) {
+                    pending.push(target);
+                }
+            }
+        }
+    }
+    visible
 }

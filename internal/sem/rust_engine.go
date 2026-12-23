@@ -104,6 +104,29 @@ func scriptContentMatches(path, language, content string) bool {
 	return false
 }
 
+// A bounded read ending in a comment may have stopped within a license
+// header. Keep the oversized-file diagnostic unless the available source
+// is sufficient to rule out the language.
+func scriptPrefixMatches(path, language, prefix string, size int64) bool {
+	if scriptContentMatches(path, language, prefix) {
+		return true
+	}
+	if int64(len(prefix)) >= size {
+		return false
+	}
+	comment := ";"
+	if language == "Robot Framework" {
+		comment = "#"
+	}
+	for line := range strings.Lines(strings.TrimLeft(prefix, "\ufeff")) {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, comment) {
+			return false
+		}
+	}
+	return true
+}
+
 var rustScriptRelations = map[string][]string{
 	"Common Lisp":     {"CALLS", "IMPORTS"},
 	"DreamMaker":      {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},

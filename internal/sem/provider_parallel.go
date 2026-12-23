@@ -165,7 +165,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 				}
 				prefixOK = prefixOK && prefix != ""
 			}
-			if prefixOK && !scriptContentMatches(path, pathSpec.language, prefix[:min(len(prefix), shebangSniffLimit)]) {
+			if prefixOK && !scriptPrefixMatches(path, pathSpec.language, prefix, over.Bytes) {
 				return result
 			}
 		}
@@ -263,7 +263,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		result.hasPrecomputedImports = true
 	}
 	if maxParseBytes > 0 && len(contentBytes) > maxParseBytes {
-		if !scriptContentMatches(path, language, content[:min(len(content), shebangSniffLimit)]) {
+		if !scriptContentMatches(path, language, content) {
 			return result
 		}
 		result.language = language
