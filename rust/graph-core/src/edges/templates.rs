@@ -56,9 +56,9 @@ impl<'a> Index<'a> {
             match file.language.as_str() {
                 "Razor" | "C#" if razor => {
                     let source = String::from_utf8_lossy(&file.content);
-                    let namespace = (file.language == "C#")
-                        .then(|| modules::csharp_namespace(&source, true))
-                        .flatten();
+                    let namespaces = (file.language == "C#")
+                        .then(|| modules::csharp_namespaces(&source))
+                        .unwrap_or_default();
                     for s in &file.symbols {
                         if s.kind == "document"
                             && extension(&file.path).eq_ignore_ascii_case("razor")
@@ -66,7 +66,11 @@ impl<'a> Index<'a> {
                             index.add(format!("razor/{}", s.name), s);
                         } else if file.language == "C#" && is_type(s) {
                             index.add(format!("type/{}", s.name), s);
-                            if let Some(ns) = namespace {
+                            let end =
+                                namespaces.partition_point(|(pos, _)| *pos <= s.source_start_byte);
+                            if let Some((_, ns)) =
+                                namespaces[..end].last().filter(|(_, ns)| !ns.is_empty())
+                            {
                                 index.add(format!("type/{ns}.{}", s.name), s);
                             }
                         } else if s.kind == "method" {
@@ -220,7 +224,21 @@ impl<'a> Index<'a> {
             let Some(body) = text.get(from.source_start_byte..from.source_end_byte) else {
                 continue;
             };
-            let masked = invocation_code(member_code(body));
+            // Only the body can invoke the method. Scanning its declaration
+            // would create a self edge for every non-recursive member.
+            let code = member_code(body);
+            let mut depth = 0usize;
+            let Some(start) = re!(r"[()\[\]{]|=>").find_iter(&code).find(|token| {
+                match token.as_str() {
+                    "(" | "[" => depth += 1,
+                    ")" | "]" => depth = depth.saturating_sub(1),
+                    _ => return depth == 0,
+                }
+                false
+            }) else {
+                continue;
+            };
+            let masked = invocation_code(code[start.end()..].to_owned());
             // An unqualified method or receiver can be shadowed by a local
             // until its block closes. Explicit this.Method() bypasses locals.
             let mut bindings =
@@ -255,7 +273,9 @@ impl<'a> Index<'a> {
                 re!(r"\b(?:([A-Za-z_]\w*)\s*\??\.\s*@?)?([A-Za-z_]\w*)\s*\(").captures_iter(&masked)
             {
                 let pos = call.get(0).unwrap().start();
-                if masked[..pos].trim_end().ends_with(['.', '?']) {
+                if masked[..pos].trim_end().ends_with(['.', '?'])
+                    || re!(r"\bnew\s+@?$").is_match(&masked[..pos])
+                {
                     continue;
                 }
                 let receiver = call.get(1).map(|m| m.as_str());
@@ -300,9 +320,6 @@ impl<'a> Index<'a> {
                 let Some(Some(to)) = self.members.get(&(&owner.id, &call[2])) else {
                     continue;
                 };
-                if from.id == to.id {
-                    continue;
-                }
                 if receiver.is_some_and(|name| name != "this" && !receivers.contains_key(name))
                     && !to.signature.split_whitespace().any(|word| word == "static")
                 {
@@ -733,6 +750,61 @@ else { var text = @"<Ghost />"; }
         assert_eq!(edges[0].to_id, inv.files[2].symbols[0].id);
         assert!(edges[1].from_id.ends_with(":Page.Run"));
         assert!(edges[1].to_id.ends_with(":Page.Load"));
+    }
+
+    #[test]
+    fn razor_methods_distinguish_recursive_calls_from_headers_and_constructors() {
+        let (mut inv, full) = snapshot(&[(
+            "Page.razor",
+            "Razor",
+            r#"@code {
+    int Fact(int x) => x == 0 ? 1 : x * Fact(x - 1);
+    void Loop() { this.Loop(); }
+    [Example(new int[] { 1 })] void Widget() {}
+    void Make() { var x = new Widget(); var y = new Widget<int>(); }
+    void Invoke() { Widget(); }
+}"#,
+        )]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv.full = false;
+        let mut fast = vec![];
+        crate::edges::resolve(&inv, &mut |r| fast.push(r));
+        for edges in [full, fast] {
+            let calls: Vec<_> = edges
+                .iter()
+                .filter(|r| r.kind == "CALLS")
+                .map(|r| {
+                    (
+                        r.from_id.rsplit('.').next().unwrap(),
+                        r.to_id.rsplit('.').next().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                calls,
+                [("Fact", "Fact"), ("Loop", "Loop"), ("Invoke", "Widget")]
+            );
+        }
+    }
+
+    #[test]
+    fn razor_qualified_types_follow_each_namespace() {
+        let (inv, edges) = snapshot(&[
+            ("One.cs", "C#", "namespace A { class Item {} } namespace B { class Cart {} namespace Nested { class Store {} } }"),
+            ("Page.cshtml", "Razor", "@model B.Cart\n@inject A.Item Thing\n@inject B.Nested.Store Store\n@inject B.Item Missing"),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let types: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "USES_TYPE")
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect();
+        assert_eq!(
+            types,
+            ["Cart", "Item", "Store"],
+            "{:?}",
+            inv.files[0].symbols
+        );
     }
 
     #[test]

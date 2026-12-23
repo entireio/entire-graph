@@ -35,21 +35,51 @@ fn project_prefixes(file: &File, prefixes: &mut HashSet<String>) {
     }
 }
 
-// The import registry needs the first declared namespace. Razor can
-// qualify all types in a file only when that namespace is unambiguous.
-// Masking preserves byte offsets and hides comments and string contents.
-pub(crate) fn namespace(source: &str, require_unique: bool) -> Option<&str> {
+// The import registry uses the first declared namespace. Razor resolves
+// individual type declarations using the namespace active at their offset.
+fn namespace(source: &str) -> Option<&str> {
     if !source.contains("namespace") {
         return None;
     }
     let code = crate::fallback::templates::member_code(source);
-    let mut declarations =
-        re!(r"(?m)(?:^|[;{}])\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\b").captures_iter(&code);
-    let name = declarations.next()?.get(1)?.range();
-    if require_unique && declarations.next().is_some() {
-        return None;
-    }
+    let name = re!(r"(?m)(?:^|[;{}])\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\b")
+        .captures(&code)?
+        .get(1)?
+        .range();
     source.get(name)
+}
+
+pub(crate) fn namespace_changes(source: &str) -> Vec<(usize, String)> {
+    let mut changes = Vec::new();
+    if !source.contains("namespace") {
+        return changes;
+    }
+    let code = crate::fallback::templates::member_code(source);
+    let mut parents = Vec::new();
+    let mut prefix = String::new();
+    for token in re!(r"\bnamespace\s+([A-Za-z_][\w.]*)\s*([;{])|[{}]").captures_iter(&code) {
+        let pos = token.get(0).unwrap().end();
+        match &token[0] {
+            "{" => parents.push(prefix.len()),
+            "}" => {
+                if let Some(len) = parents.pop().filter(|&len| len < prefix.len()) {
+                    prefix.truncate(len);
+                    changes.push((pos, prefix.clone()));
+                }
+            }
+            _ => {
+                if &token[2] == "{" {
+                    parents.push(prefix.len());
+                }
+                if !prefix.is_empty() {
+                    prefix.push('.');
+                }
+                prefix.push_str(&token[1]);
+                changes.push((pos, prefix.clone()));
+            }
+        }
+    }
+    changes
 }
 
 impl Registry {
@@ -75,7 +105,7 @@ impl Registry {
                 continue;
             }
             let source = String::from_utf8_lossy(&f.content);
-            let Some(name) = namespace(&source, false) else {
+            let Some(name) = namespace(&source) else {
                 continue;
             };
             let name = normalize(name);

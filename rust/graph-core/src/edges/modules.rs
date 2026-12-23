@@ -3,7 +3,7 @@ use serde_json::Value;
 
 #[path = "csharp.rs"]
 mod csharp;
-pub(super) use csharp::namespace as csharp_namespace;
+pub(super) use csharp::namespace_changes as csharp_namespaces;
 #[path = "packages.rs"]
 mod packages;
 #[path = "rust_modules.rs"]
