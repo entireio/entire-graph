@@ -13,6 +13,28 @@ use std::ops::Range;
 extern "C" {
     fn tree_sitter_c() -> *const c_void;
     fn tree_sitter_cpp() -> *const c_void;
+    fn ts_node_parent(n: Node) -> Node;
+    fn ts_node_prev_sibling(n: Node) -> Node;
+    fn ts_node_descendant_for_byte_range(n: Node, start: u32, end: u32) -> Node;
+}
+
+// The smallest node spanning `range`. Starting each walk there instead of at
+// the root keeps keying a file with thousands of declarations linear.
+fn spanning(root: Node, range: &Range<usize>) -> Node {
+    let (Ok(start), Ok(end)) = (u32::try_from(range.start), u32::try_from(range.end)) else {
+        return root;
+    };
+    let n = unsafe { ts_node_descendant_for_byte_range(root, start, end) };
+    if n.id.is_null() {
+        root
+    } else {
+        n
+    }
+}
+
+fn parent(n: Node) -> Option<Node> {
+    let p = unsafe { ts_node_parent(n) };
+    (!p.id.is_null()).then_some(p)
 }
 
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
@@ -164,7 +186,8 @@ impl Walk<'_> {
             Close,
             Gap(usize, usize),
         }
-        let mut stack = vec![Step::Visit(root)];
+        // Ancestors of the spanning node add nothing inside the window.
+        let mut stack = vec![Step::Visit(spanning(root, window))];
         let mut placed = vec![false; self.nested.len()];
         while let Some(step) = stack.pop() {
             let n = match step {
@@ -243,20 +266,15 @@ impl Walk<'_> {
 // Every node with exactly this byte range, outermost first.
 fn exact_nodes(root: Node, range: &Range<usize>) -> Vec<Node> {
     let mut found = Vec::new();
-    let mut n = root;
-    loop {
-        if n.start() == range.start && n.end() == range.end {
-            found.push(n);
+    let mut n = spanning(root, range);
+    while n.start() == range.start && n.end() == range.end {
+        found.push(n);
+        match parent(n) {
+            Some(p) => n = p,
+            None => break,
         }
-        let Some(child) = n
-            .all_children()
-            .into_iter()
-            .find(|c| c.start() <= range.start && range.end <= c.end() && c.end() > c.start())
-        else {
-            break;
-        };
-        n = child;
     }
+    found.reverse();
     found
 }
 
@@ -286,18 +304,12 @@ fn decorations(
         let Some(parent) = parent_of(root, current) else {
             break;
         };
-        let siblings = parent.all_children();
-        let Some(index) = siblings
-            .iter()
-            .position(|s| s.start() == current.start() && s.end() == current.end())
-        else {
-            break;
-        };
         let mut next_start = current.start();
         let mut reached_first = true;
-        for sibling in siblings[..index].iter().rev() {
+        let mut previous = prev_sibling(current);
+        while let Some(sibling) = previous {
             let ty = sibling.ty();
-            let named = unsafe { ts_node_is_named(*sibling) };
+            let named = unsafe { ts_node_is_named(sibling) };
             if is_decoration(ty, language) {
                 found.push(sibling.start()..sibling.end());
             } else if is_comment(ty) && doc_comment(sibling.text(src), language) {
@@ -320,8 +332,9 @@ fn decorations(
                 break;
             }
             next_start = sibling.start();
+            previous = prev_sibling(sibling);
         }
-        if !reached_first || parent.start() == root.start() && parent.end() == root.end() {
+        if !reached_first || parent.id == root.id {
             break;
         }
         current = parent;
@@ -329,17 +342,16 @@ fn decorations(
     found
 }
 
+fn prev_sibling(n: Node) -> Option<Node> {
+    let p = unsafe { ts_node_prev_sibling(n) };
+    (!p.id.is_null()).then_some(p)
+}
+
 fn parent_of(root: Node, target: Node) -> Option<Node> {
-    let mut n = root;
-    loop {
-        let child = n.all_children().into_iter().find(|c| {
-            c.start() <= target.start() && target.end() <= c.end() && c.end() > c.start()
-        })?;
-        if child.id == target.id {
-            return Some(n);
-        }
-        n = child;
+    if target.id == root.id {
+        return None;
     }
+    parent(target)
 }
 
 // Whether declaration `j` (its extent, and its own span) nests inside
@@ -496,9 +508,12 @@ fn lexical_keys(
             .collect();
         let mut placed = vec![false; nested.len()];
         let mut selected: Vec<&[u8]> = Vec::new();
-        for t in tokens
+        // Tokens are in source order, so the declaration's run is one slice.
+        let first = tokens.partition_point(|t| t.start < range.start);
+        for t in tokens[first..]
             .iter()
-            .filter(|t| range.start <= t.start && t.end <= range.end)
+            .take_while(|t| t.start < range.end)
+            .filter(|t| t.end <= range.end)
         {
             match nested
                 .iter()
