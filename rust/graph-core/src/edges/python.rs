@@ -58,6 +58,14 @@ pub fn mask(source: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 
+pub(super) fn shadows_module(from: &Symbol, name: &str) -> bool {
+    from.language == "Python"
+        && from
+            .parameter_names
+            .as_ref()
+            .is_some_and(|params| params.iter().any(|p| p == name))
+}
+
 impl Calls<'_> {
     /// Dotted module calls use a strict match, independent of the bare-name
     /// matcher. A matching module may be a file or a package initializer.
@@ -67,6 +75,9 @@ impl Calls<'_> {
         for c in calls.captures_iter(source) {
             let mut pieces = c.get(1).unwrap().as_str().split('.').map(str::trim);
             let alias = pieces.next().unwrap();
+            if shadows_module(from, alias) {
+                continue;
+            }
             let Some(bound) = self.bindings.get(alias) else {
                 continue;
             };
@@ -144,11 +155,12 @@ impl Calls<'_> {
     }
 }
 
-/// Only the owner of the actual call site can use a scoped Python import.
-/// The general same-file scan still sees the complete parent block.
+/// A nested callable owns its own calls. Preserve lines for the enclosing scope.
 pub fn owner_block(block: &str, owner: &Symbol, symbols: &[Symbol]) -> Option<String> {
+    // Parsed Python declarations are in source order. Stop at the next sibling.
     let mut nested = symbols
         .iter()
+        .take_while(|s| s.relation_start() <= owner.end_line)
         .filter(|s| {
             matches!(s.kind.as_str(), "function" | "method" | "class")
                 && owner.relation_start() < s.start_line

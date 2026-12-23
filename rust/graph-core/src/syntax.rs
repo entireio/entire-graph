@@ -3,6 +3,7 @@
 include!("shared/syntax.rs");
 use crate::model::*;
 pub(crate) mod c_family;
+pub(crate) mod call_sites;
 mod extra;
 mod flow;
 pub(crate) mod go_dispatch;
@@ -618,6 +619,7 @@ fn parse_masked(
         if pass < 4 && js && root.has_error() && mask::jsx(root, masked.to_mut()) {
             continue;
         }
+        parsed.call_exclusions = call_sites::collect(root, src, lang);
         let out = match lang {
             Language::Go | Language::TypeScript | Language::JavaScript => {
                 visit(root, src, lang as u32, LIMIT, &AtomicU32::new(0))

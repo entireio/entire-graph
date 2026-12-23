@@ -1,0 +1,191 @@
+use super::*;
+
+fn edges(full: bool, lang: &str, files: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut inv = Inventory {
+        full,
+        key: "local/unit".into(),
+        files: files
+            .iter()
+            .map(|(path, text)| File {
+                id: format!("file:{path}"),
+                path: (*path).into(),
+                language: lang.into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 1, false);
+    assert!(inv.failures.is_empty(), "{lang} {:?}", inv.failures);
+    let relation = if lang == "TypeScript" {
+        "IMPORTS"
+    } else {
+        "CALLS"
+    };
+    let mut rows = Vec::new();
+    resolve(&inv, &mut |r| {
+        if r.kind == "DATA_FLOWS" {
+            assert!(
+                !r.to_id.ends_with("fake") && !r.from_id.ends_with("fake"),
+                "{lang} {r:?}"
+            );
+        }
+        if r.kind == relation {
+            rows.push((r.from_id, r.to_id))
+        }
+    });
+    rows.sort();
+    rows.dedup();
+    rows
+}
+
+fn only_real_calls_target(lang: &str, files: &[(&str, &str)]) {
+    // The fast C profile is declaration-only.
+    for full in [false, true] {
+        if !full && lang == "C" {
+            continue;
+        }
+        let rows = edges(full, lang, files);
+        assert!(
+            rows.len() == 1 && rows[0].0.ends_with("real") && rows[0].1.ends_with("target"),
+            "{lang} full={full} {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn sql_comments_and_strings_inside_routine() {
+    only_real_calls_target(
+        "SQL",
+        &[(
+            "q.sql",
+            r#"CREATE FUNCTION target() RETURNS INT AS $$ SELECT 1 $$ LANGUAGE SQL;
+CREATE FUNCTION fake() RETURNS INT AS $body$
+-- SELECT target();
+SELECT 'target()'; /* target() */
+$body$ LANGUAGE SQL;
+SELECT $$target()$$;
+CREATE FUNCTION real() RETURNS INT AS $$ SELECT target() $$ LANGUAGE SQL;
+"#,
+        )],
+    );
+}
+
+#[test]
+fn clojure_quoted_commented_and_discarded_forms() {
+    only_real_calls_target(
+        "Clojure",
+        &[(
+            "mod.clj",
+            r#"(ns sample)
+(defn target [] 1)
+(defn fake [] '(target) (quote (target)) (comment (target)) #_(do (target)) nil)
+(defn real [] (target))
+"#,
+        )],
+    );
+}
+
+#[test]
+fn csharp_same_line_declarations() {
+    only_real_calls_target(
+        "C#",
+        &[(
+            "App.cs",
+            "class App { void target() {} void fake() {} void real() { target(); } }\n",
+        )],
+    );
+}
+
+#[test]
+fn php_callable_and_argument_unpacking() {
+    let code = r#"<?php
+function target() {}
+function fake() { return target(...); }
+function real() { target(...$args); }
+"#;
+    only_real_calls_target("PHP", &[("code.php", code)]);
+    let methods = r#"<?php
+class App {
+    static function target() {}
+    function fake() { return self::target(...); }
+    function real() { self::target(); }
+}
+"#;
+    let rows = edges(true, "PHP", &[("App.php", methods)]);
+    assert!(
+        rows.len() == 1 && rows[0].0.ends_with("real") && rows[0].1.ends_with("target"),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn kotlin_lambda_only_shadows_member_in_its_scope() {
+    let code = r#"class App {
+    fun target() {}
+    fun fake() { list.forEach { target -> target() } }
+    fun real() { list.forEach { target -> target() }; target() }
+}
+"#;
+    only_real_calls_target("Kotlin", &[("App.kt", code)]);
+}
+
+#[test]
+fn c_prototypes_and_unreachable_statements() {
+    let code = r#"int target(void) { return 0; }
+int fake(void) { return 0; target(); }
+int real(int x) { if (x) return x; return target(); }
+"#;
+    only_real_calls_target("C", &[("lib.h", "int target(void);\n"), ("lib.c", code)]);
+}
+
+#[test]
+fn python_nested_owner() {
+    only_real_calls_target(
+        "Python",
+        &[(
+            "app.py",
+            "def target(): pass\ndef fake():\n    def real():\n        target()\n    return real\n",
+        )],
+    );
+}
+
+#[test]
+fn python_parameter_shadows_module() {
+    let code = r#"import lib
+import lib as mod
+def fake(lib, mod):
+    lib.target()
+    mod.target()
+def real():
+    lib.target()
+    mod.target()
+"#;
+    only_real_calls_target(
+        "Python",
+        &[("lib.py", "def target(): pass\n"), ("use.py", code)],
+    );
+}
+
+#[test]
+fn dynamic_imports() {
+    for full in [false, true] {
+        let rows = edges(
+            full,
+            "TypeScript",
+            &[
+                (
+                    "app.ts",
+                    r#"// import('./fake')
+const s = "import('./fake')";
+/* import('./fake') */ const real = () => import('./real');
+"#,
+                ),
+                ("fake.ts", "export const fake=1;\n"),
+                ("real.ts", "export const real=1;\n"),
+            ],
+        );
+        assert_eq!(rows, [("file:app.ts".into(), "file:real.ts".into())]);
+    }
+}

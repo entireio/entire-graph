@@ -163,6 +163,7 @@ pub(crate) fn run() -> io::Result<()> {
             f.script_sources = view.sources;
         }
         if !syntax_only {
+            crate::syntax::call_sites::restore(f, inv.full);
             crate::syntax::js_scopes::check_truncation(f);
             inv.failures.append(&mut f.failures);
         }

@@ -11,7 +11,29 @@ fn blank(bytes: &mut [u8]) {
     }
 }
 
-fn scan(src: &[u8], literals: bool) -> Vec<u8> {
+#[derive(Clone, Copy, PartialEq)]
+enum Mask {
+    Comments,
+    Literals,
+    Calls,
+    RoutineBody,
+}
+
+pub(super) fn calls(src: &str) -> String {
+    String::from_utf8(scan(src.as_bytes(), Mask::Calls)).unwrap()
+}
+
+// A routine body is executable SQL even when delimited as a literal.
+// Scan it once more, treating its own literals as data.
+fn routine(prefix: &[u8]) -> bool {
+    let keyword = trim(prefix)
+        .rsplit(|b| !b.is_ascii_alphanumeric() && *b != b'_')
+        .next()
+        .unwrap_or_default();
+    keyword.eq_ignore_ascii_case(b"as") || keyword.eq_ignore_ascii_case(b"do")
+}
+
+fn scan(src: &[u8], mode: Mask) -> Vec<u8> {
     let mut masked = src.to_vec();
     let mut i = 0;
     while i < src.len() {
@@ -54,8 +76,23 @@ fn scan(src: &[u8], literals: bool) -> Vec<u8> {
                     i += 1;
                 }
             }
-            if literals && i > start + 1 {
-                blank(&mut masked[start + 1..i - 1])
+            if i > start + 1 && (mode == Mask::Literals || mode != Mask::Comments && quote == 39) {
+                let body = start + 1..i - usize::from(src[i - 1] == quote);
+                if mode == Mask::Calls && routine(&masked[..start]) {
+                    // Collapse doubled delimiters without shifting later sites.
+                    let mut inner = src[body.clone()].to_vec();
+                    let mut j = 0;
+                    while j + 1 < inner.len() {
+                        if inner[j..].starts_with(b"''") {
+                            inner[j] = b' ';
+                            j += 1;
+                        }
+                        j += 1;
+                    }
+                    masked[body].copy_from_slice(&scan(&inner, Mask::RoutineBody));
+                } else {
+                    blank(&mut masked[body]);
+                }
             }
         } else if rest[0] == b'$' {
             let end = rest
@@ -68,12 +105,15 @@ fn scan(src: &[u8], literals: bool) -> Vec<u8> {
                 let delim = &rest[..=end];
                 i += delim.len();
                 let start = i;
-                i += src[i..]
+                let end = src[i..]
                     .windows(delim.len())
                     .position(|s| s == delim)
-                    .map_or(src.len() - i, |pos| pos + delim.len());
-                if literals && i >= start + delim.len() {
-                    blank(&mut masked[start..i - delim.len()])
+                    .map_or(src.len(), |pos| start + pos);
+                i = (end + delim.len()).min(src.len());
+                if mode == Mask::Calls && routine(&masked[..start - delim.len()]) {
+                    masked[start..end].copy_from_slice(&scan(&src[start..end], Mask::RoutineBody));
+                } else if mode != Mask::Comments {
+                    blank(&mut masked[start..end]);
                 }
             } else {
                 i += 1
@@ -102,7 +142,7 @@ fn prepared(src: &[u8], project: bool) -> (Vec<u8>, Vec<Entity>, Option<usize>) 
     for m in COPY.find_iter(src) {
         blank(&mut raw[m.range()])
     }
-    let mut masked = scan(&raw, false);
+    let mut masked = scan(&raw, Mask::Comments);
     if project {
         project_do(&mut masked)
     }
@@ -182,7 +222,7 @@ fn project_do(masked: &mut [u8]) {
     let Ok(text) = std::str::from_utf8(&original) else {
         return;
     };
-    let search = scan(&original, true);
+    let search = scan(&original, Mask::Literals);
     let mut cursor = 0;
     for cap in PREFIX.captures_iter(text) {
         let start = cap.get(0).unwrap().start();
@@ -210,8 +250,8 @@ fn project_do(masked: &mut [u8]) {
         }) {
             continue;
         }
-        let source = scan(&original[tag.end()..end], false);
-        let visible = scan(&source, true);
+        let source = scan(&original[tag.end()..end], Mask::Comments);
+        let visible = scan(&source, Mask::Literals);
         let projection = &mut masked[tag.end()..end];
         let mut any = false;
         for m in DDL.find_iter(&visible) {
@@ -292,7 +332,7 @@ fn clauses(masked: &mut [u8]) -> Option<usize> {
             })
             .collect()
     });
-    let search = scan(masked, true);
+    let search = scan(masked, Mask::Literals);
     for (rule, sub) in RULES.iter() {
         for m in rule.find_iter(&search) {
             replacement(&mut masked[m.range()], sub)
@@ -590,7 +630,7 @@ fn mask_constraints(masked: &mut [u8], search: &[u8]) {
     static TABLE: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
         regex::bytes::Regex::new(r"(?i)\b(?:primary key|foreign key|unique|constraint)\b").unwrap()
     });
-    let search = scan(masked, true);
+    let search = scan(masked, Mask::Literals);
     let mut last = 0;
     for m in TABLE.find_iter(&search) {
         let start = m.start();
@@ -623,5 +663,27 @@ fn mask_constraints(masked: &mut [u8], search: &[u8]) {
         }
         last = end;
         replacement(&mut masked[start..end], b"constraint_dummy text");
+    }
+}
+
+#[cfg(test)]
+mod call_tests {
+    use super::calls;
+
+    #[test]
+    fn preserve_routine_bodies_and_hide_their_literals() {
+        for sql in [
+            "CREATE FUNCTION run() RETURNS int AS $f$ SELECT $$fake()$$, real() $f$ LANGUAGE SQL;",
+            "CREATE FUNCTION run() RETURNS int AS 'SELECT ''fake()'', real()' LANGUAGE SQL;",
+            "DO $$ BEGIN /* fake() */ PERFORM real(); END $$;",
+            "SELECT real(), 'fake()é",
+        ] {
+            let code = calls(sql);
+            assert_eq!(code.len(), sql.len());
+            assert!(
+                code.contains("real()") && !code.contains("fake()"),
+                "{code}"
+            );
+        }
     }
 }
