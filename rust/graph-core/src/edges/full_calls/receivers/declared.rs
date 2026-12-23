@@ -31,7 +31,7 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
     pub(super) properties: HashMap<&'a str, PhpProperties<'a>>,
     constants: HashMap<&'a str, HashSet<String>>,
     // Preserve the direct spellings and bindings for hierarchy evidence.
-    // None marks a malformed list that must not supply a partial winner.
+    // None marks a malformed or unavailable list. Owners without traits have no entry.
     traits: HashMap<&'a str, Option<Vec<(String, type_imports::Choice<'a>)>>>,
     php_requirements: HashSet<&'a str>,
     late_static: HashSet<&'a str>,
@@ -239,6 +239,14 @@ impl<'a> Declarations<'a> {
             match crate::syntax::php_scopes::Scopes::new(file, &source, budget) {
                 Ok(scopes) => Some(scopes),
                 Err(diagnostic) => {
+                    // The declaration pass still knows direct methods. Missing
+                    // composition facts cannot justify falling back to a parent
+                    // method or property that a trait may have overridden.
+                    for owner in &file.symbols {
+                        if matches!(owner.kind.as_str(), "class" | "trait" | "enum") {
+                            self.traits.insert(&owner.id, None);
+                        }
+                    }
                     failures.push(diagnostic);
                     return;
                 }

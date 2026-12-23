@@ -1257,6 +1257,85 @@ mod tests {
     }
 
     #[test]
+    fn php_trait_scope_timeout_cannot_expose_shadowed_parent_members() {
+        let user = format!(
+            r"<?php namespace App;
+use Good\Actual as Alias;
+class User extends \Other\Base {{
+    use Alias;
+    function own() {{}}
+    function run() {{ $this->hit(); $this->client->work(); $this->own(); }}
+    function bulk() {{ {} }}
+}}",
+            "$x = 1;\n".repeat(2000)
+        );
+        let mut inv = Inventory {
+            full: true,
+            files: vec![
+                file(
+                    "trait.php",
+                    "PHP",
+                    r"<?php namespace Good;
+trait Actual { function hit(){} protected Worker $client; }
+class Worker { function work(){} }",
+                ),
+                file(
+                    "base.php",
+                    "PHP",
+                    r"<?php namespace Other;
+trait Alias { function hit(){} }
+class Wrong { function work(){} }
+class Base { function hit(){} private Wrong $client; }",
+                ),
+                file("user.php", "PHP", &user),
+            ],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty());
+        for timeout in [false, true] {
+            inv.scope_timeout = timeout.then(|| (1, "1µs".into()));
+            let mut edges = Vec::new();
+            let failures = resolve_masked(
+                &inv,
+                &mut |edge| {
+                    if matches!(edge.kind.as_str(), "CALLS" | "INHERITS") {
+                        edges.push((edge.kind, edge.to_id));
+                    }
+                },
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            let mut targets: Vec<_> = edges
+                .iter()
+                .map(|(kind, to)| (kind.as_str(), to.rsplit(':').next().unwrap()))
+                .collect();
+            targets.sort_unstable();
+            if timeout {
+                assert_eq!(targets, [("CALLS", "User.own"), ("INHERITS", "Base")]);
+                assert_eq!(failures.len(), 1);
+                let d = &failures[0];
+                assert_eq!(d.code, "E_PARSE_TIMEOUT");
+                assert_eq!(d.file_path, "user.php");
+                assert_eq!(d.effect_scope, "file");
+                assert!(d.effect_on_semantic_completeness.contains("trait"));
+            } else {
+                assert!(failures.is_empty());
+                assert_eq!(
+                    targets,
+                    [
+                        ("CALLS", "Actual.hit"),
+                        ("CALLS", "User.own"),
+                        ("CALLS", "Worker.work"),
+                        ("INHERITS", "Actual"),
+                        ("INHERITS", "Base")
+                    ]
+                );
+            }
+        }
+    }
+
+    #[test]
     fn exporter_timeout_is_not_retried_during_local_resolution() {
         let source = format!(
             "import {{Worker}} from './worker';\nexport const client = new Worker();\n{}",
