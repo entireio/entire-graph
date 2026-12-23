@@ -353,6 +353,22 @@ CREATE FUNCTION f() RETURNS int AS $$ SELECT id FROM items; $$ LANGUAGE plpython
     }
 
     #[test]
+    fn comments_do_not_disambiguate_duplicate_table_declarations() {
+        let mixed = (
+            "mixed.sql",
+            r#"CREATE TABLE "app"."Work Queue" (id int);
+SELECT * FROM "app"."Work Queue";"#,
+        );
+        let regional = (
+            "regional.sql",
+            r#"CREATE TABLE app /* comment */ . "Work Queue" (id int);"#,
+        );
+        assert_eq!(dependencies(true, &[mixed]).len(), 1);
+        assert!(dependencies(true, &[mixed, regional]).is_empty());
+        assert!(dependencies(true, &[regional, mixed]).is_empty());
+    }
+
+    #[test]
     fn quoted_names_keep_case_around_comments() {
         let edges = dependencies(
             true,
