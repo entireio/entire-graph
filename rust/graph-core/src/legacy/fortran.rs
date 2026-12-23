@@ -233,22 +233,34 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
     if let Some(decl) = data_decl.find(&lower) {
         // A kind/length selector can contain '='. Only inspect the
         // declarator names, outside all selectors and initializers.
-        let (attr, vars) = lower
-            .split_once("::")
-            .unwrap_or_else(|| (&lower[..decl.end()], after_selector(&lower[decl.end()..])));
-        let dimension = re!(r"\bdimension\b").is_match(attr);
-        let mut depth = 0usize;
-        for field in vars.split(|c| {
-            match c {
-                '(' => depth += 1,
-                ')' => depth = depth.saturating_sub(1),
+        let tail = after_selector(&lower[decl.end()..]);
+        let (attr, vars) = tail.split_once("::").unwrap_or(("", tail));
+        let mut dimension = decl.as_str() == "dimension";
+        let mut visibility = None;
+        for field in declaration_fields(attr) {
+            match field.trim() {
+                "public" => visibility = Some(true),
+                "private" => visibility = Some(false),
+                item if re!(r"^dimension\b").is_match(item) => dimension = true,
                 _ => {}
             }
-            c == ',' && depth == 0
-        }) {
+        }
+        for field in declaration_fields(vars) {
             if let Some(name) = re!(r"^\s*([a-z]\w*)\s*(\()?").captures(field) {
                 if dimension || name.get(2).is_some() {
-                    src.refs.arrays.insert((owner, name[1].into()));
+                    src.refs
+                        .arrays
+                        .entry(owner)
+                        .or_default()
+                        .insert(name[1].into());
+                }
+                if let Some(public) = visibility {
+                    src.refs
+                        .access
+                        .entry(owner)
+                        .or_default()
+                        .public_names
+                        .insert(name[1].into(), public);
                 }
             }
         }
@@ -273,6 +285,19 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         }
         src.call("function", name.as_str(), line);
     }
+}
+
+// Commas inside dimensions and array constructors do not split the declaration.
+fn declaration_fields(text: &str) -> impl Iterator<Item = &str> {
+    let mut depth = 0usize;
+    text.split(move |c| {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        c == ',' && depth == 0
+    })
 }
 
 // A colon in a subscript list denotes a substring or an array section.

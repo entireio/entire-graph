@@ -173,7 +173,7 @@ fn procedure<'a>(
 ) -> Option<&'a Symbol> {
     let callable = |target: &&Symbol| target.kind == call.kind || target.kind == "interface";
     for i in ancestors(refs, call.owner) {
-        if refs.arrays.contains(&(i, call.name.clone())) {
+        if refs.has_array(i, &call.name) {
             return None;
         }
         if let Some(local) = members
@@ -206,6 +206,11 @@ fn procedure<'a>(
                 let id = module.symbol.id.as_str();
                 if !module.exports(name) || !visited.insert((id, name)) {
                     continue;
+                }
+                // A public array also binds the imported name. Never
+                // reinterpret its subscript as an external function call.
+                if module.refs.has_array(module.owner, name) {
+                    return None;
                 }
                 if let Some(target) = members.get(id).and_then(|m| m.get(name)) {
                     let target = target.filter(callable)?;

@@ -23,7 +23,15 @@ pub struct References {
     access: HashMap<usize, Access>,
     calls: Vec<Call>,
     parents: Vec<Option<usize>>,
-    arrays: HashSet<(usize, String)>,
+    arrays: HashMap<usize, HashSet<String>>,
+}
+
+impl References {
+    fn has_array(&self, owner: usize, name: &str) -> bool {
+        self.arrays
+            .get(&owner)
+            .is_some_and(|names| names.contains(name))
+    }
 }
 
 #[derive(Default, Debug)]

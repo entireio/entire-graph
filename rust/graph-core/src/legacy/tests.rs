@@ -668,3 +668,64 @@ fn fortran_continued_literals_mask_calls_and_preserve_following_code() {
         assert_eq!(edges[0].evidence[0].start_line, 2);
     }
 }
+
+#[test]
+fn fortran_imported_array_bindings_follow_visibility_and_renames() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "data.f90",
+            "module data
+integer :: values(10)
+integer, private :: hidden(10)
+integer :: secret(10)
+private :: secret
+end module
+module wrapper
+use data
+end module
+module api
+private
+integer, dimension(2, 3), public :: grid
+end module",
+        ),
+        (
+            "Fortran",
+            "externals.f90",
+            "function values(i)
+end
+function hidden(i)
+end
+function secret(i)
+end
+function grid(i,j)
+end
+function alias(i)
+end",
+        ),
+        (
+            "Fortran",
+            "main.f90",
+            "program main
+use wrapper
+use api
+print *, values(1), hidden(1), secret(1), grid(1,2)
+end
+subroutine renamed
+use data, alias => values
+print *, alias(1), values(1)
+end
+subroutine filtered
+use data, only: values
+print *, values(1), grid(1,2)
+end",
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let calls: Vec<_> = edges.iter().filter(|e| e.kind == "CALLS").collect();
+    assert_eq!(calls.len(), 4, "{calls:?}");
+    for (call, (owner, target)) in calls.iter().zip([(0, 1), (0, 2), (1, 0), (2, 3)]) {
+        assert_eq!(call.from_id, inv.files[2].symbols[owner].id);
+        assert_eq!(call.to_id, inv.files[1].symbols[target].id);
+    }
+}
