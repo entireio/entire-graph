@@ -1003,15 +1003,17 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 const SearchStoreUnavailableCode = "W_SEARCH_STORE_UNAVAILABLE"
 
 // IsRunWarning reports whether code names a warning about one run's own work
-// rather than a diagnostic of the graph: today only SearchStoreUnavailableCode,
-// a sqlite store this run could not write while the graph it built is
-// complete. Renderers keep such a warning out of every coverage and
+// rather than a diagnostic of the graph: SearchStoreUnavailableCode, a sqlite
+// store this run could not write while the graph it built is complete;
+// CacheEntryRebuiltCode, an unreadable cache entry this run rebuilt; and
+// SnapshotNotCachedCode, a snapshot `index` did not store because a parse
+// timeout belongs to the run. Renderers keep such a warning out of every coverage and
 // completeness count and print it after the answer instead: neighbors,
 // impact and query through writeRunWarningLines, def with its own lines,
 // and explain through its own text path. The prompt-context
 // hook's clean() (scripts/entire-graph-prompt-context.py) matches the same codes.
 func IsRunWarning(code string) bool {
-	return code == SearchStoreUnavailableCode
+	return code == SearchStoreUnavailableCode || code == CacheEntryRebuiltCode || code == SnapshotNotCachedCode
 }
 
 // withSearchStoreUnavailable is how every sidecar write site reports its
