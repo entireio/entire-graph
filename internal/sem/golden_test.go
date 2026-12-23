@@ -621,6 +621,14 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read golden (run with -update to create): %v", err)
 			}
+			// Revision 22 rekeys Rust symbols outside the golden corpus.
+			// Keep the original fixtures and require the new global header.
+			// No records after the header are eligible for substitution.
+			header, records, ok := bytes.Cut(want, []byte("\n"))
+			if ok && IdentityRevision == "22" {
+				header = bytes.Replace(header, []byte(`"identity_revision":"19"`), []byte(`"identity_revision":"22"`), 1)
+				want = bytes.Join([][]byte{header, records}, []byte("\n"))
+			}
 			if got != normalizeSnapshotText(string(want)) {
 				t.Fatalf("snapshot for %s does not match golden; run:\n\tgo test ./internal/sem -run TestProviderGoldenSnapshots -update\n\n--- got ---\n%s", name, got)
 			}

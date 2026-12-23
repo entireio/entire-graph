@@ -358,3 +358,120 @@ fn r_chains_and_haskell_class_members() {
     tests::lookup(&p, "class", "Renderable");
     tests::lookup(&p, "method", "Renderable.render");
 }
+
+fn parse_fixture(lang: &str, src: &str) -> Parsed {
+    if matches!(lang, "C" | "C++") {
+        c_family::parse(&File {
+            language: lang.into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        })
+    } else {
+        parse("fixture", lang, src.as_bytes())
+    }
+}
+
+#[test]
+fn valid_syntax_keeps_declarations() {
+    let examples: &[(&str, &str, &[&str])] = &[
+        ("Kotlin", "class K { fun foo() = 1 }", &["K", "K.foo"]),
+        ("Kotlin", "class K { val x = 1 }", &["K", "K.x"]),
+        ("Kotlin", "class K { companion object { fun foo() = 1 } }", &["K", "K.foo"]),
+        ("Kotlin", "class K{val x=1}", &["K", "K.x"]),
+        ("Swift", "class Service { func run() async { if let x = await client.fetch() { print(x) } } }", &["Service","Service.run"]),
+        ("Swift", "func run() async { if let x = await load() { print(x) } }", &["run"]),
+        ("Dart", "extension type Id(int value) { int get next => value + 1; }", &["Id", "Id.next"]),
+        ("Dart", "({int x, int y}) make() => (x: 1, y: 2);", &["make"]),
+        ("Dart", "(int, int) pair(int x) => (x, x);", &["pair"]),
+        ("Dart", "void f() { final (a,b) = pair(1); print(a); }", &["f"]),
+        ("Dart", "void f(Object x) { if (x case [int a, int b]) { print(a); } }", &["f"]),
+        ("Dart", "String show(Object x) => switch (x) { int n => '$n', _ => '?' };", &["show"]),
+        ("C#", "static class E { extension<T>(List<T> list) { public bool Empty() => list.Count == 0; } }", &["E", "E.Empty"]),
+        ("C#", "public static class Extensions { extension(string text) { public int Size => text.Length; public int Count() => text.Length; } }", &["Extensions","Extensions.Size","Extensions.Count"]),
+        ("Elixir", "defmodule K do\n def foo, do: 1\n defp bar do\n :ok\n end\n def echo x, do: x\n def inc(x) when is_integer(x), do: x+1\nend", &["K", "K.foo", "K.bar", "K.echo", "K.inc"]),
+        ("C", "struct Bits { unsigned a:3; unsigned :2; unsigned :0; unsigned b:4; };", &["Bits","Bits.a","Bits.b"]),
+        ("C++", "#define REGISTER(x) int x;\nREGISTER(value)\nint after() { return 1; }", &["REGISTER","after"]),
+        ("SQL", "CREATE PROCEDURE [dbo].[GetOne] @Id INT AS BEGIN SET NOCOUNT ON; SELECT * FROM [dbo].[Foo] WHERE id = @Id; END;\nGO\n", &["dbo.GetOne"]),
+        ("SQL", "CREATE PROC [dbo].[Rank] AS BEGIN SELECT 1; END\nGO", &["dbo.Rank"]),
+        ("SQL", "CREATE PROC [dbo].[Read] AS SELECT 1\nGO\n", &["dbo.Read"]),
+        ("SQL", "CREATE OR REPLACE PACKAGE BODY util AS FUNCTION id(x VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN x; END id; END util;\n/", &["util","util.id"]),
+        ("SQL", "CREATE TABLE people (name VARCHAR2(50));", &["people"]),
+        ("SQL", "CREATE TABLE dst (id INT); MERGE INTO dst d USING src s ON d.id = s.id WHEN MATCHED THEN UPDATE SET name = s.name WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id);", &["dst"]),
+        ("SQL", "CREATE TABLE [dbo].[Foo] ([id] INT);\nGO\nCREATE PROCEDURE [dbo].[GetFoo] AS BEGIN SELECT * FROM [dbo].[Foo]; END;\nGO\n", &["dbo.Foo","dbo.GetFoo"]),
+        ("SQL", "CREATE OR REPLACE PACKAGE pkg AS PROCEDURE get_it(x IN VARCHAR2); END pkg;\n/", &["pkg","pkg.get_it"]),
+    ];
+    for &(lang, src, names) in examples {
+        let parsed = parse_fixture(lang, src);
+        assert!(parsed.failures.is_empty(), "{src}: {:?}", parsed.failures);
+        let got = parsed
+            .entities
+            .iter()
+            .map(|e| e.name.as_str())
+            .filter(|n| !n.is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(got.len(), names.len(), "{src}: {got:?}");
+        for name in names {
+            assert!(got.contains(name), "{src}: {got:?} missing {name}");
+        }
+    }
+}
+
+#[test]
+fn valid_syntax_does_not_hide_invalid_neighbors() {
+    for (lang, src) in [
+        (
+            "SQL",
+            "CREATE PROC Bad AS BEGIN SELECT 1;\nGO\nCREATE PROC Good AS BEGIN SELECT 2; END;",
+        ),
+        ("Kotlin", "class K { val x = }"),
+        ("Dart", "extension type Id(int value) { int get next => ; }"),
+        ("Dart", "(int,int) pair() => (1, 2 +);"),
+        (
+            "C#",
+            "static class E { extension(string s) { public int Run() => ; } }",
+        ),
+        ("C", "struct Bits { unsigned :0; unsigned bad:; };"),
+        ("C++", "REGISTER(Widget)\nint broken( {"),
+        ("C++", "void f() { CALL(x) }"),
+        (
+            "SQL",
+            "CREATE TABLE [dbo].[Foo] ([id] INT);\nGO\nSELECT * FROM ;",
+        ),
+        (
+            "SQL",
+            "MERGE INTO dst USING src ON WHEN MATCHED THEN DELETE;",
+        ),
+        (
+            "SQL",
+            "CREATE OR REPLACE PACKAGE pkg AS PROCEDURE f(); END other;\n/",
+        ),
+    ] {
+        let parsed = parse_fixture(lang, src);
+        assert!(
+            parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR"),
+            "{src}: {parsed:?}"
+        );
+    }
+}
+
+#[test]
+fn valid_syntax_retains_original_source_ranges() {
+    let src = b"CREATE TABLE [dbo].[Items] ([id] INT)\r\nGO\r\nCREATE PROC [dbo].[Read] AS SELECT * FROM [dbo].[Items]\r\nGO\r\n";
+    let p = parse("item.sql", "SQL", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    let read = tests::lookup(&p, "function", "dbo.Read");
+    assert_eq!(read.start_line, 3);
+    assert_eq!(
+        &src[read.source_start_byte..read.source_end_byte],
+        b"CREATE PROC [dbo].[Read] AS SELECT * FROM [dbo].[Items]"
+    );
+    let src = b"extension type Id(int value) {\n int next() => value + 1;\n}";
+    let p = parse("id.dart", "Dart", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    let method = tests::lookup(&p, "method", "Id.next");
+    assert_eq!(method.start_line, 2);
+    assert_eq!(
+        &src[method.source_start_byte..method.source_end_byte],
+        b"int next() => value + 1;"
+    );
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -167,5 +168,88 @@ func TestRustCacheRoundTrip(t *testing.T) {
 		} else if !bytes.Equal(first, data) {
 			t.Fatal("selective cache reads differ")
 		}
+	}
+}
+
+func TestRustCacheParity(t *testing.T) {
+	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
+		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to run the Rust cache comparison")
+	}
+	t.Setenv(searchStoreEnv, "1")
+	repo, cache := selectiveFilterFixture(t), t.TempDir()
+	write(t, repo, "parse.ts", "function parse(value: string): string;\nfunction parse(value: any) { return value }\n")
+	// A guessed name line for a computed field, anonymous bitfield or
+	// recovered typedef tag changes the cache without changing public NDJSON.
+	write(t, repo, "computed.ts", "interface Node {\n [Property.OWNER]?: string;\n}\n")
+	write(t, repo, "flags.c", "typedef\tstruct Flags {\n unsigned :3, ready:1;\n} Alias;\n")
+	write(t, repo, "names.cpp", "typedef int\n *\n First,\n Last;\n")
+	ancestorTestCommit(t, repo, "overload and declaration names")
+	ctx := t.Context()
+	const version = "dev"
+	run := func(engine string) []byte {
+		t.Helper()
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		opts := ProviderSnapshotOptions{Profile: ProfileFull}
+		cold, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, cache)
+		if err != nil || hit {
+			t.Fatalf("%s: cold index hit=%v err=%v", engine, hit, err)
+		}
+		warm, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, cache)
+		if err != nil || !hit {
+			t.Fatalf("%s: warm index hit=%v err=%v", engine, hit, err)
+		}
+		focus, focused, hit, err := LoadFocusedProviderSnapshot(ctx, repo, version, opts, cache, false, SnapshotFocus{Names: []string{"Run"}})
+		if err != nil || !hit || !focused || len(focus.Symbols) == 0 {
+			t.Fatalf("%s: SQLite focus focused=%v hit=%v err=%v", engine, focused, hit, err)
+		}
+		entries := []cachedSearchSnapshot{
+			newCachedSearchSnapshot(version, cold.Header.Commit, cold.Header.Tree, opts, cold),
+			newCachedSearchSnapshot(version, warm.Header.Commit, warm.Header.Tree, opts, warm),
+			newCachedSearchSnapshot(version, focus.Header.Commit, focus.Header.Tree, opts, focus),
+		}
+		// Rust accepts unnamed padding. The frozen Go parser reports a
+		// missing identifier. Check that exact difference on each cache
+		// path, then compare every symbol and private field as before.
+		for i := range entries {
+			h := &entries[i].Snapshot.Header
+			health := &h.Completeness.Health
+			if engine == "rust" {
+				if len(h.PartialFailures) != 0 || health.Status != "ok" {
+					t.Fatalf("Rust cache %d: unexpected failures %v, health %v", i, h.PartialFailures, health)
+				}
+				continue
+			}
+			f := h.PartialFailures
+			if len(f) != 1 || f[0].FilePath != "flags.c" || f[0].Code != "E_PARSE_ERROR" || !strings.Contains(f[0].Detail, "missing field_identifier") {
+				t.Fatalf("Go cache %d: unexpected failures %v", i, f)
+			}
+			h.PartialFailures = f[:0]
+			h.Stats.PartialFailures, h.Stats.CompletenessLevel = 0, "ok"
+			health.FlaggedFiles, health.FlaggedPercentage, health.Status = 0, 0, "ok"
+			c := health.Languages["C"]
+			c.FlaggedFiles, c.FlaggedPercentage = 0, 0
+			health.Languages["C"] = c
+		}
+		opts.OnlyFiles = []string{"alpha/run.go", "alpha/format.go", "beta/helper.go", "parse.ts"}
+		for i := range 2 {
+			view, hit, err := LoadOrBuildProviderSnapshot(ctx, repo, version, opts, cache, false)
+			if err != nil || !hit || len(view.Files) != len(opts.OnlyFiles) {
+				t.Fatalf("%s: selective read %d hit=%v files=%d err=%v", engine, i, hit, len(view.Files), err)
+			}
+			entries = append(entries, newCachedSearchSnapshot(version, view.Header.Commit, view.Header.Tree, opts, view))
+		}
+		data, err := json.Marshal(entries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	goData, rustData := run("go"), run("rust")
+	if !bytes.Equal(goData, rustData) {
+		i := 0
+		for i < min(len(goData), len(rustData)) && goData[i] == rustData[i] {
+			i++
+		}
+		t.Fatalf("cache parity at byte %d: Go %s Rust %s", i, goData[max(0, i-60):min(len(goData), i+100)], rustData[max(0, i-60):min(len(rustData), i+100)])
 	}
 }

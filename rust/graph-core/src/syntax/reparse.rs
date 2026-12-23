@@ -20,7 +20,31 @@ fn qualify(node: Node) -> Option<Node> {
 }
 pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Language) -> Tree {
     let root = unsafe { ts_tree_root_node(tree.0) };
-    if !matches!(lang, Language::Python | Language::Sql) || !root.has_error() {
+    if !root.has_error() {
+        return tree;
+    }
+    if matches!(lang, Language::Kotlin | Language::Dart) {
+        let mut masked = src.to_vec();
+        if lang == Language::Kotlin {
+            // A trailing property or companion can be wrapped in an ERROR
+            // rather than followed by a missing separator. Reuse whitespace
+            // before the closing brace so extraction keeps source offsets.
+            let code = crate::c::strip(src);
+            for (i, bytes) in code.windows(2).enumerate() {
+                if matches!(bytes, b" }" | b"\t}") && src[i].is_ascii_whitespace() {
+                    masked[i] = b';';
+                }
+            }
+        } else {
+            mask::dart_patterns(&mut masked);
+        }
+        return (masked != src)
+            .then(|| parser.parse(&masked))
+            .flatten()
+            .filter(|t| !unsafe { ts_tree_root_node(t.0) }.has_error())
+            .unwrap_or(tree);
+    }
+    if !matches!(lang, Language::Python | Language::Sql) {
         return tree;
     }
     let mut pending = vec![(root, 0)];
@@ -121,7 +145,7 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
     next
 }
 
-// Kotlin expects a hidden separator after a final function on the same
+// Kotlin expects a hidden separator after a final member on the same
 // line as the class brace. Validate just those insertions, never extracting
 // symbols from the shifted copy.
 pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u8]) -> bool {
@@ -139,9 +163,21 @@ pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u
                 else {
                     continue;
                 };
+                let member = if member.ty() == b"ERROR" {
+                    let members = member.children();
+                    if members.len() != 1 {
+                        continue;
+                    }
+                    members[0]
+                } else {
+                    *member
+                };
                 if close.ty() == b"}"
                     && !unsafe { ts_node_is_missing(*close) }
-                    && member.ty() == b"function_declaration"
+                    && matches!(
+                        member.ty(),
+                        b"function_declaration" | b"property_declaration" | b"companion_object"
+                    )
                     && !member.has_error()
                     && !src[member.end()..close.start()].contains(&b'\n')
                 {

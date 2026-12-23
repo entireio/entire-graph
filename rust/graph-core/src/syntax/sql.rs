@@ -1,6 +1,7 @@
 //! PostgreSQL functions and policies can contain bodies which are not SQL.
 //! Mask those spans before parsing and recover their original declaration text.
 use super::*;
+mod dialects;
 use regex::Regex;
 use std::sync::LazyLock;
 fn blank(bytes: &mut [u8]) {
@@ -154,6 +155,7 @@ fn prepared(src: &[u8], project: bool) -> (Vec<u8>, Vec<Entity>, Option<usize>) 
     for e in &result {
         blank(&mut masked[e.source_start_byte..e.source_end_byte])
     }
+    dialects::prepare(src, &mut masked, &mut result);
     let invalid_hint = clauses(&mut masked);
     (masked, result, invalid_hint)
 }
@@ -235,6 +237,7 @@ fn project_do(masked: &mut [u8]) {
 fn clauses(masked: &mut [u8]) -> Option<usize> {
     static RULES: LazyLock<Vec<(regex::bytes::Regex, &'static [u8])>> = LazyLock::new(|| {
         let rules: &[(&str, &[u8])] = &[
+            (r"\bvarchar2\b", b"varchar"),
             (r"\bvector\s*\([^)]*\)", b"text"),
             (r"\btimestamptz\b", b"timestamp"),
             (r"\bbigserial\b", b"bigint"),
@@ -293,8 +296,23 @@ fn clauses(masked: &mut [u8]) -> Option<usize> {
             .collect()
     });
     let search = scan(masked, true);
+    // MERGE requires its USING source. The USING mask below is for
+    // index methods, not the join clause in a MERGE statement.
+    static MERGE: LazyLock<regex::bytes::Regex> =
+        LazyLock::new(|| regex::bytes::Regex::new(r"(?i)\bmerge\s+into\b[^;]*").unwrap());
+    let merges: Vec<_> = MERGE.find_iter(&search).collect();
     for (rule, sub) in RULES.iter() {
         for m in rule.find_iter(&search) {
+            if m.as_bytes()
+                .trim_ascii_start()
+                .get(..5)
+                .is_some_and(|p| p.eq_ignore_ascii_case(b"using"))
+                && merges
+                    .get(merges.partition_point(|q| q.end() <= m.start()))
+                    .is_some_and(|q| q.range().contains(&m.start()))
+            {
+                continue;
+            }
             replacement(&mut masked[m.range()], sub)
         }
     }

@@ -40,6 +40,81 @@ pub(super) fn dart(input: &[u8]) -> Vec<u8> {
     out
 }
 
+// Project Dart 3 declarations and patterns onto constructs understood by
+// the pinned grammar. Called only after a syntax error. Keep expressions
+// in the parser input so malformed right-hand sides still produce errors.
+pub(super) fn dart_patterns(out: &mut [u8]) {
+    pattern!(
+        EXTENSION,
+        r"\b(extension\s+type)\s+\w+(?:<[^;{}()]+>)?(\s*(?:\.\w+)?\(\s*[\w.<>?, ]+\s+\w+\s*\))\s*(?:implements\s+[\w.<>?, ]+)?\{"
+    );
+    pattern!(
+        RECORD_TYPE,
+        r"(\(\s*(?:[\w.<>? ]+,\s*[\w.<>?, ]*|\{[\w.<>?, ]+\})\s*\))\s+\w+\s*[(,)=]"
+    );
+    pattern!(
+        BIND,
+        r"\b(?:var|final)\s+(\(\s*[\w:$ ]+(?:,\s*[\w:$ ]+)+,?\s*\)|\[\s*[\w. ]+(?:,\s*[\w. ]+)*,?\s*\])\s*="
+    );
+    pattern!(
+        IF_CASE,
+        r"\bif\s*\(\s*[\w$.]+\s+(case\s+(?:\[[\w.,: ]+\]|\w*\([\w.,: ]+\)|\w+\s+\w+))\s*\)"
+    );
+    pattern!(RECORD, r"(?:=>|=|\breturn)\s*(\()([^;{}()]*,[^;{}()]*)(\))");
+    pattern!(LABEL, r"(?:^|,)\s*(\w+\s*:)");
+    pattern!(SWITCH, r"\bswitch\s*\(\s*[\w$.]+\s*\)\s*\{([^;{}]+)\}");
+    pattern!(
+        ARM,
+        r"(?:^|,)\s*((?:[\w.<>? ]+|\w*\([\w.,: ]+\)|\[[\w.,: ]+\])\s*=>)"
+    );
+    pattern!(
+        CASE,
+        r"\bcase\s+(\w*\([\w.,: ]+\)|\[[\w.,: ]+\]|\w+\s+\w+)\s*:"
+    );
+    let code = crate::c::strip(out);
+    for c in EXTENSION.captures_iter(&code) {
+        let span = &mut out[c.get(1).unwrap().range()];
+        blank(span);
+        span[..5].copy_from_slice(b"class");
+        blank(&mut out[c.get(2).unwrap().range()]);
+    }
+    for (pat, keep_name) in [
+        (&*RECORD_TYPE, true),
+        (&BIND, true),
+        (&IF_CASE, false),
+        (&CASE, true),
+    ] {
+        for c in pat.captures_iter(&code) {
+            let span = &mut out[c.get(1).unwrap().range()];
+            blank(span);
+            if keep_name {
+                span[0] = b'T';
+            }
+        }
+    }
+    for c in RECORD.captures_iter(&code) {
+        out[c.get(1).unwrap().start()] = b'[';
+        out[c.get(3).unwrap().start()] = b']';
+        let fields = &mut out[c.get(2).unwrap().range()];
+        for label in LABEL.captures_iter(&c[2]) {
+            blank(&mut fields[label.get(1).unwrap().range()]);
+        }
+    }
+    for c in SWITCH.captures_iter(&code) {
+        if !ARM.is_match(&c[1]) {
+            continue;
+        }
+        let start = c.get(0).unwrap().start();
+        let body = c.get(1).unwrap();
+        blank(&mut out[start..body.start()]);
+        out[start] = b'[';
+        out[body.end()] = b']';
+        for arm in ARM.captures_iter(&c[1]) {
+            blank(&mut out[body.range()][arm.get(1).unwrap().range()]);
+        }
+    }
+}
+
 pub(super) fn typescript(input: &[u8], tsx: bool) -> Vec<u8> {
     let mut masked = input.to_vec();
     for m in BARE_IMPORT.captures_iter(input) {
@@ -457,6 +532,19 @@ pub(super) fn csharp(src: &[u8]) -> Vec<u8> {
     }
     replace(&mut out, &DICT, b"{}");
     replace(&mut out, &PRE, b"");
+    // The pinned grammar otherwise treats an extension block as a
+    // constructor and its members as local declarations.
+    pattern!(
+        EXTENSION,
+        r"(?:^|[{};])\s*(extension(?:\s*<[^;{}()]+>)?\s*\(\s*[\w@.<>?,\[\]]+(?:\s+\w+)*\s*\)\s*(?:where\s+[^;{}]+)?)\{"
+    );
+    if src.windows(9).any(|w| w == b"extension") {
+        for cap in EXTENSION.captures_iter(&crate::c::strip(src)) {
+            let header = &mut out[cap.get(1).unwrap().range()];
+            blank(header);
+            header[..7].copy_from_slice(b"class X");
+        }
+    }
     out
 }
 pub(super) fn java(src: &[u8]) -> Vec<u8> {
