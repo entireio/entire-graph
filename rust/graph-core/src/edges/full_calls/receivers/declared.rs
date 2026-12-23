@@ -114,6 +114,9 @@ impl<'a> Calls<'a> {
         receiver: &str,
     ) -> Option<(&'s str, &'s str)> {
         let binding = self.bindings.get(receiver)?;
+        if binding.js_namespace {
+            return None;
+        }
         if self.source.language == "Python" {
             let name = binding
                 .python_aliases
@@ -160,6 +163,19 @@ impl<'a> Calls<'a> {
         match (methods.next(), methods.next()) {
             (Some(m), None) => Some(m),
             _ => None,
+        }
+    }
+
+    // Rust allows an associated function called new to return any type.
+    // Resolve the signature on the actual impl, not every new in the file.
+    fn rust_new(&self, idx: &Index<'_>, owner: &'a Symbol) -> Option<&'a Symbol> {
+        let (ctor, _) = idx.lookup(&owner.id, "new")?;
+        let result = ctor.signature.split_once("->")?.1.trim();
+        let ty = re!(r"^(?:\w+::)*(\w+)(?:<.*>)?(?:\s+where\s+.*)?$").captures(result)?;
+        if &ty[1] == "Self" {
+            Some(owner)
+        } else {
+            self.nearest(idx, &ty[1], None)
         }
     }
 
@@ -242,6 +258,19 @@ impl<'a> Calls<'a> {
         }
         match lang {
             "Rust" | "C#" => {
+                if lang == "Rust" {
+                    for c in re!(r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*(?:\w+::)*([A-Z]\w*)::new\s*\(")
+                        .captures_iter(block)
+                    {
+                        if let Some(ty) = self
+                            .nearest(idx, &c[2], None)
+                            .and_then(|t| self.rust_new(idx, t))
+                        {
+                            vars.methods
+                                .insert(c[1].into(), (ty.name.clone(), Source::Factory));
+                        }
+                    }
+                }
                 let pattern = if lang == "Rust" {
                     re!(r"\b([A-Z]\w*)\s*(?:::new\s*\([^()]*\)|\{[^{}]*\})\s*\.\s*(\w+)\s*\(")
                 } else {
@@ -250,6 +279,14 @@ impl<'a> Calls<'a> {
                 for c in pattern.captures_iter(block) {
                     let Some(ty) = self.nearest(idx, &c[1], None) else {
                         continue;
+                    };
+                    let ty = if lang == "Rust" && c[0].contains("::new") {
+                        let Some(ret) = self.rust_new(idx, ty) else {
+                            continue;
+                        };
+                        ret
+                    } else {
+                        ty
                     };
                     send(&ty.id, &c[2], c[0].trim_end_matches('('));
                 }
@@ -273,21 +310,6 @@ impl<'a> Calls<'a> {
                         .find(|p| p[2] == c[1]);
                     if let Some(target) = ty.and_then(|p| self.nearest(idx, &p[1], Some(&c[2]))) {
                         send(&target.id, &c[2], &c[0]);
-                    }
-                }
-            }
-            "Kotlin" if block.contains("super") => {
-                let Some(class) = self.source.symbols.iter().find(|s| s.id == owner) else {
-                    return;
-                };
-                let Some(base) =
-                    re!(r":\s*(?:\w+\.)*(\w+)(?:<[^>]+>)?\s*\(").captures(&class.signature)
-                else {
-                    return;
-                };
-                if let Some(ty) = self.nearest(idx, &base[1], None) {
-                    for c in re!(r"\bsuper\s*\.\s*(\w+)\s*\(").captures_iter(block) {
-                        send(&ty.id, &c[1], c[0].trim_end_matches('('));
                     }
                 }
             }

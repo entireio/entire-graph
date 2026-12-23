@@ -160,15 +160,23 @@ impl Calls<'_> {
             evidence(&mut r, from, "call_site", &format!("{}::{}", &c[1], &c[2]));
             emit(r);
         }
+        // An empty subclass map says nothing about an inherited property.
+        // A file-wide fallback is only safe when no class was identified.
+        let property = |name: &str| {
+            let mut owner = from.container_id.as_str();
+            if owner.is_empty() {
+                return idx.php_properties.get(from.file_path.as_str())?.get(name);
+            }
+            for _ in 0..32 {
+                if let Some(ty) = idx.declared.properties.get(owner).and_then(|m| m.get(name)) {
+                    return Some(ty);
+                }
+                owner = idx.parent.get(owner)?;
+            }
+            None
+        };
         for c in re!(r"\$this\s*\??->\s*(\w+)\s*\??->\s*(\w+)\s*\(").captures_iter(block) {
-            let Some(ty) = idx
-                .declared
-                .properties
-                .get(from.container_id.as_str())
-                .or_else(|| idx.php_properties.get(from.file_path.as_str()))
-                .and_then(|m| m.get(&c[1]))
-                .and_then(|name| self.nearest(idx, name, None))
-            else {
+            let Some(ty) = property(&c[1]).and_then(|name| self.nearest(idx, name, None)) else {
                 continue;
             };
             let Some((to, inherited)) = idx.lookup(&ty.id, &c[2]) else {
@@ -196,14 +204,7 @@ impl Calls<'_> {
         }
         // A generated FooFactory.create() is a constructor for Foo.
         for c in re!(r"\$this\s*->\s*(\w+)\s*->\s*create\s*\(").captures_iter(block) {
-            let Some(name) = idx
-                .declared
-                .properties
-                .get(from.container_id.as_str())
-                .or_else(|| idx.php_properties.get(from.file_path.as_str()))
-                .and_then(|p| p.get(&c[1]))
-                .and_then(|s| s.strip_suffix("Factory"))
-            else {
+            let Some(name) = property(&c[1]).and_then(|s| s.strip_suffix("Factory")) else {
                 continue;
             };
             let Some(end) = idioms::after_args(block, c.get(0).unwrap().end() - 1) else {

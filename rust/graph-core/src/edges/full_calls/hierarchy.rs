@@ -61,6 +61,16 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
                 add(&c[1], false)
             }
         }
+        "Kotlin" => {
+            // Constructor parameter annotations also contain colons. Only
+            // the top-level colon introduces the delegation list.
+            let signature = strip_generics(&symbol.signature);
+            if let Some(pos) = routes::delimiter(&signature, ':') {
+                if let Some((parent, _)) = signature[pos + 1..].split_once('(') {
+                    add(parent, true)
+                }
+            }
+        }
         "C#" => {
             let signature = strip_generics(&symbol.signature);
             if let Some((_, tail)) = signature.split(" where ").next().unwrap().split_once(':') {
@@ -121,8 +131,73 @@ fn php_returns(source: &str) -> HashMap<&str, String> {
     out
 }
 impl<'a> Index<'a> {
+    // Resolve extern declarations from the translation unit and directly
+    // included local headers. A plain .h with just an extern may be C.
+    fn cpp_externs(&mut self, inv: &'a Inventory) {
+        let mut declared = HashMap::new();
+        let mut includes = Vec::new();
+        for file in inv
+            .files
+            .iter()
+            .filter(|f| matches!(f.language.as_str(), "C++" | "C"))
+        {
+            let source = String::from_utf8_lossy(&file.content);
+            if !source.contains("extern") && !source.contains("include") {
+                continue;
+            }
+            let masked = resolver::masked(&source);
+            let mut vars = HashMap::new();
+            for c in re!(r"(?m)^[ \t]*extern\s+(?:const\s+)?([A-Z]\w*)\s+[*&]?\s*(\w+)\s*;")
+                .captures_iter(&masked)
+            {
+                vars.insert(c[2].to_owned(), c[1].to_owned());
+            }
+            if !vars.is_empty() {
+                declared.insert(file.path.as_str(), vars);
+            }
+            if file.language == "C++" {
+                for (line, code) in source.lines().zip(masked.lines()) {
+                    if !code.trim_start().starts_with('#') {
+                        continue;
+                    }
+                    if let Some(c) = re!(r#"^\s*#\s*include\s*[<"]([^>"]+)[>"]"#).captures(line) {
+                        includes.push((
+                            file.path.as_str(),
+                            modules::clean(directory(&file.path), &c[1]),
+                            c[1].to_owned(),
+                        ));
+                    }
+                }
+            }
+        }
+        let mut conflicts = HashSet::new();
+        for (path, relative, root) in includes {
+            let Some(vars) = declared
+                .get(relative.as_str())
+                .or_else(|| declared.get(root.as_str()))
+            else {
+                continue;
+            };
+            let visible = self.properties.entry(path).or_default();
+            for (name, ty) in vars {
+                if visible.get(name).is_some_and(|t| t != ty) {
+                    conflicts.insert((path, name));
+                } else {
+                    visible.insert(name.clone(), ty.clone());
+                }
+            }
+        }
+        for (path, name) in conflicts {
+            self.properties.get_mut(path).unwrap().remove(name);
+        }
+        for (path, vars) in declared {
+            self.properties.entry(path).or_default().extend(vars);
+        }
+    }
+
     pub(in crate::edges) fn new(inv: &'a Inventory, vue: &vue::Vue<'a>) -> Self {
         let mut index = Self::default();
+        index.cpp_externs(inv);
         let mut ambiguous = HashSet::new();
         let mut types: ByName<'a> = HashMap::new();
         let files = inv
@@ -131,20 +206,6 @@ impl<'a> Index<'a> {
             .filter(|f| f.language == "C++" || (f.language != "Go" && scans(&f.language)));
         for file in files.clone() {
             index.declared.collect(file);
-            if file.language == "C++" && file.content.windows(6).any(|bytes| bytes == b"extern") {
-                // External objects are typed by the declaration visible at
-                // the call site. Do not import arbitrary globals by spelling.
-                let source = resolver::masked(&String::from_utf8_lossy(&file.content));
-                for c in re!(r"(?m)^extern\s+(?:const\s+)?([A-Z]\w*)\s+[*&]?\s*(\w+)\s*;")
-                    .captures_iter(&source)
-                {
-                    index
-                        .properties
-                        .entry(&file.path)
-                        .or_default()
-                        .insert(c[2].into(), c[1].into());
-                }
-            }
             if file.language == "Swift" && !file.skip {
                 let (props, cases) = receivers::swift_annotations(file);
                 index.properties.insert(&file.path, props);

@@ -22,6 +22,16 @@ hard link support. For a read-only installation, unpack the full archive.
 After an upgrade, older digest-named copies can be removed when those
 versions are no longer running.
 
+## Full-profile receiver calls
+
+Rust infers receiver types in the full profile. Calls through declared fields, constructors, parameters, imports and
+returned values can have different targets and evidence. Rust marks those
+edges `type_inferred` and omits a Rust method call when the returned receiver
+is unknown and the only evidence is a unique method name. The Go engine keeps
+its existing behavior. Inspect differences against the
+[receiver fixtures](../rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs)
+and `TestRustTokioStyleBlockingSpawnEdges` in the Go host suite. Worker-order tests compare complete Rust streams against the checked-in fixtures.
+
 ## Build and verify
 
 Use Go 1.27.5 or newer with CGO, stable Rust and Cargo, Python 3.9 or

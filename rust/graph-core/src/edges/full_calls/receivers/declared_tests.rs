@@ -3,6 +3,15 @@
 use super::*;
 
 fn check(language: &str, sources: &[(&str, &str)], expected: &[(&str, &str)]) {
+    check_resolution(language, sources, expected, "type_inferred")
+}
+
+fn check_resolution(
+    language: &str,
+    sources: &[(&str, &str)],
+    expected: &[(&str, &str)],
+    resolution: &str,
+) {
     let files = sources
         .iter()
         .map(|&(path, text)| File {
@@ -27,8 +36,11 @@ fn check(language: &str, sources: &[(&str, &str)], expected: &[(&str, &str)]) {
         .map(|s| (s.id.as_str(), s.qualified_name.as_str()))
         .collect::<HashMap<_, _>>();
     let mut edges = Vec::new();
+    // As in the snapshot stream, the first resolution wins for a given
+    // pair of IDs. A qualified static call can precede type inference.
+    let mut seen = HashSet::new();
     crate::edges::resolve(&inv, &mut |r| {
-        if r.kind == "CALLS" {
+        if r.kind == "CALLS" && seen.insert(crate::edge_key(&r)) {
             edges.push((
                 symbols.get(r.from_id.as_str()).copied().unwrap_or(""),
                 symbols.get(r.to_id.as_str()).copied().unwrap_or(""),
@@ -44,7 +56,7 @@ fn check(language: &str, sources: &[(&str, &str)], expected: &[(&str, &str)]) {
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(
             actual,
-            [(target, "type_inferred")].into_iter().collect(),
+            [(target, resolution)].into_iter().collect(),
             "{language} {from}: {edges:?}"
         );
     }
@@ -270,7 +282,7 @@ open class Parent {
 class Wrong {
  fun hit(){}
 }
-class Job: Parent() {
+class Job(val cb: Wrong = Wrong()): Parent() {
  override fun hit(){ super.hit() }
 }
 "#,
@@ -382,4 +394,132 @@ fn cpp_extern_singleton_uses_the_declared_type() {
         ("api.cpp","class Worker { public: void hit(){} };\nclass Wrong { public: void hit(){} };\nWorker singleton;"),
         ("use.cpp","extern Worker singleton;\nvoid use() {singleton.hit();}")
     ],&[("use","Worker.hit")]);
+}
+
+#[test]
+fn qualified_static_types_remain_receivers() {
+    check_resolution(
+        "Java",
+        &[(
+            "Use.java",
+            r#"
+class Outer {
+    static class Inner {
+        static void hit(){}
+    }
+}
+class Util { static void run(){} }
+class Use {
+    void nested(){ Outer.Inner.hit(); }
+    void qualified(){ com.acme.Util.run(); }
+}
+"#,
+        )],
+        &[("Use.nested", "Inner.hit"), ("Use.qualified", "Util.run")],
+        "exact",
+    );
+}
+
+#[test]
+fn rust_ranges_and_declared_new_return_type() {
+    check(
+        "Rust",
+        &[(
+            "lib.rs",
+            r#"
+struct Worker;
+impl Worker {
+    fn hit(&self) {}
+    fn len(&self) -> usize { 3 }
+}
+struct Factory;
+impl Factory {
+    fn new() -> Worker { Worker }
+    fn hit(&self) {}
+}
+fn from_new() { Factory::new().hit(); }
+fn assigned() { let worker = Factory::new(); worker.hit(); }
+fn range(items: Worker) { for _ in 0..items.len() {} }
+"#,
+        )],
+        &[
+            ("from_new", "Worker.hit"),
+            ("assigned", "Worker.hit"),
+            ("range", "Worker.len"),
+        ],
+    );
+}
+
+#[test]
+fn php_inherited_properties_and_concatenation() {
+    check(
+        "PHP",
+        &[(
+            "Api.php",
+            r#"
+<?php
+class Worker { function hit() {} }
+class Wrong { function hit() {} }
+class BaseJob {
+    protected Worker $worker;
+    protected WorkerFactory $factory;
+}
+class Job extends BaseJob {
+    function inherited(){ $this->worker->hit(); }
+    function generated(){ $this->factory->create()->hit(); }
+    function concat(Worker $item){ return "prefix" . $item->hit(); }
+}
+"#,
+        )],
+        &[
+            ("Job.inherited", "Worker.hit"),
+            ("Job.generated", "Worker.hit"),
+            ("Job.concat", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn namespace_does_not_alias_a_same_named_instance() {
+    check_resolution(
+        "JavaScript",
+        &[
+            (
+                "api.js",
+                r#"
+export class Client { call(){} }
+export const api = new Client();
+export function call(){}
+"#,
+            ),
+            (
+                "use.js",
+                r#"
+import * as api from './api';
+function use(){ api.call(); }
+"#,
+            ),
+        ],
+        &[("use", "call")],
+        "import_resolved",
+    );
+}
+
+#[test]
+fn cpp_extern_from_included_header_only() {
+    check(
+        "C++",
+        &[
+            (
+                "lib/worker.hpp",
+                "class Worker { public: void hit(){} };\nextern Worker worker;\n",
+            ),
+            (
+                "app/main.cpp",
+                "#include \"../lib/worker.hpp\"\nvoid run() {worker.hit();}",
+            ),
+            ("app/other.cpp", "void unknown() {worker.hit();}"),
+        ],
+        &[("run", "Worker.hit")],
+    );
 }

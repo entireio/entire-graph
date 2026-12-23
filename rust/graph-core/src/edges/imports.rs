@@ -11,6 +11,7 @@ pub struct Binding<'a> {
     // cannot supply the final member name, even when the spelling is unchanged.
     js_forwarders: Vec<&'a str>,
     pub(super) js_non_default: bool,
+    pub(super) js_namespace: bool,
     pub(super) js_client: bool,
     pub(super) python_modules: Vec<String>,
     // Preserve renamed members for parse recovery, when the AST cannot
@@ -495,6 +496,7 @@ fn scan_with_options<'a>(
                     }
                 }
             }
+            let mut namespaces = Vec::new();
             for re in [
                 re!(
                     r#"(?m)^\s*import\s+\*\s+as\s+(?P<namespace>[A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]"#
@@ -507,6 +509,9 @@ fn scan_with_options<'a>(
                 ),
             ] {
                 for c in re.captures_iter(content) {
+                    if let Some(namespace) = c.name("namespace") {
+                        namespaces.push(namespace.as_str());
+                    }
                     for item in c[1].split(',') {
                         let (member, local) = names(item);
                         bind_member(
@@ -517,6 +522,11 @@ fn scan_with_options<'a>(
                                 || c.name("members").is_some() && member != "default",
                         );
                     }
+                }
+            }
+            for namespace in namespaces {
+                if let Some(binding) = bindings.get_mut(namespace) {
+                    binding.js_namespace = true;
                 }
             }
         }

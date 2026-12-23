@@ -236,7 +236,16 @@ impl<'a> Calls<'a> {
             }
             if matches!(from.language.as_str(),"Java"|"C++"|"Rust"|"PHP") {
                 let before = stripped[..c.get(1).unwrap().start()].trim_end();
-                if before.ends_with('.') || before.ends_with("->") { continue; }
+                // Do not treat an attribute as a free variable. Rust ranges
+                // and PHP concatenation are not selectors. A qualified Java
+                // type can still be the receiver of a static call.
+                let dot = before.ends_with('.') && !before.ends_with("..") && from.language != "PHP";
+                if dot || before.ends_with("->") {
+                    let segment = c.get(1).unwrap().as_str();
+                    if from.language != "Java" || self.nearest(idx, segment, None).is_none() {
+                        continue;
+                    }
+                }
             }
             if from.language=="C#"&&stripped[..c.get(1).unwrap().start()].trim_end().ends_with(['.','?',')',']']) {continue}
             let raw=c.get(1).unwrap().as_str();
@@ -407,7 +416,10 @@ impl<'a> Calls<'a> {
         for call in &mut calls {
             let name = call.receiver;
             let mut protocol = false;
-            let base = from.language == "C#" && name == "base";
+            let base = matches!(
+                (from.language.as_str(), name),
+                ("C#", "base") | ("Kotlin", "super")
+            );
             let (container, mut confidence, mut reason): (&str, f64, &str) = if base {
                 let Some(parent) = idx.parent.get(from.container_id.as_str()) else {
                     continue;
@@ -634,6 +646,7 @@ impl<'a> Calls<'a> {
                         .take_while(|s| s.name == call.method),
                 )
                 .copied()
+                .filter(|s| !binding.js_namespace || s.kind != "method")
                 .filter(|s| s.id != from.id && binding.matches(&from.file_path, &s.file_path))
             {
                 count += 1;
