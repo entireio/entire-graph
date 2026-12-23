@@ -267,7 +267,7 @@ impl<'a> Index<'a> {
             .filter(|s| s.kind == "function" && !s.local)
         {
             let (visibility, bare) = function_binding(&s.name);
-            if visibility == Visibility::Private {
+            if matches!(kind, Invocation::Module(_)) && visibility == Visibility::Private {
                 continue;
             }
             if matches!(kind, Invocation::Module(_))
@@ -338,10 +338,8 @@ impl<'a> Index<'a> {
                     .iter()
                     .filter(|s| s.kind == "function" && !s.local)
                 {
-                    let (visibility, bare) = function_binding(&s.name);
-                    if visibility != Visibility::Private {
-                        bind(&mut names, bare.to_lowercase(), s);
-                    }
+                    let (_, bare) = function_binding(&s.name);
+                    bind(&mut names, bare.to_lowercase(), s);
                 }
                 let Some(script) = &file.powershell else {
                     continue;
@@ -456,15 +454,21 @@ impl<'a> Index<'a> {
             // inherits imports and functions from every enclosing scope.
             let mut key = (cmd.scope, name.clone());
             let target = loop {
-                let bound = bindings.get(&key).copied().filter(|candidate| {
+                // A private command is visible in this exact scope, even
+                // when a dot-sourced sibling installed it here.
+                let visible = |candidate: &Option<&Symbol>| {
                     key.0 == cmd.scope
                         || !candidate
                             .is_some_and(|s| function_binding(&s.name).0 == Visibility::Private)
-                });
+                };
+                let bound = bindings.get(&key).copied().filter(visible);
                 let Some(i) = key.0 else {
                     // Dot-sourced scripts share this scope. A different
                     // declaration in a sibling can replace our own function.
-                    let common = shared.and_then(|scope| scope.get(&key.1)).copied();
+                    let common = shared
+                        .and_then(|scope| scope.get(&key.1))
+                        .copied()
+                        .filter(visible);
                     break match (bound, common) {
                         (Some(None), _) | (_, Some(None)) => None,
                         (Some(Some(a)), Some(Some(b))) if a.id != b.id => None,
@@ -682,6 +686,49 @@ Start-Work
         let parsed = crate::syntax::powershell::parse("bad.ps1", b"function Bad {");
         assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
         assert_eq!(parsed.failures[0].file_path, "bad.ps1");
+    }
+
+    #[test]
+    fn private_dot_sourced_functions_are_visible_only_in_the_loading_scope() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                ". ./lib.ps1\n. ./peer.ps1\nSecret\nfunction Child { Secret }",
+            ),
+            ("lib.ps1", "function private:Secret {}"),
+            ("peer.ps1", "Secret\nfunction Sibling { Secret }"),
+            (
+                "local.ps1",
+                "function Run { . ./other.ps1; Other; function Nested { Other } }\nOther",
+            ),
+            ("other.ps1", "function private:Other {}"),
+            (
+                "Tools.psm1",
+                ". ./module-lib.ps1\nHidden\nfunction Child { Hidden }",
+            ),
+            ("module-lib.ps1", "function private:Hidden {}"),
+            ("client.ps1", "Import-Module Tools\nHidden"),
+        ]);
+        let mut calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| {
+                (
+                    r.from_id.rsplit(':').next().unwrap(),
+                    r.to_id.rsplit(':').next().unwrap(),
+                )
+            })
+            .collect();
+        calls.sort_unstable();
+        assert_eq!(
+            calls,
+            [
+                ("Run", "Other"),
+                ("Tools.psm1", "Hidden"),
+                ("main.ps1", "Secret"),
+                ("peer.ps1", "Secret")
+            ]
+        );
     }
 
     #[test]
