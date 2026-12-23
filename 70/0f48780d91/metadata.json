@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "700f48780d91",
+  "strategy": "manual-commit",
+  "branch": "codex/3456-impact-overrides",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/commands.md",
+    "docs/language-support.md",
+    "internal/cli/impact.go",
+    "internal/cli/impact_paths.go",
+    "internal/cli/impact_through.go",
+    "internal/cli/impact_through_test.go",
+    "internal/cli/lookup_snapshot.go",
+    "internal/sem/search_store_focus.go",
+    "internal/sem/search_store_focus_test.go",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/full_calls/hierarchy.rs",
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/dispatch_tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/70/0f48780d91/0/metadata.json",
+      "transcript": "/70/0f48780d91/0/full.jsonl",
+      "compact_transcript": "/70/0f48780d91/0/transcript.jsonl",
+      "content_hash": "/70/0f48780d91/0/content_hash.txt",
+      "prompt": "/70/0f48780d91/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 190,
+    "cache_creation_tokens": 224674,
+    "cache_read_tokens": 13664079,
+    "output_tokens": 69930,
+    "api_call_count": 95
+  },
+  "redaction": {
+    "replacements": 5,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "822cdb32cfa6f7d96f4b7a5b4a8ba1a741b742aa"
+  ]
+}
