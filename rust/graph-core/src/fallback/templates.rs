@@ -186,7 +186,7 @@ fn component_tag<'a>(
     text: &'a str,
     pos: usize,
     visit: &mut impl FnMut(usize, Site<'a>),
-) -> Option<usize> {
+) -> Option<(usize, bool)> {
     let s = &text[pos..];
     let tag = re!(r#"^<([A-Za-z][\w.-]*)(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>"#).captures(s)?;
     let name = tag.get(1).unwrap().as_str();
@@ -194,11 +194,30 @@ fn component_tag<'a>(
     if name.as_bytes()[0].is_ascii_uppercase() {
         visit(pos, Site::Component(name));
     }
-    Some(if vue::raw_text(name) && !tag[0].ends_with("/>") {
-        vue::raw_text_end(text, name, end)
+    let void = matches!(
+        name,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    );
+    if void || tag[0].ends_with("/>") {
+        Some((end, false))
+    } else if vue::raw_text(name) {
+        Some((vue::raw_text_end(text, name, end), false))
     } else {
-        end
-    })
+        Some((end, true))
+    }
 }
 
 // Razor switches from C# to markup at a statement boundary. Keep tag
@@ -226,8 +245,8 @@ fn block_markup<'a>(
         } else if tail.starts_with('<') {
             let before = text[..pos].trim_end();
             if markup > 0 || before.ends_with(['{', '}', ';', ':', '>']) {
-                if let Some(next) = component_tag(&text[..end], pos, visit) {
-                    if !text[pos..next].ends_with("/>") && !text[pos..next].contains("</") {
+                if let Some((next, opens)) = component_tag(&text[..end], pos, visit) {
+                    if opens {
                         markup += 1;
                     }
                     pos = next;
@@ -255,7 +274,7 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
         } else if s.starts_with("@@") {
             pos += 2;
         } else if s.starts_with('<') {
-            pos = component_tag(text, pos, &mut visit).unwrap_or(pos + 1);
+            pos = component_tag(text, pos, &mut visit).map_or(pos + 1, |(next, _)| next);
         } else if let Some(rest) = s.strip_prefix("@*") {
             pos += 2 + after(rest, "*@");
         } else if s.starts_with("@(") || s.starts_with("@{") {

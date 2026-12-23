@@ -510,6 +510,8 @@ mod tests {
                 "Page.razor",
                 "Razor",
                 r#"@{ <Card /> var z = Model.OfType<Ghost>(); }
+@{ <div><br><input value="ok"><img src="x"></div> var v = new List<Ghost>(); }
+@{ <hr> var g = Model.OfType<Ghost>(); }
 @{
     var x = "<Ghost />";
     var y = Model.OfType<Ghost>();
