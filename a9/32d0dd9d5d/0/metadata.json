@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "a932d0dd9d5d",
+  "session_id": "01a2a111-5553-7ac2-8d9b-9d36dea59f5c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T05:08:08.51705Z",
+  "branch": "codex/3426-cross-file",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/call_resolution_precision_test.go",
+    "internal/sem/golden_test.go",
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/provider_test.go",
+    "internal/sem/rust_module_calls_test.go",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/edges/module_calls.rs",
+    "rust/graph-core/src/edges/modules.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/provider.rs",
+    "rust/graph-core/src/stream.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/extra.rs",
+    "rust/graph-core/src/syntax/module_sites.rs",
+    "rust/graph-core/src/syntax/secondary.rs",
+    "rust/graph-core/src/syntax/tests.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 659,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 119570,
+    "output_tokens": 105,
+    "api_call_count": 1
+  },
+  "redaction": {
+    "replacements": 71,
+    "layers": {
+      "betterleaks": 16,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 55,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
