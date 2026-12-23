@@ -1153,6 +1153,55 @@ fn csharp_global_type_beats_open_namespace() {
 }
 
 #[test]
+fn csharp_qualified_nested_types_precede_namespace_and_import_candidates() {
+    let local = fixture(
+        true,
+        &[(
+            "Outer.cs",
+            "C#",
+            "class Outer { class Group { public class Item {} } void Run(Group.Item x) {} }",
+        )],
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&local, "Outer.Run", kind, "Outer.cs:class:Item");
+    }
+
+    both_orders(
+        &[
+            (
+                "Global.cs",
+                "C#",
+                "namespace Group { public class Item {} }",
+            ),
+            (
+                "Imported.cs",
+                "C#",
+                "namespace Lib.Group { public class Item {} }",
+            ),
+            (
+                "Outer.cs",
+                "C#",
+                "namespace App { using Lib; class Outer {
+            class Group { public class Item {} }
+            class Nested { Group.Item Run(Group.Item x) { return x; } }
+            void Absolute(global::Group.Item x) {}
+        } class Sibling { void Other(Group.Item x) {} } }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            for kind in ["PARAM_TYPE", "USES_TYPE", "RETURNS_TYPE"] {
+                targets(&edges, "Nested.Run", kind, "Outer.cs:class:Item");
+            }
+            for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                targets(&edges, "Outer.Absolute", kind, "Global.cs:class:Item");
+                targets(&edges, "Sibling.Other", kind, "Imported.cs:class:Item");
+            }
+        },
+    );
+}
+
+#[test]
 fn import_resolution_keeps_qualified_and_nested_owners() {
     both_orders(&[
         ("Item.cs","C#","namespace Good { class Item { public void Ping() {} } }"),
@@ -1435,6 +1484,45 @@ fn csharp_relative_using_follows_the_declaring_namespace() {
                 }
                 targets(&fixture(false, files), "Client.Run", "CONSTRUCTS", target);
             },
+        );
+    }
+}
+
+#[test]
+fn csharp_imports_keep_source_spelling_across_namespace_scopes() {
+    let client = "namespace A { using B; using global::B; using global::Missing; class X {} }
+                  namespace C { using B; class Y {} }";
+    for full in [false, true] {
+        let edges = fixture(
+            full,
+            &[
+                ("A.cs", "C#", "namespace A.B { class One {} }"),
+                ("C.cs", "C#", "namespace C.B { class Two {} }"),
+                ("Root.cs", "C#", "namespace B { class Three {} }"),
+                ("Client.cs", "C#", client),
+                ("Plain.cs", "C#", "using Missing; class Plain {}"),
+            ],
+        );
+        assert!(edges.iter().any(|r| {
+            r.kind == "IMPORTS"
+                && r.from_id == "file:Plain.cs"
+                && r.to_id == "external:import:Missing"
+                && r.evidence[0].detail == "Missing"
+        }));
+        let mut imports: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "IMPORTS" && r.from_id == "file:Client.cs")
+            .map(|r| (r.to_id.as_str(), r.evidence[0].detail.as_str()))
+            .collect();
+        imports.sort_unstable();
+        assert_eq!(
+            imports,
+            [
+                ("external:import:Missing", "global::Missing"),
+                ("file:A.cs", "B"),
+                ("file:C.cs", "B"),
+                ("file:Root.cs", "global::B"),
+            ]
         );
     }
 }

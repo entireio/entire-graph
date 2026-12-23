@@ -19,7 +19,7 @@ struct Scope {
     // Index into specs. Function and type aliases have independent name tables.
     php_functions: HashMap<String, usize>,
     opened: HashSet<String>,
-    shadowed_usings: Vec<String>,
+    relative_usings: HashMap<String, String>,
 }
 
 pub(super) enum Choice<'a> {
@@ -113,21 +113,22 @@ impl Scope {
     // A using is relative to the namespace containing the directive, even
     // when its types are referenced from a more deeply nested scope.
     fn resolve_usings(&mut self, namespaces: &HashSet<String>) {
-        for spec in &mut self.specs {
+        for spec in &self.specs {
             if let Some(absolute) = spec.strip_prefix("global::") {
-                *spec = absolute.to_owned();
+                self.opened.insert(absolute.to_owned());
             } else {
                 let mut level = self.namespace.as_str();
                 while !level.is_empty() {
                     let path = format!("{level}.{spec}");
                     if namespaces.contains(&path) {
-                        self.shadowed_usings.push(std::mem::replace(spec, path));
+                        self.relative_usings.insert(spec.clone(), path);
                         break;
                     }
                     level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
                 }
+                self.opened
+                    .insert(self.relative_usings.get(spec).unwrap_or(spec).clone());
             }
-            self.opened.insert(spec.clone());
         }
     }
 
@@ -326,6 +327,23 @@ impl<'a> Index<'a> {
             .map(|s| s.namespace.as_str())
             .filter(|n| !n.is_empty())
     }
+    // Keep both sides of each directive: identical source spellings can
+    // bind different namespaces in separate blocks of the same file.
+    pub(super) fn csharp_usings(&self, path: &str) -> impl Iterator<Item = (&str, &str)> {
+        self.scopes
+            .get(path)
+            .into_iter()
+            .flatten()
+            .flat_map(|scope| {
+                scope.specs.iter().map(move |spec| {
+                    let target = spec
+                        .strip_prefix("global::")
+                        .unwrap_or_else(|| scope.relative_usings.get(spec).unwrap_or(spec));
+                    (target, spec.as_str())
+                })
+            })
+    }
+
     pub(super) fn specs(&self, path: &str) -> impl Iterator<Item = &String> {
         self.scopes
             .get(path)
@@ -593,6 +611,21 @@ impl<'a> Index<'a> {
                         prefix.strip_suffix('.')
                     }
                 };
+                // For Group.Item inside Outer, look for Outer.Group.Item
+                // before Group.Item in the namespace or a using directive.
+                // The owner path includes nested and partial declarations.
+                if csharp && spelling.contains('.') {
+                    let mut owner = from
+                        .and_then(|s| self.names.get(s.container_id.as_str()))
+                        .map(String::as_str);
+                    while let Some(prefix) = owner.filter(|p| *p != scope.namespace) {
+                        let nested = candidates.clone().filter(|s| in_ns(s) == Some(prefix));
+                        if nested.clone().next().is_some() {
+                            return self.scoped_target(file, nested);
+                        }
+                        owner = prefix.rsplit_once('.').map(|(parent, _)| parent);
+                    }
+                }
                 let mut active = scopes
                     .iter()
                     .rev()
@@ -620,11 +653,9 @@ impl<'a> Index<'a> {
                         }
                         // If using B bound to A.B, a miss there cannot
                         // authorize a name-only fallback to global B.
-                        if !level.shadowed_usings.is_empty() {
+                        if !level.relative_usings.is_empty() {
                             shadowed |= candidates.clone().any(|s| {
-                                in_ns(s).is_some_and(|n| {
-                                    level.shadowed_usings.iter().any(|raw| raw == n)
-                                })
+                                in_ns(s).is_some_and(|n| level.relative_usings.contains_key(n))
                             });
                         }
                     }
