@@ -6,10 +6,13 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 mod resources;
 mod services;
+mod workflows;
 pub use resources::resolve;
 
 fn workflow(path: &str) -> bool {
-    path.starts_with(".github/workflows/") && (path.ends_with(".yaml") || path.ends_with(".yml"))
+    path.strip_prefix(".github/workflows/").is_some_and(|name| {
+        !name.contains('/') && (name.ends_with(".yaml") || name.ends_with(".yml"))
+    })
 }
 fn compose(path: &str) -> bool {
     matches!(
@@ -40,6 +43,7 @@ fn ignored(line: &str) -> bool {
     matches!(line, "" | "---" | "...") || line.starts_with('#')
 }
 fn separator(line: &str, sep: u8) -> Option<usize> {
+    let mut depth = 0usize;
     let mut quote = 0;
     let mut escaped = false;
     for (i, c) in line.bytes().enumerate() {
@@ -54,7 +58,13 @@ fn separator(line: &str, sep: u8) -> Option<usize> {
             escaped = false;
         } else if matches!(c, b'\'' | b'"') {
             quote = c
-        } else if c == sep && (c != b'#' || i == 0 || line.as_bytes()[i - 1].is_ascii_whitespace())
+        } else if sep == b',' && matches!(c, b'[' | b'{') {
+            depth += 1;
+        } else if sep == b',' && matches!(c, b']' | b'}') {
+            depth = depth.saturating_sub(1);
+        } else if c == sep
+            && depth == 0
+            && (c != b'#' || i == 0 || line.as_bytes()[i - 1].is_ascii_whitespace())
         {
             return Some(i);
         }
@@ -166,9 +176,56 @@ fn entity(
         ..Default::default()
     }
 }
+// Zero-based, half-open line ranges shared by the parser and both
+// relation passes. A marker inside a block scalar is indented, so it
+// must not start a document. Keep a lone leading marker in the span.
+fn documents(src: &str) -> Vec<(usize, usize, &str)> {
+    let mut docs = Vec::new();
+    let (mut start, mut offset, mut byte, mut lines) = (0, 0, 0, 0);
+    for (i, line) in src.split_inclusive('\n').enumerate() {
+        lines = i + 1;
+        if line.strip_prefix("---").is_some_and(|tail| {
+            tail.trim().is_empty()
+                || (tail.starts_with(char::is_whitespace) && tail.trim_start().starts_with('#'))
+        }) {
+            if i > start {
+                docs.push((start, i, &src[offset..byte]));
+            }
+            start = i + 1;
+            offset = byte + line.len();
+        }
+        byte += line.len();
+    }
+    lines += usize::from(src.ends_with('\n') || src.is_empty());
+    if docs.is_empty() {
+        docs.push((0, lines, src));
+    } else if start < lines {
+        docs.push((start, lines, &src[offset..]));
+    }
+    docs
+}
+
+fn scoped_documents<'a>(
+    file: &'a File,
+    src: &'a str,
+) -> impl Iterator<Item = (&'a [Symbol], &'a str)> {
+    // YAML symbols are emitted in start-line order. Advance once through
+    // them, even for generated manifests with thousands of documents.
+    let mut remaining = file.symbols.as_slice();
+    documents(src).into_iter().map(move |(_, end, text)| {
+        let (here, rest) = remaining.split_at(remaining.partition_point(|s| s.start_line <= end));
+        remaining = rest;
+        (here, text)
+    })
+}
+
 fn entities(path: &str, src: &str) -> Vec<Entity> {
     let lines = src.split('\n').collect::<Vec<_>>();
-    let top = blocks(&lines, 0, lines.len(), 0);
+    let docs = documents(src);
+    let top = docs
+        .iter()
+        .flat_map(|&(start, end, _)| blocks(&lines, start, end, 0))
+        .collect::<Vec<_>>();
     let mut out = Vec::new();
     if top.is_empty() {
         return out;
@@ -195,23 +252,7 @@ fn entities(path: &str, src: &str) -> Vec<Entity> {
             &lines,
         ));
     }
-    // A single leading document marker is part of the only document.
-    let mut docs = Vec::new();
-    let mut start = 0;
-    for (i, line) in lines.iter().enumerate() {
-        if line.trim() == "---" {
-            if i > start {
-                docs.push((start, i))
-            }
-            start = i + 1;
-        }
-    }
-    if docs.is_empty() {
-        docs.push((0, lines.len()))
-    } else if start < lines.len() {
-        docs.push((start, lines.len()))
-    }
-    for (start, end) in docs {
+    for (start, end, text) in docs {
         let doc = blocks(&lines, start, end, 0);
         let Some(kind) = doc
             .iter()
@@ -221,15 +262,7 @@ fn entities(path: &str, src: &str) -> Vec<Entity> {
         else {
             continue;
         };
-        let name = doc.iter().filter(|b| b.key == "metadata").find_map(|b| {
-            lines[b.start + 1..b.end]
-                .iter()
-                .filter(|line| !ignored(line))
-                .take_while(|line| indent(line) > 0)
-                .filter_map(|line| pair(line))
-                .find(|(k, _)| *k == "name")
-                .map(|(_, v)| v)
-        });
+        let name = resources::map_at(text, &["metadata"]).get("name").copied();
         if let Some(name) = name.filter(|v| !v.is_empty()) {
             let name = format!("{kind}.{name}");
             out.push(entity(
@@ -412,42 +445,44 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
     if compose(&file.path) {
         services::relations(file, &src, false, emit);
     }
-    let kubernetes = manifest(&file.path, &src);
-    let mut targets = None;
-    for s in &file.symbols {
-        if kubernetes {
-            if s.kind == "resource" {
-                emit(external(
-                    s,
-                    &format!("kubernetes/{}", s.qualified_name.to_lowercase()),
-                    0.9,
-                    "YAML manifest declares a Kubernetes resource",
-                    "kubernetes_resource",
-                    false,
-                ));
-                let targets = targets.get_or_insert_with(|| resource_configs(&src));
-                for (target, confidence, reason, evidence) in targets.iter() {
-                    emit(external(s, target, *confidence, reason, evidence, false));
+    for (symbols, doc) in scoped_documents(file, &src) {
+        let kubernetes = manifest(&file.path, doc);
+        let mut targets = None;
+        for s in symbols {
+            if kubernetes {
+                if s.kind == "resource" {
+                    emit(external(
+                        s,
+                        &format!("kubernetes/{}", s.qualified_name.to_lowercase()),
+                        0.9,
+                        "YAML manifest declares a Kubernetes resource",
+                        "kubernetes_resource",
+                        false,
+                    ));
+                    let targets = targets.get_or_insert_with(|| resource_configs(doc));
+                    for (target, confidence, reason, evidence) in targets.iter() {
+                        emit(external(s, target, *confidence, reason, evidence, false));
+                    }
+                } else {
+                    emit(external(
+                        s,
+                        &format!("kubernetes/{}", s.name),
+                        0.75,
+                        "YAML manifest configures a Kubernetes resource",
+                        "kubernetes_yaml",
+                        false,
+                    ));
                 }
-            } else {
+            } else if workflow(&file.path) {
                 emit(external(
                     s,
-                    &format!("kubernetes/{}", s.name),
-                    0.75,
-                    "YAML manifest configures a Kubernetes resource",
-                    "kubernetes_yaml",
+                    &format!("github-actions/{}", s.name),
+                    0.85,
+                    "GitHub Actions workflow/job configures automation",
+                    "workflow_yaml",
                     false,
                 ));
             }
-        } else if workflow(&file.path) {
-            emit(external(
-                s,
-                &format!("github-actions/{}", s.name),
-                0.85,
-                "GitHub Actions workflow/job configures automation",
-                "workflow_yaml",
-                false,
-            ));
         }
     }
 }
@@ -455,6 +490,379 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn fixture(path: &str, text: &str) -> File {
+        let mut file = File {
+            path: path.into(),
+            language: "YAML".into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        file.symbols = crate::symbols::records("test", &file, entities(path, text));
+        file
+    }
+
+    #[test]
+    fn workflow_can_use_repository_root_action() {
+        for path in ["action.yml", "action.yaml"] {
+            let action = fixture(path, "name: Root\nruns:\n  using: composite\n");
+            let runs = action
+                .symbols
+                .iter()
+                .find(|s| s.name == "runs")
+                .unwrap()
+                .id
+                .clone();
+            let inv = Inventory {
+                files: vec![
+                    fixture(
+                        ".github/workflows/main.yml",
+                        "jobs:\n  test:\n    steps:\n      - uses: ./\n",
+                    ),
+                    action,
+                ],
+                ..Default::default()
+            };
+            let mut targets = Vec::new();
+            resolve(&inv, &mut |e| targets.push(e.to_id));
+            assert_eq!(targets, [runs]);
+        }
+    }
+
+    #[test]
+    fn nested_workflow_files_do_not_declare_workflows_or_dependencies() {
+        let file = fixture(".github/workflows/subdir/main.yml", "jobs:\n  build:\n    runs-on: ubuntu-latest\n  publish:\n    needs: build\n    steps:\n      - uses: ./\n");
+        assert!(!file.symbols.iter().any(|s| s.kind == "workflow"));
+        let inv = Inventory {
+            files: vec![
+                file,
+                fixture("action.yaml", "name: Root\nruns:\n  using: composite\n"),
+            ],
+            ..Default::default()
+        };
+        resolve(&inv, &mut |e| panic!("unexpected dependency {e:?}"));
+    }
+
+    #[test]
+    fn job_edges_use_only_direct_dependencies_and_action_keys() {
+        let file = fixture(
+            ".github/workflows/main.yml",
+            r#"jobs:
+  build:
+    steps:
+      - uses: ./.github/actions/setup
+      - uses: ./missing
+      - uses: actions/checkout@v4
+      - name: setup
+        uses: actions/setup-node@v4
+        with:
+          uses: ignore/me
+      - run: |
+          uses: ignore/this
+  check:
+    needs: 'build'
+    uses: ./.github/workflows/check.yml
+  deploy:
+    needs: [build, "check", missing]
+  notify:
+    needs:
+      - deploy # finish
+  publish:
+    needs: [
+      build, # run first
+      "check"
+    ]
+"#,
+        );
+        let inv = Inventory {
+            files: vec![
+                file,
+                fixture(
+                    ".github/actions/setup/action.yaml",
+                    "name: Setup\nruns:\n  using: composite\n",
+                ),
+                fixture(".github/workflows/check.yml", "on: workflow_call\n"),
+            ],
+            ..Default::default()
+        };
+        let mut edges = vec![];
+        resolve(&inv, &mut |e| {
+            assert_eq!(e.kind, "RESOURCE_DEPENDS_ON");
+            edges.push((
+                e.from_id.rsplit(':').next().unwrap().to_owned(),
+                e.to_id.rsplit(':').next().unwrap().to_owned(),
+            ));
+        });
+        assert_eq!(
+            edges,
+            [
+                ("jobs.build", "runs"),
+                ("jobs.build", "github-actions/uses/actions/checkout@v4"),
+                ("jobs.build", "github-actions/uses/actions/setup-node@v4"),
+                ("jobs.check", "jobs.build"),
+                ("jobs.check", "check"),
+                ("jobs.deploy", "jobs.build"),
+                ("jobs.deploy", "jobs.check"),
+                ("jobs.notify", "jobs.deploy"),
+                ("jobs.publish", "jobs.build"),
+                ("jobs.publish", "jobs.check"),
+            ]
+            .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        );
+    }
+
+    #[test]
+    fn manifest_edges_stay_in_their_document_and_namespace() {
+        let file = fixture(
+            "k8s/app.yml",
+            r#"kind: Pod
+metadata:
+  name: client
+  namespace: blue
+  labels:
+    app: foo
+spec:
+  serviceAccountName: bot
+  containers:
+    - name: app
+      image: client:v1
+--- # second document
+kind: ServiceAccount
+metadata: {name: bot, namespace: blue}
+---
+kind: Pod
+metadata:
+  name: other
+  namespace: red
+  labels:
+    app: foo
+spec:
+  containers:
+    - name: worker
+      image: worker:v1
+---
+kind: Service
+metadata:
+  name: web
+  namespace: blue
+spec:
+  selector:
+    app: foo
+  ports:
+    - port: 80
+"#,
+        );
+        let mut configs_by_resource = vec![];
+        configs(&file, &mut |e| {
+            if let Some(target) = e.to_id.strip_prefix("external:config:kubernetes/") {
+                if target.starts_with("image/") || target.starts_with("port/") {
+                    configs_by_resource.push((
+                        e.from_id.rsplit(':').next().unwrap().to_owned(),
+                        target.to_owned(),
+                    ));
+                }
+            }
+        });
+        assert_eq!(
+            configs_by_resource,
+            [
+                ("Pod.client", "image/client:v1"),
+                ("Pod.other", "image/worker:v1"),
+                ("Service.web", "port/80")
+            ]
+            .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        );
+        let mut edges = vec![];
+        let mut accounts = vec![];
+        resolve(
+            &Inventory {
+                files: vec![file],
+                ..Default::default()
+            },
+            &mut |e| {
+                if e.target_kind == "symbol" {
+                    edges.push((
+                        e.from_id.rsplit(':').next().unwrap().to_owned(),
+                        e.to_id.rsplit(':').next().unwrap().to_owned(),
+                    ));
+                } else if e.to_id.contains("serviceaccount/") {
+                    accounts.push(e.to_id);
+                }
+            },
+        );
+        assert_eq!(
+            edges,
+            [
+                ("Pod.client", "ServiceAccount.bot"),
+                ("Service.web", "Pod.client")
+            ]
+            .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        );
+        assert_eq!(
+            accounts,
+            [
+                "external:config:kubernetes/serviceaccount/bot",
+                "external:config:kubernetes/serviceaccount/blue/bot"
+            ]
+        );
+    }
+
+    fn local_dependencies(files: Vec<File>) -> Vec<(String, String)> {
+        let mut edges = vec![];
+        resolve(
+            &Inventory {
+                files,
+                ..Default::default()
+            },
+            &mut |edge| {
+                if edge.target_kind == "symbol" {
+                    edges.push((
+                        edge.from_id.rsplit(':').next().unwrap().to_owned(),
+                        edge.to_id.rsplit(':').next().unwrap().to_owned(),
+                    ));
+                }
+            },
+        );
+        edges
+    }
+
+    #[test]
+    fn omitted_namespace_can_be_supplied_at_deployment_time() {
+        let pod = "kind: Pod\nmetadata:\n  name: client\n  labels: {app: foo}\nspec:\n  serviceAccountName: bot\n";
+        let targets = "kind: ServiceAccount\nmetadata: {name: bot, namespace: default}\n---\nkind: Service\nmetadata: {name: api, namespace: default}\nspec:\n  selector: {app: foo}\n";
+        let expected = [
+            ("Pod.client".to_owned(), "ServiceAccount.bot".to_owned()),
+            ("Service.api".to_owned(), "Pod.client".to_owned()),
+        ];
+        assert_eq!(
+            local_dependencies(vec![fixture(
+                "k8s/mixed.yml",
+                &format!("{pod}---\n{targets}")
+            )]),
+            expected
+        );
+        assert_eq!(
+            local_dependencies(vec![
+                fixture(
+                    "k8s/client.yml",
+                    &pod.replace("name: client", "name: client\n  namespace: blue")
+                ),
+                fixture(
+                    "k8s/targets.yml",
+                    &targets.replace(", namespace: default", "")
+                ),
+            ]),
+            expected
+        );
+        let ambiguous = format!("{pod}---\n{targets}---\nkind: ServiceAccount\nmetadata: {{name: bot, namespace: blue}}\n");
+        assert_eq!(
+            local_dependencies(vec![fixture("k8s/ambiguous.yml", &ambiguous)]),
+            expected[1..]
+        );
+    }
+
+    #[test]
+    fn monitor_namespace_selectors_apply_to_labels_and_expressions() {
+        let services = "kind: Service\nmetadata:\n  name: api\n  namespace: blue\n  labels: {app: web}\n---\nkind: Service\nmetadata:\n  name: other\n  namespace: red\n  labels: {app: web}\n";
+        for (scope, want) in [
+            (
+                "  namespaceSelector: {any: false, matchNames: [blue]}\n",
+                vec!["Service.api"],
+            ),
+            (
+                "  namespaceSelector: {matchNames: [red, blue], any: false}\n",
+                vec!["Service.api", "Service.other"],
+            ),
+            (
+                "  namespaceSelector: {matchNames: ['blue'], any: true}\n",
+                vec!["Service.api", "Service.other"],
+            ),
+            ("", vec![]),
+            (
+                "  namespaceSelector:\n    matchNames:\n      - blue\n",
+                vec!["Service.api"],
+            ),
+            (
+                "  namespaceSelector: {matchNames: [red]}\n",
+                vec!["Service.other"],
+            ),
+            (
+                "  namespaceSelector:\n    any: true\n",
+                vec!["Service.api", "Service.other"],
+            ),
+        ] {
+            for selector in ["    matchLabels: {app: web}", "    matchExpressions:\n      - key: app\n        operator: In\n        values: [web]"] {
+                let monitor = format!("kind: ServiceMonitor\nmetadata: {{name: health, namespace: ops}}\nspec:\n{scope}  selector:\n{selector}\n");
+                let edges = local_dependencies(vec![fixture("k8s/services.yml",services), fixture("k8s/monitor.yml",&monitor)]);
+                assert_eq!(edges.iter().map(|(_,target)| target.as_str()).collect::<Vec<_>>(),want,"{monitor}");
+            }
+        }
+    }
+
+    #[test]
+    fn rbac_subjects_use_explicit_namespaces_and_cluster_targets_are_global() {
+        let bindings = fixture(
+            "k8s/bindings.yml",
+            r#"kind: "ClusterRoleBinding" # RBAC
+metadata: {name: admin}
+subjects:
+- kind: ServiceAccount
+  name: worker
+  namespace: blue
+- kind: User
+  name: worker
+roleRef:
+  kind: ClusterRole
+  name: reader
+---
+kind: RoleBinding # RBAC
+metadata: {name: limited, namespace: red}
+roleRef: {kind: ClusterRole, name: reader}
+subjects:
+  - namespace: blue
+    kind: ServiceAccount
+    name: worker
+---
+kind: Ingress
+metadata: {name: app, namespace: blue}
+spec:
+  ingressClassName: nginx
+"#,
+        );
+        let inv = Inventory {
+            files: vec![
+                bindings,
+                fixture("k8s/blue.yml", "kind: ServiceAccount\nmetadata: {name: worker, namespace: blue}\n"),
+                fixture("k8s/red.yml", "kind: ServiceAccount\nmetadata: {name: worker, namespace: red}\n"),
+                fixture("k8s/global.yml", "kind: ClusterRole\nmetadata: {name: reader}\n---\nkind: IngressClass\nmetadata: {name: nginx}\n"),
+            ],
+            ..Default::default()
+        };
+        let mut targets = vec![];
+        resolve(&inv, &mut |e| {
+            if e.target_kind == "symbol" {
+                targets.push(e.to_id);
+            } else {
+                assert!(
+                    !e.to_id.contains("serviceaccount/red/")
+                        && !e.to_id.contains("clusterrole/red/")
+                        && !e.to_id.contains("ingressclass/blue/"),
+                    "{}",
+                    e.to_id
+                );
+            }
+        });
+        assert_eq!(
+            targets,
+            [
+                "test:YAML:k8s/global.yml:resource:ClusterRole.reader",
+                "test:YAML:k8s/blue.yml:resource:ServiceAccount.worker",
+                "test:YAML:k8s/global.yml:resource:ClusterRole.reader",
+                "test:YAML:k8s/blue.yml:resource:ServiceAccount.worker",
+                "test:YAML:k8s/global.yml:resource:IngressClass.nginx",
+            ]
+        );
+    }
+
     #[test]
     fn quoted_keys_and_workflow() {
         let src = "name: 'build #1' # ignored\njobs:\n  'fmt:check':\n    runs-on: @OS@\n";

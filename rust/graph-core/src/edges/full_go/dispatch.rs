@@ -11,7 +11,12 @@ impl<'a> Index<'a> {
     ) {
         let mut types = HashMap::new();
         let mut ordered = vec![];
-        if !self.names.values().flatten().any(|m| m.kind == "method") {
+        if !self
+            .names
+            .values()
+            .flatten()
+            .any(|m| matches!(m.kind.as_str(), "method" | "type"))
+        {
             return;
         }
         let files: Vec<_> = inv
@@ -76,6 +81,38 @@ impl<'a> Index<'a> {
                 }
             }
             for s in f.symbols.iter().filter(|s| is_type(s) && !s.local) {
+                let entries = self
+                    .dispatch
+                    .embedded
+                    .get(&s.id)
+                    .or_else(|| self.dispatch.generic_bases.get(&s.id))
+                    .or_else(|| self.dispatch.interface_bases.get(&s.id));
+                for entry in entries.into_iter().flatten() {
+                    let name = entry.trim_start_matches('*');
+                    let Some(base) = self.lookup(&f.path, name, false) else {
+                        continue;
+                    };
+                    if base.id == s.id
+                        || self.dispatch.interface_bases.contains_key(&s.id)
+                            && !self.dispatch.interface_bases.contains_key(&base.id)
+                    {
+                        continue;
+                    }
+                    for kind in ["EXTENDS", "INHERITS"] {
+                        let mut r = resolved_call(
+                            s,
+                            base,
+                            0.9,
+                            "Go embedded type",
+                            scope(s, base),
+                            "exact",
+                        );
+                        r.kind = kind.into();
+                        r.evidence
+                            .push(Evidence::symbol("type_declaration", s, name));
+                        emit(r);
+                    }
+                }
                 types.insert(s.id.as_str(), s);
                 ordered.push(s);
             }

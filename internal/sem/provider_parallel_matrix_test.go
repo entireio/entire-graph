@@ -20,7 +20,7 @@ func TestStreamSnapshotParallelMultilanguageMatrix(t *testing.T) {
 	writeParallelSharedStateFixture(t, repo)
 	writeFile(t, repo, "failures/broken.go", "package broken\nfunc Broken( {\n")
 	writeFile(t, repo, "failures/large.ts", string(bytes.Repeat([]byte("// large source\n"), 1024)))
-	writeFile(t, repo, "failures/unsupported.f90", "subroutine unsupported\nend subroutine unsupported\n")
+	writeFile(t, repo, "failures/unsupported.for", "subroutine unsupported\nend subroutine unsupported\n")
 	writeFile(t, repo, "odd dir/雪 test.py", "def unusual(value):\n    return value\n")
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")

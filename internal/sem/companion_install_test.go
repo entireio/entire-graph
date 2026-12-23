@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -98,10 +99,16 @@ func TestReleaseIdentityDoesNotInstallCompanion(t *testing.T) {
 		t.Fatal("cache or status lookup tried to install the worker")
 		return "", nil
 	}
-	if !RustEngineEnabled() {
-		t.Fatal("bundled engine unavailable for file routing")
+	for _, engine := range []string{"", "rust"} {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		caps := Capabilities()
+		if !RustEngineEnabled() || !slices.Contains(caps.SemanticLanguages, "Svelte") || len(caps.RelationSupportByLanguage["Verilog"]) == 0 ||
+			len(caps.RelationSupportByLanguage["Fortran"]) == 0 ||
+			len(caps.RelationSupportByLanguage["Visual Basic .NET"]) == 0 {
+			t.Fatalf("missing release capabilities for engine %q", engine)
+		}
 	}
-	_ = Capabilities()
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	if got, err := cacheEngineDigest(); err != nil || !bytes.Equal(got, digest[:]) {
 		t.Fatalf("cache identity %x, %v", got, err)
 	}
@@ -110,7 +117,10 @@ func TestReleaseIdentityDoesNotInstallCompanion(t *testing.T) {
 		t.Fatal("status key missed release identity")
 	}
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
-	if RustEngineEnabled() {
+	if !RustEngineEnabled() {
+		t.Fatal("missing explicit override changed the selected engine")
+	}
+	if _, err := rustEnginePath(); err == nil {
 		t.Fatal("bundled engine masked missing explicit override")
 	}
 	if _, err := cacheEngineDigest(); err == nil {
@@ -119,5 +129,9 @@ func TestReleaseIdentityDoesNotInstallCompanion(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	if got, err := cacheEngineDigest(); err != nil || got != nil {
 		t.Fatal("Go rollback depended on release identity")
+	}
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", "")
+	if RustEngineEnabled() {
+		t.Fatal("Go rollback advertised Rust capabilities")
 	}
 }

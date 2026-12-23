@@ -1,7 +1,8 @@
 # Language Support
 
 This document separates semantic extraction support from deterministic filetype
-inventory support. The `capabilities --json` output exposes both tiers:
+inventory support. The `engine` field of `capabilities --json` identifies
+which engine (`go` or `rust`) the reported language lists describe.
 
 - `supported_languages`: combined language/filetype names recognized by the
   provider.
@@ -13,25 +14,36 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Default Rust engine counts:
-
-- Supported language/filetype names: 185
-- Semantic languages: 38
-- Inventory-only languages: 147
+The default Rust engine supports 192 languages and filetypes, including
+58 semantic and 134 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, COBOL, Common Lisp, GDScript, Markdown, MSBuild Project, Pascal,
+Razor, Solidity, Svelte and Visual Basic .NET move to inventory-only coverage.
+Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
+and omits Apex, Fortran, Go Module, Liquid, PowerShell, Robot Framework,
+SystemVerilog, Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
+for the Go engine.
 
 ## Semantic Languages
 
+- Apex
+- Astro
 - Bash
+- Blade
 - C
 - C#
 - C++
+- COBOL
 - CUE
 - Clojure
 - ClojureScript
+- Common Lisp
 - Dart
+- DreamMaker
 - Elixir
 - Erlang
 - F#
+- Fortran
+- GDScript
 - Go
 - Groovy
 - HCL
@@ -40,22 +52,34 @@ Default Rust engine counts:
 - JavaScript
 - Julia
 - Kotlin
+- Liquid
 - Lua
+- MSBuild Project
+- Markdown
 - OCaml
 - Objective-C
 - PHP
 - Pascal
 - Perl
+- PowerShell
 - Protocol Buffers
 - Python
 - R
+- Razor
+- Robot Framework
 - Ruby
 - Rust
 - SQL
 - Scala
+- Solidity
+- Svelte
 - Swift
+- SystemVerilog
 - TypeScript
+- Verilog
+- Visual Basic .NET
 - Vue
+- XAML
 - YAML
 - Zig
 - Zsh
@@ -74,6 +98,11 @@ idiomatic call site are pinned in `languageMatrix` with the reason. That list is
 enforced in both directions: a language going dark fails, and so does a fix
 landing without the audited gap being retired.
 
+By default, Luau (`.luau`) uses the Lua grammar, ArkTS
+(`.ets`) uses TypeScript, and CUDA (`.cu`, `.cuh`), Arduino (`.ino`) and Metal
+(`.metal`) use C++. The full profile reports syntax the host grammar rejects
+as a partial failure and keeps recovered symbols.
+
 Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and
 groups. Compatibility parsing preserves original source locations, signatures,
@@ -83,8 +112,219 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original
 `.vue` file. An unsupported inline script language produces a partial failure
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
-Template mentions can trigger a warning in `impact` and `neighbors`. They
-do not count as calls.
+Imported components used as opening tags produce `CALLS` edges. The full
+profile includes `render_site` evidence with the tag and source line.
+
+## Astro and Svelte
+
+The [Rust engine](rust-engine.md) parses Astro's leading `---` front matter as TypeScript and
+Svelte's top-level instance and module scripts as JavaScript or TypeScript
+(`lang="ts"`). Svelte instance scripts can use module imports and shadow
+them locally. Nested browser scripts and data blocks such as JSON-LD are
+skipped. Symbols and calls retain the component path and source lines.
+A template tag bound to an imported component produces a `CALLS` edge with
+the same resolution and evidence rules as JSX. Use the explicit `.astro` or
+`.svelte` extension when importing a component. Astro component tags inside
+expressions also count as renders. Other template expressions, style blocks
+and browser-side script tags in Astro are outside this analysis.
+
+## Verilog and SystemVerilog
+
+The default Rust engine advertises `optional_local_only_features.rust_verilog`
+in `capabilities --json` and includes both languages in its semantic tier and
+relation matrix. The legacy Go engine omits this flag and both languages.
+
+Files ending in `.sv` or `.svh` select SystemVerilog and `.vh` selects Verilog.
+The shared `.v` extension retains the V inventory unless the source contains
+HDL syntax such as a module header with a port list or semicolon. The legacy
+Go engine inventories `.v` files as V.
+
+The structural parser recognizes modules, interfaces, packages, classes,
+functions and tasks. `CONSTRUCTS` links a module to its instantiated module
+or interface. `IMPORTS` links includes to repository files and package imports
+to packages. `CALLS` covers functions and tasks, including package-qualified
+calls. `EXTENDS` links a class to its base. Resolution skips ambiguous targets.
+The parser checks declaration boundaries and delimiters without expanding
+macros, evaluating parameters or elaborating generate blocks.
+
+## Apex
+
+The default Rust engine recognizes Salesforce Apex in `.cls` and `.trigger`
+files. A `.cls` file must start with an Apex class, interface or enum
+declaration after comments, annotations and modifiers. This skips LaTeX and
+Visual Basic class files in mixed repositories. The legacy Go engine does
+not support Apex.
+
+The structural parser indexes classes, interfaces, enums, methods, properties
+and triggers. The fast and full profiles follow direct calls, static class
+calls and calls on explicitly typed receivers across files. Full analysis
+also follows inheritance and interface implementation, including qualified
+nested types. Apex has no import declarations. The resolver narrows
+overloaded calls by argument count and leaves ambiguous calls unresolved.
+
+In the full profile, a trigger uses `USES_TYPE` to point to its Salesforce object
+(for example, `external:type:Account`) and `CALLS` for resolved handlers.
+SOQL and metadata XML are outside the Apex analysis.
+
+## Markdown sections
+
+The default Rust engine provides semantic Markdown coverage. Check
+`optional_local_only_features.rust_markdown_section_identities` in
+`capabilities --json` before comparing section IDs across engines.
+Store this flag with the snapshot identity revision. Rebuild stored section
+references when either value changes. The revision is shared by both engines
+and cannot by itself detect a switch between their heading rules.
+The Go inventory emits ASCII heading names with one-line spans. The Rust
+engine retains Unicode and dots, follows CommonMark fence boundaries,
+and includes the full section and nested headings in each span. These
+differences can change Markdown `compound-v1` IDs, body hashes and `def`
+output for the same source. Rust also accepts `.mdx` alongside `.md` and
+`.markdown`.
+
+The full profile emits `X-ENTIRE:REFERENCES` from
+the innermost section to a linked heading or, for a link without a fragment,
+the first heading in the destination. An inline code span must match exactly
+one code symbol by name or qualified name. External links, unknown anchors
+and ambiguous names produce no edge. MDX support covers Markdown syntax only.
+
+To find sections that mention a function, run
+`entire graph neighbors --repo . --profile full --symbol LedgerAdd --direction in --relation X-ENTIRE:REFERENCES`.
+Use `entire graph def --repo . --file guide.md Ledger` to read a section.
+
+## PowerShell
+
+The [Rust engine](rust-engine.md) recognizes `.ps1`, `.psm1` and `.psd1`
+files by default. The Go fallback skips these files.
+
+The Rust engine indexes functions (including filters), classes, methods
+and enums. Fast and full profiles resolve static dot-sourcing and
+`Import-Module` within the repository, including `$PSScriptRoot` paths.
+Graph assumes the working directory is the repository root throughout
+execution. Relative paths such as `./helpers.ps1` use this directory even
+inside a dot-sourced script. `$PSScriptRoot` uses the directory of the
+script containing the reference. Runtime directory changes are not modeled.
+For a manifest import, the import edge targets the `.psd1` file. Graph
+follows a literal `RootModule` or `ModuleToProcess` to find functions.
+Without either key, Graph records the import without inferring a script.
+It follows top-level dot-sources transitively and applies static
+`Export-ModuleMember -Function` and `FunctionsToExport` restrictions to
+module imports. Dot-sourced scripts share their caller's scope. Lookup
+walks enclosing functions before file scope and compares command names
+case-insensitively. Graph skips external
+cmdlets, dynamic invocations and ambiguous targets. It never runs
+PowerShell or loads installed modules.
+
+## Templates
+
+With `ENTIRE_GRAPH_ENGINE=go`, Blade and `.razor` remain inventory-only.
+Go skips `.cshtml` and `.liquid`. Rust keeps the existing document IDs
+for Blade and Razor. The short name of a Blade view excludes `.blade.php`.
+
+Razor (`.razor`, `.cshtml`) parses `@code` and `@functions` declarations
+as C# with original source positions. The full profile resolves
+`@inject` and `@model` types, calls on those receivers, and uniquely named
+Razor component tags. Namespace imports from `@using` follow C# rules.
+
+Blade resolves literal `@extends`, `@include` and `@component` view names,
+including dot-separated directories. An `<x-name>` tag looks for a class
+under `View/Components` and then a view under `views/components`.
+
+Liquid (`.liquid`) resolves literal `render` and `include` tags to
+snippets and `section` tags to sections. Dynamic template
+names, ambiguous targets and expressions inside markup are outside this scope.
+
+## Solidity
+
+The default Rust engine recognizes contracts, interfaces, libraries, structs,
+enums, events, custom errors, modifiers, functions, methods and state fields.
+
+The fast and full profiles resolve file imports, including named and aliased
+imports and bindings exposed through plain imports. They emit `CALLS` for
+function and modifier invocations. Inherited methods and `super` follow
+Solidity's C3 order and match overloads by argument count. Typed receivers
+can use library extensions declared at file or contract scope. Full analysis
+adds `INHERITS` for `is`, `USES_TYPE` for `using Library for Type`, and
+`EMITS` for emitted events. Resolution uses source declarations and repository
+paths. External remappings, bytecode and ABI analysis are outside its scope.
+
+## Script languages
+
+The [Rust engine](rust-engine.md) provides semantic support for Common Lisp,
+DreamMaker, GDScript and Robot Framework. The Go fallback has 185 languages,
+37 semantic and 148 inventory-only. It keeps Common Lisp, GDScript and DM
+in inventory and omits Robot Framework.
+
+Common Lisp (`.lisp`, `.cl`, `.lsp`, `.asd`) indexes functions, macros,
+generics, methods, classes, structs and packages. ASDF systems import their
+file components. The scanner reads forms without evaluating macros.
+Because OpenCL also uses `.cl`, Rust checks for an opening Lisp form,
+block comment or reader conditional after blank lines and line comments.
+
+DreamMaker (`.dm`, `.dme`) indexes type paths, procs and verbs and follows
+`#include`, parent paths and `parent_type`. Maps and interface files are
+outside this parser's scope.
+
+GDScript (`.gd`) indexes script classes, functions and signals. It follows
+`extends` and literal script paths in `preload` and `load`, including
+repository-root `res://` paths. Godot scene files are outside this parser's scope.
+
+Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource
+and Library settings create imports. Calls can match keywords in imported
+resources, ignoring case, spaces and underscores. For `.resource`, the
+Rust engine requires a recognized Robot Framework section header.
+
+All four parsers resolve direct calls in fast and full profiles. Dynamic
+dispatch, generated names and runtime path expressions can remain unresolved.
+
+## COBOL and Fortran
+
+The default Rust engine indexes both languages. The legacy Go engine
+inventories `.cob` files and reports `.f90` as unsupported.
+
+COBOL (`.cbl`, `.cob`, `.cobol`, `.cpy`) indexes programs, procedure sections,
+paragraphs and copybooks. `COPY` imports a matching copybook file. A literal
+`CALL` resolves by program ID, and `PERFORM` by section or paragraph in the
+current program. These statements can span multiple lines. Calls through data
+names, preprocessor dialects and embedded SQL are outside the scanner's scope.
+
+Fortran supports fixed form (`.f`) and free form (`.f90`, `.f95`, `.f03`, `.f08`),
+including uppercase extensions. Symbols include programs, modules, submodules,
+subroutines, functions, separate module procedures, block data units, derived
+types and interfaces. An unnamed main program or block data unit appears as
+`anonymous`. Generic interface names like `operator(.plus.)` appear as
+`operator(plus)` so the dots do not split a qualified name. The signature
+preserves the original spelling. `use` imports a module symbol. Procedure calls
+respect enclosing scopes, `only` lists, renames and public re-exports through
+other modules. Both scanners match names without regard to case and leave
+ambiguous calls unresolved.
+
+## Visual Basic .NET, XAML and MSBuild
+
+The default Rust engine analyzes these .NET formats. The host selects
+the [Rust companion](rust-engine.md) and `capabilities --json` advertises
+semantic coverage for the selected engine. The legacy Go
+engine inventories `.vb` and `.csproj` and does not route the other extensions.
+
+VB.NET declarations include modules, classes, structures, interfaces, enums,
+methods and properties. The structural scanner follows Imports, Inherits,
+Implements and calls to VB.NET and C# declarations in the repository.
+For VB.NET files, the scanner uses a literal, unconditional `RootNamespace`
+from the nearest directory with a single `.vbproj`. An explicit
+`Namespace Global.X` bypasses that prefix. The prefix affects lookups only,
+so public symbol names and IDs stay stable. The scanner leaves ambiguous
+overloads unresolved. Use the full profile for inheritance and type edges.
+
+XAML links `x:Class` and local element types to classes with `USES_TYPE`.
+Event attributes produce `CALLS` when their values name unique methods
+on the code-behind class. This heuristic excludes directives and common
+literal properties. Compatible partial classes share one type target.
+
+MSBuild Project covers `.csproj`, `.vbproj`, `.fsproj` and Visual Studio
+solutions (`.sln`, `.slnx`). Project symbols link to referenced projects
+with `IMPORTS`. Solution symbols also use `IMPORTS` for member projects
+so that `CONTAINS` remains scoped to a single file.
+Only literal paths in the indexed repository resolve. The parser does
+not execute builds, evaluate MSBuild expressions or resolve NuGet packages.
 
 ## Pascal
 
@@ -106,14 +346,16 @@ are defined and does not expand include files or evaluate compiler expressions.
 
 ## Inventory-Only Languages
 
+The Rust engine records the module declaration in each `go.mod` file as
+a Go Module symbol. It does not extract dependencies from the manifest.
+The Go engine uses these files only to resolve imports.
+
 - ABAP
 - ANTLR
 - ActionScript
 - Agda
 - AppleScript
-- Arduino
 - Assembly
-- Astro
 - Augeas
 - AutoHotkey
 - Awk
@@ -123,22 +365,18 @@ are defined and does not expand include files or evaluate compiler expressions.
 - Ballerina
 - BibTeX
 - Bicep
-- Blade
 - Boo
 - Brainfuck
 - Bundler
 - CMake
-- COBOL
 - CSS
 - Cabal
 - Ceylon
 - CoffeeScript
 - ColdFusion
-- Common Lisp
 - Coq
 - Crystal
 - D
-- DM
 - DTD
 - Dhall
 - Diff
@@ -155,11 +393,11 @@ are defined and does not expand include files or evaluate compiler expressions.
 - Fish
 - Forth
 - GDB
-- GDScript
 - GLSL
 - GameMaker Language
 - Git Ignore
 - Gnuplot
+- Go Module
 - GraphQL
 - HTML
 - Hack
@@ -183,11 +421,8 @@ are defined and does not expand include files or evaluate compiler expressions.
 - M4
 - MATLAB
 - MCFunction
-- MSBuild Project
 - Make
-- Markdown
 - Mermaid
-- Metal
 - Mint
 - MoonScript
 - Mustache
@@ -210,7 +445,6 @@ are defined and does not expand include files or evaluate compiler expressions.
 - Racket
 - Rake
 - Raku
-- Razor
 - ReScript
 - Reason
 - Rego
@@ -224,11 +458,9 @@ are defined and does not expand include files or evaluate compiler expressions.
 - Scheme
 - ShaderLab
 - Slim
-- Solidity
 - Stan
 - Starlark
 - Stylus
-- Svelte
 - TOML
 - Tcl
 - TeX
@@ -240,7 +472,6 @@ are defined and does not expand include files or evaluate compiler expressions.
 - VHDL
 - Vala
 - Vim Script
-- Visual Basic .NET
 - VuePress
 - WebAssembly
 - Wolfram Language

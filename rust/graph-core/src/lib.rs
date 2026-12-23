@@ -2,10 +2,14 @@
 mod boundaries;
 #[path = "shared/c.rs"]
 mod c;
+#[cfg(test)]
+mod declaration_tests;
+mod dotnet;
 mod edges;
 mod fallback;
 mod hcl;
 mod inventory;
+mod legacy;
 mod model;
 mod pascal;
 mod provider;
@@ -27,12 +31,16 @@ fn parse(file: &File) -> Parsed {
         file.content.as_slice(),
     );
     match l {
+        "COBOL" | "Fortran" => legacy::parse(file),
+        "Svelte" | "Astro" => fallback::components::parse(file).0,
         "C" | "C++" => Parsed {
             entities: c::extract(s),
             ..Default::default()
         },
         "Go" | "JavaScript" | "TypeScript" | "Python" | "Rust" | "Bash" | "Objective-C"
         | "Ruby" | "Perl" => syntax::parse(p, l, s),
+        "Verilog" | "SystemVerilog" => syntax::verilog::parse(file),
+        "PowerShell" => syntax::powershell::parse(p, s),
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         "Pascal" => pascal::parse(p, s),
@@ -58,7 +66,22 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
             tasks.push(scope.spawn(move || {
                 let mut warnings = Vec::new();
                 for f in files.iter_mut().filter(|f| !f.skip) {
-                    let parsed = if full && matches!(f.language.as_str(), "C" | "C++") {
+                    if f.cached {
+                        // Keep cached declarations. Recover only the call-site
+                        // information that is absent from private symbol rows.
+                        if !syntax_only {
+                            f.module_sites = syntax::module_sites::rebuild(f);
+                            syntax::call_sites::restore(f, full);
+                        }
+                        continue;
+                    }
+                    let parsed = if matches!(f.language.as_str(), "Svelte" | "Astro") {
+                        let (parsed, view) = fallback::components::parse(f);
+                        if !syntax_only {
+                            view.apply(f);
+                        }
+                        parsed
+                    } else if full && matches!(f.language.as_str(), "C" | "C++") {
                         syntax::c_family::classify(f);
                         syntax::c_family::parse(f)
                     } else {
@@ -74,8 +97,13 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                             f.vue_template = view.markup;
                         }
                     }
+                    f.call_exclusions = parsed.call_exclusions;
+                    f.powershell = parsed.powershell;
+                    f.solidity = parsed.solidity;
                     f.failures.extend(parsed.failures);
                     if !syntax_only {
+                        f.module_sites = parsed.module_sites;
+                        f.legacy = parsed.legacy;
                         syntax::js_scopes::check_truncation(f);
                     }
                     warnings.extend(parsed.warnings);

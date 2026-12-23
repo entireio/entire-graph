@@ -1,7 +1,6 @@
 package sem
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -82,9 +81,6 @@ func TestPascalEngineSnapshots(t *testing.T) {
 
 func TestPascalChangeParserRouting(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" && !RustEngineEnabled() {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to the built companion")
-	}
 	p, err := newChangeParser(t.Context(), time.Time{})
 	if err != nil {
 		t.Fatal(err)
@@ -114,9 +110,6 @@ func TestPascalChangeParserRouting(t *testing.T) {
 
 func TestPascalSharedExtensions(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" && !RustEngineEnabled() {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to the built companion")
-	}
 	dir := t.TempDir()
 	for path, src := range map[string]string{
 		"alias.pp":   "type UserId = String;",
@@ -142,9 +135,6 @@ func TestPascalSharedExtensions(t *testing.T) {
 
 func TestPascalIncludeDiffUsesCompanionClassification(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" && !RustEngineEnabled() {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to the built companion")
-	}
 	repo := t.TempDir()
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")
@@ -196,9 +186,6 @@ func TestPascalIncludeDiffUsesCompanionClassification(t *testing.T) {
 
 func TestPascalFormDiffSkipsOnlyAbsentSides(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" && !RustEngineEnabled() {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to the built companion")
-	}
 	repo := t.TempDir()
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")

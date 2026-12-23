@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn php_mask(source: &str) -> String {
+pub(in crate::edges) fn php_mask(source: &str) -> String {
     let mut masked = String::with_capacity(source.len());
     let mut delim: Option<&str> = None;
     for line in source.split_inclusive('\n') {
@@ -20,8 +20,12 @@ pub(super) fn php_mask(source: &str) -> String {
             masked.push_str(line);
         }
     }
-    re!(r"#[^\n\r]*")
-        .replace_all(&resolver::masked(&masked), " ")
+    // Preserve offsets into the original source, including after non-ASCII
+    // comments. PHP's #[...] attributes do not start line comments.
+    re!(r"#(?:[^\[\n\r][^\n\r]*)?")
+        .replace_all(&resolver::masked(&masked), |c: &regex::Captures| {
+            " ".repeat(c[0].len())
+        })
         .into_owned()
 }
 
@@ -63,10 +67,10 @@ fn package_file(path: &str, package: &str) -> bool {
 pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<String, String> {
     let code = php_mask(source);
     let mut props = HashMap::new();
-    for c in re!(r"\b(?:public|private|protected)(?:\s+(?:static|readonly))*\s+\??\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s+\$(\w+)").captures_iter(&code){
+    for c in re!(r"\b(?:public|private|protected)(?:\s+(?:static|readonly))*\s+\??(\\?(?:[A-Za-z_]\w*\\)*[A-Z]\w*)\s+\$(\w+)").captures_iter(&code){
         props.insert(c[2].into(),c[1].into());
     }
-    for c in re!(r"@var\s+\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s*\*/\s*(?:(?:public|protected|private|static|readonly)\s+)+\$(\w+)").captures_iter(source){
+    for c in re!(r"@var\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Z]\w*)\s*\*/\s*(?:(?:public|protected|private|static|readonly)\s+)+\$(\w+)").captures_iter(source){
         props.entry(c[2].into()).or_insert_with(||c[1].into());
     }
     for c in re!(r"\bfunction\s+__construct\s*\(([^)]*)\)\s*\{([^}]*)").captures_iter(&code) {
@@ -132,7 +136,7 @@ impl Calls<'_> {
                     (parent, 0.85, "PHP parent:: call resolved to the superclass")
                 }
                 _ => {
-                    let Some(ty) = self.nearest(idx, class, None) else {
+                    let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                         continue;
                     };
                     (
@@ -160,13 +164,51 @@ impl Calls<'_> {
             evidence(&mut r, from, "call_site", &format!("{}::{}", &c[1], &c[2]));
             emit(r);
         }
-        for c in re!(r"\$this\s*->\s*(\w+)\s*->\s*(\w+)\s*\(").captures_iter(block) {
-            let Some(ty) = idx
-                .php_properties
-                .get(from.file_path.as_str())
-                .and_then(|m| m.get(&c[1]))
-                .and_then(|name| self.nearest(idx, name, None))
-            else {
+        // Resolve each spelling where the property was declared. Two
+        // traits can spell the type identically but import different classes.
+        let property = |name: &str, factory: bool| {
+            let resolve = |declaration: &Symbol, spelling: &str| {
+                let ty = if factory {
+                    spelling.strip_suffix("Factory")?
+                } else {
+                    spelling
+                };
+                self.nearest(idx, declaration, ty, None)
+            };
+            let mut owner = from.container_id.as_str();
+            if owner.is_empty() {
+                let ty = idx.php_properties.get(from.file_path.as_str())?.get(name)?;
+                return resolve(from, ty);
+            }
+            let declared = |id: &str| {
+                let props = idx.declared.properties.get(id)?;
+                Some((props.owner, props.types.get(name)?))
+            };
+            for _ in 0..32 {
+                if let Some((declaration, ty)) = declared(owner) {
+                    return resolve(declaration, ty);
+                }
+                let mut found = None;
+                for (declaration, ty) in self
+                    .php_traits(idx, owner)
+                    .into_iter()
+                    .filter_map(|t| declared(&t.id))
+                {
+                    let target = resolve(declaration, ty)?;
+                    if found.is_some_and(|other: &Symbol| other.id != target.id) {
+                        return None;
+                    }
+                    found = Some(target);
+                }
+                if found.is_some() {
+                    return found;
+                }
+                owner = idx.parent.get(owner)?;
+            }
+            None
+        };
+        for c in re!(r"\$this\s*\??->\s*(\w+)\s*\??->\s*(\w+)\s*\(").captures_iter(block) {
+            let Some(ty) = property(&c[1], false) else {
                 continue;
             };
             let Some((to, inherited)) = idx.lookup(&ty.id, &c[2]) else {
@@ -194,21 +236,13 @@ impl Calls<'_> {
         }
         // A generated FooFactory.create() is a constructor for Foo.
         for c in re!(r"\$this\s*->\s*(\w+)\s*->\s*create\s*\(").captures_iter(block) {
-            let Some(name) = idx
-                .php_properties
-                .get(from.file_path.as_str())
-                .and_then(|p| p.get(&c[1]))
-                .and_then(|s| s.strip_suffix("Factory"))
-            else {
+            let Some(owner) = property(&c[1], true) else {
                 continue;
             };
             let Some(end) = idioms::after_args(block, c.get(0).unwrap().end() - 1) else {
                 continue;
             };
             let Some(tail) = re!(r"^\s*->\s*(\w+)\s*\(").captures(&block[end..]) else {
-                continue;
-            };
-            let Some(owner) = self.nearest(idx, name, None) else {
                 continue;
             };
             let Some((to, inherited)) = idx.lookup(&owner.id, &tail[1]) else {
@@ -231,14 +265,15 @@ impl Calls<'_> {
             );
             emit(r);
         }
-        for c in re!(r"\bnew\s+\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s*\(").captures_iter(block) {
+        for c in re!(r"\b(?i:new)\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s*\(").captures_iter(block)
+        {
             let Some(next) = idioms::after_args(block, c.get(0).unwrap().end() - 1) else {
                 continue;
             };
             let Some(m) = re!(r"^\s*\)?\s*->\s*(\w+)\s*\(").captures(&block[next..]) else {
                 continue;
             };
-            let Some(ty) = self.nearest(idx, &c[1], None) else {
+            let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                 continue;
             };
             let Some((to, _)) = idx.lookup(&ty.id, &m[1]) else {

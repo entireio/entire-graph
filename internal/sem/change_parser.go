@@ -46,7 +46,8 @@ func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entit
 		entities, language, status := (TreeSitterParser{}).ParseWithStatus(path, content)
 		return entities, language, status, nil
 	}
-	spec, ok := rawParserLanguage(path, content)
+	// The companion is already selected for this pipeline.
+	spec, ok := rawParserLanguageWithEngine(path, content, func() bool { return true })
 	if !ok {
 		return nil, "", ParseStatus{}, nil
 	}
@@ -177,15 +178,15 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		return nil, "", ParseStatus{}, err
 	}
 	w.sequence++
-	// The .pp extension is shared. Only the companion can disambiguate
-	// Pascal declarations from an inventory-only Puppet manifest.
-	pascal := language == "Puppet" && strings.HasSuffix(strings.ToLower(path), ".pp") && reply.Language == "Pascal"
-	if reply.Sequence != w.sequence || (reply.Language != language && !pascal) || reply.Entities == nil ||
+	// The companion can refine shared .v and .pp suffixes after reading the source.
+	validLanguage := reply.Language == language || (language == "V" && strings.HasSuffix(strings.ToLower(path), ".v") && reply.Language == "Verilog") ||
+		(language == "Puppet" && strings.HasSuffix(strings.ToLower(path), ".pp") && reply.Language == "Pascal")
+	if reply.Sequence != w.sequence || !validLanguage || reply.Entities == nil ||
 		reply.Failures == nil || reply.Warnings == nil || len(reply.Failures)+len(reply.Warnings) > 1 {
 		return nil, "", ParseStatus{}, errors.New("invalid --parse-v2 response")
 	}
 	if reply.Unclassified {
-		if language != "Pascal" || !strings.HasSuffix(strings.ToLower(path), ".inc") || len(reply.Entities)+len(reply.Failures)+len(reply.Warnings) != 0 {
+		if !rustMayDeclineSource(path, language) || len(reply.Entities)+len(reply.Failures)+len(reply.Warnings) != 0 {
 			return nil, "", ParseStatus{}, errors.New("unexpected unclassified Rust change source")
 		}
 		return nil, "", ParseStatus{}, nil

@@ -72,7 +72,7 @@ func TestImpactDynamicDispatchThroughFunctionTableRequiresVerification(t *testin
 		t.Fatalf("impactDegenerateReason returned \"\"; want a reason for a 0/0/0 structural answer: %#v", response)
 	}
 	response.Degenerate, response.DegenerateReason = true, reason
-	finalizeImpactEvidence(&response)
+	finalizeImpactEvidence(&response, &snapshot.Header)
 
 	if response.EvidenceState != sem.EvidenceRequiresVerification {
 		t.Fatalf("EvidenceState = %q, want %q -- a 0-caller answer must not read as a confirmed absence of callers",
@@ -183,7 +183,7 @@ func TestImpactCallerWithinFanoutCapIsPartialNotConfirmed(t *testing.T) {
 	if reason := impactDegenerateReason(response); reason != "" {
 		response.Degenerate, response.DegenerateReason = true, reason
 	}
-	finalizeImpactEvidence(&response)
+	finalizeImpactEvidence(&response, &snapshot.Header)
 	if response.Degenerate {
 		t.Fatalf("a real, within-cap caller must not be Degenerate: %#v", response)
 	}
@@ -209,13 +209,14 @@ func TestImpactCallerWithinFanoutCapIsPartialNotConfirmed(t *testing.T) {
 // existing behavior -- and specifically no new visible text -- may change.
 func TestImpactFullyResolvedAnswerIsConfirmedAndTextIsUnchanged(t *testing.T) {
 	t.Parallel()
-	response := buildImpactResponseOnDisk(impactFixtureSnapshot(), impactFlags{
+	snapshot := impactFixtureSnapshot()
+	response := buildImpactResponseOnDisk(snapshot, impactFlags{
 		Symbol: "Orders", Depth: 2, Limit: defaultImpactSectionLimit,
 	})
 	if reason := impactDegenerateReason(response); reason != "" {
 		response.Degenerate, response.DegenerateReason = true, reason
 	}
-	finalizeImpactEvidence(&response)
+	finalizeImpactEvidence(&response, &snapshot.Header)
 
 	if response.Degenerate {
 		t.Fatalf("impactFixtureSnapshot's Orders focus has real callers/callees; must not be Degenerate: %#v", response)
@@ -247,5 +248,45 @@ func TestImpactFullyResolvedAnswerIsConfirmedAndTextIsUnchanged(t *testing.T) {
 		if strings.Contains(text, mustNotAppear) {
 			t.Fatalf("a fully-resolved answer's text must carry no new content (%q found):\n%s", mustNotAppear, text)
 		}
+	}
+}
+
+func TestComponentEvidenceFollowsSnapshot(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "Panel.svelte", "<script>function load() {}</script>\n")
+	write(t, repo, "Layout.astro", "---\nfunction load() {}\n---\n")
+	for _, tc := range []struct {
+		writer, reader, tier string
+		want                 sem.EvidenceState
+	}{
+		{"go", "rust", "inventory-only", sem.EvidenceRequiresVerification},
+		{"rust", "go", "semantic", sem.EvidenceConfirmed},
+	} {
+		t.Run(tc.writer+"-read-with-"+tc.reader, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", tc.writer)
+			snapshot, err := sem.BuildProviderSnapshotWithOptions(t.Context(), repo, "test", sem.ProviderSnapshotOptions{Worktree: true, Profile: sem.ProfileFull})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("ENTIRE_GRAPH_ENGINE", tc.reader)
+			for _, component := range []struct{ symbol, language, kind string }{
+				{"Panel", "Svelte", "component"},
+				{"Layout", "Astro", "document"},
+			} {
+				symbol, language := component.symbol, component.language
+				if got := snapshot.Header.LanguageTiers[language]; got != tc.tier {
+					t.Fatalf("%s tier = %q, want %q", language, got, tc.tier)
+				}
+				neighbors := buildNeighborResponseFromReader(snapshot, neighborFlags{Symbol: symbol, Kind: component.kind, Relation: "CALLS", Direction: "in", Limit: 5}, nil)
+				if len(neighbors.Matches) != 1 || neighbors.EvidenceState != tc.want {
+					t.Errorf("%s neighbors matches=%d evidence=%q, want one match with %q", symbol, len(neighbors.Matches), neighbors.EvidenceState, tc.want)
+				}
+				impact := buildImpactResponseFromReader(snapshot, impactFlags{Symbol: symbol, Kind: component.kind, Depth: 2, Limit: 5}, nil)
+				finalizeImpactEvidence(&impact, &snapshot.Header)
+				if impact.Focus == nil || impact.EvidenceState != tc.want {
+					t.Errorf("%s impact focus=%v evidence=%q, want %q", symbol, impact.Focus, impact.EvidenceState, tc.want)
+				}
+			}
+		})
 	}
 }
