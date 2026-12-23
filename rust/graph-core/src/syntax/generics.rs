@@ -69,14 +69,27 @@ pub(crate) fn supported(language: &str) -> bool {
 /// source: an identifier that opens or follows a comma inside `<...>` or
 /// `[...]`. Only files with a candidate are parsed.
 pub(crate) fn candidates<'a>(language: &str, src: &'a [u8]) -> Option<HashSet<&'a [u8]>> {
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
     if language == "Python" {
-        // TypeVar assignments and PEP 695 lists: any name may be bound.
-        return [&b"TypeVar"[..], b"ParamSpec", b"["]
+        // TypeVar assignments and PEP 695 lists such as `def f[T]`,
+        // `class Box[T]` and `type Pair[T]`: any name may be bound.
+        let header = |kw: &[u8]| {
+            src.windows(kw.len()).enumerate().any(|(i, w)| {
+                if w != kw || i > 0 && word(src[i - 1]) {
+                    return false;
+                }
+                let rest = &src[i + kw.len()..];
+                let gap = rest.iter().take_while(|b| b.is_ascii_whitespace()).count();
+                let name = rest[gap..].iter().take_while(|b| word(**b)).count();
+                gap > 0 && name > 0 && rest[gap + name..].trim_ascii_start().starts_with(b"[")
+            })
+        };
+        return ([&b"TypeVar"[..], b"ParamSpec"]
             .iter()
             .any(|n| src.windows(n.len()).any(|w| w == *n))
-            .then(HashSet::new);
+            || [&b"def"[..], b"class", b"type"].into_iter().any(header))
+        .then(HashSet::new);
     }
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
     let mut out = HashSet::new();
     let mut open = Vec::new();
     let (mut previous, mut last) = (&b""[..], 0u8);
@@ -102,8 +115,12 @@ pub(crate) fn candidates<'a>(language: &str, src: &'a [u8]) -> Option<HashSet<&'
             continue;
         }
         match b {
-            // `x < y` compares. A type parameter list hugs its first name.
-            b'<' if src.get(i + 1).is_some_and(u8::is_ascii_whitespace) => {}
+            // `x < y` compares. A type parameter list hugs the name before it,
+            // as in `Box< T >` and `f<\n  T,\n>`, or follows `template`.
+            b'<' if src.get(i + 1).is_some_and(u8::is_ascii_whitespace)
+                && !(i > 0 && word(src[i - 1]))
+                && previous != b"template"
+                && src.get(i + 1) != Some(&b'\n') => {}
             b'<' | b'[' | b'(' | b'{' => open.push(b),
             b'>' if open.last() == Some(&b'<') => {
                 open.pop();
@@ -438,6 +455,35 @@ mod tests {
         has("Kotlin", "class Box<out T>(val x: T)", &["T"]);
         has("Scala", "trait Repo[+T, -U]", &["T", "U"]);
         assert!(candidates("Python", b"def f(x: int) -> int: ...").is_none());
+        // Lists and subscripts bind nothing.
+        assert!(candidates(
+            "Python",
+            b"xs = [1]\ndef f(m: dict[str, int]): return m['k']"
+        )
+        .is_none());
+        for src in [
+            "def f[T](x: T): ...",
+            "class Box [T]: ...",
+            "type Pair[T] = tuple[T, T]",
+        ] {
+            assert_eq!(
+                candidates("Python", src.as_bytes()),
+                Some(Default::default()),
+                "{src}"
+            );
+        }
+        // Spaced and multi-line lists still yield their names.
+        has(
+            "TypeScript",
+            "function f<\n  T extends X,\n  U,\n>(t: T) {}",
+            &["T", "U"],
+        );
+        has("Java", "class Box< T > {}", &["T"]);
+        has(
+            "C++",
+            "template < class T, typename U > T f();",
+            &["T", "U"],
+        );
         assert_eq!(
             candidates("Python", b"T = TypeVar('T')"),
             Some(Default::default())

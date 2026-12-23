@@ -126,24 +126,37 @@ fn compatible(from: &Symbol, to: &Symbol) -> bool {
                 | ("Objective-C++", "C" | "C++" | "Objective-C" | "Swift")
         )
 }
+// Each `module.Name` in `sig` whose module is an import binding, as
+// (`Name`, `module`).
+fn qualifiers<'a>(sig: &'a str, bindings: &imports::Bindings<'_>) -> Vec<(&'a str, &'a str)> {
+    let any = !bindings.is_empty() && (sig.contains('.') || sig.contains("::"));
+    re!(r"(?-u:\b)([A-Za-z_][A-Za-z0-9_]*)((?:[ \n\t\r\x0c]*(?:\.|::)[ \n\t\r\x0c]*[A-Za-z_][A-Za-z0-9_]*)+)")
+        .captures_iter(if any { sig } else { "" })
+        .filter_map(|caps| {
+            let module = caps.get(1).unwrap().as_str();
+            if !bindings.contains_key(module) {
+                return None;
+            }
+            let name = caps.get(2).unwrap().as_str().rsplit(['.', ':']).next().unwrap().trim();
+            Some((name, module))
+        })
+        .collect()
+}
 fn qualified<'a, 'b>(
     sig: &'a str,
     bindings: &'b imports::Bindings<'_>,
 ) -> HashMap<&'a str, Vec<&'a str>> {
     let mut result = HashMap::<_, Vec<_>>::new();
-    if bindings.is_empty() || !(sig.contains('.') || sig.contains("::")) {
-        return result;
-    }
-    for caps in re!(r"(?-u:\b)([A-Za-z_][A-Za-z0-9_]*)((?:[ \n\t\r\x0c]*(?:\.|::)[ \n\t\r\x0c]*[A-Za-z_][A-Za-z0-9_]*)+)").captures_iter(sig){
-        let module=caps.get(1).unwrap().as_str();
-        if !bindings.contains_key(module){continue}
-        let name=caps.get(2).unwrap().as_str().rsplit(['.',':']).next().unwrap().trim();
-        let word=|c:&u8|c.is_ascii_alphanumeric()||*c==b'_';
-        let bare=sig.match_indices(name).any(|(i,_)|{
-            let prev=sig.as_bytes().get(i.wrapping_sub(1));
-            !prev.is_some_and(|c|word(c)||matches!(*c,b'.'|b':')) && !sig.as_bytes().get(i+name.len()).is_some_and(word)
+    for (name, module) in qualifiers(sig, bindings) {
+        let word = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_';
+        let bare = sig.match_indices(name).any(|(i, _)| {
+            let prev = sig.as_bytes().get(i.wrapping_sub(1));
+            !prev.is_some_and(|c| word(c) || matches!(*c, b'.' | b':'))
+                && !sig.as_bytes().get(i + name.len()).is_some_and(word)
         });
-        if !bare{result.entry(name).or_default().push(module)}
+        if !bare {
+            result.entry(name).or_default().push(module)
+        }
     }
     result
 }
@@ -288,9 +301,20 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 } else {
                     qualified(&s.signature, bindings)
                 };
-                let mut visit = |name: &str, kind: &'static str, reason: &str| {
+                let mut visit = |text: &str, name: &str, kind: &'static str, reason: &str| {
+                    // A bound name is the parameter, but `module.Name` beside it
+                    // still names the imported type.
+                    let mut bound = None;
                     if !test && !apex && type_parameter(f, s, name, scopes) {
-                        return;
+                        let modules: Vec<_> = qualifiers(text, bindings)
+                            .into_iter()
+                            .filter(|(n, _)| *n == name)
+                            .map(|(_, m)| m)
+                            .collect();
+                        if modules.is_empty() {
+                            return;
+                        }
+                        bound = Some(modules);
                     }
                     let target = if apex {
                         let owner = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
@@ -305,7 +329,14 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             )
                         })
                     } else {
-                        select(s, name, &all, bindings, q.get(name), test)
+                        select(
+                            s,
+                            name,
+                            &all,
+                            bindings,
+                            bound.as_ref().or(q.get(name)),
+                            test,
+                        )
                     };
                     let Some((to, res)) = target else {
                         return;
@@ -348,9 +379,14 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     ] {
                         for ident in re!(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*").find_iter(text) {
                             if pass == 0 {
-                                visit(ident.as_str(), "USES_TYPE", "type referenced in signature")
+                                visit(
+                                    text,
+                                    ident.as_str(),
+                                    "USES_TYPE",
+                                    "type referenced in signature",
+                                )
                             } else {
-                                visit(ident.as_str(), kind, reason)
+                                visit(text, ident.as_str(), kind, reason)
                             }
                         }
                     }
@@ -360,22 +396,33 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     0 => {
                         for n in names(&s.signature, false) {
                             if n != s.name {
-                                visit(n, "USES_TYPE", "type referenced in signature")
+                                visit(&s.signature, n, "USES_TYPE", "type referenced in signature")
                             }
                         }
                     }
                     1 => {
                         let (params, ret) = parts(s);
                         for n in names(params, true) {
-                            visit(n, "PARAM_TYPE", "parameter type referenced in signature")
+                            visit(
+                                params,
+                                n,
+                                "PARAM_TYPE",
+                                "parameter type referenced in signature",
+                            )
                         }
                         for n in names(ret, true) {
-                            visit(n, "RETURNS_TYPE", "return type referenced in signature")
+                            visit(
+                                ret,
+                                n,
+                                "RETURNS_TYPE",
+                                "return type referenced in signature",
+                            )
                         }
                     }
                     _ => {
                         if let Some(n) = subject(&s.name) {
                             visit(
+                                "",
                                 n,
                                 "TESTS",
                                 "test name maps to the unit under test by convention",

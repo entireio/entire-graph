@@ -345,3 +345,58 @@ def first[K](key: K) -> K: ...
     );
     assert_eq!(edges, control("control", "T", "V"));
 }
+
+#[test]
+fn qualified_types_named_like_a_parameter_keep_their_edges() {
+    let edges = type_edges(
+        "TypeScript",
+        &[
+            ("types.ts", "export class T {}\n"),
+            (
+                "box.ts",
+                r#"import * as types from "./types";
+export class Box<T> {
+  get(x: types.T): types.T { return x }
+  mixed(x: T): types.T { return new types.T() }
+  bare(x: T): T { return x }
+}
+"#,
+            ),
+        ],
+    );
+    // `types.T` names the imported class even where the bare `T` is the parameter.
+    let mut want = control("Box.get", "T", "T");
+    want.extend([
+        "Box.mixed RETURNS_TYPE T".to_string(),
+        "Box.mixed USES_TYPE T".to_string(),
+    ]);
+    want.sort();
+    want.dedup();
+    assert_eq!(edges, want);
+}
+
+#[test]
+fn spaced_and_multi_line_type_parameter_lists() {
+    let edges = type_edges(
+        "TypeScript",
+        &[
+            ("types.ts", "export class K {}\nexport class V {}\n"),
+            (
+                "first.ts",
+                "import { K, V } from \"./types\";\nexport function first<\n  K,\n  V,\n>(key: K): V { return null as any }\nexport function control(k: K): V { return new V() }\n",
+            ),
+        ],
+    );
+    assert_eq!(edges, control("control", "K", "V"));
+    let edges = type_edges(
+        "C++",
+        &[
+            ("types.h", "class T {};\nclass V {};\n"),
+            (
+                "box.cpp",
+                "#include \"types.h\"\ntemplate< class T >\nT ident(T x) { return x; }\nV control(T t) { return V(); }\n",
+            ),
+        ],
+    );
+    assert_eq!(edges, control("control", "T", "V"));
+}
