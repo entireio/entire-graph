@@ -723,7 +723,9 @@ pub(super) fn declarations<'a>(
                 bind(local, module);
             }
         }
-        "cs" | "java" | "swift" => specs.extend(modules.type_imports.specs(&f.path).cloned()),
+        // emit_specs reads C# using directives together with their scoped targets.
+        "cs" => {}
+        "java" | "swift" => specs.extend(modules.type_imports.specs(&f.path).cloned()),
         ext => {
             if ext == "php" {
                 specs.extend(modules.type_imports.specs(&f.path).cloned());
@@ -778,13 +780,21 @@ pub(super) fn emit_specs(
     emit: &mut dyn FnMut(Relation),
 ) {
     let ext = extension(&f.path).to_ascii_lowercase();
-    for spec in specs.into_iter().chain(f.script_sources.iter().cloned()) {
+    let mut usings = BTreeSet::new();
+    if ext == "cs" {
+        usings.extend(modules.type_imports.csharp_usings(&f.path));
+    }
+    let ordinary = specs
+        .iter()
+        .chain(&f.script_sources)
+        .map(|s| (s.as_str(), s.as_str()));
+    for (target, spec) in usings.into_iter().chain(ordinary) {
         let mut r = Relation {
             from_id: f.id.clone(),
             kind: "IMPORTS".into(),
             ..Default::default()
         };
-        if let Some((i, confidence, reason)) = modules.resolve(&f.path, &spec) {
+        if let Some((i, confidence, reason)) = modules.resolve(&f.path, target) {
             r.to_id = modules.id(i).to_owned();
             r.confidence = confidence;
             r.reason = reason.into();
@@ -792,7 +802,7 @@ pub(super) fn emit_specs(
             r.resolution = "import_resolved".into();
             r.target_kind = "file".into();
         } else {
-            r.to_id = match (ext == "php").then(|| php_function_path(&spec)).flatten() {
+            r.to_id = match (ext == "php").then(|| php_function_path(spec)).flatten() {
                 Some(path) => format!("external:import:function {path}"),
                 None => format!("external:import:{spec}"),
             };
@@ -856,7 +866,7 @@ pub(super) fn emit_specs(
             reason if reason.starts_with("PHP namespace import") => "php_namespace_import",
             _ => "import_statement",
         };
-        r.evidence.push(Evidence::new(kind, &f.path, 0, 0, &spec));
+        r.evidence.push(Evidence::new(kind, &f.path, 0, 0, spec));
         emit(r);
     }
 }
