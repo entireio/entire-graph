@@ -21,6 +21,8 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
         .unwrap()
     });
     static PARAM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@\w+").unwrap());
+    static QUOTED_ALIAS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\bas\s+('\s*')").unwrap());
     static NOCOUNT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\bset\s+nocount\s+on\s*;").unwrap());
     let code = scan(masked, true);
@@ -106,6 +108,12 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
         result.push(entity(src, head.start(), decl_end, "function", name));
         blank(&mut masked[head.start()..body_start]);
         let body = &mut masked[body_start..body_end];
+        // SQL Server permits a string literal as a column alias. The
+        // literal-free view keeps its delimiters and hides escaped quotes.
+        // Project only the alias, preserving all following table offsets.
+        for alias in QUOTED_ALIAS.captures_iter(&code[body_start..body_end]) {
+            replacement(&mut body[alias.get(1).unwrap().range()], b"x");
+        }
         for m in PARAM.find_iter(&code[body_start..body_end]) {
             body[m.start()] = b'_';
         }
