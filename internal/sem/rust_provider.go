@@ -75,7 +75,7 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceContext, spec profileSpec, maxBytes, workers int) error {
 	enc := json.NewEncoder(w)
 	if err := enc.Encode(map[string]any{
-		"version": 2, "key": sc.key, "profile": spec.name, "workers": boundedProviderWorkerCount(workers),
+		"version": 2, "key": rustWirePath(sc.key), "profile": spec.name, "workers": boundedProviderWorkerCount(workers),
 		"scope_timeout_us": max(1, jsScanParseTimeout.Microseconds()), "scope_timeout_label": jsScanParseTimeout.String(),
 	}); err != nil {
 		return err
@@ -85,9 +85,9 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 			return readProviderFile(c, sc, spec, maxBytes, index, path, true)
 		},
 		func(r providerFileResult) error {
-			src := rustSource{Path: r.path, Size: len(r.source), Skip: !r.parsed}
+			src := rustSource{Path: rustWirePath(r.path), Size: len(r.source), Skip: !r.parsed}
 			if r.file != nil {
-				src.ID, src.Language = r.file.ID, r.language
+				src.ID, src.Language = rustWirePath(r.file.ID), r.language
 				p.count++
 			}
 			if r.reused {
@@ -119,6 +119,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 					if s.signatureTypesKnown {
 						m.Types = &[2]string{s.paramTypeText, s.returnTypeText}
 					}
+					mapRustSymbolPaths(&m.Symbol, rustWirePath)
 					if err := enc.Encode(m); err != nil {
 						return err
 					}
@@ -136,7 +137,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	}
 	if spec.name != ProfileSyntaxOnly {
 		err := p.manifests(ctx, sc, func(path, source string) error {
-			if err := enc.Encode(rustSource{Path: path, Size: len(source)}); err != nil {
+			if err := enc.Encode(rustSource{Path: rustWirePath(path), Size: len(source)}); err != nil {
 				return err
 			}
 			_, err := w.WriteString(source)
@@ -223,7 +224,7 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 			if err := p.decode(ctx, &f); err != nil {
 				return err
 			}
-			if f.ID != r.file.ID || f.Language == "" || f.Count == nil || *f.Count < 0 || (!r.parsed && *f.Count != 0) {
+			if rustHostPath(f.ID) != r.file.ID || f.Language == "" || f.Count == nil || *f.Count < 0 || (!r.parsed && *f.Count != 0) {
 				return fmt.Errorf("unexpected Rust provider file for %q", r.path)
 			}
 			r.file.Language, r.language = f.Language, f.Language
@@ -232,6 +233,7 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 				if err := p.decode(ctx, &m); err != nil {
 					return err
 				}
+				mapRustSymbolPaths(&m.Symbol, rustHostPath)
 				if m.Symbol.RecordType != "symbol" || m.Symbol.ID == "" || m.Symbol.FilePath != r.path {
 					return fmt.Errorf("unexpected Rust provider symbol for %q", r.path)
 				}
@@ -289,6 +291,11 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 		if err := p.decode(ctx, &row); err != nil {
 			return rustDiagnostics{}, err
 		}
+		row.FromID, row.ToID = rustHostPath(row.FromID), rustHostPath(row.ToID)
+		for i := range row.Evidence {
+			row.Evidence[i].FilePath = rustHostPath(row.Evidence[i].FilePath)
+			row.Evidence[i].Detail = rustHostPath(row.Evidence[i].Detail)
+		}
 		switch row.RecordType {
 		case "flow":
 			if !p.full || row.FlowFile <= finished || row.FlowFile > p.count || row.Type != "DATA_FLOWS" || row.FromID == "" || row.ToID == "" || len(row.Evidence) != 1 || row.EvidenceDropped != 0 {
@@ -331,6 +338,14 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 			}
 			if err != nil {
 				return rustDiagnostics{}, fmt.Errorf("Rust provider exited: %w", err)
+			}
+			for i := range row.Failures {
+				row.Failures[i].FilePath = rustHostPath(row.Failures[i].FilePath)
+				row.Failures[i].Detail = rustHostPath(row.Failures[i].Detail)
+			}
+			for i := range row.Warnings {
+				row.Warnings[i].FilePath = rustHostPath(row.Warnings[i].FilePath)
+				row.Warnings[i].Detail = rustHostPath(row.Warnings[i].Detail)
 			}
 			return row.rustDiagnostics, nil
 		default:
