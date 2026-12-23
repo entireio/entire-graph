@@ -37,7 +37,6 @@ func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
 		return err
 	}
 	if value != nil {
-		writeCacheKeyString(writer, "rust-identity-revision", IdentityRevision)
 		writeCacheKeyField(writer, "rust-engine-sha256", value)
 	}
 	return nil

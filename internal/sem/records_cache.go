@@ -74,7 +74,7 @@ import (
 // v50 retires snapshots with missing or incorrect Jest and Vitest TESTS edges.
 // v51 retires false calls to shadowed JavaScript and TypeScript imports.
 // v52 includes corrected Go dispatch paths and the TESTS feature in the header.
-const providerRecordsCacheVersion = "provider-records-v52-" + goIdentityRevision
+const providerRecordsCacheVersion = "provider-records-v52-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+

@@ -141,10 +141,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision = "20"
-	// Go is frozen. Preserve its public headers and on-disk cache namespaces.
-	// The Rust identity participates in its engine-specific cache key.
-	goIdentityRevision   = "19"
+	IdentityRevision     = "20"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -1185,7 +1182,7 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		SchemaVersion:    SchemaVersion,
 		Provider:         ProviderName,
 		ProviderVersion:  providerVersion,
-		IdentityRevision: EngineIdentityRevision(),
+		IdentityRevision: IdentityRevision,
 		RepoRoot:         sc.absRepo,
 		RepoKey:          sc.key,
 		Commit:           sc.commit,
@@ -31054,12 +31051,4 @@ func absInt(x int) int {
 		return -x
 	}
 	return x
-}
-
-// EngineIdentityRevision identifies the parser that produces the symbol IDs.
-func EngineIdentityRevision() string {
-	if os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust" {
-		return IdentityRevision
-	}
-	return goIdentityRevision
 }

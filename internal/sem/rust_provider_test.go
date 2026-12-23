@@ -62,7 +62,7 @@ func TestRustProviderWorkerOrder(t *testing.T) {
 		if err := streamSnapshotWithWorkerCount(t.Context(), repo, "test", opts, workers, json.NewEncoder(&buf).Encode); err != nil {
 			t.Fatalf("%d workers: %v", workers, err)
 		}
-		return parityHeader(t, engine, buf.Bytes()), progress, versions
+		return buf.Bytes(), progress, versions
 	}
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		for _, tc := range []struct {
@@ -234,7 +234,7 @@ func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotO
 		if err := streamSnapshotWithWorkerCount(t.Context(), repo, "test", opts, workers, json.NewEncoder(&b).Encode); err != nil {
 			t.Fatal(err)
 		}
-		return parityHeader(t, engine, b.Bytes())
+		return b.Bytes()
 	}
 	want, got := export(1), export(4)
 	checkRustStreamGolden(t, repo, want)
@@ -328,19 +328,4 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	if !slices.Contains(lines, got) {
 		t.Fatalf("Rust snapshot differs from %s, got %s\n%s", path, got, stream)
 	}
-}
-
-// Assert each producer's revision before comparing all other snapshot bytes.
-func parityHeader(t *testing.T, engine string, data []byte) []byte {
-	t.Helper()
-	revision := goIdentityRevision
-	if engine == "rust" {
-		revision = IdentityRevision
-	}
-	header, _, _ := bytes.Cut(data, []byte("\n"))
-	field := []byte(`"identity_revision":"` + revision + `"`)
-	if !bytes.Contains(header, field) {
-		t.Fatalf("%s missing revision %s in %.300s", engine, revision, header)
-	}
-	return bytes.Replace(data, field, []byte(`"identity_revision":"`+goIdentityRevision+`"`), 1)
 }

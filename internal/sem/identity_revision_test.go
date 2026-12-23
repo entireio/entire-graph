@@ -7,13 +7,8 @@ import (
 )
 
 func TestParserIdentityRevisionsSnapshotAndCaches(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	if revision := leanHeader(sourceContext{}, "same-release", profileSpec{}).IdentityRevision; revision != "20" {
-		t.Fatalf("Rust identity=%q", revision)
-	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	header := leanHeader(sourceContext{}, "same-release", profileSpec{})
-	if header.IdentityRevision != "19" {
+	if header.IdentityRevision != "20" {
 		t.Fatalf("identity=%q", header.IdentityRevision)
 	}
 	if !strings.HasSuffix(searchSnapshotCacheVersion, "-"+header.IdentityRevision) || !strings.HasSuffix(providerRecordsCacheVersion, "-"+header.IdentityRevision) {
