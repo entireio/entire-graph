@@ -181,11 +181,11 @@ impl<'a> Calls<'a> {
         method: Option<&str>,
     ) -> Option<&'a Symbol> {
         let candidates = self
-            .named(self.type_imports.lookup_name(
+            .named(hierarchy::last_segment(self.type_imports.lookup_name(
                 self.source,
                 Some(from),
-                hierarchy::last_segment(name),
-            ))
+                name,
+            )))
             .filter(|s| is_type(s));
         let owner = self
             .type_imports
@@ -376,11 +376,11 @@ impl<'a> Calls<'a> {
         // static methods whose receiver also names a type.
         for call in &mut calls {
             let types = self
-                .named(self.type_imports.lookup_name(
+                .named(hierarchy::last_segment(self.type_imports.lookup_name(
                     self.source,
                     Some(from),
-                    hierarchy::last_segment(call.receiver),
-                ))
+                    call.receiver,
+                )))
                 .filter(|s| is_type(s));
             if types.clone().next().is_some()
                 && !matches!(
@@ -867,11 +867,11 @@ impl<'a> Calls<'a> {
         }
         let method = |name: &str, member: &str| {
             let candidates = self
-                .named(self.type_imports.lookup_name(
+                .named(hierarchy::last_segment(self.type_imports.lookup_name(
                     self.source,
                     Some(from),
-                    hierarchy::last_segment(name),
-                ))
+                    name,
+                )))
                 .filter(|s| is_type(s));
             let ty = self
                 .type_imports

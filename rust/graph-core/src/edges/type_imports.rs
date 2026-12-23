@@ -387,6 +387,12 @@ impl<'a> Index<'a> {
                 let (prefix, tail) = full.split_once('.').unwrap_or((&full, ""));
                 let full = if spelling.starts_with('\\') {
                     full
+                } else if prefix.eq_ignore_ascii_case("namespace") {
+                    if scope.namespace.is_empty() {
+                        tail.to_owned()
+                    } else {
+                        format!("{}.{tail}", scope.namespace)
+                    }
                 } else if let Some(paths) = scope.imports.get(prefix) {
                     if paths.iter().any(|p| p != &paths[0]) {
                         return Blocked;

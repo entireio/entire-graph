@@ -1082,3 +1082,26 @@ fn php_non_type_imports_are_preserved_without_shadowing_types() {
         }
     }
 }
+
+#[test]
+fn php_namespace_relative_calls_bypass_leaf_aliases() {
+    for (good, other) in [("a.php", "z.php"), ("z.php", "a.php")] {
+        for (caller, decl) in [("namespace Client;", "namespace Client;"), ("", "")] {
+            let consumer = format!(
+                r"<?php {caller} use Other\Different as Item; function run() {{ namespace\Item::ping(); }}"
+            );
+            let chosen = format!("<?php {decl} class Item {{ static function ping() {{}} }}");
+            let mut files = [
+                (good, "PHP", chosen.as_str()),
+                (
+                    other,
+                    "PHP",
+                    r"<?php namespace Other; class Different { static function ping() {} }",
+                ),
+                ("consumer.php", "PHP", consumer.as_str()),
+            ];
+            files.sort_by_key(|f| f.0);
+            targets(&fixture(true, &files), "run", "CALLS", good);
+        }
+    }
+}
