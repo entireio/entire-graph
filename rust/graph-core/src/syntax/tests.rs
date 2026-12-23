@@ -254,6 +254,8 @@ fn graphql_shorthand_imports_use_resolver_context() {
 #[test]
 fn graphql_registered_type_map_preserves_shorthand_registration() {
     for (path, source) in [
+        ("src/schema.ts","const User = { id: u => u.id }; export const resolvers: Resolvers = { User };"),
+        ("src/server.ts","const User: UserResolvers<Ctx> = { id: u => u.id }; const resolvers: GQL.Resolvers<Ctx> = { User };"),
         ("src/schema.ts","const User = { id: u => u.id }; const resolvers = { Query: { user: getUser, users: listUsers }, User };"),
         ("src/server.ts","const User = { id: u => u.id }; const resolvers = { User: User };"),
         ("src/resolvers.ts","const id = async (p: User): Promise<Post[]> => p.id; export const User = { id };"),

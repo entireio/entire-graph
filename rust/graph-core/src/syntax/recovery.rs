@@ -377,7 +377,7 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
     pattern!(ROOT, r"\b([A-Z][A-Za-z0-9_]*)\s*:\s*\{");
     pattern!(
         EXPORTED,
-        r"(?m)\b(?:export\s+)?(?:const|let|var)\s+([A-Z][A-Za-z0-9_]*)\s*=\s*\{"
+        r"(?m)\b(?:export\s+)?(?:const|let|var)\s+([A-Z][A-Za-z0-9_]*)\s*(?::\s*[\w$.]+(?:\s*<[^;={}]+>)?\s*)?=\s*\{"
     );
     pattern!(CONTEXT, r"(?i)\b(graphql|resolvers?)\b");
     pattern!(OBJECT, r"\b(?:subscribe|resolve)\s*:");
@@ -395,7 +395,10 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
     }
     // An explicit registration is stronger evidence than the path. It
     // also covers unexported bindings assembled in an application module.
-    pattern!(REGISTRATIONS, r"\bresolvers\s*[:=]\s*\{");
+    pattern!(
+        REGISTRATIONS,
+        r"\bresolvers\s*(?::\s*[\w$.]+(?:\s*<[^;={}]+>)?\s*=\s*|[:=]\s*)\{"
+    );
     let mut registered = HashSet::new();
     for m in REGISTRATIONS.find_iter(src) {
         if let Some(end) = delimiter(src, m.end() - 1, b'{', b'}') {
