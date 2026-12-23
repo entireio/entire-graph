@@ -10,7 +10,9 @@ fn unique<'a>(mut candidates: impl Iterator<Item = &'a Symbol>) -> Option<&'a Sy
 
 #[derive(Default)]
 struct Scope<'a> {
-    imports: HashSet<(&'a str, &'a str)>,
+    // Even an unresolved or conflicting explicit import shadows outer names.
+    imports: HashMap<&'a str, Option<&'a str>>,
+    wildcards: HashSet<&'a str>,
     includes: HashSet<&'a str>,
     instances: HashMap<&'a str, &'a str>,
     constructs: HashMap<usize, &'a Symbol>,
@@ -52,11 +54,12 @@ impl<'a> Scope<'a> {
 impl<'a> Index<'a> {
     fn visible(
         &self,
+        name: &str,
         candidates: impl Iterator<Item = &'a Symbol> + Clone,
         file: &File,
         scopes: &[Scope],
         owners: &[&Symbol],
-        extends: bool,
+        allow_global: bool,
     ) -> Option<&'a Symbol> {
         for (level, scope) in scopes.iter().enumerate().rev() {
             let container = level.checked_sub(1).map_or("", |n| owners[n].id.as_str());
@@ -67,15 +70,20 @@ impl<'a> Index<'a> {
             if local.peek().is_some() {
                 return unique(local);
             }
+            if let Some(package) = scope.imports.get(name) {
+                let id = (*package)?;
+                return unique(candidates.clone().filter(|s| self.parent(s) == id));
+            }
             for wildcard in [false, true] {
                 let mut imported = candidates
                     .clone()
                     .filter(|s| {
-                        if self.parent(s).is_empty() {
-                            return !wildcard && scope.includes.contains(s.file_path.as_str());
+                        if wildcard {
+                            scope.wildcards.contains(self.parent(s))
+                        } else {
+                            self.parent(s).is_empty()
+                                && scope.includes.contains(s.file_path.as_str())
                         }
-                        let item = if wildcard { "*" } else { s.name.as_str() };
-                        scope.imports.contains(&(self.parent(s), item))
                     })
                     .peekable();
                 if imported.peek().is_some() {
@@ -97,7 +105,7 @@ impl<'a> Index<'a> {
                 }
             }
         }
-        if extends {
+        if allow_global {
             unique(candidates.filter(|s| self.parent(s).is_empty()))
         } else {
             None
@@ -293,13 +301,26 @@ impl<'a> Index<'a> {
             }
             if name == "import" {
                 while identifier(word(i)) && word(i + 1) == "::" {
-                    if let Some(pkg) = self.top(word(i), &["package"]) {
-                        scopes
-                            .last_mut()
-                            .unwrap()
-                            .imports
-                            .insert((&pkg.id, word(i + 2)));
+                    let package = self.top(word(i), &["package"]);
+                    let item = word(i + 2);
+                    let scope = scopes.last_mut().unwrap();
+                    if let Some(pkg) = package {
                         edge("IMPORTS", &pkg.id, "symbol", "SystemVerilog package import");
+                        if item == "*" {
+                            scope.wildcards.insert(&pkg.id);
+                        }
+                    }
+                    if identifier(item) {
+                        let id = package.map(|pkg| pkg.id.as_str());
+                        scope
+                            .imports
+                            .entry(item)
+                            .and_modify(|previous| {
+                                if *previous != id {
+                                    *previous = None;
+                                }
+                            })
+                            .or_insert(id);
                     }
                     i += 3;
                     if word(i) != "," {
@@ -313,8 +334,15 @@ impl<'a> Index<'a> {
                 header = false;
             }
             let Some(owner) = owner else { continue };
-            let extends = prev == "extends" || prev == "::" && word(i.wrapping_sub(4)) == "extends";
-            if !identifier(name) || next == "::" || header && !extends {
+            if !identifier(name) || next == "::" {
+                continue;
+            }
+            let mut first = i - 1;
+            while first >= 2 && word(first - 1) == "::" {
+                first -= 2;
+            }
+            let extends = word(first.wrapping_sub(1)) == "extends";
+            if header && !extends {
                 continue;
             }
             if let Some(target) = scopes.last().unwrap().constructs.get(&token.start) {
@@ -381,14 +409,26 @@ impl<'a> Index<'a> {
                 }
                 let receiver = match (prev, before) {
                     ("::", _) => {
-                        let mut pos = i.saturating_sub(3);
-                        while pos >= 2 && word(pos - 1) == "::" {
-                            pos -= 2;
-                        }
+                        let mut pos = first;
                         if word(pos.wrapping_sub(1)) == "." {
                             continue;
                         }
-                        let mut owner = self.top(word(pos), &["package", "class"]);
+                        // Resolve only the first qualifier lexically. Every
+                        // later qualifier must belong to the selected scope.
+                        let Some(roots) = self.names.get(word(pos)) else {
+                            continue;
+                        };
+                        let mut owner = self.visible(
+                            word(pos),
+                            roots
+                                .iter()
+                                .copied()
+                                .filter(|s| matches!(s.kind.as_str(), "package" | "class")),
+                            file,
+                            &scopes,
+                            &owners,
+                            true,
+                        );
                         while owner.is_some() && pos < i.saturating_sub(3) {
                             pos += 2;
                             owner =
@@ -413,7 +453,7 @@ impl<'a> Index<'a> {
                 };
                 receiver.and_then(|id| unique(matches().filter(|s| self.parent(s) == id)))
             } else {
-                self.visible(matches(), file, &scopes, &owners, extends)
+                self.visible(name, matches(), file, &scopes, &owners, extends)
             };
             if let Some(target) = target.filter(|s| !extends || s.id != owner.id) {
                 if extends {
@@ -573,6 +613,83 @@ package other; class C; static function int make(); return 1; endfunction endcla
         });
         assert_eq!(calls.len(), 1, "{calls:?}");
         assert!(calls[0].ends_with("pkg.C.make"), "{calls:?}");
+    }
+
+    #[test]
+    fn class_qualifiers_follow_lexical_imports_before_global_names() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, src) in [
+            ("p.sv", "package p;
+                class C;
+                    static function void run(); endfunction
+                    class Inner; static task tick; endtask endclass
+                endclass
+                class D; static task ping; endtask endclass
+            endpackage"),
+            ("q.sv", "package q; class C; static function void run(); endfunction endclass endpackage"),
+            ("board.sv", "
+                class C; static function void run(); endfunction endclass
+                module board; import p::C; initial C::run(); initial C::Inner::tick;
+                    class Derived extends C::Inner; endclass
+                    class Qualified extends p::C::Inner; endclass
+                endmodule
+                module wildcard; import p::*; initial C::run(); initial D::ping(); endmodule
+                module preferred; import q::*, p::C; initial C::run(); initial q::C::run(); endmodule
+                module nested; import p::*; class C; static task run; endtask endclass initial C::run(); endmodule
+                module ambiguous; import p::*, q::*; initial C::run(); endmodule
+                module missing; import absent::C; initial C::run(); endmodule
+                module conflict; import p::C, q::C; initial C::run(); endmodule
+                module sibling; initial C::run(); endmodule
+            "),
+        ] {
+            inv.files.push(File {
+                id: path.into(), path: path.into(), language: "SystemVerilog".into(),
+                content: src.as_bytes().to_vec(), ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            let mut bases = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((names[&r.from_id], names[&r.to_id]));
+                } else if r.kind == "EXTENDS" {
+                    bases.push((names[&r.from_id], names[&r.to_id]));
+                }
+            });
+            assert_eq!(
+                bases,
+                [
+                    ("board.Derived", "p.C.Inner"),
+                    ("board.Qualified", "p.C.Inner")
+                ]
+            );
+            assert_eq!(
+                calls,
+                [
+                    ("board", "p.C.run"),
+                    ("board", "p.C.Inner.tick"),
+                    ("wildcard", "p.C.run"),
+                    ("wildcard", "p.D.ping"),
+                    ("preferred", "p.C.run"),
+                    ("preferred", "q.C.run"),
+                    ("nested", "nested.C.run"),
+                    ("sibling", "C.run"),
+                ]
+            );
+        }
     }
 
     #[test]
