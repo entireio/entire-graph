@@ -279,8 +279,11 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
             continue;
         }
         if let Some(c) = re!(r#"^\s*#\s*include\s*(?:"( *)"|<([^>]+)>)"#).captures(masked) {
-            let path = c.get(1).or_else(|| c.get(2)).unwrap();
-            out.imports.push((raw[path.range()].into(), line));
+            if let Some(path) = c.get(1) {
+                out.imports.push((raw[path.range()].into(), line));
+            } else if let Some(path) = c.get(2) {
+                out.library_imports.push((raw[path.range()].into(), line));
+            }
             continue;
         }
         if s.starts_with('#') {

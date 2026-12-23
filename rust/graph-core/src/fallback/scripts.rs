@@ -80,6 +80,8 @@ struct Scan {
     defs: Vec<Declaration>,
     references: Vec<Reference>,
     imports: Vec<(String, usize)>,
+    // DreamMaker <...> names are relative to BYOND's library, never the source file.
+    library_imports: Vec<(String, usize)>,
     resources: Vec<usize>, // Robot Resource entries in imports, excluding libraries
     aliases: HashMap<String, String>,
     error: Option<String>,
@@ -386,6 +388,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             HashSet::new()
         };
 
+        for (name, line) in &scan.library_imports {
+            emit(import_edge(file, name, *line, None));
+        }
         for (name, line) in &scan.imports {
             let target = local(name);
             if let Some(f) = target.filter(|_| lang != "Robot Framework") {
@@ -614,6 +619,25 @@ mod tests {
                 (
                     "game/main.dm",
                     "#include <code.dm>\n/mob/var/hp\n/proc/run()\n    helper()",
+                ),
+                ("game/code.dm", "/proc/helper()"),
+                ("game/unused.dm", "/proc/helper()"),
+            ],
+        );
+        assert_eq!(
+            result,
+            [(
+                "game/main.dm".into(),
+                "IMPORTS".into(),
+                "external:import:code.dm".into()
+            )]
+        );
+        let result = edges(
+            "DreamMaker",
+            &[
+                (
+                    "game/main.dm",
+                    "#include \"code.dm\"\n/proc/run()\n    helper()",
                 ),
                 ("game/code.dm", "/proc/helper()"),
                 ("game/unused.dm", "/proc/helper()"),
