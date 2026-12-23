@@ -131,6 +131,10 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 // their callers too. The focus is the symbols --file and --kind select, so
 // `--symbol init --file x.c` does not walk every other init. repo is the
 // repository the verb loads.
+// impactFocusOverrideLevels bounds the override chain a focused read
+// follows. A deeper chain needs the full snapshot, which --depth all reads.
+const impactFocusOverrideLevels = 8
+
 func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 	// The two-hop sidecar view lacks incoming type and TESTS edges. An
 	// empty focus selects the full snapshot without allocating N hops.
@@ -140,9 +144,17 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 	hops := []sem.FocusHop{
 		{Types: impactTouchTypes, In: true, Out: true, Terminal: true},
 		{Types: impactCallTypes, Out: true, Terminal: true},
-		{Types: impactCallTypes, In: true},
-		testScopeHop,
 	}
+	// Callers through an overridden method or a member count as callers of
+	// the focus (impact_through.go), so the caller hops start from those too.
+	for range impactFocusOverrideLevels {
+		hops = append(hops, sem.FocusHop{Types: []string{"OVERRIDES"}, Out: true, Widen: true})
+	}
+	hops = append(hops,
+		sem.FocusHop{Types: []string{"CONTAINS"}, Out: true, Widen: true},
+		sem.FocusHop{Types: impactCallTypes, In: true},
+		testScopeHop,
+	)
 	for depth := 2; depth <= flags.Depth; depth++ {
 		hops = append(hops, sem.FocusHop{Types: impactCallTypes, In: true}, testScopeHop)
 	}

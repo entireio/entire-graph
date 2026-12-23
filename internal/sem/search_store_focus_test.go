@@ -231,3 +231,38 @@ func TestTerminalHopIsNotExpanded(t *testing.T) {
 		t.Error("a terminal hop's endpoint (the caller resize) was expanded by the next hop")
 	}
 }
+
+// Break caught: a hop that reaches nothing empties the frontier, so impact's
+// override hop would drop the callers of a method that overrides nothing.
+func TestWidenHopKeepsItsFrontier(t *testing.T) {
+	fixture := indexFocusFixture(t)
+	resizeCalls := func(widen bool) bool {
+		t.Helper()
+		snapshot, focused, _, err := LoadFocusedProviderSnapshot(t.Context(), fixture.repo, fixture.version,
+			fixture.options, fixture.cacheDir, false, SnapshotFocus{
+				Names: []string{"grow"},
+				Hops: []FocusHop{
+					{Types: []string{"OVERRIDES"}, Out: true, Widen: widen},
+					{Types: []string{"CALLS"}, In: true},
+				},
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !focused {
+			t.Fatal("an exact sidecar was present, but the full snapshot was returned")
+		}
+		for _, relation := range snapshot.Relations {
+			if relation.Type == "CALLS" && strings.HasSuffix(relation.FromID, ":function:resize") {
+				return true
+			}
+		}
+		return false
+	}
+	if resizeCalls(false) {
+		t.Fatal("grow has no OVERRIDES edge, so without Widen the caller hop must start from nothing")
+	}
+	if !resizeCalls(true) {
+		t.Error("a widening hop dropped the frontier it expanded")
+	}
+}

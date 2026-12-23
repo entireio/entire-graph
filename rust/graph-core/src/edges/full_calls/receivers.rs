@@ -12,6 +12,7 @@ use variables::{Source, Variables};
 
 const UNIQUE_IMPL: &str =
     "interface-typed receiver call resolved to the unique TypeScript implementation";
+const INTERFACE_IMPL: &str = "interface-typed receiver call carried to an implementing method";
 // Both scans operate on byte-preserving masked text. A dot before a
 // receiver selects a property (including optional access), except for spread.
 fn selector_prefix(prefix: &str) -> bool {
@@ -107,7 +108,67 @@ impl<'a> Index<'a> {
         }
         result
     }
+    /// Every distinct method a call through the interface `owner` can
+    /// dispatch to, excluding `declared`. Empty past the fan-out cap, where
+    /// a guess at the target is worth less than no edge.
+    fn implementations(&self, owner: &str, name: &str, declared: &str) -> Vec<&'a Symbol> {
+        let mut stack = vec![(owner, 0)];
+        let mut seen = HashSet::new();
+        let mut result: Vec<&Symbol> = Vec::new();
+        while let Some((o, depth)) = stack.pop() {
+            if depth > 16 || !seen.insert(o) {
+                continue;
+            }
+            for &child in self.children.get(o).into_iter().flatten() {
+                if let Some((m, _)) = self.lookup(child, name) {
+                    if m.id != declared && !m.bodyless && result.iter().all(|s| s.id != m.id) {
+                        result.push(m);
+                    }
+                }
+                stack.push((child, depth + 1));
+            }
+        }
+        if result.len() > INTERFACE_FANOUT_CAP {
+            return Vec::new();
+        }
+        result.sort_by(|a, b| a.id.cmp(&b.id));
+        result
+    }
+    /// A Java or Kotlin interface method with a body that `owner` inherits
+    /// without redefining it, when exactly one supertype supplies one.
+    fn interface_default(&self, owner: &str, name: &str) -> Option<&'a Symbol> {
+        let mut queue = std::collections::VecDeque::from([(owner, 0)]);
+        let mut seen = HashSet::new();
+        let mut result: Option<&Symbol> = None;
+        while let Some((o, depth)) = queue.pop_front() {
+            if depth > 32 || !seen.insert(o) {
+                continue;
+            }
+            if depth > 0 && self.interfaces.contains(o) {
+                if let Some(m) = self.methods.get(o).and_then(|m| m.get(name)) {
+                    let default = match m.language.as_str() {
+                        "Java" => re!(r"\bdefault\s").is_match(&m.signature),
+                        _ => !m.bodyless,
+                    };
+                    if default {
+                        if result.is_some_and(|s| s.id != m.id) {
+                            return None;
+                        }
+                        result = Some(*m);
+                    }
+                    continue;
+                }
+            }
+            for &next in self.supers.get(o).into_iter().flatten() {
+                queue.push_back((next, depth + 1));
+            }
+        }
+        result
+    }
 }
+// Past this many implementations an interface call is left at the
+// interface method, as the Go resolver does.
+const INTERFACE_FANOUT_CAP: usize = 8;
 #[derive(Clone, Copy)]
 struct Site<'a> {
     receiver: &'a str,
@@ -948,6 +1009,30 @@ impl<'a> Calls<'a> {
                     .map(|m| (m, false));
                 confidence = confidence.min(0.72);
                 reason = UNIQUE_IMPL;
+                // TypeScript records no method for an interface member, so a
+                // call through it can only land on the implementations.
+                if resolved.is_none() && idx.interfaces.contains(container) {
+                    let targets = idx.implementations(container, call.method, "");
+                    for &to in targets.iter().filter(|to| to.id != from.id) {
+                        emit(call.call(
+                            from,
+                            to,
+                            confidence.min(0.7),
+                            INTERFACE_IMPL,
+                            "type_inferred",
+                        ));
+                    }
+                    if !targets.is_empty() {
+                        call.resolved = true;
+                        continue;
+                    }
+                }
+            }
+            if resolved.is_none() && matches!(from.language.as_str(), "Java" | "Kotlin") {
+                if let Some(default) = idx.interface_default(container, call.method) {
+                    resolved = Some((default, true));
+                    reason = "method call resolved to an interface default method";
+                }
             }
             let Some((method, inherited)) = resolved else {
                 continue;
@@ -963,6 +1048,23 @@ impl<'a> Calls<'a> {
                 reason = &inherited_reason;
             }
             emit(call.call(from, method, confidence, reason, "type_inferred"));
+            if matches!(
+                from.language.as_str(),
+                "Java" | "Kotlin" | "C#" | "Python" | "TypeScript"
+            ) && idx.interfaces.contains(container)
+            {
+                for to in idx.implementations(container, call.method, &method.id) {
+                    if to.id != from.id {
+                        emit(call.call(
+                            from,
+                            to,
+                            confidence.min(0.7),
+                            INTERFACE_IMPL,
+                            "type_inferred",
+                        ));
+                    }
+                }
+            }
             if from.language == "TypeScript" && method.signature.trim().starts_with("abstract ") {
                 if let Some(imp) = idx
                     .implementation(container, call.method)
@@ -1477,3 +1579,5 @@ mod tests {
 
 #[cfg(test)]
 mod declared_tests;
+#[cfg(test)]
+mod dispatch_tests;

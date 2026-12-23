@@ -54,9 +54,12 @@ type impactPathResult struct {
 }
 
 type impactPathReport struct {
-	Limits                impactPathLimits   `json:"limits"`
-	Results               []impactPathResult `json:"results"`
-	CoveringTests         []impactPathResult `json:"covering_tests"`
+	Limits        impactPathLimits   `json:"limits"`
+	Results       []impactPathResult `json:"results"`
+	CoveringTests []impactPathResult `json:"covering_tests"`
+	// Through lists the symbols the walk also started from: methods the focus
+	// overrides or implements, and members of a focus type.
+	Through               []neighborEndpoint `json:"through,omitempty"`
 	VisitedNodes          int                `json:"visited_nodes"`
 	ExaminedEdges         int                `json:"examined_edges"`
 	RetainedPaths         int                `json:"retained_paths"`
@@ -190,18 +193,26 @@ func canonicalImpactEdges(edges []sem.RelationRecord) []sem.RelationRecord {
 }
 
 // The overview reads the edges touching the focus or its file, plus
-// callers of direct callers. Canonical order fixes first-seen via choices.
-func (g impactGraphIndex) overview(focus, file string) []sem.RelationRecord {
+// callers of direct callers. Calls into the symbols the focus is reached
+// through count as direct. Canonical order fixes first-seen via choices.
+func (g impactGraphIndex) overview(focus, file string, through []string) []sem.RelationRecord {
 	var edges []sem.RelationRecord
 	direct := map[string]bool{focus: true}
-	for _, index := range g.incoming[focus] {
-		edge := g.edges[index]
-		if impactCallRelation(edge.Type) {
-			direct[edge.FromID] = true
+	targets := map[string]bool{focus: true}
+	for _, id := range through {
+		targets[id] = true
+	}
+	for target := range targets {
+		for _, index := range g.incoming[target] {
+			edge := g.edges[index]
+			if impactCallRelation(edge.Type) {
+				direct[edge.FromID] = true
+			}
 		}
 	}
 	for _, edge := range g.edges {
 		if edge.FromID == focus || edge.ToID == focus ||
+			(impactCallRelation(edge.Type) && targets[edge.ToID]) ||
 			(edge.Type == "FILE_CHANGES_WITH" && (edge.FromID == file || edge.ToID == file)) ||
 			(impactCallRelation(edge.Type) && direct[edge.ToID]) {
 			edges = append(edges, edge)
@@ -214,7 +225,9 @@ func (g impactGraphIndex) overview(focus, file string) []sem.RelationRecord {
 // along its first shortest path. A diamond or repeated site contributes
 // additional shortest explanations for that endpoint, without multiplying
 // paths through all downstream nodes. Steps preserve the stored direction.
-func (g impactGraphIndex) traverse(ctx context.Context, focus string, endpoints map[string]neighborEndpoint, header *sem.SnapshotHeader, flags impactFlags) (impactPathReport, error) {
+// Each symbol the focus is reached through starts the walk with the steps
+// that lead to it, which count toward the depth.
+func (g impactGraphIndex) traverse(ctx context.Context, focus string, through []impactThrough, endpoints map[string]neighborEndpoint, header *sem.SnapshotHeader, flags impactFlags) (impactPathReport, error) {
 	limits := flags.PathLimits
 	if limits == (impactPathLimits{}) {
 		limits = defaultImpactPathLimits()
@@ -228,6 +241,12 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, endpoints 
 	// Index into the two sections by ID. Mark the focus separately so
 	// a self-call or a back edge never turns it into its own dependent.
 	positions := map[string]int{}
+	skip := map[string]bool{focus: true}
+	for _, t := range through {
+		skip[t.id] = true
+		queue = append(queue, node{t.id, t.path()})
+		r.Through = append(r.Through, endpoints[t.id])
+	}
 	for len(queue) > 0 {
 		if err := ctx.Err(); err != nil {
 			return r, err
@@ -256,7 +275,7 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, endpoints 
 			r.ExaminedEdges++
 			id := edge.FromID
 			endpoint, ok := endpoints[id]
-			if !ok || id == focus || endpoint.External || impactNonCodeMention(edge, endpoint, header) {
+			if !ok || skip[id] || endpoint.External || impactNonCodeMention(edge, endpoint, header) {
 				continue
 			}
 			// Jest and Vitest callbacks use the spec file as the TESTS source.
@@ -338,6 +357,9 @@ func writeImpactPaths(out io.Writer, response impactResponse) {
 		}
 	}
 	names := map[string]string{response.Focus.ID: termsafe.Line(endpointDisplayName(*response.Focus))}
+	for _, endpoint := range r.Through {
+		names[endpoint.ID] = termsafe.Line(endpointDisplayName(endpoint))
+	}
 	for _, result := range r.Results {
 		names[result.Endpoint.ID] = termsafe.Line(endpointDisplayName(result.Endpoint))
 	}
@@ -352,7 +374,12 @@ func writeImpactPaths(out io.Writer, response impactResponse) {
 			fmt.Fprintf(out, "- %s", formatImpactEntryLocation(impactEntry{Endpoint: result.Endpoint}))
 			for i := len(path.Steps) - 1; i >= 0; i-- {
 				step := path.Steps[i]
-				fmt.Fprintf(out, " -%s-> %s", step.Relation, names[step.ToID])
+				if step.Direction == "out" {
+					// The focus points at a symbol it is reached through.
+					fmt.Fprintf(out, " <-%s- %s", step.Relation, names[step.FromID])
+				} else {
+					fmt.Fprintf(out, " -%s-> %s", step.Relation, names[step.ToID])
+				}
 			}
 			fmt.Fprintf(out, " [confidence %g]\n", path.WeakestConfidence)
 		}
