@@ -2,8 +2,7 @@
   "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
   "checkpoint_id": "f0c2f22b5509",
   "strategy": "manual-commit",
-  "branch": "codex/3425-ignore-rules",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "docs/semantic-provider-requirements.md",
     "docs/trust-and-security.md",
@@ -27,25 +26,32 @@
       "compact_transcript": "/f0/c2f22b5509/0/transcript.jsonl",
       "content_hash": "/f0/c2f22b5509/0/content_hash.txt",
       "prompt": "/f0/c2f22b5509/0/prompt.txt"
+    },
+    {
+      "metadata": "/f0/c2f22b5509/1/metadata.json",
+      "transcript": "/f0/c2f22b5509/1/full.jsonl",
+      "compact_transcript": "/f0/c2f22b5509/1/transcript.jsonl",
+      "content_hash": "/f0/c2f22b5509/1/content_hash.txt",
+      "prompt": "/f0/c2f22b5509/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 4222,
+    "input_tokens": 124114,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 929368,
-    "output_tokens": 1139,
-    "api_call_count": 4,
+    "cache_read_tokens": 7063015,
+    "output_tokens": 20669,
+    "api_call_count": 72,
     "subagent_tokens_complete": false
   },
   "redaction": {
-    "replacements": 34,
+    "replacements": 95,
     "layers": {
       "betterleaks": 8,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 26,
+      "entropy": 87,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
