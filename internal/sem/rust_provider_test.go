@@ -217,8 +217,8 @@ func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotO
 
 var rustGoldenMu sync.Mutex
 
-// Pin all records, including evidence, warnings and the summary. Keep the
-// streams compact by storing their line counts and SHA-256 digests.
+// Pin all records, including evidence, warnings and the summary. Store
+// representative streams verbatim for review and digest the rest.
 // Only the temporary checkout and Git object IDs vary between runs.
 func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	t.Helper()
@@ -239,6 +239,33 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 			stream = strings.ReplaceAll(stream, id, "<git-id>")
 		}
 	}
+	var fixture string
+	switch t.Name() {
+	case "TestRustProviderWorkerOrder/full/head":
+		fixture = "provider"
+	case "TestRustMixedLanguageWorkerOrder/full":
+		fixture = "mixed"
+	case "TestVueCorpusWorkerOrder/helpdesk/full":
+		fixture = "vue-helpdesk"
+	}
+	if fixture != "" {
+		path := filepath.Join("testdata", "rust-"+fixture+".ndjson.golden")
+		if *updateGolden {
+			if err := os.WriteFile(path, []byte(stream), 0644); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stream != normalizeSnapshotText(string(data)) {
+			t.Fatalf("Rust snapshot differs from %s; rerun this test with -update and review the diff", path)
+		}
+		return
+	}
+
 	const path = "testdata/rust-streams.golden"
 	prefix := t.Name() + "\t" + h.Profile + "\t"
 	got := fmt.Sprintf("%s%d\t%x", prefix, strings.Count(stream, "\n"), sha256.Sum256([]byte(stream)))

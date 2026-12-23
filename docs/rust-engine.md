@@ -49,8 +49,10 @@ ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test -timeout 30m ./...
 
 The provider fixtures in `internal/sem/testdata/fixtures` and the change
 parser fixture in `internal/sem/testdata/rust-change-parser.golden` record
-Rust output. The larger worker-order fixtures also pin the record count
-and SHA-256 of each normalized Rust stream in `rust-streams.golden`.
+Rust output. The provider, mixed-language and Vue helpdesk examples keep
+their full-profile streams in `testdata/rust-*.ndjson.golden` for review.
+Other worker-order cases pin the record count and SHA-256 of the normalized
+Rust stream in `rust-streams.golden`.
 These checks include diagnostics and relation evidence. A mismatch prints
 the actual stream. Review it before accepting a change. To update a single
 stream fixture on Unix, run its test with `-update`, as in the second

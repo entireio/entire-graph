@@ -329,8 +329,7 @@ verify attribution for the grammars and Go dependencies. The release build
 generates `NOTICES-RUST` from the locked Cargo dependency licenses.
 
 Build on the target host. If set, `ENTIRE_RELEASE_TARGET` must name that
-single native `GOOS/GOARCH` pair. The older `ENTIRE_RELEASE_TARGETS`
-spelling remains a fallback. Release targets are Linux and macOS on
+single native `GOOS/GOARCH` pair. Release targets are Linux and macOS on
 amd64 and arm64, and Windows on amd64. Windows arm64 no longer has an
 archive because it lacks a supported Rust companion.
 

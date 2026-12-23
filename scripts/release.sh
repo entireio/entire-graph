@@ -8,8 +8,7 @@ version=${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || printf 
 asset_version=${version#v}
 out_dir=${OUT_DIR:-dist/release-$version}
 host="$(go env GOHOSTOS)/$(go env GOHOSTARCH)"
-# Accept the old plural spelling for existing native build jobs.
-target=${ENTIRE_RELEASE_TARGET:-${ENTIRE_RELEASE_TARGETS:-$host}}
+target=${ENTIRE_RELEASE_TARGET:-$host}
 case "$target" in
 	linux/amd64|linux/arm64|darwin/amd64|darwin/arm64) python=python3 ;;
 	windows/amd64) python=python ;;
