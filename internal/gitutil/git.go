@@ -531,6 +531,38 @@ func ListWorktreeFiles(ctx context.Context, repo string) ([]string, error) {
 	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", args...))
 }
 
+// ChangedFromTree returns which of paths differ between tree and the working
+// tree, as Git sees them: `git diff --name-only <tree> -- <paths>`. Git applies
+// its own symlink rules, including core.symlinks=false checkouts, so a caller
+// need not reimplement them. It takes no optional locks.
+func ChangedFromTree(ctx context.Context, repo, tree string, paths []string) ([]string, error) {
+	if err := validateTreeish(tree); err != nil {
+		return nil, err
+	}
+	var changed []string
+	for start := 0; start < len(paths); {
+		args := []string{"--no-optional-locks", "diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", tree, "--"}
+		size := 0
+		end := start
+		for end < len(paths) && (end == start || size+len(paths[end]) < 64*1024) {
+			args = append(args, ":(literal)"+paths[end])
+			size += len(paths[end]) + len(":(literal)") + 1
+			end++
+		}
+		out, err := run(ctx, repo, "git", args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range strings.Split(out, "\x00") {
+			if path != "" {
+				changed = append(changed, path)
+			}
+		}
+		start = end
+	}
+	return changed, nil
+}
+
 // ListUntrackedNestedRepositories lists the untracked, not-ignored directories
 // of the working tree that hold their own Git repository (a `.git` directory
 // or file), such as a clone made inside the checkout. Git never descends into

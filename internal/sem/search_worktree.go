@@ -81,7 +81,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 	paths = filterIgnoredPaths(filterVendoredPaths(paths, anyReincludes{vendor, ignores}), ignores, headLedger)
 	// A committed symlink can resolve an import (see resolveTreeLinks), so a
 	// link retargeted or removed in the worktree must decline reuse.
-	if !worktreeLinksMatch(ctx, abs, tree, root) {
+	if !worktreeLinksMatch(ctx, abs, tree) {
 		return nil
 	}
 	if _, warnings := capSourceFiles(paths, options.MaxFiles); len(warnings) != 0 {
@@ -374,51 +374,24 @@ func (c *blobComparison) stable() bool {
 	return c.ctx.Err() == nil
 }
 
-// worktreeLinksMatch reports whether every committed symlink is the same
-// symlink in the working tree: its target hashes to the committed blob.
-func worktreeLinksMatch(ctx context.Context, repo, tree string, root *os.Root) bool {
+// worktreeLinksMatch reports whether every committed symlink is unchanged in
+// the working tree, by Git's own comparison: it already knows how a link is
+// checked out on this platform, including as a plain file when
+// core.symlinks=false.
+func worktreeLinksMatch(ctx context.Context, repo, tree string) bool {
 	_, links, err := gitutil.ListTreeFiles(ctx, repo, tree)
 	if err != nil {
 		return false
 	}
+	var paths []string
 	for _, link := range links {
-		if link.Submodule {
-			continue
-		}
-		target, err := root.Readlink(filepath.FromSlash(link.Path))
-		if err != nil {
-			// With core.symlinks=false Git checks a link out as a small
-			// regular file holding the target.
-			target, err = readCheckedOutLink(root, link.Path)
-			if err != nil {
-				return false
-			}
-		}
-		h := sha1.New()
-		if len(link.Object) == sha256.Size*2 {
-			h = sha256.New()
-		}
-		fmt.Fprintf(h, "blob %d\x00%s", len(target), filepath.ToSlash(target))
-		if hex.EncodeToString(h.Sum(nil)) != link.Object {
-			return false
+		if !link.Submodule {
+			paths = append(paths, link.Path)
 		}
 	}
-	return true
-}
-
-// maxCheckedOutLinkBytes bounds the plain file a link is checked out as.
-const maxCheckedOutLinkBytes = 4096
-
-func readCheckedOutLink(root *os.Root, path string) (string, error) {
-	file, err := root.Open(filepath.FromSlash(path))
-	if err != nil {
-		return "", err
+	if len(paths) == 0 {
+		return true
 	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxCheckedOutLinkBytes {
-		return "", fmt.Errorf("%s is not a checked-out link", path)
-	}
-	data, err := io.ReadAll(io.LimitReader(file, maxCheckedOutLinkBytes+1))
-	return string(data), err
+	changed, err := gitutil.ChangedFromTree(ctx, repo, tree, paths)
+	return err == nil && len(changed) == 0
 }

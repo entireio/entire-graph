@@ -162,20 +162,18 @@ func TestPlainFileLinkCheckoutMatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What core.symlinks=false checks out: a plain file holding the target.
+	if out, err := exec.Command("git", "-C", repo, "config", "core.symlinks", "false").CombinedOutput(); err != nil {
+		t.Fatalf("git config: %v: %s", err, out)
+	}
 	if err := os.Remove(filepath.Join(repo, "link.h")); err != nil {
 		t.Fatal(err)
 	}
 	write(t, repo, "link.h", "real.h")
-	root, err := os.OpenRoot(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	if !worktreeLinksMatch(t.Context(), repo, tree, root) {
+	if !worktreeLinksMatch(t.Context(), repo, tree) {
 		t.Fatal("a plain-file link checkout did not match its committed link")
 	}
 	write(t, repo, "link.h", "other.h")
-	if worktreeLinksMatch(t.Context(), repo, tree, root) {
+	if worktreeLinksMatch(t.Context(), repo, tree) {
 		t.Fatal("a changed plain-file link still matched")
 	}
 }
