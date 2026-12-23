@@ -712,14 +712,15 @@ impl<'a> Project<'a> {
                     }
                 }
                 let address = block[i - 1].is("@");
-                if !site.ident()
-                    || [
+                let keyword = |token: Token<'_>| {
+                    [
                         "begin", "end", "repeat", "until", "if", "then", "else", "try", "finally",
                         "except", "case", "do",
                     ]
                     .iter()
-                    .any(|word| site.is(word))
-                {
+                    .any(|word| token.is(word))
+                };
+                if !site.ident() || keyword(site) {
                     i += 1;
                     continue;
                 }
@@ -729,10 +730,14 @@ impl<'a> Project<'a> {
                 if inherited {
                     i += 1;
                 }
-                let mut name = dotted(block, &mut i).to_lowercase();
-                if inherited && name.is_empty() {
-                    name = from.name.to_lowercase();
-                }
+                // The last statement before end, else or another delimiter
+                // needs no semicolon. Leave that keyword for the next iteration.
+                let name = if inherited && !block.get(i).is_some_and(|t| t.ident() && !keyword(*t))
+                {
+                    from.name.to_lowercase()
+                } else {
+                    dotted(block, &mut i).to_lowercase()
+                };
                 let next = block.get(i).copied().unwrap_or_default();
                 let invoked = next.is("(") || bare_calls;
                 if address

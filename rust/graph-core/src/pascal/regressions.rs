@@ -487,14 +487,23 @@ procedure TChild.Run; begin inherited Run(); end;
 procedure TChild.Reset; begin inherited; end;
 procedure TUnknown.Run; begin inherited Run(); end;
 end.";
-    let inv = workspace(&[("actions.pas", source)]);
-    assert_eq!(
-        links(&inv, "CALLS"),
-        [
-            ("TChild.Run".into(), "TBase.Run".into()),
-            ("TChild.Reset".into(), "TBase.Reset".into()),
-        ]
-    );
+    for body in [
+        "inherited;",
+        "inherited",
+        "if True then inherited else Exit",
+        "repeat inherited until True",
+        "try inherited finally end",
+    ] {
+        let variant = source.replace("begin inherited; end;", &format!("begin {body} end;"));
+        let inv = workspace(&[("actions.pas", &variant)]);
+        assert_eq!(
+            links(&inv, "CALLS"),
+            [
+                ("TChild.Run".into(), "TBase.Run".into()),
+                ("TChild.Reset".into(), "TBase.Reset".into()),
+            ]
+        );
+    }
 }
 
 #[test]
