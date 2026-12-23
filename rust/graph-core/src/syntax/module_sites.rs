@@ -274,8 +274,11 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     let Some(module) = args.child(b"alias").map(text) else {
                         continue;
                     };
+                    // Options to use are passed to the module's __using__
+                    // macro. Only alias and require introduce an explicit alias.
                     let alias = args
                         .child(b"keywords")
+                        .filter(|_| matches!(text(target), "alias" | "require"))
                         .and_then(|k| {
                             k.children()
                                 .into_iter()

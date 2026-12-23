@@ -590,6 +590,60 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn dart_redirecting_factories_keep_the_declared_name() {
+        let (inv, _) = fixture(
+            "Dart",
+            true,
+            &[(
+                "model.dart",
+                "class Model { factory Model() = Other.make; factory Model.named() = Other; }",
+            )],
+        );
+        let names = inv.files[0]
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "method")
+            .map(|s| s.qualified_name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["Model.Model", "Model.named"]);
+    }
+
+    #[test]
+    fn lua_parenthesized_require_binds_a_literal_module() {
+        for full in [false, true] {
+            for (arg, resolves) in [
+                (r#"("pkg.tool")"#, true),
+                ("( 'pkg.tool' )", true),
+                ("('pkg.' .. name)", false),
+            ] {
+                let src = format!("local util = require{arg}\nfunction run() util.ping() end");
+                let (_, rows) = fixture(
+                    "Lua",
+                    full,
+                    &[
+                        ("pkg/tool.lua", "function M.ping() end\nreturn M"),
+                        ("other.lua", "function M.ping() end\nreturn M"),
+                        ("main.lua", &src),
+                    ],
+                );
+                assert_eq!(
+                    rows.iter()
+                        .any(|e| e.kind == "IMPORTS" && e.to_id == "file:pkg/tool.lua"),
+                    resolves,
+                    "{src}: {rows:?}"
+                );
+                assert_eq!(
+                    rows.iter().any(|e| e.kind == "CALLS"
+                        && e.to_id.ends_with(":pkg/tool.lua:function:M.ping")
+                        && e.resolution == "import_resolved"),
+                    resolves,
+                    "{src}: {rows:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn lua_import_shadow_is_lexical() {
         for full in [false, true] {
             let (_, rows) = fixture(
@@ -624,6 +678,7 @@ function ok() tools.ping() end
         for directive in [
             "import Org.Tools, only: []",
             "use Org.Tools",
+            "use Org.Tools, as: Tools",
             "require Org.Tools",
         ] {
             let source =
