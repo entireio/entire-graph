@@ -80,6 +80,7 @@ pub(crate) fn type_like(kind: &[u8]) -> bool {
             | b"record"
             | b"object"
             | b"protocol"
+            | b"union"
     )
 }
 
@@ -629,6 +630,41 @@ pub unsafe extern "C" fn rust_free_names(spans: *mut Text, count: usize) {
             spans, count,
         )))
     }
+}
+
+// PHP functions and types have independent name tables. Preserve both
+// entry() and new entry(), and keep qualified constructor names intact.
+#[cfg(feature = "standalone")]
+pub(crate) fn scan_php_names<'a>(
+    content: &'a str,
+    masked: &str,
+) -> (
+    std::collections::BTreeMap<&'a str, bool>,
+    std::collections::BTreeSet<(&'a str, usize)>,
+) {
+    let bytes = masked.as_bytes();
+    let mut spans = Vec::new();
+    bare_calls(bytes, false, &mut spans);
+    let mut names = std::collections::BTreeMap::new();
+    let mut constructors = std::collections::BTreeSet::new();
+    for token in spans {
+        let mut start = token.start;
+        if start > 0 && bytes[start - 1] == b'\\' {
+            while start > 0 && (word(bytes[start - 1]) || bytes[start - 1] == b'\\') {
+                start -= 1;
+            }
+        }
+        let end = skip_back(bytes, start);
+        if end >= 3
+            && bytes[end - 3..end].eq_ignore_ascii_case(b"new")
+            && (end == 3 || !word(bytes[end - 4]))
+        {
+            constructors.insert((&content[start..token.start + token.size], start));
+        } else {
+            names.insert(&content[token.start..token.start + token.size], false);
+        }
+    }
+    (names, constructors)
 }
 
 // Safe, allocation-bounded scanner entry point for the standalone provider.

@@ -76,6 +76,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 	if err != nil {
 		return nil
 	}
+	ignores.nested = vendor.byDir
 	headLedger := &repoIgnoreLedger{listingLimit: options.MaxFiles}
 	paths = filterIgnoredPaths(filterVendoredPaths(paths, vendor), ignores, headLedger)
 	if _, warnings := capSourceFiles(paths, options.MaxFiles); len(warnings) != 0 {
@@ -89,7 +90,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 		ledger := &repoIgnoreLedger{listingLimit: options.MaxFiles}
 		// A filesystem fallback cannot establish Git's complete include set.
 		gitListed := false
-		listed, warnings, mounts, err := worktreeSourceListingWithLister(ctx, abs, wt, len(options.IncludeFiles) > 0, ledger,
+		listed, warnings, mounts, err := worktreeSourceListingWithLister(ctx, abs, &wt, len(options.IncludeFiles) > 0, ledger,
 			func(ctx context.Context, repo string) ([]string, error) {
 				paths, err := gitutil.ListWorktreeFiles(ctx, repo)
 				gitListed = err == nil
@@ -104,7 +105,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 
 	check := blobComparison{ctx: ctx, root: root, blobs: blobs, remaining: maxVerificationBytes,
 		seen: make(map[string]os.FileInfo), buf: make([]byte, 64<<10), edited: make(map[string]string)}
-	var goFiles, rustFiles, cargoFiles []string
+	var goFiles, rustFiles, cargoFiles, dartFiles []string
 	for _, path := range paths {
 		if jsImporterExtension(filepath.Ext(path)) {
 			var source bytes.Buffer
@@ -125,6 +126,8 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 			goFiles = append(goFiles, path)
 		case ".rs":
 			rustFiles = append(rustFiles, path)
+		case ".dart":
+			dartFiles = append(dartFiles, path)
 		}
 	}
 	// A relative import or re-export can reach an excluded file. All listed
@@ -141,12 +144,12 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 	// Policy files can themselves be ignored. Include nested rules that
 	// govern vendored-directory discovery even outside the filtered listing.
 	for path := range blobs {
-		if filepath.Base(path) == ".gitignore" && !check.optional(path) {
+		if (filepath.Base(path) == ".gitignore" || filepath.Base(path) == graphIgnoreFileName) && !check.optional(path) {
 			return nil
 		}
 	}
 	if !check.optional(".gitignore") || !check.optional(graphIgnoreFileName) ||
-		!check.manifests(goFiles, rustFiles, cargoFiles) {
+		!check.manifests(goFiles, rustFiles, cargoFiles, dartFiles) {
 		return nil
 	}
 
@@ -308,7 +311,7 @@ func (c *blobComparison) scriptInputs(path, source string) bool {
 	return true
 }
 
-func (c *blobComparison) manifests(goFiles, rustFiles, cargoFiles []string) bool {
+func (c *blobComparison) manifests(goFiles, rustFiles, cargoFiles, dartFiles []string) bool {
 	valid := true
 	read := func(path string) (string, bool) {
 		if !valid || c.ctx.Err() != nil {
@@ -327,7 +330,7 @@ func (c *blobComparison) manifests(goFiles, rustFiles, cargoFiles []string) bool
 	// The Rust import resolver probes crate roots even when excluded from
 	// the source list. Their pub use aliases can redirect an included call.
 	// Decline tracked exclusions and check missing paths again in stable.
-	err := visitManifestInputs(c.ctx, goFiles, rustFiles, cargoFiles, nil, read, func(path, data string) error {
+	err := visitManifestInputs(c.ctx, goFiles, rustFiles, cargoFiles, dartFiles, nil, read, func(path, data string) error {
 		if !valid || filepath.Base(path) != "Cargo.toml" || parseCargoPackageName(data) == "" {
 			return nil
 		}

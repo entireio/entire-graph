@@ -125,21 +125,7 @@ impl<'a> Index<'a> {
     }
 
     pub(super) fn new(inv: &'a Inventory) -> Self {
-        let roots: HashMap<_, _> = inv
-            .manifests
-            .iter()
-            .filter(|(p, _)| p.as_str() == "go.mod" || p.ends_with("/go.mod"))
-            .filter_map(|(p, b)| {
-                let name = std::str::from_utf8(b)
-                    .ok()?
-                    .lines()
-                    .find_map(|s| s.trim().strip_prefix("module "))?
-                    .split_whitespace()
-                    .next()?
-                    .trim_matches('"');
-                Some((directory(p), name))
-            })
-            .collect();
+        let roots = modules::go_roots(inv);
         let mut this = Self {
             dispatch: Default::default(),
             files: HashMap::new(),
@@ -160,24 +146,8 @@ impl<'a> Index<'a> {
             this.files.insert(&f.path, f);
             let dir = directory(&f.path);
             if !this.packages.contains_key(dir) {
-                let mut root = dir;
-                loop {
-                    if let Some(module) = roots.get(root) {
-                        let sub = dir[root.len()..].trim_start_matches('/');
-                        this.packages.insert(
-                            dir,
-                            if sub.is_empty() {
-                                module.to_string()
-                            } else {
-                                format!("{module}/{sub}")
-                            },
-                        );
-                        break;
-                    }
-                    if root.is_empty() {
-                        break;
-                    }
-                    root = directory(root);
+                if let Some(package) = modules::go_package(&roots, dir) {
+                    this.packages.insert(dir, package);
                 }
             }
             let source = String::from_utf8_lossy(&f.content);

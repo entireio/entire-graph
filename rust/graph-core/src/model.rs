@@ -72,6 +72,9 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub call_exclusions: Vec<std::ops::Range<usize>>,
+    pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
+    pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
     pub entities: Vec<Entity>,
     pub failures: Vec<Diagnostic>,
@@ -81,6 +84,8 @@ pub struct Parsed {
 pub struct File {
     #[serde(skip)]
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
+    #[serde(skip)]
+    pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub record_type: &'static str,
     pub id: String,
     pub path: String,
@@ -89,6 +94,10 @@ pub struct File {
     pub bytes: usize,
     #[serde(skip)]
     pub content: Vec<u8>,
+    #[serde(skip)]
+    pub call_exclusions: Vec<std::ops::Range<usize>>,
+    #[serde(skip)]
+    pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     #[serde(skip)]
     pub script_sources: Vec<String>,
     #[serde(skip)]
@@ -99,6 +108,8 @@ pub struct File {
     pub vue_setup: Option<std::ops::Range<usize>>,
     #[serde(skip)]
     pub skip: bool,
+    #[serde(skip)]
+    pub cached: bool,
     #[serde(skip)]
     pub symbols: Vec<Symbol>,
     #[serde(skip)]

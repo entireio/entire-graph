@@ -148,6 +148,38 @@ func TestRustProviderStopsEarly(t *testing.T) {
 	}
 }
 
+// Pin the different Markdown section boundaries for Rust and the Go fallback.
+func TestMarkdownEngineSections(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Guide.md", "# First\n~~~~go\n# hidden\n~~~\n~~~~\n- ~~~js\n  # hidden\n# Visible\n~~~\n# Last\n")
+	for _, engine := range []string{"", "rust", "go"} {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			want := []string{"First:1-1", "Visible:8-8", "Last:10-10"}
+			tier := "inventory-only"
+			if engine != "go" {
+				want = []string{"First:1-7", "Visible:8-10"}
+				tier = "semantic"
+			}
+			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+				snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, symbol := range snap.Symbols {
+					if symbol.Kind == "section" {
+						got = append(got, fmt.Sprintf("%s:%d-%d", symbol.Name, symbol.StartLine, symbol.EndLine))
+					}
+				}
+				if !slices.Equal(got, want) || snap.Header.LanguageTiers["Markdown"] != tier {
+					t.Fatalf("%s: got sections %v tiers %v, want %v %s", profile, got, snap.Header.LanguageTiers, want, tier)
+				}
+			}
+		})
+	}
+}
+
 // Exercise the public wire stream including ordering, diagnostics, and
 // relation evidence. TestRustChangeParserGolden covers the raw diff parser.
 func TestRustMixedLanguageWorkerOrder(t *testing.T) {
@@ -189,12 +221,47 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 	}
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
-			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			stream := assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			assertRustMainDeclarations(t, profile, stream)
 		})
 	}
 }
 
-func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotOptions) {
+// Pin the package variables and embedding edges in their original order
+// in every applicable Rust profile, including those with digest fixtures.
+func assertRustMainDeclarations(t *testing.T, profile Profile, stream []byte) {
+	t.Helper()
+	var header struct {
+		Key string `json:"repo_key"`
+	}
+	if err := json.Unmarshal(bytes.SplitN(stream, []byte("\n"), 2)[0], &header); err != nil || header.Key == "" {
+		t.Fatal("missing repository key")
+	}
+	extra, err := os.ReadFile("testdata/rust-declarations.ndjson")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra = bytes.ReplaceAll(extra, []byte("<repo>:"), []byte(header.Key+":"))
+	extra = bytes.ReplaceAll(extra, []byte("\r\n"), []byte("\n"))
+	for line := range bytes.Lines(extra) {
+		var record struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		if profile != ProfileFull && (record.Type == "EXTENDS" || record.Type == "INHERITS") {
+			continue
+		}
+		_, rest, found := bytes.Cut(stream, line)
+		if !found {
+			t.Fatalf("missing or out of order Rust declaration record: %s", line)
+		}
+		stream = rest
+	}
+}
+
+func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotOptions) []byte {
 	t.Helper()
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	export := func(workers int) []byte {
@@ -213,6 +280,7 @@ func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotO
 		}
 		t.Errorf("snapshot byte %d differs\nserial: %s\nparallel: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
 	}
+	return want
 }
 
 var rustGoldenMu sync.Mutex
@@ -230,15 +298,13 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	if err := json.Unmarshal(header, &h); err != nil {
 		t.Fatal(err)
 	}
-	// These streams pin every record at revision 19. Check the live
-	// revision separately before comparing or hashing the fixture.
+	// Require the live revision even when regenerating streams.
 	const key = `"identity_revision":"`
 	const live = key + IdentityRevision + `"`
 	if bytes.Count(header, []byte(key)) != 1 || !bytes.Contains(header, []byte(live)) {
 		t.Fatalf("expected identity revision %s in %s", IdentityRevision, header)
 	}
 	stream := normalizeSnapshotRoot(string(raw), repo)
-	stream = strings.Replace(stream, live, key+`19"`, 1)
 	if strings.HasPrefix(h.Key, "local/") {
 		stream = strings.ReplaceAll(stream, h.Key, "local/fixture")
 	}

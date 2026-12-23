@@ -48,10 +48,20 @@ impl Calls<'_> {
             }
         }
         let binding = self.bindings.get(name);
-        let member = binding.and_then(|b| b.js_member.as_deref());
+        let member = binding.and_then(|b| b.member.as_deref());
         let mut targets = vec![];
         if let Some(sites) = sites {
             for pos in &sites.locals {
+                if let Some(binding) = self.destructured(name, *pos) {
+                    targets.extend(self.bound_targets(
+                        from,
+                        binding.member.as_deref().unwrap_or(name),
+                        allow_methods,
+                        Some(binding),
+                        None,
+                    ));
+                    continue;
+                }
                 if let Some(local) = self
                     .local_callable(name, *pos)
                     .filter(|s| from.is_none_or(|caller| caller.id != s.id))
@@ -99,6 +109,16 @@ impl Calls<'_> {
         module: &str,
         allow_methods: bool,
     ) -> Vec<Relation> {
+        if let Some((path, original)) =
+            self.modules
+                .python_origin(&self.source.path, module, member)
+        {
+            let binding = imports::Binding {
+                resolved: HashSet::from([path]),
+                ..Default::default()
+            };
+            return self.bound_targets(from, original, allow_methods, Some(&binding), None);
+        }
         let custom;
         let bound = if let Some(b) = self.bindings.get(name).filter(|b| b.raw.len() == 1) {
             b
@@ -141,7 +161,9 @@ impl Calls<'_> {
             );
         let eligible = |s: &&Symbol| {
             s.kind != "macro"
+                && self.direct_candidate(s)
                 && (methods || s.kind != "method")
+                && (lang != "PHP" || !is_type(s))
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
         };
@@ -157,6 +179,15 @@ impl Calls<'_> {
                 target_kind: "symbol".into(),
                 ..Default::default()
             };
+        let mut imported = Vec::new();
+        if self
+            .constructor(from, name, binding, eligible)
+            .emit_constructor(|to, confidence, reason, resolution| {
+                imported.push(build(to, confidence, reason, "module", resolution))
+            })
+        {
+            return imported;
+        }
         let mut local = local_name
             .and_then(|local| self.file.get(local))
             .into_iter()
@@ -258,7 +289,7 @@ impl Calls<'_> {
                     .map(|to| build(to, 0.62, &reason, "module", "name_only"))
                     .collect();
             }
-            if bound.js_member.is_some() {
+            if bound.member.is_some() {
                 return vec![];
             }
             if js(lang) && !bound.missing_alias {

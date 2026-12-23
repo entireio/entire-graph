@@ -85,7 +85,7 @@ pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     (&rest[..end], result)
 }
 pub(super) fn returns(from: &Symbol) -> Vec<String> {
-    names(parts(from).1, true)
+    references(parts(from).1, true, false, from.language == "PHP")
         .into_iter()
         .map(str::to_owned)
         .collect()
@@ -127,34 +127,81 @@ fn compatible(from: &Symbol, to: &Symbol) -> bool {
 }
 fn qualified<'a, 'b>(
     sig: &'a str,
+    nested: bool,
     bindings: &'b imports::Bindings<'_>,
 ) -> HashMap<&'a str, Vec<&'a str>> {
     let mut result = HashMap::<_, Vec<_>>::new();
-    if bindings.is_empty() || !(sig.contains('.') || sig.contains("::")) {
+    if (!nested && bindings.is_empty()) || !(sig.contains('.') || sig.contains("::")) {
         return result;
     }
     for caps in re!(r"(?-u:\b)([A-Za-z_][A-Za-z0-9_]*)((?:[ \n\t\r\x0c]*(?:\.|::)[ \n\t\r\x0c]*[A-Za-z_][A-Za-z0-9_]*)+)").captures_iter(sig){
         let module=caps.get(1).unwrap().as_str();
-        if !bindings.contains_key(module){continue}
+        if !nested && !bindings.contains_key(module){continue}
         let name=caps.get(2).unwrap().as_str().rsplit(['.',':']).next().unwrap().trim();
         let word=|c:&u8|c.is_ascii_alphanumeric()||*c==b'_';
         let bare=sig.match_indices(name).any(|(i,_)|{
             let prev=sig.as_bytes().get(i.wrapping_sub(1));
             !prev.is_some_and(|c|word(c)||matches!(*c,b'.'|b':')) && !sig.as_bytes().get(i+name.len()).is_some_and(word)
         });
-        if !bare{result.entry(name).or_default().push(module)}
+        if !bare {
+            let spelling = if nested || bindings.get(module).is_some_and(|b| b.module) { caps.get(0).unwrap().as_str() } else { module };
+            result.entry(name).or_default().push(spelling);
+        }
     }
     result
 }
+// A single signature can use several different types with the same leaf.
+// Keep each qualified spelling until its own relation pass.
+fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str> {
+    if php {
+        return text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '\\')))
+            .filter(|path| {
+                !path.is_empty() && (!types || likely_type(path.rsplit('\\').next().unwrap()))
+            })
+            .collect();
+    }
+    if !dotted || !(text.contains('.') || text.contains("::")) {
+        return names(text, types);
+    }
+    re!(r"(?:global::)?[A-Za-z_][A-Za-z_0-9]*(?:\s*\.\s*[A-Za-z_][A-Za-z_0-9]*)*")
+        .find_iter(text)
+        .map(|m| m.as_str())
+        .filter(|path| !types || likely_type(path.rsplit(['.', ':']).next().unwrap().trim()))
+        .collect()
+}
+
 fn select<'a>(
     s: &Symbol,
+    file: &File,
+    type_imports: &type_imports::Index<'_>,
     name: &str,
     all: &ByName<'a>,
     bindings: &imports::Bindings<'_>,
-    qualified: Option<&Vec<&str>>,
+    annotation: Option<&crate::syntax::python_scopes::Annotation>,
+    qualified: Option<&[&str]>,
     test: bool,
 ) -> Option<(&'a Symbol, &'static str)> {
-    let choices = all.get(name)?;
+    use crate::syntax::python_scopes::Annotation;
+    let lookup = if test {
+        name
+    } else if let Some(annotation) = annotation {
+        match annotation {
+            Annotation::Imported { member, .. } => member,
+            Annotation::Local(line) => {
+                let to = all.get(name)?.iter().copied().find(|ty| {
+                    is_type(ty) && ty.file_path == s.file_path && ty.relation_start() == *line
+                })?;
+                return Some((to, "exact"));
+            }
+            Annotation::Blocked => return None,
+        }
+    } else if file.language == "PHP" {
+        type_imports.lookup_name(file, Some(s), qualified.map_or(name, |q| q[0]))
+    } else {
+        type_imports.lookup_name(file, Some(s), name)
+    };
+    let choices = all.get(lookup)?;
     let mut candidates = choices.iter().copied().filter(|to| {
         if test {
             subject(&to.name).is_none() && to.id != s.id
@@ -162,6 +209,28 @@ fn select<'a>(
             is_type(to) && compatible(s, to) && to.id != s.id
         }
     });
+    if !test {
+        let spelling = qualified.map_or(name, |q| q[0]);
+        let scoped = match annotation {
+            Some(Annotation::Imported { module, member }) => {
+                Some(imports::Binding::python(module, member))
+            }
+            _ => None,
+        };
+        match type_imports.choose(
+            file,
+            Some(s),
+            spelling,
+            scoped
+                .as_ref()
+                .or_else(|| bindings.get(spelling.split('.').next().unwrap())),
+            candidates.clone(),
+        ) {
+            type_imports::Choice::Bound(to) => return Some((to, "import_resolved")),
+            type_imports::Choice::Blocked => return None,
+            type_imports::Choice::Unconstrained => {}
+        }
+    }
     let imported = |module: &str, to: &Symbol| {
         bindings
             .get(module)
@@ -201,21 +270,43 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         })
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
-    let all = index(inv.files.iter().flat_map(|f| &f.symbols));
+    let apex_types = apex::Types::new(inv);
     let modules = modules::Modules::new(inv);
+    let type_imports = &modules.type_imports;
+    let all = index(inv.files.iter().flat_map(|f| modules.workspace_symbols(f)));
     let imports: Vec<_> = files
         .iter()
         .map(|f| {
-            imports::scan(
-                f,
-                &String::from_utf8_lossy(&f.content),
-                &modules,
-                &mut |_| {},
-            )
+            let text = String::from_utf8_lossy(&f.content);
+            let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
+            // A single module-level import still uses the ordinary file
+            // binding. Only scoped or competing imports need a lexical scan.
+            let annotations = if f.language == "Python"
+                && bindings
+                    .values()
+                    .any(|b| b.raw.len() > 1 || !b.python_top_level)
+                && f.symbols.iter().any(|s| {
+                    matches!(s.kind.as_str(), "function" | "method")
+                        && (s.signature.contains(':') || s.signature.contains("->"))
+                        && s.signature
+                            .split(|c: char| !c.is_alphanumeric() && c != '_')
+                            .any(|word| bindings.contains_key(word))
+                }) {
+                crate::syntax::python_scopes::annotations(&text, &f.symbols, |name| {
+                    bindings.contains_key(name)
+                })
+            } else {
+                Default::default()
+            };
+            if f.language == "Python" {
+                bindings.retain(|_, binding| binding.python_top_level);
+            }
+            (bindings, annotations)
         })
         .collect();
+    let no_bindings = imports::Bindings::default();
     for pass in 0..3 {
-        for (f, bindings) in files.iter().zip(&imports) {
+        for (f, (bindings, annotations)) in files.iter().zip(&imports) {
             for s in &f.symbols {
                 if !matches!(s.kind.as_str(), "function" | "method")
                     && !(pass == 1 && s.kind == "component" && s.signature_types.is_some())
@@ -224,15 +315,92 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     continue;
                 }
                 let test = pass == 2;
-                let q = if test {
+                let apex = !test && s.language == "Apex";
+                let csharp = !test
+                    && f.language == "C#"
+                    && (s.signature.contains('.') || s.signature.contains("::"));
+                let imports = annotations.get(&s.id);
+                let dotted =
+                    csharp || !test && imports.is_some_and(|m| m.keys().any(|k| k.contains('.')));
+                let php = !test && f.language == "PHP" && s.signature.contains('\\');
+                // Match both the qualified path and bare-name boundaries
+                // against the same spelling, including "Outer . Item".
+                let normalized;
+                let q = if test || apex || dotted || php {
                     HashMap::new()
                 } else {
-                    qualified(&s.signature, bindings)
+                    let nested = matches!(f.language.as_str(), "Java" | "Swift");
+                    let sig = if nested && s.signature.contains('.') {
+                        normalized = re!(r"\s*\.\s*").replace_all(&s.signature, ".");
+                        normalized.as_ref()
+                    } else {
+                        &s.signature
+                    };
+                    qualified(sig, nested, bindings)
                 };
-                let mut visit = |name: &str, kind: &str, reason: &str| {
-                    let Some((to, res)) = select(s, name, &all, bindings, q.get(name), test) else {
+                let mut seen = HashSet::new();
+                let mut visit = |raw: &str, kind: &'static str, reason: &str| {
+                    let compact;
+                    let spelling = if dotted && raw.contains(char::is_whitespace) {
+                        compact = raw.split_whitespace().collect::<String>();
+                        compact.as_str()
+                    } else {
+                        raw
+                    };
+                    let name = if php {
+                        spelling.rsplit('\\').next().unwrap()
+                    } else if dotted {
+                        spelling.rsplit(['.', ':']).next().unwrap()
+                    } else {
+                        raw
+                    };
+                    // Match the compact spelling first. An explicit import can
+                    // override the common-name filter (e.g. lib . Result).
+                    let annotation = imports.and_then(|m| m.get(spelling));
+                    if pass == 1 && imports.is_some() && annotation.is_none() && !likely_type(name)
+                    {
+                        return;
+                    }
+                    // Untracked Python paths still use leaf lookup. An import
+                    // of bare Inner must not capture Outer.Inner.
+                    let untracked = dotted && !csharp && name != spelling && annotation.is_none();
+                    let qualified = if (dotted || php) && name != spelling && !untracked {
+                        Some(std::slice::from_ref(&spelling))
+                    } else {
+                        q.get(name).map(Vec::as_slice)
+                    };
+                    let target = if apex {
+                        let owner = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+                        apex_types.find(owner, name).map(|to| {
+                            (
+                                to,
+                                if to.file_path == s.file_path {
+                                    "exact"
+                                } else {
+                                    "package"
+                                },
+                            )
+                        })
+                    } else {
+                        select(
+                            s,
+                            f,
+                            type_imports,
+                            name,
+                            &all,
+                            if untracked { &no_bindings } else { bindings },
+                            annotation,
+                            qualified,
+                            test,
+                        )
+                    };
+                    let Some((to, res)) = target else {
                         return;
                     };
+                    // Both Item and B.Item can denote the same target.
+                    if (apex || dotted || php) && !seen.insert((kind, to.id.as_str())) {
+                        return;
+                    }
                     let confidence = if test {
                         0.8
                     } else if matches!(res, "exact" | "import_resolved") {
@@ -254,9 +422,31 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     ));
                     emit(r)
                 };
+                if apex {
+                    // Preserve dotted names inside nested generics. Parameter
+                    // names, method names and annotation text are not types.
+                    let (params, ret) = parts(s);
+                    for (text, kind, reason) in [
+                        (
+                            params,
+                            "PARAM_TYPE",
+                            "parameter type referenced in signature",
+                        ),
+                        (ret, "RETURNS_TYPE", "return type referenced in signature"),
+                    ] {
+                        for ident in re!(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*").find_iter(text) {
+                            if pass == 0 {
+                                visit(ident.as_str(), "USES_TYPE", "type referenced in signature")
+                            } else {
+                                visit(ident.as_str(), kind, reason)
+                            }
+                        }
+                    }
+                    continue;
+                }
                 match pass {
                     0 => {
-                        for n in names(&s.signature, false) {
+                        for n in references(&s.signature, false, dotted, php) {
                             if n != s.name {
                                 visit(n, "USES_TYPE", "type referenced in signature")
                             }
@@ -264,11 +454,17 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                     1 => {
                         let (params, ret) = parts(s);
-                        for n in names(params, true) {
-                            visit(n, "PARAM_TYPE", "parameter type referenced in signature")
-                        }
-                        for n in names(ret, true) {
-                            visit(n, "RETURNS_TYPE", "return type referenced in signature")
+                        for (text, kind, reason) in [
+                            (
+                                params,
+                                "PARAM_TYPE",
+                                "parameter type referenced in signature",
+                            ),
+                            (ret, "RETURNS_TYPE", "return type referenced in signature"),
+                        ] {
+                            for n in references(text, imports.is_none(), dotted, php) {
+                                visit(n, kind, reason);
+                            }
                         }
                     }
                     _ => {

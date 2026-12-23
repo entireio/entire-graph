@@ -56,6 +56,26 @@ pub(crate) fn comment(text: &str, at: usize) -> usize {
         .find("-->")
         .map_or(text.len(), |i| at + 7 + i)
 }
+pub(crate) fn void_element(name: &str) -> bool {
+    matches!(
+        name,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
 // Keep PascalCase components such as <Title> distinct from native tags.
 pub(crate) fn raw_text(name: &str) -> bool {
     matches!(

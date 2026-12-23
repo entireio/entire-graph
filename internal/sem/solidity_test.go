@@ -109,11 +109,14 @@ func TestSolidityCachedCaller(t *testing.T) {
 	t.Fatal("lost typed receiver binding in unchanged Caller.sol")
 }
 
-func TestSolidityRequiresValidRustCompanion(t *testing.T) {
+func TestSolidityCapabilitiesDoNotRequireRustCompanion(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
 	caps := Capabilities()
-	if slices.Contains(caps.SemanticLanguages, "Solidity") || !slices.Contains(caps.InventoryOnlyLanguages, "Solidity") || slices.Contains(caps.RelationSupportByLanguage["Solidity"], "CALLS") {
-		t.Fatal("advertised Solidity semantic extraction with a missing Rust companion")
+	if !slices.Contains(caps.SemanticLanguages, "Solidity") || slices.Contains(caps.InventoryOnlyLanguages, "Solidity") || !slices.Contains(caps.RelationSupportByLanguage["Solidity"], "CALLS") {
+		t.Fatal("missing companion changed the selected engine's Solidity capabilities")
+	}
+	if _, err := rustEnginePath(); err == nil {
+		t.Fatal("expected an error resolving the missing Rust companion")
 	}
 }

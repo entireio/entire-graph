@@ -104,7 +104,7 @@ other is installation.
   `--ignore-file`/`--include-file` the caller passes.
   Caller-supplied ignore inputs are bounded to 1 MiB per file and 64 KiB per rule
   line. One listing retains at most 16,384 parsed external rules and observes at
-  most 512 nested `.gitignore` files. A limit refusal is reported instead of
+  most 512 nested `.gitignore` and `.graphignore` files combined. A limit refusal is reported instead of
   truncating the policy and silently changing the indexed corpus, and so is a
   `.git` this process cannot read while resolving `info/exclude`: absence of a
   git directory degrades to "no exclude list", but a failure to READ one that is

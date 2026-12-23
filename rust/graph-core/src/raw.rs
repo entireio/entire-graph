@@ -9,6 +9,7 @@ use std::io::{self, BufRead, Read, Write};
 #[derive(Serialize)]
 struct Response<'a> {
     sequence: u64,
+    unclassified: bool,
     language: &'a str,
     entities: &'a [Entity],
     failures: &'a [Diagnostic],
@@ -38,14 +39,23 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         let path = String::from_utf8_lossy(&field(&mut input, 4 << 20)?).into_owned();
         let language = String::from_utf8(field(&mut input, 64)?)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let content = field(&mut input, 4 << 20)?;
+        let language = if language == "V" {
+            crate::inventory::classify_content(&language, &content).to_owned()
+        } else {
+            language
+        };
         let file = File {
             path,
             language,
-            content: field(&mut input, 4 << 20)?, // maxDiffFileBytes
+            content,
             ..Default::default()
         };
+        let unclassified = file.language == "Apex"
+            && crate::syntax::apex::unrelated_class(&file.path, &file.content);
         // Raw changes always need the full grammar, including C/C++.
         let parsed = match file.language.as_str() {
+            _ if unclassified => Default::default(),
             "C" | "C++" => crate::syntax::c_family::parse(&file),
             _ => crate::parse(&file),
         };
@@ -54,6 +64,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             &mut output,
             &Response {
                 sequence,
+                unclassified,
                 language: &file.language,
                 entities: &parsed.entities,
                 failures: &parsed.failures,

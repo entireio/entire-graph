@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn php_mask(source: &str) -> String {
+pub(in crate::edges) fn php_mask(source: &str) -> String {
     let mut masked = String::with_capacity(source.len());
     let mut delim: Option<&str> = None;
     for line in source.split_inclusive('\n') {
@@ -20,8 +20,12 @@ pub(super) fn php_mask(source: &str) -> String {
             masked.push_str(line);
         }
     }
-    re!(r"#[^\n\r]*")
-        .replace_all(&resolver::masked(&masked), " ")
+    // Preserve offsets into the original source, including after non-ASCII
+    // comments. PHP's #[...] attributes do not start line comments.
+    re!(r"#(?:[^\[\n\r][^\n\r]*)?")
+        .replace_all(&resolver::masked(&masked), |c: &regex::Captures| {
+            " ".repeat(c[0].len())
+        })
         .into_owned()
 }
 
@@ -63,10 +67,10 @@ fn package_file(path: &str, package: &str) -> bool {
 pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<String, String> {
     let code = php_mask(source);
     let mut props = HashMap::new();
-    for c in re!(r"\b(?:public|private|protected)(?:\s+(?:static|readonly))*\s+\??\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s+\$(\w+)").captures_iter(&code){
+    for c in re!(r"\b(?:public|private|protected)(?:\s+(?:static|readonly))*\s+\??(\\?(?:[A-Za-z_]\w*\\)*[A-Z]\w*)\s+\$(\w+)").captures_iter(&code){
         props.insert(c[2].into(),c[1].into());
     }
-    for c in re!(r"@var\s+\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s*\*/\s*(?:(?:public|protected|private|static|readonly)\s+)+\$(\w+)").captures_iter(source){
+    for c in re!(r"@var\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Z]\w*)\s*\*/\s*(?:(?:public|protected|private|static|readonly)\s+)+\$(\w+)").captures_iter(source){
         props.entry(c[2].into()).or_insert_with(||c[1].into());
     }
     for c in re!(r"\bfunction\s+__construct\s*\(([^)]*)\)\s*\{([^}]*)").captures_iter(&code) {
@@ -132,7 +136,7 @@ impl Calls<'_> {
                     (parent, 0.85, "PHP parent:: call resolved to the superclass")
                 }
                 _ => {
-                    let Some(ty) = self.nearest(idx, class, None) else {
+                    let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                         continue;
                     };
                     (
@@ -165,7 +169,7 @@ impl Calls<'_> {
                 .php_properties
                 .get(from.file_path.as_str())
                 .and_then(|m| m.get(&c[1]))
-                .and_then(|name| self.nearest(idx, name, None))
+                .and_then(|name| self.nearest(idx, from, name, None))
             else {
                 continue;
             };
@@ -208,7 +212,7 @@ impl Calls<'_> {
             let Some(tail) = re!(r"^\s*->\s*(\w+)\s*\(").captures(&block[end..]) else {
                 continue;
             };
-            let Some(owner) = self.nearest(idx, name, None) else {
+            let Some(owner) = self.nearest(idx, from, name, None) else {
                 continue;
             };
             let Some((to, inherited)) = idx.lookup(&owner.id, &tail[1]) else {
@@ -231,14 +235,15 @@ impl Calls<'_> {
             );
             emit(r);
         }
-        for c in re!(r"\bnew\s+\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s*\(").captures_iter(block) {
+        for c in re!(r"\b(?i:new)\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s*\(").captures_iter(block)
+        {
             let Some(next) = idioms::after_args(block, c.get(0).unwrap().end() - 1) else {
                 continue;
             };
             let Some(m) = re!(r"^\s*\)?\s*->\s*(\w+)\s*\(").captures(&block[next..]) else {
                 continue;
             };
-            let Some(ty) = self.nearest(idx, &c[1], None) else {
+            let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                 continue;
             };
             let Some((to, _)) = idx.lookup(&ty.id, &m[1]) else {

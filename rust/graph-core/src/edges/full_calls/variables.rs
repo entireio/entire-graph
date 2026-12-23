@@ -4,12 +4,12 @@ use hierarchy::{last_segment, strip_generics};
 /// TypeScript allows the same property name across several classes in a
 /// file. A conflicting short name is deliberately left unresolved.
 #[derive(Default)]
-struct Annotations {
+pub(super) struct Annotations {
     inferred: HashMap<String, String>,
     conflict: HashSet<String>,
 }
 impl Annotations {
-    fn record(&mut self, name: &str, raw: &str) {
+    pub(super) fn record(&mut self, name: &str, raw: &str) {
         let t = raw.trim();
         let t = t
             .strip_prefix("readonly ")
@@ -21,13 +21,14 @@ impl Annotations {
         if !ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase) || name.is_empty() {
             return;
         }
+        let ty = if t.contains('.') { t.as_str() } else { ty };
         if self.inferred.get(name).is_some_and(|s| s != ty) {
             self.conflict.insert(name.into());
         } else {
             self.inferred.insert(name.into(), ty.into());
         }
     }
-    fn finish(mut self) -> HashMap<String, String> {
+    pub(super) fn finish(mut self) -> HashMap<String, String> {
         self.inferred
             .retain(|name, _| !self.conflict.contains(name));
         self.inferred
@@ -91,9 +92,17 @@ pub(in crate::edges) fn parameter_types(signature: &str, types: &mut Types) {
     };
     for param in body.split(',') {
         let param = param.split('=').next().unwrap().trim();
+        if param.contains('\\') {
+            if let Some(c) =
+                re!(r"^\??(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s+&?\$(\w+)\b").captures(param)
+            {
+                types.insert(c[2].into(), (c[1].into(), Source::Parameter));
+                continue;
+            }
+        }
         for (i,pattern) in [
-            re!(r"^\s*\$?([A-Za-z_][A-Za-z0-9_]*)\??\s*:\s*(?:&\s*)*(?:'[A-Za-z_]\w*\s+)?(?:mut\s+)?\??([A-Z][A-Za-z0-9_]*)\b"),
-            re!(r"^\s*(?:(?:final|out|ref|in|params|this|scoped|readonly)\s+)*(?:[*&]\s*)?([A-Z][A-Za-z0-9_]*)\s*\??\s+\$?([A-Za-z_][A-Za-z0-9_]*)\b"),
+            re!(r"^\s*\$?([A-Za-z_][A-Za-z0-9_]*)\??\s*:\s*(?:&\s*)*(?:'[A-Za-z_]\w*\s+)?(?:mut\s+)?\??((?:[A-Za-z_]\w*\.)*[A-Z][A-Za-z0-9_]*)\b"),
+            re!(r"^\s*(?:(?:final|out|ref|in|params|this|scoped|readonly)\s+)*(?:[*&]\s*)?((?:[A-Za-z_]\w*\.)*[A-Z][A-Za-z0-9_]*)\s*\??\s+\$?([A-Za-z_][A-Za-z0-9_]*)\b"),
             re!(r"^\s*\$?([A-Za-z_][A-Za-z0-9_]*)\s+(?:[*&]\s*)?([A-Z][A-Za-z0-9_]*)\b")
         ].into_iter().enumerate(){
             if let Some(c)=pattern.captures(param){
@@ -126,11 +135,6 @@ impl Variables {
             }
         }
         if from.language == "PHP" {
-            for c in re!(r"\$([A-Za-z_]\w*)\s*=\s*new\s+\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s*[(;]")
-                .captures_iter(block)
-            {
-                methods.insert(c[1].into(), (c[2].into(), Source::Local));
-            }
             if let Some(returns) = index.returns.get(from.file_path.as_str()) {
                 for c in re!(r"\$([A-Za-z_]\w*)\s*=\s*\$this\s*->\s*([A-Za-z_]\w*)\s*\(")
                     .captures_iter(block)
@@ -145,7 +149,7 @@ impl Variables {
         }
         if from.language == "Java" {
             let mut annotations = Annotations::default();
-            for c in re!(r"(?m)^\s*(?:final\s+)?([A-Z]\w*(?:\.[A-Z]\w*)*(?:<[^<>;={}]*>)?(?:\[\])?)\s+([a-z_$][\w$]*)\s*[=;]").captures_iter(block){
+            for c in re!(r"(?m)(?:^|[;{}])\s*(?:final\s+)?([A-Z]\w*(?:\.[A-Z]\w*)*(?:<[^<>;={}]*>)?(?:\[\])?)\s+([a-z_$][\w$]*)\s*[=;]").captures_iter(block){
                 annotations.record(&c[2], c[1].trim_end_matches("[]"));
             }
             for (name, ty) in annotations.finish() {
@@ -206,13 +210,26 @@ pub(in crate::edges) fn field_types(
     let mut fields = Types::new();
     parameter_types(&from.signature, &mut fields);
     let mut local = HashMap::new();
-    for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*)").captures_iter(block) {
+    // Keep PHP namespace paths intact until lookup in the declaring scope.
+    // Scanning a dotted-name pattern first would also bind a partial prefix.
+    let constructor = if from.language == "PHP" {
+        re!(r"\$([A-Za-z_]\w*)\s*=\s*(?i:new)\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s*[(;]")
+    } else {
+        re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*(?:\.[A-Z]\w*)*)")
+    };
+    for c in constructor.captures_iter(block) {
         local.insert(c[1].trim_start_matches('$').to_owned(), c[2].to_owned());
     }
-    for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block) {
-        local
-            .entry(c[1].trim_start_matches('$').to_owned())
-            .or_insert_with(|| c[2].to_owned());
+    // Python constructor bindings come from the syntax walker. A
+    // keyword argument is not an assignment, even at a line boundary.
+    if from.language != "Python" {
+        for c in
+            re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block)
+        {
+            local
+                .entry(c[1].trim_start_matches('$').to_owned())
+                .or_insert_with(|| c[2].to_owned());
+        }
     }
     for pat in [
         re!(r"\bout\s+([A-Z][A-Za-z0-9_]*)(?:<[^;()<>]*>)?\s*\??\s+([A-Za-z_]\w*)\b"),
@@ -222,6 +239,28 @@ pub(in crate::edges) fn field_types(
             local
                 .entry(c[2].to_owned())
                 .or_insert_with(|| c[1].to_owned());
+        }
+    }
+    // Nested definition headers execute in the enclosing function.
+    // The body still inherits the types of its own parameter defaults.
+    if from.language == "Python" {
+        let signature = crate::edges::python::mask(&from.signature);
+        if let Some((_, mut params)) = signature.split_once('(') {
+            // A keyword argument inside another default is not a parameter.
+            while !params.is_empty() {
+                let end = routes::delimiter(params, ',').unwrap_or(params.len());
+                if let Some(c) =
+                    re!(r"^\s*([A-Za-z_]\w*)\s*=\s*([A-Z]\w*)\s*\(").captures(&params[..end])
+                {
+                    local
+                        .entry(c[1].to_owned())
+                        .or_insert_with(|| c[2].to_owned());
+                }
+                if end == params.len() {
+                    break;
+                }
+                params = &params[end + 1..];
+            }
         }
     }
     fields.extend(

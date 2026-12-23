@@ -20,7 +20,7 @@ impl Calls<'_> {
                         .py
                         .as_ref()
                         .is_some_and(|py| py.method_calls_name(s, name, &self.source.symbols)))
-                    || self.children.contains(&(s.id.as_str(), name))
+                    || self.nested_declaration(s, name)
             }) {
                 continue;
             }
@@ -81,7 +81,11 @@ impl Calls<'_> {
             self.python_attributes(from, emit);
         }
         if let Some(from) = from.filter(|_| {
-            !self.bindings.is_empty() && extension(&self.source.path).eq_ignore_ascii_case("py")
+            !self.bindings.is_empty()
+                && matches!(
+                    extension(&self.source.path).to_ascii_lowercase().as_str(),
+                    "py" | "pyi"
+                )
         }) {
             self.python_selectors(index, from, &block, emit);
         }
@@ -168,17 +172,36 @@ impl Calls<'_> {
         for c in re!(r"\b([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)+)\s*\(").captures_iter(block) {
             let mut pieces = c.get(1).unwrap().as_str().split('.').map(str::trim);
             let alias = pieces.next().unwrap();
+            let name = pieces.next_back().unwrap();
+            if self.shadows_module(from, alias, name) {
+                continue;
+            }
             let Some(bound) = self.bindings.get(alias) else {
                 continue;
             };
-            let name = pieces.next_back().unwrap();
+            if bound.missing_alias && bound.resolved.is_empty() {
+                continue;
+            }
             if name == from.name
                 || self.bindings.contains_key(name)
-                || self.children.contains(&(from.id.as_str(), name))
+                || self.nested_declaration(from, name)
             {
                 continue;
             }
             let tail = pieces.collect::<Vec<_>>().join(".");
+            if tail.is_empty() {
+                if self
+                    .py
+                    .as_ref()
+                    .is_some_and(|py| !py.imported_selector(Some(from), alias, name))
+                {
+                    continue;
+                }
+                if let Some(target) = self.python_forwarded(bound, name) {
+                    emit(self.python_module_call(Some(from), target, name));
+                    continue;
+                }
+            }
             let group = groups.entry(name).or_default();
             let bases = if tail.is_empty() {
                 &bound.raw
@@ -250,19 +273,7 @@ impl Calls<'_> {
                 }
                 if matched && to.kind != "method" {
                     local = true;
-                    let mut r = resolved_call(
-                        from,
-                        to,
-                        0.86,
-                        "direct call expression resolved through import path",
-                        "module",
-                        "import_resolved",
-                    );
-                    if is_type(to) {
-                        r.kind = "CONSTRUCTS".into()
-                    }
-                    evidence(&mut r, from, "call_site", name);
-                    emit(r)
+                    emit(self.python_module_call(Some(from), to, name));
                 }
             }
             if !local {
