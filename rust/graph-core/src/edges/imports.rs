@@ -526,7 +526,7 @@ pub(super) fn declarations<'a>(
                     r#"\b(?:const|let|var)\s+\{(?P<members>[^}]+)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
                 re!(
-                    r#"\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                    r#"\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?(?:require|(?P<dynamic>import))\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
             ] {
                 for c in re.captures_iter(content) {
@@ -534,11 +534,12 @@ pub(super) fn declarations<'a>(
                         let (member, local) = names(item);
                         bind_member(
                             local,
-                            &c[2],
+                            &c[c.len() - 1],
                             None,
                             c.name("namespace").is_some()
                                 || c.name("members").is_some() && member != "default",
-                            c.name("members").is_none(),
+                            // require() can return the exported class itself.
+                            c.name("namespace").is_some() || c.name("dynamic").is_some(),
                         );
                     }
                 }

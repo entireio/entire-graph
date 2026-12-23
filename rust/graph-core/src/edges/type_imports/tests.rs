@@ -548,3 +548,29 @@ fn only_inheritance_requires_early_import_bindings() {
         );
     }
 }
+
+#[test]
+fn commonjs_require_can_return_the_exported_class() {
+    for definition in [
+        "class Item { static load() {} }\nexport = Item;",
+        "class Item { static load() {} }\nmodule.exports = Item;",
+    ] {
+        let edges = fixture(
+            true,
+            &[
+                ("Item.ts", "TypeScript", definition),
+                (
+                    "other.ts",
+                    "TypeScript",
+                    "export class Item { static load() {} }",
+                ),
+                (
+                    "user.ts",
+                    "TypeScript",
+                    "const Item = require('./Item');\nexport function run() { Item.load(); }",
+                ),
+            ],
+        );
+        targets(&edges, "run", "CALLS", "Item.ts:method:Item.load");
+    }
+}
