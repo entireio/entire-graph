@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>b7r9pwvvx</task-id>
+<tool-use-id>toolu_01AHcPYCvgumA7FfYPS14tvz</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/b7r9pwvvx.output</output-file>
+<status>completed</status>
+<summary>Background command "Build branch binaries" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>brslcasti</task-id>
+<tool-use-id>toolu_012EGjtJs5QY7Yu6e3eKUmdA</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/brslcasti.output</output-file>
+<status>completed</status>
+<summary>Background command "Run Rust test task then rebuild companion" completed (exit code 0)</summary>
+</task-notification>
