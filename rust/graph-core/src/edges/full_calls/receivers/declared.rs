@@ -30,8 +30,9 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
     python_globals: HashMap<String, Vec<(&'a str, String, String)>>,
     pub(super) properties: HashMap<&'a str, PhpProperties<'a>>,
     constants: HashMap<&'a str, HashSet<String>>,
-    // Absent vendor traits are skipped. None marks conflicting or malformed uses.
-    traits: HashMap<&'a str, Option<Vec<&'a Symbol>>>,
+    // Preserve the direct spellings and bindings for hierarchy evidence.
+    // None marks a malformed list that must not supply a partial winner.
+    traits: HashMap<&'a str, Option<Vec<(String, type_imports::Choice<'a>)>>>,
     php_requirements: HashSet<&'a str>,
     late_static: HashSet<&'a str>,
     params: HashMap<&'a str, variables::Types>,
@@ -39,6 +40,27 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
 }
 
 impl<'a> Index<'a> {
+    // Both hierarchy and call resolution consume the same parsed use
+    // declarations, including multiline lists and inline declarations.
+    pub(in crate::edges::full_calls) fn php_mixins(
+        &self,
+        owner: &str,
+    ) -> impl Iterator<Item = (&str, Option<&'a Symbol>)> {
+        self.declared
+            .traits
+            .get(owner)
+            .and_then(Option::as_ref)
+            .into_iter()
+            .flatten()
+            .map(|(name, choice)| {
+                let target = match choice {
+                    type_imports::Choice::Bound(t) => Some(*t),
+                    _ => None,
+                };
+                (name.as_str(), target)
+            })
+    }
+
     // Follow each bound composition once. A diamond is safe, but a cycle,
     // conflicting use or oversized graph must not produce a partial winner.
     pub(super) fn php_traits(&self, owner: &str) -> Option<Vec<&'a Symbol>> {
@@ -49,9 +71,14 @@ impl<'a> Index<'a> {
         let mut seen = HashSet::new();
         let mut traits = Vec::new();
         while let Some((_, children)) = pending.last_mut() {
-            let Some(&t) = children.next() else {
+            let Some((_, binding)) = children.next() else {
                 pending.pop();
                 continue;
+            };
+            let t = match binding {
+                type_imports::Choice::Bound(t) => *t,
+                type_imports::Choice::Unconstrained => continue,
+                type_imports::Choice::Blocked => return None,
             };
             if pending.iter().any(|(id, _)| *id == t.id) {
                 return None;
@@ -167,17 +194,15 @@ fn php_trait_uses<'a>(
     file: &File,
     owner: &Symbol,
     uses: &[&str],
-) -> Option<Vec<&'a Symbol>> {
+) -> Option<Vec<(String, type_imports::Choice<'a>)>> {
     let mut direct = Vec::new();
     for usage in uses {
         let masked = php_mask(usage);
         let names = re!(r"(?i)^\s*use\s+([\w\\,\s]+)[;{]").captures(&masked)?;
         for name in names[1].split(',') {
-            match imports.php_trait(file, owner.source_start_byte, name.trim()) {
-                type_imports::Choice::Bound(target) => direct.push(target),
-                type_imports::Choice::Blocked => return None,
-                type_imports::Choice::Unconstrained => continue,
-            }
+            let spelling = type_imports::php_path(name)?;
+            let binding = imports.php_trait(file, owner.source_start_byte, &spelling);
+            direct.push((spelling, binding));
         }
     }
     Some(direct)
@@ -209,7 +234,7 @@ impl<'a> Declarations<'a> {
             }
         }
         let php = if file.language == "PHP"
-            && (source.contains("/**") || re!(r"(?i)\b(?:use\s|new\s+class\b)").is_match(&source))
+            && (source.contains("/**") || re!(r"(?i)\b(?:use\b|new\s+class\b)").is_match(&source))
         {
             match crate::syntax::php_scopes::Scopes::new(file, &source, budget) {
                 Ok(scopes) => Some(scopes),
@@ -257,7 +282,7 @@ impl<'a> Declarations<'a> {
                 .get(s.source_start_byte..s.source_end_byte)
                 .filter(|t| !t.is_empty())
                 .unwrap_or(text);
-            if matches!(s.kind.as_str(), "class" | "trait") {
+            if matches!(s.kind.as_str(), "class" | "trait" | "enum") {
                 let properties = if let Some(scopes) = &php {
                     let Some(class) = scopes.classes.get(&s.source_start_byte) else {
                         continue;

@@ -3525,3 +3525,124 @@ class User {
         files.reverse();
     }
 }
+
+#[test]
+fn php_trait_lists_share_parsed_spelling_for_calls_properties_and_hierarchy() {
+    // This grammar accepts older PHP's whitespace inside paths as well as
+    // modern syntax with comments and line breaks between complete names.
+    both_orders(
+        &[
+            (
+                "features.php",
+                "PHP",
+                r"<?php namespace Features;
+trait Actual { protected Worker $worker; function hit(){} }
+class Worker { function work() {} }",
+            ),
+            (
+                "wrong.php",
+                "PHP",
+                r"<?php namespace Wrong;
+trait Actual { function hit() {} } trait Alias { function hit() {} }",
+            ),
+            (
+                "user.php",
+                "PHP",
+                r"<?php namespace App;
+use Features as F;
+use Features /* old */ \ Actual as Alias;
+trait Local { function local() {} }
+class Legacy {
+    use F /* separator */ \
+        Actual, Local;
+    function run() { $this->hit(); $this->worker->work(); $this->local(); }
+}
+class Current {
+    use /* comment */ \Features\Actual,
+        /* local */ Local;
+    function run() { $this->hit(); $this->worker->work(); $this->local(); }
+}
+class Imported { use Alias; function run(){ $this->hit(); } }
+enum Mode {
+    use Local;
+    case Active;
+}",
+            ),
+        ],
+        |files| {
+            for full in [false, true] {
+                let edges = fixture(full, files);
+                let mut facts = Vec::new();
+                for edge in edges
+                    .iter()
+                    .filter(|e| matches!(e.kind.as_str(), "INHERITS" | "CALLS"))
+                {
+                    assert!(!edge.to_id.contains("wrong.php"), "{edge:?}");
+                    assert_eq!(edge.target_kind, "symbol", "{edge:?}");
+                    facts.push((
+                        edge.from_id.rsplit(':').next().unwrap(),
+                        edge.kind.as_str(),
+                        edge.to_id.rsplit(':').next().unwrap(),
+                    ));
+                }
+                facts.sort_unstable();
+                let expected = [
+                    ("Current", "INHERITS", "Actual"),
+                    ("Current", "INHERITS", "Local"),
+                    ("Current.run", "CALLS", "Actual.hit"),
+                    ("Current.run", "CALLS", "Local.local"),
+                    ("Current.run", "CALLS", "Worker.work"),
+                    ("Imported", "INHERITS", "Actual"),
+                    ("Imported.run", "CALLS", "Actual.hit"),
+                    ("Legacy", "INHERITS", "Actual"),
+                    ("Legacy", "INHERITS", "Local"),
+                    ("Legacy.run", "CALLS", "Actual.hit"),
+                    ("Legacy.run", "CALLS", "Local.local"),
+                    ("Legacy.run", "CALLS", "Worker.work"),
+                    ("Mode", "INHERITS", "Local"),
+                ];
+                assert_eq!(facts, if full { &expected[..] } else { &[] });
+            }
+        },
+    );
+}
+
+#[test]
+fn malformed_php_trait_names_are_not_repaired_into_known_bindings() {
+    for name in [
+        r"Go od\Actual",
+        r"Good\\Actual",
+        r"Good\A ctual",
+        r"Good\Actual,",
+    ] {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "file:bad.php".into(),
+                path: "bad.php".into(),
+                language: "PHP".into(),
+                content: format!(
+                    r"<?php namespace Good;
+trait Actual {{ function hit() {{}} }}
+namespace Main;
+use Good as Good;
+class User {{
+    use {name};
+    function run() {{ $this->hit(); }}
+}}"
+                )
+                .into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(!inv.failures.is_empty(), "{name}");
+        super::super::resolve(&inv, &mut |edge| {
+            assert!(
+                !matches!(edge.kind.as_str(), "INHERITS" | "CALLS"),
+                "{name}: {edge:?}"
+            );
+        });
+    }
+}

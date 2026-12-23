@@ -77,6 +77,27 @@ impl<'a> Choice<'a> {
     }
 }
 
+// The PHP grammar accepts legacy whitespace and masked comments around
+// namespace separators. Never join separate identifiers or empty segments.
+pub(super) fn php_path(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let mut path = String::with_capacity(raw.len());
+    for (i, segment) in raw.split('\\').enumerate() {
+        if i == 0 && segment.is_empty() {
+            continue;
+        }
+        let segment = segment.trim();
+        if !re!(r"^[\p{L}_]\w*$").is_match(segment) {
+            return None;
+        }
+        if i != 0 {
+            path.push('\\');
+        }
+        path.push_str(segment);
+    }
+    (!path.is_empty()).then_some(path)
+}
+
 impl Scope {
     fn add_import(&mut self, raw: &str, open: bool, alias: Option<&str>) {
         self.specs.push(raw.to_owned());
@@ -120,12 +141,16 @@ impl Scope {
                         .insert(alias.to_ascii_lowercase(), self.specs.len());
                 }
                 self.specs.push(format!("{}{path}", marker.as_str()));
-            } else if let Some(alias) = re!(r"(?i)^([\w\\]+)\s+as\s+(\w+)$").captures(&path) {
-                self.add_php_import(&alias[1], Some(&alias[2]));
-            } else if !path.contains(char::is_whitespace) {
-                self.add_php_import(&path, None);
             } else {
-                self.specs.push(path);
+                let alias = re!(r"(?i)\s+as\s+(\w+)$").captures(&path);
+                let raw = alias
+                    .as_ref()
+                    .map_or(path.as_str(), |a| &path[..a.get(0).unwrap().start()]);
+                if let Some(name) = php_path(raw) {
+                    self.add_php_import(&name, alias.as_ref().map(|a| &a[1]));
+                } else {
+                    self.specs.push(path);
+                }
             }
         }
     }
