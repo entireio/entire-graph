@@ -1,0 +1,60 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "ba04f48e70bf",
+  "session_id": "f2f69ad9-1946-4436-a8d2-8c9a50478edb",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T21:29:34.096191Z",
+  "branch": "codex/3470-exit-codes",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "cmd/entire-graph/exit_code_test.go",
+    "cmd/entire-graph/main.go",
+    "docs/commands.md",
+    "internal/cli/argnorm.go",
+    "internal/cli/def.go",
+    "internal/cli/exitcodes.go",
+    "internal/cli/exitcodes_test.go",
+    "internal/cli/health.go",
+    "internal/cli/help.go",
+    "internal/cli/impact.go",
+    "internal/cli/index.go",
+    "internal/cli/neighbors.go",
+    "internal/cli/preflight.go",
+    "internal/cli/query_test.go",
+    "internal/cli/root.go",
+    "internal/cli/search.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "previous_checkpoint_id": "",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 157,
+    "cache_creation_tokens": 222716,
+    "cache_read_tokens": 11048956,
+    "output_tokens": 64508,
+    "api_call_count": 79
+  },
+  "session_token_usage": {
+    "input_tokens": 157,
+    "cache_creation_tokens": 222716,
+    "cache_read_tokens": 11048956,
+    "output_tokens": 64508,
+    "api_call_count": 79
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
