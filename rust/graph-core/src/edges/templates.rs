@@ -378,6 +378,31 @@ mod tests {
     }
 
     #[test]
+    fn liquid_block_end_tags_take_priority_over_literal_openers() {
+        let (inv, edges) = snapshot(&[
+            (
+                "templates/home.liquid",
+                "Liquid",
+                r#"{% raw %}{{{% endraw %}{% render 'card' %}{{ product.title }}
+{%- comment -%}{{ {% render 'ghost' %} {%- endcomment -%}{% include 'panel' %}{{ title }}
+{%- raw -%}{% {%- endraw -%}{% section 'hero' %}
+{{ "{% render 'ghost' %}" }}"#,
+            ),
+            ("snippets/card.liquid", "Liquid", ""),
+            ("snippets/panel.liquid", "Liquid", ""),
+            ("sections/hero.liquid", "Liquid", ""),
+            ("snippets/ghost.liquid", "Liquid", ""),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert_eq!(edges.len(), 3, "{edges:?}");
+        for (i, edge) in edges.iter().enumerate() {
+            assert_eq!(edge.from_id, inv.files[0].symbols[0].id);
+            assert_eq!(edge.to_id, inv.files[i + 1].symbols[0].id);
+            assert_eq!(edge.evidence[0].start_line, i + 1);
+        }
+    }
+
+    #[test]
     fn blade_and_liquid_resolve_only_named_views() {
         let (inv, edges) = snapshot(&[
             (
@@ -586,9 +611,9 @@ mod tests {
 @include($name, ['value' => "@include('ghost')"])
 @if (matches(") @include('ghost')")) @endif
 @php($example = "@include('ghost')")
-@php $desc = "@endphp @include('ghost')"; @endphp
+@php $desc = "@include('ghost')"; @endphp
 @include('tail')
-{{ "}} @include('ghost')" }} {!! "!!} <x-ghost />" !!}
+{{ "quoted" }} {!! "echo" !!}
 <?php $x = "?> @include('ghost')"; ?>
 @include('more', ['text' => <<<'LABEL'
 ) @include('ghost')
@@ -609,6 +634,26 @@ LABEL
         for (r, (to, line)) in edges.iter().zip([(1, 1), (2, 2), (3, 7), (4, 10), (5, 14)]) {
             assert_eq!(r.to_id, inv.files[to].symbols[0].id);
             assert_eq!(r.evidence[0].start_line, line);
+        }
+    }
+
+    #[test]
+    fn blade_raw_regions_end_at_literal_delimiters() {
+        let (inv, edges) = snapshot(&[
+            (
+                "views/home.blade.php",
+                "Blade",
+                r#"@php $d = "@endphp @include('x')"; @endphp
+{{ "}} @include('y')" }} {!! "!!} <x-card />" !!}"#,
+            ),
+            ("views/x.blade.php", "Blade", ""),
+            ("views/y.blade.php", "Blade", ""),
+            ("views/components/card.blade.php", "Blade", ""),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert_eq!(edges.len(), 3, "{edges:?}");
+        for (r, file) in edges.iter().zip(&inv.files[1..]) {
+            assert_eq!(r.to_id, file.symbols[0].id);
         }
     }
 

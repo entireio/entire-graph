@@ -80,7 +80,9 @@ fn directive<'a>(s: &'a str, mut view: impl FnMut(&'a str)) -> usize {
     if s.strip_prefix("@php")
         .is_some_and(|r| r.starts_with(char::is_whitespace))
     {
-        return php_end(s, 4, "@endphp");
+        // Blade stores raw PHP blocks before PHP tokenization.
+        // The first literal terminator closes the region even in quotes.
+        return 4 + after(&s[4..], "@endphp");
     }
     1
 }
@@ -99,9 +101,9 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
         } else if let Some(rest) = s.strip_prefix("{{--") {
             pos += 4 + after(rest, "--}}");
         } else if s.starts_with("{{") {
-            pos = php_end(text, pos + 2, "}}");
+            pos += 2 + after(&s[2..], "}}");
         } else if s.starts_with("{!!") {
-            pos = php_end(text, pos + 3, "!!}");
+            pos += 3 + after(&s[3..], "!!}");
         } else if s.starts_with("<?php") || s.starts_with("<?=") {
             pos = php_end(text, pos + 2, "?>");
         } else if pos < suppress_tags_until {
