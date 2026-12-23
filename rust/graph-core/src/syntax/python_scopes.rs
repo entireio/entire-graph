@@ -20,6 +20,7 @@ pub(crate) struct NestedDefinition {
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
+    selectors: HashSet<(String, String, String)>,
     pub(crate) rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
     pub(crate) nested_bodies: HashMap<String, NestedDefinition>,
     // The argument opener identifies an exact call even when a local
@@ -33,6 +34,14 @@ pub(crate) struct Scopes {
 
 impl Scopes {
     pub(crate) fn new(source: &str, symbols: &[Symbol]) -> Self {
+        Self::with_module_bindings(source, symbols, |_, _| {})
+    }
+
+    pub(crate) fn with_module_bindings(
+        source: &str,
+        symbols: &[Symbol],
+        mut visit: impl FnMut(&str, Option<(&str, &str)>),
+    ) -> Self {
         let mut state = Self::default();
         let mut parser = Parser::new(unsafe { tree_sitter_python() });
         let Some(tree) = parser.parse(source.as_bytes()) else {
@@ -54,6 +63,18 @@ impl Scopes {
             frames: vec![Frame::default()],
             rebound_modules: HashMap::new(),
             calls: Vec::new(),
+            selectors: Vec::new(),
+            conditional: root
+                .children()
+                .into_iter()
+                .filter(|n| {
+                    matches!(
+                        n.ty(),
+                        b"try_statement" | b"if_statement" | b"match_statement"
+                    )
+                })
+                .map(|n| n.start()..n.end())
+                .collect(),
             class_bodies: &mut state.class_bodies,
             receivers: Vec::new(),
             nested_bodies: HashMap::new(),
@@ -70,6 +91,28 @@ impl Scopes {
         state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
         state.attribute_calls = walker.attribute_calls();
         state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
+        // Package attribute lookup uses the final binding in the module
+        // frame. A later assignment or declaration replaces an import.
+        for (&name, events) in &walker.frames[0].bindings {
+            if let Some((_, binding)) = events.iter().rev().find(|(at, _)| *at != usize::MAX) {
+                visit(
+                    name,
+                    match binding {
+                        Binding::Import(pair) => Some(*pair),
+                        _ => None,
+                    },
+                );
+            }
+        }
+        for &(frame, object, member, pos) in &walker.selectors {
+            if walker.lookup_binding(frame, object, pos, true).0.is_some() {
+                state.selectors.insert((
+                    walker.frames[frame].owner.into(),
+                    object.into(),
+                    member.into(),
+                ));
+            }
+        }
         for (frame, name, pos) in &walker.calls {
             let (binding, generic) = walker.lookup(*frame, name, *pos);
             let owner = walker.frames[*frame].owner;
@@ -106,6 +149,19 @@ impl Scopes {
                 || !self.targets(Some(s), name).is_empty())
     }
 
+    pub(crate) fn imported_selector(
+        &self,
+        from: Option<&Symbol>,
+        object: &str,
+        name: &str,
+    ) -> bool {
+        self.malformed
+            || self.selectors.contains(&(
+                from.map_or("", |s| s.id.as_str()).into(),
+                object.into(),
+                name.into(),
+            ))
+    }
     pub(crate) fn generic_allowed(&self, from: Option<&Symbol>, local: &str) -> bool {
         self.generic
             .get(from.map_or("", |s| s.id.as_str()))
@@ -136,8 +192,8 @@ type Imported<'a> = (&'a str, &'a str);
 #[derive(Clone, Copy)]
 enum Binding<'a> {
     Class,
+    Module(&'a str),
     Instance(&'a str),
-    Module,
     Import(Imported<'a>),
     Other,
 }
@@ -165,6 +221,8 @@ struct Walker<'a, 'b> {
     symbols: &'a [Symbol],
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
+    selectors: Vec<(usize, &'a str, &'a str, usize)>,
+    conditional: Vec<std::ops::Range<usize>>,
     rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
     receivers: Vec<(usize, &'a str, usize)>,
     nested_bodies: HashMap<String, NestedDefinition>,
@@ -174,19 +232,48 @@ impl<'a> Walker<'a, '_> {
     fn text(&self, n: Node) -> &'a str {
         &self.source[n.start()..n.end()]
     }
-    fn lookup(&self, mut i: usize, name: &str, pos: usize) -> (Option<Imported<'a>>, bool) {
+    fn lookup(&self, i: usize, name: &str, pos: usize) -> (Option<Imported<'a>>, bool) {
+        self.lookup_binding(i, name, pos, false)
+    }
+    fn lookup_binding(
+        &self,
+        mut i: usize,
+        name: &str,
+        pos: usize,
+        selector: bool,
+    ) -> (Option<Imported<'a>>, bool) {
         let mut hidden = None;
+        let mut deferred = false;
         loop {
             let frame = &self.frames[i];
+            deferred |= frame.kind == Kind::Function;
             if let Some(bindings) = frame.bindings.get(name) {
                 for &(at, binding) in bindings.iter().rev() {
-                    if at <= pos && hidden != Some((name, at)) {
+                    // Functions read module globals at execution time. A
+                    // later import is visible, but an unconditional rebinding
+                    // still wins. A fallback in another branch (e.g. except
+                    // ImportError) does not replace every possible import.
+                    let module_selector = selector && i == 0;
+                    if module_selector && matches!(binding, Binding::Other | Binding::Instance(_)) {
+                        let idx = self.conditional.partition_point(|range| range.end < at);
+                        if self
+                            .conditional
+                            .get(idx)
+                            .is_some_and(|range| range.start < at && !range.contains(&pos))
+                        {
+                            continue;
+                        }
+                    }
+                    if (at <= pos || (module_selector && deferred && at != usize::MAX))
+                        && hidden != Some((name, at))
+                    {
                         // A visible local class is a constructor target even inside a
                         // closure. A later assignment or parameter hides it again.
                         return match binding {
                             Binding::Class => (None, true),
                             Binding::Import(member) => (Some(member), member.0 == name),
-                            Binding::Module | Binding::Other | Binding::Instance(_) => {
+                            Binding::Module(module) if selector => (Some(("", module)), false),
+                            Binding::Module(_) | Binding::Instance(_) | Binding::Other => {
                                 (None, frame.owner.is_empty())
                             }
                         };
@@ -344,7 +431,9 @@ impl<'a> Walker<'a, '_> {
                 local,
                 node.start(),
                 node.field(b"module_name")
-                    .map_or(Binding::Module, |m| Binding::Import((name, self.text(m)))),
+                    .map_or(Binding::Module(name), |m| {
+                        Binding::Import((name, self.text(m)))
+                    }),
             );
         }
     }
@@ -375,7 +464,7 @@ impl<'a> Walker<'a, '_> {
         }
         let (_, binding) = sites.iter().rev().find(|(pos, _)| *pos <= object.start())?;
         match binding {
-            Binding::Import(_) | Binding::Module => {
+            Binding::Import(_) | Binding::Module(_) => {
                 Some((alias, self.text(selector.field(b"attribute")?)))
             }
             _ => None,
@@ -709,6 +798,14 @@ impl<'a> Walker<'a, '_> {
                                 if let Some(object) =
                                     f.field(b"object").filter(|o| o.ty() == b"identifier")
                                 {
+                                    if let Some(member) = f.field(b"attribute") {
+                                        self.selectors.push((
+                                            scope,
+                                            self.text(object),
+                                            self.text(member),
+                                            object.start(),
+                                        ));
+                                    }
                                     if let Some(args) = n.field(b"arguments") {
                                         self.receivers.push((
                                             scope,

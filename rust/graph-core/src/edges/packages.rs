@@ -7,6 +7,7 @@ type Target = (usize, f64, &'static str);
 pub(super) struct Packages {
     jvm: HashMap<String, Target>,
     php: HashMap<String, Option<Target>>,
+    php_functions: HashMap<String, Option<Target>>,
 }
 
 fn class_name(spec: &str) -> String {
@@ -122,9 +123,26 @@ impl Packages {
                 ));
             } else if f.language == "PHP" {
                 let content = String::from_utf8_lossy(&f.content);
-                let ns = re!(r"(?im)^\s*namespace\s+([A-Za-z_][A-Za-z0-9_\\]*)\s*(?:[;{]|$)")
-                    .captures(&content)
-                    .map_or_else(String::new, |c| format!("{}\\", class_name(&c[1])));
+                let content = resolver::masked(&content);
+                let ns =
+                    re!(r"(?im)(?:^|<\?php)\s*namespace\s+([A-Za-z_][A-Za-z0-9_\\]*)\s*(?:[;{]|$)")
+                        .captures(&content)
+                        .map_or_else(String::new, |c| format!("{}\\", class_name(&c[1])));
+                for symbol in f
+                    .symbols
+                    .iter()
+                    .filter(|s| s.kind == "function" && !s.local)
+                {
+                    let key = format!("{ns}{}", symbol.name);
+                    this.php_functions
+                        .entry(key)
+                        .and_modify(|t| *t = None)
+                        .or_insert(Some((
+                            i,
+                            0.87,
+                            "PHP namespace import resolved through local function declaration",
+                        )));
+                }
                 let mut register = |name: String, target: Target| {
                     this.php
                         .entry(name)
@@ -135,14 +153,34 @@ impl Packages {
                         })
                         .or_insert(Some(target));
                 };
-                for c in re!(r"(?im)^\s*(?:abstract\s+|final\s+)?(?:class|interface|trait|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b").captures_iter(&content){
-                    let name=format!("{ns}{}",&c[1]);
-                    for (prefix,dir) in &composer{
-                        if !name.starts_with(prefix) && (dir.is_empty() || f.path.starts_with(&format!("{dir}/"))){
-                            register(format!("{prefix}{name}"),(i,0.88,"PHP namespace import resolved through composer PSR-4 autoload"));
+                // Use the same PHP declarations as the graph, including
+                // attributes, readonly classes and combined modifiers.
+                for symbol in f.symbols.iter().filter(|s| {
+                    !s.local && matches!(s.kind.as_str(), "class" | "interface" | "trait" | "enum")
+                }) {
+                    let name = format!("{ns}{}", symbol.name);
+                    for (prefix, dir) in &composer {
+                        if !name.starts_with(prefix)
+                            && (dir.is_empty() || f.path.starts_with(&format!("{dir}/")))
+                        {
+                            register(
+                                format!("{prefix}{name}"),
+                                (
+                                    i,
+                                    0.88,
+                                    "PHP namespace import resolved through composer PSR-4 autoload",
+                                ),
+                            );
                         }
                     }
-                    register(name,(i,0.87,"PHP namespace import resolved through local type declaration"));
+                    register(
+                        name,
+                        (
+                            i,
+                            0.87,
+                            "PHP namespace import resolved through local type declaration",
+                        ),
+                    );
                 }
             }
         }
@@ -151,7 +189,12 @@ impl Packages {
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<Target> {
         if extension(path) == "php" {
-            return self.php.get(&class_name(spec)).copied().flatten();
+            let entries = if re!(r"(?i)^function\s+").is_match(spec) {
+                &self.php_functions
+            } else {
+                &self.php
+            };
+            return entries.get(&class_name(spec)).copied().flatten();
         }
         if spec.ends_with(".*") {
             return None;

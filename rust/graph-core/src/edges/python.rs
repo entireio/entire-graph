@@ -59,6 +59,61 @@ pub fn mask(source: &str) -> String {
 }
 
 impl Calls<'_> {
+    // "import pkg; pkg.api()" and "from pkg import api; api()" must
+    // follow the same initializer chain. Do not guess across shadowed imports.
+    pub(super) fn python_forwarded<'a>(
+        &'a self,
+        bound: &imports::Binding<'_>,
+        name: &str,
+    ) -> Option<&'a Symbol> {
+        // "from pkg import Client" can expose an ordinary class. Only
+        // imports bound to a module can forward a selector through it.
+        let [module] = bound.python_modules.as_slice() else {
+            return None;
+        };
+        let (path, original) = self
+            .modules
+            .python_origin(&self.source.path, module, name)?;
+        let mut targets = self
+            .global
+            .get(original)?
+            .iter()
+            .copied()
+            .filter(|s| s.file_path == path && s.kind != "method" && !s.local);
+        let target = targets.next()?;
+        targets.next().is_none().then_some(target)
+    }
+
+    pub(super) fn python_module_call(
+        &self,
+        from: Option<&Symbol>,
+        target: &Symbol,
+        name: &str,
+    ) -> Relation {
+        let mut relation = Relation {
+            record_type: "relation",
+            provenance: "EXTRACTED".into(),
+            from_id: from.map_or_else(|| self.source.id.clone(), |s| s.id.clone()),
+            to_id: target.id.clone(),
+            kind: if is_type(target) {
+                "CONSTRUCTS"
+            } else {
+                "CALLS"
+            }
+            .into(),
+            confidence: 0.86,
+            reason: "direct call expression resolved through import path".into(),
+            relation_scope: "module".into(),
+            resolution: "import_resolved".into(),
+            target_kind: "symbol".into(),
+            ..Default::default()
+        };
+        if self.modules.full() || from.is_none() {
+            self.call_site(&mut relation, from, name);
+        }
+        relation
+    }
+
     pub(super) fn shadows_module(&self, from: &Symbol, name: &str, method: &str) -> bool {
         from.language == "Python"
             && from
@@ -78,26 +133,41 @@ impl Calls<'_> {
 impl Calls<'_> {
     /// Dotted module calls use a strict match, independent of the bare-name
     /// matcher. A matching module may be a file or a package initializer.
-    pub fn dotted(&self, from: &Symbol, source: &str, emit: &mut dyn FnMut(Relation)) {
+    pub fn dotted(&self, from: Option<&Symbol>, source: &str, emit: &mut dyn FnMut(Relation)) {
         let mut names = BTreeMap::<&str, BTreeSet<String>>::new();
         let calls = re!(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)+)\s*\(");
         for c in calls.captures_iter(source) {
             let mut pieces = c.get(1).unwrap().as_str().split('.').map(str::trim);
             let alias = pieces.next().unwrap();
             let name = pieces.next_back().unwrap();
-            if self.shadows_module(from, alias, name) {
+            if from.is_some_and(|s| self.shadows_module(s, alias, name)) {
                 continue;
             }
             let Some(bound) = self.bindings.get(alias) else {
                 continue;
             };
-            if name == from.name
-                || self.bindings.contains_key(name)
-                || self.nested_declaration(from, name)
+            if bound.missing_alias && bound.resolved.is_empty() {
+                continue;
+            }
+            if self.bindings.contains_key(name)
+                || from.is_some_and(|s| name == s.name || self.nested_declaration(s, name))
             {
                 continue;
             }
             let tail = pieces.collect::<Vec<_>>().join("/");
+            if tail.is_empty() {
+                if self
+                    .py
+                    .as_ref()
+                    .is_some_and(|py| !py.imported_selector(from, alias, name))
+                {
+                    continue;
+                }
+                if let Some(target) = self.python_forwarded(bound, name) {
+                    emit(self.python_module_call(from, target, name));
+                    continue;
+                }
+            }
             // os.path delegates to these local stdlib modules. Do not
             // turn those fallback hints into external imports.
             if bound.raw.iter().any(|module| {
@@ -112,16 +182,15 @@ impl Calls<'_> {
             }
             // An unrenamed relative import binds the module itself.
             // Single-selector method calls go through the receiver pass.
-            let rebound = self.imported_receiver(from, alias, name);
+            let rebound = from.is_some_and(|s| self.imported_receiver(s, alias, name));
             if !rebound
                 && tail.is_empty()
                 && bound.raw.iter().all(|s| s.trim_start_matches('.') == alias)
             {
                 continue;
             }
-            // A single selector after "from pkg import member" targets
-            // pkg, even if pkg/member.py also exists. Longer chains use
-            // the verified submodule as their base.
+            // A verified submodule is already the raw target of a single
+            // selector. Longer chains use the imported module root.
             let bases = if tail.is_empty() {
                 &bound.raw
             } else {
@@ -141,7 +210,11 @@ impl Calls<'_> {
         }
         for (name, modules) in names {
             for to in self.global.get(name).into_iter().flatten() {
-                if to.language != "Python" || to.kind == "method" || to.id == from.id || to.local {
+                if to.language != "Python"
+                    || to.kind == "method"
+                    || from.is_some_and(|s| to.id == s.id)
+                    || to.local
+                {
                     continue;
                 }
                 let path = stem(&to.file_path);
@@ -152,17 +225,7 @@ impl Calls<'_> {
                 {
                     continue;
                 }
-                emit(Relation {
-                    from_id: from.id.clone(),
-                    to_id: to.id.clone(),
-                    kind: if is_type(to) { "CONSTRUCTS" } else { "CALLS" }.into(),
-                    confidence: 0.86,
-                    reason: "direct call expression resolved through import path".into(),
-                    relation_scope: "module".into(),
-                    resolution: "import_resolved".into(),
-                    target_kind: "symbol".into(),
-                    ..Default::default()
-                });
+                emit(self.python_module_call(from, to, name));
             }
         }
     }

@@ -101,9 +101,11 @@ fn stem(path: &str) -> &str {
 // Match the host's jsImporterExtension, including uppercase extensions.
 fn js_importer(path: &str) -> bool {
     let ext = extension(path);
-    ["js", "jsx", "ts", "tsx", "ets", "vue"]
-        .iter()
-        .any(|s| ext.eq_ignore_ascii_case(s))
+    [
+        "js", "jsx", "ts", "tsx", "ets", "vue", "mjs", "cjs", "mts", "cts",
+    ]
+    .iter()
+    .any(|s| ext.eq_ignore_ascii_case(s))
 }
 fn js(language: &str) -> bool {
     matches!(language, "JavaScript" | "TypeScript" | "Vue")
@@ -172,6 +174,7 @@ pub fn resolve_masked(
         markdown::resolve(inv, emit);
     }
     let modules = modules::Modules::new(inv);
+    let mut initializers = modules.python_initializers();
     let templates = templates::Index::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
@@ -209,7 +212,7 @@ pub fn resolve_masked(
             specs::Specs::new(bindings.iter().map(|(local, b)| {
                 (
                     local.as_str(),
-                    b.js_member.as_deref().unwrap_or(local),
+                    b.member.as_deref().unwrap_or(local),
                     b.raw.first().map_or("", String::as_str),
                 )
             }))
@@ -259,7 +262,9 @@ pub fn resolve_masked(
         prepared.insert(f.path.as_str(), (bindings, stores, tests, imports));
     }
 
-    let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
+    let extra = inv
+        .full
+        .then(|| full_calls::Index::new(inv, &vue, &modules));
     let apex = apex::Index::new(inv);
     let powershell = powershell::Index::new(inv);
     let fsharp = fsharp::Project::new(inv);
@@ -275,7 +280,7 @@ pub fn resolve_masked(
         inv.files
             .iter()
             .filter(|f| scans(&f.language) || inv.full && f.language == "C++")
-            .flat_map(|f| f.symbols.iter()),
+            .flat_map(|f| modules.workspace_symbols(f)),
     );
     // Explicit imports and full-profile Clang interoperability can reach
     // declarations excluded from the fast call scan. Keep the index flat
@@ -365,6 +370,7 @@ pub fn resolve_masked(
             vue_renders = vue.templates(inv, &modules, f, &bindings, &stores, &vue_scripts, emit);
         }
         let calls = Calls {
+            modules: &modules,
             stores: &stores,
             js: &js_scans,
             file,
@@ -382,7 +388,11 @@ pub fn resolve_masked(
                     || f.symbols
                         .windows(2)
                         .any(|s| s[0].end_line >= s[1].relation_start())))
-            .then(|| crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)),
+            .then(|| {
+                initializers.remove(&index_file).unwrap_or_else(|| {
+                    crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)
+                })
+            }),
         };
         let mut renders = js_scans
             .get(f.path.as_str())
@@ -693,6 +703,7 @@ pub fn resolve_masked(
 }
 
 struct Calls<'a> {
+    modules: &'a modules::Modules<'a>,
     stores: &'a crate::syntax::js_scopes::stores::Stores<'a>,
     js: &'a js_calls::Scans<'a>,
     py: Option<crate::syntax::python_scopes::Scopes>,
@@ -855,6 +866,29 @@ impl Calls<'_> {
             let sites = self.scoped_use(from, name);
             if let Some(sites) = sites {
                 for pos in &sites.locals {
+                    if let Some(binding) = self.destructured(name, *pos) {
+                        let member = binding.member.as_deref().unwrap_or(name);
+                        let mut targets = self
+                            .global
+                            .get(member)
+                            .into_iter()
+                            .flatten()
+                            .copied()
+                            .filter(eligible)
+                            .filter(|s| {
+                                js(&s.language)
+                                    && binding.matches_call(&self.source.path, &s.file_path)
+                            });
+                        if let (Some(to), None) = (targets.next(), targets.next()) {
+                            add(
+                                to,
+                                0.86,
+                                "direct call expression resolved through import path",
+                                "import_resolved",
+                            );
+                        }
+                        continue;
+                    }
                     if let Some(local) = self
                         .local_callable(name, *pos)
                         .filter(|s| from.is_none_or(|caller| caller.id != s.id))
@@ -896,13 +930,16 @@ impl Calls<'_> {
                 continue;
             }
             let local_name = name;
-            let member = self.bindings.get(name).and_then(|b| b.js_member.as_deref());
+            let member = self.bindings.get(name).and_then(|b| b.member.as_deref());
             let name = member.unwrap_or(name);
             let bound_targets = targets
                 .into_iter()
                 .flatten()
                 .map(|(target, module)| (target.as_str(), Some(module)));
             for (name, module) in bound_targets.chain(targets.is_none().then_some((name, None))) {
+                let origin =
+                    module.and_then(|m| self.modules.python_origin(&self.source.path, m, name));
+                let name = origin.map_or(name, |(_, member)| member);
                 let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
                 let candidates = all
                     .iter()
@@ -911,7 +948,13 @@ impl Calls<'_> {
                     .filter(|s| s.language == lang || (js(lang) && js(&s.language)));
                 if let Some(bound) = self.bindings.get(local_name) {
                     let scoped;
-                    let bound = if let Some(module) = module.filter(|_| bound.raw.len() > 1) {
+                    let bound = if let Some((path, _)) = origin {
+                        scoped = imports::Binding {
+                            resolved: HashSet::from([path]),
+                            ..Default::default()
+                        };
+                        &scoped
+                    } else if let Some(module) = module.filter(|_| bound.raw.len() > 1) {
                         scoped = imports::Binding::python(module, name);
                         &scoped
                     } else {
@@ -1004,7 +1047,7 @@ impl Calls<'_> {
             }
         }
         if let (Some(from), Some(source)) = (from, python) {
-            self.dotted(from, &source, emit);
+            self.dotted(Some(from), &source, emit);
         }
     }
 }
@@ -1084,7 +1127,10 @@ mod tests {
         };
         let mut out = Vec::new();
         resolve(&inv, &mut |r| out.push(r));
-        assert_eq!(out.len(), 2);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[2].kind, "IMPORTS");
+        assert_eq!(out[2].from_id, "file:pkg/src/index.ts");
+        assert_eq!(out[2].to_id, "file:pkg/src/lib.ts");
         assert_eq!(out[0].to_id, "file:pkg/src/index.ts");
         assert_eq!(out[1].to_id, "pkg/src/lib.ts:run");
         assert_eq!(out[1].resolution, "import_resolved");

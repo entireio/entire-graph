@@ -419,6 +419,66 @@ mod tests {
         }
     }
 
+    #[test]
+    fn comments_between_alias_tokens_preserve_imports_and_calls() {
+        for (language, caller, source, target, decoy, library) in [
+            (
+                "Lua",
+                "app.lua",
+                "local r = require --[[α]] ('right')\n\
+                 function shadow(r) r. --[[note]] ping() end\n\
+                 function run() r --[[β]] .ping() end",
+                "right.lua",
+                "other.lua",
+                "local M = {}\nfunction M.ping() end\nreturn M",
+            ),
+            (
+                "Dart",
+                "app.dart",
+                "import /*α*/ 'right.dart' as r;\n\
+                 void shadow(dynamic r) /*note*/ { r /*note*/ .ping(); }\n\
+                 void run(){ r /*β*/ . /*γ*/ ping /*δ*/ (); }",
+                "right.dart",
+                "other.dart",
+                "void ping() {}",
+            ),
+        ] {
+            for full in [false, true] {
+                let (inv, edges) = fixture(
+                    language,
+                    full,
+                    &[(caller, source), (target, library), (decoy, library)],
+                );
+                assert!(
+                    edges
+                        .iter()
+                        .any(|e| e.kind == "IMPORTS" && e.to_id == inv.files[1].id),
+                    "{edges:?}"
+                );
+                let shadow = inv.files[0]
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == "shadow")
+                    .unwrap();
+                assert!(
+                    !edges
+                        .iter()
+                        .any(|e| e.kind == "CALLS" && e.from_id == shadow.id),
+                    "{edges:?}"
+                );
+                let calls: Vec<_> = edges
+                    .iter()
+                    .filter(|e| e.kind == "CALLS" && e.from_id.ends_with(":run"))
+                    .collect();
+                assert!(
+                    matches!(calls.as_slice(), [e] if e.resolution == "import_resolved"
+                        && inv.files[1].symbols.iter().any(|s| s.name == "ping" && s.id == e.to_id)),
+                    "{edges:?}"
+                );
+            }
+        }
+    }
+
     // Compare a cold parse with rebuilding sites in the worker pool. Leave
     // declaration data intact on the second pass, as the provider does.
     fn fixture(language: &str, full: bool, files: &[(&str, &str)]) -> (Inventory, Vec<Relation>) {

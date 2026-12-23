@@ -9,6 +9,44 @@ import (
 	"testing"
 )
 
+func TestRustSourceExtensions(t *testing.T) {
+	oldDigest, oldCompanion := releaseDigest, releaseCompanion
+	t.Cleanup(func() { releaseDigest, releaseCompanion = oldDigest, oldCompanion })
+	releaseDigest = []byte("release")
+	releaseCompanion = func() (string, error) {
+		t.Fatal("extension discovery tried to install the release companion")
+		return "", nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		engine, binary string
+		enabled        bool
+	}{
+		{"", "", true},
+		{"rust", "", true},
+		{"go", "", false},
+		{"", exe, true},
+		{"go", exe, false},
+		{"rust", exe, true},
+		{"rust", filepath.Join(t.TempDir(), "missing"), true},
+		{"rust", "./standalone-graph", true},
+	} {
+		engine := tc.engine
+		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", tc.binary)
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		reported := Capabilities().SupportedFileExtensions
+		for ext, want := range map[string]string{".mjs": "JavaScript", ".cjs": "JavaScript", ".mts": "TypeScript", ".cts": "TypeScript", ".pyi": "Python"} {
+			spec, ok := languageForPath("example" + ext)
+			if ok != tc.enabled || ok && spec.language != want || ok != slices.Contains(reported, ext) {
+				t.Errorf("%s routing %s: language=%q supported=%t", engine, ext, spec.language, ok)
+			}
+		}
+	}
+}
+
 func TestEngineDialectRouting(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", "unavailable")
 	for _, engine := range []string{"", "go", "rust"} {

@@ -151,6 +151,14 @@ impl<'a> Calls<'a> {
             .filter(|s| compatible(&self.source.language, &s.language))
     }
     fn nearest(&self, idx: &Index<'_>, name: &str, method: Option<&str>) -> Option<&'a Symbol> {
+        if self.source.language == "PHP" {
+            if let Some(binding) = self.bindings.get(name) {
+                let original = binding.member.as_deref().unwrap_or(name);
+                return self
+                    .named(original)
+                    .find(|s| is_type(s) && binding.resolved.contains(s.file_path.as_str()));
+            }
+        }
         self.named(name).filter(|s| is_type(s)).min_by_key(|s| {
             (
                 method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
@@ -576,8 +584,11 @@ impl<'a> Calls<'a> {
         self.chains(idx, from, &stripped, emit);
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
-        let imports_enabled =
-            from.language != "Python" || extension(&from.file_path).eq_ignore_ascii_case("py");
+        let imports_enabled = from.language != "Python"
+            || matches!(
+                extension(&from.file_path).to_ascii_lowercase().as_str(),
+                "py" | "pyi"
+            );
         for call in calls.iter().filter(|_| imports_enabled) {
             if self.shadows_module(from, call.receiver, call.method) {
                 continue;
@@ -585,6 +596,14 @@ impl<'a> Calls<'a> {
             let Some(binding) = self.bindings.get(call.receiver) else {
                 continue;
             };
+            if from.language == "Python"
+                && (self.python_forwarded(binding, call.method).is_some()
+                    || self.py.as_ref().is_some_and(|py| {
+                        !py.imported_selector(Some(from), call.receiver, call.method)
+                    }))
+            {
+                continue;
+            }
             let mut found = false;
             let mut single = None;
             let mut count = 0;
@@ -603,7 +622,7 @@ impl<'a> Calls<'a> {
                         .take_while(|s| s.name == call.method),
                 )
                 .copied()
-                .filter(|s| s.id != from.id && binding.matches(&from.file_path, &s.file_path))
+                .filter(|s| s.id != from.id && binding.matches_call(&from.file_path, &s.file_path))
             {
                 count += 1;
                 single = Some(to);

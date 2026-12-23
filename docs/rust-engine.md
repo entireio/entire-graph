@@ -24,6 +24,11 @@ versions are no longer running.
 
 ## Intentional call and import differences
 
+Rust recognizes `.mjs`, `.cjs`, `.mts`, `.cts` and `.pyi` files and
+follows import aliases and package exports. These files and some
+`IMPORTS` and `CALLS` targets can differ under the Go fallback.
+The Rust snapshot fixtures pin these targets and their evidence.
+
 Rust filters call-like text in SQL comments and literals, C
 prototypes and unreachable statements, Clojure quoted and discarded forms,
 and PHP first-class callable references. TypeScript dynamic imports in text

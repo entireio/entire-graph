@@ -3914,6 +3914,11 @@ func looksLikeCPlusPlusHeader(content string) bool {
 // The host filters paths before dispatch. Reuse the host language's tier
 // for Rust dialects without changing the Go engine's extension tables.
 var rustLanguageExtensions = map[string]languageSpec{
+	".mjs": treeSitterLanguages[".js"],
+	".cjs": treeSitterLanguages[".js"],
+	".mts": treeSitterLanguages[".ts"],
+	".cts": treeSitterLanguages[".ts"],
+	".pyi": treeSitterLanguages[".py"],
 	// Rust inspects .cls content before emitting a file or parsing a change.
 	".cls":       {language: "Apex"},
 	".trigger":   {language: "Apex"},
