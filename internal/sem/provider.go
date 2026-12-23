@@ -943,7 +943,14 @@ func sortedSetKeys(set map[string]struct{}) []string {
 	return out
 }
 
+func rustComponentScripts(language string) bool {
+	return (language == "Svelte" || language == "Astro") && RustEngineEnabled()
+}
+
 func supportsSemanticExtraction(spec languageSpec) bool {
+	if rustComponentScripts(spec.language) {
+		return true
+	}
 	if spec.inventoryOnly {
 		return false
 	}
@@ -1028,7 +1035,7 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 	for _, relation := range support[language] {
 		set[relation] = true
 	}
-	if supportsCallExtraction(spec) {
+	if supportsCallExtraction(spec) || rustComponentScripts(language) {
 		set["CALLS"] = true
 		// CONSTRUCTS comes off the same pass as CALLS — the call site relabels
 		// the edge when the callee resolves to a type rather than a callable —
@@ -1036,7 +1043,7 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
 	}
-	if importCapable {
+	if importCapable || rustComponentScripts(language) {
 		set["IMPORTS"] = true
 	}
 	for _, relation := range ooRelationSupport[language] {

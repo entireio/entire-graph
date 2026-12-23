@@ -82,8 +82,25 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original
 `.vue` file. An unsupported inline script language produces a partial failure
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
-Template mentions can trigger a warning in `impact` and `neighbors`. They
-do not count as calls.
+Imported components used as opening tags produce `CALLS` edges. The full
+profile includes `render_site` evidence with the tag and source line.
+
+## Additional Semantic Languages in the Rust Preview
+
+- Astro
+- Svelte
+
+With `ENTIRE_GRAPH_ENGINE=rust` and an executable Rust companion, the semantic
+list also includes these two languages. The counts and inventory list on this
+page describe the default Go engine.
+
+The Rust preview parses Astro's leading `---` front matter as TypeScript and
+Svelte's inline instance and module scripts as JavaScript or TypeScript
+(`lang="ts"`). Symbols and calls retain the component path and source lines.
+A template tag bound to an imported component produces a `CALLS` edge with
+the same resolution and evidence rules as JSX. Use the explicit `.astro` or
+`.svelte` extension when importing a component. Template expressions, style
+blocks and browser-side script tags in Astro are outside this analysis.
 
 ## Inventory-Only Languages
 

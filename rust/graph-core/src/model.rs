@@ -89,6 +89,8 @@ pub struct File {
     #[serde(skip)]
     pub script_sources: Vec<String>,
     #[serde(skip)]
+    pub template_tags: Vec<(usize, usize, String)>,
+    #[serde(skip)]
     pub vue_template: Vec<u8>,
     #[serde(skip)]
     pub vue_blocks: Vec<crate::fallback::vue::TemplateBlock>,

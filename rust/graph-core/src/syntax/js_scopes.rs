@@ -9,14 +9,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// facts. On affected files, independently check the scope tree before
 /// merging diagnostics. Keep raw parser results free of relation metadata.
 pub(crate) fn check_truncation(file: &mut File) {
-    if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue")
-        || !file.failures.iter().any(|d| {
-            matches!(
-                d.code.as_str(),
-                "E_PARSE_DEPTH_EXCEEDED" | "E_PARSE_TIMEOUT"
-            ) || d.detail.contains("AST nesting also exceeded")
-        })
-    {
+    if !matches!(
+        file.language.as_str(),
+        "JavaScript" | "TypeScript" | "Vue" | "Svelte" | "Astro"
+    ) || !file.failures.iter().any(|d| {
+        matches!(
+            d.code.as_str(),
+            "E_PARSE_DEPTH_EXCEEDED" | "E_PARSE_TIMEOUT"
+        ) || d.detail.contains("AST nesting also exceeded")
+    }) {
         return;
     }
     let (code, effect, detail) = match scope_truncated(file) {
@@ -49,7 +50,7 @@ fn scope_truncated(file: &File) -> Option<bool> {
     let mut src = Cow::Borrowed(file.content.as_slice());
     let grammar = unsafe {
         match file.path.rsplit('.').next()?.to_ascii_lowercase().as_str() {
-            "ts" | "vue" => {
+            "ts" | "vue" | "svelte" | "astro" => {
                 src = Cow::Owned(super::mask::typescript(&src, false));
                 tree_sitter_typescript()
             }
@@ -1022,8 +1023,10 @@ impl Scan {
             std::sync::LazyLock::new(|| {
                 regex::bytes::Regex::new(r"(?-u:\b(?:namespace|module)(?:\s|/))").unwrap()
             });
-        matches!(file.language.as_str(), "TypeScript" | "Vue")
-            && DECLARATION.is_match(&file.content)
+        matches!(
+            file.language.as_str(),
+            "TypeScript" | "Vue" | "Svelte" | "Astro"
+        ) && DECLARATION.is_match(&file.content)
     }
 
     // The scope walk and lazily resolved spec exports must see the same
@@ -1052,8 +1055,9 @@ impl Scan {
         let masked = if flow {
             Some(super::flow::mask(src))
         } else {
-            (file.language == "Vue" || file.path.ends_with(".ts"))
-                .then(|| super::mask::typescript(src, false))
+            (matches!(file.language.as_str(), "Vue" | "Svelte" | "Astro")
+                || file.path.ends_with(".ts"))
+            .then(|| super::mask::typescript(src, false))
         };
         parser.parse(masked.as_deref().unwrap_or(src))
     }
@@ -1068,7 +1072,7 @@ impl Scan {
         mut vue: Option<&mut VueScript>,
     ) -> Option<Self> {
         let src = &file.content;
-        let jsx = Self::is_jsx(file);
+        let jsx = Self::is_jsx(file) || !file.template_tags.is_empty();
         let Some(tree) = Self::parse_tree(file, budget.map(|(micros, _)| *micros)) else {
             let duration = budget.map_or("5s", |(_, label)| label.as_str());
             let mut d = super::diagnostic(
@@ -1128,7 +1132,7 @@ impl Scan {
             imports,
             methods,
             signatures,
-            renders,
+            mut renders,
             ..
         } = LexicalScopes::collect::<false>(
             root,
@@ -1138,6 +1142,11 @@ impl Scan {
             specs.as_deref_mut(),
             jsx,
             collisions,
+        );
+        renders.extend(
+            file.template_tags
+                .iter()
+                .map(|(pos, line, tag)| (*pos, *line, tag.split('.').collect())),
         );
         if bare.is_empty()
             && namespaces.is_empty()

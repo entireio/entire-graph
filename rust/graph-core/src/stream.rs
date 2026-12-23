@@ -449,6 +449,9 @@ fn tier(l: &str) -> &'static str {
             | "R"
             | "Scala"
             | "Swift"
+            | "Svelte"
+            | "Astro"
+            | "Vue"
             | "Zig"
     ) {
         "semantic"

@@ -367,7 +367,47 @@ fn scan_with_options<'a>(
             }
         }
     };
-    if js(&f.language) {
+    let mut import_lines = HashMap::new();
+    if matches!(f.language.as_str(), "Svelte" | "Astro") {
+        // SFCs can import a default component and named helpers together.
+        // Track source lines in a single forward pass over the script mask.
+        let mut line = 1;
+        let mut offset = 0;
+        let imports = re!(r#"(?mx)
+            (?:^|;)[\x20\t]*(import)\s+(?:type\s+)?
+            (?:
+                (?:([A-Za-z_$][\w$]*)\s*,?\s*)?
+                (?:\{([^}]+)\}|\*\s+as\s+[\w$]+)?
+                \s*from\s+
+            )?
+            ['"]([^'"]+)['"]
+        "#);
+        for c in imports.captures_iter(content) {
+            let start = c.get(1).unwrap().start();
+            line += content[offset..start]
+                .bytes()
+                .filter(|&b| b == b'\n')
+                .count();
+            offset = start;
+            let module = c.get(4).unwrap().as_str();
+            import_lines.entry(module).or_insert(line);
+            specs.insert(module.to_owned());
+            if let Some(default) = c.get(2) {
+                bind_member(default.as_str(), module, Some("default"), false);
+            }
+            if let Some(named) = c.get(3) {
+                for item in named.as_str().split(',') {
+                    let (member, local) = names(item);
+                    bind_member(
+                        local,
+                        module,
+                        (local != member).then_some(member),
+                        member != "default",
+                    );
+                }
+            }
+        }
+    } else if js(&f.language) {
         // Plain default imports bind the default export regardless of
         // which local spelling the importer chose.
         for c in re!(
@@ -439,7 +479,7 @@ fn scan_with_options<'a>(
                 }
             }
         }
-        "js" | "ts" | "jsx" | "tsx" | "vue" => {
+        "js" | "ts" | "jsx" | "tsx" | "vue" | "svelte" | "astro" => {
             for line in lines.filter(|line| line.contains("import") || line.contains("require")) {
                 if let Some(c)=re!(r#"^\s*import\s+.*?\s+from\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]|(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)"#).captures(line){
                     for m in c.iter().skip(1).flatten(){specs.insert(m.as_str().trim().to_owned());}
@@ -655,7 +695,9 @@ fn scan_with_options<'a>(
             reason if reason.starts_with("PHP namespace import") => "php_namespace_import",
             _ => "import_statement",
         };
-        r.evidence.push(Evidence::new(kind, &f.path, 0, 0, &spec));
+        let line = import_lines.get(spec.as_str()).copied().unwrap_or(0);
+        r.evidence
+            .push(Evidence::new(kind, &f.path, line, line, &spec));
         emit(r);
     }
     bindings

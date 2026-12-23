@@ -96,12 +96,15 @@ fn stem(path: &str) -> &str {
 // Match the host's jsImporterExtension, including uppercase extensions.
 fn js_importer(path: &str) -> bool {
     let ext = extension(path);
-    ["js", "jsx", "ts", "tsx", "vue"]
+    ["js", "jsx", "ts", "tsx", "vue", "svelte", "astro"]
         .iter()
         .any(|s| ext.eq_ignore_ascii_case(s))
 }
 fn js(language: &str) -> bool {
-    matches!(language, "JavaScript" | "TypeScript" | "Vue")
+    matches!(
+        language,
+        "JavaScript" | "TypeScript" | "Vue" | "Svelte" | "Astro"
+    )
 }
 fn scans(language: &str) -> bool {
     matches!(
@@ -135,6 +138,8 @@ fn scans(language: &str) -> bool {
             | "Swift"
             | "TypeScript"
             | "Vue"
+            | "Svelte"
+            | "Astro"
             | "Zig"
             | "Zsh"
     )
@@ -224,6 +229,7 @@ pub fn resolve_masked(
         if f.skip
             || !(Scan::needs_namespace(f)
                 || Scan::is_jsx(f)
+                || !f.template_tags.is_empty()
                 || vue_scripts.contains_key(f.path.as_str()))
         {
             continue;
@@ -378,9 +384,9 @@ pub fn resolve_masked(
         let component = f
             .symbols
             .iter()
-            .find(|s| f.language == "Vue" && s.kind == "component");
+            .find(|s| s.kind == "component" && js(&f.language));
         for from in &f.symbols {
-            if f.language == "Vue"
+            if component.is_some()
                 && matches!(from.kind.as_str(), "document" | "component" | "element")
             {
                 continue;
@@ -541,7 +547,7 @@ pub fn resolve_masked(
             c.scan(f, None, &top, &calls.children, emit);
         } else if scans(&f.language) {
             if inv.full {
-                if let Some(owner) = component {
+                if let Some(owner) = component.filter(|_| f.language == "Vue") {
                     vue::channels(owner, &top, emit);
                 }
                 if let Some(bindings) = &store {

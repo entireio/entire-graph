@@ -205,7 +205,7 @@ impl Index {
                         }
                     })
             }
-            b".ts" | b".tsx" | b".js" | b".jsx" | b".vue" => {
+            b".ts" | b".tsx" | b".js" | b".jsx" | b".vue" | b".svelte" | b".astro" => {
                 if !spec.starts_with(b"./") && !spec.starts_with(b"../") {
                     return None;
                 }
