@@ -13,7 +13,7 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts:
+Generated counts and language lists below reflect the Go engine.
 
 - Supported language/filetype names: 185
 - Semantic languages: 37
@@ -72,6 +72,13 @@ Languages that advertise `CALLS` but extract none from their fixture's
 idiomatic call site are pinned in `languageMatrix` with the reason. That list is
 enforced in both directions: a language going dark fails, and so does a fix
 landing without the audited gap being retired.
+
+With `ENTIRE_GRAPH_ENGINE=rust`, Luau (`.luau`) uses the Lua grammar, ArkTS
+(`.ets`) uses TypeScript, and CUDA (`.cu`, `.cuh`), Arduino (`.ino`) and Metal
+(`.metal`) use C++. The full profile reports syntax the host grammar rejects
+as a partial failure and keeps recovered symbols. Rust inventories Verilog
+headers (`.vh`) and recognizes paired Verilog module or primitive declarations
+in `.v` files. Other `.v` files retain the V classification.
 
 Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and

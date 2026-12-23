@@ -54,6 +54,9 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 20: Arduino and Metal documents now yield C++ symbols,
+	// and Verilog modules in .v files no longer have V document IDs.
+	//
 	// Revision 19: the Rust preview now uses the same quoted and unnamed
 	// SQL index IDs as Go. Rebuild snapshots with CockroachDB syntax support.
 	//
@@ -138,7 +141,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "19"
+	IdentityRevision     = "20"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -1015,6 +1018,11 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	}
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
+	}
+	if selectedGraphEngine() == "rust" {
+		for ext, spec := range rustLanguageExtensions {
+			specs[ext] = spec
+		}
 	}
 	return specs
 }

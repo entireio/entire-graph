@@ -4,9 +4,44 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestEngineDialectRouting(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", "unavailable")
+	for _, engine := range []string{"go", "rust"} {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		caps := Capabilities()
+		for _, tc := range []struct {
+			ext, goLang, rustLang string
+		}{
+			{".luau", "", "Lua"},
+			{".ets", "", "TypeScript"},
+			{".cu", "", "C++"},
+			{".cuh", "", "C++"},
+			{".ino", "Arduino", "C++"},
+			{".metal", "Metal", "C++"},
+			{".vh", "", "Verilog"},
+			{".v", "V", "V"}, // Rust checks the contents before assigning Verilog.
+		} {
+			want := tc.goLang
+			if engine == "rust" {
+				want = tc.rustLang
+			}
+			spec, ok := languageForPath("example" + tc.ext)
+			if spec.language != want || ok != (want != "") || slices.Contains(caps.SupportedFileExtensions, tc.ext) != ok {
+				t.Errorf("%s %s: routed to %q, expected %q and matching capabilities", engine, tc.ext, spec.language, want)
+			}
+		}
+		for lang, rustOnly := range map[string]bool{"Arduino": false, "Metal": false, "Verilog": true} {
+			if slices.Contains(caps.InventoryOnlyLanguages, lang) != (rustOnly == (engine == "rust")) {
+				t.Errorf("%s: unexpected inventory tier for %s", engine, lang)
+			}
+		}
+	}
+}
 
 func TestEngineSelection(t *testing.T) {
 	exe, err := os.Executable()

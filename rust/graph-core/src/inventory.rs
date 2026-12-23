@@ -267,9 +267,33 @@ fn failure(path: &str, code: &str, detail: String) -> Diagnostic {
     }
 }
 
-// A Flux resource can share a filename with a Kustomize overlay. Only the
-// combination of its top-level API group and kind switches the grammar.
+// V and Verilog share .v and both can start with "module name". Look for
+// paired HDL declarations outside comments and literals before changing V.
+fn verilog_source(data: &[u8]) -> bool {
+    use regex::bytes::Regex;
+    use std::sync::LazyLock;
+    static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?s-u)//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'|\b(?:module|endmodule|primitive|endprimitive)\b"#).unwrap()
+    });
+    let mut module = false;
+    let mut primitive = false;
+    for token in TOKENS.find_iter(data) {
+        match token.as_bytes() {
+            b"module" => module = true,
+            b"primitive" => primitive = true,
+            b"endmodule" if module => return true,
+            b"endprimitive" if primitive => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(crate) fn classify_content<'a>(language: &'a str, data: &[u8]) -> &'a str {
+    if language == "V" && verilog_source(data) {
+        return "Verilog";
+    }
+    // A Flux resource can share a filename with a Kustomize overlay.
     if language == "Kustomize"
         && data.split(|b| *b == b'\n').any(|line| {
             line.starts_with(b"apiVersion:")
@@ -482,6 +506,109 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn fixture(path: &str, code: &str) -> Inventory {
+        let mut inv = Inventory {
+            full: true,
+            key: "fixture".into(),
+            ..Default::default()
+        };
+        include(
+            &mut inv,
+            path,
+            Contents {
+                data: code.as_bytes().to_vec(),
+                size: code.len(),
+                digest: None,
+            },
+        );
+        crate::populate(&mut inv);
+        inv
+    }
+
+    #[test]
+    fn dialect_extensions_resolve_local_calls() {
+        for (path, language, source) in [
+            (
+                "lib.luau",
+                "Lua",
+                "function target() end\nfunction caller() target() end\n",
+            ),
+            (
+                "lib.ets",
+                "TypeScript",
+                "function target(): void {}\nfunction caller() { target(); }\n",
+            ),
+            (
+                "lib.cu",
+                "C++",
+                "void target() {}\nvoid caller() { target(); }\n",
+            ),
+            (
+                "lib.cuh",
+                "C++",
+                "void target() {}\nvoid caller() { target(); }\n",
+            ),
+            (
+                "lib.ino",
+                "C++",
+                "void target() {}\nvoid caller() { target(); }\n",
+            ),
+            (
+                "lib.METAL",
+                "C++",
+                "void target() {}\nvoid caller() { target(); }\n",
+            ),
+        ] {
+            let mut inv = fixture(path, source);
+            assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+            let file = &inv.files[0];
+            assert_eq!(file.language, language, "{path}");
+            let id = |name: &str| {
+                file.symbols
+                    .iter()
+                    .find(|s| s.name == name)
+                    .unwrap_or_else(|| panic!("{path}: missing {name}"))
+                    .id
+                    .clone()
+            };
+            let (from, to) = (id("caller"), id("target"));
+            let mut found = false;
+            crate::resolve_base_relations(&mut inv, |r| {
+                found |= r.kind == "CALLS" && r.from_id == from && r.to_id == to;
+            });
+            assert!(found, "{path}: no call to {to} from {from}");
+        }
+    }
+
+    #[test]
+    fn dialect_recovery_keeps_symbols_and_reports_failure() {
+        let inv = fixture("lib.luau", "function keep() end\nlocal x: number = 42\n");
+        assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
+        assert!(inv
+            .failures
+            .iter()
+            .any(|f| f.file_path == "lib.luau" && f.code == "E_PARSE_ERROR"));
+    }
+
+    #[test]
+    fn verilog_shares_extension_with_v() {
+        for (path, source, expected) in [
+            (
+                "chip.v",
+                "module chip(input a); wire b = 1'b0; endmodule",
+                "Verilog",
+            ),
+            ("defs.vh", "parameter WIDTH = 4;", "Verilog"),
+            (
+                "app.v",
+                "module main\n// endmodule\nfn main() { println('endmodule') }",
+                "V",
+            ),
+        ] {
+            assert_eq!(fixture(path, source).files[0].language, expected);
+        }
+    }
+
     #[test]
     fn git_disables_repository_helpers() {
         for key in [

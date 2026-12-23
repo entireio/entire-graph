@@ -3904,6 +3904,18 @@ func looksLikeCPlusPlusHeader(content string) bool {
 		strings.Contains(content, "::")
 }
 
+// The host filters paths before dispatch. Reuse the host language's tier
+// for Rust dialects without changing the Go engine's extension tables.
+var rustLanguageExtensions = map[string]languageSpec{
+	".luau":  treeSitterLanguages[".lua"],
+	".ets":   treeSitterLanguages[".ts"],
+	".cu":    treeSitterLanguages[".cpp"],
+	".cuh":   treeSitterLanguages[".cpp"],
+	".ino":   treeSitterLanguages[".cpp"],
+	".metal": treeSitterLanguages[".cpp"],
+	".vh":    {language: "Verilog", inventoryOnly: true},
+}
+
 func languageForPath(path string) (languageSpec, bool) {
 	base := strings.ToLower(filepath.Base(path))
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
@@ -3919,6 +3931,9 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
+	if spec, ok := rustLanguageExtensions[ext]; ok && selectedGraphEngine() == "rust" {
+		return spec, true
+	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true
 	}
