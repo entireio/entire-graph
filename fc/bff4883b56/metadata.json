@@ -1,0 +1,63 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "fcbff4883b56",
+  "strategy": "manual-commit",
+  "branch": "codex/3429-components",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/sem/language_matrix_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/rust_components_test.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/search_section.go",
+    "internal/sem/testdata/langmatrix/astro/Panel.astro",
+    "internal/sem/testdata/langmatrix/astro/Row.astro",
+    "internal/sem/testdata/langmatrix/svelte/Panel.svelte",
+    "internal/sem/testdata/langmatrix/svelte/Row.svelte",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/edges/jsx.rs",
+    "rust/graph-core/src/edges/modules.rs",
+    "rust/graph-core/src/fallback.rs",
+    "rust/graph-core/src/fallback/components.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/provider.rs",
+    "rust/graph-core/src/shared/relations.rs",
+    "rust/graph-core/src/shared/structure.rs",
+    "rust/graph-core/src/stream.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/fc/bff4883b56/0/metadata.json",
+      "transcript": "/fc/bff4883b56/0/full.jsonl",
+      "compact_transcript": "/fc/bff4883b56/0/transcript.jsonl",
+      "content_hash": "/fc/bff4883b56/0/content_hash.txt",
+      "prompt": "/fc/bff4883b56/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2267,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 775970,
+    "output_tokens": 331,
+    "api_call_count": 4
+  },
+  "redaction": {
+    "replacements": 80,
+    "layers": {
+      "betterleaks": 20,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 60,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
