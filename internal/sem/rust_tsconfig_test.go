@@ -193,6 +193,49 @@ func TestRustTSConfigSelectiveBuildReceivesConfigs(t *testing.T) {
 	}
 }
 
+// A package config left out of the inventory still decides the alias. Editing
+// it, or adding it where none was, must decline worktree reuse; the walk
+// also reads the absent configs for that reason.
+func TestRustTSConfigChangesInvalidateWorktreeReuse(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	const config = "packages/web/tsconfig.json"
+	for _, tracked := range []bool{true, false} {
+		repo, cache := cacheTestRepo(t), t.TempDir()
+		write(t, repo, "packages/web/src/a.ts", "import { b } from \"@/b\";\nexport function a() { return b(); }\n")
+		write(t, repo, "packages/web/src/b.ts", "export function b() { return 1; }\n")
+		write(t, repo, "packages/web/lib/b.ts", "export function b() { return 2; }\n")
+		if tracked {
+			write(t, repo, ".graphignore", config+"\n")
+			write(t, repo, config, `{ "compilerOptions": { "paths": { "@/*": ["src/*"] } } }`)
+		} else {
+			write(t, repo, ".gitignore", config+"\n")
+		}
+		ancestorTestCommit(t, repo, "TypeScript sources")
+		opts := ProviderSnapshotOptions{Profile: ProfileFull}
+		if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
+			t.Fatal(err)
+		}
+		opts.Worktree = true
+		if compareWorktree(t.Context(), repo, opts) == nil {
+			t.Fatalf("unchanged config prevented reuse (tracked=%t)", tracked)
+		}
+		write(t, repo, config, `{ "compilerOptions": { "paths": { "@/*": ["lib/*"] } } }`)
+		got, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test", opts, cache, false)
+		if err != nil || hit {
+			t.Fatalf("changed config (tracked=%t): hit=%t err=%v", tracked, hit, err)
+		}
+		called := false
+		for _, r := range got.Relations {
+			if r.Type == "CALLS" && strings.Contains(r.FromID, ":packages/web/src/a.ts:") && r.Resolution == "import_resolved" {
+				called = strings.Contains(r.ToID, ":packages/web/lib/b.ts:")
+			}
+		}
+		if !called {
+			t.Fatalf("changed config did not move the alias (tracked=%t): %+v", tracked, got.Relations)
+		}
+	}
+}
+
 func TestStripJSONC(t *testing.T) {
 	t.Parallel()
 	for input, want := range map[string]string{

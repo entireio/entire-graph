@@ -396,16 +396,5 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 			selected[r.path] = true
 		}
 	}
-	sent := make(map[string]bool)
-	once := func(path, source string) error {
-		if selected[path] || sent[path] {
-			return nil
-		}
-		sent[path] = true
-		return send(path, source)
-	}
-	if err := visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, selected, read, once); err != nil {
-		return err
-	}
-	return visitRustTSConfigs(ctx, jsPaths, read, once)
+	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, jsPaths, selected, read, send)
 }

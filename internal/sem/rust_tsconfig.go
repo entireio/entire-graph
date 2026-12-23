@@ -7,13 +7,15 @@ import (
 	"strings"
 )
 
-// visitRustTSConfigs sends the tsconfig and jsconfig files the Rust engine can
-// consult for these JavaScript and TypeScript sources: the config in each
-// ancestor folder, and every config those extend or reference. A selective
-// inventory can leave them out even though they decide which aliases apply.
-func visitRustTSConfigs(ctx context.Context, sources []string, read contentReader, send func(string, string) error) error {
-	var stack []string
-	dirs := map[string]bool{}
+// visitTSConfigInputs sends the tsconfig and jsconfig files the Rust engine
+// can consult for these JavaScript and TypeScript sources: the root configs,
+// the configs in each ancestor folder, and every config those extend or
+// reference. A selective inventory can leave them out even though they decide
+// which aliases apply. Every path is read, so worktree verification also
+// checks the configs that are absent.
+func visitTSConfigInputs(ctx context.Context, sources []string, read contentReader, send func(string, string) error) error {
+	stack := []string{"jsconfig.json", "tsconfig.json"}
+	dirs := map[string]bool{".": true}
 	for _, source := range sources {
 		for dir := path.Dir(source); !dirs[dir]; dir = path.Dir(dir) {
 			dirs[dir] = true
