@@ -100,11 +100,36 @@ impl<'a> Index<'a> {
         if !path.ends_with(".psd1") {
             return Some(target);
         }
-        let root = match &target.powershell.as_ref()?.root_module {
-            Some(root) => modules::clean(directory(&path), &literal(root)?),
-            None => format!("{}.psm1", stem(&path)),
-        };
+        // A same-named script is not loaded by a manifest without a root.
+        let root = target.powershell.as_ref()?.root_module.as_deref()?;
+        let root = modules::clean(directory(&path), &literal(root)?);
         self.paths.get(&root).copied().flatten()
+    }
+
+    // Top-level dot-sources execute in the same scope. Resolve each path
+    // relative to the script containing it and visit each file at most once,
+    // even when two scripts source one another.
+    fn scope_files(&self, root: &'a File) -> Vec<&'a File> {
+        let mut files = vec![root];
+        let mut seen = HashSet::from([root.path.as_str()]);
+        let mut index = 0;
+        while let Some(&file) = files.get(index) {
+            index += 1;
+            let Some(script) = &file.powershell else {
+                continue;
+            };
+            for cmd in &script.commands {
+                if cmd.owner.is_some() || !matches!(cmd.kind, Invocation::Source(_)) {
+                    continue;
+                }
+                if let Some(next) = self.target(file, &cmd.kind) {
+                    if seen.insert(next.path.as_str()) {
+                        files.push(next);
+                    }
+                }
+            }
+        }
+        files
     }
 
     pub(super) fn resolve(&self, file: &File, emit: &mut dyn FnMut(Relation)) {
@@ -144,18 +169,24 @@ impl<'a> Index<'a> {
             let Some(source) = self.implementation(target) else {
                 continue;
             };
-            for s in source
-                .symbols
+            let scope = self.scope_files(source);
+            // Export-ModuleMember is additive across the entire script scope.
+            // A manifest can only narrow the resulting set of functions.
+            let exports: Vec<_> = scope
                 .iter()
+                .filter_map(|f| f.powershell.as_ref()?.exports.as_ref())
+                .collect();
+            let manifest_exports = (target.id != source.id)
+                .then(|| target.powershell.as_ref()?.exports.as_ref())
+                .flatten();
+            for s in scope
+                .iter()
+                .flat_map(|f| &f.symbols)
                 .filter(|s| s.kind == "function" && !s.local)
             {
-                // Dot-sourcing runs in the current scope. A module import
-                // must pass both script and manifest export restrictions.
                 if module
-                    && [target, source]
-                        .iter()
-                        .filter_map(|f| f.powershell.as_ref()?.exports.as_ref())
-                        .any(|exports| !exports.is_match(&s.name))
+                    && ((!exports.is_empty() && !exports.iter().any(|set| set.is_match(&s.name)))
+                        || manifest_exports.is_some_and(|set| !set.is_match(&s.name)))
                 {
                     continue;
                 }
@@ -460,10 +491,10 @@ Internal
     }
 
     #[test]
-    fn sibling_implementation_and_static_export_list() {
+    fn explicit_implementation_and_static_export_list() {
         let edges = run(&[
             ("scripts/main.ps1", "Import-Module -Scope Local -ErrorAction Stop $PSScriptRoot/Tools.psd1\nFirst\nSecond\nHidden\n"),
-            ("scripts/Tools.psd1", "@{ ModuleVersion = '1.0' }"),
+            ("scripts/Tools.psd1", "@{ ModuleVersion = '1.0'; RootModule = 'Tools.psm1' }"),
             ("scripts/Tools.psm1", "function First {}; function Second {}; function Hidden {}\nExport-ModuleMember -Function First, Second\n"),
         ]);
         let targets: Vec<_> = edges.iter().map(|r| r.to_id.as_str()).collect();
@@ -473,6 +504,94 @@ Internal
                 "scripts/Tools.psd1",
                 ":PowerShell:scripts/Tools.psm1:function:First",
                 ":PowerShell:scripts/Tools.psm1:function:Second"
+            ]
+        );
+    }
+
+    #[test]
+    fn manifest_without_root_does_not_load_a_sibling_script() {
+        let edges = run(&[
+            ("main.ps1", "Import-Module ./Tools.psd1\nGet-Thing\n"),
+            (
+                "Tools.psd1",
+                "@{ ModuleVersion = '1.0'; FunctionsToExport = '*' }",
+            ),
+            ("Tools.psm1", "function Get-Thing {}"),
+        ]);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert_eq!(edges[0].kind, "IMPORTS");
+        assert_eq!(edges[0].to_id, "Tools.psd1");
+    }
+
+    #[test]
+    fn module_collects_top_level_dot_sources_once_across_cycles() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                "Import-Module ./Tools.psm1\nGet-Thing\nGet-Private\nGet-Nested\n",
+            ),
+            (
+                "Tools.psm1",
+                r#". "$PSScriptRoot/src/lib.ps1"
+. ./src/shared.ps1
+function Setup { . ./private.ps1 }
+"#,
+            ),
+            ("src/lib.ps1", ". ./shared.ps1\nfunction Get-Thing {}"),
+            (
+                "src/shared.ps1",
+                ". ./lib.ps1\nfunction Outer { function Get-Nested {} }",
+            ),
+            ("private.ps1", "function Get-Private {}"),
+        ]);
+        let from_main: Vec<_> = edges
+            .iter()
+            .filter(|r| r.from_id == "main.ps1")
+            .map(|r| (r.kind.as_str(), r.to_id.as_str()))
+            .collect();
+        assert_eq!(
+            from_main,
+            [
+                ("IMPORTS", "Tools.psm1"),
+                ("CALLS", ":PowerShell:src/lib.ps1:function:Get-Thing"),
+            ]
+        );
+    }
+
+    #[test]
+    fn transitive_exports_obey_script_and_manifest_filters() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                "Import-Module ./Mod.psd1\nPublic\nHidden\nInternal\nExtra\n",
+            ),
+            (
+                "Mod.psd1",
+                "@{ RootModule = 'Mod.psm1'; FunctionsToExport = @('Public', 'Hidden', 'Extra') }",
+            ),
+            (
+                "Mod.psm1",
+                ". ./lib.ps1\nExport-ModuleMember -Function Public",
+            ),
+            (
+                "lib.ps1",
+                ". ./sub/items.ps1\nExport-ModuleMember -Function 'Extra', 'Internal'",
+            ),
+            (
+                "sub/items.ps1",
+                "function Public {}; function Hidden {}; function Internal {}; function Extra {}",
+            ),
+        ]);
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| (r.from_id.as_str(), r.to_id.as_str()))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("main.ps1", ":PowerShell:sub/items.ps1:function:Public"),
+                ("main.ps1", ":PowerShell:sub/items.ps1:function:Extra"),
             ]
         );
     }

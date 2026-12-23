@@ -97,12 +97,14 @@ that the selected companion is executable and advertises PowerShell.
 The Rust engine indexes functions (including filters), classes, methods
 and enums. Fast and full profiles resolve static dot-sourcing and
 `Import-Module` within the repository, including `$PSScriptRoot` paths.
-For a manifest import, the import edge targets the `.psd1` file and calls
-target functions in its literal `RootModule` or a sibling `.psm1` of the
-same name when the key is absent. Static `Export-ModuleMember -Function`
-and `FunctionsToExport` lists restrict module imports. Dot-sourced scripts
-share their caller's scope. Lookup walks enclosing functions before file
-scope and compares command names case-insensitively. Graph skips external
+For a manifest import, the import edge targets the `.psd1` file. Graph
+follows a literal `RootModule` or `ModuleToProcess` to find functions.
+Without either key, Graph records the import without inferring a script.
+It follows top-level dot-sources transitively and applies static
+`Export-ModuleMember -Function` and `FunctionsToExport` restrictions to
+module imports. Dot-sourced scripts share their caller's scope. Lookup
+walks enclosing functions before file scope and compares command names
+case-insensitively. Graph skips external
 cmdlets, dynamic invocations and ambiguous targets. It never runs
 PowerShell or loads installed modules.
 
