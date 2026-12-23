@@ -108,6 +108,15 @@ func TestDiffRejectsARevisionThatIsAlsoAPath(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `"a.go" is both a revision and a path`) {
 		t.Fatalf("diff a.go HEAD error = %v; want the ambiguity named", err)
 	}
+	// A path that the default range HEAD~1..HEAD deletes is still a path under the other reading.
+	git(t, repo, "rm", "-q", "a.go")
+	git(t, repo, "commit", "-m", "remove a.go")
+	_, err = runDiffCommand(t, repo, "a.go", "HEAD")
+	if err == nil || !strings.Contains(err.Error(), `"a.go" is both a revision and a path`) {
+		t.Fatalf("diff a.go HEAD after deleting a.go: error = %v; want the ambiguity named", err)
+	}
+	git(t, repo, "revert", "--no-edit", "HEAD")
+
 	// The explicit spellings still work for both readings.
 	if _, err := runDiffCommand(t, repo, "--base", "a.go", "--head", "HEAD"); err != nil {
 		t.Fatalf("diff --base a.go --head HEAD: %v", err)

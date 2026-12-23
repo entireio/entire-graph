@@ -1485,8 +1485,11 @@ func resolveDiffPositionals(ctx context.Context, repo string, parsed *diffFlags)
 	}
 	if len(parsed.positional) == 2 && !parsed.revisionFlags &&
 		isRevision(parsed.positional[0]) && isRevision(parsed.positional[1]) {
+		// Read as paths, the two arguments would filter the default range, so a name that is a
+		// path anywhere in that range (including one deleted by it) is ambiguous. A path deleted
+		// before the default base cannot match that range under either reading.
 		for _, arg := range parsed.positional {
-			named, err := diffArgumentNamesPath(ctx, repo, arg, "HEAD")
+			named, err := diffArgumentNamesPath(ctx, repo, arg, parsed.base, parsed.head)
 			if err != nil {
 				return err
 			}
