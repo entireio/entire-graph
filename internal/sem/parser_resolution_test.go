@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The same files exercise both production providers in TestRustMainParity.
+// The same files exercise both worker counts in TestRustMixedLanguageWorkerOrder.
 func writeParserResolutionFixtures(t *testing.T, repo string) {
 	t.Helper()
 	for path, source := range map[string]string{

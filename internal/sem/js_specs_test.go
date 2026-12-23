@@ -9,12 +9,10 @@ import (
 func TestVueSpecCoverage(t *testing.T) {
 	repo := t.TempDir()
 	copyFixtureTree(t, "testdata/vue-specs", repo)
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-			t.Run(string(profile), func(t *testing.T) {
-				assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
-			})
-		}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		})
 	}
 	snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
 	if err != nil {

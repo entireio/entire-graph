@@ -94,9 +94,7 @@ function OverloadApp() { return <Overloaded/> }
 					if profile != ProfileSyntaxOnly {
 						checkJSXCalls(t, repo, ext, profile)
 					}
-					if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-						assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
-					}
+					assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
 				})
 			}
 		})

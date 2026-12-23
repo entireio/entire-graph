@@ -17,7 +17,8 @@ func TestEngineSelection(t *testing.T) {
 		engine, binary, want string
 		invalid              bool
 	}{
-		{"", "ignored", "", false},
+		{"", exe, exe, false},
+		{"", "relative", "", true},
 		{"go", "ignored", "", false},
 		{"other", exe, "", true},
 		{"rust", "./standalone-graph", "", true},

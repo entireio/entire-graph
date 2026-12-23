@@ -65,6 +65,11 @@ entire graph version
 `entire graph version` printing a release tag confirms that a versioned build
 is active.
 
+Rust is the default graph engine. Keep the CLI and its `standalone-graph`
+companion together. The frozen Go engine remains available with
+`ENTIRE_GRAPH_ENGINE=go`. Releases cover Linux and macOS on amd64 and
+arm64, and Windows on amd64. Windows arm64 releases are discontinued.
+
 ### Activate it for your agent
 
 Activation is per repository:
@@ -341,7 +346,7 @@ the [trust and security](docs/trust-and-security.md) documentation.
 - [Agent activation and verification](docs/agents.md)
 - [Search results and ranking](docs/search.md)
 - [Operations: installs, cache, troubleshooting](docs/operations.md)
-- [Optional Rust core preview, native packages and rollback](docs/rust-preview.md)
+- [Rust engine, native packages and rollback](docs/rust-engine.md)
 - [Trust and security](docs/trust-and-security.md)
 - [Language support](docs/language-support.md)
 - [Benchmark methodology and evidence](docs/benchmarks.md)

@@ -24,12 +24,17 @@ external contributions are a meaningful share of what lands here.
   symbols are the other shape of the same cause. Released binaries are
   unaffected; this is a prerequisite for building, which on Windows means
   installing MinGW-w64 before the repository compiles at all.
+- **Stable Rust, Cargo, a C++ compiler and Python 3.9 or later.** The
+  [Rust engine guide](docs/rust-engine.md) covers native builds and goldens.
+  Make parser and resolution changes in `rust/graph-core`. The Go engine
+  is frozen for explicit rollback.
 - **Git 2.36 or later** on `PATH`, which is also the runtime requirement.
 
 ```sh
 git clone https://github.com/entireio/entire-graph.git
 cd entire-graph
-go build ./cmd/entire-graph
+python3 scripts/graph-core.py build
+go build -o entire-graph ./cmd/entire-graph
 ./entire-graph version
 ```
 
@@ -41,7 +46,8 @@ Run what CI runs:
 gofmt -s -l .          # must print nothing
 go vet ./...
 go build ./...
-go test ./...
+python3 scripts/graph-core.py test
+ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test -timeout 30m ./...
 sh scripts/gen-notices.sh --check
 ```
 

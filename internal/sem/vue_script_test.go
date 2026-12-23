@@ -194,12 +194,10 @@ export function both(value) { { function run() {} run(value) } run(value) }`)
 			t.Errorf("incorrect source or ownership for %s: %q %+v", tc.label, source, s)
 		}
 	}
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-			t.Run(string(profile), func(t *testing.T) {
-				assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
-			})
-		}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		})
 	}
 	// Line shifts in both the SFC and the shared module must preserve IDs.
 	for _, file := range []string{"First.vue", "Setup.vue", "Options.vue", "shared.js"} {
@@ -304,9 +302,7 @@ function shadow(Task) { new Task() }`,
 					t.Errorf("unexpected scoped calls: %v", edges)
 				}
 			}
-			if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-				assertRustSnapshotParity(t, repo, opts)
-			}
+			assertSnapshotWorkerOrder(t, repo, opts)
 		})
 	}
 }

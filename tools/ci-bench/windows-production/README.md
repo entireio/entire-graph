@@ -141,10 +141,13 @@ default weight.
 Direct test-binary launches preserve the environment and lifecycle details
 that `cmd/go` supplies: `PWD` is the absolute package directory, the active
 `GOTOOLDIR` is first on `PATH`, and `-test.paniconexit0` is unconditional.
-Every shard clears only the Go test-result cache once before execution while
-retaining setup-go's module and build caches. Before and after prepare, shard,
-and non-heavy execution, the harness requires a clean tracked worktree and an
-unchanged commit.
+The companion builds in parallel with the Go inventory. Shards download
+that executable and the compiled Go bundle, skip restoring the Go module
+and build caches, and clear the Go test-result cache before execution.
+The non-heavy and vet jobs share the default setup-go key with the build
+jobs to avoid saving a second copy under a different dependency path.
+Before and after prepare, shard, and non-heavy execution, the harness
+requires a clean tracked worktree and an unchanged commit.
 
 The target identity is fixed to the native target with `CGO_ENABLED=1` through
 every inventory, plan, runner record, and verification boundary.
@@ -223,7 +226,7 @@ estimates each process as
 
 and gives each root, slowest first, to the shard that would finish soonest
 with it. The weights file marks the roots that call `t.Parallel()` and records
-the `parallelism` that best explains the measured process times (about 2.5 on
+the `parallelism` that best explains the measured process times (about 2.15 on
 the three-core hosted macOS runner and 2.75 on Windows). Planning by summed
 elapsed instead made a shard of serial `internal/sem` roots look equal to one
 of overlapping `internal/cli` sweeps, and it took half as long again. A weights

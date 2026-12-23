@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Also runs through the two production streamers in TestRustMainParity.
+// Also runs through serial and parallel streams in TestRustMixedLanguageWorkerOrder.
 func writeGoDispatchFixture(t *testing.T, repo string) {
 	t.Helper()
 	writeFile(t, repo, "go.mod", "module example.com/evidence\n\ngo 1.21\n")

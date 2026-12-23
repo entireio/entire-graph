@@ -678,7 +678,7 @@ SOFTWARE.
 ================================================================================
 
 Every module below is reached by `go list -deps ./cmd/entire-graph` on at least
-one of the six released platforms, and is therefore linked into at least one
+one of the five released platforms, and is therefore linked into at least one
 released binary. Versions match go.mod at the time this file was generated.
 
 --------------------------------------------------------------------------------

@@ -3,7 +3,6 @@
 package sem
 
 import (
-	"os"
 	"testing"
 	"unicode/utf8"
 )
@@ -38,10 +37,7 @@ func TestRustOpaquePathByteOrder(t *testing.T) {
 	}
 }
 
-func TestRustProviderOpaquePathParity(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare providers")
-	}
+func TestRustProviderOpaquePathWorkerOrder(t *testing.T) {
 	repo := t.TempDir()
 	initRepo(t, repo)
 	// Construct the tree in Git so even filesystems that reject invalid UTF-8
@@ -56,7 +52,7 @@ func TestRustProviderOpaquePathParity(t *testing.T) {
 	// and calls crossing the paths.
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
-			assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Profile: profile})
+			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Profile: profile})
 		})
 	}
 }

@@ -17,7 +17,6 @@ cc = "1"
 [features]
 default=["standalone"]
 standalone=[]
-parity=["standalone"]
 
 [lib]
 name = "graph_core"

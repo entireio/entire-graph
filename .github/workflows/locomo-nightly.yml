@@ -90,6 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$HOME/bin"
+          python3 scripts/graph-core.py build "$HOME/bin"
           go build -o "$HOME/bin/entire-graph" ./cmd/entire-graph
           echo "$HOME/bin" >> "$GITHUB_PATH"
           "$HOME/bin/entire-graph" version || true

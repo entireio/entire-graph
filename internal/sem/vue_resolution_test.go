@@ -116,13 +116,11 @@ func TestVueJSResolution(t *testing.T) {
 		}
 	}
 
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-			t.Run(string(profile), func(t *testing.T) {
-				opts.Profile = profile
-				assertRustSnapshotParity(t, repo, opts)
-			})
-		}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			opts.Profile = profile
+			assertSnapshotWorkerOrder(t, repo, opts)
+		})
 	}
 }
 
@@ -148,16 +146,13 @@ func TestVueAsyncBindings(t *testing.T) {
 
 // Compare complete streams from the same inputs, including evidence,
 // diagnostics, ordering and records outside the corpus manifest.
-func TestVueCorpusProviderParity(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare providers")
-	}
+func TestVueCorpusWorkerOrder(t *testing.T) {
 	for _, app := range vueCorpusApps {
 		repo := t.TempDir()
 		copyFixtureTree(t, filepath.Join(vueCorpusRoot, app), repo)
 		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 			t.Run(app+"/"+string(profile), func(t *testing.T) {
-				assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+				assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
 			})
 		}
 	}
@@ -171,9 +166,7 @@ func TestVueJSReexportTargets(t *testing.T) {
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
 			opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
-			if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-				assertRustSnapshotParity(t, repo, opts)
-			}
+			assertSnapshotWorkerOrder(t, repo, opts)
 			if profile == ProfileSyntaxOnly {
 				return
 			}
@@ -235,9 +228,7 @@ func TestVueJSDefaultCallBindings(t *testing.T) {
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
 			opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
-			if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-				assertRustSnapshotParity(t, repo, opts)
-			}
+			assertSnapshotWorkerOrder(t, repo, opts)
 			if profile == ProfileSyntaxOnly {
 				return
 			}

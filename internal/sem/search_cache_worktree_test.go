@@ -370,16 +370,11 @@ func TestWorktreeSnapshotBypassesCacheWithUnindexableUntrackedFiles(t *testing.T
 	}
 }
 
-// Use one cache directory across the opt-in engine and rollback. Each clean
-// query must match its own committed view and each edit a fresh build.
-func TestVerifiedWorktreeEngineParity(t *testing.T) {
+// Each clean query must match its committed view and each edit a fresh build.
+func TestVerifiedWorktreeCacheRoundTrip(t *testing.T) {
 	t.Setenv(searchStoreEnv, "1")
 	repo, cache := cacheTestRepo(t), t.TempDir()
 	ctx := t.Context()
-	engines := []string{""}
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		engines = append(engines, "rust", "go")
-	}
 	query := func(opts SearchOptions, hit bool) []byte {
 		t.Helper()
 		result, err := SearchRepository(ctx, repo, "test", "Alpha", opts)
@@ -398,54 +393,45 @@ func TestVerifiedWorktreeEngineParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var first []byte
-	for i, engine := range engines {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		opts := SearchOptions{CacheDir: cache, Profile: ProfileFull, Worktree: true}
-		query(opts, i == 2)
-		warm := query(opts, true)
-		opts.Worktree = false
-		if !bytes.Equal(warm, query(opts, true)) {
-			t.Fatal("verified query differs from --head")
-		}
-		if i == 0 {
-			first = warm
-		} else if !bytes.Equal(warm, first) {
-			t.Fatal("query output changed across engines or rollback")
-		}
-		head := ProviderSnapshotOptions{Profile: ProfileFull}
-		working := head
-		working.Worktree = true
-		focus := SnapshotFocus{Names: []string{"Alpha"}}
-		checkFocus := func(wantFocused bool) {
-			t.Helper()
-			snapshot, focused, hit, err := LoadFocusedProviderSnapshot(ctx, repo, "test", working, cache, false, focus)
-			if err != nil || !hit || focused != wantFocused || !hasSymbolNamed(snapshot.Symbols, "Alpha") {
-				t.Fatalf("focused=%v hit=%v err=%v", focused, hit, err)
-			}
-		}
-		checkFocus(true)
-		store, err := DescribeSearchStore(ctx, repo, "test", cache, head)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Remove(store.Path); err != nil {
-			t.Fatal(err)
-		}
-		checkFocus(false)
-		if _, hit, err := PreindexProviderSnapshot(ctx, repo, "test", head, cache); err != nil || !hit {
-			t.Fatalf("repair hit=%v err=%v", hit, err)
-		}
-		checkFocus(true)
-		write(t, repo, "app.go", string(original)+"func AlphaEdited() {}\n")
-		opts.Worktree = true
-		dirty := query(opts, false)
-		opts.DisableCache = true
-		if !bytes.Equal(dirty, query(opts, false)) || !bytes.Contains(dirty, []byte("AlphaEdited")) {
-			t.Fatal("dirty query differs from fresh build or missed edit")
-		}
-		write(t, repo, "app.go", string(original))
+	opts := SearchOptions{CacheDir: cache, Profile: ProfileFull, Worktree: true}
+	query(opts, false)
+	warm := query(opts, true)
+	opts.Worktree = false
+	if !bytes.Equal(warm, query(opts, true)) {
+		t.Fatal("verified query differs from --head")
 	}
+	head := ProviderSnapshotOptions{Profile: ProfileFull}
+	working := head
+	working.Worktree = true
+	focus := SnapshotFocus{Names: []string{"Alpha"}}
+	checkFocus := func(wantFocused bool) {
+		t.Helper()
+		snapshot, focused, hit, err := LoadFocusedProviderSnapshot(ctx, repo, "test", working, cache, false, focus)
+		if err != nil || !hit || focused != wantFocused || !hasSymbolNamed(snapshot.Symbols, "Alpha") {
+			t.Fatalf("focused=%v hit=%v err=%v", focused, hit, err)
+		}
+	}
+	checkFocus(true)
+	store, err := DescribeSearchStore(ctx, repo, "test", cache, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(store.Path); err != nil {
+		t.Fatal(err)
+	}
+	checkFocus(false)
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, "test", head, cache); err != nil || !hit {
+		t.Fatalf("repair hit=%v err=%v", hit, err)
+	}
+	checkFocus(true)
+	write(t, repo, "app.go", string(original)+"func AlphaEdited() {}\n")
+	opts.Worktree = true
+	dirty := query(opts, false)
+	opts.DisableCache = true
+	if !bytes.Equal(dirty, query(opts, false)) || !bytes.Contains(dirty, []byte("AlphaEdited")) {
+		t.Fatal("dirty query differs from fresh build or missed edit")
+	}
+	write(t, repo, "app.go", string(original))
 }
 
 func TestVerifiedWorktreeRejectsMovedHEAD(t *testing.T) {
@@ -513,62 +499,70 @@ func TestVerifiedWorktreeSHA256(t *testing.T) {
 }
 
 func TestVerifiedWorktreeExcludedBarrel(t *testing.T) {
-	for _, tracked := range []bool{true, false} {
-		name := "negative lookup"
-		if tracked {
-			name = "tracked re-export"
-		}
-		t.Run(name, func(t *testing.T) {
-			repo, cache := cacheTestRepo(t), t.TempDir()
-			write(t, repo, "main.ts", "import { run } from './bridge';\nexport function caller() {\n  return run();\n}\n")
-			write(t, repo, "bridge.ts", "export {run} from './barrel';\n")
-			write(t, repo, "a.ts", "export function run() { return 1 }\n")
-			write(t, repo, "b.ts", "export function run() { return 2 }\n")
-			// Git ignores untracked barrels, so the negative-read test changes
-			// neither the provider's listing nor the ignore disclosure.
-			if tracked {
-				write(t, repo, ".graphignore", "barrel.ts\n")
-				write(t, repo, "barrel.ts", "export {run} from './a'\n")
-			} else {
-				write(t, repo, ".gitignore", "barrel.ts\n")
-			}
-			ancestorTestCommit(t, repo, "re-exports")
-			head := ProviderSnapshotOptions{Profile: ProfileFull}
-			baseline, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", head, cache)
-			if err != nil {
-				t.Fatal(err)
-			}
-			opts := head
-			opts.Worktree = true
-			if !tracked && compareWorktree(t.Context(), repo, opts) == nil {
-				t.Fatal("absent barrel prevented reuse before the edit")
-			}
-			write(t, repo, "barrel.ts", "export {run} from './b'\n")
-			got, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test", opts, cache, false)
-			if err != nil || hit || !hasWarningCode(got.Header.Warnings, "W_WORKTREE_SNAPSHOT") {
-				t.Fatalf("excluded barrel reused stale cache: hit=%v err=%v", hit, err)
-			}
-			fresh, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", opts)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(got.Relations, fresh.Relations) {
-				t.Fatal("edited barrel resolved differently from a fresh worktree build")
-			}
-			// Go resolves ignored barrels. Require a real changed call target,
-			// in addition to matching each engine's own fresh resolution.
-			if os.Getenv("ENTIRE_GRAPH_ENGINE") != "rust" {
-				target := func(snapshot ProviderSnapshot) string {
-					for _, edge := range snapshot.Relations {
-						if edge.Type == "CALLS" && strings.Contains(edge.FromID, ":main.ts:") {
-							return edge.ToID
-						}
+	for _, engine := range []string{"rust", "go"} {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			for _, tracked := range []bool{true, false} {
+				name := "negative lookup"
+				if tracked {
+					name = "tracked re-export"
+				}
+				t.Run(name, func(t *testing.T) {
+					repo, cache := cacheTestRepo(t), t.TempDir()
+					write(t, repo, "main.ts", "import { run } from './bridge';\nexport function caller() {\n  return run();\n}\n")
+					write(t, repo, "bridge.ts", "export {run} from './barrel';\n")
+					write(t, repo, "a.ts", "export function run() { return 1 }\n")
+					write(t, repo, "b.ts", "export function run() { return 2 }\n")
+					// Git ignores untracked barrels, so the negative-read test changes
+					// neither the provider's listing nor the ignore disclosure.
+					if tracked {
+						write(t, repo, ".graphignore", "barrel.ts\n")
+						write(t, repo, "barrel.ts", "export {run} from './a'\n")
+					} else {
+						write(t, repo, ".gitignore", "barrel.ts\n")
 					}
-					return ""
-				}
-				if !strings.Contains(target(got), ":b.ts:") || (tracked && !strings.Contains(target(baseline), ":a.ts:")) {
-					t.Fatalf("expected changed target, got %q -> %q", target(baseline), target(got))
-				}
+					ancestorTestCommit(t, repo, "re-exports")
+					head := ProviderSnapshotOptions{Profile: ProfileFull}
+					baseline, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", head, cache)
+					if err != nil {
+						t.Fatal(err)
+					}
+					opts := head
+					opts.Worktree = true
+					if !tracked && compareWorktree(t.Context(), repo, opts) == nil {
+						t.Fatal("absent barrel prevented reuse before the edit")
+					}
+					write(t, repo, "barrel.ts", "export {run} from './b'\n")
+					got, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test", opts, cache, false)
+					if err != nil || hit || !hasWarningCode(got.Header.Warnings, "W_WORKTREE_SNAPSHOT") {
+						t.Fatalf("excluded barrel reused stale cache: hit=%v err=%v", hit, err)
+					}
+					fresh, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", opts)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !reflect.DeepEqual(got.Relations, fresh.Relations) {
+						t.Fatal("edited barrel resolved differently from a fresh worktree build")
+					}
+					target := func(snapshot ProviderSnapshot) string {
+						for _, edge := range snapshot.Relations {
+							if edge.Type == "CALLS" && strings.Contains(edge.FromID, ":main.ts:") {
+								return edge.ToID
+							}
+						}
+						return ""
+					}
+					// An excluded re-export never supplies a call target to Rust.
+					// The frozen Go resolver follows it, even outside the listing.
+					before, after := target(baseline), target(got)
+					if engine == "rust" {
+						if before != "" || after != "" {
+							t.Fatalf("resolved an excluded barrel: %q -> %q", before, after)
+						}
+					} else if !strings.Contains(after, ":b.ts:") || (tracked && !strings.Contains(before, ":a.ts:")) || (!tracked && before != "") {
+						t.Fatalf("expected changed target, got %q -> %q", before, after)
+					}
+				})
 			}
 		})
 	}
@@ -621,12 +615,10 @@ func TestVerifiedWorktreeFocusFallbackVerifiesOnce(t *testing.T) {
 	}
 }
 
-// Exercise both cache readers and rollback even on Go-only CI. The test
-// executable satisfies engine selection but is never invoked. The preview
-// suite additionally runs real Rust cold builds and compares output bytes.
+// Seed only the frozen Go cache. The test executable stands in for a missing Rust installation.
 func TestVerifiedWorktreeEngineSelectionWithoutCompanion(t *testing.T) {
 	t.Setenv(searchStoreEnv, "1")
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -635,9 +627,9 @@ func TestVerifiedWorktreeEngineSelectionWithoutCompanion(t *testing.T) {
 	repo, cache := cacheTestRepo(t), t.TempDir()
 	opts := ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}
 	if _, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test", opts, cache, false); err != nil || hit {
-		t.Fatalf("cold default: hit=%v err=%v", hit, err)
+		t.Fatalf("cold Go: hit=%v err=%v", hit, err)
 	}
-	for _, engine := range []string{"go", "rust", "go"} {
+	for _, engine := range []string{"go", "", "rust", "go"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 		verified := compareWorktree(t.Context(), repo, opts)
 		if verified == nil {

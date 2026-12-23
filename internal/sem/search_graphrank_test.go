@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"reflect"
 	"slices"
 	"testing"
@@ -148,7 +147,7 @@ func TestGraphRankPreservesFallback(t *testing.T) {
 	}
 }
 
-// Exercise both engines on the same checkout, with distinct caches. Include
+// Exercise uncached, cold and warm searches on one checkout. Include
 // tied scores and disconnected symbols. Compare the complete result records
 // and ranking diagnostics byte for byte, excluding query latency/cache stats.
 func TestGraphRankSearchParity(t *testing.T) {
@@ -163,46 +162,39 @@ func TestGraphRankSearchParity(t *testing.T) {
 	writeFile(t, repo, "four.go", "package sample\nfunc Worker() int { /* flux vortex */ return 45 }\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-qm", "fixture")
-	engines := []string{"go"}
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		engines = append(engines, "rust")
-	}
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
 			var expected []byte
-			for _, engine := range engines {
-				t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-				options := SearchOptions{Profile: profile, CacheDir: t.TempDir(), IndexAllFiles: true, Ranking: "graph", RankingComponents: true}
-				for _, mode := range []string{"uncached", "cold", "warm"} {
-					options.DisableCache = mode == "uncached"
-					response, err := SearchRepository(t.Context(), repo, "test", "flux vortex", options)
-					if err != nil {
-						t.Fatal(err)
+			options := SearchOptions{Profile: profile, CacheDir: t.TempDir(), IndexAllFiles: true, Ranking: "graph", RankingComponents: true}
+			for _, mode := range []string{"uncached", "cold", "warm"} {
+				options.DisableCache = mode == "uncached"
+				response, err := SearchRepository(t.Context(), repo, "test", "flux vortex", options)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := response.Validate(); err != nil {
+					t.Fatal(err)
+				}
+				d, results := response.Stats.Ranking, response.Results
+				if d == nil || len(results) != 4 || response.Stats.IndexCacheHit != (mode == "warm") {
+					t.Fatalf("%s unexpected response %+v, %d hits", mode, response.Stats, len(results))
+				}
+				if profile == ProfileSyntaxOnly {
+					if d.Fallback != "no_candidate_edges" || results[0].Ranking != nil {
+						t.Fatalf("syntax %+v", d)
 					}
-					if err := response.Validate(); err != nil {
-						t.Fatal(err)
-					}
-					d, results := response.Stats.Ranking, response.Results
-					if d == nil || len(results) != 4 || response.Stats.IndexCacheHit != (mode == "warm") {
-						t.Fatalf("%s %s unexpected response %+v, %d hits", engine, mode, response.Stats, len(results))
-					}
-					if profile == ProfileSyntaxOnly {
-						if d.Fallback != "no_candidate_edges" || results[0].Ranking != nil {
-							t.Fatalf("syntax %+v", d)
-						}
-					} else if d.Fallback != "" || d.Transitions != 4 || results[0].Ranking == nil || results[0].SymbolName != "Callee" || results[1].Score != results[2].Score || results[1].FilePath != "one.go" || results[2].FilePath != "three.go" {
-						t.Fatalf("unexpected graph ranking %+v %+v", d, results)
-					}
-					encoded, err := json.Marshal([]any{d, results})
-					if err != nil {
-						t.Fatal(err)
-					}
-					if expected == nil {
-						expected = encoded
-					}
-					if !bytes.Equal(expected, encoded) {
-						t.Fatalf("%s %s differs: got %s, want %s", engine, mode, encoded, expected)
-					}
+				} else if d.Fallback != "" || d.Transitions != 4 || results[0].Ranking == nil || results[0].SymbolName != "Callee" || results[1].Score != results[2].Score || results[1].FilePath != "one.go" || results[2].FilePath != "three.go" {
+					t.Fatalf("unexpected graph ranking %+v %+v", d, results)
+				}
+				encoded, err := json.Marshal([]any{d, results})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if expected == nil {
+					expected = encoded
+				}
+				if !bytes.Equal(expected, encoded) {
+					t.Fatalf("%s differs: got %s, want %s", mode, encoded, expected)
 				}
 			}
 		})
@@ -210,10 +202,6 @@ func TestGraphRankSearchParity(t *testing.T) {
 }
 
 func TestGraphRankWorkLimitParity(t *testing.T) {
-	engines := []string{"go"}
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") != "" {
-		engines = append(engines, "rust")
-	}
 	repo := t.TempDir()
 	var source bytes.Buffer
 	source.WriteString("package sample\n")
@@ -222,32 +210,18 @@ func TestGraphRankWorkLimitParity(t *testing.T) {
 	}
 	writeFile(t, repo, "large.go", source.String())
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-		var expected []byte
-		for _, engine := range engines {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			opts := SearchOptions{Profile: profile, Worktree: true, DisableCache: true, RankingComponents: true}
-			current, err := SearchRepository(t.Context(), repo, "test", "flux vortex", opts)
-			if err != nil {
-				t.Fatal(err)
-			}
-			opts.Ranking = "graph"
-			got, err := SearchRepository(t.Context(), repo, "test", "flux vortex", opts)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.Stats.Ranking == nil || got.Stats.Ranking.Fallback != "candidate_bound" || len(current.Results) == 0 || !reflect.DeepEqual(got.Results, current.Results) {
-				t.Fatalf("%s %s fallback differs from current: %+v", profile, engine, got.Stats.Ranking)
-			}
-			data, err := json.Marshal([]any{got.Stats.Ranking, got.Results})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if expected == nil {
-				expected = data
-			}
-			if !bytes.Equal(expected, data) {
-				t.Fatalf("%s %s fallback mismatch", profile, engine)
-			}
+		opts := SearchOptions{Profile: profile, Worktree: true, DisableCache: true, RankingComponents: true}
+		current, err := SearchRepository(t.Context(), repo, "test", "flux vortex", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.Ranking = "graph"
+		got, err := SearchRepository(t.Context(), repo, "test", "flux vortex", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Stats.Ranking == nil || got.Stats.Ranking.Fallback != "candidate_bound" || len(current.Results) == 0 || !reflect.DeepEqual(got.Results, current.Results) {
+			t.Fatalf("%s fallback differs from current: %+v", profile, got.Stats.Ranking)
 		}
 	}
 }
@@ -333,48 +307,43 @@ func TestGraphRankPinsThroughDiversity(t *testing.T) {
 }
 
 func TestGraphRankWorktreeParity(t *testing.T) {
-	for _, engine := range overlayEngines() {
-		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			repo := cacheTestRepo(t)
-			write(t, repo, "one.go", "package app\nfunc Caller() int { /* flux vortex */ return Callee() }\n")
-			write(t, repo, "two.go", "package app\nfunc Callee() int { /* flux vortex */ return 42 }\n")
-			ancestorTestCommit(t, repo, "initial")
-			opts := SearchOptions{Worktree: true, Profile: ProfileFull, CacheDir: t.TempDir(), IndexAllFiles: true, Ranking: "graph", RankingComponents: true}
-			if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull}, opts.CacheDir); err != nil {
-				t.Fatal(err)
-			}
-			query := func(options SearchOptions) SearchResponse {
-				t.Helper()
-				response, err := SearchRepository(t.Context(), repo, "test", "flux vortex", options)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return response
-			}
-			for _, edited := range []bool{false, true} {
-				if edited {
-					write(t, repo, "one.go", "package app\nfunc Caller() int { /* flux vortex */ return 1 }\n")
-				}
-				got := query(opts)
-				if !edited && !got.Stats.IndexCacheHit {
-					t.Fatal("unchanged worktree missed committed cache")
-				}
-				if edited && (got.Stats.Overlay == nil || got.Stats.Overlay.FilesReparsed != 1) {
-					t.Fatalf("expected one edited file, got %+v", got.Stats.Overlay)
-				}
-				cold := opts
-				cold.DisableCache = true
-				want := query(cold)
-				if len(got.Results) < 2 || got.Stats.Ranking == nil || !reflect.DeepEqual(got.Stats.Ranking, want.Stats.Ranking) || !reflect.DeepEqual(got.Results, want.Results) {
-					t.Fatalf("edited=%t: cached ranking %+v and results %+v differ from cold ranking %+v and results %+v", edited, got.Stats.Ranking, got.Results, want.Stats.Ranking, want.Results)
-				}
-			}
-			opts.Ranking, opts.RankingComponents = "", false
-			data, err := json.Marshal(query(opts).Stats)
-			if err != nil || !bytes.HasPrefix(data, []byte(`{"worktree_overlay":`)) || bytes.Contains(data, []byte(`"ranking":`)) {
-				t.Fatalf("default worktree stats: %s (%v)", data, err)
-			}
-		})
+	repo := cacheTestRepo(t)
+	write(t, repo, "one.go", "package app\nfunc Caller() int { /* flux vortex */ return Callee() }\n")
+	write(t, repo, "two.go", "package app\nfunc Callee() int { /* flux vortex */ return 42 }\n")
+	ancestorTestCommit(t, repo, "initial")
+	opts := SearchOptions{Worktree: true, Profile: ProfileFull, CacheDir: t.TempDir(), IndexAllFiles: true, Ranking: "graph", RankingComponents: true}
+	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull}, opts.CacheDir); err != nil {
+		t.Fatal(err)
+	}
+	query := func(options SearchOptions) SearchResponse {
+		t.Helper()
+		response, err := SearchRepository(t.Context(), repo, "test", "flux vortex", options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	for _, edited := range []bool{false, true} {
+		if edited {
+			write(t, repo, "one.go", "package app\nfunc Caller() int { /* flux vortex */ return 1 }\n")
+		}
+		got := query(opts)
+		if !edited && !got.Stats.IndexCacheHit {
+			t.Fatal("unchanged worktree missed committed cache")
+		}
+		if edited && (got.Stats.Overlay == nil || got.Stats.Overlay.FilesReparsed != 1) {
+			t.Fatalf("expected one edited file, got %+v", got.Stats.Overlay)
+		}
+		cold := opts
+		cold.DisableCache = true
+		want := query(cold)
+		if len(got.Results) < 2 || got.Stats.Ranking == nil || !reflect.DeepEqual(got.Stats.Ranking, want.Stats.Ranking) || !reflect.DeepEqual(got.Results, want.Results) {
+			t.Fatalf("edited=%t: cached ranking %+v and results %+v differ from cold ranking %+v and results %+v", edited, got.Stats.Ranking, got.Results, want.Stats.Ranking, want.Results)
+		}
+	}
+	opts.Ranking, opts.RankingComponents = "", false
+	data, err := json.Marshal(query(opts).Stats)
+	if err != nil || !bytes.HasPrefix(data, []byte(`{"worktree_overlay":`)) || bytes.Contains(data, []byte(`"ranking":`)) {
+		t.Fatalf("default worktree stats: %s (%v)", data, err)
 	}
 }
