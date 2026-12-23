@@ -299,7 +299,7 @@ impl<'a> Index<'a> {
             if !file.skip {
                 index
                     .declared
-                    .collect(file, inv.scope_timeout.as_ref(), failures);
+                    .collect(file, type_imports, inv.scope_timeout.as_ref(), failures);
             }
             if file.language == "Swift" && !file.skip {
                 let (props, cases) = receivers::swift_annotations(file);
@@ -652,28 +652,39 @@ impl<'a> Index<'a> {
                 }
                 for spelling in names.get(1).unwrap().as_str().split(',').map(str::trim) {
                     let name = last_segment(spelling);
-                    if name.is_empty() || !seen.insert(name) {
+                    let php = file.language == "PHP";
+                    if name.is_empty() || !seen.insert(if php { spelling } else { name }) {
                         continue;
                     }
-                    let lookup =
-                        last_segment(calls.type_imports.lookup_name(file, Some(anchor), spelling));
-                    let candidates = calls
-                        .global
-                        .get(lookup)
-                        .into_iter()
-                        .flatten()
-                        .copied()
-                        .chain(self.other_named.get(lookup).into_iter().flatten().copied())
-                        .filter(|t| {
-                            t.language == anchor.language
-                                && t.id != anchor.id
-                                && t.name == lookup
-                                && (is_type(t) || t.kind == "module")
-                        });
-                    let to = calls
-                        .type_imports
-                        .choose(file, Some(anchor), spelling, None, candidates.clone())
-                        .or_else(|| candidates.min_by_key(|s| s.file_path != file.path));
+                    let to = if php {
+                        calls
+                            .type_imports
+                            .php_trait(file, anchor.source_start_byte, spelling)
+                            .filter(|t| t.id != anchor.id)
+                    } else {
+                        let lookup = last_segment(calls.type_imports.lookup_name(
+                            file,
+                            Some(anchor),
+                            spelling,
+                        ));
+                        let candidates = calls
+                            .global
+                            .get(lookup)
+                            .into_iter()
+                            .flatten()
+                            .copied()
+                            .chain(self.other_named.get(lookup).into_iter().flatten().copied())
+                            .filter(|t| {
+                                t.language == anchor.language
+                                    && t.id != anchor.id
+                                    && t.name == lookup
+                                    && (is_type(t) || t.kind == "module")
+                            });
+                        calls
+                            .type_imports
+                            .choose(file, Some(anchor), spelling, None, candidates.clone())
+                            .or_else(|| candidates.min_by_key(|s| s.file_path != file.path))
+                    };
                     let local = to.is_some_and(|t| t.file_path == file.path);
                     let mut r = Relation {
                         from_id: anchor.id.clone(),

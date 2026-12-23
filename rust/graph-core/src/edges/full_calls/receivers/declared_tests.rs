@@ -2490,3 +2490,163 @@ function other($client: Worker, client: Wrong){ client.hit(); }
         ],
     );
 }
+
+#[test]
+fn php_trait_uses_bind_at_each_declaration() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "good.php",
+                r"<?php namespace Good;
+trait Actual { function hit() {} protected Client $client; }
+class Client { function hit() {} }",
+            ),
+            (
+                "bad.php",
+                r"<?php namespace Bad;
+trait Alias { function hit() {} protected Client $client; }
+trait Actual { function hit() {} }
+class Client { function hit() {} }",
+            ),
+            (
+                "middle.php",
+                r"<?php namespace Middle;
+use Good\{Actual as Alias};
+trait Composite { use /* declaring scope */ ALIAS; }
+trait Left { use namespace\Composite; }
+trait Right { use Composite; }",
+            ),
+            (
+                "owner.php",
+                r"<?php namespace App;
+use Good\Actual as Alias;
+class User { use Alias; }
+namespace More;
+use Middle as Alias;
+class Base { use Alias\Left, Alias\Right; }
+class Qualified { use \Good\Actual; }
+namespace Bad;
+class Local { use Actual; }",
+            ),
+            (
+                "calls.php",
+                r"<?php namespace Client;
+use Bad\Alias;
+class Child extends \More\Base {
+    function property() { $this->client->hit(); }
+}
+function direct(\App\User $u) { $u->hit(); }
+function qualified(\More\Qualified $u) { $u->hit(); }
+function local(\Bad\Local $u) { $u->hit(); }
+function nested(Child $u) { $u->hit(); }",
+            ),
+        ],
+        &[
+            ("direct", "good.php"),
+            ("local", "bad.php"),
+            ("nested", "good.php"),
+            ("property", "good.php"),
+            ("qualified", "good.php"),
+        ],
+    );
+}
+
+#[test]
+fn php_incomplete_trait_compositions_never_guess_a_target() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "bad.php",
+                r"<?php namespace Bad;
+trait Alias { function hit() {} }
+trait Missing { function hit() {} }
+trait Local { function hit() {} }
+trait Impostor { function hit() {} }",
+            ),
+            (
+                "app/dup.php",
+                r"<?php namespace Dup; trait Actual { function hit() {} }",
+            ),
+            (
+                "other/dup.php",
+                r"<?php namespace DUP; trait actual { function hit() {} }",
+            ),
+            (
+                "app/owner.php",
+                r"<?php namespace App;
+use Unknown\Actual as Alias;
+class Absent { use Alias; }
+class Foreign { use Local; }
+class WrongPath { use \Other\Missing; }
+class Impostor { function hit() {} }
+class NotTrait { use Impostor; }
+class Duplicate { use \Dup\Actual; }
+trait CycleA { use CycleB; function hit() {} }
+trait CycleB { use CycleA; }
+class Recursive { use CycleB; }
+trait Known { function hit() {} }
+trait Second { function hit() {} }
+class Conflict { use Known, Second; }
+class Incomplete { use Known, Alias; }
+function one(Absent $v) { $v->hit(); }
+function two(Foreign $v) { $v->hit(); }
+function three(WrongPath $v) { $v->hit(); }
+function four(NotTrait $v) { $v->hit(); }
+function five(Duplicate $v) { $v->hit(); }
+function six(Recursive $v) { $v->hit(); }
+function seven(Conflict $v) { $v->hit(); }
+function eight(Incomplete $v) { $v->hit(); }",
+            ),
+        ],
+        &[],
+    );
+}
+
+#[test]
+fn php_trait_aliases_take_precedence_before_the_next_parent() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "trait.php",
+                r"<?php namespace Good; trait Actual { function hit() {} }",
+            ),
+            (
+                "base.php",
+                r"<?php namespace App; class Base { function hit() {} }",
+            ),
+            (
+                "owners.php",
+                r"<?php namespace App;
+use Good\Actual as Alias;
+class User extends Base { use Alias; }
+class Child extends User {}
+class Own extends User { use Alias; function hit() {} }
+class Plain extends Base {}
+class Missing extends Base { use \Missing\Alias; }",
+            ),
+            (
+                "caller.php",
+                r"<?php namespace App;
+function run(User $u) { $u->hit(); }
+function derived(Child $u) { $u->hit(); }
+function explicit(Own $u) { $u->hit(); }
+function plain(Plain $u) { $u->hit(); }
+function unresolved(Missing $u) { $u->hit(); }
+class Wrapper {
+    protected User $target;
+    function viaProperty() { $this->target->hit(); }
+}",
+            ),
+        ],
+        &[
+            ("derived", "trait.php"),
+            ("explicit", "owners.php"),
+            ("plain", "base.php"),
+            ("run", "trait.php"),
+            ("viaProperty", "trait.php"),
+        ],
+    );
+}

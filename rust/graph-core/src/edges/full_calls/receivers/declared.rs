@@ -30,13 +30,65 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
     python_globals: HashMap<String, Vec<(&'a str, String, String)>>,
     pub(super) properties: HashMap<&'a str, PhpProperties<'a>>,
     constants: HashMap<&'a str, HashSet<String>>,
-    pub(super) traits: HashMap<&'a str, Vec<String>>,
+    // A missing key means no trait use. None means an incomplete composition.
+    traits: HashMap<&'a str, Option<Vec<&'a Symbol>>>,
     late_static: HashSet<&'a str>,
     params: HashMap<&'a str, variables::Types>,
     java_params: HashMap<&'a str, Option<Vec<crate::syntax::java_scopes::Parameter>>>,
 }
 
 impl<'a> Index<'a> {
+    // Follow each bound composition once. A diamond is safe, but a cycle,
+    // unresolved use or oversized graph must not produce a partial winner.
+    pub(super) fn php_traits(&self, owner: &str) -> Option<Vec<&'a Symbol>> {
+        let Some(direct) = self.declared.traits.get(owner) else {
+            return Some(vec![]);
+        };
+        let mut pending = vec![(owner, direct.as_ref()?.iter())];
+        let mut seen = HashSet::new();
+        let mut traits = Vec::new();
+        while let Some((_, children)) = pending.last_mut() {
+            let Some(&t) = children.next() else {
+                pending.pop();
+                continue;
+            };
+            if pending.iter().any(|(id, _)| *id == t.id) {
+                return None;
+            }
+            if seen.insert(t.id.as_str()) {
+                if seen.len() > 32 {
+                    return None;
+                }
+                traits.push(t);
+                if let Some(nested) = self.declared.traits.get(t.id.as_str()) {
+                    pending.push((&t.id, nested.as_ref()?.iter()));
+                }
+            }
+        }
+        Some(traits)
+    }
+
+    // PHP precedence applies at each level: the class overrides its traits,
+    // which override inherited methods. Never fall through a trait conflict.
+    pub(super) fn php_lookup(&self, owner: &str, name: &str) -> Option<(&'a Symbol, bool)> {
+        let mut owner = owner;
+        let direct = |id: &str| self.methods.get(id)?.get(name).copied();
+        for depth in 0..32 {
+            if let Some(method) = direct(owner) {
+                return Some((method, depth > 0));
+            }
+            let mut methods = self
+                .php_traits(owner)?
+                .into_iter()
+                .filter_map(|t| direct(&t.id));
+            if let Some(first) = methods.next() {
+                return methods.next().is_none().then_some((first, depth > 0));
+            }
+            owner = self.parent.get(owner)?;
+        }
+        None
+    }
+
     pub(in crate::edges) fn prepare_js_constructors(
         &mut self,
         file: &'a File,
@@ -112,6 +164,7 @@ impl<'a> Declarations<'a> {
     pub(in crate::edges::full_calls) fn collect(
         &mut self,
         file: &'a File,
+        type_imports: &type_imports::Index<'a>,
         budget: Option<&(u64, String)>,
         failures: &mut Vec<Diagnostic>,
     ) {
@@ -186,13 +239,27 @@ impl<'a> Declarations<'a> {
                     let Some(class) = scopes.classes.get(&s.source_start_byte) else {
                         continue;
                     };
-                    for usage in &class.traits {
-                        if let Some(c) = re!(r"(?i)^\s*use\s+([\w\\,\s]+)[;{]").captures(usage) {
-                            self.traits.entry(&s.id).or_default().extend(
-                                c[1].split(',')
-                                    .map(|t| hierarchy::last_segment(t.trim()).to_owned()),
-                            );
-                        }
+                    if !class.traits.is_empty() {
+                        // Bind each direct use at its own declaration, before
+                        // traversing any class or nested trait from a caller.
+                        let mut direct = Vec::new();
+                        let complete = class.traits.iter().all(|usage| {
+                            let masked = php_mask(usage);
+                            let Some(c) = re!(r"(?i)^\s*use\s+([\w\\,\s]+)[;{]").captures(&masked)
+                            else {
+                                return false;
+                            };
+                            c[1].split(',').all(|name| {
+                                let Some(target) =
+                                    type_imports.php_trait(file, s.source_start_byte, name.trim())
+                                else {
+                                    return false;
+                                };
+                                direct.push(target);
+                                true
+                            })
+                        });
+                        self.traits.insert(&s.id, complete.then_some(direct));
                     }
                     dynamic::php_properties(&class.properties.join("\n"))
                 } else {
@@ -361,55 +428,6 @@ impl<'a> Calls<'a> {
             return None;
         };
         idx.lookup(&class.id, method).map(|(to, _)| to)
-    }
-
-    // Traits can compose other traits. Bound cyclic and ambiguous
-    // graphs and visit a shared trait only once.
-    pub(super) fn php_traits(&self, idx: &Index<'_>, owner: &str) -> Vec<&'a Symbol> {
-        if !idx.declared.traits.contains_key(owner) {
-            return vec![];
-        }
-        let mut pending = vec![owner];
-        let mut seen = HashSet::new();
-        let mut traits = Vec::new();
-        while let Some(id) = pending.pop() {
-            for name in idx.declared.traits.get(id).into_iter().flatten() {
-                let mut matches = self
-                    .named(name)
-                    .filter(|s| s.kind == "trait" && s.language == "PHP");
-                let (Some(t), None) = (matches.next(), matches.next()) else {
-                    continue;
-                };
-                if seen.insert(t.id.as_str()) {
-                    if seen.len() > 32 {
-                        return vec![];
-                    }
-                    pending.push(t.id.as_str());
-                    traits.push(t);
-                }
-            }
-        }
-        traits
-    }
-
-    pub(super) fn trait_method(
-        &self,
-        idx: &Index<'a>,
-        owner: &str,
-        name: &str,
-    ) -> Option<&'a Symbol> {
-        let mut owner = owner;
-        for _ in 0..32 {
-            let mut methods = self
-                .php_traits(idx, owner)
-                .into_iter()
-                .filter_map(|t| idx.lookup(&t.id, name).map(|p| p.0));
-            if let Some(first) = methods.next() {
-                return methods.next().is_none().then_some(first);
-            }
-            owner = idx.parent.get(owner)?;
-        }
-        None
     }
 
     // An associated function, including new, can return any type.
