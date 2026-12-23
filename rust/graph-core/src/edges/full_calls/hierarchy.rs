@@ -660,6 +660,7 @@ impl<'a> Index<'a> {
                         calls
                             .type_imports
                             .php_trait(file, anchor.source_start_byte, spelling)
+                            .or_else(|| None)
                             .filter(|t| t.id != anchor.id)
                     } else {
                         let lookup = last_segment(calls.type_imports.lookup_name(

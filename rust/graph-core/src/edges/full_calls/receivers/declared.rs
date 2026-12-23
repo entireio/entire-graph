@@ -30,8 +30,9 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
     python_globals: HashMap<String, Vec<(&'a str, String, String)>>,
     pub(super) properties: HashMap<&'a str, PhpProperties<'a>>,
     constants: HashMap<&'a str, HashSet<String>>,
-    // A missing key means no trait use. None means an incomplete composition.
+    // Absent vendor traits are skipped. None marks conflicting or malformed uses.
     traits: HashMap<&'a str, Option<Vec<&'a Symbol>>>,
+    php_requirements: HashSet<&'a str>,
     late_static: HashSet<&'a str>,
     params: HashMap<&'a str, variables::Types>,
     java_params: HashMap<&'a str, Option<Vec<crate::syntax::java_scopes::Parameter>>>,
@@ -39,7 +40,7 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
 
 impl<'a> Index<'a> {
     // Follow each bound composition once. A diamond is safe, but a cycle,
-    // unresolved use or oversized graph must not produce a partial winner.
+    // conflicting use or oversized graph must not produce a partial winner.
     pub(super) fn php_traits(&self, owner: &str) -> Option<Vec<&'a Symbol>> {
         let Some(direct) = self.declared.traits.get(owner) else {
             return Some(vec![]);
@@ -80,7 +81,8 @@ impl<'a> Index<'a> {
             let mut methods = self
                 .php_traits(owner)?
                 .into_iter()
-                .filter_map(|t| direct(&t.id));
+                .filter_map(|t| direct(&t.id))
+                .filter(|method| !self.declared.php_requirements.contains(method.id.as_str()));
             if let Some(first) = methods.next() {
                 return methods.next().is_none().then_some((first, depth > 0));
             }
@@ -158,6 +160,27 @@ impl<'a> Index<'a> {
         }
         Some(scopes)
     }
+}
+
+fn php_trait_uses<'a>(
+    imports: &type_imports::Index<'a>,
+    file: &File,
+    owner: &Symbol,
+    uses: &[&str],
+) -> Option<Vec<&'a Symbol>> {
+    let mut direct = Vec::new();
+    for usage in uses {
+        let masked = php_mask(usage);
+        let names = re!(r"(?i)^\s*use\s+([\w\\,\s]+)[;{]").captures(&masked)?;
+        for name in names[1].split(',') {
+            match imports.php_trait(file, owner.source_start_byte, name.trim()) {
+                type_imports::Choice::Bound(target) => direct.push(target),
+                type_imports::Choice::Blocked => return None,
+                type_imports::Choice::Unconstrained => continue,
+            }
+        }
+    }
+    Some(direct)
 }
 
 impl<'a> Declarations<'a> {
@@ -242,24 +265,8 @@ impl<'a> Declarations<'a> {
                     if !class.traits.is_empty() {
                         // Bind each direct use at its own declaration, before
                         // traversing any class or nested trait from a caller.
-                        let mut direct = Vec::new();
-                        let complete = class.traits.iter().all(|usage| {
-                            let masked = php_mask(usage);
-                            let Some(c) = re!(r"(?i)^\s*use\s+([\w\\,\s]+)[;{]").captures(&masked)
-                            else {
-                                return false;
-                            };
-                            c[1].split(',').all(|name| {
-                                let Some(target) =
-                                    type_imports.php_trait(file, s.source_start_byte, name.trim())
-                                else {
-                                    return false;
-                                };
-                                direct.push(target);
-                                true
-                            })
-                        });
-                        self.traits.insert(&s.id, complete.then_some(direct));
+                        self.traits
+                            .insert(&s.id, php_trait_uses(type_imports, file, s, &class.traits));
                     }
                     dynamic::php_properties(&class.properties.join("\n"))
                 } else {
@@ -276,6 +283,11 @@ impl<'a> Declarations<'a> {
             }
             if !matches!(s.kind.as_str(), "method" | "function") {
                 continue;
+            }
+            // A PHP trait method ending in a semicolon requires an
+            // implementation. PHP signatures omit the terminator.
+            if s.kind == "method" && text.trim_end().ends_with(';') {
+                self.php_requirements.insert(&s.id);
             }
             let code = dynamic::php_mask(text);
             if re!(r"\breturn\s+new\s+static\s*[(;]").is_match(&code) {

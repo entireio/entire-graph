@@ -286,19 +286,26 @@ impl<'a> Index<'a> {
     // case. Resolve the full path before consulting case-sensitive leaf
     // indexes, so case variants compete even when one is an exact match.
     pub(super) fn php_type(&self, file: &File, at: usize, spelling: &str) -> Choice<'a> {
-        self.php_target(file, at, spelling, |types| {
+        self.php_target(file, at, spelling, Choice::Blocked, |types| {
             best(&file.path, types.iter().copied())
         })
     }
 
     // A trait use requires one exact declaration. Neither directory proximity
     // nor a workspace-wide short name can resolve a conflicting composition.
-    pub(super) fn php_trait(&self, file: &File, at: usize, spelling: &str) -> Option<&'a Symbol> {
-        self.php_target(file, at, spelling, |types| match types {
-            [ty] if ty.kind == "trait" => Choice::Bound(ty),
-            _ => Choice::Blocked,
-        })
-        .or_else(|| None)
+    // A vendor trait can be absent from the inventory even for an explicit
+    // import. Unconstrained means no indexed provider, never a leaf fallback.
+    pub(super) fn php_trait(&self, file: &File, at: usize, spelling: &str) -> Choice<'a> {
+        self.php_target(
+            file,
+            at,
+            spelling,
+            Choice::Unconstrained,
+            |types| match types {
+                [ty] if ty.kind == "trait" => Choice::Bound(ty),
+                _ => Choice::Blocked,
+            },
+        )
     }
 
     fn php_target(
@@ -306,6 +313,7 @@ impl<'a> Index<'a> {
         file: &File,
         at: usize,
         spelling: &str,
+        missing_explicit: Choice<'a>,
         select: impl FnOnce(&[&'a Symbol]) -> Choice<'a>,
     ) -> Choice<'a> {
         use Choice::*;
@@ -337,7 +345,7 @@ impl<'a> Index<'a> {
         }
         match self.php_types.get(&full) {
             Some(types) => select(types),
-            None if constrained => Blocked,
+            None if constrained => missing_explicit,
             None => Unconstrained,
         }
     }

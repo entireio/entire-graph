@@ -3459,3 +3459,69 @@ fn python_signature_observes_rebinding_of_a_single_import() {
         targets(&edges, "after", kind, "client.py:class:Item");
     }
 }
+
+#[test]
+fn php_mixin_edges_require_an_unambiguous_trait_in_declaration_scope() {
+    let mut files = [
+        (
+            "chosen.php",
+            "PHP",
+            r"<?php namespace Good; trait Actual {}",
+        ),
+        (
+            "unrelated.php",
+            "PHP",
+            r"<?php namespace Other; trait Alias {} trait Missing {}",
+        ),
+        ("one.php", "PHP", r"<?php namespace First; trait Slot {}"),
+        ("two.php", "PHP", r"<?php namespace Second; trait Slot {}"),
+        (
+            "app/local.php",
+            "PHP",
+            r"<?php namespace Dup; trait Ambiguous {}",
+        ),
+        (
+            "remote.php",
+            "PHP",
+            r"<?php namespace DUP; trait AMBIGUOUS {}",
+        ),
+        (
+            "app/user.php",
+            "PHP",
+            r"<?php namespace App;
+use Good\Actual as Alias;
+class User {
+    use Alias;
+    use \First\Slot, \Second\Slot;
+    use \Second\Slot;
+    use Missing;
+    use \Dup\Ambiguous;
+}",
+        ),
+    ];
+    for _ in 0..2 {
+        let edges = fixture(true, &files);
+        let uses: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "INHERITS" && r.from_id.ends_with(":User"))
+            .collect();
+        assert_eq!(uses.len(), 5, "{uses:?}");
+        for (target, kind, detail) in [
+            (":chosen.php:trait:Actual", "symbol", "Alias"),
+            (":one.php:trait:Slot", "symbol", "Slot"),
+            (":two.php:trait:Slot", "symbol", "Slot"),
+            ("external:type:Missing", "external", "Missing"),
+            ("external:type:Ambiguous", "external", "Ambiguous"),
+        ] {
+            let edge = uses
+                .iter()
+                .find(|r| r.to_id.ends_with(target))
+                .unwrap_or_else(|| panic!("missing {target}: {uses:?}"));
+            assert_eq!(edge.target_kind, kind);
+            assert_eq!(edge.evidence[0].kind, "mixin_declaration");
+            assert_eq!(edge.evidence[0].detail, detail);
+            assert_eq!(edge.evidence[0].file_path, "app/user.php");
+        }
+        files.reverse();
+    }
+}

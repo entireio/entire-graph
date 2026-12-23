@@ -2582,13 +2582,14 @@ class Foreign { use Local; }
 class WrongPath { use \Other\Missing; }
 class Impostor { function hit() {} }
 class NotTrait { use Impostor; }
-class Duplicate { use \Dup\Actual; }
+class Fallback { function hit() {} }
+class Duplicate extends Fallback { use \Dup\Actual; }
 trait CycleA { use CycleB; function hit() {} }
 trait CycleB { use CycleA; }
 class Recursive { use CycleB; }
 trait Known { function hit() {} }
 trait Second { function hit() {} }
-class Conflict { use Known, Second; }
+class Conflict extends Fallback { use Known, Second; }
 class Incomplete { use Known, Alias; }
 function one(Absent $v) { $v->hit(); }
 function two(Foreign $v) { $v->hit(); }
@@ -2600,7 +2601,7 @@ function seven(Conflict $v) { $v->hit(); }
 function eight(Incomplete $v) { $v->hit(); }",
             ),
         ],
-        &[],
+        &[("eight", "app/owner.php")],
     );
 }
 
@@ -2646,7 +2647,70 @@ class Wrapper {
             ("explicit", "owners.php"),
             ("plain", "base.php"),
             ("run", "trait.php"),
+            ("unresolved", "base.php"),
             ("viaProperty", "trait.php"),
+        ],
+    );
+}
+
+#[test]
+fn php_vendor_traits_and_requirements_preserve_known_implementations() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "base.php",
+                r"<?php namespace App;
+class BaseModel {
+    protected Worker $worker;
+    function hit() {}
+}",
+            ),
+            (
+                "worker.php",
+                r"<?php namespace App; class Worker { function hit() {} }",
+            ),
+            (
+                "traits.php",
+                r"<?php namespace App;
+trait Requirement { abstract public function hit(); }
+trait Composite { use Requirement, \Vendor\Other; }",
+            ),
+            (
+                "concrete.php",
+                r"<?php namespace App; trait Concrete { function hit() {} }",
+            ),
+            (
+                "unrelated.php",
+                r"<?php namespace Other;
+trait HasFactory { function hit() {} protected Worker $worker; }
+class Worker { function hit() {} }",
+            ),
+            (
+                "user.php",
+                r"<?php namespace App;
+use Vendor\HasFactory;
+class User extends BaseModel { use HasFactory; }
+class Child extends User { function property() { $this->worker->hit(); } }
+class Needs extends BaseModel { use Requirement; }
+class Nested extends BaseModel { use Composite; }
+class Provided extends BaseModel { use Requirement, Concrete; }
+abstract class NoImplementation { use Requirement; }
+function userCall(User $u) { $u->hit(); }
+function childCall(Child $c) { $c->hit(); }
+function requirement(Needs $n) { $n->hit(); }
+function nested(Nested $n) { $n->hit(); }
+function provided(Provided $p) { $p->hit(); }
+function absent(NoImplementation $n) { $n->hit(); }",
+            ),
+        ],
+        &[
+            ("childCall", "base.php"),
+            ("nested", "base.php"),
+            ("property", "worker.php"),
+            ("provided", "concrete.php"),
+            ("requirement", "base.php"),
+            ("userCall", "base.php"),
         ],
     );
 }
