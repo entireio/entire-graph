@@ -221,3 +221,22 @@ func TestNestedGraphNegationRespectsGitInWalk(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedPolicyCannotOverrideCallerExclusion(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "exclude", "hidden/\n")
+	writeFile(t, repo, "hidden/sub/.graphignore", "!keep.go\n")
+	writeFile(t, repo, "hidden/sub/keep.go", "package p\n")
+	writeFile(t, repo, "main.go", "package p\n")
+	check := func(rev string) {
+		t.Helper()
+		got := listedGoFiles(t, repo, rev, sourceOptions{ignoreFiles: []string{"exclude"}})
+		if !slices.Equal(got, []string{"main.go"}) {
+			t.Fatalf("caller exclusion at %q: %v", rev, got)
+		}
+	}
+	check("")
+	head := initializeIgnorePolicyRepo(t, repo)
+	check("")
+	check(head)
+}
