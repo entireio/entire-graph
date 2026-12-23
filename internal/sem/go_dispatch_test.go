@@ -41,6 +41,14 @@ import (
 )
 func DotGroup(item Item){ item.Open() }
 `)
+	writeFile(t, repo, "dispatch/shadow/decl.go", `package shadow
+type Product struct{}
+func (*Product) Work() {}
+func new(any) Product {return Product{}}
+`)
+	writeFile(t, repo, "dispatch/shadow/use.go", `package shadow
+func CustomNew() { p := new(nil); p.Work() }
+`)
 	writeFile(t, repo, "dispatch/worker.go", `package dispatch
 type Runner interface { Run(int) error }
 type Source interface { Item() Primary; Pointer() (p *Primary) }
@@ -107,6 +115,10 @@ func ReturnedPtr() { NewBackup().Run(1) }
 func BadLiteral() { Backup{}.Run(1) }
 func BadReturn() { NewPrimary().Reset() }
 func Local() { x := NewPrimary(); x.Reset() }
+func BuiltinNew() { p := new(Primary); p.Run(1) }
+func BuiltinNewPointer() { new(Primary).Reset() }
+func ShadowedNew(new func(any) Backup) { p := new(nil); p.Run(1) }
+func LocalNewType() { type Primary struct{}; p := new(Primary); p.Run(1) }
 func (h *Holder) Fields() { h.child.worker.Run(1) }
 func ViaField(h Holder) { h.service.Run(1) }
 func Unknown(h Ambiguous) { h.choice.Run(1); h.missing.Unique() }
@@ -216,6 +228,7 @@ func TestGoDispatch(t *testing.T) {
 		"GroupedFactory": "Primary.Run", "NestedFactory": "Primary.Run", "QualifiedFactory": "Primary.Run",
 		"GroupedReceiver": "Primary.Run", "GroupedConversion": "Value.Read",
 		"GroupedPointerConversion": "Primary.Reset", "GroupedGeneric": "Box[T.Grow",
+		"BuiltinNew": "Primary.Run", "BuiltinNewPointer": "Primary.Reset", "CustomNew": "Product.Work",
 		"Local": "Primary.Reset", "Holder.Fields": "Backup.Run",
 		"Many": "Sender.Send", "Qualified": "Primary.Run", "Factory": "Primary.Run",
 	} {

@@ -234,6 +234,19 @@ impl<'a> Index<'a> {
             if let Some(f) = self.lookup(file, typ, true) {
                 file = &f.file_path;
                 typ = self.dispatch.results.get(&f.id)?;
+            } else if let Some(candidate) = &root.new_type {
+                if self.imports.get(file)?.contains_key("new")
+                    || self.dispatch.globals.contains_key(&(
+                        directory(file).into(),
+                        self.dispatch.packages.get(file)?.clone(),
+                        "new".into(),
+                    ))
+                {
+                    return None;
+                }
+                if self.lookup(file, "new", false).is_none() {
+                    typ = candidate;
+                }
             }
         }
         for (i, name) in site

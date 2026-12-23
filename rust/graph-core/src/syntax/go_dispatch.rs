@@ -27,6 +27,7 @@ pub(crate) struct Plan {
 pub(crate) struct Receiver {
     pub root: String,
     pub factory: bool,
+    pub new_type: Option<String>,
     pub global: bool,
     first_multi: bool,
     pub addressable: bool,
@@ -603,11 +604,25 @@ fn expr(mut n: Node, src: &str, bindings: &Scope, depth: usize) -> (Receiver, St
                 if root.is_empty() || bindings.get(&root).is_some() {
                     return Default::default();
                 }
+                // Resolve package-level shadowing after merging all files.
+                let new_type = (root == "new")
+                    .then(|| {
+                        let args = children(n.field(b"arguments")?);
+                        let [arg] = args.as_slice() else { return None };
+                        let name = dispatch_type(*arg, src);
+                        let base = name.split('.').next()?;
+                        (!name.is_empty()
+                            && bindings.get(base).is_none()
+                            && !bindings.shadows(base))
+                        .then(|| format!("*{name}"))
+                    })
+                    .flatten();
                 let detail = format!("{root}()");
                 return (
                     Receiver {
                         root,
                         factory: true,
+                        new_type,
                         ..Default::default()
                     },
                     detail,

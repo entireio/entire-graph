@@ -43,6 +43,7 @@ type goDispatchSite struct {
 }
 type goReceiverPath struct {
 	root                         string
+	newType                      string // candidate pointer type until package declarations are known
 	factory, addressable, global bool
 	firstMulti                   bool   // retain first-result inference without treating the name as global
 	storedAt                     uint16 // bit i marks an addressable local after i selectors
@@ -274,6 +275,7 @@ func (x *goFileImports) indexDispatch(ctx context.Context, workers int, files []
 					}
 					file = g.file
 					site.root, site.factory, site.addressable = g.value.root, g.value.factory, true
+					site.newType = g.value.newType
 				}
 				if to, ok := x.receiverTarget(from, file, site, names, methods); ok && to.ID != from.ID {
 					confidence, reason := 0.77, "method call resolved via Go receiver type"
@@ -341,6 +343,18 @@ func (x *goFileImports) receiverTarget(from SymbolRecord, file string, site goDi
 		fn, ok := lookup(file, typ, true)
 		if ok {
 			file, typ = fn.FilePath, x.dispatch.results[fn.ID]
+		} else if site.newType != "" {
+			// A declaration in a sibling file can shadow the builtin.
+			scope := x.byFile[file]
+			if scope == nil || scope.imports["new"] != "" {
+				return SymbolRecord{}, false
+			}
+			if _, shadow := x.dispatch.globals[scope.packageID]["new"]; shadow {
+				return SymbolRecord{}, false
+			}
+			if _, conversion := lookup(file, "new", false); !conversion {
+				typ = site.newType
+			}
 		}
 		// With no function declaration the next lookup accepts only a
 		// visible named type, i.e. a conversion such as Token(value).
@@ -781,7 +795,15 @@ func goDispatchExpr(expr ast.Expr, scope *goCallScope, depth int) (goReceiverPat
 			}
 		}
 		if _, shadowed := scope.lookup(name); !shadowed && name != "" {
-			return goReceiverPath{root: name, factory: true}, name + "()"
+			p := goReceiverPath{root: name, factory: true}
+			if name == "new" && len(v.Args) == 1 {
+				arg := goDispatchType(v.Args[0])
+				base, _, _ := strings.Cut(arg, ".")
+				if arg != "" && !scope.bound(base) && !scope.shadows(base) {
+					p.newType = "*" + arg
+				}
+			}
+			return p, name + "()"
 		}
 	}
 	return goReceiverPath{}, ""
