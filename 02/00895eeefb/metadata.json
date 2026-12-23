@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "0200895eeefb",
+  "strategy": "manual-commit",
+  "branch": "codex/3470-exit-codes",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "bench/locate/head_to_head.py",
+    "bench/memory/benchmarks/common/entire_client.py",
+    "internal/cli/argnorm.go",
+    "internal/cli/exitcodes.go",
+    "internal/cli/exitcodes_test.go",
+    "internal/cli/root.go",
+    "internal/cli/search.go",
+    "internal/cli/stats.go",
+    "internal/cli/stats_displacement_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/02/00895eeefb/0/metadata.json",
+      "transcript": "/02/00895eeefb/0/full.jsonl",
+      "compact_transcript": "/02/00895eeefb/0/transcript.jsonl",
+      "content_hash": "/02/00895eeefb/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 68,
+    "cache_creation_tokens": 52221,
+    "cache_read_tokens": 10286439,
+    "output_tokens": 26178,
+    "api_call_count": 34
+  },
+  "redaction": {
+    "replacements": 20,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 18,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "1e3d49dcde290c1a43609311135bce6c982c59ae"
+  ]
+}
