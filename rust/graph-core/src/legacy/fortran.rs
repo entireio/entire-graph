@@ -299,6 +299,36 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         });
         return;
     }
+    // A procedure pointer has a runtime target. Its local name must
+    // shadow an unrelated external even after pointer assignment.
+    if let Some(rest) = lower
+        .strip_prefix("procedure")
+        .filter(|s| s.trim_start().starts_with('('))
+    {
+        if let Some((attrs, names)) = after_selector(rest).split_once("::") {
+            let mut visibility = None;
+            let mut pointer = false;
+            for attr in declaration_fields(attrs) {
+                match attr.trim() {
+                    "pointer" => pointer = true,
+                    "public" => visibility = Some(true),
+                    "private" => visibility = Some(false),
+                    _ => {}
+                }
+            }
+            if pointer {
+                declare_objects(
+                    names,
+                    line,
+                    owner,
+                    Some(Binding::ProcedurePointer),
+                    visibility,
+                    src,
+                );
+                return;
+            }
+        }
+    }
     if let Some(c) = re!(r"^(intrinsic|external)(?:\s*::\s*|\s+)([a-z]\w*(?:\s*,\s*[a-z]\w*)*)$")
         .captures(&lower)
     {

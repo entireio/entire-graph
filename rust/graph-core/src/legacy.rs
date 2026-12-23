@@ -31,6 +31,7 @@ pub struct References {
 #[derive(Clone, Copy, Debug)]
 enum Binding {
     Dummy,
+    ProcedurePointer,
     Array,
     Intrinsic,
     External,

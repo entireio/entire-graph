@@ -1527,3 +1527,18 @@ end",
         }
     }
 }
+
+#[test]
+fn fortran_procedure_pointer_shadows_unrelated_external() {
+    let (inv, edges) = graph(&[
+        ("Fortran", "main.f90", "program main\nprocedure(), pointer :: send, copy\nexternal :: actual\nsend => actual\ncopy => send\ncall send()\ncall copy()\ncall actual()\nend program"),
+        ("Fortran", "other.f90", "subroutine send()\nend subroutine\nsubroutine copy()\nend subroutine\nsubroutine actual()\nend subroutine"),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let calls: Vec<_> = edges
+        .iter()
+        .filter(|e| e.kind == "CALLS")
+        .map(|e| &e.to_id)
+        .collect();
+    assert_eq!(calls, [&inv.files[1].symbols[2].id]);
+}

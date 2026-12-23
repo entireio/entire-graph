@@ -198,7 +198,9 @@ fn procedure<'a>(
         .get(&owner)
         .and_then(|scope| scope.get(name))
     {
-        Some(Binding::Array | Binding::Intrinsic | Binding::Dummy) => Some(None),
+        Some(Binding::Array | Binding::Intrinsic | Binding::Dummy | Binding::ProcedurePointer) => {
+            Some(None)
+        }
         Some(Binding::External) => Some(external(name)),
         None => members.get(id)?.get(name).copied(),
     };
