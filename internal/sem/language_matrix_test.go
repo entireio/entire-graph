@@ -140,7 +140,7 @@ var languageMatrix = []languageFixture{
 // language (or to inventory) would otherwise pass its symbol assertions while
 // the language under test is not exercised at all.
 var languageMatrixLanguages = map[string]string{
-	"apex": "Apex",
+	"apex": "Apex", "astro": "Astro", "svelte": "Svelte",
 	"bash": "Bash", "c": "C", "clojure": "Clojure", "clojurescript": "ClojureScript",
 	"cpp": "C++", "csharp": "C#", "cue": "CUE", "dart": "Dart", "elixir": "Elixir",
 	"erlang": "Erlang", "fsharp": "F#", "go": "Go", "groovy": "Groovy", "haskell": "Haskell",
@@ -156,6 +156,10 @@ var languageMatrixLanguages = map[string]string{
 func engineLanguageMatrix() []languageFixture {
 	if RustEngineEnabled() {
 		return append(languageMatrix, languageFixture{
+			dir: "svelte", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},
+		}, languageFixture{
+			dir: "astro", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},
+		}, languageFixture{
 			dir: "verilog", symbols: []string{"module:core", "module:top", "function:increment"},
 			relations: []string{"DEFINES", "CALLS", "CONSTRUCTS", "IMPORTS"},
 		}, languageFixture{
@@ -395,6 +399,8 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		}
 		if !RustEngineEnabled() {
 			if tier.heading == "## Semantic Languages" {
+				delete(documented, "Astro")
+				delete(documented, "Svelte")
 				delete(documented, "Markdown")
 				delete(documented, "Verilog")
 				delete(documented, "SystemVerilog")
@@ -405,6 +411,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				delete(documented, "Liquid")
 				delete(documented, "Solidity")
 			} else {
+				documented["Astro"], documented["Svelte"] = true, true
 				documented["Markdown"] = true
 				documented["Solidity"] = true
 				documented["Blade"], documented["Razor"] = true, true

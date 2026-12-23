@@ -9,14 +9,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// facts. On affected files, independently check the scope tree before
 /// merging diagnostics. Keep raw parser results free of relation metadata.
 pub(crate) fn check_truncation(file: &mut File) {
-    if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue")
-        || !file.failures.iter().any(|d| {
-            matches!(
-                d.code.as_str(),
-                "E_PARSE_DEPTH_EXCEEDED" | "E_PARSE_TIMEOUT"
-            ) || d.detail.contains("AST nesting also exceeded")
-        })
-    {
+    if !matches!(
+        file.language.as_str(),
+        "JavaScript" | "TypeScript" | "Vue" | "Svelte" | "Astro"
+    ) || !file.failures.iter().any(|d| {
+        matches!(
+            d.code.as_str(),
+            "E_PARSE_DEPTH_EXCEEDED" | "E_PARSE_TIMEOUT"
+        ) || d.detail.contains("AST nesting also exceeded")
+    }) {
         return;
     }
     let (code, effect, detail) = match scope_truncated(file) {
@@ -49,7 +50,7 @@ fn scope_truncated(file: &File) -> Option<bool> {
     let mut src = Cow::Borrowed(file.content.as_slice());
     let grammar = unsafe {
         match file.path.rsplit('.').next()?.to_ascii_lowercase().as_str() {
-            "ets" | "ts" | "mts" | "cts" | "vue" => {
+            "ets" | "ts" | "mts" | "cts" | "vue" | "astro" | "svelte" => {
                 src = Cow::Owned(super::mask::typescript(&src, false));
                 tree_sitter_typescript()
             }
@@ -79,6 +80,14 @@ fn scope_truncated(file: &File) -> Option<bool> {
         break;
     }
     Some(false)
+}
+
+type RuntimeImports = Vec<(String, String, String)>;
+
+pub(crate) enum ComponentScript<'a> {
+    Vue(&'a mut VueScript),
+    SvelteModule(&'a mut RuntimeImports),
+    SvelteInstance(&'a RuntimeImports, &'a [&'a crate::model::Symbol]),
 }
 
 #[derive(Default)]
@@ -768,6 +777,22 @@ pub(super) fn binding_names(src: &[u8], pattern: Option<Node>) -> Vec<&str> {
     names.into_iter().map(|(name, _, _)| name).collect()
 }
 
+// Destructured Svelte block aliases follow JS parameter binding rules. In
+// particular, {Card: Alias} binds Alias, not the property name Card.
+pub(crate) fn template_parameters(pattern: &str) -> Vec<String> {
+    let src = format!("function _({pattern}) {{}}");
+    let mut parser = Parser::new(unsafe { tree_sitter_typescript() });
+    let Some(tree) = parser.parse(src.as_bytes()) else {
+        return vec![];
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let params = root.children().first().and_then(|n| n.field(b"parameters"));
+    binding_names(src.as_bytes(), params)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
 fn text(src: &[u8], n: Node) -> &str {
     std::str::from_utf8(n.text(src)).unwrap_or("")
 }
@@ -828,6 +853,21 @@ impl<'a> InlineBindings<'a> {
         let src = source.as_bytes();
         let mut parser = Parser::new(unsafe { tree_sitter_typescript() });
         let tree = parser.parse(&super::mask::typescript(src, false))?;
+        Self::from_tree::<INLINE>(src, tree)
+    }
+
+    pub(crate) fn tsx(source: &'a str) -> Result<Self, &'static str> {
+        // Simple conditional renders have no scope in which to bind a name.
+        if !source.contains(['(', '{']) && !source.contains("=>") {
+            return Ok(Self::default());
+        }
+        let src = source.as_bytes();
+        let mut parser = Parser::new(unsafe { tree_sitter_tsx() });
+        let tree = parser.parse(src).ok_or("E_PARSE_TIMEOUT")?;
+        Self::from_tree::<false>(src, tree).ok_or("E_PARSE_DEPTH_EXCEEDED")
+    }
+
+    fn from_tree<const INLINE: bool>(src: &'a [u8], tree: super::Tree) -> Option<Self> {
         let root = unsafe { ts_tree_root_node(tree.0) };
         let mut scopes = LexicalScopes::collect::<INLINE>(
             root,
@@ -1458,8 +1498,10 @@ impl Scan {
             std::sync::LazyLock::new(|| {
                 regex::bytes::Regex::new(r"(?-u:\b(?:namespace|module)(?:\s|/))").unwrap()
             });
-        matches!(file.language.as_str(), "TypeScript" | "Vue")
-            && DECLARATION.is_match(&file.content)
+        matches!(
+            file.language.as_str(),
+            "TypeScript" | "Vue" | "Svelte" | "Astro"
+        ) && DECLARATION.is_match(&file.content)
     }
 
     // The scope walk and lazily resolved spec exports must see the same
@@ -1488,8 +1530,9 @@ impl Scan {
         let masked = if flow {
             Some(super::flow::mask(src))
         } else {
-            (file.language == "Vue" || (file.language == "TypeScript" && !Self::is_jsx(file)))
-                .then(|| super::mask::typescript(src, false))
+            (matches!(file.language.as_str(), "Vue" | "Svelte" | "Astro")
+                || (file.language == "TypeScript" && !Self::is_jsx(file)))
+            .then(|| super::mask::typescript(src, false))
         };
         parser.parse(masked.as_deref().unwrap_or(src))
     }
@@ -1520,10 +1563,14 @@ impl Scan {
         failures: &mut Vec<crate::model::Diagnostic>,
         mut stores: Option<&mut stores::Stores>,
         mut specs: Option<&mut specs::Specs>,
-        mut vue: Option<&mut VueScript>,
+        script: Option<ComponentScript<'_>>,
     ) -> Option<Self> {
         let src = &file.content;
-        let jsx = Self::is_jsx(file);
+        let (mut vue, svelte) = match script {
+            Some(ComponentScript::Vue(vue)) => (Some(vue), None),
+            other => (None, other),
+        };
+        let jsx = Self::is_jsx(file) || !file.template_tags.is_empty() || svelte.is_some();
         let tree = Self::scope_tree(file, budget, failures)?;
         let root = unsafe { ts_tree_root_node(tree.0) };
         let mut setup = None;
@@ -1574,10 +1621,10 @@ impl Scan {
             calls,
             bare,
             writes,
-            imports,
+            mut imports,
             methods,
             signatures,
-            renders,
+            mut renders,
             ..
         } = LexicalScopes::collect::<false>(
             root,
@@ -1587,6 +1634,38 @@ impl Scan {
             specs.as_deref_mut(),
             jsx,
             request,
+        );
+        // The instance owns the template. Only inherit unambiguous runtime
+        // imports from the module, behind instance declarations and imports.
+        match svelte {
+            Some(ComponentScript::SvelteModule(outer)) => {
+                for (&local, values) in &imports {
+                    if let &[(source, member)] = values.as_slice() {
+                        outer.push((local.to_owned(), source.to_owned(), member.to_owned()));
+                    }
+                }
+            }
+            Some(ComponentScript::SvelteInstance(outer, declarations)) => {
+                // Instance lexical scopes start at -1 (file) or a byte
+                // offset. A module declaration is outside all of them.
+                for symbol in declarations {
+                    let local = symbol.name.as_str();
+                    if !imports.contains_key(local) {
+                        hidden.push((local, Span(-2, src.len()), Some(symbol.source_start_byte)));
+                    }
+                }
+                for (local, source, member) in outer {
+                    imports
+                        .entry(local.as_str())
+                        .or_insert_with(|| vec![(source.as_str(), member.as_str())]);
+                }
+            }
+            _ => {}
+        }
+        renders.extend(
+            file.template_tags
+                .iter()
+                .map(|(pos, line, tag)| (*pos, *line, tag.split('.').collect())),
         );
         let mut result = Self {
             requires,

@@ -173,6 +173,8 @@ pub(crate) fn run() -> io::Result<()> {
             let view = crate::fallback::vue::view(&f.content);
             f.content = view.script;
             f.script_sources = view.sources;
+        } else if !syntax_only && matches!(f.language.as_str(), "Svelte" | "Astro") {
+            crate::fallback::components::view(f).apply(f);
         }
         if !syntax_only {
             if f.language == "Solidity" {

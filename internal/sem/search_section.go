@@ -109,6 +109,19 @@ func InventoryOnlyLanguage(language string) bool {
 	return !((promoted || rustTemplateLanguage(language)) && RustEngineEnabled())
 }
 
+// InventoryOnlyLanguage uses the snapshot's coverage for languages whose
+// semantic support depends on the engine that produced it.
+func (h *SnapshotHeader) InventoryOnlyLanguage(language string) bool {
+	// Other inventory-tier formats such as Dockerfile still emit CONFIGURES
+	// edges, so their tier alone cannot identify a lexical mention.
+	if _, engineSpecific := rustSemanticSupport[language]; engineSpecific || rustTemplateLanguage(language) {
+		if tier := h.LanguageTiers[language]; tier != "" {
+			return tier == "inventory-only"
+		}
+	}
+	return InventoryOnlyLanguage(language)
+}
+
 // searchRelatedSignalPrefix carries WHY a related site is related in the result's signals, so
 // the reason survives every serialization the payload already has instead of needing a field.
 const searchRelatedSignalPrefix = "related:"

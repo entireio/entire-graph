@@ -27,6 +27,7 @@ fn simple(kind: &str, name: &str, sig: &str, start: usize, end: usize, block: &s
     e.fingerprint = crate::syntax::fingerprint(&e, block);
     e
 }
+pub(crate) mod components;
 mod graphql;
 pub(crate) mod markdown;
 pub(crate) mod templates;

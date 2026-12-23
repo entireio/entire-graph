@@ -684,6 +684,19 @@ pub(crate) fn scan_names(
     dart: bool,
     masked: bool,
 ) -> std::collections::BTreeMap<&str, bool> {
+    scan_names_with_sites(content, javascript, dart, masked, None)
+}
+
+// A component's top-level block spans the whole file. Retain the first
+// direct call per name before deduplication for precise script evidence.
+#[cfg(feature = "standalone")]
+pub(crate) fn scan_names_with_sites<'a>(
+    content: &'a str,
+    javascript: bool,
+    dart: bool,
+    masked: bool,
+    mut sites: Option<&mut std::collections::BTreeMap<&'a str, usize>>,
+) -> std::collections::BTreeMap<&'a str, bool> {
     let mut scratch;
     let bytes = if masked {
         content.as_bytes()
@@ -695,8 +708,18 @@ pub(crate) fn scan_names(
     let mut spans = Vec::new();
     bare_calls(bytes, dart, &mut spans);
     let mut names = std::collections::BTreeMap::new();
+    let (mut line, mut pos) = (0, 0);
     for token in spans.drain(..) {
-        names.insert(&content[token.start..token.start + token.size], false);
+        let name = &content[token.start..token.start + token.size];
+        if let Some(lines) = sites.as_deref_mut() {
+            line += content.as_bytes()[pos..token.start]
+                .iter()
+                .filter(|&&c| c == b'\n')
+                .count();
+            pos = token.start;
+            lines.entry(name).or_insert(line);
+        }
+        names.insert(name, false);
     }
     if javascript {
         js_args(bytes, &mut spans);

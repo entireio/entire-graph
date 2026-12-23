@@ -28,6 +28,7 @@ fn parse(file: &File) -> Parsed {
         file.content.as_slice(),
     );
     match l {
+        "Svelte" | "Astro" => fallback::components::parse(file).0,
         "C" | "C++" => Parsed {
             entities: c::extract(s),
             ..Default::default()
@@ -69,7 +70,13 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                         }
                         continue;
                     }
-                    let parsed = if full && matches!(f.language.as_str(), "C" | "C++") {
+                    let parsed = if matches!(f.language.as_str(), "Svelte" | "Astro") {
+                        let (parsed, view) = fallback::components::parse(f);
+                        if !syntax_only {
+                            view.apply(f);
+                        }
+                        parsed
+                    } else if full && matches!(f.language.as_str(), "C" | "C++") {
                         syntax::c_family::classify(f);
                         syntax::c_family::parse(f)
                     } else {

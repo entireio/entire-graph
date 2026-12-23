@@ -15,15 +15,16 @@ competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
 The default Rust engine supports 189 languages and filetypes, including
-46 semantic and 143 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Blade, Markdown, Razor and Solidity move to inventory-only coverage. Go lists
-Arduino and Metal separately and omits Apex, Go Module, Liquid, PowerShell,
-SystemVerilog and Verilog. This leaves 37 semantic and 148 inventory-only
+48 semantic and 141 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, Markdown, Razor, Solidity and Svelte move to inventory-only
+coverage. Go lists Arduino and Metal separately and omits Apex, Go Module,
+Liquid, PowerShell, SystemVerilog and Verilog. This leaves 37 semantic and 148 inventory-only
 languages for the Go engine.
 
 ## Semantic Languages
 
 - Apex
+- Astro
 - Bash
 - Blade
 - C
@@ -61,6 +62,7 @@ languages for the Go engine.
 - SQL
 - Scala
 - Solidity
+- Svelte
 - Swift
 - SystemVerilog
 - TypeScript
@@ -98,8 +100,21 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original
 `.vue` file. An unsupported inline script language produces a partial failure
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
-Template mentions can trigger a warning in `impact` and `neighbors`. They
-do not count as calls.
+Imported components used as opening tags produce `CALLS` edges. The full
+profile includes `render_site` evidence with the tag and source line.
+
+## Astro and Svelte
+
+The [Rust engine](rust-engine.md) parses Astro's leading `---` front matter as TypeScript and
+Svelte's top-level instance and module scripts as JavaScript or TypeScript
+(`lang="ts"`). Svelte instance scripts can use module imports and shadow
+them locally. Nested browser scripts and data blocks such as JSON-LD are
+skipped. Symbols and calls retain the component path and source lines.
+A template tag bound to an imported component produces a `CALLS` edge with
+the same resolution and evidence rules as JSX. Use the explicit `.astro` or
+`.svelte` extension when importing a component. Astro component tags inside
+expressions also count as renders. Other template expressions, style blocks
+and browser-side script tags in Astro are outside this analysis.
 
 ## Verilog and SystemVerilog
 
@@ -232,7 +247,6 @@ The Go engine uses these files only to resolve imports.
 - Agda
 - AppleScript
 - Assembly
-- Astro
 - Augeas
 - AutoHotkey
 - Awk
@@ -344,7 +358,6 @@ The Go engine uses these files only to resolve imports.
 - Stan
 - Starlark
 - Stylus
-- Svelte
 - TOML
 - Tcl
 - TeX
