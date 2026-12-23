@@ -77,7 +77,7 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
     pattern!(SWITCH, r"\bswitch\s*\(\s*[\w$.]+\s*\)\s*\{([^;{}]+)\}");
     pattern!(
         ARM,
-        r"(?:^|,)\s*((?:[\w.<>? ]+|\w*\([\w.,: ]+\)|\[[\w.,: ]+\])\s*=>)"
+        r"^\s*((?:[\w.<>? ]+|\w*\([\w.,: ]+\)|\[[\w.,: ]+\])\s*=>)"
     );
     pattern!(
         CASE,
@@ -118,7 +118,16 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
         (&CASE, true, true),
     ] {
         for c in pat.captures_iter(&code) {
-            if check_fields && !fields_valid(&c[1]) {
+            if check_fields
+                && !fields_valid(
+                    if c[1].starts_with(b"case") && c[1].get(4).is_some_and(u8::is_ascii_whitespace)
+                    {
+                        c[1][4..].trim_ascii()
+                    } else {
+                        &c[1]
+                    },
+                )
+            {
                 continue;
             }
             let span = &mut out[c.get(1).unwrap().range()];
@@ -137,11 +146,35 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
         }
     }
     for c in SWITCH.captures_iter(&code) {
-        if !ARM.is_match(&c[1])
-            || ARM
-                .captures_iter(&c[1])
-                .any(|arm| !fields_valid(arm[1].strip_suffix(b"=>").unwrap().trim_ascii()))
-        {
+        // A top-level comma begins a new arm. Keep commas inside
+        // destructuring patterns, function arguments and lists intact.
+        let mut headers = Vec::new();
+        let mut depth = 0usize;
+        let fields = c[1].trim_ascii_end();
+        let mut offset = 0;
+        let valid = fields
+            .strip_suffix(b",")
+            .unwrap_or(fields)
+            .split(|b| {
+                match b {
+                    b'(' | b'[' => depth += 1,
+                    b')' | b']' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                depth == 0 && *b == b','
+            })
+            .all(|arm| {
+                let Some(header) = ARM.captures(arm).and_then(|m| m.get(1)) else {
+                    return false;
+                };
+                if !fields_valid(header.as_bytes().strip_suffix(b"=>").unwrap().trim_ascii()) {
+                    return false;
+                }
+                headers.push(offset + header.start()..offset + header.end());
+                offset += arm.len() + 1;
+                true
+            });
+        if !valid {
             continue;
         }
         let start = c.get(0).unwrap().start();
@@ -149,8 +182,8 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
         blank(&mut out[start..body.start()]);
         out[start] = b'[';
         out[body.end()] = b']';
-        for arm in ARM.captures_iter(&c[1]) {
-            blank(&mut out[body.range()][arm.get(1).unwrap().range()]);
+        for header in headers {
+            blank(&mut out[body.range()][header]);
         }
     }
 }

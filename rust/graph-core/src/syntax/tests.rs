@@ -385,6 +385,8 @@ fn valid_syntax_keeps_declarations() {
         ("Dart", "(int x, Map<String, int> y) values() => (1, data);", &["values"]),
         ("Dart", "(int, int) pair(int x) => (x, x);", &["pair"]),
         ("Dart", "void f() { final (a,b) = pair(1); print(a); }", &["f"]),
+        ("Dart", "void f(Object x) { if (x case int n) { print(n); } }", &["f"]),
+        ("Dart", "Object f(Object x) => switch (x) { int n => g(n, 2), _ => 0 };", &["f"]),
         ("Dart", "void f(Object x) { if (x case [int a, int b]) { print(a); } }", &["f"]),
         ("Dart", "String show(Object x) => switch (x) { int n => '$n', _ => '?' };", &["show"]),
         ("C#", "class extension { extension(string s) { if (s != null) { } } }", &["extension"]),
@@ -394,6 +396,7 @@ fn valid_syntax_keeps_declarations() {
         ("C", "struct Bits { unsigned a:3; unsigned :2; unsigned :0; unsigned b:4; };", &["Bits","Bits.a","Bits.b"]),
         ("C++", "#define REGISTER(x) int x;\nREGISTER(value)\nint after() { return 1; }", &["REGISTER","after"]),
         ("SQL", "CREATE PROCEDURE [dbo].[GetOne] @Id INT AS BEGIN SET NOCOUNT ON; SELECT * FROM [dbo].[Foo] WHERE id = @Id; END;\nGO\n", &["dbo.GetOne"]),
+        ("SQL", r#"CREATE TABLE "[orders]" (id INT);"#, &["[orders]"]),
         ("SQL", "CREATE PROC [dbo].[Rank] AS BEGIN SELECT 1; END\nGO", &["dbo.Rank"]),
         ("SQL", "CREATE PROC [dbo].[Read] AS SELECT 1\nGO\n", &["dbo.Read"]),
         ("SQL", "CREATE PACKAGE p AS PROCEDURE f(x IN NUMBER, y IN OUT VARCHAR2); END p;", &["p","p.f"]),
@@ -443,6 +446,10 @@ fn valid_syntax_does_not_hide_invalid_neighbors() {
         (
             "Dart",
             "Object f(Object x) => switch (x) { int n m => 1, _ => 0 };",
+        ),
+        (
+            "Dart",
+            "Object f(Object x) => switch (x) { int n => 1, 2, _ => 0 };",
         ),
         ("Dart", "extension type Id(int value) { int get next => ; }"),
         ("Dart", "(int,int) pair() => (1, 2 +);"),

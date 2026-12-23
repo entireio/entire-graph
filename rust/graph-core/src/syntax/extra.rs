@@ -442,14 +442,13 @@ fn sql_declaration(n: Node, src: &[u8]) -> Option<(Kind, Vec<u8>)> {
         _ => return None,
     };
     let identifier = |c: Node| {
-        let text = std::str::from_utf8(c.text(src))
-            .ok()?
-            .trim()
-            .trim_matches(['"', 96 as char]);
-        let text = text
-            .strip_prefix('[')
-            .and_then(|s| s.strip_suffix(']'))
-            .unwrap_or(text);
+        let raw = std::str::from_utf8(c.text(src)).ok()?.trim();
+        // A bracket inside a quoted PostgreSQL identifier is literal.
+        // Remove just the matching delimiter pair from the source token.
+        let text = match raw.as_bytes() {
+            [b'[', .., b']'] | [b'"', .., b'"'] | [96, .., 96] => &raw[1..raw.len() - 1],
+            _ => raw,
+        };
         (matches!(c.ty(), b"identifier" | b"literal") && !text.is_empty())
             .then_some(text.as_bytes())
     };
