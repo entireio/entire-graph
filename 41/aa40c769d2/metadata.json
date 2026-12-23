@@ -1,0 +1,49 @@
+{
+  "cli_version": "main-3a67cc77",
+  "checkpoint_id": "41aa40c769d2",
+  "strategy": "manual-commit",
+  "branch": "codex/3516-header-parsing-rust-tests",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/41/aa40c769d2/0/metadata.json",
+      "transcript": "/41/aa40c769d2/0/full.jsonl",
+      "compact_transcript": "/41/aa40c769d2/0/transcript.jsonl",
+      "content_hash": "/41/aa40c769d2/0/content_hash.txt",
+      "prompt": "/41/aa40c769d2/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 39837,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 12784176,
+    "output_tokens": 9100,
+    "api_call_count": 79,
+    "subagent_tokens": {
+      "input_tokens": 162180,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 5078319,
+      "output_tokens": 4876,
+      "api_call_count": 32
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 315,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 335,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "9f5bbddc2864467fae0e9a0a9c31b2741c7d6c4f"
+  ]
+}

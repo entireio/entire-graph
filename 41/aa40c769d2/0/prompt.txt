@@ -1,0 +1,35 @@
+# AGENTS.md instructions
+
+<INSTRUCTIONS>
+# Working preferences
+
+- Delegate substantive implementation, investigation, code review, and merge work to subagents by default when subagents are available. Start delegation proactively; do not wait for the user to repeat this preference.
+- The primary agent coordinates tasks, verifies results, and communicates progress. Follow later explicit user overrides.
+- If subagents are unavailable, say so clearly and use the available tools. Never claim a subagent is working unless one is actually running.
+</INSTRUCTIONS>
+
+---
+
+<environment_context>
+  <cwd>/Users/thomi/.codex/worktrees/e9d2/dismon</cwd>
+  <shell>zsh</shell>
+  <filesystem><workspace_roots><root>/Users/thomi/.codex/worktrees/e9d2/dismon</root><root>/Users/thomi/.codex/visualizations/2026/12/23/01a2a34e-2d7a-7f30-b5f6-ca8413e6d87f</root></workspace_roots><permission_profile type="disabled"><file_system type="unrestricted" /></permission_profile></filesystem>
+</environment_context>
+
+---
+
+Understand what entire-graph does.
+
+---
+
+Create a planning trail in entire-graph for the parsing errors and the Rust unit test error.
+
+---
+
+Implement the fixes in entire-graph for [https://entire.com/gh/entireio/-/trails/3516](https://entire.com/gh/entireio/-/trails/3516) in a sub agent and verify them against dismon. Attach the sub agent's log to the trail.
+
+---
+
+<send_user_message_question_reply>
+[{"questionItemId":"[\"request_user_input_async\",\"call_3838c0fcb8fa47a080fc7eab1acb18df\",0]","question":"Should I publish the implementation branch and link it to the trail? The repository’s push hook also syncs pending Entire checkpoints. I’ll attach the subagents’ work logs either way.","answer":"Push the branch and link it to the trail"}]
+</send_user_message_question_reply>
