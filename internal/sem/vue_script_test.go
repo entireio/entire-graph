@@ -225,6 +225,12 @@ export function both(value) { { function run() {} run(value) } run(value) }`)
 func TestVueScriptScopedAliases(t *testing.T) {
 	repo := t.TempDir()
 	files := map[string]string{
+		"alias.ts": `import { remote as storeData } from './lib'
+export function shadowAlias(storeData: () => void) { storeData() }
+export function useAlias() { storeData() }`,
+		"named.js": `import { remote } from './lib'
+export function shadowNamed(remote) { remote() }
+export function useNamed() { remote() }`,
 		"merged.ts": `import { remote as run } from './lib'
 namespace N {
   export function run() {}
@@ -272,6 +278,8 @@ function shadow(Task) { new Task() }`,
 			}
 			if profile != ProfileSyntaxOnly {
 				want := []string{
+					"alias.ts#function.useAlias CALLS lib.js#function.remote",
+					"named.js#function.useNamed CALLS lib.js#function.remote",
 					"method.js#method.run CALLS lib.js#function.remote",
 					"merged.ts#function.work CALLS merged.ts#function.run",
 					"merged.ts#function.work CALLS merged.ts#function.more",

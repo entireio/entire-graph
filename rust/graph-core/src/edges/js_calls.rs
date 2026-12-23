@@ -3,22 +3,19 @@ use crate::syntax::js_scopes::Scan;
 
 pub(super) type Scans<'a> = HashMap<&'a str, Scan>;
 
-// Ordinary local calls use the existing fast resolver. Only a local
-// declaration colliding with an import or a suppressed builtin needs a
-// call-site check against the lexical bindings.
-pub(super) fn collisions<'a>(file: &'a File, bindings: &imports::Bindings) -> HashSet<&'a str> {
+// Parameters and other bindings can shadow an imported local name even
+// when there is no same-named callable symbol in this file.
+pub(super) fn collisions<'a>(file: &'a File, bindings: &'a imports::Bindings) -> HashSet<&'a str> {
     if !js(&file.language) {
         return HashSet::new();
     }
     file.symbols
         .iter()
         .filter(|s| {
-            ((s.kind == "function" || is_type(s)) && bindings.contains_key(&s.name))
-                || (s.kind == "function"
-                    && !s.local
-                    && resolver::ignored_call(s.name.as_bytes(), false))
+            s.kind == "function" && !s.local && resolver::ignored_call(s.name.as_bytes(), false)
         })
         .map(|s| s.name.as_str())
+        .chain(bindings.keys().map(String::as_str))
         .collect()
 }
 

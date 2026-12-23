@@ -1291,9 +1291,9 @@ func (u *jsScopedUse) at(offsets []int) *jsScopedUse {
 
 type jsScopedUses map[string]map[string]*jsScopedUse
 
-// Only declarations colliding with an import or a filtered builtin need
-// per-site resolution. Compute this set before the walk so ordinary calls
-// and arguments never enter the scope state.
+// Track imported local names and declarations matching filtered builtins.
+// Parameters and other bindings can shadow an import even when there is
+// no same-named callable symbol in this file.
 type jsCallCollisions struct {
 	scopes  map[string][]jsBindingScope
 	byStart map[int]*SymbolRecord
@@ -1301,6 +1301,12 @@ type jsCallCollisions struct {
 
 func newJSCallCollisions(symbols []SymbolRecord, imports map[string][]string) jsCallCollisions {
 	var c jsCallCollisions
+	if len(imports) > 0 {
+		c.scopes = make(map[string][]jsBindingScope, len(imports))
+		for name := range imports {
+			c.scopes[name] = nil
+		}
+	}
 	for i := range symbols {
 		symbol := &symbols[i]
 		if symbol.Kind != "function" && !typeLikeKind(symbol.Kind) {
@@ -1309,6 +1315,8 @@ func newJSCallCollisions(symbols []SymbolRecord, imports map[string][]string) js
 		if len(imports[symbol.Name]) > 0 || (symbol.Kind == "function" && !symbol.Local && callNameIgnored("", 0, symbol.Name, symbol.Language)) {
 			if c.scopes == nil {
 				c.scopes = map[string][]jsBindingScope{}
+			}
+			if c.byStart == nil {
 				c.byStart = map[int]*SymbolRecord{}
 			}
 			c.scopes[symbol.Name] = nil
