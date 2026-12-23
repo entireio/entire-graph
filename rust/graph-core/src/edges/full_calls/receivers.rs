@@ -237,6 +237,52 @@ impl<'a> Calls<'a> {
         );
         (choice, candidates)
     }
+    // The bare-call scanner excludes names after a dot. Resolve a qualified
+    // new expression as a type path, never as a call to its final identifier.
+    pub(super) fn java_qualified_constructors(
+        &self,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+        full: bool,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        if !block.contains("new") || !block.contains('.') {
+            return;
+        }
+        let masked = resolver::masked(block);
+        let mut seen = HashSet::new();
+        for cap in re!(r"\bnew\s+((?:[\w$]+\s*\.\s*)+[\w$]+)\s*(?:<[^;{}()]*>\s*)?\(")
+            .captures_iter(&masked)
+        {
+            let site = offset + cap.get(1).unwrap().start();
+            // Java call blocks span whole lines, including adjacent methods.
+            if !(from.source_start_byte..from.source_end_byte).contains(&site) {
+                continue;
+            }
+            let name: String = cap[1].split_whitespace().collect();
+            let (choice, _) = self.receiver_types(self.source, from, &name);
+            choice.emit_constructor(|to, confidence, reason, resolution| {
+                if !seen.insert(&to.id) {
+                    return;
+                }
+                let mut edge = resolved_call(from, to, confidence, reason, "module", resolution);
+                edge.kind = "CONSTRUCTS".into();
+                if full {
+                    let line = self.line_starts.partition_point(|&start| start <= site);
+                    edge.evidence.push(Evidence::new(
+                        "call_site",
+                        &from.file_path,
+                        line,
+                        line,
+                        &cap[1],
+                    ));
+                }
+                emit(edge);
+            });
+        }
+    }
+
     fn nearest(
         &self,
         idx: &Index<'_>,

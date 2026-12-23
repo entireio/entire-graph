@@ -1378,6 +1378,76 @@ fn both_orders(files: &[(&str, &str, &str)], mut check: impl FnMut(&[(&str, &str
 }
 
 #[test]
+fn java_qualified_constructors_follow_the_owner_path() {
+    both_orders(
+        &[
+            (
+                "Group.java",
+                "Java",
+                "package good; public class Group { public static class Item<T> { public Item(){} } }",
+            ),
+            (
+                "Other.java",
+                "Java",
+                "package other; class Group { static class Item {} }",
+            ),
+            ("Item.java", "Java", "package app; class Item {}"),
+            (
+                "Use.java",
+                "Java",
+                r#"package app;
+import good.Group;
+class Use {
+    void nested() { new Group.Item(); } void neighbor() {}
+    void spaced() { new Group . Item<String>(); }
+    void absolute() { new other.Group.Item(); }
+    void missing() { new missing.Group.Item(); }
+    void unrelated() {
+        String ignored = "new Group.Item()";
+        /* new other.Group.Item(); */
+        Group.Item();
+    }
+}"#,
+            ),
+        ],
+        |files| {
+            for full in [false, true] {
+                let edges = fixture(full, files);
+                let mut hits = Vec::new();
+                for edge in edges
+                    .iter()
+                    .filter(|e| e.kind == "CONSTRUCTS" && e.from_id.contains("Use.java:"))
+                {
+                    assert_eq!(edge.resolution, "import_resolved");
+                    let caller = edge.from_id.rsplit('.').next().unwrap();
+                    let target = edge.to_id.rsplit('/').next().unwrap();
+                    if full {
+                        let site = &edge.evidence[0];
+                        assert_eq!(site.kind, "call_site");
+                        assert_eq!(site.file_path, "Use.java");
+                        let (line, text) = match caller {
+                            "nested" => (4, "Group.Item"),
+                            "spaced" => (5, "Group . Item"),
+                            "absolute" => (6, "other.Group.Item"),
+                            _ => panic!("unexpected constructor {edge:?}"),
+                        };
+                        assert_eq!(site.start_line, line);
+                        assert_eq!(site.detail, text);
+                    }
+                    hits.push((caller, target));
+                }
+                hits.sort_unstable();
+                assert_eq!(hits, [
+                    ("absolute", "Other.java:class:Item"),
+                    ("nested", "Group.java:class:Item"),
+                    ("spaced", "Group.java:class:Item"),
+                ]);
+            }
+        },
+    );
+}
+
+#[test]
 fn csharp_qualified_types_resolve_fsharp_namespaces() {
     let item = (
         "Item.fs",

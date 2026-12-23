@@ -117,6 +117,9 @@ impl Calls<'_> {
         if from.is_none() && self.source.language == "Python" && !self.bindings.is_empty() {
             self.dotted(None, &python::mask(block), emit);
         }
+        if let Some(owner) = from.filter(|_| self.source.language == "Java") {
+            self.java_qualified_constructors(owner, block, offset, index.is_some(), emit);
+        }
         let Some(index) = index else {
             return self.scan(from, block, emit);
         };
