@@ -1243,3 +1243,53 @@ fn fortran_common_block_array_declarators_are_not_calls() {
         assert!(edges.is_empty(), "{statement}: {edges:?}");
     }
 }
+
+#[test]
+fn missing_program_id_name_never_adopts_a_heading() {
+    for heading in [
+        "AUTHOR.",
+        "ENVIRONMENT DIVISION.",
+        "PROCEDURE DIVISION.",
+        "DATA DIVISION.",
+        "WORKING-STORAGE SECTION.",
+    ] {
+        let source = format!("PROGRAM-ID.\n{heading}");
+        let (inv, _) = graph(&[("COBOL", "bad.cbl", &source)]);
+        assert!(inv.files[0].symbols.is_empty(), "{heading}");
+        assert_eq!(inv.failures.len(), 1, "{heading}");
+    }
+    let (inv, _) = graph(&[("COBOL", "good.cbl", "PROGRAM-ID.\nVALID-NAME.")]);
+    assert!(inv.failures.is_empty());
+    assert_eq!(inv.files[0].symbols[0].name, "VALID-NAME");
+}
+
+#[test]
+fn fixed_form_continuation_joins_names_and_literals() {
+    let (inv, edges) = graph(&[
+        ("COBOL", "app.cob", "       PROGRAM-ID. AP\n      -    P.\n       PROCEDURE DIVISION.\n       PERFORM FIRST-\n      -    PARA.\n       FIRST-PARA.\n       CALL 'CHE\n      * comment\n      -    'CKER'."),
+        ("COBOL", "worker.cob", "000100 PROGRAM-\n000200-ID. CHECKER."),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let app = &inv.files[0].symbols;
+    assert_eq!(app[0].name, "APP");
+    assert_eq!(app[1].name, "FIRST-PARA");
+    assert_eq!(edges.len(), 2, "{edges:?}");
+    assert_eq!(edges[0].to_id, app[1].id);
+    assert_eq!(edges[0].evidence[0].start_line, 4);
+    assert_eq!(edges[1].to_id, inv.files[1].symbols[0].id);
+    assert_eq!(edges[1].evidence[0].start_line, 7);
+}
+
+#[test]
+fn slash_initializers_keep_the_array_name() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "unit.f90",
+            "program p\ninteger, dimension(4) :: values /1,2,3,4/\nprint *, values(1)\nend",
+        ),
+        ("Fortran", "other.f90", "integer function values(i)\nend"),
+    ]);
+    assert!(inv.failures.is_empty());
+    assert!(edges.is_empty(), "{edges:?}");
+}

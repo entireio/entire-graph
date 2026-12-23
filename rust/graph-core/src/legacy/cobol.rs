@@ -24,6 +24,47 @@ fn code<'a>(line: &'a str, fixed: &mut bool) -> &'a str {
     text
 }
 
+// Fixed-form '-' joins a word or literal across physical lines. A
+// continued literal repeats its delimiter at the start of the next line.
+// Keep the line of the original statement for evidence.
+fn logical_lines<'a>(
+    lines: &[&'a str],
+    mut fixed: bool,
+) -> Vec<(usize, std::borrow::Cow<'a, str>)> {
+    use std::borrow::Cow;
+    let mut result: Vec<(usize, Cow<'a, str>)> = Vec::new();
+    let mut quote = None;
+    for (i, line) in lines.iter().enumerate() {
+        let continuation = fixed
+            && line.as_bytes().get(6) == Some(&b'-')
+            && line[..6].bytes().all(|b| b == b' ' || b.is_ascii_digit());
+        let mut text = code(line, &mut fixed).trim_end();
+        if text.is_empty() {
+            continue;
+        }
+        if continuation && !result.is_empty() {
+            text = text.trim_start();
+            if let Some(delimiter) = quote {
+                text = text.strip_prefix(delimiter).unwrap_or(text);
+            }
+            result.last_mut().unwrap().1.to_mut().push_str(text);
+        } else {
+            result.push((i + 1, Cow::Borrowed(text)));
+            quote = None;
+        }
+        if fixed {
+            for c in text.chars() {
+                if quote == Some(c) {
+                    quote = None;
+                } else if quote.is_none() && matches!(c, '\'' | '"') {
+                    quote = Some(c);
+                }
+            }
+        }
+    }
+    result
+}
+
 fn label(word: &str) -> bool {
     !matches!(
         word,
@@ -53,7 +94,12 @@ fn label(word: &str) -> bool {
 }
 
 pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
-    let mut fixed = lines.iter().any(|line| {
+    let fixed = lines.iter().any(|line| {
+        if line.as_bytes().get(6) == Some(&b'-')
+            && line[..6].bytes().all(|b| b == b' ' || b.is_ascii_digit())
+        {
+            return true;
+        }
         // A blank sequence area with a separated identification
         // field in columns 73–80 is another fixed-format convention.
         // Require code before the padding, so late free-form statements
@@ -86,15 +132,15 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     }
     // A period ends the sentence, not a line break. Keep each token's line
     // so multiline calls have evidence at the verb, not at its operand.
-    let mut tokens = lines
+    let logical = logical_lines(lines, fixed);
+    let mut tokens = logical
         .iter()
-        .enumerate()
         .flat_map(|(i, line)| {
             re!(r#"\*>.*|'(?:''|[^'])*'|"(?:""|[^"])*"|[0-9]*\.[0-9]+|[A-Za-z0-9_-]+|\."#)
-                .find_iter(code(line, &mut fixed))
+                .find_iter(line)
                 .map(|m| m.as_str())
                 .take_while(|s| !s.starts_with("*>"))
-                .map(move |text| (text, i + 1))
+                .map(move |text| (text, *i))
         })
         .peekable();
     let mut sentence = Vec::new();
@@ -118,7 +164,22 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
         let end = sentence.last().unwrap().1;
         let signature = || lines[start - 1..end].join(" ");
         if head.eq_ignore_ascii_case("program-id") {
-            if word(1).is_empty() || word(1) == "." {
+            // A missing program name must not consume the next paragraph
+            // or division heading as a declaration.
+            if matches!(
+                word(1).to_ascii_lowercase().as_str(),
+                "" | "."
+                    | "author"
+                    | "installation"
+                    | "date-written"
+                    | "date-compiled"
+                    | "security"
+                    | "remarks"
+                    | "program-id"
+                    | "division"
+            ) || word(2).eq_ignore_ascii_case("division")
+                || word(2).eq_ignore_ascii_case("section")
+            {
                 src.error.get_or_insert(start);
                 continue;
             }
