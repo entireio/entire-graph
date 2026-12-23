@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Bg2x64mg9mS2bTzonUwNa4",
+  "agent_id": "a9a404407bc064863",
+  "subagent_type": "general-purpose",
+  "task_description": "Preflight checks for trails",
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 95970,
+    "cache_read_tokens": 975792,
+    "output_tokens": 9583,
+    "api_call_count": 13
+  },
+  "started_at": "2026-12-23T06:37:36.521927-08:00",
+  "completed_at": "2026-12-23T06:42:24.483047-08:00"
+}
