@@ -100,7 +100,15 @@ func TestComponentCapabilitiesFollowSelectedEngine(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", t.TempDir())
 	caps := Capabilities()
+	for _, lang := range []string{"Vue", "Verilog", "Solidity"} {
+		if RustComponentLanguage(lang) {
+			t.Fatalf("%s must not use Rust component mention filtering", lang)
+		}
+	}
 	for _, lang := range []string{"Svelte", "Astro"} {
+		if !RustComponentLanguage(lang) {
+			t.Fatalf("%s missing from Rust component mention filtering", lang)
+		}
 		if slices.Contains(caps.InventoryOnlyLanguages, lang) || !slices.Contains(caps.SemanticLanguages, lang) {
 			t.Fatal(lang)
 		}
