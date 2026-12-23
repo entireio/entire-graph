@@ -439,15 +439,19 @@ impl<'a> Calls<'a> {
                     owner = parent;
                 }
             }
-            if resolved.is_none() && protocol && from.language == "Swift" {
-                let mut candidates = self.named(call.method).filter(|s| s.kind == "method");
+            if protocol && from.language == "Swift" && resolved.is_none_or(|(s, _)| s.bodyless) {
+                let mut candidates = self
+                    .named(call.method)
+                    .filter(|s| s.language == "Swift" && s.kind == "method" && !s.bodyless);
                 if let (Some(to), None) = (candidates.next(), candidates.next()) {
                     if to.id != from.id {
                         emit(call.call(from,to,confidence.min(0.7),"protocol-typed receiver call resolved to the unique implementing method","name_only"));
                         call.resolved = true;
+                        continue;
                     }
                 }
-                continue;
+                // Without a unique implementation, retain the protocol
+                // requirement itself when one was declared.
             }
             if resolved.is_none() && from.language == "Ruby" && call.method == "new" {
                 resolved = idx.lookup(container, "initialize");

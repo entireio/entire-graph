@@ -75,6 +75,7 @@ func TestEngineSelection(t *testing.T) {
 			slices.Contains(caps.SupportedFileExtensions, ".mdx") != wantRust ||
 			slices.Contains(caps.SemanticLanguages, "Markdown") != wantRust ||
 			slices.Contains(caps.InventoryOnlyLanguages, "Markdown") == wantRust ||
+			slices.Contains(caps.RelationSupportByLanguage["Kotlin"], "INHERITS") != wantRust ||
 			slices.Contains(caps.RelationSupportByLanguage["Markdown"], "X-ENTIRE:REFERENCES") != wantRust ||
 			caps.OptionalLocalOnlyFeatures["rust_markdown_section_identities"] != wantRust {
 			t.Errorf("engine %q companion %q: expected Rust routing enabled=%t", test.engine, test.binary, wantRust)
