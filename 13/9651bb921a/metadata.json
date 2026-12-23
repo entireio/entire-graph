@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "139651bb921a",
+  "strategy": "manual-commit",
+  "branch": "codex/3428-markdown-links",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/companion_install_test.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/rust_provider_test.go",
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "internal/sem/testdata/rust-provider.ndjson.golden",
+    "internal/sem/testdata/rust-streams.golden",
+    "internal/sem/testdata/rust-vue-helpdesk.ndjson.golden"
+  ],
+  "sessions": [
+    {
+      "metadata": "/13/9651bb921a/0/metadata.json",
+      "transcript": "/13/9651bb921a/0/full.jsonl",
+      "compact_transcript": "/13/9651bb921a/0/transcript.jsonl",
+      "content_hash": "/13/9651bb921a/0/content_hash.txt",
+      "prompt": "/13/9651bb921a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1356,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 231494,
+    "output_tokens": 652,
+    "api_call_count": 1
+  },
+  "redaction": {
+    "replacements": 434,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 402,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
