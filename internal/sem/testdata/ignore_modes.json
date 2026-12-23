@@ -1,5 +1,11 @@
 [
   {
+    "name": "deep vendor opt-in",
+    "policies": {"vendor/sub/.graphignore": "!mine.go\n"},
+    "files": ["vendor/sub/mine.go", "vendor/sub/theirs.go", "vendor/other/mine.go"],
+    "want": ["vendor/sub/mine.go"]
+  },
+  {
     "name": "descendant policy reopens a child",
     "policies": {".graphignore": "hidden/\n", "hidden/sub/.graphignore": "!keep.go\n"},
     "files": ["hidden/sub/keep.go", "hidden/keep.go", "hidden/sub/drop.go"],

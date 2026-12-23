@@ -190,3 +190,34 @@ func TestIgnoreIndexedAncestorPrecedence(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedPolicySweepChargedOnce(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "hidden/a/b/c/.graphignore", "!keep.go\n")
+	g := newGitDirExcluder(t.Context(), repo)
+	if !g.observePrunedSubtree("hidden") {
+		t.Fatal("missed deeper policy")
+	}
+	dirs, entries := g.sweepDirectories, g.directoryEntriesRead
+	if !g.observePrunedSubtree("hidden/a") || !g.observePrunedSubtree("hidden/a/b") || g.observePrunedSubtree("hidden/a/b/c") {
+		t.Fatal("wrong cached policy scope")
+	}
+	if dirs != g.sweepDirectories || entries != g.directoryEntriesRead {
+		t.Fatal("charged a second sweep")
+	}
+}
+
+func TestNestedGraphNegationRespectsGitInWalk(t *testing.T) {
+	for _, policy := range []string{".gitignore", "pkg/.gitignore"} {
+		repo := t.TempDir()
+		writeFile(t, repo, policy, "private.go\nhidden/\n")
+		writeFile(t, repo, "pkg/.graphignore", "!private.go\n")
+		writeFile(t, repo, "pkg/hidden/sub/.graphignore", "!mine.go\n")
+		for _, file := range []string{"pkg/private.go", "pkg/hidden/sub/mine.go", "pkg/public.go"} {
+			writeFile(t, repo, file, "package p\n")
+		}
+		if got := listedGoFiles(t, repo, "", sourceOptions{}); !slices.Equal(got, []string{"pkg/public.go"}) {
+			t.Fatalf("%s exposed %v", policy, got)
+		}
+	}
+}

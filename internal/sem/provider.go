@@ -15567,6 +15567,10 @@ type gitDirExcluder struct {
 	// OMITS, so it is the one part that has to be able to stop when the caller
 	// has stopped waiting.
 	sweepCtx context.Context
+	// Pruned trees can reopen for nested graph policies. Keep the
+	// observation result for each admitted directory so that descending
+	// through it never charges the same tree to the sweep ledger twice.
+	prunedPolicies map[string]bool
 	// sweepBudget is how many directories this query's sweep may take on and
 	// sweepDirectories is what it has spent. One ledger for the whole query —
 	// every root, every pruned subtree, both listing paths. See
@@ -17759,7 +17763,7 @@ func (g *gitDirExcluder) observeUnlistedDirs(seen map[string]struct{}) {
 			}
 		}
 	}
-	g.descendObserving(queue, queued, observeOnce)
+	g.descendObserving(queue, queued, observeOnce, nil)
 }
 
 // descendObserving reads each queued directory, observes every subdirectory it
@@ -17795,7 +17799,7 @@ func (g *gitDirExcluder) observeUnlistedDirs(seen map[string]struct{}) {
 // instead, and running the ledger out fails closed rather than falling silent.
 // spendSweepDirectory carries the argument for why that keeps the hiding place
 // shut.
-func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]struct{}, observeOnce func(string)) (nestedGraphPolicy bool) {
+func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]struct{}, observeOnce func(string), pruned map[string]bool) (nestedGraphPolicy bool) {
 	repoAbs, err := filepath.Abs(g.repo)
 	if err != nil {
 		g.hiddenEvidence++
@@ -17821,6 +17825,9 @@ func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]stru
 	sort.Strings(queue)
 	for cursor := 0; cursor < len(queue); cursor++ {
 		dir := queue[cursor]
+		if pruned != nil {
+			pruned[dir] = false
+		}
 		// Every directory in this queue was already charged to the ledger when
 		// it was admitted, so the read side owes nothing — it only has to notice
 		// a caller who has stopped waiting, since a queue admitted before the
@@ -17878,6 +17885,19 @@ func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]stru
 				// performing a second directory sweep.
 				if cursor > 0 && entry.Name() == graphIgnoreFileName && entry.Type().IsRegular() {
 					nestedGraphPolicy = true
+					// Mark each ancestor once, stopping at the sweep root.
+					// The current directory enters its own policy before pruning.
+					for parent := dir; pruned != nil && parent != queue[0]; {
+						slash := strings.LastIndexByte(parent, '/')
+						if slash < 0 {
+							break
+						}
+						parent = parent[:slash]
+						if pruned[parent] {
+							break
+						}
+						pruned[parent] = true
+					}
 				}
 				if !entry.IsDir() {
 					continue
@@ -17943,6 +17963,12 @@ func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]stru
 // stops descending into root's children — it does not lose root's own
 // pointer.
 func (g *gitDirExcluder) observePrunedSubtree(root string) bool {
+	if result, ok := g.prunedPolicies[root]; ok {
+		return result
+	}
+	if g.prunedPolicies == nil {
+		g.prunedPolicies = make(map[string]bool)
+	}
 	if !g.admitSweepDirectory() {
 		return false
 	}
@@ -17954,7 +17980,7 @@ func (g *gitDirExcluder) observePrunedSubtree(root string) bool {
 		seen[dir] = struct{}{}
 		g.observe(dir)
 	}
-	return g.descendObserving([]string{root}, map[string]struct{}{root: {}}, observeOnce)
+	return g.descendObserving([]string{root}, map[string]struct{}{root: {}}, observeOnce, g.prunedPolicies)
 }
 
 // promoteUnverifiedGitDirs closes rule 2 for the pointers this run could not
@@ -21314,14 +21340,13 @@ func visitWalkWorktreeFilesWithRawLimit(
 				}
 			}
 			if rel != "" && skipVendoredDir(rel, name, stack, dirTracked) {
-				// Nothing in this tree is indexed, but a `.git` pointer in it
-				// names a git directory somewhere else — `vendor/dep/.git` ->
-				// `gitdir: ../../.dep-git` names a root-level directory that is
-				// indexed, and whose damaged HEAD puts it out of every other
-				// rule's reach. Read the directories, then stop.
-				gitDirs.observePrunedSubtree(rel)
-				frames = frames[:len(frames)-1]
-				continue
+				// Reuse the pointer sweep to discover policies deeper in a
+				// vendor tree. Per-file checks below still require an opt-in.
+				nested := gitDirs.observePrunedSubtree(rel)
+				if !nested || hasGitDirComponent(rel) || stack.ignoredByGit(rel, true) {
+					frames = frames[:len(frames)-1]
+					continue
+				}
 			}
 			if hasGitIndex && rel != "" && dirTracked != nil && !dirTracked(rel) && gitDirs.nestedWorkingTree(rel) {
 				// Preflight deliberately refuses Git enumeration on nested markers.

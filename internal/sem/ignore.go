@@ -2155,7 +2155,15 @@ func (s *nestedIgnoreStack) Ignored(rel string, isDir bool) bool {
 }
 
 func (s *nestedIgnoreStack) decidingRule(rel string, isDir bool) (ignoreRule, bool) {
-	return s.base.scopedRule(rel, isDir, s.levels, true, false)
+	winner, matched := s.base.scopedRule(rel, isDir, s.levels, true, false)
+	// A repository graph policy can cancel another graph rule. It cannot
+	// make a Git-excluded untracked path appear only in the fallback walk.
+	if matched && !winner.ignore && winner.origin.gitInvisible && !winner.origin.callerControlled {
+		if git, ok := s.gitBase.scopedRule(rel, isDir, s.levels, true, true); ok && git.ignore {
+			return git, true
+		}
+	}
+	return winner, matched
 }
 
 // noteRepoExclusion records rel in the ledger when a repository-controlled rule
