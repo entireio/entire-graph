@@ -47,75 +47,6 @@ fn invocation_code(code: String) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
-// C# local functions bind throughout their enclosing block, even before
-// the declaration. Record them by block start so the call walk can activate
-// them on entry and discard them with the other locals on exit. The input
-// already has comments, strings and invocation type arguments masked.
-fn local_functions(code: &str) -> HashMap<usize, Vec<&str>> {
-    let mut names = HashMap::<usize, Vec<&str>>::new();
-    let mut blocks = vec![0];
-    let mut parens = Vec::new();
-    for (pos, token) in code.match_indices(['{', '}', '(', ')']) {
-        match token {
-            "{" => blocks.push(pos + 1),
-            "}" => {
-                blocks.pop();
-            }
-            "(" => parens.push(pos),
-            _ => {
-                let Some(open) = parens.pop() else { continue };
-                let tail = code[pos + 1..].trim_start();
-                // A generic declaration has a constraint (where T : ...).
-                // A LINQ source call can also be followed by the word where.
-                if !tail.starts_with('{')
-                    && !tail.starts_with("=>")
-                    && !re!(r"^where\s+@?\w+\s*:").is_match(tail)
-                {
-                    continue;
-                }
-                // Only scan back to the previous delimiter. A type may end
-                // with a tuple, generic, array, pointer or nullable suffix.
-                let prefix = &code[..open];
-                let start = prefix.rfind(['{', '}', '(', ')', ';']).unwrap_or(0);
-                let Some(header) =
-                    re!(r"(?:(@?\b[\w.]+)\s+|[>)\]?*]\s*)@?(\w+)\s*$").captures(&prefix[start..])
-                else {
-                    continue;
-                };
-                // The arrow can follow a switch guard or a typed lambda.
-                // In "static Ledger () => ..." Ledger is a return type,
-                // while "static Ledger Make() => ..." declares Make.
-                if matches!(
-                    header.get(1).map(|m| m.as_str()),
-                    Some(
-                        "new"
-                            | "else"
-                            | "await"
-                            | "in"
-                            | "when"
-                            | "case"
-                            | "static"
-                            | "async"
-                            | "ref"
-                            | "readonly"
-                            | "return"
-                            | "throw"
-                    )
-                ) {
-                    continue;
-                }
-                if let Some(&scope) = blocks.last() {
-                    names
-                        .entry(scope)
-                        .or_default()
-                        .push(header.get(2).unwrap().as_str());
-                }
-            }
-        }
-    }
-    names
-}
-
 impl<'a> Index<'a> {
     pub(super) fn new(inv: &'a Inventory) -> Self {
         let mut index = Self::default();
@@ -360,7 +291,17 @@ impl<'a> Index<'a> {
                     })
                     .peekable();
             let loops: Vec<_> = foreach_scopes(&masked).collect();
-            let mut functions = local_functions(&masked);
+            // Skip the syntax walk when no local function body can start.
+            // The grammar distinguishes declarations from patterns, typed
+            // lambdas, guards, and LINQ clauses, even on cached pages.
+            let mut functions = HashMap::<usize, Vec<&str>>::new();
+            if re!(r"\)\s*(?:\{|=>|where\b)").is_match(&masked) {
+                crate::syntax::razor_local_functions(body, |block, name| {
+                    if let Some(offset) = block.checked_sub(start.end()) {
+                        functions.entry(offset).or_default().push(name);
+                    }
+                });
+            }
             let mut locals = functions.remove(&0).unwrap_or_default();
             let mut scopes = Vec::new();
             for call in re!(
@@ -785,6 +726,34 @@ else { var text = @"<Ghost />"; }
                 .collect();
             assert_eq!(calls, ["Explicit", "Nested", "Plain"]);
         }
+    }
+
+    #[test]
+    fn razor_recursive_patterns_do_not_hide_static_receivers() {
+        let (inv, edges) = snapshot(&[
+            (
+                "Ledger.cs",
+                "C#",
+                "class Ledger { public static void Add() {} }",
+            ),
+            (
+                "Page.razor",
+                "Razor",
+                r#"@code {
+    void Run(object value) {
+        if (value is Ledger(var n) { Active: true }) { }
+        Ledger.Add();
+    }
+}"#,
+            ),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(
+            edges.iter().any(|edge| edge.kind == "CALLS"
+                && edge.from_id.ends_with(":Page.Run")
+                && edge.to_id.ends_with("Ledger.Add")),
+            "{edges:?}"
+        );
     }
 
     #[test]
