@@ -26,8 +26,8 @@ versions are no longer running.
 
 Rust indexes Go package variables, Swift protocol requirements, Kotlin
 constructors and TypeScript mixin classes. The Go fallback retains its
-previous extraction. `TestRustMixedLanguageWorkerOrder` verifies the Rust
-additions and compares the remaining records across engines. The Kotlin
+previous extraction. `TestRustMixedLanguageWorkerOrder` verifies these
+records in the Rust stream. The Kotlin
 fixture pins each engine’s complete output.
 
 The provider uses one identity revision for both engines. Revision 23

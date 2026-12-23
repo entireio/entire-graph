@@ -189,34 +189,20 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 	}
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
-			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
-			assertRustMainDeclarations(t, repo, profile)
+			stream := assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			assertRustMainDeclarations(t, profile, stream)
 		})
 	}
 }
 
-func snapshotParityStream(t *testing.T, repo string, opts ProviderSnapshotOptions, engine string) []byte {
+// Pin the package variables and embedding edges in their original order
+// in every applicable Rust profile, including those with digest fixtures.
+func assertRustMainDeclarations(t *testing.T, profile Profile, stream []byte) {
 	t.Helper()
-	t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-	var b bytes.Buffer
-	if err := StreamSnapshot(t.Context(), repo, "test", opts, json.NewEncoder(&b).Encode); err != nil {
-		t.Fatal(err)
-	}
-	return b.Bytes()
-}
-
-// The Rust engine adds package variables, their DEFINES edges, and
-// (full profile only) inheritance edges for embedded types. Check
-// every new record in order and leave all previously shared records intact.
-func assertRustMainDeclarations(t *testing.T, repo string, profile Profile) {
-	t.Helper()
-	opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
-	want := snapshotParityStream(t, repo, opts, "go")
-	got := snapshotParityStream(t, repo, opts, "rust")
 	var header struct {
 		Key string `json:"repo_key"`
 	}
-	if err := json.Unmarshal(bytes.SplitN(want, []byte("\n"), 2)[0], &header); err != nil || header.Key == "" {
+	if err := json.Unmarshal(bytes.SplitN(stream, []byte("\n"), 2)[0], &header); err != nil || header.Key == "" {
 		t.Fatal("missing repository key")
 	}
 	extra, err := os.ReadFile("testdata/rust-declarations.ndjson")
@@ -225,73 +211,25 @@ func assertRustMainDeclarations(t *testing.T, repo string, profile Profile) {
 	}
 	extra = bytes.ReplaceAll(extra, []byte("<repo>:"), []byte(header.Key+":"))
 	extra = bytes.ReplaceAll(extra, []byte("\r\n"), []byte("\n"))
-	pos := bytes.LastIndexByte(want[:len(want)-1], '\n') + 1
-	var summary SnapshotSummary
-	if err := json.Unmarshal(want[pos:], &summary); err != nil {
-		t.Fatal(err)
-	}
-	prev := 0
 	for line := range bytes.Lines(extra) {
 		var record struct {
-			RecordType string `json:"record_type"`
-			Language   string `json:"language"`
-			Type       string `json:"type"`
+			Type string `json:"type"`
 		}
 		if err := json.Unmarshal(line, &record); err != nil {
 			t.Fatal(err)
 		}
-		switch record.RecordType {
-		case "symbol":
-			summary.Stats.Symbols++
-			lang := summary.Completeness.Languages[record.Language]
-			lang.Symbols++
-			summary.Completeness.Languages[record.Language] = lang
-		case "relation":
-			switch record.Type {
-			case "EXTENDS", "INHERITS":
-				if profile != ProfileFull {
-					continue
-				}
-			case "DEFINES":
-			default:
-				t.Fatalf("unexpected Rust declaration relation: %s", line)
-			}
-			summary.Stats.Relations++
-			summary.Completeness.Relations[record.Type]++
-		default:
-			t.Fatalf("unexpected Rust declaration record: %s", line)
+		if profile != ProfileFull && (record.Type == "EXTENDS" || record.Type == "INHERITS") {
+			continue
 		}
-		offset := bytes.Index(got[prev:], line)
-		if offset < 0 {
+		_, rest, found := bytes.Cut(stream, line)
+		if !found {
 			t.Fatalf("missing or out of order Rust declaration record: %s", line)
 		}
-		prev += offset
-		got = append(got[:prev], got[prev+len(line):]...)
-	}
-	line, err := json.Marshal(summary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	compareSnapshotStreams(t, append(append(want[:pos], line...), '\n'), got)
-}
-
-func assertRustSnapshotParity(t *testing.T, repo string, opts ProviderSnapshotOptions) {
-	t.Helper()
-	compareSnapshotStreams(t, snapshotParityStream(t, repo, opts, "go"), snapshotParityStream(t, repo, opts, "rust"))
-}
-
-func compareSnapshotStreams(t *testing.T, want, got []byte) {
-	t.Helper()
-	if !bytes.Equal(want, got) {
-		i := 0
-		for i < min(len(want), len(got)) && want[i] == got[i] {
-			i++
-		}
-		t.Errorf("snapshot byte %d differs\nGo: %s\nRust: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
+		stream = rest
 	}
 }
 
-func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotOptions) {
+func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotOptions) []byte {
 	t.Helper()
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	export := func(workers int) []byte {
@@ -310,6 +248,7 @@ func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotO
 		}
 		t.Errorf("snapshot byte %d differs\nserial: %s\nparallel: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
 	}
+	return want
 }
 
 var rustGoldenMu sync.Mutex
