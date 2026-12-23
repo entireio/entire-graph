@@ -13,11 +13,11 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Go engine reports the following counts.
+Default Rust engine counts:
 
-- Supported language/filetype names: 185
-- Semantic languages: 37
-- Inventory-only languages: 148
+- Supported language/filetype names: 186
+- Semantic languages: 40
+- Inventory-only languages: 146
 
 ## Semantic Languages
 
@@ -41,6 +41,7 @@ The default Go engine reports the following counts.
 - Julia
 - Kotlin
 - Lua
+- MSBuild Project
 - OCaml
 - Objective-C
 - PHP
@@ -54,7 +55,9 @@ The default Go engine reports the following counts.
 - Scala
 - Swift
 - TypeScript
+- Visual Basic .NET
 - Vue
+- XAML
 - YAML
 - Zig
 - Zsh
@@ -85,19 +88,12 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
 
-## Additional Semantic Languages in the Rust Preview
+## Visual Basic .NET, XAML and MSBuild
 
-- MSBuild Project
-- Visual Basic .NET
-- XAML
-
-Semantic analysis of these .NET formats is exclusive to the Rust preview.
-Set `ENTIRE_GRAPH_ENGINE=rust`. The host looks for an executable
-`standalone-graph` next to itself. To use a companion elsewhere, also
-set `ENTIRE_GRAPH_RUST_BINARY` to its absolute path.
-`capabilities --json` advertises this coverage only when the selected
-companion passes the executable checks. The default Go engine inventories
-`.vb` and `.csproj` and does not route the other extensions.
+The default Rust engine analyzes these .NET formats. The host selects
+the [Rust companion](rust-engine.md) and `capabilities --json` advertises
+semantic coverage when it passes the executable checks. The legacy Go
+engine inventories `.vb` and `.csproj` and does not route the other extensions.
 
 VB.NET declarations include modules, classes, structures, interfaces, enums,
 methods and properties. The structural scanner follows Imports, Inherits,
@@ -199,7 +195,6 @@ not execute builds, evaluate MSBuild expressions or resolve NuGet packages.
 - M4
 - MATLAB
 - MCFunction
-- MSBuild Project
 - Make
 - Markdown
 - Mermaid
@@ -257,7 +252,6 @@ not execute builds, evaluate MSBuild expressions or resolve NuGet packages.
 - VHDL
 - Vala
 - Vim Script
-- Visual Basic .NET
 - VuePress
 - WebAssembly
 - Wolfram Language

@@ -43,15 +43,18 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
-// RustEngineEnabled reports whether the selected Rust companion passes the
-// host's executable checks. Analysis still reports selection errors directly.
+// RustEngineEnabled reports whether Rust is available for file routing.
+// Release metadata is sufficient until an operation needs the worker.
 func RustEngineEnabled() bool {
+	if pinnedCompanionDigest() != nil {
+		return true
+	}
 	path, err := rustEnginePath()
 	return err == nil && path != ""
 }
 
 // The companion owns these parsers. Keep the Go inventory and grammar
-// tables unchanged when the preview is absent or cannot be selected.
+// tables unchanged when the companion is absent or cannot be selected.
 var rustDotNetLanguages = map[string]languageSpec{
 	".vb":     {language: "Visual Basic .NET"},
 	".xaml":   {language: "XAML"},

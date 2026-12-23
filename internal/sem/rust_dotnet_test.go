@@ -15,8 +15,9 @@ func TestDotNetCapabilitiesRequireCompanion(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		engine, path string
-		preview      bool
+		semantic     bool
 	}{
+		{"", binary, true},
 		{"go", binary, false},
 		{"rust", filepath.Join(t.TempDir(), "missing"), false},
 		{"rust", binary, true},
@@ -30,18 +31,18 @@ func TestDotNetCapabilitiesRequireCompanion(t *testing.T) {
 			".sln": "MSBuild Project", ".slnx": "MSBuild Project",
 		} {
 			spec, found := languageForPath("App" + ext)
-			inventory := !tc.preview && (ext == ".vb" || ext == ".csproj")
-			if found != (tc.preview || inventory) || found && spec.language != language ||
+			inventory := !tc.semantic && (ext == ".vb" || ext == ".csproj")
+			if found != (tc.semantic || inventory) || found && spec.language != language ||
 				found != slices.Contains(report.SupportedFileExtensions, ext) ||
-				slices.Contains(report.SemanticLanguages, language) != tc.preview ||
-				slices.Contains(report.InventoryOnlyLanguages, language) != (!tc.preview && language != "XAML") {
-				t.Errorf("%s %s preview=%t routed %+v, found=%t", tc.engine, ext, tc.preview, spec, found)
+				slices.Contains(report.SemanticLanguages, language) != tc.semantic ||
+				slices.Contains(report.InventoryOnlyLanguages, language) != (!tc.semantic && language != "XAML") {
+				t.Errorf("%s %s semantic=%t routed %+v, found=%t", tc.engine, ext, tc.semantic, spec, found)
 			}
 		}
 	}
 }
 
-// The Go inventory contract stays independent of the preview's extra records.
+// Check the legacy Go inventory alongside the Rust engine's semantic records.
 func TestDotNetEngineContracts(t *testing.T) {
 	repo := t.TempDir()
 	for _, dir := range []string{"vbnet", "xaml", "msbuild"} {
@@ -58,7 +59,7 @@ func TestDotNetEngineContracts(t *testing.T) {
 			writeFile(t, repo, entry.Name(), string(content))
 		}
 	}
-	for _, engine := range overlayEngines() {
+	for _, engine := range []string{"", "rust", "go"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
