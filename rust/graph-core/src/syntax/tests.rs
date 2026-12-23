@@ -235,6 +235,18 @@ fn graphql_type_maps_in_shared_resolver_modules() {
 }
 
 #[test]
+fn graphql_shorthand_imports_use_resolver_context() {
+    let parsed = parse("src/resolvers.ts","TypeScript",b"import { author, posts } from './fields'; import { apiUrl, isEnabled } from './config'; export const User = { author, posts }; export const Settings = { apiUrl, isEnabled };");
+    let names: Vec<_> = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "graphql_resolver")
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(names, ["User.author", "User.posts"]);
+}
+
+#[test]
 fn graphql_registered_type_map_preserves_shorthand_registration() {
     for (path, source) in [
         ("src/server.ts","const User = { id: u => u.id }; const resolvers = { User: User };"),

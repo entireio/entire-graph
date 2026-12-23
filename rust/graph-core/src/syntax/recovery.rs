@@ -360,35 +360,39 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         CALLABLE,
         r"\b(?:function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;{}]+)?=\s*(?:async\s*)?(?:function\b|(?:\([^;{}]*\)|[\w$]+)\s*(?::[^;{}=]+)?=>))"
     );
-    let mut callables: HashSet<_> = CALLABLE
+    let callables: HashSet<_> = CALLABLE
         .captures_iter(src)
         .filter_map(|m| m.get(1).or_else(|| m.get(2)).map(|v| v.as_bytes()))
         .collect();
     // Resolver modules often re-export imported callbacks. Retain the
     // local binding, excluding type-only imports.
-    pattern!(IMPORT, r"\bimport\s+\{([^{}]+)\}\s+from\b");
-    pattern!(DEFAULT, r"\bimport\s+([\w$]+)\s+from\b");
-    // A value import alone may just supply configuration data.
+    // Field-named imports need not look like verbs. In a resolver
+    // module use the export context, excluding imports from configuration
+    // modules and object literals containing obvious constant values.
     pattern!(
-        CALLBACK_NAME,
-        r"^(?:(?:get|set|fetch|find|load|resolve|list|create|update|delete|read|is|has)[A-Z_]|[\w$]+(?:Resolver|Handler)$)"
+        IMPORT,
+        r#"\bimport\s+(?:\{([^{}]+)\}|([\w$]+))\s+from\s*["']([^"']+)["']"#
     );
-    callables.extend(
-        DEFAULT
-            .captures_iter(src)
-            .filter_map(|m| m.get(1).map(|v| v.as_bytes()))
-            .filter(|name| CALLBACK_NAME.is_match(name)),
+    pattern!(
+        DATA_MODULE,
+        r"(?i)(?:^|/)(?:config(?:uration)?|settings|constants|env|flags)(?:[./]|$)"
     );
+    pattern!(
+        DATA_FIELD,
+        r#"(?m)(?:^|,)\s*[\w$]+\s*:\s*(?:['"\x60\d]|(?:true|false|null|undefined|[A-Z][A-Z0-9_]+)\b)"#
+    );
+    let mut imported = HashSet::new();
     for group in IMPORT.captures_iter(src) {
-        for item in group.get(1).unwrap().as_bytes().split(|&b| b == b',') {
+        if DATA_MODULE.is_match(&group[3]) {
+            continue;
+        }
+        let names = group.get(1).or_else(|| group.get(2)).unwrap().as_bytes();
+        for item in names.split(|&b| b == b',') {
             let mut words = trim(item)
                 .split(|b| b.is_ascii_whitespace())
                 .filter(|s| !s.is_empty());
             if let Some(name) = words.next().filter(|s| *s != b"type") {
-                let local = words.next_back().unwrap_or(name);
-                if CALLBACK_NAME.is_match(name) || CALLBACK_NAME.is_match(local) {
-                    callables.insert(local);
-                }
+                imported.insert(words.next_back().unwrap_or(name));
             }
         }
     }
@@ -422,6 +426,7 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         {
             continue;
         }
+        let imported_fields = resolver_path && !DATA_FIELD.is_match(&src[m.end()..end]);
         let mut i = m.end();
         let mut start = i;
         let mut depth = 0u32;
@@ -465,7 +470,10 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
                 // Object shorthand forwards the field's own binding.
                 trim(raw) == key.as_bytes()
                     && key.as_bytes()[0].is_ascii_lowercase()
-                    && (!type_map || registered_type || callables.contains(key.as_bytes()))
+                    && (!type_map
+                        || registered_type
+                        || callables.contains(key.as_bytes())
+                        || (imported_fields && imported.contains(key.as_bytes())))
             } else if &cap[2] == b"("
                 || value.starts_with(b"function")
                 || value.starts_with(b"async function")
