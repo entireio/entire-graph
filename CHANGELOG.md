@@ -245,6 +245,14 @@ auto-generated notes on
   `Queue.Push`, not `V.Push`, and `Box[T]` methods are `Box.Get`, not
   `Box[T.Get`. Their symbol IDs change, so cached snapshots are rebuilt.
 
+- `diff A B` now compares the two revisions, as `--base A --head B` does.
+  It used to read them as path filters that matched nothing, and printed
+  "No semantic entity changes detected" with exit 0. A positional argument
+  that names no path, such as an unknown revision, is now an error that
+  points to `--base` and `--head`. A filter after `--` that matches no file
+  changed in the range, or only files excluded by `.graphignore` or the
+  vendored-tree rule, gets a `W_PATH_FILTER_NO_MATCH` warning.
+
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls
   to functions that share a method’s name and constructors captured by

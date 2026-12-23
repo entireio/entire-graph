@@ -17252,6 +17252,15 @@ func trimTrailingPathSeparators(value string) string {
 	return value
 }
 
+// WorktreePathExists reports whether path, absolute or relative to repo, names an existing entry.
+// It resolves path one component at a time on repo's own volume, so an ancestor that is a link
+// or junction to a network share or another filesystem is rejected before the kernel follows it;
+// os.Lstat on the whole path would follow every ancestor.
+func WorktreePathExists(repo, path string) bool {
+	_, err := lstatSameVolumePath(repo, path)
+	return err == nil
+}
+
 func lstatSameVolumePath(base, path string) (os.FileInfo, error) {
 	resolver, err := newSameVolumePathResolver(base)
 	if err != nil {
