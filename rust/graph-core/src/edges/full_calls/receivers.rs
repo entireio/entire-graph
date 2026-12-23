@@ -65,6 +65,11 @@ impl<'a> Index<'a> {
             if let Some(s) = self.methods.get(owner).and_then(|m| m.get(name)) {
                 return Some((*s, depth > 0));
             }
+            // A single parent chain is not Python's multiple-inheritance
+            // MRO. Keep direct initializers, but never guess across a fork.
+            if name == "__init__" && self.python_multiple_bases.contains(owner) {
+                return None;
+            }
             owner = self.parent.get(owner)?;
         }
         None
@@ -308,7 +313,11 @@ impl<'a> Calls<'a> {
                 // type can still be the receiver of a static call.
                 let dot =
                     before.ends_with('.') && !before.ends_with("..") && from.language != "PHP";
-                if dot || before.ends_with("->") {
+                if from.language == "Java" && stripped[raw.end()..].trim_start().starts_with("->") {
+                    // Java uses -> to introduce a lambda body.
+                    continue;
+                }
+                if dot || from.language != "Java" && before.ends_with("->") {
                     let segment = raw.as_str();
                     if from.language != "Java" || self.nearest(idx, segment, None).is_none() {
                         continue;

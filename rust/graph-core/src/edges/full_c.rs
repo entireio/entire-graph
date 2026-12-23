@@ -360,7 +360,11 @@ pub(super) fn scoped_locals(
         | (?P<header> (?: \b(?:for|if|while|switch) | \] ) \s*
           \( (?: [^(){}] | \([^(){}]*\) )* \) \s* (?: mutable \s*)? \{ )
     ");
-    let constructor = re!(r"^\s*=\s*(?:new\s+)?(?:\w+(?:::|\.))*([A-Z]\w*)\s*[(\{]");
+    let constructor = if language == "Java" {
+        re!(r"^\s*=\s*new\s+(?:\w+\.)*([A-Z]\w*)\s*\(")
+    } else {
+        re!(r"^\s*=\s*(?:new\s+)?(?:\w+::)*([A-Z]\w*)\s*[(\{]")
+    };
     let header_binding = re!(r"(?x)
         (?: [(,] ) \s* (?:(?:final|const|volatile)\s+)* (?:\w+\s*::\s*)*
         (auto|var|[A-Z]\w*) (?:\s* <[^<>;{}()]*>)? (?:\s+ (?:const|volatile))?

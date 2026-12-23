@@ -79,9 +79,8 @@ fn check_profile(
         assert_eq!(actual, wanted, "{language} {from}: {edges:?}");
     }
     assert!(
-        !edges
-            .iter()
-            .any(|(f, t, _)| f.ends_with("unknown") && (t.ends_with("hit") || t.ends_with("call"))),
+        !edges.iter().any(|(f, t, _)| f.ends_with("unknown")
+            && (t.ends_with("hit") || t.ends_with("call") || t.ends_with("__init__"))),
         "{edges:?}"
     );
 }
@@ -360,6 +359,17 @@ class Job {
         $item = make();
         $item->hit();
     }
+    function nestedDoc($items) {
+        if (enabled()) {
+            /** @var Worker $item */
+            $item = make();
+            $item->hit();
+        }
+    }
+    function iteration($items) {
+        /** @var Worker $item */
+        foreach ($items as $item) { $item->hit(); }
+    }
     /** @param Worker $item */ function inline($item) { $item->hit(); }
 }
 "#,
@@ -369,6 +379,55 @@ class Job {
             ("Job.closure", "Worker.hit"),
             ("Job.local", "Worker.hit"),
             ("Job.inline", "Worker.hit"),
+            ("Job.nestedDoc", "Worker.hit"),
+            ("Job.iteration", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn php_conditional_declarations_keep_their_scopes() {
+    check(
+        "PHP",
+        &[(
+            "polyfills.php",
+            r#"<?php
+class Worker { function hit(){} }
+class Wrong { function hit(){} }
+trait Actions { function call(){} }
+enum Mode {
+    case Demo;
+    /** @param Worker $item */
+    function choose($item) { $item->hit(); }
+}
+if (!function_exists('run')) {
+    /** @param Worker $item */
+    function run($item) { $item->hit(); }
+} elseif (enabled()) {
+    /** @param Wrong $item */
+    function alternate($item) { $item->hit(); }
+}
+if (!class_exists('Job')) {
+    class Job {
+        use Actions;
+        protected Worker $client;
+        function direct() { $this->client->hit(); }
+        function viaTrait() { $this->call(); }
+        /** @param Wrong $item */
+        function doc($item) { $item->hit(); }
+        function make() { return new class { protected Wrong $client; }; }
+    }
+}
+"#,
+        )],
+        &[
+            ("run", "Worker.hit"),
+            ("alternate", "Wrong.hit"),
+            // The PHP frontend currently emits enum methods without an owner.
+            ("choose", "Worker.hit"),
+            ("Job.direct", "Worker.hit"),
+            ("Job.viaTrait", "Actions.call"),
+            ("Job.doc", "Wrong.hit"),
         ],
     );
 }
@@ -389,7 +448,7 @@ class Job {
     use Composite;
     function __construct(Worker $service) {
         $anonymous = new class { use Actions; private Wrong $worker; };
-        $this->service = $service;
+        try { $this->service = $service; } finally {}
     }
     function make() { return new class { use Actions; private Wrong $worker; }; }
     function assigned() { $this->service->hit(); }
@@ -418,7 +477,18 @@ class Worker { void hit(){} }
 class Wrong { void hit(){} }
 class Job {
     Worker client;
+    void factory_unknown(){ var client = service.Wrong(); client.hit(); }
+    void qualified(){ var client = new pkg.Wrong(); client.hit(); }
     void shadow_unknown(Wrong other){ var client = other; client.hit(); }
+    void lambda_unknown(){ items.forEach(client -> client.hit()); }
+    void inferred_unknown(){ items.forEach((item, client) -> { client.hit(); }); }
+    void var_unknown(){ items.forEach((var client) -> client.hit()); }
+    void typedLambda(){ items.forEach((Wrong client) -> client.hit()); }
+    void afterLambda(){ items.forEach(client -> {}); client.hit(); }
+    void lambdaField(){ items.forEach(client -> this.client.hit()); }
+    void caught(){ try { run(); } catch (Wrong client) { client.hit(); } }
+    void union_unknown(){ try { run(); } catch (Wrong | Other client) { client.hit(); } }
+    void afterCatch(){ try { run(); } catch (Wrong client) {} client.hit(); }
     void typed(){ var client = new Wrong(); client.hit(); }
     void explicit(Wrong other){ var client = other; this.client.hit(); }
     void after(Wrong other){ { var client = other; } client.hit(); }
@@ -429,6 +499,12 @@ class Job {
         &[
             ("Job.typed", "Wrong.hit"),
             ("Job.explicit", "Worker.hit"),
+            ("Job.typedLambda", "Wrong.hit"),
+            ("Job.qualified", "Wrong.hit"),
+            ("Job.afterLambda", "Worker.hit"),
+            ("Job.lambdaField", "Worker.hit"),
+            ("Job.caught", "Wrong.hit"),
+            ("Job.afterCatch", "Worker.hit"),
             ("Job.after", "Worker.hit"),
             ("Job.afterTyped", "Worker.hit"),
         ],
@@ -443,6 +519,7 @@ class Wrong { public: void hit(){} };
 class Job {
     Worker client;
 public:
+    void factory_unknown(){ auto client = service.Wrong(); client.hit(); }
     void shadow_unknown(Wrong& other){ auto client = other; client.hit(); }
     void typed(){ auto client = Wrong{}; client.hit(); }
     void explicit_field(Wrong& other){ auto client = other; this->client.hit(); }
@@ -582,9 +659,19 @@ def make():
 class Other(Parent):
     def __init__(self): pass
     def unknown(self): self.worker.hit()
+class Multiple(Job, Other): pass
+class Subclass(Multiple): pass
+def diamond_unknown(): Multiple()
+def transitive_unknown(): Subclass()
+class Further(Job): pass
+def further(): Further()
 "#,
         )],
-        &[("Job.run", "Worker.hit"), ("make", "Parent.__init__")],
+        &[
+            ("Job.run", "Worker.hit"),
+            ("make", "Parent.__init__"),
+            ("further", "Parent.__init__"),
+        ],
     );
 }
 

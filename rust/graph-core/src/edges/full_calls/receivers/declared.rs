@@ -27,6 +27,7 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
     pub(super) traits: HashMap<&'a str, Vec<String>>,
     late_static: HashSet<&'a str>,
     params: HashMap<&'a str, variables::Types>,
+    java_params: HashMap<&'a str, Option<Vec<crate::syntax::java_scopes::Parameter>>>,
 }
 
 impl<'a> Index<'a> {
@@ -85,16 +86,42 @@ impl<'a> Index<'a> {
 }
 
 impl<'a> Declarations<'a> {
-    pub(in crate::edges::full_calls) fn collect(&mut self, file: &'a File) {
-        if !(file.language == "PHP"
-            || file.language == "Java" && file.symbols.iter().any(|s| s.kind == "enum"))
-        {
+    pub(in crate::edges::full_calls) fn collect(
+        &mut self,
+        file: &'a File,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<Diagnostic>,
+    ) {
+        if !matches!(file.language.as_str(), "PHP" | "Java") {
             return;
         }
         let source = String::from_utf8_lossy(&file.content);
-        let php = (file.language == "PHP"
-            && (source.contains("/**") || re!(r"(?i)\b(?:use\s|new\s+class\b)").is_match(&source)))
-        .then(|| crate::syntax::php_scopes::Scopes::new(&source));
+        if file.language == "Java" {
+            if (source.contains("->") || source.contains("catch"))
+                && file.symbols.iter().any(|s| s.kind == "field")
+            {
+                let params = crate::syntax::java_scopes::parameters(file, &source, budget)
+                    .map_err(|diagnostic| failures.push(diagnostic))
+                    .ok();
+                self.java_params.insert(&file.path, params);
+            }
+            if !file.symbols.iter().any(|s| s.kind == "enum") {
+                return;
+            }
+        }
+        let php = if file.language == "PHP"
+            && (source.contains("/**") || re!(r"(?i)\b(?:use\s|new\s+class\b)").is_match(&source))
+        {
+            match crate::syntax::php_scopes::Scopes::new(file, &source, budget) {
+                Ok(scopes) => Some(scopes),
+                Err(diagnostic) => {
+                    failures.push(diagnostic);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let offsets = std::iter::once(0)
             .chain(source.match_indices('\n').map(|(i, _)| i + 1))
             .collect::<Vec<_>>();
@@ -483,11 +510,33 @@ impl<'a> Calls<'a> {
             if lang == "Rust" {
                 self.rust_locals(idx, from, block, vars);
             } else {
-                for field in idx.fields.get(owner).into_iter().flat_map(|f| f.values()) {
-                    if let Some(ty) = extensions::field_type(field) {
-                        vars.methods
-                            .entry(field.name.clone())
-                            .or_insert((ty.to_owned(), Source::Property));
+                let params = idx.declared.java_params.get(from.file_path.as_str());
+                // A timeout means we cannot prove that a bare field is
+                // visible. Explicit this.field accesses remain available.
+                if !matches!(params, Some(None)) {
+                    for field in idx.fields.get(owner).into_iter().flat_map(|f| f.values()) {
+                        if let Some(ty) = extensions::field_type(field) {
+                            vars.methods
+                                .entry(field.name.clone())
+                                .or_insert((ty.to_owned(), Source::Property));
+                        }
+                    }
+                }
+                if let Some(Some(params)) = params {
+                    let start = params.partition_point(|p| p.range.start < offset);
+                    for p in params[start..]
+                        .iter()
+                        .take_while(|p| p.range.start < offset + block.len())
+                    {
+                        let ty = hierarchy::strip_generics(&p.ty);
+                        vars.shadows
+                            .entry(p.name.clone())
+                            .or_default()
+                            .push(variables::Shadow {
+                                range: p.range.start - offset..p.range.end - offset,
+                                ty: hierarchy::last_segment(&ty).to_owned(),
+                                source: Source::Parameter,
+                            });
                     }
                 }
             }
@@ -496,7 +545,7 @@ impl<'a> Calls<'a> {
             {
                 // A suffix of a longer chain is not a bare receiver.
                 let prefix = block[..c.get(0).unwrap().start()].trim_end();
-                if prefix.ends_with('.') || prefix.ends_with("->") {
+                if prefix.ends_with('.') || lang != "Java" && prefix.ends_with("->") {
                     continue;
                 }
                 let parent = if matches!(&c[1], "this" | "self") {

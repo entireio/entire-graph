@@ -259,7 +259,11 @@ impl<'a> Index<'a> {
         }
     }
 
-    pub(in crate::edges) fn new(inv: &'a Inventory, vue: &vue::Vue<'a>) -> Self {
+    pub(in crate::edges) fn new(
+        inv: &'a Inventory,
+        vue: &vue::Vue<'a>,
+        failures: &mut Vec<Diagnostic>,
+    ) -> Self {
         let mut index = Self::default();
         index.cpp_externs(inv);
         let mut ambiguous = HashSet::new();
@@ -269,7 +273,11 @@ impl<'a> Index<'a> {
             .iter()
             .filter(|f| f.language == "C++" || (f.language != "Go" && scans(&f.language)));
         for file in files.clone() {
-            index.declared.collect(file);
+            if !file.skip {
+                index
+                    .declared
+                    .collect(file, inv.scope_timeout.as_ref(), failures);
+            }
             if file.language == "Swift" && !file.skip {
                 let (props, cases) = receivers::swift_annotations(file);
                 index.properties.insert(&file.path, props);
@@ -367,6 +375,23 @@ impl<'a> Index<'a> {
                 Vec::new()
             };
             for from in file.symbols.iter().filter(|s| is_type(s)) {
+                // Count even unresolved bases: a missing mixin can change
+                // the method-resolution order of otherwise known classes.
+                if from.language == "Python"
+                    && from
+                        .signature
+                        .split_once('(')
+                        .and_then(|(_, tail)| tail.rsplit_once(')'))
+                        .is_some_and(|(bases, _)| {
+                            bases
+                                .split(',')
+                                .filter(|s| !s.trim().is_empty() && !s.contains('='))
+                                .nth(1)
+                                .is_some()
+                        })
+                {
+                    index.python_multiple_bases.insert(&from.id);
+                }
                 let confidence = if from.language == "C#" { 0.7 } else { 0.9 };
                 edges.extend(
                     bases(from)

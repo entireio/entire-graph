@@ -1,6 +1,6 @@
 //! Only direct declarations contribute to a PHP class or method. In
 //! particular, closures and anonymous classes have their own declarations.
-use super::{tree_sitter_php, ts_tree_root_node, Node, Parser};
+use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -24,13 +24,62 @@ fn adjacent(source: &str, previous: Option<Node>, decl: Node) -> Option<&str> {
     text.starts_with("/**").then_some(text)
 }
 
+// Descend through statement containers, never into a nested declaration
+// or an expression such as a closure, arrow function or anonymous class.
+fn statements<'a>(source: &'a str, body: Node, mut visit: impl FnMut(Node, Option<&'a str>)) {
+    let mut pending = vec![body];
+    while let Some(parent) = pending.pop() {
+        let mut previous = None;
+        let mut children = vec![];
+        for stmt in parent.children() {
+            if matches!(stmt.ty(), b"expression_statement" | b"foreach_statement") {
+                visit(stmt, adjacent(source, previous, stmt));
+            }
+            if stmt.ty() != b"expression_statement"
+                && (stmt.ty().ends_with(b"_statement")
+                    || stmt.ty().ends_with(b"_clause")
+                    || stmt.ty() == b"switch_block")
+            {
+                children.push(stmt);
+            }
+            previous = Some(stmt);
+        }
+        pending.extend(children.into_iter().rev());
+    }
+}
+
+fn inline_var(source: &str, stmt: Node, doc: &str) -> bool {
+    let Some(variable) = doc
+        .split_once("@var")
+        .and_then(|(_, tag)| tag.split_whitespace().nth(1))
+    else {
+        return false;
+    };
+    let variable = variable.trim_end_matches("*/");
+    if !variable.starts_with('$') {
+        return false;
+    }
+    let text = &source[stmt.start()..stmt.end()];
+    let split = |c: char| c != '$' && c != '_' && !c.is_alphanumeric();
+    if stmt.ty() == b"foreach_statement" {
+        let header = &source[stmt.start()..stmt.field(b"body").map_or(stmt.end(), |n| n.start())];
+        header
+            .split(split)
+            .skip_while(|&word| !word.eq_ignore_ascii_case("as"))
+            .any(|word| word == variable)
+    } else {
+        text.split(split).next() == Some(variable)
+    }
+}
+
 impl<'a> Scopes<'a> {
-    pub(crate) fn new(source: &'a str) -> Self {
+    pub(crate) fn new(
+        file: &File,
+        source: &'a str,
+        budget: Option<&(u64, String)>,
+    ) -> Result<Self, Diagnostic> {
         let mut result = Self::default();
-        let mut parser = Parser::new(unsafe { tree_sitter_php() });
-        let Some(tree) = parser.parse(source.as_bytes()) else {
-            return result;
-        };
+        let tree = receiver_tree(file, source, budget)?;
         let mut pending = vec![unsafe { ts_tree_root_node(tree.0) }];
         while let Some(parent) = pending.pop() {
             let mut previous = None;
@@ -68,17 +117,14 @@ impl<'a> Scopes<'a> {
                                         class
                                             .properties
                                             .push(&source[member.start()..body.start() + 1]);
-                                        for stmt in body.children() {
-                                            if stmt.ty() != b"expression_statement" {
-                                                continue;
-                                            }
+                                        statements(source, body, |stmt, _| {
                                             let assignment = &source[stmt.start()..stmt.end()];
                                             if assignment.starts_with("$this")
                                                 && !assignment.contains('{')
                                             {
                                                 class.properties.push(assignment);
                                             }
-                                        }
+                                        });
                                         class.properties.push("}");
                                     }
                                 }
@@ -94,33 +140,21 @@ impl<'a> Scopes<'a> {
                         let Some(body) = decl.field(b"body") else {
                             continue;
                         };
-                        let mut prev = None;
-                        for stmt in body.children() {
-                            if stmt.ty() == b"expression_statement" {
-                                if let Some(doc) = adjacent(source, prev, stmt).filter(|doc| {
-                                    // An inline annotation belongs to its own
-                                    // variable, not an unrelated closure.
-                                    let variable = source[stmt.start()..stmt.end()]
-                                        .split(|c: char| {
-                                            c != '$' && c != '_' && !c.is_alphanumeric()
-                                        })
-                                        .next()
-                                        .unwrap_or("");
-                                    variable.starts_with('$')
-                                        && doc.contains("@var")
-                                        && doc.split_whitespace().any(|word| word == variable)
-                                }) {
-                                    result.docs.entry(decl.start()).or_default().push(doc);
-                                }
+                        statements(source, body, |stmt, doc| {
+                            if let Some(doc) = doc.filter(|doc| inline_var(source, stmt, doc)) {
+                                result.docs.entry(decl.start()).or_default().push(doc);
                             }
-                            prev = Some(stmt);
-                        }
+                        });
                     }
-                    b"namespace_definition" | b"compound_statement" => pending.push(decl),
-                    _ => {}
+                    // Guarded polyfills may be nested in any control-flow
+                    // statement. Keep declaration and closure boundaries.
+                    b"anonymous_function_creation_expression"
+                    | b"arrow_function"
+                    | b"object_creation_expression" => {}
+                    _ => pending.push(decl),
                 }
             }
         }
-        result
+        Ok(result)
     }
 }

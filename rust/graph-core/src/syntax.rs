@@ -16,6 +16,7 @@ mod reparse;
 mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};
+pub(crate) mod java_scopes;
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
 mod mask;
@@ -129,6 +130,39 @@ impl Parser {
         };
         (!tree.is_null()).then(|| Tree(tree))
     }
+}
+
+// Full-profile receiver facts have an independent deadline. Preserve
+// declaration results when the second parse cannot complete.
+fn receiver_tree(
+    file: &File,
+    source: &str,
+    budget: Option<&(u64, String)>,
+) -> Result<Tree, Diagnostic> {
+    let grammar = unsafe {
+        match file.language.as_str() {
+            "Java" => tree_sitter_java(),
+            "PHP" => tree_sitter_php(),
+            _ => unreachable!(),
+        }
+    };
+    let mut parser = Parser::new(grammar);
+    if let Some((micros, _)) = budget {
+        unsafe { ts_parser_set_timeout_micros(parser.0, (*micros).max(1)) };
+    }
+    parser.parse(source.as_bytes()).ok_or_else(|| {
+        let duration = budget.map_or("5s", |(_, label)| label.as_str());
+        let mut d = diagnostic(
+            &file.path,
+            "E_PARSE_TIMEOUT",
+            format!(
+                "context deadline exceeded: tree-sitter receiver scope parse exceeded {duration}"
+            ),
+        );
+        d.effect_on_semantic_completeness =
+            "relation-phase scope parse failed; receiver calls may be missing".into();
+        d
+    })
 }
 
 impl Node {

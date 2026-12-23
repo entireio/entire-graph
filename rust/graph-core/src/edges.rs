@@ -175,7 +175,9 @@ pub fn resolve_masked(
     let c = inv.full.then(|| full_c::Index::new(inv));
     let mut failures = Vec::new();
     use crate::syntax::js_scopes::{Scan, ScopeRequest};
-    let mut extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
+    let mut extra = inv
+        .full
+        .then(|| full_calls::Index::new(inv, &vue, &mut failures));
     let mut timed_out = HashSet::new();
     let prepare = |f: &File,
                    source: &str,
@@ -995,6 +997,40 @@ mod tests {
             ..Default::default()
         })
     }
+    #[test]
+    fn receiver_scope_timeout_is_reported_once_per_file() {
+        let php = format!(
+            "<?php\n/** @param Worker $item */ function run($item) {{ {} }}",
+            "$item->hit();\n".repeat(2000)
+        );
+        let java = format!(
+            "class Job {{ Worker client; void run() {{ items.forEach(client -> {{ {} }}); }} }}",
+            "client.hit();\n".repeat(2000)
+        );
+        let mut inv = Inventory {
+            full: true,
+            files: vec![
+                file("job.php", "PHP", &php),
+                file("Job.java", "Java", &java),
+            ],
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let failures = resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new());
+        assert_eq!(failures.len(), 2, "{failures:?}");
+        for path in ["job.php", "Job.java"] {
+            let diagnostic = failures.iter().find(|d| d.file_path == path).unwrap();
+            assert_eq!(diagnostic.code, "E_PARSE_TIMEOUT");
+            assert!(diagnostic.detail.contains("1µs"));
+            assert!(diagnostic
+                .effect_on_semantic_completeness
+                .contains("receiver"));
+        }
+        inv.full = false;
+        assert!(resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new()).is_empty());
+    }
+
     #[test]
     fn exporter_timeout_is_not_retried_during_local_resolution() {
         let source = format!(

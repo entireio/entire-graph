@@ -20,6 +20,7 @@ pub(super) struct Index<'a> {
     pub(super) methods: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
     fields: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
     parent: HashMap<&'a str, &'a str>,
+    python_multiple_bases: HashSet<&'a str>,
     children: HashMap<&'a str, Vec<&'a str>>,
     returns: HashMap<&'a str, HashMap<&'a str, Vec<String>>>,
     swift_fields: ByName<'a>,
