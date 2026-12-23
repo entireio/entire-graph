@@ -59,8 +59,7 @@ pub(super) fn target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a 
         Value::Object(m) => m
             .iter()
             .filter(|(key, _)| {
-                matches!(key.as_str(), "import" | "node" | "types" | "default")
-                    || conditions.contains(key)
+                matches!(key.as_str(), "import" | "node" | "default") || conditions.contains(key)
             })
             .find_map(|(_, value)| target(value, conditions))
             .or_else(|| {
@@ -68,7 +67,16 @@ pub(super) fn target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a 
                     .iter()
                     .filter_map(|key| m.get(*key))
                     .find_map(|v| target(v, conditions))
-            }),
+            })
+            // Declaration files describe types, not executable calls. Prefer
+            // implementation targets and retain the existing last-resort
+            // lookup for packages publishing only custom conditions.
+            .or_else(|| {
+                m.iter()
+                    .filter(|(key, _)| *key != "types" && !key.starts_with('.'))
+                    .find_map(|(_, v)| target(v, conditions))
+            })
+            .or_else(|| m.get("types").and_then(|v| target(v, conditions))),
         _ => None,
     }
 }

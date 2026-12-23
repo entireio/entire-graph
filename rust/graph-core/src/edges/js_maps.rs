@@ -299,6 +299,9 @@ mod tests {
     fn active_conditions_follow_manifest_order() {
         let conditions = ["source".into(), "dev".into()];
         for (manifest, expected) in [
+            (r#"{"types":"x.d.ts","import":"x.ts"}"#, "x.ts"),
+            (r#"{"types":"x.d.ts","development":"x.ts"}"#, "x.ts"),
+            (r#"{"types":"x.d.ts"}"#, "x.d.ts"),
             (
                 r#"{"import":"normal.ts","source":"source.ts"}"#,
                 "normal.ts",
