@@ -102,7 +102,11 @@ var inventoryOnlyLanguages = func() map[string]bool {
 // contributes file records but no semantic relations. A name-only "call" attributed to such
 // a file was matched lexically, never resolved.
 func InventoryOnlyLanguage(language string) bool {
-	return language != "" && inventoryOnlyLanguages[language] && !(rustTemplateLanguage(language) && RustEngineEnabled())
+	if language == "" || !inventoryOnlyLanguages[language] {
+		return false
+	}
+	_, promoted := rustSemanticSupport[language]
+	return !((promoted || rustTemplateLanguage(language)) && RustEngineEnabled())
 }
 
 // searchRelatedSignalPrefix carries WHY a related site is related in the result's signals, so
