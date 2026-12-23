@@ -19,15 +19,17 @@ auto-generated notes on
   directory rule, unrecognised extension, size or minified. JSON adds
   `skipped_paths` with a total, counts by reason and the path list.
 
-- An import through a committed symlink to a file inside the repository
-  resolves to that file.
+- With the Rust engine, an import through a committed symlink to a file
+  inside the repository resolves to that file.
 
 - An `--include-file` rule such as `vendor/`, or a `!vendor/` negation in
   `--ignore-file`, `.graphignore` or `.gitignore`, brings back a committed
-  directory the built-in vendored-directory rule skips.
+  directory the built-in vendored-directory rule skips. File globs such as
+  `*.go` do not.
 
 - When `def`, `neighbors` or a one-word `query` finds nothing, it names the
-  skipped files that contain the name (`skipped_mentions` in JSON).
+  files skipped at HEAD that contain the name (`skipped_mentions` in `def`
+  and `neighbors` JSON).
 
 - `impact --depth N` for N above two and `impact --depth all` trace incoming
   dependencies and show paths to covering tests. Depths one and two keep

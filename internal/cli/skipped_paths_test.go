@@ -27,14 +27,21 @@ func skipFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("../src/real.ts", filepath.Join(repo, "pkg/link.ts")); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 	if err := os.Symlink("../outside.ts", filepath.Join(repo, "escape.ts")); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
+	// Git configured not to store links checks them in as plain files.
+	if out := gitOutput(t, repo, "config", "--bool", "--default", "true", "core.symlinks"); strings.TrimSpace(out) != "true" {
+		t.Skip("core.symlinks is false")
+	}
+	// A credential store under a vendored tree is excluded by the built-in
+	// secret rules and must never be named, nor searched for a name.
+	write(t, repo, "vendor/x/.env", "SECRET_TOKEN=Vend\n")
 	write(t, repo, "expert.mq5", "int OnInit() { return 0; }\n")
 	write(t, repo, "app.min.js", "var a=1;"+strings.Repeat("a=a+1;", 4000)+"\n")
-	write(t, repo, "big.go", "package main\n\n"+strings.Repeat("// padding line\n", 600000))
+	write(t, repo, "big.go", "package main\n\n"+strings.Repeat("// padding line\n", 300000))
 	git(t, repo, "add", "-A")
 	git(t, repo, "commit", "-m", "fixture")
 	head := strings.TrimSpace(gitOutput(t, repo, "rev-parse", "HEAD"))
@@ -44,6 +51,8 @@ func skipFixture(t *testing.T) string {
 	inner := filepath.Join(repo, "inner")
 	git(t, repo, "init", inner)
 	write(t, inner, "lib.go", "package inner\n\nfunc Inner() {}\n")
+	// One below a wholly untracked directory, which Git lists only as scratch/.
+	git(t, repo, "init", filepath.Join(repo, "scratch", "clone"))
 	return repo
 }
 
@@ -86,6 +95,7 @@ func TestHealthReportsEverySkippedPathByReason(t *testing.T) {
 		"pkg/link.ts":         "symlink",
 		"escape.ts":           "symlink",
 		"inner":               "nested_repository",
+		"scratch/clone":       "nested_repository",
 		"expert.mq5":          "unrecognized_extension",
 		"app.min.js":          "minified",
 		"big.go":              "size",
@@ -98,8 +108,9 @@ func TestHealthReportsEverySkippedPathByReason(t *testing.T) {
 	}
 	// Every committed tree entry is either a file record or a skipped path:
 	// nothing is dropped without a trace. Size and minified skips keep a file
-	// record, and the nested repository is not in the tree.
-	tree := strings.Count(gitOutput(t, repo, "ls-tree", "-r", "-z", "HEAD"), "\x00")
+	// record, nested repositories are not in the tree, and the one credential
+	// store is excluded by policy rather than skipped.
+	tree := strings.Count(gitOutput(t, repo, "ls-tree", "-r", "-z", "HEAD"), "\x00") - 1
 	listed := 0
 	for _, s := range r.SkippedPaths.Paths {
 		if s.Reason != "size" && s.Reason != "minified" && s.Reason != "nested_repository" {
@@ -111,10 +122,11 @@ func TestHealthReportsEverySkippedPathByReason(t *testing.T) {
 	}
 	text := runGraph(t, repo, "health")
 	for _, line := range []string{
-		"  Skipped paths: 10 (builtin_directory_rule: 3, minified: 1, nested_repository: 1, size: 1, submodule: 1, symlink: 2, unrecognized_extension: 1)",
+		"  Skipped paths: 11 (builtin_directory_rule: 3, minified: 1, nested_repository: 2, size: 1, submodule: 1, symlink: 2, unrecognized_extension: 1)",
 		"  expert.mq5 (unrecognized_extension)",
 		"  lib (submodule)",
 		"  inner (nested_repository)",
+		"  scratch/clone (nested_repository)",
 		"  pkg/link.ts (symlink): resolved to src/real.ts",
 		"  vendor/x/v.go (builtin_directory_rule)",
 	} {
@@ -123,7 +135,7 @@ func TestHealthReportsEverySkippedPathByReason(t *testing.T) {
 		}
 	}
 	index := runGraph(t, repo, "index", "--format", "text")
-	if !strings.Contains(index, "10 path(s) skipped (builtin_directory_rule: 3,") {
+	if !strings.Contains(index, "11 path(s) skipped (builtin_directory_rule: 3,") {
 		t.Fatalf("index text missing skip summary:\n%s", index)
 	}
 }
@@ -164,6 +176,10 @@ func TestCommittedVendorReincludedByRule(t *testing.T) {
 		{"include-file rule", []string{"--include-file", policy("include", "vendor/\n")}, true},
 		// In an include file `!` excludes, so this asks for vendor to stay out.
 		{"include-file negation", []string{"--include-file", policy("include", "!vendor/\n")}, false},
+		// A glob names files, not the directory, and the whitelist idiom
+		// names no directory in particular.
+		{"include-file glob", []string{"--include-file", policy("include", "*.go\n**/*.ts\n")}, false},
+		{"whitelist negation", []string{"--ignore-file", policy("ignore", "!*/\n")}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := append([]string{"snapshot", "--repo", repo, "--format", "ndjson", "--no-network"}, tc.args...)
@@ -205,6 +221,9 @@ func TestCommittedSymlinkImportResolvesToTarget(t *testing.T) {
 	if strings.Contains(text, `"path":"pkg/link.ts"`) || strings.Contains(text, `"path":"escape.ts"`) {
 		t.Fatal("a symlink was indexed as a file")
 	}
+	if strings.Contains(text, "vendor/x/.env") {
+		t.Fatal("a credential store was named")
+	}
 }
 
 func TestLookupMissNamesSkippedFiles(t *testing.T) {
@@ -216,19 +235,19 @@ func TestLookupMissNamesSkippedFiles(t *testing.T) {
 	} {
 		t.Run(args[0], func(t *testing.T) {
 			text := runGraph(t, repo, append(args, "Vend")...)
-			for _, want := range []string{`"Vend" appears in 3 file(s) the graph skips`, "  vendor/x/v.go (builtin_directory_rule)"} {
+			for _, want := range []string{`"Vend" appears in 3 file(s) the graph skips at HEAD`, "  vendor/x/v.go (builtin_directory_rule)"} {
 				if !strings.Contains(text, want) {
 					t.Fatalf("miss output missing %q:\n%s", want, text)
 				}
 			}
 			// A name defined nowhere gets no mention.
-			if text := runGraph(t, repo, append(args, "Nowhere")...); strings.Contains(text, "the graph skips") {
+			if text := runGraph(t, repo, append(args, "Nowhere")...); strings.Contains(text, "the graph skips at HEAD") {
 				t.Fatalf("unrelated miss named skipped files:\n%s", text)
 			}
 		})
 	}
 	// Control: a name that is indexed is answered without the note.
-	if text := runGraph(t, repo, "def", "--repo", repo, "--head", "Main"); strings.Contains(text, "the graph skips") {
+	if text := runGraph(t, repo, "def", "--repo", repo, "--head", "Main"); strings.Contains(text, "the graph skips at HEAD") {
 		t.Fatalf("hit carried a skipped-file note:\n%s", text)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -545,16 +546,44 @@ func ListUntrackedNestedRepositories(ctx context.Context, repo string) ([]string
 		return nil, err
 	}
 	var nested []string
+	budget := maxNestedRepositoryWalkEntries
 	for _, entry := range entries {
 		dir, ok := strings.CutSuffix(entry, "/")
 		if !ok || dir == "" {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(dir), ".git")); err == nil {
-			nested = append(nested, dir)
-		}
+		// --directory collapses a wholly untracked directory, so a clone
+		// below one (scratch/clone) is found by walking down from it.
+		nested = appendNestedRepositories(nested, repo, dir, &budget)
 	}
 	return nested, nil
+}
+
+// maxNestedRepositoryWalkEntries bounds the directories visited below
+// collapsed untracked directories while looking for nested repositories.
+const maxNestedRepositoryWalkEntries = 20000
+
+func appendNestedRepositories(nested []string, repo, dir string, budget *int) []string {
+	if *budget <= 0 {
+		return nested
+	}
+	*budget--
+	abs := filepath.Join(repo, filepath.FromSlash(dir))
+	if _, err := os.Lstat(filepath.Join(abs, ".git")); err == nil {
+		return append(nested, dir)
+	}
+	children, err := os.ReadDir(abs)
+	if err != nil {
+		return nested
+	}
+	for _, child := range children {
+		// Type() is from the directory entry, so a symlinked directory is
+		// not followed.
+		if child.Type()&fs.ModeType == fs.ModeDir {
+			nested = appendNestedRepositories(nested, repo, dir+"/"+child.Name(), budget)
+		}
+	}
+	return nested
 }
 
 // ListIgnoredWorktreeFiles lists the untracked working-tree files Git's exclude

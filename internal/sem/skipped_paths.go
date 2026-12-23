@@ -3,6 +3,7 @@ package sem
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path"
 	"regexp"
 	"sort"
@@ -32,11 +33,14 @@ type SkippedPath struct {
 }
 
 // SkipReport counts and lists the skipped paths of one committed snapshot.
-// Total equals len(Paths): each path is counted once, under its first reason.
+// Each path is counted once, under its first reason. Total equals len(Paths)
+// unless PathsTruncated: the list then holds the first maxReportedSkippedPaths
+// paths in path order, while Total and ByReason still count every one.
 type SkipReport struct {
-	Total    int            `json:"total"`
-	ByReason map[string]int `json:"by_reason"`
-	Paths    []SkippedPath  `json:"paths"`
+	Total          int            `json:"total"`
+	ByReason       map[string]int `json:"by_reason"`
+	Paths          []SkippedPath  `json:"paths"`
+	PathsTruncated bool           `json:"paths_truncated,omitempty"`
 }
 
 // anyReincludes spares a path when any of its rule sets re-includes it.
@@ -61,20 +65,18 @@ func (a anyReincludes) ReincludesPath(rel string) bool {
 }
 
 // filterVendoredPathsRecording is filterVendoredPaths that also records each
-// path the built-in directory rule dropped.
-func filterVendoredPathsRecording(paths []string, ignores vendorIgnoreRules, skipped []SkippedPath) ([]string, []SkippedPath) {
-	filtered := paths[:0]
-	for _, rel := range paths {
-		if vendoredPath(rel, ignores) {
-			if !hasGitDirComponent(rel) {
-				skipped = append(skipped, SkippedPath{Path: rel, Reason: SkipBuiltinDirectoryRule,
-					Detail: "built-in vendored-directory rule; re-include it with an --include-file rule or a `!dir/` negation"})
-			}
-			continue
+// path the built-in directory rule dropped. A path the ignore rules exclude
+// anyway, such as a credential store under vendor/, is not recorded: it was
+// never a candidate, and naming it would disclose it.
+func filterVendoredPathsRecording(paths []string, vendor vendorIgnoreRules, ignores ignoreMatcher, skipped []SkippedPath) ([]string, []SkippedPath) {
+	paths = filterVendoredPathsVisit(paths, vendor, func(rel string) {
+		if hasGitDirComponent(rel) || ignores.Ignored(rel, false) {
+			return
 		}
-		filtered = append(filtered, rel)
-	}
-	return filtered, skipped
+		skipped = append(skipped, SkippedPath{Path: rel, Reason: SkipBuiltinDirectoryRule,
+			Detail: "built-in vendored-directory rule; re-include it with an --include-file rule or a `!dir/` negation"})
+	})
+	return paths, skipped
 }
 
 // resolveTreeLinks records every committed submodule and symlink, and maps a
@@ -141,14 +143,19 @@ func inTreeLinkTarget(link, target string) string {
 	return joined
 }
 
-// CommittedSkipReport lists the paths the committed snapshot built with opts
-// leaves out: submodules, symlinks, untracked nested repositories, the
-// built-in directory rule and unrecognised extensions from the listing, and
-// size and minified skips from the snapshot's own partial failures.
-func CommittedSkipReport(ctx context.Context, repo string, opts ProviderSnapshotOptions, failures []PartialFailure) (SkipReport, error) {
-	report, sc, err := committedSkips(ctx, repo, opts, failures)
+// CommittedSkipReport lists the paths the committed snapshot of commit built
+// with opts leaves out: submodules, symlinks, untracked nested repositories,
+// the built-in directory rule and unrecognised extensions from the listing,
+// and size and minified skips from the snapshot's own partial failures. It
+// fails when HEAD no longer names commit, so the report never describes a
+// different revision than the index it accompanies.
+func CommittedSkipReport(ctx context.Context, repo, commit string, opts ProviderSnapshotOptions, failures []PartialFailure) (SkipReport, error) {
+	report, sc, err := committedSkips(ctx, repo, opts, failures, true)
 	if sc.close != nil {
 		_ = sc.close()
+	}
+	if err == nil && commit != "" && sc.commit != commit {
+		return SkipReport{}, fmt.Errorf("HEAD moved from %s to %s while the skip report was listed", commit, sc.commit)
 	}
 	return report, err
 }
@@ -156,17 +163,20 @@ func CommittedSkipReport(ctx context.Context, repo string, opts ProviderSnapshot
 // maxSkippedMentions bounds how many skipped files a lookup miss names.
 const maxSkippedMentions = 5
 
-// SkippedNameMentions names the skipped committed files that contain name as
-// a whole word, for a lookup that found no definition: the name may be
-// defined in a file the graph left out. Submodules, nested repositories and
-// symlinks have no content of their own in the tree and are not searched. At
-// most maxSkippedMentions paths are returned.
+// SkippedNameMentions names the skipped files of the committed HEAD tree that
+// contain name as a whole word, for a lookup that found no definition: the
+// name may be defined in a file the graph left out. Submodules, nested
+// repositories and symlinks have no content of their own in the tree and are
+// not searched. At most maxSkippedMentions paths are returned.
 func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshotOptions, name string) ([]SkippedPath, error) {
 	word := mentionWord(name)
 	if word == "" {
 		return nil, nil
 	}
-	report, sc, err := committedSkips(ctx, repo, opts, nil)
+	// The cheap listing: no nested-repository walk and no shebang sniffing of
+	// every unrecognised file; only the files that contain the word are
+	// sniffed below.
+	report, sc, err := committedSkips(ctx, repo, opts, nil, false)
 	if sc.close != nil {
 		defer sc.close()
 	}
@@ -192,7 +202,11 @@ func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshot
 	pattern := regexp.MustCompile(`(^|[^A-Za-z0-9_$])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_$])`)
 	var mentions []SkippedPath
 	for _, path := range candidates {
-		if content, ok := sc.read(path); !ok || !pattern.MatchString(content) {
+		content, ok := sc.read(path)
+		if !ok || !pattern.MatchString(content) {
+			continue
+		}
+		if byPath[path].Reason == SkipUnrecognizedExtension && shebangRouted(sc, path) {
 			continue
 		}
 		mentions = append(mentions, byPath[path])
@@ -221,7 +235,7 @@ func mentionByte(b byte) bool {
 	return b == '_' || b == '$' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
 }
 
-func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptions, failures []PartialFailure) (SkipReport, sourceContext, error) {
+func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptions, failures []PartialFailure, complete bool) (SkipReport, sourceContext, error) {
 	opts.Worktree = false
 	opts.OnlyFiles = nil
 	sc, err := prepareSource(ctx, repo, opts)
@@ -232,32 +246,26 @@ func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptio
 		return SkipReport{}, sc, errors.New("skip report needs a committed HEAD")
 	}
 	skipped := append([]SkippedPath(nil), sc.skipped...)
-	// An untracked listing too large to read is not a reason to withhold the
-	// rest of the report; nested repositories are then not named.
-	nested, err := gitutil.ListUntrackedNestedRepositories(ctx, sc.absRepo)
-	if err != nil && !errors.Is(err, gitutil.ErrWorktreeListingTruncated) {
-		return SkipReport{}, sc, err
-	}
-	for _, dir := range nested {
-		if sc.ignores.Ignored(dir, true) {
-			continue
+	if complete {
+		// A bare repository has no working tree to hold a nested clone, and a
+		// listing Git cannot give is no reason to withhold the rest of the
+		// report; nested repositories are then not named.
+		nested, _ := gitutil.ListUntrackedNestedRepositories(ctx, sc.absRepo)
+		for _, dir := range nested {
+			if sc.ignores.Ignored(dir, true) {
+				continue
+			}
+			skipped = append(skipped, SkippedPath{Path: dir, Reason: SkipNestedRepository,
+				Detail: "untracked nested Git repository"})
 		}
-		skipped = append(skipped, SkippedPath{Path: dir, Reason: SkipNestedRepository,
-			Detail: "untracked nested Git repository"})
 	}
 	rust := func() bool { return RustEngineEnabled() }
 	for _, p := range sc.paths {
 		if _, ok := languageForPathWithEngine(p, rust); ok || unsupportedLanguageHint(p) != "" {
 			continue
 		}
-		if prefix, ok := sc.readPrefix(p, shebangSniffLimit); ok {
-			if _, routed := languageForShebang(prefix); routed {
-				continue
-			}
-		} else if over, isOversize := sc.oversizeAt(p); isOversize && over.Prefix != "" {
-			if _, routed := languageForShebang(over.Prefix); routed {
-				continue
-			}
+		if complete && shebangRouted(sc, p) {
+			continue
 		}
 		skipped = append(skipped, SkippedPath{Path: p, Reason: SkipUnrecognizedExtension,
 			Detail: "no parser is registered for this file name"})
@@ -273,6 +281,23 @@ func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptio
 	return newSkipReport(skipped), sc, nil
 }
 
+// shebangRouted reports whether the provider would route path by its #! line,
+// as readProviderFile does for a file its name does not classify.
+func shebangRouted(sc sourceContext, path string) bool {
+	if prefix, ok := sc.readPrefix(path, shebangSniffLimit); ok {
+		_, routed := languageForShebang(prefix)
+		return routed
+	}
+	if over, isOversize := sc.oversizeAt(path); isOversize && over.Prefix != "" {
+		_, routed := languageForShebang(over.Prefix)
+		return routed
+	}
+	return false
+}
+
+// maxReportedSkippedPaths bounds the path list; Total and ByReason stay exact.
+const maxReportedSkippedPaths = 1000
+
 func newSkipReport(skipped []SkippedPath) SkipReport {
 	sort.SliceStable(skipped, func(i, j int) bool { return skipped[i].Path < skipped[j].Path })
 	report := SkipReport{ByReason: map[string]int{}, Paths: []SkippedPath{}}
@@ -286,5 +311,9 @@ func newSkipReport(skipped []SkippedPath) SkipReport {
 		report.ByReason[s.Reason]++
 	}
 	report.Total = len(report.Paths)
+	if len(report.Paths) > maxReportedSkippedPaths {
+		report.Paths = report.Paths[:maxReportedSkippedPaths]
+		report.PathsTruncated = true
+	}
 	return report
 }

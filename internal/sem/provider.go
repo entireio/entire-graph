@@ -14376,7 +14376,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// The caller's --ignore-file and --include-file rules can spare a
 		// vendored path as well as the committed .gitignore files can.
 		vendored := anyReincludes{vendorRules, ignores}
-		paths, skipped = filterVendoredPathsRecording(paths, vendored, skipped)
+		paths, skipped = filterVendoredPathsRecording(paths, vendored, ignores, skipped)
 		// Every path in a committed-tree listing is tracked by construction, so
 		// anything the ignore rules drop here is source Git itself would show the
 		// reader. That is precisely the set worth disclosing. A nil ledger (every
@@ -21699,9 +21699,18 @@ func visitWalkWorktreeFilesWithRawLimit(
 }
 
 func filterVendoredPaths(paths []string, ignores vendorIgnoreRules) []string {
+	return filterVendoredPathsVisit(paths, ignores, nil)
+}
+
+// filterVendoredPathsVisit is filterVendoredPaths that hands each dropped path
+// to dropped when it is not nil.
+func filterVendoredPathsVisit(paths []string, ignores vendorIgnoreRules, dropped func(string)) []string {
 	filtered := paths[:0]
 	for _, rel := range paths {
 		if vendoredPath(rel, ignores) {
+			if dropped != nil {
+				dropped(rel)
+			}
 			continue
 		}
 		filtered = append(filtered, rel)

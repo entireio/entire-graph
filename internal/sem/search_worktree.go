@@ -78,7 +78,12 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 	}
 	ignores.nested = vendor.byDir
 	headLedger := &repoIgnoreLedger{listingLimit: options.MaxFiles}
-	paths = filterIgnoredPaths(filterVendoredPaths(paths, vendor), ignores, headLedger)
+	paths = filterIgnoredPaths(filterVendoredPaths(paths, anyReincludes{vendor, ignores}), ignores, headLedger)
+	// A committed symlink can resolve an import (see resolveTreeLinks), so a
+	// link retargeted or removed in the worktree must decline reuse.
+	if !worktreeLinksMatch(ctx, abs, tree, root) {
+		return nil
+	}
 	if _, warnings := capSourceFiles(paths, options.MaxFiles); len(warnings) != 0 {
 		return nil
 	}
@@ -367,4 +372,31 @@ func (c *blobComparison) stable() bool {
 		}
 	}
 	return c.ctx.Err() == nil
+}
+
+// worktreeLinksMatch reports whether every committed symlink is the same
+// symlink in the working tree: its target hashes to the committed blob.
+func worktreeLinksMatch(ctx context.Context, repo, tree string, root *os.Root) bool {
+	_, links, err := gitutil.ListTreeFiles(ctx, repo, tree)
+	if err != nil {
+		return false
+	}
+	for _, link := range links {
+		if link.Submodule {
+			continue
+		}
+		target, err := root.Readlink(filepath.FromSlash(link.Path))
+		if err != nil {
+			return false
+		}
+		h := sha1.New()
+		if len(link.Object) == sha256.Size*2 {
+			h = sha256.New()
+		}
+		fmt.Fprintf(h, "blob %d\x00%s", len(target), filepath.ToSlash(target))
+		if hex.EncodeToString(h.Sum(nil)) != link.Object {
+			return false
+		}
+	}
+	return true
 }

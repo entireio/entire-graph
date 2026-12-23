@@ -129,8 +129,15 @@ func writeHealth(out io.Writer, index indexResponse, text, refresh bool) error {
 		writeHealthDiagnostic(out, failure)
 	}
 	fmt.Fprintln(out, "Skipped paths:")
-	for _, skipped := range r.SkippedPaths.Paths {
+	shown := r.SkippedPaths.Paths
+	if len(shown) > healthTextSkippedPaths {
+		shown = shown[:healthTextSkippedPaths]
+	}
+	for _, skipped := range shown {
 		writeSkippedPath(out, skipped)
+	}
+	if remaining := r.SkippedPaths.Total - len(shown); remaining > 0 {
+		fmt.Fprintf(out, "  %d more — run with --json for the list\n", remaining)
 	}
 	for _, warning := range r.Warnings {
 		fmt.Fprintf(out, "  Warning %s %s: %s %s\n", termsafe.Line(warning.Code), termsafe.Line(warning.FilePath), termsafe.Line(warning.EffectOnCompleteness), termsafe.Line(warning.Detail))
@@ -144,6 +151,10 @@ func writeHealthDiagnostic(out io.Writer, failure sem.PartialFailure) {
 		fmt.Fprintf(out, "    %s\n", termsafe.Line(failure.Detail))
 	}
 }
+
+// healthTextSkippedPaths caps the skipped paths health text names; the
+// counts by reason above it cover every one.
+const healthTextSkippedPaths = 50
 
 // skipReasonCounts renders " (reason: n, ...)" in reason order, or "" when
 // nothing was skipped.
@@ -191,7 +202,7 @@ func writeSkippedMentions(out io.Writer, name string, mentions []sem.SkippedPath
 	if len(mentions) == 0 {
 		return
 	}
-	fmt.Fprintf(out, "%q appears in %d file(s) the graph skips, so it may be defined there:\n", termsafe.Line(name), len(mentions))
+	fmt.Fprintf(out, "%q appears in %d file(s) the graph skips at HEAD, so it may be defined there:\n", termsafe.Line(name), len(mentions))
 	for _, m := range mentions {
 		fmt.Fprintf(out, "  %s (%s)\n", termsafe.Line(m.Path), termsafe.Line(m.Reason))
 	}

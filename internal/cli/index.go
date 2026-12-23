@@ -159,9 +159,17 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		PartialFailures: partialFailures,
 		Completeness:    header.Completeness,
 	}
-	response.SkippedPaths, err = sem.CommittedSkipReport(ctx, repo, snapOptions, partialFailures)
+	// The skip report is an account of the index, not part of it: a failure
+	// to list it is a warning, so the index result still reaches the caller.
+	response.SkippedPaths, err = sem.CommittedSkipReport(ctx, repo, header.Commit, snapOptions, partialFailures)
 	if err != nil {
-		return fmt.Errorf("list skipped paths: %w", err)
+		response.SkippedPaths = sem.SkipReport{ByReason: map[string]int{}, Paths: []sem.SkippedPath{}}
+		response.Warnings = append(response.Warnings, sem.ProviderWarning{
+			Code:                 "W_SKIP_REPORT_UNAVAILABLE",
+			Severity:             "warning",
+			EffectOnCompleteness: "skipped paths could not be listed; skipped_paths may be incomplete",
+			Detail:               err.Error(),
+		})
 	}
 	if health {
 		return writeHealth(opts.Stdout, response, outputText, flags.Force)

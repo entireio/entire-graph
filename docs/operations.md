@@ -410,19 +410,27 @@ leaves out, with `total`, counts in `by_reason`, and a `paths` list of `path`,
 `builtin_directory_rule` (`vendor`, `node_modules`, `third_party` and the other
 built-in dependency directories), `unrecognized_extension`, `size` and
 `minified`. Each path is counted once. Apart from size and minified skips, which
-keep a file record, every committed tree entry is either a file record or a
-skipped path. A committed symlink to a regular file inside the repository is
-still reported, and imports through it resolve to that file.
+keep a file record, and paths the ignore rules exclude (credential stores among
+them, which are never named), every committed tree entry is either a file
+record or a skipped path. `paths` holds at most 1000 entries, with
+`paths_truncated` set when there are more; `total` and `by_reason` still count
+every path. Health text names the first 50. A committed symlink to a regular
+file inside the repository is still reported, and with the Rust engine imports
+through it resolve to that file. A failure to list the report is a
+`W_SKIP_REPORT_UNAVAILABLE` warning rather than a failed command.
 
-The built-in directory rule yields to a rule that names the directory: an
-`--include-file` rule such as `vendor/`, or a negation such as `!vendor/` in
-`--ignore-file`, `.graphignore` or a committed `.gitignore`. In an include file
-`!` excludes, so `!vendor/` there keeps the directory out.
+The built-in directory rule yields to a rule that names the directory with a
+literal name: an `--include-file` rule such as `vendor/`, or a directory
+negation such as `!vendor/` in `--ignore-file`, `.graphignore` or a committed
+`.gitignore`. File globs (`*.go`) and wildcard-led rules (`!*/`) do not bring
+a dependency tree back. In an include file `!` excludes, so `!vendor/` there
+keeps the directory out.
 
 When `def`, `neighbors` or a one-word `query` finds nothing, it names up to five
-skipped committed files (built-in directory rule or unrecognised extension) that
-contain the name as a whole word, since it may be defined there. `def` and
-`neighbors` JSON carry the same list as `skipped_mentions`.
+files skipped at committed HEAD (built-in directory rule or unrecognised
+extension) that contain the name as a whole word, since it may be defined there.
+`def` and `neighbors` JSON carry the same list as `skipped_mentions`; `query`
+gives the hint in text and agent output only.
 
 `cache_freshness` is `matching_index`, `built`, or `rebuilt`; `index_cache_hit`,
 `commit`, `tree`, `profile` and `index_latency_ms` provide the underlying evidence.
