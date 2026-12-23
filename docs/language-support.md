@@ -1,7 +1,8 @@
 # Language Support
 
 This document separates semantic extraction support from deterministic filetype
-inventory support. The `capabilities --json` output exposes both tiers:
+inventory support. The `engine` field of `capabilities --json` identifies
+which engine (`go` or `rust`) the reported language lists describe.
 
 - `supported_languages`: combined language/filetype names recognized by the
   provider.
@@ -13,9 +14,10 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 185 languages and filetypes, including
-38 semantic and 147 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Markdown moves to inventory-only coverage.
+The default Rust engine supports 186 languages and filetypes, including
+38 semantic and 148 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Markdown moves to inventory-only coverage and Go Module is omitted. This
+leaves 37 semantic and 148 inventory-only languages for the Go engine.
 
 ## Semantic Languages
 
@@ -111,6 +113,10 @@ Use `entire graph def --repo . --file guide.md Ledger` to read a section.
 
 ## Inventory-Only Languages
 
+The Rust engine records the module declaration in each `go.mod` file as
+a Go Module symbol. It does not extract dependencies from the manifest.
+The Go engine uses these files only to resolve imports.
+
 - ABAP
 - ANTLR
 - ActionScript
@@ -165,6 +171,7 @@ Use `entire graph def --repo . --file guide.md Ledger` to read a section.
 - GameMaker Language
 - Git Ignore
 - Gnuplot
+- Go Module
 - GraphQL
 - HTML
 - Hack

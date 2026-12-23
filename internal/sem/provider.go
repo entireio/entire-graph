@@ -586,6 +586,7 @@ type Evidence struct {
 }
 
 type CapabilityReport struct {
+	Engine                          string              `json:"engine"`
 	SchemaVersion                   string              `json:"schema_version"`
 	Provider                        string              `json:"provider"`
 	SupportedFileExtensions         []string            `json:"supported_file_extensions"`
@@ -895,6 +896,7 @@ func Capabilities() CapabilityReport {
 	inventoryOnlyLanguages := sortedSetKeys(inventoryOnlyLanguageSet)
 
 	return CapabilityReport{
+		Engine:                          selectedGraphEngine(),
 		SchemaVersion:                   SchemaVersion,
 		Provider:                        ProviderName,
 		SupportedFileExtensions:         extensions,
@@ -1029,7 +1031,11 @@ func supportedLanguageSpecs() map[string]languageSpec {
 }
 
 func specialFilenameLanguages() []string {
-	return []string{"Dockerfile", "Kustomize", "Make"}
+	languages := []string{"Dockerfile", "Kustomize", "Make"}
+	if RustEngineEnabled() {
+		languages = append(languages, "Go Module")
+	}
+	return languages
 }
 
 func mergeLanguageSupport(support map[string][]string, language string, spec languageSpec, importCapable bool) {

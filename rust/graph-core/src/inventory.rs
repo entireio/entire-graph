@@ -291,6 +291,33 @@ pub(crate) fn classify_content<'a>(language: &'a str, data: &[u8]) -> &'a str {
     }
 }
 
+// Both Go import indexes and the module symbol use the same path and
+// one-based declaration line. In a directive block the path is on its own line.
+pub(crate) fn go_module(content: &[u8]) -> Option<(usize, &str)> {
+    let mut block = false;
+    for (i, line) in std::str::from_utf8(content).ok()?.lines().enumerate() {
+        let mut fields = line.split("//").next()?.split_whitespace();
+        let Some(first) = fields.next() else {
+            continue;
+        };
+        let token = if block {
+            first
+        } else if first == "module" {
+            let next = fields.next()?;
+            if next == "(" {
+                block = true;
+                continue;
+            }
+            next
+        } else {
+            continue;
+        };
+        let name = token.trim_matches(['"', '`']);
+        return (!matches!(name, "" | "(" | ")")).then_some((i + 1, name));
+    }
+    None
+}
+
 fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     let Contents {
         mut data,
@@ -310,7 +337,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         if size <= LIMIT
             && matches!(
                 path.rsplit('/').next(),
-                Some("go.mod" | "go.work" | "Cargo.toml" | "go.sum" | "setup.cfg")
+                Some("go.work" | "Cargo.toml" | "go.sum" | "setup.cfg")
             )
         {
             inv.manifests.insert(path.to_owned(), data);
@@ -318,6 +345,10 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         return;
     };
     let language = classify_content(language, &data);
+    if language == "Go Module" && size <= LIMIT {
+        // Full Go import resolution reads the manifests independently of symbols.
+        inv.manifests.insert(path.to_owned(), data.clone());
+    }
     if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
         return;
     }
@@ -605,6 +636,46 @@ mod tests {
         repo.commit();
         assert!(
             matches!(load(&repo.0),Err(e) if e.to_string().contains("too many nested ignore files"))
+        );
+    }
+
+    #[test]
+    fn go_module_is_both_a_symbol_and_import_context() {
+        let mut inv = Inventory::default();
+        let data =
+            b"// example\nmodule \"example.org/~user/a.b\"\nrequire example.org/dep v1.0.0\n";
+        let path = "sub/go.mod";
+        include(
+            &mut inv,
+            path,
+            Contents {
+                data: data.to_vec(),
+                size: data.len(),
+                digest: None,
+            },
+        );
+        assert_eq!(inv.manifests[path], data);
+        assert!(languages::for_path("other.mod").is_none());
+        let file = &inv.files[0];
+        let symbols = crate::symbols::records("test", file, crate::parse(file).entities);
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0].kind, "module");
+        assert_eq!(symbols[0].name, "example.org/~user/a.b");
+        assert_eq!(symbols[0].start_line, 2);
+    }
+
+    #[test]
+    fn go_module_block_skips_comments_and_empty_lines() {
+        let src = b"module (\n  // comment\n\n  \"example.org/a.b\" // module\n)\n";
+        let parsed = crate::fallback::parse("go.mod", "Go Module", src);
+        assert_eq!(go_module(src), Some((4, "example.org/a.b")));
+        assert_eq!(parsed.entities.len(), 1);
+        assert_eq!(parsed.entities[0].name, "example.org/a.b");
+        assert_eq!(parsed.entities[0].start_line, 4);
+        assert_eq!(go_module(b"module (\n)"), None);
+        assert_eq!(
+            go_module(b"module\texample.org/test // comment"),
+            Some((1, "example.org/test"))
         );
     }
 
