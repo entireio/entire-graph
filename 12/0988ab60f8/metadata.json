@@ -1,0 +1,68 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "120988ab60f8",
+  "strategy": "manual-commit",
+  "branch": "codex/3434-pascal",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/sem/change_parser.go",
+    "internal/sem/change_parser_test.go",
+    "internal/sem/golden_test.go",
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/language_matrix_test.go",
+    "internal/sem/parser.go",
+    "internal/sem/pascal_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/rust_engine_test.go",
+    "internal/sem/search_section.go",
+    "internal/sem/testdata/langmatrix/pascal/Desk.dpr",
+    "internal/sem/testdata/langmatrix/pascal/Extra.inc",
+    "internal/sem/testdata/langmatrix/pascal/Main.dfm",
+    "internal/sem/testdata/langmatrix/pascal/Main.lfm",
+    "internal/sem/testdata/langmatrix/pascal/Main.pas",
+    "internal/sem/testdata/langmatrix/pascal/Metrics.pas",
+    "internal/sem/testdata/langmatrix/pascal/Mobile.lpr",
+    "internal/sem/testdata/langmatrix/pascal/Services.pp",
+    "internal/sem/testdata/langmatrix/pascal/Widgets.dpk",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/inventory.rs",
+    "rust/graph-core/src/inventory/languages.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/pascal.rs",
+    "rust/graph-core/src/pascal/project.rs",
+    "rust/graph-core/src/raw.rs",
+    "rust/graph-core/src/stream.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/12/0988ab60f8/0/metadata.json",
+      "transcript": "/12/0988ab60f8/0/full.jsonl",
+      "compact_transcript": "/12/0988ab60f8/0/transcript.jsonl",
+      "content_hash": "/12/0988ab60f8/0/content_hash.txt",
+      "prompt": "/12/0988ab60f8/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 4512,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 476421,
+    "output_tokens": 1090,
+    "api_call_count": 4
+  },
+  "redaction": {
+    "replacements": 107,
+    "layers": {
+      "betterleaks": 26,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 81,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
