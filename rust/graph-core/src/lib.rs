@@ -105,6 +105,10 @@ fn apply_declarations(
     parsed.warnings
 }
 
+/// The most files parsed again alone after a grouped timeout, which bounds
+/// the extra wall time to this many parse budgets.
+const RETRY_ALONE_LIMIT: usize = 8;
+
 fn parse_timed_out(parsed: &Parsed) -> bool {
     parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
 }
@@ -119,7 +123,10 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
     // by side spend each other's budget, and elsewhere a loaded machine does
     // the same to wall time. A file that times out while other workers run is
     // therefore set aside and parsed again alone once they have finished; only
-    // a timeout that survives that retry is reported.
+    // a timeout that survives that retry is reported. A file that times out
+    // even alone costs a whole budget on one thread, so at most
+    // RETRY_ALONE_LIMIT files are retried, in file order; any others keep the
+    // timeout from their grouped parse.
     let grouped = inv.files.len() > chunk;
     let mut warnings: Vec<(usize, Vec<Diagnostic>)> = Vec::new();
     let mut retry = Vec::new();
@@ -143,7 +150,7 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                     #[cfg(test)]
                     let parsed = timeout_hook::apply(f, parsed, grouped);
                     if grouped && parse_timed_out(&parsed.0) {
-                        retry.push(n * chunk + i);
+                        retry.push((n * chunk + i, parsed));
                         continue;
                     }
                     warnings.push((
@@ -160,11 +167,17 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
             retry.extend(r);
         }
     });
-    for i in retry {
+    retry.sort_by_key(|(i, _)| *i);
+    for (n, (i, grouped_parse)) in retry.into_iter().enumerate() {
         let f = &mut inv.files[i];
-        let parsed = parse_declarations(f, full);
-        #[cfg(test)]
-        let parsed = timeout_hook::apply(f, parsed, false);
+        let parsed = if n < RETRY_ALONE_LIMIT {
+            let parsed = parse_declarations(f, full);
+            #[cfg(test)]
+            let parsed = timeout_hook::apply(f, parsed, false);
+            parsed
+        } else {
+            grouped_parse
+        };
         warnings.push((i, apply_declarations(key, syntax_only, f, parsed)));
     }
     // Keep warnings in file order whether or not a file was retried.
@@ -542,6 +555,41 @@ mod timeout_retry_tests {
         populate_with_options(&mut inv, 3, false);
         assert_eq!(names(&inv), ["a_marker", "c_marker"]);
         assert_eq!(timeouts(&inv), ["always/b.py"]);
+    }
+
+    // The retry is bounded: past RETRY_ALONE_LIMIT, a grouped timeout is
+    // reported as it was, so files that time out even alone cannot add an
+    // unbounded run of serial parse budgets.
+    #[test]
+    fn retries_alone_at_most_the_limit() {
+        let mut inv = Inventory {
+            key: "repo".into(),
+            full: true,
+            files: (0..RETRY_ALONE_LIMIT + 2)
+                .map(|n| {
+                    let path = format!("capped/f{n:02}.py");
+                    set(&path, Mode::Grouped);
+                    File {
+                        id: format!("repo:file:{path}"),
+                        path,
+                        language: "Python".into(),
+                        content: format!("def f{n:02}():\n    return 1\n").into_bytes(),
+                        ..Default::default()
+                    }
+                })
+                .collect(),
+            ..Default::default()
+        };
+        populate_with_options(&mut inv, 4, false);
+        let kept: Vec<String> = (0..RETRY_ALONE_LIMIT).map(|n| format!("f{n:02}")).collect();
+        assert_eq!(names(&inv), kept);
+        assert_eq!(
+            timeouts(&inv),
+            [
+                format!("capped/f{:02}.py", RETRY_ALONE_LIMIT),
+                format!("capped/f{:02}.py", RETRY_ALONE_LIMIT + 1)
+            ]
+        );
     }
 
     // A single worker already parses every file alone, so a timeout there is

@@ -578,6 +578,9 @@ func loadOrBuildSearchSnapshotNoting(
 					// fails, the fallback below carries it instead.
 					completeStoreErr, _ = writeSearchSnapshotAndStore(ctx, fullEntry, newCachedSearchSnapshot(providerVersion, commit, tree, completeOptions, full, ctx))
 					full = withSearchStoreUnavailable(full, completeStoreErr)
+					// The query reports the complete header (onCompleteDerivation),
+					// so a rebuild of a damaged complete entry is said there too.
+					full = options.cacheDamage.annotate(full)
 					if selective, ok := deriveFromFull(full, nil); ok {
 						return selective, false, true, nil
 					}
@@ -2008,7 +2011,7 @@ var ErrTruncatedSnapshotNotCacheable = errors.New("refusing to cache a truncated
 const CacheEntryRebuiltCode = "W_CACHE_ENTRY_REBUILT"
 
 // SnapshotNotCachedCode is the run warning `index` adds when the snapshot it
-// built carries a run-dependent failure (SnapshotRunDependent) and was
+// built carries a run-dependent failure (snapshotRunDependent) and was
 // therefore not persisted: the next run parses the tree again instead of
 // replaying this run's timeout.
 const SnapshotNotCachedCode = "W_SNAPSHOT_NOT_CACHED"
@@ -2031,6 +2034,11 @@ func (note *cacheDamageNote) record(err error) {
 func (note *cacheDamageNote) annotate(snapshot ProviderSnapshot) ProviderSnapshot {
 	if note == nil || note.err == nil {
 		return snapshot
+	}
+	for _, warning := range snapshot.Header.Warnings {
+		if warning.Code == CacheEntryRebuiltCode {
+			return snapshot
+		}
 	}
 	warnings := make([]ProviderWarning, 0, len(snapshot.Header.Warnings)+1)
 	warnings = append(warnings, snapshot.Header.Warnings...)
@@ -2058,7 +2066,7 @@ func withSnapshotNotCached(snapshot ProviderSnapshot) ProviderSnapshot {
 
 // ErrRunDependentSnapshotNotCacheable is returned when a caller tries to persist
 // a snapshot carrying a failure of the run rather than of the tree
-// (SnapshotRunDependent, today E_PARSE_TIMEOUT). Stored, it would be served as
+// (snapshotRunDependent, today E_PARSE_TIMEOUT). Stored, it would be served as
 // this tree's answer until --force, while the file it lost parses cleanly on
 // the next run. It is refused in the same writers as a truncation.
 var ErrRunDependentSnapshotNotCacheable = errors.New("refusing to cache a snapshot with a run-dependent failure (E_PARSE_TIMEOUT)")

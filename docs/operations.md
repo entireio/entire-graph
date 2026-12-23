@@ -200,13 +200,15 @@ graph for human review.
 
 A parse timeout (`E_PARSE_TIMEOUT`) depends on the run, not on the tree, so
 a snapshot that carries one is never stored, whether built by `index`, a
-lookup or a query. `index` still succeeds, reports the timeout, and adds
-the run warning `W_SNAPSHOT_NOT_CACHED`; the next run parses the tree again
-instead of replaying the timeout. Before a timeout is reported, a file that
-ran out of time while other files were parsing is parsed once more on its
-own. A cache entry that is present but cannot be read is rebuilt, and the
-rebuilt answer carries the run warning `W_CACHE_ENTRY_REBUILT`, which
-`index` names in its text summary and lookups print after the answer.
+lookup, a query or `snapshot`; `snapshot`, `symbols` and `edges` say so on
+stderr. `index` still succeeds, reports the timeout, and adds the run
+warning `W_SNAPSHOT_NOT_CACHED`; the next run parses the tree again instead
+of replaying the timeout. Before a timeout is reported, a file that ran out
+of time while other files were parsing is parsed once more on its own, for
+at most eight files per run. A cache entry that is present but cannot be
+read is rebuilt, and the rebuilt answer carries the run warning
+`W_CACHE_ENTRY_REBUILT`, which `index` names in its text summary and lookups
+print after the answer.
 
 ### Memory and temporary storage
 

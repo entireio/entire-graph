@@ -274,7 +274,8 @@ auto-generated notes on
   Rust `parse()`.
 
 - A file that ran out of parse time while other files were parsing is parsed
-  once more on its own before the timeout is reported. On macOS the parse
+  once more on its own before the timeout is reported, for at most eight
+  files per run. On macOS the parse
   budget counts the CPU time of the whole process, so files parsed in
   parallel spent each other's budget and lost their symbols.
 

@@ -94,8 +94,19 @@ func TestProviderRecordsCacheRefusesRunDependentSnapshot(t *testing.T) {
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
 	records := []byte("{\"record_type\":\"header\"}\n")
 	summary := &SnapshotSummary{RecordType: "summary", PartialFailures: timedOutSearchSnapshot().Snapshot.Header.PartialFailures}
-	if err := storeProviderRecordsForTest(context.Background(), repo, version, tree, mode, cacheDir, opts, records, summary); err != nil {
-		t.Fatalf("store: %v", err)
+	// The refusal is an error so the CLI says "not stored", as it does for a
+	// truncation, and the spool is discarded: the CLI drops its reference
+	// after Store, so a spool left open here leaked its temp file.
+	if err := storeProviderRecordsForTest(context.Background(), repo, version, tree, mode, cacheDir, opts, records, summary); !errors.Is(err, ErrRunDependentSnapshotNotCacheable) {
+		t.Fatalf("store of a timed-out snapshot: err = %v", err)
+	}
+	if err := filepath.WalkDir(cacheDir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.Contains(d.Name(), "stream") {
+			t.Errorf("refused Store left its spool behind: %s", path)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if _, _, hit, err := LoadProviderRecords(context.Background(), repo, version, tree, tree, mode, cacheDir, opts); err != nil {
 		t.Fatalf("load: %v", err)
@@ -277,5 +288,53 @@ func TestCorruptedSearchEntryIsRebuiltWithWarning(t *testing.T) {
 	}
 	if !IsRunWarning(CacheEntryRebuiltCode) || DiagnosticEffectScope(CacheEntryRebuiltCode, "") != EffectScopeSnapshot {
 		t.Fatal("the rebuild warning must be a snapshot-scoped run warning")
+	}
+}
+
+// A selective `query --head` that rebuilds a damaged complete entry reports
+// the complete header (onCompleteDerivation), so the warning must be there too.
+func TestSelectiveQueryReportsRebuiltCompleteEntry(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	write(t, repo, "a.go", "package a\n\nfunc A() int { return B() }\n\nfunc B() int { return 1 }\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "initial")
+	cacheDir := t.TempDir()
+	if _, _, err := PreindexProviderSummary(t.Context(), repo, "v", ProviderSnapshotOptions{Profile: ProfileFull}, cacheDir); err != nil {
+		t.Fatal(err)
+	}
+	if corruptSearchEntries(t, cacheDir) == 0 {
+		t.Fatal("index wrote no entry to corrupt")
+	}
+	var reported *SnapshotHeader
+	options := ProviderSnapshotOptions{
+		Profile:              ProfileFull,
+		OnlyFiles:            []string{"a.go"},
+		onCompleteDerivation: func(header SnapshotHeader) { reported = &header },
+	}
+	snapshot, hit, err := loadOrBuildSearchSnapshot(t.Context(), repo, "v", options, cacheDir, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit {
+		t.Fatal("a damaged complete entry was served as a hit")
+	}
+	if reported == nil {
+		t.Fatal("the selection was not derived from a rebuilt complete snapshot")
+	}
+	if !hasCode(reported.Warnings, CacheEntryRebuiltCode) {
+		t.Fatalf("complete header the query reports lacks %s: %#v", CacheEntryRebuiltCode, reported.Warnings)
+	}
+	n := 0
+	for _, warning := range snapshot.Header.Warnings {
+		if warning.Code == CacheEntryRebuiltCode {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("selective snapshot carries %d %s warnings, want 1: %#v", n, CacheEntryRebuiltCode, snapshot.Header.Warnings)
 	}
 }

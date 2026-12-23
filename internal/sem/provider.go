@@ -501,12 +501,12 @@ var runDependentFailureCodes = map[string]bool{
 	"E_PARSE_TIMEOUT": true,
 }
 
-// SnapshotRunDependent reports whether a snapshot carries a failure from
+// snapshotRunDependent reports whether a snapshot carries a failure from
 // runDependentFailureCodes. Like a truncation, such a result is never persisted
 // as the answer for a tree: the cache key holds the tree and options only, so a
 // stored timeout would be replayed as a hit until --force while the files it
 // lost parse cleanly. Every cache writer enforces this.
-func SnapshotRunDependent(summary *SnapshotSummary) bool {
+func snapshotRunDependent(summary *SnapshotSummary) bool {
 	if summary == nil {
 		return false
 	}
