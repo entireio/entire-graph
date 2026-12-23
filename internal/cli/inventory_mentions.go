@@ -22,8 +22,8 @@ const inventoryMentionDisclosureCode = "W_INVENTORY_MENTIONS_UNMODELLED"
 // inventoryMentionLanguages are inventory-only formats whose files hold code or
 // templates that can call into JavaScript and TypeScript.
 var inventoryMentionLanguages = map[string]bool{
-	"Astro": true, "CoffeeScript": true, "Elm": true, "HTML": true, "Handlebars": true,
-	"LiveScript": true, "Mint": true, "Pug": true, "Svelte": true,
+	"CoffeeScript": true, "Elm": true, "HTML": true, "Handlebars": true,
+	"LiveScript": true, "Mint": true, "Pug": true,
 }
 
 // inventoryMentionFocusLanguages are the focus languages such files can call.
@@ -75,7 +75,7 @@ func componentMentionText(language string, lines []string) string {
 func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEndpoint, read lineReader) (sem.ProviderWarning, bool) {
 	// Script symbols keep the component language. The snapshot tier decides
 	// whether they can be queried, even when the current engine differs.
-	componentScript := (focus.Language == "Svelte" || focus.Language == "Astro") &&
+	componentScript := sem.RustComponentLanguage(focus.Language) &&
 		snapshot.Header.LanguageTiers[focus.Language] == "semantic" &&
 		focus.Kind != "component" && focus.Kind != "document"
 	if read == nil || focus.External || !(inventoryMentionFocusLanguages[focus.Language] || componentScript) || !jsIdentifierPattern.MatchString(focus.Name) {
@@ -83,7 +83,7 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 	}
 	var files []sem.FileRecord
 	for _, file := range snapshot.Files {
-		if file.Language == "Vue" || file.Language == "Svelte" || file.Language == "Astro" || inventoryMentionLanguages[file.Language] && snapshot.Header.LanguageTiers[file.Language] == "inventory-only" {
+		if file.Language == "Vue" || sem.RustComponentLanguage(file.Language) || inventoryMentionLanguages[file.Language] && snapshot.Header.LanguageTiers[file.Language] == "inventory-only" {
 			files = append(files, file)
 		}
 	}
@@ -156,7 +156,7 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 		if file.Language == "Vue" && !unsupportedScripts[file.Path] {
 			label = "Vue template"
 			found = mention.MatchString(sem.VueTemplateBody(strings.Join(lines, "\n")))
-		} else if (file.Language == "Svelte" || file.Language == "Astro") && snapshot.Header.LanguageTiers[file.Language] == "semantic" && !partialFiles[file.Path] {
+		} else if sem.RustComponentLanguage(file.Language) && snapshot.Header.LanguageTiers[file.Language] == "semantic" && !partialFiles[file.Path] {
 			label += " template"
 			found = mention.MatchString(componentMentionText(file.Language, lines))
 		} else {

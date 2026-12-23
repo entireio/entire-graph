@@ -105,7 +105,7 @@ func (h *SnapshotHeader) InventoryOnlyLanguage(language string) bool {
 	// Component script coverage depends on the engine that wrote the snapshot.
 	// Other inventory-tier formats such as Dockerfile still emit CONFIGURES
 	// edges, so their tier alone cannot identify a lexical mention.
-	if language == "Svelte" || language == "Astro" {
+	if RustComponentLanguage(language) {
 		if tier := h.LanguageTiers[language]; tier != "" {
 			return tier == "inventory-only"
 		}

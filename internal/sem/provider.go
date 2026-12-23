@@ -943,8 +943,14 @@ func sortedSetKeys(set map[string]struct{}) []string {
 	return out
 }
 
+// RustComponentLanguage reports whether a component's script coverage
+// depends on the engine that produced the snapshot. Vue supports both.
+func RustComponentLanguage(language string) bool {
+	return language == "Svelte" || language == "Astro"
+}
+
 func rustComponentScripts(language string) bool {
-	return (language == "Svelte" || language == "Astro") && RustEngineEnabled()
+	return RustComponentLanguage(language) && RustEngineEnabled()
 }
 
 func supportsSemanticExtraction(spec languageSpec) bool {
