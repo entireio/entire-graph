@@ -287,8 +287,8 @@ var commandDocs = []commandDoc{
 		name:    "impact",
 		group:   groupInspect,
 		summary: "One-shot blast radius for changing a symbol",
-		usage:   []string{"entire graph impact --symbol NAME|<file>:<line> --repo . [--depth 1|2] [--limit 15] [--format text|json]"},
-		long: "Everything the graph knows about changing one symbol in a single bounded explanation: direct + transitive callers (depth <=2), callees, type consumers (USES_TYPE/PARAM_TYPE/RETURNS_TYPE), data flows, files that historically co-change with the symbol's file, and same-container siblings. Run this before changing a function/type's behavior.\n\n" +
+		usage:   []string{"entire graph impact --symbol NAME|<file>:<line> --repo . [--depth N|all] [--limit 15] [--format text|json]"},
+		long: "The default overview shows callers up to two hops away, callees, types, data flows, co-change and siblings. Depths above two and all trace incoming calls, constructors and type dependencies to covering tests. Tests end a path. Missing paths cannot establish that a change is safe.\n\n" +
 			"Ambiguous names return the definition list; rerun with --file/--line/--kind (or --symbol <file>:<line>) to pick one.",
 		flags: []flagDoc{
 			{name: "--symbol", arg: "NAME|<file>:<line>", desc: "Symbol to analyze (required)"},
@@ -296,7 +296,11 @@ var commandDocs = []commandDoc{
 			{name: "--file", arg: "path", desc: "Disambiguate an ambiguous name by file"},
 			{name: "--line", arg: "n", desc: "Disambiguate by line"},
 			{name: "--kind", arg: "kind", desc: "Disambiguate by symbol kind"},
-			{name: "--depth", arg: "1|2", def: "2", desc: "Caller-traversal depth"},
+			{name: "--depth", arg: "N|all", def: "2", desc: "Positive depth or all for bounded closure"},
+			{name: "--max-nodes", arg: "n", def: "5000", desc: "Deep traversal visited nodes including the focus"},
+			{name: "--max-edges", arg: "n", def: "20000", desc: "Deep traversal examined edges"},
+			{name: "--max-paths", arg: "n", def: "5000", desc: "Deep traversal retained paths across all results"},
+			{name: "--max-path-steps", arg: "n", def: "20000", desc: "Deep traversal steps across retained paths"},
 			{name: "--limit", arg: "n", def: "15", desc: "Max entries per section"},
 			{name: "--format", arg: "text|json", desc: "Output format"},
 			{name: "--max-context-bytes", arg: "n", def: "4096", desc: "Total text budget"},
@@ -304,7 +308,7 @@ var commandDocs = []commandDoc{
 			{name: "--head", desc: "Query the committed tree (cached)"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
 		},
-		examples: []string{"entire graph impact --repo . --symbol WriteText"},
+		examples: []string{"entire graph impact --repo . --symbol WriteText", "entire graph impact --repo . --symbol WriteText --depth all --format json"},
 	},
 	{
 		name:    "def",

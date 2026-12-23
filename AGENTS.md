@@ -56,14 +56,15 @@ entire graph neighbors --repo . --symbol NAME --relation CALLS --direction out  
 **When:** "what breaks if I change X", "who uses this", tracing a call chain — after query has given you a concrete symbol name.
 
 ### 💥 impact — *one-shot blast radius for a change*
-Everything the graph knows about changing **one** symbol, in a single bounded explanation: direct + transitive callers (depth ≤ 2), callees, type consumers (`USES_TYPE`/`PARAM_TYPE`/`RETURNS_TYPE`), data flows, files that historically change together with the symbol's file, and same-container siblings. Text output is sectioned, `file:line` per entry, capped per section and ~4 KB total.
+Everything the graph knows about changing **one** symbol, in a single bounded explanation: direct + transitive callers (two hops by default), callees, type consumers (`USES_TYPE`/`PARAM_TYPE`/`RETURNS_TYPE`), data flows, files that historically change together with the symbol's file, and same-container siblings. Text output is sectioned, `file:line` per entry, capped per section and ~4 KB total.
 
 ```sh
-entire graph impact --repo . --symbol NAME [--file path] [--depth 1|2] [--format text|json]
+entire graph impact --repo . --symbol NAME [--file path] [--depth N|all] [--format text|json]
 ```
 
 - Ambiguous names return the definition list — rerun with `--file` to pick one.
-- `--depth` 1|2 (default: 2); `--limit N` per-section entry cap; `--max-context-bytes N` total text budget; `--exclude-tests`; `--head` / `--profile` as in `neighbors`.
+- `--depth` N|all (default: 2). Above two hops or with `all`, inspect dependency paths and covering tests. Budget stops mean counts are lower bounds.
+- `--limit N` per-section entry cap; `--max-context-bytes N` total text budget; `--exclude-tests`; `--head` / `--profile` as in `neighbors`.
 
 **When:** before changing behavior of a specific function/type — "you're changing ordering: here is every place results are ordered, limited, or consumed downstream" — one command instead of chaining neighbors + edges + git log.
 

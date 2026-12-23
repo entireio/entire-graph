@@ -133,6 +133,11 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 // `--symbol init --file x.c` does not walk every other init. repo is the
 // repository the verb loads.
 func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
+	// The two-hop sidecar view lacks incoming type and TESTS edges. An
+	// empty focus selects the full snapshot without allocating N hops.
+	if flags.deepImpact() {
+		return lookupFocus{}
+	}
 	hops := []sem.FocusHop{
 		{Types: impactTouchTypes, In: true, Out: true, Terminal: true},
 		{Types: impactCallTypes, Out: true, Terminal: true},

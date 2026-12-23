@@ -32,6 +32,7 @@ type impactFlags struct {
 	Format          string
 	Profile         string
 	Depth           int
+	PathLimits      impactPathLimits
 	Limit           int
 	Worktree        bool
 	IgnoreFile      []string
@@ -138,6 +139,7 @@ type impactResponse struct {
 	DataFlows              impactSection          `json:"data_flows"`
 	CoChanges              impactSection          `json:"co_changes"`
 	Siblings               impactSection          `json:"siblings"`
+	Traversal              *impactPathReport      `json:"traversal,omitempty"`
 	Warnings               []sem.ProviderWarning  `json:"warnings,omitempty"`
 	PartialFailures        []sem.PartialFailure   `json:"partial_failures"`
 	Stats                  sem.ProviderStats      `json:"stats"`
@@ -221,7 +223,10 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	if closeSource != nil {
 		defer closeSource()
 	}
-	response := buildImpactResponseFromReader(snapshot, flags, readSource)
+	response, err := buildImpactAnalysis(ctx, snapshot, flags, readSource)
+	if err != nil {
+		return impactResponse{}, err
+	}
 	report.update("Locating caller source lines", "")
 	annotateImpactCallSites(&response, readSource)
 	// The verdict is computed once, on the finished response, so the text marker and the JSON fields
@@ -245,7 +250,9 @@ func parseImpactFlags(args []string) (impactFlags, error) {
 		Format: "text", Profile: "full", Depth: 2,
 		Limit: defaultImpactSectionLimit, Worktree: true,
 		MaxContextBytes: defaultImpactContextBytes,
+		PathLimits:      defaultImpactPathLimits(),
 	}
+	var budgetSet bool
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
 		value := func() (string, error) {
@@ -299,11 +306,32 @@ func parseImpactFlags(args []string) (impactFlags, error) {
 			}
 			flags.Profile = item
 		case "--depth":
+			if index+1 < len(args) && args[index+1] == "all" {
+				flags.Depth = 0
+				index++
+				continue
+			}
 			parsed, next, parseErr := searchPositiveIntFlag(args, index)
 			if parseErr != nil {
 				return flags, parseErr
 			}
 			flags.Depth, index = parsed, next
+		case "--max-nodes", "--max-edges", "--max-paths", "--max-path-steps":
+			parsed, next, parseErr := searchPositiveIntFlag(args, index)
+			if parseErr != nil {
+				return flags, parseErr
+			}
+			budgetSet, index = true, next
+			switch arg {
+			case "--max-nodes":
+				flags.PathLimits.MaxNodes = parsed
+			case "--max-edges":
+				flags.PathLimits.MaxEdges = parsed
+			case "--max-paths":
+				flags.PathLimits.MaxPaths = parsed
+			case "--max-path-steps":
+				flags.PathLimits.MaxSteps = parsed
+			}
 		case "--limit":
 			parsed, next, parseErr := searchPositiveIntFlag(args, index)
 			if parseErr != nil {
@@ -349,8 +377,8 @@ func parseImpactFlags(args []string) (impactFlags, error) {
 	if strings.TrimSpace(flags.Symbol) == "" {
 		return flags, errors.New("impact requires --symbol")
 	}
-	if flags.Depth != 1 && flags.Depth != 2 {
-		return flags, errors.New("impact --depth must be 1 or 2")
+	if budgetSet && !flags.deepImpact() {
+		return flags, errors.New("impact traversal budgets require --depth greater than 2 or all")
 	}
 	return flags, nil
 }
@@ -394,6 +422,13 @@ func buildImpactResponseFromReader(
 	flags impactFlags,
 	readSource lineReader,
 ) impactResponse {
+	// Risk only requests the two-hop overview. Its synchronous reader
+	// cannot return the traversal's context cancellation error.
+	response, _ := buildImpactAnalysis(context.Background(), snapshot, flags, readSource)
+	return response
+}
+
+func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, flags impactFlags, readSource lineReader) (impactResponse, error) {
 	endpoints := make(map[string]neighborEndpoint, len(snapshot.Symbols)+len(snapshot.Externals))
 	// Relation records carry no language, and file endpoints carry no kind beyond
 	// "file", so the language an edge came from has to be looked up by endpoint ID.
@@ -459,7 +494,7 @@ func buildImpactResponseFromReader(
 		CompletenessScope: buildCompletenessScope(snapshot, focusQueryLanguage(focuses)),
 	}
 	if len(focuses) == 0 {
-		return response
+		return response, nil
 	}
 	if len(focuses) > 1 {
 		response.DisambiguationRequired = true
@@ -470,7 +505,7 @@ func buildImpactResponseFromReader(
 		for _, focus := range bounded {
 			response.Definitions = append(response.Definitions, endpointForSymbol(focus))
 		}
-		return response
+		return response, nil
 	}
 
 	focus := focuses[0]
@@ -492,6 +527,26 @@ func buildImpactResponseFromReader(
 			focusFileID = file.ID
 			break
 		}
+	}
+
+	if flags.deepImpact() {
+		graph, err := indexImpactPaths(ctx, snapshot, flags.ExcludeTests)
+		if err != nil {
+			return impactResponse{}, err
+		}
+		report, err := graph.traverse(ctx, focus.ID, endpoints, endpointLanguages, flags)
+		if err != nil {
+			return impactResponse{}, err
+		}
+		if response.CompletenessScope.LanguageFailed > 0 {
+			report.IncompleteSourceGraph = true
+			report.CountsLowerBounds = true
+			report.EvidenceState = sem.EvidenceRequiresVerification
+		}
+		response.Traversal = &report
+		// Keep the existing overview independent of the traversal budgets.
+		snapshot.Relations = graph.overview(focus.ID, focusFileID)
+		flags.Depth = 2
 	}
 
 	allowed := func(endpoint neighborEndpoint) bool {
@@ -669,7 +724,7 @@ func buildImpactResponseFromReader(
 	response.DataFlows = impactSectionOf(flowEntries, limit)
 	response.CoChanges = impactSectionOf(cochangeEntries, limit)
 	response.Siblings = impactSectionOf(siblings, limit)
-	return response
+	return response, nil
 }
 
 // annotateImpactCallSites resolves the concrete call line for every caller entry
@@ -868,6 +923,11 @@ func writeImpactText(out io.Writer, response impactResponse) {
 		return
 	}
 
+	if response.Traversal != nil {
+		writeImpactPaths(out, response)
+		return
+	}
+
 	// A degenerate answer says so in one line instead of printing zero-filled scaffolding that reads
 	// like an answer. The verdict is the one computed on the finished response, so text and JSON agree.
 	// See the block at the bottom of this file for the measurement.
@@ -993,6 +1053,12 @@ func impactBundlePath(filePath string) bool {
 // sibling entries are heuristics, and a payload carrying only those has still told the caller nothing
 // about what its change breaks.
 func impactDegenerateReason(response impactResponse) string {
+	if r := response.Traversal; r != nil {
+		if len(r.Results)+len(r.CoveringTests) == 0 {
+			return "no dependency paths found within traversal limits"
+		}
+		return ""
+	}
 	if response.Focus == nil {
 		// An AMBIGUOUS anchor is normally answered rather than suppressed (see FIX A in symbolref.go),
 		// but not when every definition it found is generated output. That is the measured three.js
@@ -1095,6 +1161,9 @@ func finalizeImpactEvidence(response *impactResponse) {
 		response.TypeConsumers.EvidenceState, response.DataFlows.EvidenceState,
 		response.CoChanges.EvidenceState, response.Siblings.EvidenceState,
 	)
+	if r := response.Traversal; r != nil {
+		worst = sem.WorstEvidenceState(worst, r.EvidenceState)
+	}
 	if response.Degenerate {
 		worst = sem.WorstEvidenceState(worst, sem.EvidenceRequiresVerification)
 	}
