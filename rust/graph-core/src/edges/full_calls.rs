@@ -13,6 +13,7 @@ pub(super) mod variables;
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
+    declared: receivers::Declarations<'a>,
     bases: HashMap<&'a str, Vec<hierarchy::Base<'a>>>,
     overrides: Vec<(&'a str, &'a str)>,
     other_named: ByName<'a>,

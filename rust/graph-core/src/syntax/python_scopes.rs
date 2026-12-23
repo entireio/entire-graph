@@ -358,7 +358,7 @@ impl<'a> Walker<'a> {
                     }
                     if id == frame_id {
                         if let Some(field) = self.self_field(n) {
-                            types.insert((&from.container_id, field), None);
+                            types.insert((from.container_id.as_str(), field), None);
                         }
                     }
                     continue;
@@ -378,14 +378,59 @@ impl<'a> Walker<'a> {
                 });
                 let local = (from.name != "__init__").then_some((&from.id, n.end()));
                 types
-                    .entry((&from.container_id, field))
+                    .entry((from.container_id.as_str(), field))
                     .and_modify(|t| *t = None)
                     .or_insert(typ.map(|binding| (binding, local)));
             }
         }
+        // A subclass with no initializer inherits a single local base's
+        // constructor. Never cross an override or a conflicting field write.
+        let mut parents = HashMap::new();
+        if !calls.is_empty() {
+            let classes = self
+                .symbols
+                .iter()
+                .filter(|s| {
+                    s.kind == "class"
+                        && s.container_id.is_empty()
+                        && self.frames[0]
+                            .bindings
+                            .get(s.name.as_str())
+                            .is_some_and(|b| b.len() == 1)
+                })
+                .map(|s| (s.name.as_str(), s))
+                .collect::<HashMap<_, _>>();
+            let overrides = self
+                .symbols
+                .iter()
+                .filter(|s| s.name == "__init__")
+                .map(|s| s.container_id.as_str())
+                .collect::<HashSet<_>>();
+            for class in classes
+                .values()
+                .filter(|s| !overrides.contains(s.id.as_str()))
+            {
+                let Some((_, base)) = class.signature.split_once('(') else {
+                    continue;
+                };
+                if let Some(parent) = classes.get(base.trim_end_matches(')').trim()) {
+                    parents.insert(class.id.as_str(), parent.id.as_str());
+                }
+            }
+        }
         let mut out = HashMap::<_, Vec<_>>::new();
         for (from, field, method, at) in calls {
-            if let Some(Some(((typ, module), local))) = types.get(&(&from.container_id, field)) {
+            let mut owner = from.container_id.as_str();
+            for _ in 0..32 {
+                if types.contains_key(&(owner, field)) {
+                    break;
+                }
+                let Some(parent) = parents.get(owner) else {
+                    break;
+                };
+                owner = parent;
+            }
+            if let Some(Some(((typ, module), local))) = types.get(&(owner, field)) {
                 if local.is_some_and(|(id, assigned_at)| id != &from.id || at < assigned_at) {
                     continue;
                 }

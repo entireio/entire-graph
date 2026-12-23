@@ -160,10 +160,12 @@ impl Calls<'_> {
             evidence(&mut r, from, "call_site", &format!("{}::{}", &c[1], &c[2]));
             emit(r);
         }
-        for c in re!(r"\$this\s*->\s*(\w+)\s*->\s*(\w+)\s*\(").captures_iter(block) {
+        for c in re!(r"\$this\s*\??->\s*(\w+)\s*\??->\s*(\w+)\s*\(").captures_iter(block) {
             let Some(ty) = idx
-                .php_properties
-                .get(from.file_path.as_str())
+                .declared
+                .properties
+                .get(from.container_id.as_str())
+                .or_else(|| idx.php_properties.get(from.file_path.as_str()))
                 .and_then(|m| m.get(&c[1]))
                 .and_then(|name| self.nearest(idx, name, None))
             else {
@@ -195,8 +197,10 @@ impl Calls<'_> {
         // A generated FooFactory.create() is a constructor for Foo.
         for c in re!(r"\$this\s*->\s*(\w+)\s*->\s*create\s*\(").captures_iter(block) {
             let Some(name) = idx
-                .php_properties
-                .get(from.file_path.as_str())
+                .declared
+                .properties
+                .get(from.container_id.as_str())
+                .or_else(|| idx.php_properties.get(from.file_path.as_str()))
                 .and_then(|p| p.get(&c[1]))
                 .and_then(|s| s.strip_suffix("Factory"))
             else {

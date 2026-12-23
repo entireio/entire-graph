@@ -18,11 +18,12 @@ fn receiver(s: &Symbol) -> Option<&str> {
             .next()?,
     )
 }
-fn field_type(s: &Symbol) -> Option<&str> {
+pub(super) fn field_type(s: &Symbol) -> Option<&str> {
     let ty = s
         .signature
         .strip_prefix(&s.name)?
         .trim()
+        .trim_start_matches(['&', '*', ' '])
         .split(['?', '<', ' ', '['])
         .next()?
         .rsplit('.')

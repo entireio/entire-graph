@@ -115,6 +115,22 @@ impl Variables {
         let mut methods = fields.clone();
         if from.language == "C++" {
             super::super::full_c::cpp_locals(block, &mut methods);
+            let args = strip_generics(&from.signature);
+            for c in re!(
+                r"(?:\(|,)\s*(?:const\s+)?(?:\w+::)*([A-Za-z_]\w*)\s*(?:const\s*)?[*&]+\s*(\w+)\b"
+            )
+            .captures_iter(&args)
+            {
+                methods.insert(c[2].into(), (c[1].into(), Source::Parameter));
+            }
+        }
+        if from.language == "Objective-C" {
+            for c in re!(r":\s*\(\s*([A-Z]\w*)\s*\*\s*\)\s*(\w+)").captures_iter(&from.signature) {
+                methods.insert(c[2].into(), (c[1].into(), Source::Parameter));
+            }
+            for c in re!(r"\b([A-Z]\w*)\s*\*\s*(\w+)\s*[,;=)]").captures_iter(block) {
+                methods.insert(c[2].into(), (c[1].into(), Source::Local));
+            }
         }
         if from.language == "Rust" {
             let mut annotations = Annotations::default();
@@ -126,6 +142,11 @@ impl Variables {
             }
         }
         if from.language == "PHP" {
+            for c in re!(r"(?:\(|,)\s*\??\\?(?:\w+\\)*([A-Z]\w*)\s+\$(\w+)")
+                .captures_iter(&from.signature)
+            {
+                methods.insert(c[2].into(), (c[1].into(), Source::Parameter));
+            }
             for c in re!(r"\$([A-Za-z_]\w*)\s*=\s*new\s+\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s*[(;]")
                 .captures_iter(block)
             {

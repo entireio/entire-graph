@@ -130,6 +130,21 @@ impl<'a> Index<'a> {
             .iter()
             .filter(|f| f.language == "C++" || (f.language != "Go" && scans(&f.language)));
         for file in files.clone() {
+            index.declared.collect(file);
+            if file.language == "C++" && file.content.windows(6).any(|bytes| bytes == b"extern") {
+                // External objects are typed by the declaration visible at
+                // the call site. Do not import arbitrary globals by spelling.
+                let source = resolver::masked(&String::from_utf8_lossy(&file.content));
+                for c in re!(r"(?m)^extern\s+(?:const\s+)?([A-Z]\w*)\s+[*&]?\s*(\w+)\s*;")
+                    .captures_iter(&source)
+                {
+                    index
+                        .properties
+                        .entry(&file.path)
+                        .or_default()
+                        .insert(c[2].into(), c[1].into());
+                }
+            }
             if file.language == "Swift" && !file.skip {
                 let (props, cases) = receivers::swift_annotations(file);
                 index.properties.insert(&file.path, props);

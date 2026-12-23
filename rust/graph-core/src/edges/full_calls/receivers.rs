@@ -1,4 +1,6 @@
 use super::*;
+mod declared;
+pub(super) use declared::Declarations;
 mod dynamic;
 mod extensions;
 mod idioms;
@@ -46,7 +48,7 @@ pub(in crate::edges) fn rank(a: &str, b: &str) -> usize {
     2 + a.split('/').count() + b.split('/').count() - 2 * common
 }
 impl<'a> Index<'a> {
-    fn lookup(&self, owner: &str, name: &str) -> Option<(&'a Symbol, bool)> {
+    pub(super) fn lookup(&self, owner: &str, name: &str) -> Option<(&'a Symbol, bool)> {
         let mut owner = owner;
         for depth in 0..32 {
             if let Some(s) = self.methods.get(owner).and_then(|m| m.get(name)) {
@@ -158,6 +160,21 @@ impl<'a> Calls<'a> {
             )
         })
     }
+    fn definition<'s>(&self, method: &'s Symbol) -> &'s Symbol
+    where
+        'a: 's,
+    {
+        if method.language != "C++" || !method.bodyless {
+            return method;
+        }
+        super::super::full_c::definition(
+            method,
+            self.global
+                .get(method.name.as_str())
+                .map_or(&[][..], Vec::as_slice),
+        )
+        .unwrap_or(method)
+    }
     pub(in crate::edges) fn receivers(
         &self,
         idx: &Index<'_>,
@@ -208,6 +225,7 @@ impl<'a> Calls<'a> {
         if matches!(from.language.as_str(), "Kotlin" | "C#") {
             self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
+        self.declared_calls(idx, from, &stripped, &mut vars, emit);
         let mut seen = HashSet::new();
         let mut calls = Vec::new();
         for c in re!(r"([A-Za-z_$][a-zA-Z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n;{}()]*>)?\(").captures_iter(&stripped) {
@@ -216,12 +234,30 @@ impl<'a> Calls<'a> {
             if from.language == "Python" && python_self_prefix(&stripped[..c.get(1).unwrap().start()]) {
                 continue;
             }
+            if matches!(from.language.as_str(),"Java"|"C++"|"Rust"|"PHP") {
+                let before = stripped[..c.get(1).unwrap().start()].trim_end();
+                if before.ends_with('.') || before.ends_with("->") { continue; }
+            }
             if from.language=="C#"&&stripped[..c.get(1).unwrap().start()].trim_end().ends_with(['.','?',')',']']) {continue}
             let raw=c.get(1).unwrap().as_str();
             let receiver=raw.strip_prefix('$').unwrap_or(raw);
             let method=c.get(2).unwrap().as_str();
             if !receiver.is_empty() && seen.insert((receiver,method)) {
                 calls.push(Site { receiver, method, arg_open: Some(c.get(0).unwrap().end()-1), resolved: false });
+            }
+        }
+        if from.language == "PHP" {
+            for c in re!(r"\$(\w+)\s*\?->\s*(\w+)\s*\(").captures_iter(&stripped) {
+                let receiver = c.get(1).unwrap().as_str();
+                let method = c.get(2).unwrap().as_str();
+                if seen.insert((receiver, method)) {
+                    calls.push(Site {
+                        receiver,
+                        method,
+                        arg_open: Some(c.get(0).unwrap().end() - 1),
+                        resolved: false,
+                    });
+                }
             }
         }
         if from.language == "Swift" {
@@ -371,57 +407,70 @@ impl<'a> Calls<'a> {
         for call in &mut calls {
             let name = call.receiver;
             let mut protocol = false;
-            let (container, mut confidence, mut reason): (&str, f64, &str) =
-                if matches!(name, "this" | "self") {
-                    if from.container_id.is_empty() {
-                        continue;
-                    }
-                    (
-                        &from.container_id,
-                        0.9,
-                        "method call on this/self resolved to the enclosing type",
-                    )
-                } else if let Some((ty, source)) = variable(name) {
-                    let Some(owner) = self.nearest(idx, ty, Some(call.method)) else {
-                        continue;
-                    };
-                    protocol = owner.kind == "protocol";
-                    let (score, why) = match source {
-                        Source::Parameter => {
-                            (0.83, "method call resolved via typed parameter receiver")
-                        }
-                        Source::Factory => (
-                            0.77,
-                            "method call resolved via assigned returned receiver type",
-                        ),
-                        Source::Property => {
-                            (0.8, "method call resolved via typed property receiver")
-                        }
-                        Source::Local => (0.85, "method call resolved via inferred receiver type"),
-                    };
-                    (&owner.id, score, why)
-                } else if let Some(ty) = self.nearest(idx, name, Some(call.method)) {
-                    (
-                        &ty.id,
-                        0.82,
-                        "static method call resolved to the named type",
-                    )
-                } else if !from.container_id.is_empty()
-                    && from
-                        .container_id
-                        .rsplit([':', '.'])
-                        .next()
-                        .is_some_and(|s| s.eq_ignore_ascii_case(name))
-                {
-                    (
-                        &from.container_id,
-                        0.62,
-                        "method call receiver named after the enclosing type",
-                    )
-                } else {
+            let base = from.language == "C#" && name == "base";
+            let (container, mut confidence, mut reason): (&str, f64, &str) = if base {
+                let Some(parent) = idx.parent.get(from.container_id.as_str()) else {
                     continue;
                 };
+                (
+                    parent,
+                    0.88,
+                    "base call resolved to the declared parent type",
+                )
+            } else if matches!(name, "this" | "self") {
+                if from.container_id.is_empty() {
+                    continue;
+                }
+                (
+                    &from.container_id,
+                    0.9,
+                    "method call on this/self resolved to the enclosing type",
+                )
+            } else if let Some((ty, source)) = variable(name) {
+                let Some(owner) = self.nearest(idx, ty, Some(call.method)) else {
+                    continue;
+                };
+                protocol = owner.kind == "protocol";
+                let (score, why) = match source {
+                    Source::Parameter => {
+                        (0.83, "method call resolved via typed parameter receiver")
+                    }
+                    Source::Factory => (
+                        0.77,
+                        "method call resolved via assigned returned receiver type",
+                    ),
+                    Source::Property => (0.8, "method call resolved via typed property receiver"),
+                    Source::Local => (0.85, "method call resolved via inferred receiver type"),
+                };
+                (&owner.id, score, why)
+            } else if let Some(ty) = self.nearest(idx, name, Some(call.method)) {
+                (
+                    &ty.id,
+                    0.82,
+                    "static method call resolved to the named type",
+                )
+            } else if !from.container_id.is_empty()
+                && from
+                    .container_id
+                    .rsplit([':', '.'])
+                    .next()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(name))
+            {
+                (
+                    &from.container_id,
+                    0.62,
+                    "method call receiver named after the enclosing type",
+                )
+            } else {
+                continue;
+            };
             let mut resolved = idx.lookup(container, call.method);
+            if resolved.is_none() && from.language == "PHP" {
+                resolved = self
+                    .trait_method(idx, container, call.method)
+                    .map(|m| (m, false));
+                reason = "method call resolved via PHP trait used by the receiver";
+            }
             if resolved.is_some() && setters.contains(&(call.receiver, call.method)) {
                 let mut owner = container;
                 for depth in 0..32 {
@@ -466,15 +515,7 @@ impl<'a> Calls<'a> {
             if method.id == from.id {
                 continue;
             }
-            let method = if from.language == "C++" {
-                super::super::full_c::definition(
-                    method,
-                    self.global.get(call.method).map_or(&[][..], Vec::as_slice),
-                )
-                .unwrap_or(method)
-            } else {
-                method
-            };
+            let method = self.definition(method);
             let inherited_reason;
             if inherited {
                 confidence = confidence.min(0.82);
@@ -568,6 +609,13 @@ impl<'a> Calls<'a> {
             let Some(binding) = self.bindings.get(call.receiver) else {
                 continue;
             };
+            // An imported object is not a namespace. Only methods on its
+            // constructed type are candidates, even for unresolved calls.
+            if (js(&from.language) || from.language == "Python")
+                && self.singleton(idx, call.receiver).is_some()
+            {
+                continue;
+            }
             let mut found = false;
             let mut single = None;
             let mut count = 0;
@@ -777,51 +825,36 @@ impl<'a> Calls<'a> {
                 }
                 types = next
             }
-            let (to, confidence, reason, resolution) =
-                if from.language == "Rust" && depth == 0 && !ctor && types.is_empty() {
-                    let mut choices = self.named(last).filter(|s| s.kind == "method");
-                    let (Some(m), None) = (choices.next(), choices.next()) else {
-                        continue;
-                    };
-                    if m.id == from.id {
-                        continue;
-                    }
-                    (
-                        m,
-                        0.66,
-                        "Rust returned receiver call matched globally unique method name",
-                        "name_only",
-                    )
-                } else {
-                    let Some(m) = types
-                        .into_iter()
-                        .filter_map(|ty| method(ty, last))
-                        .find(|m| m.id != from.id)
-                    else {
-                        continue;
-                    };
-                    let (confidence, reason) = match (ctor, depth) {
-                        (true, 0) => (0.8, "method call resolved via chained constructor type"),
-                        (true, 1) => (
-                            0.74,
-                            "method call resolved via chained constructor-return type",
-                        ),
-                        (true, _) => (
-                            0.71,
-                            "method call resolved via deep chained constructor-return type",
-                        ),
-                        (false, 0) => (0.78, "method call resolved via returned receiver type"),
-                        (false, 1) => (
-                            0.73,
-                            "method call resolved via chained returned receiver type",
-                        ),
-                        (false, _) => (
-                            0.7,
-                            "method call resolved via deep chained returned receiver type",
-                        ),
-                    };
-                    (m, confidence, reason, "type_inferred")
+            let (to, confidence, reason, resolution) = {
+                let Some(m) = types
+                    .into_iter()
+                    .filter_map(|ty| method(ty, last))
+                    .find(|m| m.id != from.id)
+                else {
+                    continue;
                 };
+                let (confidence, reason) = match (ctor, depth) {
+                    (true, 0) => (0.8, "method call resolved via chained constructor type"),
+                    (true, 1) => (
+                        0.74,
+                        "method call resolved via chained constructor-return type",
+                    ),
+                    (true, _) => (
+                        0.71,
+                        "method call resolved via deep chained constructor-return type",
+                    ),
+                    (false, 0) => (0.78, "method call resolved via returned receiver type"),
+                    (false, 1) => (
+                        0.73,
+                        "method call resolved via chained returned receiver type",
+                    ),
+                    (false, _) => (
+                        0.7,
+                        "method call resolved via deep chained returned receiver type",
+                    ),
+                };
+                (self.definition(m), confidence, reason, "type_inferred")
+            };
             let detail = format!(
                 "{}{receiver}().{}",
                 if new { "new " } else { "" },
@@ -918,3 +951,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod declared_tests;

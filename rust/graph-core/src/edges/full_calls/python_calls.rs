@@ -11,6 +11,33 @@ impl Calls<'_> {
         block: &str,
         emit: &mut dyn FnMut(Relation),
     ) {
+        // Keep the CONSTRUCTS edge on the subclass. The code that actually
+        // runs may be an inherited initializer on its base.
+        let emit = &mut |r: Relation| {
+            if r.kind == "CONSTRUCTS" {
+                if let (Some(from), Some((init, true))) = (from, index.lookup(&r.to_id, "__init__"))
+                {
+                    if init.id != from.id {
+                        let scope = if from.file_path == init.file_path {
+                            "file"
+                        } else {
+                            "module"
+                        };
+                        let mut call = resolved_call(
+                            from,
+                            init,
+                            0.82,
+                            "class construction resolved to inherited Python initializer",
+                            scope,
+                            "type_inferred",
+                        );
+                        call.evidence = r.evidence.clone();
+                        emit(call);
+                    }
+                }
+            }
+            emit(r)
+        };
         let block = python::mask(block);
         let names = resolver::scan_names(&block, false, false, true);
         for name in names.keys().copied() {
