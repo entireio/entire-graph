@@ -496,3 +496,77 @@ end.";
         ]
     );
 }
+
+#[test]
+fn method_and_interface_parameters_never_become_fields_or_globals() {
+    let source = r"unit Controllers;
+interface
+type
+  TService = class procedure Run; end;
+  TOther = class procedure Run; end;
+  TController = class
+    First, Second: TService;
+    procedure Foo(Worker: TOther; First: TOther);
+    function Inspect(Second: TOther): Integer;
+    procedure Bar;
+  end;
+var Worker, Global: TService;
+procedure Visit(Global: TOther);
+implementation
+procedure TService.Run; begin end;
+procedure TOther.Run; begin end;
+procedure TController.Foo(Worker: TOther; First: TOther);
+begin Worker.Run; First.Run; Self.First.Run; end;
+function TController.Inspect(Second: TOther): Integer;
+begin Second.Run; end;
+procedure TController.Bar;
+begin Worker.Run; First.Run; Second.Run; Global.Run; Self.Worker.Run; end;
+procedure Visit(Global: TOther); begin Global.Run; end;
+end.";
+    let inv = workspace(&[("controllers.pas", source)]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("TController.Foo".into(), "TOther.Run".into()),
+            ("TController.Foo".into(), "TOther.Run".into()),
+            ("TController.Foo".into(), "TService.Run".into()),
+            ("TController.Inspect".into(), "TOther.Run".into()),
+            ("TController.Bar".into(), "TService.Run".into()),
+            ("TController.Bar".into(), "TService.Run".into()),
+            ("TController.Bar".into(), "TService.Run".into()),
+            ("TController.Bar".into(), "TService.Run".into()),
+            ("Visit".into(), "TOther.Run".into()),
+        ]
+    );
+}
+
+#[test]
+fn property_indices_and_callback_parameters_do_not_introduce_fields() {
+    let source = r"unit Callbacks;
+interface
+type
+  TWorker = class procedure Run; end;
+  TController = class
+    OnDone: procedure(CallbackArg: TWorker) of object;
+    FWorker: TWorker;
+    property Items[Index: TWorker]: TWorker read GetItem;
+    property Worker: TWorker read FWorker;
+    procedure Unknown;
+    procedure Call;
+  end;
+implementation
+procedure TWorker.Run; begin end;
+procedure TController.Unknown;
+begin CallbackArg.Run; Index.Run; end;
+procedure TController.Call;
+begin Worker.Run; Self.FWorker.Run; end;
+end.";
+    let inv = workspace(&[("callbacks.pas", source)]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("TController.Call".into(), "TWorker.Run".into()),
+            ("TController.Call".into(), "TWorker.Run".into()),
+        ]
+    );
+}

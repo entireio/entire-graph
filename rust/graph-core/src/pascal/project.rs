@@ -222,7 +222,12 @@ impl<'a> Project<'a> {
                     continue;
                 }
                 "class" | "interface" | "record" => {
-                    fields.insert(s.name.to_lowercase(), bindings(block));
+                    // Generic constraints before '=' are not members.
+                    let members = block
+                        .iter()
+                        .position(|t| t.is("="))
+                        .map_or(block, |i| &block[i + 1..]);
+                    fields.insert(s.name.to_lowercase(), bindings(members));
                     let base_start = block.windows(2).position(|pair| {
                         (pair[0].is("class") || pair[0].is("interface")) && pair[1].is("(")
                     });
@@ -270,17 +275,15 @@ impl<'a> Project<'a> {
             while scopes.last().is_some_and(|(limit, _)| *limit <= start) {
                 scopes.pop();
             }
-            let mut locals = HashMap::new();
-            // A shortened definition receives its parameters from the
-            // prototype. Local declarations below can shadow these bindings.
-            if from.signature.contains('(')
-                && ts[start..end]
-                    .iter()
-                    .take_while(|t| !t.is(";"))
-                    .all(|t| !t.is("("))
-            {
-                locals.extend(bindings(&tokens(&from.signature).collect::<Vec<_>>()));
-            }
+            // Only this routine's parameters are in scope. An abbreviated
+            // implementation gets them from the reconciled prototype.
+            let mut locals = if from.signature.contains('(') {
+                parameter_bindings(&ts[start..end])
+                    .or_else(|| parameter_bindings(&tokens(&from.signature).collect::<Vec<_>>()))
+                    .unwrap_or_default()
+            } else {
+                HashMap::new()
+            };
             let mut body_start = start;
             for &(first, last) in children.get(from.id.as_str()).into_iter().flatten() {
                 // Local variable declarations can also occur between a
@@ -337,13 +340,17 @@ impl<'a> Project<'a> {
                             .filter(|s| s.file_path == from.file_path || !s.local)
                     })
                 } else if let Some((receiver, method)) = name.rsplit_once('.') {
-                    let recv = receiver.strip_prefix("self.").unwrap_or(receiver);
-                    let ty = local(recv)
-                        .or_else(|| fields.get(owner)?.get(recv))
-                        .or_else(|| globals.get(recv));
                     if receiver == "self" {
                         find(&format!("{owner}.{method}"))
-                    } else if let Some(ty) = ty {
+                    } else if let Some(field) = receiver.strip_prefix("self.") {
+                        fields
+                            .get(owner)
+                            .and_then(|vars| vars.get(field))
+                            .and_then(|ty| find(&format!("{ty}.{method}")))
+                    } else if let Some(ty) = local(receiver)
+                        .or_else(|| fields.get(owner)?.get(receiver))
+                        .or_else(|| globals.get(receiver))
+                    {
                         find(&format!("{ty}.{method}"))
                     } else {
                         find(&name)
@@ -374,10 +381,31 @@ impl<'a> Project<'a> {
     }
 }
 
+fn parameter_bindings(ts: &[Token]) -> Option<HashMap<String, String>> {
+    let open = ts
+        .iter()
+        .take_while(|t| !t.is(";"))
+        .position(|t| t.is("("))?;
+    let close = balanced(ts, open, "(", ")")?;
+    Some(bindings(&ts[open + 1..close]))
+}
+
 fn bindings(ts: &[Token]) -> HashMap<String, String> {
     let mut vars = HashMap::new();
-    for i in 1..ts.len().saturating_sub(1) {
-        if ts[i].is(":") && ts[i + 1].ident() && !(i >= 2 && ts[i - 2].is("function")) {
+    let mut i = 0;
+    while i + 1 < ts.len() {
+        let t = ts[i];
+        // Method headers, procedural types and indexer parameters declare
+        // names in their own scope, never in the surrounding declaration list.
+        if t.is("procedure") || t.is("function") || t.is("constructor") || t.is("destructor") {
+            i = header_end(ts, i).map_or(ts.len(), |end| end + 1);
+            continue;
+        }
+        if t.is("[") {
+            i = balanced(ts, i, "[", "]").map_or(ts.len(), |end| end + 1);
+            continue;
+        }
+        if i > 0 && t.is(":") && ts[i + 1].ident() {
             let ty = dotted(ts, &mut (i + 1)).to_lowercase();
             let mut j = i - 1;
             while ts[j].ident() {
@@ -388,6 +416,7 @@ fn bindings(ts: &[Token]) -> HashMap<String, String> {
                 j -= 2;
             }
         }
+        i += 1;
     }
     vars
 }
