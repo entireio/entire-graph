@@ -742,3 +742,114 @@ begin end.";
         ]
     );
 }
+
+#[test]
+fn nested_types_preserve_outer_members_and_qualified_implementations() {
+    let source = r"unit Views;
+interface
+type TOuter = class
+  type
+    TInner = class
+      procedure Show;
+    end;
+    TData = record
+      Hidden: TInner;
+    end;
+    IView = interface
+      procedure Display;
+    end;
+    TReference = class of TInner;
+  private
+    Child: TInner;
+  public
+    class procedure Reset;
+    procedure Run;
+end;
+implementation
+procedure TOuter.TInner.Show; begin end;
+procedure TOuter.Run;
+begin
+  Child.Show;
+  Hidden.Show;
+  Self.Reset;
+end;
+end.";
+    let inv = workspace(&[("views.pas", source)]);
+    let symbols = &inv.files[0].symbols;
+    let symbol = |name: &str| symbols.iter().find(|s| s.qualified_name == name).unwrap();
+    let outer = symbol("TOuter");
+    assert_eq!(outer.end_line, 20);
+    for child in [
+        "TOuter.TInner",
+        "TOuter.TData",
+        "TOuter.IView",
+        "TOuter.Reset",
+        "TOuter.Run",
+    ] {
+        assert_eq!(symbol(child).container_id, outer.id, "{child}");
+    }
+    assert_eq!(
+        symbol("TOuter.TInner.Show").container_id,
+        symbol("TOuter.TInner").id
+    );
+    assert_eq!(
+        symbol("TOuter.IView.Display").container_id,
+        symbol("TOuter.IView").id
+    );
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("TOuter.Run".into(), "TOuter.TInner.Show".into()),
+            ("TOuter.Run".into(), "TOuter.Reset".into()),
+        ]
+    );
+}
+
+#[test]
+fn with_scopes_prefer_the_innermost_receiver_and_expire_after_the_statement() {
+    let source = r"program Views;
+type
+  TChild = class procedure Show; end;
+  TMain = class
+    Child: TChild;
+    procedure Show;
+    procedure Ping;
+    procedure Run(Other: TChild; Unknown: TMissing);
+  end;
+procedure TMain.Run(Other: TChild; Unknown: TMissing);
+begin
+  with Other do Show;
+  Show;
+  with Self.Child do begin
+    Show;
+    with Self do Show;
+    Show;
+    Self.Show;
+  end;
+  with Unknown do Show;
+  with Other do Ping;
+  with Self, Other do Show;
+  Show;
+end;
+begin end.";
+    let inv = workspace(&[("views.dpr", source)]);
+    let calls = links(&inv, "CALLS");
+    let targets = calls
+        .iter()
+        .map(|(_, target)| target.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        targets,
+        [
+            "TChild.Show",
+            "TMain.Show",
+            "TChild.Show",
+            "TMain.Show",
+            "TChild.Show",
+            "TMain.Show",
+            "TMain.Ping",
+            "TChild.Show",
+            "TMain.Show"
+        ]
+    );
+}

@@ -290,7 +290,7 @@ impl<'a> Project<'a> {
                         .iter()
                         .position(|t| t.is("="))
                         .map_or(block, |i| &block[i + 1..]);
-                    fields.insert(s.name.to_lowercase(), bindings(members));
+                    fields.insert(s.qualified_name.to_lowercase(), bindings(members));
                     if let Some(open) = base_start(block).filter(|_| self.full) {
                         let mut j = open + 2;
                         while j < block.len() && block[j].ident() {
@@ -361,17 +361,62 @@ impl<'a> Project<'a> {
             scopes.push((end, locals));
             let local = |name: &str| scopes.iter().rev().find_map(|(_, vars)| vars.get(name));
             let scope = from.qualified_name.to_lowercase();
-            let owner = scope
-                .split('.')
-                .next()
-                .filter(|name| fields.contains_key(*name))
-                .unwrap_or_default();
+            let mut owner = scope.as_str();
+            while !owner.is_empty() && !fields.contains_key(owner) {
+                owner = owner.rsplit_once('.').map_or("", |p| p.0);
+            }
+            // Resolve a short nested type relative to the current class
+            // before trying unit-level types with the same spelling.
+            let member = |ty: &str, name: &str| {
+                let mut parent = owner;
+                while !parent.is_empty() && !ty.contains('.') {
+                    let qualified = format!("{parent}.{ty}");
+                    if fields.contains_key(&qualified) {
+                        return member(&qualified, name);
+                    }
+                    parent = parent.rsplit_once('.').map_or("", |p| p.0);
+                }
+                member(ty, name)
+            };
             let base = self
                 .lookup(&f.path, owner)
                 .and_then(|class| self.bases.get(class.id.as_str()));
+            let mut withs = Vec::<(usize, Option<String>)>::new();
             let mut i = begin + 1;
             while i < block.len() {
+                while withs.last().is_some_and(|(end, _)| *end <= i) {
+                    withs.pop();
+                }
                 let site = block[i];
+                if site.is("with") {
+                    let mut j = i + 1;
+                    let mut receivers = Vec::new();
+                    while j < block.len() && !block[j].is("do") && !block[j].is(";") {
+                        let raw = dotted(block, &mut j).to_lowercase();
+                        let ty = if raw == "self" {
+                            Some(owner.to_owned())
+                        } else if let Some(field) = raw.strip_prefix("self.") {
+                            fields.get(owner).and_then(|vars| vars.get(field)).cloned()
+                        } else {
+                            local(&raw)
+                                .or_else(|| fields.get(owner)?.get(&raw))
+                                .or_else(|| globals.get(&raw))
+                                .cloned()
+                        };
+                        receivers.push(ty);
+                        if block.get(j).is_some_and(|t| t.is(",")) {
+                            j += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if block.get(j).is_some_and(|t| t.is("do")) {
+                        i = j + 1;
+                        let limit = statement_end(block, i);
+                        withs.extend(receivers.into_iter().map(|ty| (limit, ty)));
+                        continue;
+                    }
+                }
                 let address = block[i - 1].is("@");
                 if !site.ident() {
                     i += 1;
@@ -411,6 +456,19 @@ impl<'a> Project<'a> {
                     } else {
                         member(receiver, method)
                     }
+                } else if let Some(target) = withs.iter().rev().find_map(|(_, ty)| {
+                    // A known receiver without this member permits lookup in
+                    // the next scope. An unknown receiver or field blocks it.
+                    let Some(ty) = ty else { return Some(None) };
+                    if let Some(target) = member(ty, &name) {
+                        return Some(Some(target));
+                    }
+                    if !fields.get(ty).is_some_and(|vars| !vars.contains_key(&name)) {
+                        return Some(None);
+                    }
+                    None
+                }) {
+                    target
                 } else if local(&name).is_some() {
                     None
                 } else {
@@ -462,9 +520,22 @@ impl<'a> Project<'a> {
     }
 }
 
+// WITH extends over exactly one statement. Ignore semicolons inside
+// compound statements, including the THEN arm of IF ... THEN ... ELSE.
+fn statement_end(ts: &[Token], mut i: usize) -> usize {
+    while i < ts.len() && !ts[i].is(";") && !ts[i].is("end") {
+        if ts[i].is("begin") || ts[i].is("case") || ts[i].is("try") || ts[i].is("asm") {
+            i = block_end(ts, i).unwrap_or(ts.len());
+        }
+        i += 1;
+    }
+    i
+}
+
 fn base_start(ts: &[Token]) -> Option<usize> {
-    ts.windows(2)
-        .position(|pair| (pair[0].is("class") || pair[0].is("interface")) && pair[1].is("("))
+    let at = ts.iter().position(|t| t.is("="))? + 1;
+    let kind = ts.get(at)?;
+    ((kind.is("class") || kind.is("interface")) && ts.get(at + 1)?.is("(")).then_some(at)
 }
 
 fn uses<'s>(ts: &[Token<'s>]) -> Vec<(Token<'s>, String)> {
@@ -501,6 +572,10 @@ fn bindings(ts: &[Token]) -> HashMap<String, String> {
     let mut i = 0;
     while i + 1 < ts.len() {
         let t = ts[i];
+        if nested_type(ts, i) {
+            i = block_end(ts, i).map_or(ts.len(), |end| end + 1);
+            continue;
+        }
         // Untyped constants still hide outer routine names. A const
         // parameter uses the normal colon-based binding below.
         if t.is("const") || t.is("resourcestring") {

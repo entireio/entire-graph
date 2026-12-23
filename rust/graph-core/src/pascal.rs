@@ -313,6 +313,25 @@ fn parameter_types(ts: &[Token]) -> Vec<(usize, String)> {
     params
 }
 
+// Nested type declarations own an end, unlike class methods, class
+// references, forward declarations and abbreviated class(Base) aliases.
+fn nested_type(ts: &[Token], i: usize) -> bool {
+    if i == 0 || !(ts[i - 1].is("=") || (i > 1 && ts[i - 1].is("packed") && ts[i - 2].is("="))) {
+        return false;
+    }
+    if !ts[i].is("class") && !ts[i].is("interface") && !ts[i].is("record") {
+        return false;
+    }
+    let mut after = i + 1;
+    if ts.get(after).is_some_and(|t| t.is("(")) {
+        let Some(close) = balanced(ts, after, "(", ")") else {
+            return false;
+        };
+        after = close + 1;
+    }
+    !ts.get(after).is_some_and(|t| t.is(";") || t.is("of"))
+}
+
 fn block_end(ts: &[Token], start: usize) -> Option<usize> {
     // A variant record's case shares the record's end. An executable
     // case statement always owns its own end.
@@ -324,6 +343,7 @@ fn block_end(ts: &[Token], start: usize) -> Option<usize> {
             || t.is("try")
             || t.is("asm")
             || t.is("record")
+            || nested_type(ts, i)
         {
             depth += 1;
         }
@@ -406,13 +426,13 @@ impl Parser<'_> {
         // Keep enclosing routines pending while visiting local declarations.
         // Bound name growth and hashing work on malformed nesting.
         let mut pending = Vec::<Routine>::new();
-        let mut owner = None;
+        let mut owners = Vec::<(String, usize)>::new();
         let mut i = 0;
         while i < self.ts.len() {
             let ts = &self.ts;
             let t = ts[i];
-            if owner.as_ref().is_some_and(|(_, end)| i >= *end) {
-                owner = None;
+            while owners.last().is_some_and(|(_, end)| i >= *end) {
+                owners.pop();
             }
             let keyword = t.text.to_ascii_lowercase();
             match keyword.as_str() {
@@ -434,7 +454,9 @@ impl Parser<'_> {
                     let start =
                         type_name_start(ts, if ts[i - 1].is("packed") { i - 3 } else { i - 2 })?;
                     let mut name = ts[start].text.to_owned();
-                    if let Some(parent) = pending.last() {
+                    if let Some((parent, _)) = owners.last() {
+                        name = format!("{parent}.{name}");
+                    } else if let Some(parent) = pending.last() {
                         name = format!("{}.{name}", parent.name);
                     }
                     if self.token(i + 1).is("of") || self.token(i + 1).is(";") {
@@ -451,7 +473,10 @@ impl Parser<'_> {
                         block_end(ts, h)?
                     };
                     self.push(&keyword, name.clone(), start, h, end, false);
-                    owner = Some((name, end));
+                    if owners.len() >= 64 {
+                        return None;
+                    }
+                    owners.push((name, end));
                     i = h + 1;
                     continue;
                 }
@@ -468,7 +493,7 @@ impl Parser<'_> {
                     let mut args = i + 1;
                     let mut name = declared_name(ts, &mut args);
                     let mut kind = keyword;
-                    if let Some((parent, _)) = &owner {
+                    if let Some((parent, _)) = owners.last() {
                         name = format!("{parent}.{name}");
                         kind = "method".into();
                     } else if let Some(parent) = pending.last() {
@@ -485,7 +510,7 @@ impl Parser<'_> {
                     if terminal.is_some_and(|index| ts[index].is("external")) {
                         external.insert(t.offset);
                     }
-                    if interface || owner.is_some() || terminal.is_some() {
+                    if interface || !owners.is_empty() || terminal.is_some() {
                         self.push(&kind, name, i, h, directives_end, true);
                     } else {
                         if pending.len() >= 64 {
