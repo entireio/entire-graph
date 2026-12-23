@@ -181,9 +181,9 @@ fn callable(node: Node, src: &[u8], facts: &mut Facts) {
             .filter(|n| matches!(n.ty(), b"parameter" | b"event_parameter"))
             .count(),
     );
-    // Every bare call now needs a binding lookup, even when it names a
-    // method. Restore previous bindings on scope exit without scanning all
-    // earlier locals at each call.
+    // Function-valued locals can hide methods at bare call sites. The map
+    // keeps lookups constant-time on average. The stack restores shadowed
+    // bindings when their scopes end.
     struct Binding<'a> {
         end: usize,
         id: &'a [u8],
