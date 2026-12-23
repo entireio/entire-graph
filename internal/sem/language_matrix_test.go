@@ -338,12 +338,11 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		{"## Inventory-Only Languages", capabilities.InventoryOnlyLanguages},
 	} {
 		documented := documentedLanguages(t, tier.heading)
-		if RustEngineEnabled() {
-			for language := range documentedLanguages(t, "## Additional Semantic Languages in the Rust Preview") {
-				if tier.heading == "## Semantic Languages" {
+		if !RustEngineEnabled() {
+			for _, language := range []string{"Astro", "Svelte"} {
+				delete(documented, language)
+				if tier.heading == "## Inventory-Only Languages" {
 					documented[language] = true
-				} else {
-					delete(documented, language)
 				}
 			}
 		}

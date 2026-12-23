@@ -24,10 +24,10 @@ func TestComponentScriptEngines(t *testing.T) {
 				writeFile(t, repo, importer, "import Panel from './"+path+"'\n")
 			}
 			var inventoryID string
-			for _, engine := range overlayEngines() {
+			for _, engine := range []string{"go", "", "rust"} {
 				t.Run(engine, func(t *testing.T) {
 					t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-					semantic := engine == "rust" || tc.language == "Vue"
+					semantic := engine != "go" || tc.language == "Vue"
 					caps := Capabilities()
 					for _, relation := range []string{"IMPORTS", "CALLS"} {
 						if slices.Contains(caps.RelationSupportByLanguage[tc.language], relation) != semantic {
@@ -108,10 +108,7 @@ func TestComponentCapabilitiesRequireRustCompanion(t *testing.T) {
 }
 
 // Extending component import resolution must not change ordinary scripts or Vue.
-func TestRustLegacyScriptImportParity(t *testing.T) {
-	if !slices.Contains(overlayEngines(), "rust") {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare providers")
-	}
+func TestRustLegacyScriptImportWorkerOrder(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "api.ts", "export default function Program() {}\nexport function execute() {}\n")
 	writeFile(t, repo, "more.ts", "export function additional() {}\n")
@@ -125,7 +122,7 @@ func TestRustLegacyScriptImportParity(t *testing.T) {
 	writeFile(t, repo, "View.vue", "<script setup lang='ts'>\n"+script+"</script>")
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
-			assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
 		})
 	}
 }

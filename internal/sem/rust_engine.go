@@ -43,9 +43,12 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
-// RustEngineEnabled reports whether the selected Rust companion passes the
-// host's executable checks. Analysis still reports selection errors directly.
+// RustEngineEnabled checks the bundled identity before resolving an executable.
+// Reading capabilities must not extract the bundled worker.
 func RustEngineEnabled() bool {
+	if pinnedCompanionDigest() != nil {
+		return true
+	}
 	path, err := rustEnginePath()
 	return err == nil && path != ""
 }

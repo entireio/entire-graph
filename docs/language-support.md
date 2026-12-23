@@ -13,14 +13,15 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts:
+Current generated counts for the default Rust engine:
 
 - Supported language/filetype names: 185
-- Semantic languages: 37
-- Inventory-only languages: 148
+- Semantic languages: 39
+- Inventory-only languages: 146
 
 ## Semantic Languages
 
+- Astro
 - Bash
 - C
 - C#
@@ -52,6 +53,7 @@ Current generated counts:
 - Rust
 - SQL
 - Scala
+- Svelte
 - Swift
 - TypeScript
 - Vue
@@ -85,16 +87,12 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Imported components used as opening tags produce `CALLS` edges. The full
 profile includes `render_site` evidence with the tag and source line.
 
-## Additional Semantic Languages in the Rust Preview
+## Astro and Svelte
 
-- Astro
-- Svelte
+The Go fallback keeps Astro and Svelte in inventory and reports 37
+semantic languages and 148 inventory-only languages.
 
-With `ENTIRE_GRAPH_ENGINE=rust` and an executable Rust companion, the semantic
-list also includes these two languages. The counts and inventory list on this
-page describe the default Go engine.
-
-The Rust preview parses Astro's leading `---` front matter as TypeScript and
+The [Rust engine](rust-engine.md) parses Astro's leading `---` front matter as TypeScript and
 Svelte's top-level instance and module scripts as JavaScript or TypeScript
 (`lang="ts"`). Svelte instance scripts can use module imports and shadow
 them locally. Nested browser scripts and data blocks such as JSON-LD are
@@ -114,7 +112,6 @@ and browser-side script tags in Astro are outside this analysis.
 - AppleScript
 - Arduino
 - Assembly
-- Astro
 - Augeas
 - AutoHotkey
 - Awk
@@ -230,7 +227,6 @@ and browser-side script tags in Astro are outside this analysis.
 - Stan
 - Starlark
 - Stylus
-- Svelte
 - TOML
 - Tcl
 - TeX
