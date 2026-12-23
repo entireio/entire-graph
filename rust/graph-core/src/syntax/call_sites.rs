@@ -231,3 +231,94 @@ pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
     }
     String::from_utf8(code).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_masks_preserve_live_calls_offsets_and_line_breaks() {
+        for (path, language, src, excluded) in [
+            (
+                "test.ts",
+                "TypeScript",
+                "// 😀 import('./ghost')\r\nconst s=\"require('./ghost')\";\nimport('./live');",
+                "ghost",
+            ),
+            (
+                "test.clj",
+                "Clojure",
+                "(defn f [] '(ghost) (live))",
+                "ghost",
+            ),
+            (
+                "test.cljs",
+                "ClojureScript",
+                "(defn f [] #_(ghost) (live))",
+                "ghost",
+            ),
+            (
+                "test.php",
+                "PHP",
+                "<?php function run(){ $x = ghost(...); live(); }",
+                "...",
+            ),
+            (
+                "App.kt",
+                "Kotlin",
+                "class App {\nfun run() { list.forEach { ghost -> ghost() }; live() }\n}\n",
+                "ghost()",
+            ),
+            (
+                "unit.c",
+                "C",
+                "void f(){ live(); return; ghost(); }",
+                "ghost",
+            ),
+        ] {
+            for full in [false, true] {
+                let mut file = File {
+                    path: path.into(),
+                    language: language.into(),
+                    content: src.into(),
+                    ..Default::default()
+                };
+                let cold = if language == "C" && full {
+                    c_family::parse(&file)
+                } else {
+                    crate::parse(&file)
+                };
+                file.cached = true;
+                restore(&mut file, full);
+                if language == "C" && !full {
+                    assert!(file.call_exclusions.is_empty());
+                    continue;
+                }
+                assert_eq!(file.call_exclusions, cold.call_exclusions, "{path}");
+                let code = filtered(&file, src).unwrap();
+                assert_eq!(code.len(), src.len());
+                assert_eq!(code.find("live"), src.find("live"));
+                assert!(!code.contains(excluded), "{path}: {code}");
+                for (i, b) in src.bytes().enumerate() {
+                    if matches!(b, b'\r' | b'\n') {
+                        assert_eq!(code.as_bytes()[i], b);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn filtered_declines_split_utf8_and_mismatched_source_sizes() {
+        let src = "😀xyz\n";
+        let mut file = File {
+            content: src.into(),
+            ..Default::default()
+        };
+        file.call_exclusions.push(1..3);
+        assert!(filtered(&file, src).is_none());
+        file.call_exclusions[0] = 0..4;
+        assert_eq!(filtered(&file, src).as_deref(), Some("    xyz\n"));
+        assert!(filtered(&file, "short").is_none());
+    }
+}

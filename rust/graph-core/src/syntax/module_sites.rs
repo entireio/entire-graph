@@ -101,6 +101,17 @@ fn elixir_arity(call: Node) -> usize {
     })
 }
 
+// Lua and Dart expose comments as named siblings. Skip only trivia,
+// keeping actual arguments, selectors and shadowing declarations intact.
+fn code_sibling(mut node: Node, next: bool) -> Option<Node> {
+    loop {
+        node = node.sibling(next)?;
+        if !matches!(node.ty(), b"comment" | b"documentation_comment") {
+            return Some(node);
+        }
+    }
+}
+
 pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Sites>> {
     use Language::*;
     if !supported(lang) {
@@ -118,9 +129,8 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             continue;
         }
         let scope_end = match (lang, n.ty()) {
-            (Dart, node) if node.ends_with(b"_signature") => n
-                .sibling(true)
-                .or_else(|| parent.sibling(true))
+            (Dart, node) if node.ends_with(b"_signature") => code_sibling(n, true)
+                .or_else(|| code_sibling(parent, true))
                 .filter(|s| s.ty() == b"function_body")
                 .map_or(n.end(), Node::end),
             (Dart, b"block" | b"function_expression" | b"type_alias")
@@ -239,31 +249,50 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     continue;
                 };
                 let span = first.start()..args.start();
-                if let Some(name) = src.get(span.clone()) {
-                    call(name.split_whitespace().collect(), span, false);
-                }
-            }
-            (Dart, b"selector") if n.child(b"argument_part").is_some() => {
-                let Some(mut head) = n.sibling(false) else {
-                    continue;
-                };
-                // A dotted invocation is a sequence of sibling selectors.
-                for _ in 0..2 {
-                    if head.ty() != b"selector"
-                        || head.child(b"unconditional_assignable_selector").is_none()
-                    {
+                let mut name = String::new();
+                for part in n.all_children() {
+                    if part.start() >= span.end {
                         break;
                     }
-                    let Some(prev) = head.sibling(false) else {
+                    if part.start() >= span.start
+                        && !matches!(part.ty(), b"comment" | b"documentation_comment")
+                    {
+                        name.push_str(text(part));
+                    }
+                }
+                call(name, span, false);
+            }
+            (Dart, b"selector") if n.child(b"argument_part").is_some() => {
+                let Some(mut head) = code_sibling(n, false) else {
+                    continue;
+                };
+                // An alias, type and named constructor can span several
+                // selectors. Read the actual identifiers, preserving the
+                // original span (including comments) for call masking.
+                let mut members = [None; 2];
+                for member in &mut members {
+                    if head.ty() != b"selector" {
+                        break;
+                    }
+                    let Some(id) = head
+                        .child(b"unconditional_assignable_selector")
+                        .and_then(|selector| selector.child(b"identifier"))
+                    else {
+                        break;
+                    };
+                    *member = Some(text(id));
+                    let Some(prev) = code_sibling(head, false) else {
                         break;
                     };
                     head = prev;
                 }
                 if head.ty() == b"identifier" {
-                    let span = head.start()..n.start();
-                    if let Some(name) = src.get(span.clone()) {
-                        call(name.split_whitespace().collect(), span, false);
+                    let mut name = text(head).to_owned();
+                    for member in members.into_iter().rev().flatten() {
+                        name.push('.');
+                        name.push_str(member);
                     }
+                    call(name, head.start()..n.start(), false);
                 }
             }
             (Elixir, b"call") => {
@@ -407,8 +436,9 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     continue;
                 };
                 let name = text(first).trim_start();
+                let next = code_sibling(first, true);
                 if name == "require"
-                    && first.sibling(true).is_some_and(|c| {
+                    && next.is_some_and(|c| {
                         matches!(c.ty(), b"function_call_paren" | b"string_argument")
                     })
                 {
@@ -427,11 +457,10 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         lua_loaders.push(first.end() - name.len());
                         import(spec, alias);
                     }
-                } else if let Some(member) = first
-                    .sibling(true)
+                } else if let Some(member) = next
                     .and_then(|s| {
                         if s.ty() == b"self_call_colon" {
-                            s.sibling(true)
+                            code_sibling(s, true)
                         } else {
                             Some(s)
                         }
@@ -495,4 +524,93 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
         }
     }
     Some(Box::new(sites))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn static_references_survive_comments_and_cache_rebuilds() {
+        let cases = [
+            (
+                "main.lua",
+                "Lua",
+                "-- require('ghost')\nlocal s = \"require 'ghost'\"\nlocal r = require --[[α]] ('right')\nr --[[β]] .ping()",
+                "right",
+                "r.ping",
+            ),
+            (
+                "main.lua",
+                "Lua",
+                "local r = require 'right'\nr: --[[γ]] ping()",
+                "right",
+                "r.ping",
+            ),
+            (
+                "main.dart",
+                "Dart",
+                "// import 'ghost.dart';\nimport /*α*/ 'right.dart' as r;\nvoid f(){ print('r.ghost()'); r[0].ghost(); r /*β*/ . /*γ*/ ping /*δ*/ (); }",
+                "right.dart",
+                "r.ping",
+            ),
+            (
+                "main.dart",
+                "Dart",
+                "import 'right.dart' as r;\nvoid f(){ new r. /* note */ Widget /*note*/ (); }",
+                "right.dart",
+                "r.Widget",
+            ),
+            (
+                "main.dart",
+                "Dart",
+                "import 'right.dart' as r;\nvoid f(){ r /*a*/ .Widget. /*b*/ named (); }",
+                "right.dart",
+                "r.Widget.named",
+            ),
+            (
+                "main.sh",
+                "Bash",
+                "abcé <<EOF| cat\nsource ./ghost.sh\nEOF\n# source ./ghost.sh\necho './ghost.sh'\nsource ./tool.sh\nbash ./live.sh\n",
+                "./tool.sh",
+                "./live.sh",
+            ),
+            (
+                "main.ex",
+                "Elixir",
+                "# alias Ghost\nalias(\n # note\n Right)\nIO.puts(\"Right.ghost()\")\nRight.ping()\n",
+                "Right",
+                "Right.ping",
+            ),
+            (
+                "main.pl",
+                "Perl",
+                "# use Wrong;\nuse Right;\nsub f { my $s = 'Wrong::ghost()'; Right::ping(); }\n",
+                "Right",
+                "Right.ping",
+            ),
+        ];
+        for (path, language, src, spec, expected) in cases {
+            let mut file = File {
+                path: path.into(),
+                language: language.into(),
+                content: src.into(),
+                ..Default::default()
+            };
+            let cold = crate::parse(&file);
+            assert!(cold.failures.is_empty(), "{src}: {:?}", cold.failures);
+            file.cached = true;
+            for sites in [cold.module_sites.unwrap(), rebuild(&mut file).unwrap()] {
+                let imports: Vec<_> = sites.imports.iter().map(|i| i.spec.as_str()).collect();
+                assert_eq!(imports, [spec], "{src}");
+                let count = sites.calls.iter().filter(|c| c.name == expected).count();
+                assert_eq!(count, 1, "{src}: {sites:?}");
+                for call in sites.calls {
+                    assert!(src.get(call.span.clone()).is_some(), "{call:?}");
+                    assert!(!call.name.contains("ghost"), "{call:?}");
+                }
+            }
+            assert!(file.failures.is_empty(), "{src}: {:?}", file.failures);
+        }
+    }
 }
