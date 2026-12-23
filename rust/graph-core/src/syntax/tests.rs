@@ -56,7 +56,7 @@ fn language_matrix() {
         (
             "kotlin/Ledger.kt",
             "Kotlin",
-            4,
+            5,
             "method",
             "Ledger.add",
             4,
@@ -92,6 +92,9 @@ fn language_matrix() {
         assert!(supports(language));
         let parsed = parse(path, language, &src);
         assert!(parsed.failures.is_empty(), "{path}: {:?}", parsed.failures);
+        if language == "Kotlin" {
+            tests::lookup(&parsed, "method", "Ledger.constructor");
+        }
         assert_eq!(
             parsed.entities.len(),
             count,
@@ -450,6 +453,66 @@ fn r_chains_and_haskell_class_members() {
     tests::lookup(&p, "method", "Renderable.render");
 }
 
+#[test]
+fn dart_alias_extension_and_constructor_names() {
+    let parsed = parse(
+        "model.dart",
+        "Dart",
+        br#"typedef Callback = void Function(int value);
+typedef int Legacy(int value);
+extension Extras on String {
+  String trimExtra() => trim();
+}
+class Model {
+  Model();
+  Model.named();
+  const Model.empty();
+  factory Model.make() => Model.named();
+  Model.init() {}
+}
+"#,
+    );
+    assert!(parsed.failures.is_empty(), "{parsed:?}");
+    for ty in ["Callback", "Legacy", "Extras"] {
+        tests::lookup(&parsed, "type", ty);
+    }
+    for member in [
+        "Extras.trimExtra",
+        "Model.Model",
+        "Model.named",
+        "Model.empty",
+        "Model.make",
+        "Model.init",
+    ] {
+        tests::lookup(&parsed, "method", member);
+    }
+    assert_eq!(parsed.entities.len(), 10);
+}
+
+#[test]
+fn perl_statement_package_ends_at_the_next_declaration_or_block() {
+    let parsed = parse(
+        "lib.pm",
+        "Perl",
+        br#"package Outer::One;
+sub first { 1 }
+package Inner { sub scoped { 2 } }
+sub after { 3 }
+package Outer::Two;
+sub first { 4 }
+"#,
+    );
+    assert!(parsed.failures.is_empty(), "{parsed:?}");
+    for name in [
+        "Outer::One.first",
+        "Inner.scoped",
+        "Outer::One.after",
+        "Outer::Two.first",
+    ] {
+        tests::lookup(&parsed, "function", name);
+    }
+}
+
 fn parse_fixture(lang: &str, src: &str) -> Parsed {
     if matches!(lang, "C" | "C++") {
         c_family::parse(&File {
@@ -463,11 +526,67 @@ fn parse_fixture(lang: &str, src: &str) -> Parsed {
 }
 
 #[test]
+fn module_references_require_static_syntax() {
+    for (path, language, source) in [
+        (
+            "main.sh",
+            "Bash",
+            r#"# source bad.sh
+source "$DIR/tool.sh"
+echo './bad.sh'
+"#,
+        ),
+        (
+            "main.ex",
+            "Elixir",
+            r#"# alias Foo.Tools
+IO.puts("alias Bad")
+"#,
+        ),
+        (
+            "main.dart",
+            "Dart",
+            r#"// import 'bad.dart';
+void run() {}
+"#,
+        ),
+        (
+            "main.lua",
+            "Lua",
+            r#"-- require('bad')
+local x = require(name)
+local s = "require 'bad'"
+"#,
+        ),
+        (
+            "main.pl",
+            "Perl",
+            r#"# use Wrong::Package;
+sub f { return 'Foo::ping()' }
+"#,
+        ),
+    ] {
+        let parsed = parse(path, language, source.as_bytes());
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let sites = parsed.module_sites.unwrap();
+        assert!(sites.imports.is_empty(), "{language}: {sites:?}");
+        assert!(
+            !sites
+                .calls
+                .iter()
+                .any(|call| call.script || call.name.contains("ping")),
+            "{language}: {sites:?}"
+        );
+    }
+}
+
+#[test]
 fn valid_syntax_keeps_declarations() {
     let examples: &[(&str, &str, &[&str])] = &[
         ("Kotlin", "class K { fun foo() = 1 }", &["K", "K.foo"]),
         ("Kotlin", "class K { val x = 1 }", &["K", "K.x"]),
-        ("Kotlin", "class K { companion object { fun foo() = 1 } }", &["K", "K.foo"]),
+        ("Kotlin", "class K { companion object { fun foo() = 1 } }", &["K", "K.Companion", "K.Companion.foo"]),
+        ("Kotlin", "class K { companion object Factory { fun foo() = 1 } }", &["K", "K.Factory", "K.Factory.foo"]),
         ("Kotlin", "class K{val x=1}", &["K", "K.x"]),
         ("Swift", "class Service { func run() async { if let x = await client.fetch() { print(x) } } }", &["Service","Service.run"]),
         ("Swift", "func run() async { if let x = await load() { print(x) } }", &["run"]),
@@ -480,7 +599,7 @@ fn valid_syntax_keeps_declarations() {
         ("Dart", "Object f(Object x) => switch (x) { int n => g(n, 2), _ => 0 };", &["f"]),
         ("Dart", "void f(Object x) { if (x case [int a, int b]) { print(a); } }", &["f"]),
         ("Dart", "String show(Object x) => switch (x) { int n => '$n', _ => '?' };", &["show"]),
-        ("C#", "class extension { extension(string s) { if (s != null) { } } }", &["extension"]),
+        ("C#", "class extension { extension(string s) { if (s != null) { } } }", &["extension", "extension.extension"]),
         ("C#", "static class E { extension<T>(List<T> list) { public bool Empty() => list.Count == 0; } }", &["E", "E.Empty"]),
         ("C#", "public static class Extensions { extension(string text) { public int Size => text.Length; public int Count() => text.Length; } }", &["Extensions","Extensions.Size","Extensions.Count"]),
         ("Elixir", "defmodule K do\n def foo, do: 1\n defp bar do\n :ok\n end\n def echo x, do: x\n def inc(x) when is_integer(x), do: x+1\nend", &["K", "K.foo", "K.bar", "K.echo", "K.inc"]),

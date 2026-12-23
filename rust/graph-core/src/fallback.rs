@@ -29,6 +29,7 @@ fn simple(kind: &str, name: &str, sig: &str, start: usize, end: usize, block: &s
 }
 mod graphql;
 pub(crate) mod markdown;
+pub(crate) mod templates;
 pub(crate) mod vue;
 pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
     let mut result = Parsed::default();
@@ -122,6 +123,9 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
                 lines.len(),
                 &text,
             ));
+            if lang == "Razor" {
+                return templates::razor(path, &text, out.pop().unwrap());
+            }
             if lang == "GraphQL" {
                 graphql::fields(&text, out);
             }

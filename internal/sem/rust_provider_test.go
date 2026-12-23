@@ -221,12 +221,47 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 	}
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
-			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			stream := assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			assertRustMainDeclarations(t, profile, stream)
 		})
 	}
 }
 
-func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotOptions) {
+// Pin the package variables and embedding edges in their original order
+// in every applicable Rust profile, including those with digest fixtures.
+func assertRustMainDeclarations(t *testing.T, profile Profile, stream []byte) {
+	t.Helper()
+	var header struct {
+		Key string `json:"repo_key"`
+	}
+	if err := json.Unmarshal(bytes.SplitN(stream, []byte("\n"), 2)[0], &header); err != nil || header.Key == "" {
+		t.Fatal("missing repository key")
+	}
+	extra, err := os.ReadFile("testdata/rust-declarations.ndjson")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra = bytes.ReplaceAll(extra, []byte("<repo>:"), []byte(header.Key+":"))
+	extra = bytes.ReplaceAll(extra, []byte("\r\n"), []byte("\n"))
+	for line := range bytes.Lines(extra) {
+		var record struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		if profile != ProfileFull && (record.Type == "EXTENDS" || record.Type == "INHERITS") {
+			continue
+		}
+		_, rest, found := bytes.Cut(stream, line)
+		if !found {
+			t.Fatalf("missing or out of order Rust declaration record: %s", line)
+		}
+		stream = rest
+	}
+}
+
+func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotOptions) []byte {
 	t.Helper()
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	export := func(workers int) []byte {
@@ -245,6 +280,7 @@ func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotO
 		}
 		t.Errorf("snapshot byte %d differs\nserial: %s\nparallel: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
 	}
+	return want
 }
 
 var rustGoldenMu sync.Mutex

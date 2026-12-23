@@ -457,30 +457,39 @@ pub(crate) fn classify_content<'a>(language: &'a str, data: &[u8]) -> &'a str {
 }
 
 // Both Go import indexes and the module symbol use the same path and
-// one-based declaration line. In a directive block the path is on its own line.
+// one-based declaration line, including the path inside a directive block.
 pub(crate) fn go_module(content: &[u8]) -> Option<(usize, &str)> {
-    let mut block = false;
-    for (i, line) in std::str::from_utf8(content).ok()?.lines().enumerate() {
-        let mut fields = line.split("//").next()?.split_whitespace();
-        let Some(first) = fields.next() else {
-            continue;
-        };
-        let token = if block {
-            first
-        } else if first == "module" {
-            let next = fields.next()?;
-            if next == "(" {
-                block = true;
-                continue;
-            }
-            next
+    let mut lines = std::str::from_utf8(content)
+        .ok()?
+        .lines()
+        .enumerate()
+        .map(|(i, line)| (i + 1, line.split("//").next().unwrap().trim()))
+        .filter(|(_, text)| !text.is_empty());
+    let (mut line, declaration) = lines.find_map(|(i, text)| {
+        text.strip_prefix("module")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .map(|rest| (i, rest.trim()))
+    })?;
+    let path = if let Some(rest) = declaration.strip_prefix('(') {
+        let (i, value) = if rest.trim().is_empty() {
+            lines.next()?
         } else {
-            continue;
+            (line, rest.trim())
         };
-        let name = token.trim_matches(['"', '`']);
-        return (!matches!(name, "" | "(" | ")")).then_some((i + 1, name));
-    }
-    None
+        line = i;
+        if let Some(value) = value.strip_suffix(')') {
+            value.trim()
+        } else if lines.next()?.1 == ")" {
+            value
+        } else {
+            return None;
+        }
+    } else {
+        declaration
+    };
+    let name = path.trim_matches(['"', '\x60']);
+    (!name.is_empty() && !name.contains(char::is_whitespace) && !name.contains(['(', ')']))
+        .then_some((line, name))
 }
 
 fn include(inv: &mut Inventory, path: &str, blob: Contents) {
@@ -841,6 +850,12 @@ mod tests {
         assert_eq!(parsed.entities[0].name, "example.org/a.b");
         assert_eq!(parsed.entities[0].start_line, 4);
         assert_eq!(go_module(b"module (\n)"), None);
+        assert_eq!(go_module(b"module (\nfirst\nsecond\n)"), None);
+        assert_eq!(go_module(b"module (\nexample.org/missing"), None);
+        assert_eq!(
+            go_module(b"module (example.org/lib)"),
+            Some((1, "example.org/lib"))
+        );
         assert_eq!(
             go_module(b"module\texample.org/test // comment"),
             Some((1, "example.org/test"))
