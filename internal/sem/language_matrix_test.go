@@ -341,17 +341,14 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		{"## Inventory-Only Languages", capabilities.InventoryOnlyLanguages},
 	} {
 		documented := documentedLanguages(t, tier.heading)
-		if RustEngineEnabled() {
-			for language := range documentedLanguages(t, "## Additional Semantic Languages in the Rust Preview") {
-				if tier.heading == "## Semantic Languages" {
-					documented[language] = true
-				} else {
-					delete(documented, language)
-				}
+		if !RustEngineEnabled() {
+			for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework"} {
+				delete(documented, language)
 			}
-			// The Rust parser reports the inventory label DM as DreamMaker.
 			if tier.heading == "## Inventory-Only Languages" {
-				delete(documented, "DM")
+				for _, language := range []string{"Common Lisp", "GDScript", "DM"} {
+					documented[language] = true
+				}
 			}
 		}
 		if len(documented) == 0 {

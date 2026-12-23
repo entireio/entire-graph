@@ -54,7 +54,7 @@ func RustEngineEnabled() bool {
 }
 
 // A scan can visit thousands of paths concurrently. Verify the executable only
-// on the first preview candidate and never reuse that choice across scans.
+// on the first Rust candidate and never reuse that choice across scans.
 type languageRouter func() bool
 
 func newLanguageRouter() languageRouter { return sync.OnceValue(RustEngineEnabled) }
@@ -64,7 +64,7 @@ func (r languageRouter) supports(path string) bool {
 	return ok
 }
 
-// The preview replaces some inventory extensions and recognizes new ones.
+// Rust replaces some inventory extensions and recognizes new ones.
 // Keep the Go language tables intact when the companion is unavailable.
 var rustScriptExtensions = map[string]string{
 	".lisp": "Common Lisp", ".cl": "Common Lisp", ".lsp": "Common Lisp", ".asd": "Common Lisp",

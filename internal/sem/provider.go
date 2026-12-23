@@ -57,7 +57,7 @@ const (
 	// Revision 30: Rust script declarations replace inventory and change
 	// package-qualified Lisp IDs. Parallel language branches reserve
 	// distinct revisions because the same source tree can be indexed
-	// by different preview builds. This key is shared by both engines.
+	// by different Rust builds. This key is shared by both engines.
 	//
 	// Revision 19: the Rust preview now uses the same quoted and unnamed
 	// SQL index IDs as Go. Rebuild snapshots with CockroachDB syntax support.

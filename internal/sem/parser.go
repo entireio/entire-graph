@@ -3925,7 +3925,7 @@ func (r languageRouter) forPath(path string) (languageSpec, bool) {
 }
 
 // Snapshot workers already have a verified engine. Standalone lookups need
-// that verification only for extensions specific to the Rust preview.
+// that verification only for extensions specific to the Rust engine.
 func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
 	base := strings.ToLower(filepath.Base(path))
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {

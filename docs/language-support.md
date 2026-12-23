@@ -13,11 +13,11 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Default Go engine counts:
+Current generated counts for the default Rust engine:
 
-- Supported language/filetype names: 185
-- Semantic languages: 37
-- Inventory-only languages: 148
+- Supported language/filetype names: 186
+- Semantic languages: 41
+- Inventory-only languages: 145
 
 ## Semantic Languages
 
@@ -28,10 +28,13 @@ Default Go engine counts:
 - CUE
 - Clojure
 - ClojureScript
+- Common Lisp
 - Dart
+- DreamMaker
 - Elixir
 - Erlang
 - F#
+- GDScript
 - Go
 - Groovy
 - HCL
@@ -48,6 +51,7 @@ Default Go engine counts:
 - Protocol Buffers
 - Python
 - R
+- Robot Framework
 - Ruby
 - Rust
 - SQL
@@ -85,23 +89,17 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
 
-## Additional Semantic Languages in the Rust Preview
+## Script languages
 
-- Common Lisp
-- DreamMaker
-- GDScript
-- Robot Framework
-
-With the [Rust companion](rust-preview.md) selected, these four languages
-join the semantic list above. The preview promotes Common Lisp and GDScript
-from inventory, replaces the DM inventory label with DreamMaker and adds
-Robot Framework. Run `capabilities --json` with the selected engine for its
-current lists of languages and relations.
+The [Rust engine](rust-engine.md) provides semantic support for Common Lisp,
+DreamMaker, GDScript and Robot Framework. The Go fallback has 185 languages,
+37 semantic and 148 inventory-only. It keeps Common Lisp, GDScript and DM
+in inventory and omits Robot Framework.
 
 Common Lisp (`.lisp`, `.cl`, `.lsp`, `.asd`) indexes functions, macros,
 generics, methods, classes, structs and packages. ASDF systems import their
 file components. The scanner reads forms without evaluating macros.
-Because OpenCL also uses `.cl`, the preview checks for an opening Lisp form,
+Because OpenCL also uses `.cl`, Rust checks for an opening Lisp form,
 block comment or reader conditional after blank lines and line comments.
 
 DreamMaker (`.dm`, `.dme`) indexes type paths, procs and verbs and follows
@@ -115,7 +113,7 @@ repository-root `res://` paths. Godot scene files are outside this parser's scop
 Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource
 and Library settings create imports. Calls can match keywords in imported
 resources, ignoring case, spaces and underscores. For `.resource`, the
-preview requires a recognized Robot Framework section header.
+Rust engine requires a recognized Robot Framework section header.
 
 All four parsers resolve direct calls in fast and full profiles. Dynamic
 dispatch, generated names and runtime path expressions can remain unresolved.
@@ -150,11 +148,9 @@ dispatch, generated names and runtime path expressions can remain unresolved.
 - Ceylon
 - CoffeeScript
 - ColdFusion
-- Common Lisp
 - Coq
 - Crystal
 - D
-- DM
 - DTD
 - Dhall
 - Diff
@@ -171,7 +167,6 @@ dispatch, generated names and runtime path expressions can remain unresolved.
 - Fish
 - Forth
 - GDB
-- GDScript
 - GLSL
 - GameMaker Language
 - Git Ignore

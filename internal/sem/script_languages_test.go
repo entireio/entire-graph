@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// This is a deliberate difference between the preview and the Go engine.
+// This is a deliberate difference between the Rust and Go engines.
 // Exercise the same fixture under both, including file-only .dme imports.
 func TestScriptLanguageEngines(t *testing.T) {
-	for _, engine := range overlayEngines() {
+	for _, engine := range []string{"", "go", "rust"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			for _, tc := range []struct {
