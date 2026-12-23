@@ -1318,3 +1318,74 @@ fn free_form_subtraction_in_column_seven_does_not_truncate_following_calls() {
         assert_eq!(edges[0].to_id, inv.files[1].symbols[0].id);
     }
 }
+
+#[test]
+fn fixed_fortran_joins_split_tokens_and_preserves_statement_lines() {
+    let (inv, edges) = graph(&[
+        ("Fortran", "main.f", "      PROGRAM MA\n     & IN\n      CALL FO\n     &O()\n      CA\n     &LL BAR()\n      CALL\n     &BAZ()\n      X = VAL\nC ignored\n     & UE()\n      CALL REAL\n     &IZE()\n      END"),
+        ("Fortran", "tools.f90", "subroutine foo()\nend\nsubroutine fo()\nend\nsubroutine bar()\nend\nsubroutine baz()\nend\nfunction value()\nend\nsubroutine realize()\nend"),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let main = &inv.files[0].symbols[0];
+    assert_eq!(main.name, "MAIN");
+    assert_eq!(main.signature, "PROGRAM MAIN");
+    assert_eq!((main.start_line, main.end_line), (1, 14));
+    assert_eq!(edges.len(), 5, "{edges:?}");
+    for (edge, (target, line)) in edges.iter().zip([(0, 3), (2, 5), (3, 7), (4, 9), (5, 12)]) {
+        assert_eq!(edge.from_id, main.id);
+        assert_eq!(edge.to_id, inv.files[1].symbols[target].id);
+        assert_eq!(edge.evidence[0].start_line, line);
+    }
+}
+
+#[test]
+fn blank_sequence_cobol_continuations_handle_separate_operands_and_ranges() {
+    let (inv, edges) = graph(&[
+        ("COBOL", "app.cob", "       PROGRAM-ID. APP.\n       PROCEDURE DIVISION.\n           CALL\n               'CHE\n      * comment\n      -    'CKER'.\n       END PROGRAM APP."),
+        ("COBOL", "other.cob", "PROGRAM-ID. CHECKER."),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(edges.len(), 1, "{edges:?}");
+    assert_eq!(edges[0].to_id, inv.files[1].symbols[0].id);
+    assert_eq!(edges[0].evidence[0].start_line, 3);
+
+    for word in ["THRU", "THROUGH"] {
+        let source = format!("       PROGRAM-ID. APP.\n       PROCEDURE DIVISION.\n           PERFORM A {word} FI\n      -    RST.\n       A.\n           CONTINUE.\n       FIRST.\n           EXIT.\n       FI.\n           EXIT.");
+        let (inv, edges) = graph(&[("COBOL", "app.cob", &source)]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        for (edge, target) in edges.iter().zip(&inv.files[0].symbols[1..=2]) {
+            assert_eq!(edge.to_id, target.id);
+            assert_eq!(edge.evidence[0].start_line, 3);
+        }
+    }
+}
+
+#[test]
+fn fixed_cobol_wrapping_preserves_signatures_and_ids() {
+    let straight = format!(
+        "{:<72}CHG00001\n000200 PROCEDURE DIVISION.\n{:<72}CHG00003\n000400 EXIT.\n000500 END PROGRAM CHECKER.",
+        "000100 PROGRAM-ID. CHECKER.", "000300 MAIN-PARA."
+    );
+    let split = "000100 PROGRAM-\n000110-ID. CHECKER.\n000200 PROCEDURE DIVISION.\n000300 MAIN-\n000310-PARA.\n000400 EXIT.\n000500 END PROGRAM CHECKER.";
+    let mut before = Vec::new();
+    for (code, end, paragraph) in [(straight.as_str(), 5, 3), (split, 7, 4)] {
+        let (inv, _) = graph(&[("COBOL", "app.cob", code)]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols = &inv.files[0].symbols;
+        assert_eq!(symbols.len(), 2);
+        assert_eq!(symbols[0].signature, "PROGRAM-ID. CHECKER.");
+        assert_eq!(symbols[1].signature, "MAIN-PARA.");
+        assert_eq!((symbols[0].start_line, symbols[0].end_line), (1, end));
+        assert_eq!(
+            (symbols[1].start_line, symbols[1].end_line),
+            (paragraph, end - 1)
+        );
+        let ids = symbols.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        if before.is_empty() {
+            before = ids;
+        } else {
+            assert_eq!(ids, before);
+        }
+    }
+}

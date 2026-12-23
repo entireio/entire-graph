@@ -69,10 +69,26 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
         last = i + 1;
         continued = !fixed && code.ends_with('&');
         let code = code.trim_start_matches('&').trim_end_matches('&');
-        statement.push_str(code);
-        if !continued {
-            statement.push(' ');
+        if fixed && continuation && !statement.is_empty() && !code.is_empty() {
+            // A fixed-form continuation can divide a token, including a
+            // keyword or a procedure name. Keep a separator after complete
+            // statement keywords that introduce an operand or declaration.
+            let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            if !statement.ends_with(word)
+                || !code.starts_with(word)
+                || re!(
+                    r"(?ix)^\s*(?:(?:pure|impure|elemental|recursive|module|integer|real|
+                    double|precision|logical|character|complex|abstract|block|end)\s+)*
+                    (?:call|program|module|subroutine|function|procedure|use|type|interface|
+                    block|data|end|integer|real|complex|logical|character|double|precision|
+                    recursive|pure|impure|elemental|external|dimension|abstract)$"
+                )
+                .is_match(statement.rsplit([';', ')']).next().unwrap())
+            {
+                statement.push(' ');
+            }
         }
+        statement.push_str(code);
     }
     flush(&mut statement, start, last, src);
     if let Some(&open) = src.stack.last() {

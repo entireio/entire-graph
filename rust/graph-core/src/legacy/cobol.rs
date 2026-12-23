@@ -31,6 +31,25 @@ fn code<'a>(line: &'a str, fixed: &mut bool) -> &'a str {
     text
 }
 
+// An open literal is evidence of continuation even when its verb
+// was on an earlier physical line. Ignore quotes in inline comments.
+fn trailing_quote(text: &str, mut quote: Option<char>) -> Option<char> {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quote == Some(c) {
+            quote = None;
+        } else if quote.is_none() {
+            if c == '*' && chars.peek() == Some(&'>') {
+                break;
+            }
+            if matches!(c, '\'' | '"') {
+                quote = Some(c);
+            }
+        }
+    }
+    quote
+}
+
 // Fixed-form '-' joins a word or literal across physical lines. A
 // continued literal repeats its delimiter at the start of the next line.
 // Keep the line of the original statement for evidence.
@@ -62,13 +81,7 @@ fn logical_lines<'a>(lines: &[&'a str], mut fixed: bool) -> Vec<LogicalLine<'a>>
             quote = None;
         }
         if fixed {
-            for c in text.chars() {
-                if quote == Some(c) {
-                    quote = None;
-                } else if quote.is_none() && matches!(c, '\'' | '"') {
-                    quote = Some(c);
-                }
-            }
+            quote = trailing_quote(text, quote);
         }
     }
     result
@@ -111,7 +124,8 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
         if line.starts_with("      -") && previous.starts_with("       ") {
             let prior = previous.trim_end();
             if prior.ends_with('-')
-                || re!(r#"(?i)\b(?:program-id\.?|end\s+program|call|copy|perform)\s+(?:[\w-]+|'[^']*|"[^"]*)$"#)
+                || trailing_quote(prior, None).is_some()
+                || re!(r"(?i)\b(?:program-id\.?|end\s+program|call|copy|perform|thru|through)\s+[\w-]+$")
                     .is_match(prior)
             {
                 return true;
@@ -187,9 +201,6 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
         let end = logical[last_line].end;
         let signature = || {
             let parts = &logical[first_line..=last_line];
-            if parts.iter().all(|line| line.start == line.end) {
-                return lines[start - 1..end].join(" ");
-            }
             parts
                 .iter()
                 .map(|line| line.text.as_ref())
@@ -262,23 +273,40 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
                 "call" if procedure && pair[1].0.starts_with(['\'', '"']) => {
                     src.call("program", name, line)
                 }
-                "perform"
-                    if procedure
-                        && label(&name.to_ascii_lowercase())
-                        && !word(j + 2).eq_ignore_ascii_case("times") =>
-                {
-                    let qualifier = word(j + 2);
-                    if qualifier.eq_ignore_ascii_case("in") || qualifier.eq_ignore_ascii_case("of")
-                    {
-                        let section = word(j + 3);
-                        if !section.is_empty()
-                            && section != "."
-                            && !word(j + 4).eq_ignore_ascii_case("times")
+                "perform" if procedure => {
+                    // Both explicitly named endpoints of a performed
+                    // range belong to the same physical PERFORM verb.
+                    let mut target = |at: usize| {
+                        let name = word(at);
+                        if !label(&name.to_ascii_lowercase())
+                            || word(at + 1).eq_ignore_ascii_case("times")
                         {
-                            src.call("perform", &format!("{section}.{name}"), line);
+                            return None;
                         }
-                    } else {
-                        src.call("perform", name, line);
+                        let qualifier = word(at + 1);
+                        if qualifier.eq_ignore_ascii_case("in")
+                            || qualifier.eq_ignore_ascii_case("of")
+                        {
+                            let section = word(at + 2);
+                            if section.is_empty()
+                                || section == "."
+                                || word(at + 3).eq_ignore_ascii_case("times")
+                            {
+                                return None;
+                            }
+                            src.call("perform", &format!("{section}.{name}"), line);
+                            Some(at + 3)
+                        } else {
+                            src.call("perform", name, line);
+                            Some(at + 1)
+                        }
+                    };
+                    if let Some(next) = target(j + 1) {
+                        if word(next).eq_ignore_ascii_case("thru")
+                            || word(next).eq_ignore_ascii_case("through")
+                        {
+                            target(next + 1);
+                        }
                     }
                 }
                 _ => {}
