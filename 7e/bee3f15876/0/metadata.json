@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "7ebee3f15876",
+  "session_id": "01a2a111-5553-7ac2-8d9b-9d36dea59f5c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T18:31:18.403705Z",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/declared.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/dynamic.rs",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/edges/type_imports.rs",
+    "rust/graph-core/src/edges/type_imports/tests.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "previous_checkpoint_id": "45776ffcf7d7",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 4226,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 578916,
+    "output_tokens": 1082,
+    "api_call_count": 7,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 1900,
+    "layers": {
+      "betterleaks": 36,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1864,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  }
+}
