@@ -171,17 +171,12 @@ impl Calls<'_> {
                 if let Some(ty) = idx.declared.properties.get(owner).and_then(|m| m.get(name)) {
                     return Some(ty);
                 }
-                if let Some(traits) = idx.declared.traits.get(owner) {
-                    let mut declared = traits
-                        .iter()
-                        .flat_map(|ty| {
-                            self.named(ty)
-                                .filter(|s| s.kind == "trait" && s.language == "PHP")
-                        })
-                        .filter_map(|t| idx.declared.properties.get(t.id.as_str())?.get(name));
-                    if let Some(first) = declared.next() {
-                        return declared.all(|other| other == first).then_some(first);
-                    }
+                let mut declared = self
+                    .php_traits(idx, owner)
+                    .into_iter()
+                    .filter_map(|t| idx.declared.properties.get(t.id.as_str())?.get(name));
+                if let Some(first) = declared.next() {
+                    return declared.all(|other| other == first).then_some(first);
                 }
                 owner = idx.parent.get(owner)?;
             }

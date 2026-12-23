@@ -92,6 +92,9 @@ impl<'a> Declarations<'a> {
             return;
         }
         let source = String::from_utf8_lossy(&file.content);
+        let php = (file.language == "PHP"
+            && (source.contains("/**") || re!(r"(?i)\b(?:use\s|new\s+class\b)").is_match(&source)))
+        .then(|| crate::syntax::php_scopes::Scopes::new(&source));
         let offsets = std::iter::once(0)
             .chain(source.match_indices('\n').map(|(i, _)| i + 1))
             .collect::<Vec<_>>();
@@ -124,15 +127,29 @@ impl<'a> Declarations<'a> {
                 }
                 continue;
             }
+            let text = source
+                .get(s.source_start_byte..s.source_end_byte)
+                .filter(|t| !t.is_empty())
+                .unwrap_or(text);
             if matches!(s.kind.as_str(), "class" | "trait") {
-                self.properties.insert(&s.id, dynamic::php_properties(text));
-                let masked = dynamic::php_mask(text);
-                for c in re!(r"\buse\s+([\w\\,\s]+);").captures_iter(&masked) {
-                    self.traits.entry(&s.id).or_default().extend(
-                        c[1].split(',')
-                            .map(|t| hierarchy::last_segment(t).to_owned()),
-                    );
-                }
+                let properties = if let Some(scopes) = &php {
+                    let Some(class) = scopes.classes.get(&s.source_start_byte) else {
+                        continue;
+                    };
+                    for usage in &class.traits {
+                        if let Some(c) = re!(r"(?i)^\s*use\s+([\w\\,\s]+)[;{]").captures(usage) {
+                            self.traits.entry(&s.id).or_default().extend(
+                                c[1].split(',')
+                                    .map(|t| hierarchy::last_segment(t.trim()).to_owned()),
+                            );
+                        }
+                    }
+                    dynamic::php_properties(&class.properties.join("\n"))
+                } else {
+                    dynamic::php_properties(text)
+                };
+                self.properties.insert(&s.id, properties);
+                continue;
             }
             if !matches!(s.kind.as_str(), "method" | "function") {
                 continue;
@@ -141,17 +158,12 @@ impl<'a> Declarations<'a> {
             if re!(r"\breturn\s+new\s+static\s*[(;]").is_match(&code) {
                 self.late_static.insert(&s.id);
             }
-            // Only an adjacent doc comment can annotate this declaration.
-            let before = source[..start].trim_end();
-            let docs = before
-                .strip_suffix("*/")
-                .and_then(|s| s.rsplit_once("/**"))
-                .map_or("", |(_, doc)| doc);
-            for doc in std::iter::once(docs).chain(
-                re!(r"(?s)/\*\*(.*?)\*/")
-                    .captures_iter(text)
-                    .map(|c| c.get(1).unwrap().as_str()),
-            ) {
+            for doc in php
+                .as_ref()
+                .and_then(|p| p.docs.get(&s.source_start_byte))
+                .into_iter()
+                .flatten()
+            {
                 for c in re!(r"@(?:param|var)\s+\??\\?(?:\w+\\)*([A-Z]\w*)(?:\|null)?\s+\$(\w+)")
                     .captures_iter(doc)
                 {
@@ -281,23 +293,53 @@ impl<'a> Calls<'a> {
         idx.lookup(&class.id, method).map(|(to, _)| to)
     }
 
+    // Traits can compose other traits. Bound cyclic and ambiguous
+    // graphs and visit a shared trait only once.
+    pub(super) fn php_traits(&self, idx: &Index<'_>, owner: &str) -> Vec<&'a Symbol> {
+        if !idx.declared.traits.contains_key(owner) {
+            return vec![];
+        }
+        let mut pending = vec![owner];
+        let mut seen = HashSet::new();
+        let mut traits = Vec::new();
+        while let Some(id) = pending.pop() {
+            for name in idx.declared.traits.get(id).into_iter().flatten() {
+                let mut matches = self
+                    .named(name)
+                    .filter(|s| s.kind == "trait" && s.language == "PHP");
+                let (Some(t), None) = (matches.next(), matches.next()) else {
+                    continue;
+                };
+                if seen.insert(t.id.as_str()) {
+                    if seen.len() > 32 {
+                        return vec![];
+                    }
+                    pending.push(t.id.as_str());
+                    traits.push(t);
+                }
+            }
+        }
+        traits
+    }
+
     pub(super) fn trait_method(
         &self,
         idx: &Index<'a>,
         owner: &str,
         name: &str,
     ) -> Option<&'a Symbol> {
-        let mut methods = idx
-            .declared
-            .traits
-            .get(owner)?
-            .iter()
-            .flat_map(|ty| self.named(ty).filter(|s| s.kind == "trait"))
-            .filter_map(|t| idx.lookup(&t.id, name).map(|p| p.0));
-        match (methods.next(), methods.next()) {
-            (Some(m), None) => Some(m),
-            _ => None,
+        let mut owner = owner;
+        for _ in 0..32 {
+            let mut methods = self
+                .php_traits(idx, owner)
+                .into_iter()
+                .filter_map(|t| idx.lookup(&t.id, name).map(|p| p.0));
+            if let Some(first) = methods.next() {
+                return methods.next().is_none().then_some(first);
+            }
+            owner = idx.parent.get(owner)?;
         }
+        None
     }
 
     // An associated function, including new, can return any type.

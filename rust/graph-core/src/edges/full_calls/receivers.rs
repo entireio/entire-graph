@@ -474,7 +474,7 @@ impl<'a> Calls<'a> {
         // Qualified calls take precedence over inferred types, including for
         // static methods whose receiver also names a type.
         for call in &mut calls {
-            if from.language == "C++"
+            if matches!(from.language.as_str(), "Java" | "C++")
                 && call
                     .arg_open
                     .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())

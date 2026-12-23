@@ -328,6 +328,177 @@ class Job : Parent {
 }
 
 #[test]
+fn php_comments_attach_only_to_their_own_declarations() {
+    check(
+        "PHP",
+        &[(
+            "docs.php",
+            r#"<?php
+class Worker { function hit(){} }
+class Wrong { function hit(){} }
+class Job {
+    /** @param Wrong $item */
+    function earlier($item) {}
+    /* plain comment */
+    function detached_unknown($item) { $item->hit(); }
+    /** @param Worker $item */
+    function outer($item) {
+        /** @param Wrong $item */
+        function nested($item) {}
+        $item->hit();
+    }
+    /** @param Worker $item */
+    function closure($item) {
+        $closure = function () {
+            /** @var Wrong $item */
+            $item = make();
+        };
+        $item->hit();
+    }
+    function local() {
+        /** @var Worker $item */
+        $item = make();
+        $item->hit();
+    }
+    /** @param Worker $item */ function inline($item) { $item->hit(); }
+}
+"#,
+        )],
+        &[
+            ("Job.outer", "Worker.hit"),
+            ("Job.closure", "Worker.hit"),
+            ("Job.local", "Worker.hit"),
+            ("Job.inline", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn php_traits_belong_to_the_declaring_class() {
+    check(
+        "PHP",
+        &[(
+            "traits.php",
+            r#"<?php
+class Worker { function hit(){} }
+class Wrong { function hit(){} }
+trait Actions { function call(){} }
+trait Props { protected Worker $worker; }
+trait Composite { use Props; }
+class Job {
+    use Composite;
+    function __construct(Worker $service) {
+        $anonymous = new class { use Actions; private Wrong $worker; };
+        $this->service = $service;
+    }
+    function make() { return new class { use Actions; private Wrong $worker; }; }
+    function assigned() { $this->service->hit(); }
+    function leak_unknown() { $this->call(); }
+    function inherited() { $this->worker->hit(); }
+}
+class Other { use Actions; function direct() { $this->call(); } }
+"#,
+        )],
+        &[
+            ("Job.inherited", "Worker.hit"),
+            ("Job.assigned", "Worker.hit"),
+            ("Other.direct", "Actions.call"),
+        ],
+    );
+}
+
+#[test]
+fn java_and_cpp_fields_yield_to_untyped_locals() {
+    check(
+        "Java",
+        &[(
+            "Job.java",
+            r#"
+class Worker { void hit(){} }
+class Wrong { void hit(){} }
+class Job {
+    Worker client;
+    void shadow_unknown(Wrong other){ var client = other; client.hit(); }
+    void typed(){ var client = new Wrong(); client.hit(); }
+    void explicit(Wrong other){ var client = other; this.client.hit(); }
+    void after(Wrong other){ { var client = other; } client.hit(); }
+    void afterTyped(){ { var client = new Wrong(); } client.hit(); }
+}
+"#,
+        )],
+        &[
+            ("Job.typed", "Wrong.hit"),
+            ("Job.explicit", "Worker.hit"),
+            ("Job.after", "Worker.hit"),
+            ("Job.afterTyped", "Worker.hit"),
+        ],
+    );
+    check(
+        "C++",
+        &[(
+            "Job.cpp",
+            r#"
+class Worker { public: void hit(){} };
+class Wrong { public: void hit(){} };
+class Job {
+    Worker client;
+public:
+    void shadow_unknown(Wrong& other){ auto client = other; client.hit(); }
+    void typed(){ auto client = Wrong{}; client.hit(); }
+    void explicit_field(Wrong& other){ auto client = other; this->client.hit(); }
+    void after(Wrong& other){ { auto client = other; } client.hit(); }
+    void afterTyped(){ { auto client = Wrong{}; } client.hit(); }
+};
+"#,
+        )],
+        &[
+            ("Job.typed", "Wrong.hit"),
+            ("Job.explicit_field", "Worker.hit"),
+            ("Job.after", "Worker.hit"),
+            ("Job.afterTyped", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn field_chains_cannot_start_at_an_intermediate_receiver() {
+    check(
+        "Java",
+        &[(
+            "Job.java",
+            r#"
+class Worker { void hit(){} }
+class Wrong { void hit(){} }
+class Leaf { Worker client; }
+class Outer { Leaf middle; }
+class Decoy { Wrong client; }
+class Job {
+    void chain_unknown(Outer a, Decoy middle){ a.middle.client.hit(); }
+    void pair(Decoy middle){ middle.client.hit(); }
+}
+"#,
+        )],
+        &[("Job.pair", "Wrong.hit")],
+    );
+    check(
+        "C++",
+        &[(
+            "Job.cpp",
+            r#"
+class Worker { public: void hit(){} };
+class Wrong { public: void hit(){} };
+struct Leaf { Worker client; };
+struct Outer { Leaf middle; };
+struct Decoy { Wrong client; };
+void chain_unknown(Outer* a, Decoy& middle){ a->middle.client.hit(); }
+void pair(Decoy& middle){ middle.client.hit(); }
+"#,
+        )],
+        &[("pair", "Wrong.hit")],
+    );
+}
+
+#[test]
 fn php_annotations_nullsafe_trait_and_late_static() {
     check(
         "PHP",
@@ -1423,6 +1594,9 @@ void ptr_unknown(Wrong* replacement){ auto *client = replacement; client->hit();
 void const_unknown(Wrong& replacement){ auto const& client = replacement; client.hit(); }
 void decltype_unknown(Wrong& replacement){ decltype(auto) client = replacement; client.hit(); }
 void loop_unknown(Wrong *items){ for (auto& client : items) { client.hit(); } }
+void typed_loop(Wrong *items){ for (Wrong& client : items) { client.hit(); } client.done(); }
+void typed_condition(){ if (Wrong* client = get()) { client->hit(); } client.done(); }
+void typed_lambda(){ auto consume = [](int n, const Wrong& client){ client.hit(); }; client.done(); }
 void after_loop(Wrong *items){ for (auto& client : items) { } client.hit(); }
 void condition_unknown(Wrong *replacement){ if (auto client = replacement) { client->hit(); } }
 void lambda_unknown(){ auto consume = [](auto& client){ client.hit(); }; }
@@ -1439,6 +1613,12 @@ void masked(){ /* auto client = replacement; */ client.hit(); }
         &[
             ("plain", "Worker.hit"),
             ("after_loop", "Worker.hit"),
+            ("typed_loop", "Wrong.hit"),
+            ("typed_loop", "Worker.done"),
+            ("typed_condition", "Wrong.hit"),
+            ("typed_condition", "Worker.done"),
+            ("typed_lambda", "Wrong.hit"),
+            ("typed_lambda", "Worker.done"),
             ("nested", "Worker.done"),
             ("restored", "Worker.hit"),
             ("before", "Worker.hit"),

@@ -140,11 +140,6 @@ impl Variables {
             {
                 methods.insert(c[2].into(), (c[1].into(), Source::Parameter));
             }
-            shadows = super::super::full_c::cpp_locals(
-                block,
-                &mut methods,
-                index.properties.contains_key(from.file_path.as_str()),
-            );
         }
         if from.language == "Objective-C" {
             for c in re!(r":\s*\(\s*([A-Z]\w*)\s*\*\s*\)\s*(\w+)").captures_iter(&from.signature) {
@@ -193,6 +188,20 @@ impl Variables {
                 methods.entry(name).or_insert((ty, Source::Local));
             }
         }
+        let has_fields = index.fields.contains_key(from.container_id.as_str());
+        if from.language == "C++" || from.language == "Java" && has_fields {
+            shadows = super::super::full_c::scoped_locals(
+                block,
+                &mut methods,
+                &from.language,
+                has_fields
+                    || index.properties.contains_key(from.file_path.as_str())
+                    || from
+                        .cpp
+                        .as_ref()
+                        .is_some_and(|cpp| cpp.definition_name.contains("::")),
+            );
+        }
         if from.language == "Ruby" {
             let mut annotations = Annotations::default();
             for c in re!(r"\b([a-z_]\w*)\s*=\s*(?:[A-Z]\w*::)*([A-Z]\w*)\s*\.\s*new\b")
@@ -232,7 +241,7 @@ impl Variables {
                 let factory=receiver_name(&from.language, &c[2]);
                 if factory=="new"||factory.as_bytes().first().is_some_and(u8::is_ascii_uppercase){continue}
                 if let Some(ty)=returns.get(factory).and_then(|v|v.first()){
-                    if from.language == "C++" {
+                    if matches!(from.language.as_str(), "C++" | "Java") {
                         if let Some(shadow) = shadows.get_mut(name).and_then(|locals| locals.iter_mut().rev().find(|s| s.range.contains(&c.get(1).unwrap().start()))) {
                             if shadow.ty.is_empty() && shadow.range.start == c.get(1).unwrap().start() {
                                 shadow.ty.clone_from(ty);

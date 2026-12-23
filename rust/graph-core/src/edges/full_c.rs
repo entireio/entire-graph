@@ -336,10 +336,13 @@ impl<'a> Index<'a> {
 // C++ default construction, direct initializers and pointer declarations put
 // the useful type on the left. The generic assignment scanner sees only the
 // right-hand side. Work on already-masked text so comments cannot add types.
-pub(super) fn cpp_locals(
+// Java fields use the same lexical block boundaries. Java var and
+// C++ auto shadow a field even when the initializer has no known type.
+pub(super) fn scoped_locals(
     block: &str,
     methods: &mut super::full_calls::variables::Types,
-    has_externs: bool,
+    language: &str,
+    scope_all: bool,
 ) -> Shadows {
     use super::full_calls::variables::Source;
     let mut shadows = Shadows::new();
@@ -348,16 +351,23 @@ pub(super) fn cpp_locals(
     let mut declared = HashMap::new();
     let decl = re!(r"(?mx)
         (?: ^ | [;{}] ) \s*
-        (?:(?:const|constexpr|consteval|static|volatile|mutable|thread_local|inline|extern|register|struct|class|typename|unsigned|signed) \s+)*
+        (?:(?:final|const|constexpr|consteval|static|volatile|mutable|thread_local|inline|extern|register|struct|class|typename|unsigned|signed) \s+)*
         (?:[A-Za-z_]\w* \s* :: \s*)*
-        (auto | decltype\s*\(\s*auto\s*\) | [A-Z][A-Za-z_0-9]*)
+        (auto | var | decltype\s*\(\s*auto\s*\) | [A-Z][A-Za-z_0-9]*)
         (?:\s* <[^<>;{}()]*>)? (?:\s+ (?:const|volatile))?
         (?:\s* [*&]+ \s* | \s+) ([A-Za-z_][A-Za-z_0-9]*) \s*
         (?: ; | \( | \{ | =[^=] )
         | (?P<header> (?: \b(?:for|if|while|switch) | \] ) \s*
           \( (?: [^(){}] | \([^(){}]*\) )* \) \s* (?: mutable \s*)? \{ )
     ");
-    let constructor = re!(r"^\s*=\s*(?:new\s+)?(?:\w+::)*([A-Z]\w*)\s*[(\{]");
+    let constructor = re!(r"^\s*=\s*(?:new\s+)?(?:\w+(?:::|\.))*([A-Z]\w*)\s*[(\{]");
+    let header_binding = re!(r"(?x)
+        (?: [(,] ) \s* (?:(?:final|const|volatile)\s+)* (?:\w+\s*::\s*)*
+        (auto|var|[A-Z]\w*) (?:\s* <[^<>;{}()]*>)? (?:\s+ (?:const|volatile))?
+        (?:\s* [*&]+ \s* | \s+) ([A-Za-z_]\w*) \s*
+    ");
+    let deduced_type =
+        |ty: &str| ty == "auto" || language == "Java" && ty == "var" || ty.starts_with("decltype");
     // Restart at the delimiter so consecutive declarations keep their
     // original offsets in the same masked text used by the call scanner.
     let mut start = 0;
@@ -380,14 +390,21 @@ pub(super) fn cpp_locals(
         // Parameters and loop/condition variables belong to the
         // following compound statement rather than the surrounding block.
         if let Some(header) = c.name("header") {
-            if !has_externs {
-                continue;
-            }
             advance(header.end(), &mut scopes, &mut shadows);
-            for param in re!(r"\bauto(?:\s+const)?(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)")
-                .captures_iter(header.as_str())
-            {
-                let name = param.get(1).unwrap();
+            let lambda = header.as_str().starts_with(']');
+            for param in header_binding.captures_iter(header.as_str()) {
+                let after = &header.as_str()[param.get(0).unwrap().end()..];
+                if !(after.starts_with(':')
+                    || after.starts_with('=') && !after.starts_with("==")
+                    || lambda && after.starts_with([',', ')']))
+                {
+                    continue;
+                }
+                let name = param.get(2).unwrap();
+                let ty = &param[1];
+                if !scope_all && !methods.contains_key(name.as_str()) {
+                    continue;
+                }
                 let entries = shadows.entry(name.as_str().to_owned()).or_default();
                 scopes
                     .last_mut()
@@ -395,7 +412,11 @@ pub(super) fn cpp_locals(
                     .push((name.as_str(), entries.len()));
                 entries.push(Shadow {
                     range: header.start() + name.start()..block.len(),
-                    ty: String::new(),
+                    ty: if deduced_type(ty) {
+                        String::new()
+                    } else {
+                        ty.to_owned()
+                    },
                     source: Source::Local,
                 });
             }
@@ -408,8 +429,11 @@ pub(super) fn cpp_locals(
             continue;
         }
         let parameter = matches!(methods.get(name), Some((_, Source::Parameter)));
-        let deduced = ty == "auto" || ty.starts_with("decltype");
-        if has_externs || parameter {
+        if ty == "var" && language != "Java" {
+            continue;
+        }
+        let deduced = deduced_type(ty);
+        if scope_all || parameter {
             let id = c.get(2).unwrap();
             let pos = id.start();
             // A declaration wins over the extern even when deduction is
@@ -554,7 +578,7 @@ mod tests {
         let mut methods = Types::new();
         methods.insert("ledger".into(), ("Ledger".into(), Source::Parameter));
         methods.insert("ptr".into(), ("acct".into(), Source::Local));
-        cpp_locals("if (x) { Account ledger; } Ledger a; Ledger b(seed); const Ledger c{arg}; acct::Ledger* ptr = new acct::Ledger(); Ledger tmp; Account tmp;", &mut methods, false);
+        scoped_locals("if (x) { Account ledger; } Ledger a; Ledger b(seed); const Ledger c{arg}; acct::Ledger* ptr = new acct::Ledger(); Ledger tmp; Account tmp;", &mut methods, "C++", false);
         for name in ["ledger", "a", "b", "c", "ptr"] {
             assert_eq!(methods[name].0, "Ledger");
         }
