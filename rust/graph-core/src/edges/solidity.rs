@@ -11,6 +11,13 @@ struct Scope<'a> {
     imports: Vec<(&'a Import, &'a str)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Local,
+    Super,
+    Qualified,
+}
+
 #[derive(Default)]
 struct Index<'a> {
     scopes: HashMap<&'a str, Scope<'a>>,
@@ -260,12 +267,12 @@ impl<'a> Index<'a> {
         name: &str,
         kind: &str,
         args: Option<usize>,
-        skip_self: bool,
+        access: Access,
     ) -> Option<&'a Symbol> {
-        self.lookup_member(owner, name, kind, args, skip_self).1
+        self.lookup_member(owner, name, kind, args, access).1
     }
 
-    // A declaration anywhere in the contract hierarchy hides a free name,
+    // A visible declaration in the contract hierarchy hides a free name,
     // even when no overload can be selected by kind and arity.
     fn lookup_member(
         &self,
@@ -273,19 +280,29 @@ impl<'a> Index<'a> {
         name: &str,
         kind: &str,
         args: Option<usize>,
-        skip_self: bool,
+        access: Access,
     ) -> (bool, Option<&'a Symbol>) {
         let mut declared = false;
         for container in lineage(&self.bases, owner)
             .into_iter()
-            .skip(usize::from(skip_self))
+            .skip(usize::from(access == Access::Super))
         {
             let qualified = format!("{}.{name}", container.name);
             let scope = &self.scopes[container.file_path.as_str()];
-            declared |= scope.names.contains_key(qualified.as_str());
+            let local = access == Access::Local && container.id == owner.id;
+            let visible = |symbol: &&Symbol| {
+                local || !scope.facts.private.contains(&symbol.source_start_byte)
+            };
+            declared |= scope
+                .names
+                .get(qualified.as_str())
+                .is_some_and(|symbols| symbols.iter().any(visible));
             // A same-arity overload set shadows ancestors even when we
             // cannot choose a single target without argument type info.
-            let mut matches = scope.candidates(&qualified, kind, args).peekable();
+            let mut matches = scope
+                .candidates(&qualified, kind, args)
+                .filter(visible)
+                .peekable();
             if matches.peek().is_some() {
                 return (true, unique(matches));
             }
@@ -307,7 +324,8 @@ impl<'a> Index<'a> {
         };
         let Some((receiver, name)) = site.name.rsplit_once('.') else {
             if let Some(owner) = owner {
-                let (declared, target) = self.lookup_member(owner, &site.name, kind, args, false);
+                let (declared, target) =
+                    self.lookup_member(owner, &site.name, kind, args, Access::Local);
                 if declared {
                     return target;
                 }
@@ -319,13 +337,15 @@ impl<'a> Index<'a> {
                 args,
             );
         };
-        if matches!(receiver, "this" | "super") {
-            return self.member(owner?, name, kind, args, receiver == "super");
+        match receiver {
+            "super" => return self.member(owner?, name, kind, args, Access::Super),
+            "this" => return self.member(owner?, name, kind, args, Access::Qualified),
+            _ => {}
         }
         // An inherited field's type belongs to the declaring file, which may
         // have a different import alias than the calling file.
         let typed = local_type.map(|ty| (path, ty)).or_else(|| {
-            let field = self.member(owner?, receiver, "field", None, false)?;
+            let field = self.member(owner?, receiver, "field", None, Access::Local)?;
             let path = field.file_path.as_str();
             Some((
                 path,
@@ -338,7 +358,12 @@ impl<'a> Index<'a> {
         });
         let Some((source, ty)) = typed else {
             if let Some(container) = self.visible(path, receiver, "container", None) {
-                return self.member(container, name, kind, args, false);
+                let access = if owner.is_some_and(|o| o.id == container.id) {
+                    Access::Local
+                } else {
+                    Access::Qualified
+                };
+                return self.member(container, name, kind, args, access);
             }
             return self.visible(
                 path,
@@ -348,7 +373,7 @@ impl<'a> Index<'a> {
             );
         };
         if let Some(container) = self.visible(source, ty, "container", None) {
-            if let Some(found) = self.member(container, name, kind, args, false) {
+            if let Some(found) = self.member(container, name, kind, args, Access::Qualified) {
                 return Some(found);
             }
         }
@@ -364,7 +389,7 @@ impl<'a> Index<'a> {
                     if canonical(target) != canonical(ty) && *target != "*" {
                         return None;
                     }
-                    self.member(lib, name, "method", Some(arity), false)
+                    self.member(lib, name, "method", Some(arity), Access::Qualified)
                 }),
         )
     }
@@ -785,6 +810,99 @@ mod tests {
                 "Scopes.test CALLS Scopes.f",
             ]
         );
+    }
+
+    #[test]
+    fn private_ancestors_neither_bind_nor_shadow_free_functions() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "Child.sol",
+                        r#"
+                    import "./Base.sol";
+                    function f() pure {}
+                    function hidden() pure {}
+                    contract Child is Base {
+                        function run() internal { f(); hidden(); visible(); }
+                        function invalid(Base other) internal {
+                            super.f(); this.f(); other.f(); Base.f(); service.read();
+                        }
+                    }
+                "#,
+                    ),
+                    source(
+                        "Base.sol",
+                        r#"
+                    interface Service { function read() external; }
+                    contract Base {
+                        Service private service;
+                        uint private hidden;
+                        function f() private pure {}
+                        function visible() /* private */ internal pure {}
+                        function own() internal { f(); service.read(); }
+                    }
+                "#,
+                    ),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Child.run CALLS f",
+                    "Child.run CALLS hidden",
+                    "Child.run CALLS Base.visible",
+                    "Base.own CALLS Base.f",
+                    "Base.own CALLS Service.read",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn private_overloads_do_not_block_visible_ancestors_or_siblings() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![source(
+                    "Types.sol",
+                    r#"
+                contract Root { function run(uint x) internal {} }
+                contract Base is Root {
+                    function run(string memory x) private {}
+                    function save(uint x) private {}
+                    function save(string memory x) public {}
+                }
+                contract Child is Base {
+                    function work() internal {
+                        run(1);
+                        super.run(1);
+                        save("ok");
+                    }
+                }
+            "#,
+                )],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Child.work CALLS Root.run",
+                    "Child.work CALLS Root.run",
+                    "Child.work CALLS Base.save",
+                ]
+            );
+        }
     }
 
     #[test]

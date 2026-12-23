@@ -1,13 +1,14 @@
 //! Solidity declarations and file-local bindings. Keep byte offsets until the
 //! symbol table has assigned compound IDs, including overload disambiguators.
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default, Debug)]
 pub(crate) struct Facts {
     pub imports: Vec<Import>,
     pub sites: Vec<Site>,
     pub fields: HashMap<String, String>,
+    pub private: HashSet<usize>,
     pub arity: HashMap<usize, usize>,
 }
 
@@ -389,6 +390,15 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             let Some(member) = declaration(item, src, &owner) else {
                 continue;
             };
+            // Visibility belongs to a declaration, not to the whole overload set.
+            if matches!(member.kind.as_str(), "field" | "method")
+                && item
+                    .children()
+                    .iter()
+                    .any(|n| n.ty() == b"visibility" && n.text(src) == b"private")
+            {
+                facts.private.insert(item.start());
+            }
             match member.kind.as_str() {
                 "field" => {
                     facts.fields.insert(
