@@ -32,9 +32,9 @@ one line and respects Kotlin lambda parameters and Python import rebinding.
 
 In the multilang-relations fixture, the Kotlin declaration
 `class Session(val token: String)` does not instantiate `Session`.
-The Rust baseline omits the Go engine’s `CONSTRUCTS` edge from
-`Session.token` to `Session` and reflects that one difference in the
-relation counts. Both engines compare against full snapshots.
+Both engines use one golden file. The test requires the exact extra Go
+`CONSTRUCTS` record from `Session.token` to `Session` and checks that Rust
+omits only that record, with matching changes to the relation counts.
 
 In Python, Rust assigns a nested function's calls to that function. Decorators
 and default arguments still execute in the enclosing scope. In the

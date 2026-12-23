@@ -611,15 +611,22 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := buildFixtureNDJSON(t, name)
 			goldenPath := filepath.Join("testdata", "fixtures", name+".ndjson.golden")
-			// A Kotlin primary-constructor field declaration does not
-			// construct its enclosing class. Keep both complete snapshots.
-			if engine, err := rustEnginePath(); err != nil {
+			engine, err := rustEnginePath()
+			if err != nil {
 				t.Fatal(err)
-			} else if name == "multilang-relations" && engine != "" {
-				goldenPath = filepath.Join("testdata", "rust-multilang-relations.ndjson.golden")
 			}
+			kotlinDelta := name == "multilang-relations" && engine != ""
 			if *updateGolden {
-				if err := os.WriteFile(goldenPath, []byte(got), 0o644); err != nil {
+				baseline := got
+				if kotlinDelta {
+					// One update writes the shared Go baseline and still checks Rust.
+					t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+					baseline = buildFixtureNDJSON(t, name)
+					if got != rustMultilangGolden(t, baseline) {
+						t.Fatal("unexpected Rust multilang relation change")
+					}
+				}
+				if err := os.WriteFile(goldenPath, []byte(baseline), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				return
@@ -628,11 +635,40 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read golden (run with -update to create): %v", err)
 			}
-			if got != normalizeSnapshotText(string(want)) {
+			expected := normalizeSnapshotText(string(want))
+			if kotlinDelta {
+				expected = rustMultilangGolden(t, expected)
+			}
+			if got != expected {
 				t.Fatalf("snapshot for %s does not match golden; run:\n\tgo test ./internal/sem -run TestProviderGoldenSnapshots -update\n\n--- got ---\n%s", name, got)
 			}
 		})
 	}
+}
+
+// A Kotlin primary-constructor field declaration does not construct its
+// class. Pin the exact extra Go record and preserve all other records.
+func rustMultilangGolden(t *testing.T, baseline string) string {
+	t.Helper()
+	const extra = `{"record_type":"relation","from_id":"local/multilang-relations:Kotlin:Session.kt:field:Session.token","to_id":"local/multilang-relations:Kotlin:Session.kt:class:Session","type":"CONSTRUCTS","confidence":0.92,"reason":"direct call expression resolved to same-file symbol","relation_scope":"file","resolution":"exact","target_kind":"symbol","evidence":[{"kind":"call_site","file_path":"Session.kt","start_line":1,"end_line":1,"detail":"Session"}],"warning_codes":[],"provenance":"EXTRACTED"}` + "\n"
+	first, rest, ok := strings.Cut(baseline, "\n")
+	if !ok || strings.Count(rest, extra) != 1 {
+		t.Fatal("expected exactly one Go construction from Session.token")
+	}
+	var header SnapshotHeader
+	if err := json.Unmarshal([]byte(first), &header); err != nil {
+		t.Fatal(err)
+	}
+	if header.Completeness.Relations["CONSTRUCTS"] != 1 {
+		t.Fatal("unexpected multilang construction count")
+	}
+	header.Stats.Relations--
+	delete(header.Completeness.Relations, "CONSTRUCTS")
+	data, err := json.Marshal(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return normalizeSnapshotRoot(string(data), "<repo>") + "\n" + strings.Replace(rest, extra, "", 1)
 }
 
 type goldenFixtureCoverage struct {
