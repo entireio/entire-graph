@@ -79,6 +79,14 @@ impl Calls<'_> {
             .get(name)
     }
 
+    pub(super) fn nested_declaration(&self, owner: &Symbol, name: &str) -> bool {
+        // Python class blocks contain only evaluated AST expressions.
+        // Method headers cannot leak into that scan, so a decorator can
+        // safely share a name with a method.
+        !(owner.language == "Python" && owner.kind == "class")
+            && self.children.contains(&(owner.id.as_str(), name))
+    }
+
     pub(super) fn skip_name(&self, from: Option<&Symbol>, name: &str, block: &str) -> bool {
         let owner = from.map_or(&self.source.id, |s| &s.id);
         if self
@@ -113,7 +121,7 @@ impl Calls<'_> {
                 return true;
             }
         }
-        if self.children.contains(&(s.id.as_str(), name)) {
+        if self.nested_declaration(s, name) {
             return true;
         }
         if s.name != name
@@ -221,7 +229,7 @@ impl Calls<'_> {
             }
             return;
         }
-        if from.is_some_and(|s| s.name == name || self.children.contains(&(s.id.as_str(), name))) {
+        if from.is_some_and(|s| s.name == name || self.nested_declaration(s, name)) {
             return;
         }
         let mut foreign = self

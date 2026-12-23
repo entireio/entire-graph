@@ -158,6 +158,19 @@ fn python_evaluated_class_expressions_exclude_method_bodies() {
 }
 
 #[test]
+fn python_class_decorator_is_not_a_child_declaration() {
+    let mut inv = fixture(
+        "Python",
+        "worker.py",
+        "def register(): pass\n@register()\nclass Worker:\n    def register(self): pass\n",
+    );
+    for full in [false, true] {
+        inv.full = full;
+        assert_eq!(relations(&inv, &["CALLS"]), ["Worker:CALLS:register"]);
+    }
+}
+
+#[test]
 fn mixin_factories_are_not_external_type_parameters() {
     let inv = fixture(
         "TypeScript",
