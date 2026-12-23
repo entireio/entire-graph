@@ -95,6 +95,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
     let src = std::str::from_utf8(src).ok()?;
     let text = |node: Node| &src[node.start()..node.end()];
     let mut sites = Sites::default();
+    let mut lua_loaders = Vec::new();
     let mut stack = vec![(root, root, root.end(), 0)];
     while let Some((n, parent, end, depth)) = stack.pop() {
         if depth >= LIMIT {
@@ -333,6 +334,38 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     );
                 }
             }
+            (Lua, b"function_statement") if n.child(b"local").is_some() => {
+                if let Some(id) = n.child(b"identifier") {
+                    sites
+                        .locals
+                        .entry(text(id).trim().into())
+                        .or_default()
+                        .push(Local {
+                            scope: n.start()..end,
+                            function: Some(n.start()),
+                        });
+                }
+            }
+            (Lua, b"for_numeric" | b"for_generic") => {
+                // The iterator expressions still see the enclosing bindings.
+                let names = if n.ty() == b"for_numeric" {
+                    n.child(b"identifier").into_iter().collect()
+                } else {
+                    n.child(b"identifier_list")
+                        .map(Node::children)
+                        .unwrap_or_default()
+                };
+                for id in names.into_iter().filter(|c| c.ty() == b"identifier") {
+                    sites
+                        .locals
+                        .entry(text(id).trim().into())
+                        .or_default()
+                        .push(Local {
+                            scope: n.end()..end,
+                            function: None,
+                        });
+                }
+            }
             (Lua, b"parameter_list" | b"variable_declarator") => {
                 let scope = if n.ty() == b"parameter_list" {
                     n.end()..parent.end()
@@ -342,7 +375,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 for name in n.children().into_iter().filter(|c| c.ty() == b"identifier") {
                     sites
                         .locals
-                        .entry(text(name).into())
+                        .entry(text(name).trim().into())
                         .or_default()
                         .push(Local {
                             scope: scope.clone(),
@@ -370,6 +403,9 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                             .field(b"name")
                             .filter(|_| parent.ty() == b"variable_declaration")
                             .map_or("", text);
+                        // Local names enter scope after their initializer.
+                        // Check the loader at the call, not at the binding.
+                        lua_loaders.push(first.end() - name.len());
                         import(spec, alias);
                     }
                 } else if let Some(member) = first
@@ -419,6 +455,24 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 }
             }
             _ => {}
+        }
+    }
+    if lang == Lua {
+        if let Some(bindings) = sites.locals.get("require") {
+            // Sweep the calls in source order so expired scopes are visited
+            // once. Nested initializers can start scopes out of order.
+            let mut scopes: Vec<_> = bindings.iter().map(|b| &b.scope).collect();
+            scopes.sort_unstable_by_key(|s| s.start);
+            let mut scopes = scopes.into_iter().peekable();
+            let mut shadow_end = 0;
+            let mut calls = lua_loaders.into_iter();
+            sites.imports.retain(|_| {
+                let at = calls.next().expect("each Lua import has one loader");
+                while let Some(scope) = scopes.next_if(|s| s.start <= at) {
+                    shadow_end = shadow_end.max(scope.end);
+                }
+                at >= shadow_end
+            });
         }
     }
     Some(Box::new(sites))

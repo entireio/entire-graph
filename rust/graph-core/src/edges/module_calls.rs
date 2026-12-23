@@ -644,6 +644,30 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_requires_the_builtin_loader_for_static_imports() {
+        for full in [false, true] {
+            for (src, resolves) in [
+                ("function run(require) local tools = require 'a'; tools.ping() end", false),
+                ("local require = loader; local tools = require('a'); tools.ping()", false),
+                ("local function require(x) return custom end; local tools = require 'a'; tools.ping()", false),
+                ("for _, require in pairs(loaders) do local tools = require 'a'; tools.ping() end", false),
+                ("for require = 1, 5 do local tools = require 'a'; tools.ping() end", false),
+                ("do local require = custom end; local tools = require 'a'; tools.ping()", true),
+                ("function f(require) end; local tools = require 'a'; tools.ping()", true),
+                ("local require = require 'a'; require.ping()", true),
+            ] {
+                let (_, rows) = fixture("Lua", full, &[
+                    ("main.lua", src),
+                    ("a.lua", "function M.ping() end\nreturn M"),
+                    ("other.lua", "function M.ping() end\nreturn M"),
+                ]);
+                assert_eq!(rows.iter().any(|r| r.kind == "IMPORTS" && r.to_id == "file:a.lua"), resolves, "{src}: {rows:?}");
+                assert_eq!(rows.iter().any(|r| r.kind == "CALLS" && r.to_id.ends_with(":a.lua:function:M.ping") && r.resolution == "import_resolved"), resolves, "{src}: {rows:?}");
+            }
+        }
+    }
+
+    #[test]
     fn lua_conditional_bindings_end_before_the_next_branch() {
         let src = r#"local tools = require 'a'
 if condition then
