@@ -3841,8 +3841,7 @@ func maskLineText(text string) string {
 }
 
 func Supported(path string) bool {
-	_, ok := languageForPath(path)
-	return ok
+	return languageRouter(RustEngineEnabled).supports(path)
 }
 
 var (
@@ -3912,7 +3911,17 @@ func looksLikeCPlusPlusHeader(content string) bool {
 }
 
 func languageForPath(path string) (languageSpec, bool) {
-	return languageForPathWithEngine(path, RustEngineEnabled)
+	return languageRouter(RustEngineEnabled).forPath(path)
+}
+
+// A shared extension is sufficient to request content, but cannot supply a
+// language for diagnostics or health when there is no source to inspect.
+func (r languageRouter) forPath(path string) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, r)
+	if sharedScriptExtension(path, spec.language) {
+		return languageSpec{}, false
+	}
+	return spec, ok
 }
 
 // Snapshot workers already have a verified engine. Standalone lookups need

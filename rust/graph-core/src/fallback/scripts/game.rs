@@ -65,13 +65,27 @@ fn lines(src: &str, godot: bool, out: &mut Scan) -> Vec<String> {
     result
 }
 
-fn calls(code: &str, caller: usize, line: usize, out: &mut Scan) {
+struct Local<'a> {
+    indent: usize,
+    name: &'a str,
+    import: Option<usize>,
+}
+
+fn calls(code: &str, caller: usize, line: usize, out: &mut Scan, locals: &[Local<'_>]) {
     for m in re!(r"\b((?:[\w]+\.)?[\w]+)\s*\(").captures_iter(code) {
         if !matches!(
             &m[1],
             "if" | "for" | "while" | "switch" | "load" | "preload" | "return"
         ) {
+            let local = m[1]
+                .split_once('.')
+                .and_then(|(receiver, _)| locals.iter().rev().find(|l| l.name == receiver));
+            // An ordinary local shadows an outer script binding too.
+            if local.is_some_and(|l| l.import.is_none()) {
+                continue;
+            }
             out.call(caller, &m[1], line);
+            out.references.last_mut().unwrap().binding = local.and_then(|l| l.import);
         }
     }
 }
@@ -99,6 +113,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
     let root = out.define("class", name, &format!("class {name}"), line);
     out.defs[root].end = code.len();
     let mut classes = vec![(0, root)];
+    let mut locals = Vec::<Local>::new();
     let mut parameter_depth = 0i32;
     let paren_delta =
         |line: &str| line.matches('(').count() as i32 - line.matches(')').count() as i32;
@@ -123,7 +138,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             }
             if parameter_depth == 0 {
                 if let Some((_, body)) = s.split_once("):") {
-                    calls(body, idx, line, out);
+                    calls(body, idx, line, out, &locals);
                 }
             }
             continue;
@@ -135,7 +150,11 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             out.defs[idx].end = line
         }
         if function.is_some_and(|(col, _)| col >= indent) {
-            function = None
+            function = None;
+            locals.clear();
+        }
+        while locals.last().is_some_and(|l| l.indent > indent) {
+            locals.pop();
         }
         let mut class = classes.last().unwrap().1;
         if let Some(c) = re!(r"^class\s+(\w+)").captures(s) {
@@ -157,6 +176,8 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             }
             out.extends(class, name, line);
         }
+        let declaration = re!(r"^\s*(?:const|var)\s+(\w+)").captures(masked);
+        let mut binding = None;
         for c in re!(r#"\b(?:preload|load)\s*\(\s*["']( *)["']"#).captures_iter(masked) {
             let path = &raw[c.get(1).unwrap().range()];
             if !path.ends_with(".gd") {
@@ -165,9 +186,25 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             if let Some(alias) = re!(r"\b(?:const|var)\s+(\w+)[^=]*=\s*$")
                 .captures(&masked[..c.get(0).unwrap().start()])
             {
-                out.aliases.insert(alias[1].into(), path.into());
+                if function.is_some() {
+                    binding = Some(out.imports.len());
+                } else {
+                    out.aliases.insert(
+                        format!("{}.{}", out.defs[class].name, &alias[1]),
+                        path.into(),
+                    );
+                }
             }
             out.imports.push((path.into(), line));
+        }
+        if function.is_some() {
+            if let Some(decl) = declaration {
+                locals.push(Local {
+                    indent,
+                    name: decl.get(1).unwrap().as_str(),
+                    import: binding,
+                });
+            }
         }
         if let Some(c) = re!(r"^(?:static\s+)?(func|signal)\s+(\w+)").captures(s) {
             let qualified = format!("{}.{}", out.defs[class].name, &c[2]);
@@ -178,12 +215,12 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                 function = Some((indent, idx));
                 parameter_depth = paren_delta(s);
                 if let Some((_, body)) = s.split_once("):") {
-                    calls(body, idx, line, out)
+                    calls(body, idx, line, out, &locals)
                 }
             }
         } else if let Some((_, idx)) = function {
             out.defs[idx].end = line;
-            calls(s, idx, line, out);
+            calls(s, idx, line, out, &locals);
         } else if s.starts_with("func ") || s == "func" || s == "class_name" {
             out.error = Some(format!("invalid declaration at line {line}"));
         }
@@ -195,6 +232,7 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
     let mut owners: Vec<(usize, String, Option<usize>)> = Vec::new();
     let mut function: Option<(usize, usize)> = None;
     let mut parents = HashMap::new();
+    let mut variables = None;
     for (i, (raw, masked)) in src.lines().zip(code.iter()).enumerate() {
         let line = i + 1;
         let s = masked.trim();
@@ -218,10 +256,14 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
                 out.defs[id].end = line
             }
         }
+        if variables.is_some_and(|col| indent > col) {
+            continue;
+        }
+        variables = None;
         if let Some((col, caller)) = function {
             if col < indent {
                 out.defs[caller].end = line;
-                calls(s, caller, line, out);
+                calls(s, caller, line, out, &[]);
                 continue;
             }
             function = None;
@@ -235,8 +277,15 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
         let Some(c) = re!(r"^(/?[\w/]+)\s*(?:$|\(|\{)").captures(s) else {
             continue;
         };
-        let first = c[1].trim_matches('/').split('/').next().unwrap();
-        if matches!(first, "var" | "const" | "static" | "tmp" | "global" | "set") {
+        // In a var block even a bare path such as list/items declares a
+        // field, not a new subtype. Resume types at the next dedent.
+        if c[1]
+            .trim_matches('/')
+            .split('/')
+            .take_while(|part| !matches!(*part, "proc" | "verb"))
+            .any(|part| matches!(part, "var" | "const" | "static" | "tmp" | "global" | "set"))
+        {
+            variables = Some(indent);
             continue;
         }
         let prefix = if c[1].starts_with('/') {
@@ -264,7 +313,7 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
             let caller = out.define(kind, &qualified, s, line);
             function = Some((indent, caller));
             if let Some((_, body)) = tail.split_once(')') {
-                calls(body, caller, line, out)
+                calls(body, caller, line, out, &[])
             }
         } else {
             let id = if path.ends_with("/proc") || path.ends_with("/verb") {

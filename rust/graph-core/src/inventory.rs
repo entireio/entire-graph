@@ -314,7 +314,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         }
         return;
     };
-    if size <= LIMIT && crate::fallback::scripts::unclassified(path, language, &data) {
+    if crate::fallback::scripts::unclassified(path, language, &data) {
         return;
     }
     let language = classify_content(language, &data);
@@ -519,6 +519,33 @@ mod tests {
             "x.docker/config.json",
         ] {
             assert!(!credential(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn oversized_shared_extensions_require_script_prefixes() {
+        let mut inv = Inventory::default();
+        for (path, prefix) in [
+            ("kernel.cl", "__kernel void add() {}"),
+            ("other.resource", "<resources/>"),
+            ("code.cl", "; comment\n(defun f () nil)"),
+            ("suite.resource", "*** Keywords ***\n"),
+        ] {
+            include(
+                &mut inv,
+                path,
+                Contents {
+                    data: prefix.as_bytes().to_vec(),
+                    size: LIMIT + 1,
+                    digest: Some("abc".into()),
+                },
+            );
+        }
+        assert_eq!(inv.files.len(), 2);
+        assert_eq!(inv.files[0].path, "code.cl");
+        assert_eq!(inv.files[1].path, "suite.resource");
+        for f in inv.files {
+            assert_eq!(f.failures[0].code, "E_FILE_TOO_LARGE");
         }
     }
 }

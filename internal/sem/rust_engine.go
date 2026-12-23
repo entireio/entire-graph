@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 )
 
 // Only release builds carry an embedded copy for single-file plugin installers.
@@ -51,6 +53,17 @@ func RustEngineEnabled() bool {
 	return err == nil && path != ""
 }
 
+// A scan can visit thousands of paths concurrently. Verify the executable only
+// on the first preview candidate and never reuse that choice across scans.
+type languageRouter func() bool
+
+func newLanguageRouter() languageRouter { return sync.OnceValue(RustEngineEnabled) }
+
+func (r languageRouter) supports(path string) bool {
+	_, ok := languageForPathWithEngine(path, r)
+	return ok
+}
+
 // The preview replaces some inventory extensions and recognizes new ones.
 // Keep the Go language tables intact when the companion is unavailable.
 var rustScriptExtensions = map[string]string{
@@ -63,8 +76,32 @@ var rustScriptExtensions = map[string]string{
 // The companion checks the contents of ambiguous paths. Only these paths
 // may be declined after the host sends the source.
 func sharedScriptExtension(path, language string) bool {
+	if language != "Common Lisp" && language != "Robot Framework" {
+		return false
+	}
 	ext := strings.ToLower(filepath.Ext(path))
 	return (ext == ".cl" || ext == ".resource") && rustScriptExtensions[ext] == language
+}
+
+// Keep the shared-extension markers aligned with fallback::scripts::unclassified.
+// Snapshot workers also use these for files too large to send to the companion.
+var robotSection = regexp.MustCompile(`(?im)^[ \t]*\|?[ \t]*\*{3,}[ \t]*(settings?|variables?|keywords?|comments?|test cases?|tasks?)[ \t]*\*{3,}[ \t]*(\||#|\r?$)`)
+
+func scriptContentMatches(path, language, content string) bool {
+	if !sharedScriptExtension(path, language) {
+		return true
+	}
+	content = strings.TrimLeft(content, "\ufeff")
+	if language == "Robot Framework" {
+		return robotSection.MatchString(content)
+	}
+	for line := range strings.Lines(content) {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, ";") {
+			return strings.HasPrefix(line, "(") || strings.HasPrefix(line, "#|") || strings.HasPrefix(line, "#+") || strings.HasPrefix(line, "#-")
+		}
+	}
+	return false
 }
 
 var rustScriptRelations = map[string][]string{

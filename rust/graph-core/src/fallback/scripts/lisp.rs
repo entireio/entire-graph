@@ -151,18 +151,30 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             out.error = Some(format!("missing {head} name at line {}", t[i].line));
             continue;
         }
-        let mut name = if matches!(kind, "function" | "generic" | "method")
+        let setter = matches!(kind, "function" | "generic" | "method")
             && t[i + 2].text == "("
             && t[i + 2].next == i + 6
-            && raw.eq_ignore_ascii_case("setf")
-        {
-            format!("setf {}", t[n + 1].text)
-        } else {
+            && raw.eq_ignore_ascii_case("setf");
+        let raw = if setter { t[n + 1].text } else { raw };
+        // An explicit package supersedes the active IN-PACKAGE. Use the
+        // same owner/name split for calls, methods and declarations.
+        let name = if matches!(kind, "package" | "system") {
             raw.to_owned()
+        } else {
+            let (owner, short) = raw
+                .split_once(':')
+                .map_or((package, raw), |(pkg, s)| (pkg, s.trim_start_matches(':')));
+            let short = if setter {
+                format!("setf {short}")
+            } else {
+                short.to_owned()
+            };
+            if owner.is_empty() {
+                short
+            } else {
+                format!("{owner}.{short}")
+            }
         };
-        if !package.is_empty() && !matches!(kind, "package" | "system") {
-            name = format!("{package}.{name}");
-        }
         let mut args = t[i + 2].next;
         if kind == "method" {
             while args < pos - 1 && t[args].text != "(" {
@@ -188,30 +200,112 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         if kind == "system" {
             components(&t, body, pos - 1, out);
         } else if executable {
-            let mut j = body;
-            while j < pos - 1 {
-                let op = t[j].text;
-                if matches!(op, "'" | "`") {
-                    j = t[j + 1].next;
-                    continue;
-                }
-                if op == "(" {
-                    let callee = t[j + 1].text;
-                    if callee.eq_ignore_ascii_case("quote")
-                        || callee.eq_ignore_ascii_case("function")
-                    {
-                        j = t[j].next;
-                        continue;
-                    }
-                    if !matches!(callee, "(" | ")")
-                        && !callee.starts_with([':', '"'])
-                        && !callee.eq_ignore_ascii_case("setf")
-                    {
-                        out.call(caller, callee, t[j].line);
-                    }
-                }
-                j += 1;
+            calls(&t, body, pos - 1, caller, out);
+        }
+    }
+}
+
+// List structure is syntax in binding forms and clause headers. Keep scanning
+// initializers and bodies, but suppress the non-executable list heads. Token
+// indexes let us do this in source order without recursive descent.
+fn calls(t: &[Token], start: usize, end: usize, caller: usize, out: &mut Scan) {
+    let mut heads = HashSet::new();
+    let mut data = HashSet::new();
+    let mut locals = HashMap::<String, usize>::new();
+    let mut activate = HashMap::<usize, Vec<(String, usize)>>::new();
+    let mut i = start;
+    while i < end {
+        if let Some(names) = activate.remove(&i) {
+            for (name, until) in names {
+                let old = locals.entry(name).or_default();
+                *old = (*old).max(until);
             }
         }
+        if data.remove(&i) {
+            i = t[i].next;
+            continue;
+        }
+        if matches!(t[i].text, "'" | "`") {
+            i = t[i + 1].next;
+            continue;
+        }
+        if t[i].text != "(" || heads.remove(&i) || t[i].next < i + 3 {
+            i += 1;
+            continue;
+        }
+        let op = t[i + 1].text;
+        let key = op.to_lowercase();
+        let arg = i + 2;
+        let close = t[i].next - 1;
+        let special = key.strip_prefix("cl:").unwrap_or(&key);
+        match special {
+            "declare" | "quote" | "function" => {
+                i = t[i].next;
+                continue;
+            }
+            "lambda"
+            | "destructuring-bind"
+            | "multiple-value-bind"
+            | "with-slots"
+            | "with-accessors" => {
+                data.insert(arg);
+            }
+            "let" | "let*" | "do" | "do*" | "flet" | "labels" | "macrolet" | "symbol-macrolet"
+                if t[arg].text == "(" =>
+            {
+                heads.insert(arg);
+                let mut b = arg + 1;
+                while b < t[arg].next - 1 {
+                    if t[b].text == "(" {
+                        heads.insert(b);
+                        if matches!(special, "flet" | "labels" | "macrolet") && t[b].next >= b + 4 {
+                            data.insert(b + 2);
+                            let begin = if special == "labels" {
+                                arg
+                            } else {
+                                t[arg].next
+                            };
+                            activate
+                                .entry(begin)
+                                .or_default()
+                                .push((t[b + 1].text.to_lowercase(), close));
+                        }
+                    }
+                    b = t[b].next;
+                }
+                if matches!(special, "do" | "do*") {
+                    heads.insert(t[arg].next);
+                }
+            }
+            "dolist"
+            | "dotimes"
+            | "with-open-file"
+            | "with-open-stream"
+            | "with-output-to-string"
+            | "with-input-from-string" => {
+                heads.insert(arg);
+            }
+            "cond" | "case" | "ecase" | "ccase" | "typecase" | "etypecase" | "ctypecase" => {
+                let mut clause = if special == "cond" { arg } else { t[arg].next };
+                while clause < close {
+                    if t[clause].text == "(" {
+                        heads.insert(clause);
+                        if special != "cond" {
+                            data.insert(clause + 1);
+                        }
+                    }
+                    clause = t[clause].next;
+                }
+            }
+            "setf" => {}
+            _ if !matches!(op, "(" | ")")
+                && !op.starts_with([':', '"'])
+                && !locals.get(&key).is_some_and(|until| i < *until) =>
+            {
+                out.call(caller, op, t[i].line)
+            }
+            _ => {}
+        }
+        i += 1;
     }
 }

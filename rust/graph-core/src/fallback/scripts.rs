@@ -50,6 +50,8 @@ struct Reference {
     name: String,
     line: usize,
     parent: bool,
+    // An import selected at the call site, before later bindings can shadow it.
+    binding: Option<usize>,
 }
 
 #[derive(Default)]
@@ -79,6 +81,7 @@ impl Scan {
             name: name.into(),
             line,
             parent: false,
+            binding: None,
         });
     }
     fn extends(&mut self, caller: usize, name: &str, line: usize) {
@@ -87,6 +90,7 @@ impl Scan {
             name: name.into(),
             line,
             parent: true,
+            binding: None,
         });
     }
 }
@@ -324,12 +328,12 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         let local = |name: &str| files.get(import_path(&file.path, name)?.as_str()).copied();
         let mut imported = HashSet::new();
 
-        for (name, line) in scan.imports {
-            let target = local(&name);
+        for (name, line) in &scan.imports {
+            let target = local(name);
             if let Some(f) = target {
                 imported.insert(f.path.as_str());
             }
-            emit(import_edge(file, &name, line, target));
+            emit(import_edge(file, name, *line, target));
         }
         let scope = Scope {
             file,
@@ -370,7 +374,13 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             };
             let caller_owner = from.qualified_name.rsplit_once('.').map_or("", |p| p.0);
             let parent = parents.get(caller_owner).copied();
-            let alias = scan.aliases.get(&key(lang, owner));
+            let alias = if lang == "GDScript" && !owner.is_empty() {
+                r.binding
+                    .map(|idx| &scan.imports[idx].0)
+                    .or_else(|| scan.aliases.get(&format!("{caller_owner}.{owner}")))
+            } else {
+                scan.aliases.get(&key(lang, owner))
+            };
             let target = if r.parent && name.ends_with(".gd") {
                 local(name).and_then(|f| f.symbols.iter().find(|s| s.kind == "class"))
             } else {
@@ -622,5 +632,84 @@ mod tests {
             "Robot Framework",
             b"| *** Keywords *** |\r\n"
         ));
+    }
+
+    #[test]
+    fn lisp_qualified_names_override_the_current_package() {
+        let source =
+            "(in-package #:other) (defun ledger::add (x) x) (defun ledger:run () (ledger::add 1))";
+        assert_eq!(
+            edges("Common Lisp", &[("main.cl", source)]),
+            [("ledger.run".into(), "CALLS".into(), "ledger.add".into())]
+        );
+    }
+
+    #[test]
+    fn lisp_binding_and_clause_heads_are_not_calls() {
+        let source = "(defun run ()
+            (let ((total (init))) (update total))
+            (lambda (x) (use x))
+            (destructuring-bind (a b) (pair) (combine a b))
+            (cond ((ready) (start)) (total (stop)))
+            (case (next) ((red green) (wait)))
+            (labels ((looping (x) (looping x))) (looping 2))
+            (flet ((update (x) (save x))) (update 1))
+            (update 3))";
+        let scan = scan("main.cl", "Common Lisp", source);
+        let calls: Vec<_> = scan.references.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            calls,
+            [
+                "init", "update", "use", "pair", "combine", "ready", "start", "stop", "next",
+                "wait", "save", "update"
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_local_imports_follow_the_enclosing_block() {
+        let source = r#"class_name Runner
+func first():
+    var util = preload("res://one.gd")
+    if ready:
+        var util = preload("res://two.gd")
+        util.helper()
+    util.helper()
+func second():
+    var util = preload("res://two.gd")
+    util.helper()
+func third():
+    util.helper()
+"#;
+        let result = edges(
+            "GDScript",
+            &[
+                ("main.gd", source),
+                ("one.gd", "class_name One\nstatic func helper():\n    pass"),
+                ("two.gd", "class_name Two\nstatic func helper():\n    pass"),
+            ],
+        );
+        let calls: Vec<_> = result
+            .iter()
+            .filter(|e| e.1 == "CALLS")
+            .map(|e| (e.0.as_str(), e.2.as_str()))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("Runner.first", "Two.helper"),
+                ("Runner.first", "One.helper"),
+                ("Runner.second", "Two.helper")
+            ]
+        );
+    }
+
+    #[test]
+    fn dreammaker_variable_blocks_do_not_define_subtypes() {
+        let source = "/obj\n    var\n        x\n        list/items\n    tmp\n        another\n    static\n        count\n    global\n        flag\n    child\n    proc/go()\n        return";
+        let scan = scan("obj.dm", "DreamMaker", source);
+        let names: Vec<_> = scan.defs.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["/obj", "/obj/child", "/obj.go"]);
+        assert_eq!(scan.references.len(), 1);
     }
 }

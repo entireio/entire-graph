@@ -3,6 +3,7 @@ package sem
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -143,6 +144,18 @@ func TestScriptSharedExtensions(t *testing.T) {
 		{"d.resource", "*** Keywords ***\r\nRead Count\r\n    No Operation\r\n", "Robot Framework"},
 	} {
 		writeFile(t, repo, tc.path, tc.src)
+		if !Supported(tc.path) {
+			t.Errorf("missing routing candidate %q", tc.path)
+		}
+		if _, known := languageForPath(tc.path); known {
+			t.Errorf("unconditional classification for %q", tc.path)
+		}
+		if _, eligible := sourceFileLanguage(tc.path, ""); eligible {
+			t.Errorf("unclassified path counted by health: %s", tc.path)
+		}
+		if spec, ok := languageForContent(tc.path, tc.src); ok != (tc.lang != "") || spec.language != tc.lang {
+			t.Errorf("%s: host language %q, want %q", tc.path, spec.language, tc.lang)
+		}
 		entities, lang, status, err := parser.parse(t.Context(), tc.path, tc.src)
 		if err != nil || status.ParseError || lang != tc.lang || (len(entities) == 0) != (lang == "") {
 			t.Errorf("%s: language=%q entities=%v status=%v err=%v", tc.path, lang, entities, status, err)
@@ -187,5 +200,68 @@ func TestScriptNativePaths(t *testing.T) {
 	}
 	if imports["game.dme"] != "code/helper.dm" || imports["code/view.gd"] != "base.gd" || snap.Header.Completeness.Health.Status != "ok" {
 		t.Fatalf("imports %v health %v", imports, snap.Header.Completeness.Health)
+	}
+}
+
+func TestScriptEngineSelectionIsScopedToOneScan(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", self)
+	route := newLanguageRouter()
+	if !route.supports("suite.robot") {
+		t.Fatal("valid executable was not selected")
+	}
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
+	if !route.supports("other.robot") || newLanguageRouter().supports("other.robot") {
+		t.Fatal("the engine must be selected once per scan")
+	}
+}
+
+func TestScriptOversizeSharedExtensions(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("requires Rust companion")
+	}
+	repo := t.TempDir()
+	git(t, repo, "init", "-q")
+	for path, prefix := range map[string]string{
+		"a.cl":       "__kernel void add() {}\n",
+		"b.resource": "<resources/>\n",
+		"c.CL":       "\ufeff; a comment\r\n(defun f () nil)\r\n",
+		"d.resource": "| *** Keywords *** |\r\n",
+	} {
+		writeFile(t, repo, path, prefix+strings.Repeat(" ", 2048))
+	}
+	git(t, repo, "add", "-A")
+	git(t, repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "scripts")
+	for _, worktree := range []bool{true, false} {
+		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: worktree, Profile: ProfileFull, MaxParseBytes: 64})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.Files) != 2 || snap.Files[0].Path != "c.CL" || snap.Files[1].Path != "d.resource" || len(snap.Header.PartialFailures) != 2 {
+			t.Fatalf("worktree=%v files=%v failures=%v", worktree, snap.Files, snap.Header.PartialFailures)
+		}
+		for _, failure := range snap.Header.PartialFailures {
+			if failure.Code != "E_FILE_TOO_LARGE" {
+				t.Errorf("worktree=%v unexpected failure %v", worktree, failure)
+			}
+		}
+	}
+}
+
+func TestScriptOversizePrefixReadError(t *testing.T) {
+	sc := sourceContext{
+		read:     func(string) (string, bool) { return "", false },
+		oversize: func(string) (oversizeFile, bool) { return oversizeFile{Bytes: 2048}, true },
+	}
+	for _, reader := range []prefixReader{nil, func(string, int) (string, bool) { return "(defun foo", false }, func(string, int) (string, bool) { return "", true }} {
+		sc.readPrefix = reader
+		got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, "unknown.cl", true)
+		if got.file != nil || len(got.failures) != 1 || got.failures[0].Code != "E_FILE_READ" || got.failures[0].FilePath != "unknown.cl" {
+			t.Errorf("file=%v failures=%v", got.file, got.failures)
+		}
 	}
 }
