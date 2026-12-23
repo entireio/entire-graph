@@ -80,6 +80,20 @@ fn visible<'a>(
                 return unique(imported);
             }
         }
+        // An out-of-class definition has a semantic parent that is
+        // absent from the lexical stack. Consult it before file scope.
+        if let Some(owner) = level.checked_sub(1).map(|n| owners[n]) {
+            let parent = owner.container_id.as_str();
+            if !parent.is_empty() && (level == 1 || owners[level - 2].id != parent) {
+                let mut members = candidates
+                    .clone()
+                    .filter(|s| s.container_id == parent)
+                    .peekable();
+                if members.peek().is_some() {
+                    return unique(members);
+                }
+            }
+        }
     }
     if extends {
         unique(candidates.filter(|s| s.container_id.is_empty()))
@@ -275,7 +289,10 @@ impl<'a> Index<'a> {
                         .iter()
                         .rev()
                         .find(|s| s.kind == "class")
-                        .map(|s| s.id.as_str()),
+                        .map(|s| s.id.as_str())
+                        .or_else(|| {
+                            (!owner.container_id.is_empty()).then_some(owner.container_id.as_str())
+                        }),
                     _ => scopes
                         .iter()
                         .rev()
@@ -385,7 +402,8 @@ module unrelated; initial u.\tick.now (); endmodule"
   extern static function int f();
   extern static task g();
 endclass
-function int C::f(); return 1; endfunction
+task g(); endtask
+function int C::f(); g(); return 1; endfunction
 task C::g(); endtask
 module top; initial begin C::f(); C::g(); end endmodule"#
                     .to_vec(),
@@ -402,7 +420,13 @@ module top; initial begin C::f(); C::g(); end endmodule"#
                 calls.push(r.to_id)
             }
         });
-        assert_eq!(calls.len(), 2, "prototype calls: {calls:?}");
+        assert_eq!(calls.len(), 3, "prototype calls: {calls:?}");
+        let method = symbols.iter().find(|s| s.qualified_name == "C.g").unwrap();
+        assert_eq!(
+            calls.iter().filter(|id| **id == method.id).count(),
+            2,
+            "{calls:?}"
+        );
         for method in ["C.f", "C.g"] {
             let s = symbols.iter().find(|s| s.qualified_name == method).unwrap();
             assert_eq!(s.container_id, symbols[0].id);

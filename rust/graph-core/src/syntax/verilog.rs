@@ -192,10 +192,22 @@ pub(crate) fn parse(file: &File) -> Parsed {
             .rev()
             .map(|t| t.text)
             .find(|word| !matches!(*word, "virtual" | "static" | "protected" | "local"));
-        let prototype = matches!(
-            qualifier,
-            Some("extern" | "import" | "export" | "\"DPI-C\"" | "\"DPI\"" | "context" | "pure")
-        );
+        // A DPI declaration may rename its C entry point before
+        // 'function' or 'task'. A covergroup's with-function sample
+        // clause also declares a signature without a definition.
+        let alias = qualifier == Some("=")
+            && tokens[..i]
+                .iter()
+                .rev()
+                .take_while(|t| t.text != ";")
+                .take(6)
+                .any(|t| matches!(t.text, "\"DPI-C\"" | "\"DPI\""));
+        let prototype = alias
+            || qualifier == Some("with")
+            || matches!(
+                qualifier,
+                Some("extern" | "import" | "export" | "\"DPI-C\"" | "\"DPI\"" | "context" | "pure")
+            );
         i = end + 1;
         if prototype {
             continue;
@@ -280,6 +292,7 @@ mod tests {
             path: "driver.sv".into(),
             language: "SystemVerilog".into(),
             content: br#"virtual class Driver;
+  covergroup cg with function sample(int v); endgroup
   extern virtual function void build_phase(int phase);
   extern protected task drive();
   extern static function int count();
@@ -287,6 +300,7 @@ mod tests {
   pure virtual protected task wait_for_data();
   virtual function int value(); return 1; endfunction
 endclass
+import "DPI-C" c_name = function int get_value();
 module Board; endmodule"#
                 .to_vec(),
             ..Default::default()
@@ -300,7 +314,7 @@ module Board; endmodule"#
             .collect();
         assert_eq!(
             spans,
-            [("Driver", 1, 8), ("Driver.value", 7, 7), ("Board", 9, 9)]
+            [("Driver", 1, 9), ("Driver.value", 8, 8), ("Board", 11, 11)]
         );
     }
 
