@@ -500,6 +500,14 @@ impl<'a> Index<'a> {
         let mut module = module.to_owned();
         loop {
             let binding = imports::Binding::python(&module, "");
+            // A direct import has no owner to disambiguate. Match its module
+            // as before, including declarations recovered from a partial tree.
+            let Some((part, rest)) = member.split_once('.') else {
+                return best(
+                    &file.path,
+                    candidates.filter(|s| python_module_matches(file, &binding, s)),
+                );
+            };
             let matches = candidates.clone().filter(|s| {
                 if !python_module_matches(file, &binding, s) {
                     return false;
@@ -518,9 +526,6 @@ impl<'a> Index<'a> {
             if matches.clone().next().is_some() {
                 return best(&file.path, matches);
             }
-            let Some((part, rest)) = member.split_once('.') else {
-                return Choice::Blocked;
-            };
             if !module.ends_with('.') {
                 module.push('.');
             }
