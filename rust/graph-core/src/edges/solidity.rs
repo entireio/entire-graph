@@ -605,6 +605,20 @@ mod tests {
     }
 
     #[test]
+    fn named_arguments_select_the_matching_event_and_function() {
+        let rows = edges(vec![source(
+            "Log.sol",
+            r#"contract Log {
+            event E(uint a, uint b);
+            function save(uint a, uint b) internal {}
+            function run() public { emit E({a: 1, b: 2}); save({b: 1, a: 2}); }
+        }"#,
+        )]);
+        for edge in ["Log.run EMITS Log.E", "Log.run CALLS Log.save"] {
+            assert!(rows.iter().any(|r| r == edge), "{rows:?}");
+        }
+    }
+    #[test]
     fn overloaded_event_emission_uses_argument_count() {
         let rows = edges(vec![source("Log.sol", "contract Log { event E(); event E(uint indexed n); function zero() public { emit E(); } function one() public { emit E(1); } function two() public { emit E(1,2); } }")]);
         assert!(rows.iter().any(|r| r == "Log.zero EMITS Log.E"), "{rows:?}");

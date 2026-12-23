@@ -153,6 +153,23 @@ fn static_path(mut node: Node, src: &[u8]) -> Option<String> {
     }
 }
 
+// Named arguments share a single wrapper. Count only its direct
+// fields, never the arguments of a nested function call.
+fn argument_count(children: &[Node]) -> usize {
+    children
+        .iter()
+        .filter(|n| n.ty() == b"call_argument")
+        .map(|argument| {
+            argument
+                .children()
+                .iter()
+                .filter(|n| n.ty() == b"call_struct_argument")
+                .count()
+                .max(1)
+        })
+        .sum()
+}
+
 // Use lexical block ends to retire shadowing locals. A field declared later
 // in the contract remains visible and is looked up during resolution.
 fn callable(node: Node, src: &[u8], facts: &mut Facts) {
@@ -196,15 +213,7 @@ fn callable(node: Node, src: &[u8], facts: &mut Facts) {
                 let Some(name) = n.field(b"name").and_then(|id| static_path(id, src)) else {
                     continue;
                 };
-                (
-                    name,
-                    Kind::Emit(
-                        children
-                            .iter()
-                            .filter(|n| n.ty() == b"call_argument")
-                            .count(),
-                    ),
-                )
+                (name, Kind::Emit(argument_count(&children)))
             }
             b"call_expression" => {
                 let Some(name) = n
@@ -220,10 +229,7 @@ fn callable(node: Node, src: &[u8], facts: &mut Facts) {
                         .find(|l| l.0 == receiver)
                         .map(|l| l.1.clone())
                 });
-                let args = children
-                    .iter()
-                    .filter(|n| n.ty() == b"call_argument")
-                    .count();
+                let args = argument_count(&children);
                 (name, Kind::Call { local_type, args })
             }
             _ => continue,
