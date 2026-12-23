@@ -16,6 +16,7 @@ mod hcl;
 mod js_parameters;
 mod parameters;
 mod reparse;
+pub(crate) mod verilog;
 mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};
@@ -189,8 +190,12 @@ fn receiver_tree(
                 "context deadline exceeded: tree-sitter receiver scope parse exceeded {duration}"
             ),
         );
-        d.effect_on_semantic_completeness =
-            "relation-phase scope parse failed; receiver calls may be missing".into();
+        d.effect_on_semantic_completeness = if file.language == "PHP" {
+            "PHP scope parse failed, so receiver calls and trait inheritance edges may be missing"
+        } else {
+            "relation-phase scope parse failed; receiver calls may be missing"
+        }
+        .into();
         d
     })
 }
@@ -412,7 +417,7 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
     entity
 }
 
-fn diagnostic(path: &str, code: &str, detail: String) -> Diagnostic {
+pub(crate) fn diagnostic(path: &str, code: &str, detail: String) -> Diagnostic {
     Diagnostic{
         code:code.into(),detail,file_path:path.into(),severity:"warning".into(),effect_scope:"file".into(),
         effect_on_semantic_completeness:match code{

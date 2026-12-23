@@ -94,8 +94,8 @@ func RelationEvidenceState(relation RelationRecord) EvidenceState {
 // graph only inventories (file/symbol records, no relations — see InventoryOnlyLanguage) has
 // no call/reference resolution running at all, so ANY count derived from a focus in that
 // language — including zero — is a guess, not an answer.
-func LanguageEvidenceState(language string) EvidenceState {
-	if InventoryOnlyLanguage(language) {
+func (h *SnapshotHeader) LanguageEvidenceState(language string) EvidenceState {
+	if h.InventoryOnlyLanguage(language) {
 		return EvidenceRequiresVerification
 	}
 	return EvidenceConfirmed

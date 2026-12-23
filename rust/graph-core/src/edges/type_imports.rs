@@ -77,6 +77,27 @@ impl<'a> Choice<'a> {
     }
 }
 
+// The PHP grammar accepts legacy whitespace and masked comments around
+// namespace separators. Never join separate identifiers or empty segments.
+pub(super) fn php_path(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let mut path = String::with_capacity(raw.len());
+    for (i, segment) in raw.split('\\').enumerate() {
+        if i == 0 && segment.is_empty() {
+            continue;
+        }
+        let segment = segment.trim();
+        if !re!(r"^[\p{L}_]\w*$").is_match(segment) {
+            return None;
+        }
+        if i != 0 {
+            path.push('\\');
+        }
+        path.push_str(segment);
+    }
+    (!path.is_empty()).then_some(path)
+}
+
 impl Scope {
     fn add_import(&mut self, raw: &str, open: bool, alias: Option<&str>) {
         self.specs.push(raw.to_owned());
@@ -120,12 +141,16 @@ impl Scope {
                         .insert(alias.to_ascii_lowercase(), self.specs.len());
                 }
                 self.specs.push(format!("{}{path}", marker.as_str()));
-            } else if let Some(alias) = re!(r"(?i)^([\w\\]+)\s+as\s+(\w+)$").captures(&path) {
-                self.add_php_import(&alias[1], Some(&alias[2]));
-            } else if !path.contains(char::is_whitespace) {
-                self.add_php_import(&path, None);
             } else {
-                self.specs.push(path);
+                let alias = re!(r"(?i)\s+as\s+(\w+)$").captures(&path);
+                let raw = alias
+                    .as_ref()
+                    .map_or(path.as_str(), |a| &path[..a.get(0).unwrap().start()]);
+                if let Some(name) = php_path(raw) {
+                    self.add_php_import(&name, alias.as_ref().map(|a| &a[1]));
+                } else {
+                    self.specs.push(path);
+                }
             }
         }
     }
@@ -286,6 +311,36 @@ impl<'a> Index<'a> {
     // case. Resolve the full path before consulting case-sensitive leaf
     // indexes, so case variants compete even when one is an exact match.
     pub(super) fn php_type(&self, file: &File, at: usize, spelling: &str) -> Choice<'a> {
+        self.php_target(file, at, spelling, Choice::Blocked, |types| {
+            best(&file.path, types.iter().copied())
+        })
+    }
+
+    // A trait use requires one exact declaration. Neither directory proximity
+    // nor a workspace-wide short name can resolve a conflicting composition.
+    // A vendor trait can be absent from the inventory even for an explicit
+    // import. Unconstrained means no indexed provider, never a leaf fallback.
+    pub(super) fn php_trait(&self, file: &File, at: usize, spelling: &str) -> Choice<'a> {
+        self.php_target(
+            file,
+            at,
+            spelling,
+            Choice::Unconstrained,
+            |types| match types {
+                [ty] if ty.kind == "trait" => Choice::Bound(ty),
+                _ => Choice::Blocked,
+            },
+        )
+    }
+
+    fn php_target(
+        &self,
+        file: &File,
+        at: usize,
+        spelling: &str,
+        missing_explicit: Choice<'a>,
+        select: impl FnOnce(&[&'a Symbol]) -> Choice<'a>,
+    ) -> Choice<'a> {
         use Choice::*;
         let Some(scopes) = self.scopes.get(file.path.as_str()) else {
             return Unconstrained;
@@ -314,8 +369,8 @@ impl<'a> Index<'a> {
             }
         }
         match self.php_types.get(&full) {
-            Some(types) => best(&file.path, types.iter().copied()),
-            None if constrained => Blocked,
+            Some(types) => select(types),
+            None if constrained => missing_explicit,
             None => Unconstrained,
         }
     }

@@ -350,12 +350,13 @@ impl Calls<'_> {
         let ruby = (lang == "Ruby").then(|| ruby::mask(block));
         let block = ruby.as_deref().or(template.as_deref()).unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
+        let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
             self.php_names(from, block, true, emit)
         } else {
-            resolver::scan_names(block, js(lang), lang == "Dart", false)
+            resolver::scan_names_with_sites(block, js(lang), lang == "Dart", false, sites.as_mut())
         };
         call_forms::extend(lang, julia_mask.as_deref().unwrap_or(block), &mut names);
         if let Some(from) = from {
@@ -439,6 +440,13 @@ impl Calls<'_> {
                     continue;
                 }
                 self.call_site(&mut r, from, name);
+                if let Some(offset) = sites.as_ref().and_then(|s| s.get(name)) {
+                    let line = from.map_or(1, Symbol::relation_start) + offset;
+                    if let Some(site) = r.evidence.last_mut() {
+                        site.start_line = line;
+                        site.end_line = line;
+                    }
+                }
                 emit(r)
             }
         }

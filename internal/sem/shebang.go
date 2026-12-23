@@ -103,7 +103,14 @@ func shebangRoutable(readPrefix prefixReader, path string) bool {
 // path alone cannot classify (extensionless executables such as pyenv's
 // libexec/* scripts).
 func languageForContent(filePath, content string) (languageSpec, bool) {
-	if spec, ok := languageForPath(filePath); ok {
+	return languageRouter(RustEngineEnabled).forContent(filePath, content)
+}
+
+func (r languageRouter) forContent(filePath, content string) (languageSpec, bool) {
+	if spec, ok := languageForPathWithEngine(filePath, r); ok {
+		if !scriptContentMatches(filePath, spec.language, content) {
+			return languageSpec{}, false
+		}
 		return spec, true
 	}
 	return languageForShebang(content)

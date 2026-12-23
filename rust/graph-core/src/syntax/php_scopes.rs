@@ -87,7 +87,7 @@ impl<'a> Scopes<'a> {
                 let doc = adjacent(source, previous, decl);
                 previous = Some(decl);
                 match decl.ty() {
-                    b"class_declaration" | b"trait_declaration" => {
+                    b"class_declaration" | b"trait_declaration" | b"enum_declaration" => {
                         let Some(body) = decl.field(b"body") else {
                             continue;
                         };

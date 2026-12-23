@@ -262,7 +262,7 @@ impl<'a> Modules<'a> {
                 }
             }
             if js(&f.language) {
-                let key = if f.language == "Vue" {
+                let key = if matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro") {
                     f.path.as_str()
                 } else {
                     stem(&f.path)

@@ -1,0 +1,1 @@
+       01 ACCOUNT-ID PIC 9(8).

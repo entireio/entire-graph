@@ -881,13 +881,20 @@ impl<'a> Calls<'a> {
             } else {
                 continue;
             };
-            let mut resolved = idx.lookup(container, call.method);
-            if resolved.is_none() && from.language == "PHP" {
-                resolved = self
-                    .trait_method(idx, container, call.method)
-                    .map(|m| (m, false));
-                reason = "method call resolved via PHP trait used by the receiver";
-            }
+            let mut resolved = if from.language == "PHP" {
+                let target = idx.php_lookup(container, call.method);
+                if target.is_some_and(|(m, _)| {
+                    idx.declared
+                        .properties
+                        .get(m.container_id.as_str())
+                        .is_some_and(|p| p.owner.kind == "trait")
+                }) {
+                    reason = "method call resolved via PHP trait used by the receiver";
+                }
+                target
+            } else {
+                idx.lookup(container, call.method)
+            };
             if from.language == "Java" {
                 let methods = self
                     .named(call.method)
