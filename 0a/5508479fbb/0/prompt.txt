@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b50x2o1i6</task-id>
+<tool-use-id>toolu_01Xzkh3STddrWzkvGBpHknCr</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/f2f69ad9-1946-4436-a8d2-8c9a50478edb/tasks/b50x2o1i6.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI checks on PR 506" completed (exit code 0)</summary>
+</task-notification>
