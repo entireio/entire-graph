@@ -321,6 +321,16 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         }
         return;
     }
+    // A standalone attribute can supply the array shape separately
+    // from the type. Only shaped objects bind an array, and calls in
+    // their bounds still need resolution. Require a declarator here so
+    // assignments such as "target = values(1)" remain executable.
+    if let Some(c) =
+        re!(r"^(?:allocatable|pointer|target)(?:\s*::\s*|\s+)([a-z]\w*.*)$").captures(&lower)
+    {
+        declare_objects(&c[1], line, owner, None, None, src);
+        return;
+    }
     // An array reference has the same spelling as a function call.
     let data_decl = re!(
         r"^(?:integer|logical|real|double\s+precision|complex|character|dimension|type|class)\b"
@@ -329,17 +339,22 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         // A kind/length selector can contain '='. Only inspect the
         // declarator names, outside all selectors and initializers.
         let rest = &lower[decl.end()..];
-        let tail = if matches!(decl.as_str(), "type" | "class") {
+        let tail = after_selector(rest);
+        // Keywords may also be variable names. An assignment or component
+        // selection after the name or subscripts makes this an expression.
+        if tail.trim_start().starts_with(['=', '%']) {
+            expression_calls(rest, line, src);
+            return;
+        }
+        let selector = &rest[..rest.len() - tail.len()];
+        if matches!(decl.as_str(), "type" | "class") {
             // TYPE(t(expr)) names the type t, not a call to t.
-            let tail = after_selector(rest);
-            let selector = &rest[..rest.len() - tail.len()];
             if let Some(prefix) = re!(r"^\s*\(\s*[a-z]\w*").find(selector) {
                 expression_calls(&selector[prefix.end()..], line, src);
             }
-            tail
         } else {
-            selector_calls(rest, line, src)
-        };
+            expression_calls(selector, line, src);
+        }
         let (attr, vars) = tail.split_once("::").unwrap_or(("", tail));
         let mut binding = (decl.as_str() == "dimension").then_some(Binding::Array);
         let mut visibility = None;

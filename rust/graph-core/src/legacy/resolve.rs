@@ -132,11 +132,23 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 "program" => programs.get(&call.name).copied().flatten(),
                 "perform" => {
                     let root = ancestors(refs, call.owner).last().unwrap();
-                    members
-                        .get(f.symbols[root].id.as_str())
-                        .and_then(|m| m.get(&call.name))
-                        .copied()
-                        .flatten()
+                    let Some(scope) = members.get(f.symbols[root].id.as_str()) else {
+                        continue;
+                    };
+                    // Explicit OF/IN qualifiers are already part of the
+                    // lookup key. Bare names prefer their enclosing section,
+                    // even when the program-wide name is ambiguous.
+                    let local = if call.name.contains('.') {
+                        None
+                    } else {
+                        ancestors(refs, call.owner)
+                            .map(|i| &f.symbols[i])
+                            .find(|s| s.kind == "section")
+                            .and_then(|s| {
+                                scope.get(&format!("{}.{}", s.name.to_ascii_lowercase(), call.name))
+                            })
+                    };
+                    local.or_else(|| scope.get(&call.name)).copied().flatten()
                 }
                 _ => procedure(f, refs, call, &modules, &members),
             };

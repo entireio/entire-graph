@@ -1389,3 +1389,141 @@ fn fixed_cobol_wrapping_preserves_signatures_and_ids() {
         }
     }
 }
+
+fn profile_calls(inv: &mut Inventory, full: bool) -> Vec<Relation> {
+    inv.full = full;
+    let mut calls = Vec::new();
+    crate::edges::resolve(inv, &mut |r| {
+        if r.kind == "CALLS" {
+            calls.push(r);
+        }
+    });
+    calls
+}
+
+#[test]
+fn standalone_fortran_array_attributes_keep_actual_bound_and_external_calls() {
+    for (declaration, action, width_line) in [
+        (
+            "ALLOCATABLE :: values(:), grid(:,:)",
+            "allocate(values(width()), grid(2,3))",
+            4,
+        ),
+        (
+            "pointer values(:), grid(:,:)",
+            "allocate(values(width()), grid(2,3))",
+            4,
+        ),
+        ("target :: values(width()), grid(2,3)", "continue", 3),
+    ] {
+        let source = format!("subroutine run()\nreal :: values, grid\n{declaration}\n{action}\nprint *, values(1), grid(1,2)\nend\nsubroutine other()\nreal :: target\ntarget = values(1)\nend");
+        let (mut inv, _) = graph(&[
+            ("Fortran", "main.f90", &source),
+            (
+                "Fortran",
+                "external.f90",
+                "function values(i)\nend\nfunction grid(i,j)\nend\ninteger function width()\nend",
+            ),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            let calls = profile_calls(&mut inv, full);
+            assert_eq!(calls.len(), 2, "{declaration} full={full}: {calls:?}");
+            assert_eq!(calls[0].from_id, inv.files[0].symbols[0].id);
+            assert_eq!(calls[0].to_id, inv.files[1].symbols[2].id);
+            assert_eq!(calls[0].evidence[0].start_line, width_line);
+            assert_eq!(calls[1].from_id, inv.files[0].symbols[1].id);
+            assert_eq!(calls[1].to_id, inv.files[1].symbols[0].id);
+            assert_eq!(calls[1].evidence[0].start_line, 9);
+        }
+    }
+}
+
+#[test]
+fn standalone_fortran_array_bindings_follow_module_visibility_on_cache_hits() {
+    let (mut inv, _) = graph(&[
+        ("Fortran", "data.f90", "module data\nreal :: values, hidden\nallocatable values(:), hidden(:)\nprivate :: hidden\nend module"),
+        ("Fortran", "main.f90", "program main\nuse data\nallocate(values(10))\nprint *, values(1), hidden(1)\nend"),
+        ("Fortran", "external.f90", "function values(i)\nend\nfunction hidden(i)\nend"),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    for file in &mut inv.files {
+        file.legacy = Some(cached_references(file).unwrap());
+    }
+    for full in [false, true] {
+        let calls = profile_calls(&mut inv, full);
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0].from_id, inv.files[1].symbols[0].id);
+        assert_eq!(calls[0].to_id, inv.files[2].symbols[1].id);
+    }
+}
+
+#[test]
+fn cobol_perform_prefers_its_enclosing_section_before_program_scope() {
+    let (mut inv, _) = graph(&[(
+        "COBOL",
+        "app.cob",
+        "PROGRAM-ID. APP.
+PROCEDURE DIVISION.
+    PERFORM WORK-PARA.
+FIRST-SECTION SECTION.
+    PERFORM WORK-PARA.
+START-PARA.
+    PERFORM work-para.
+    PERFORM WORK-PARA OF SECOND-SECTION.
+    PERFORM ONLY-THERE.
+WORK-PARA.
+    EXIT.
+SECOND-SECTION SECTION.
+    PERFORM WORK-PARA.
+WORK-PARA.
+    EXIT.
+ONLY-THERE.
+    EXIT.",
+    )]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    for full in [false, true] {
+        let calls = profile_calls(&mut inv, full);
+        let symbols = &inv.files[0].symbols;
+        assert_eq!(calls.len(), 5, "{calls:?}");
+        for (edge, (from, to, line)) in
+            calls
+                .iter()
+                .zip([(1, 3, 5), (2, 3, 7), (2, 5, 8), (2, 6, 9), (4, 5, 13)])
+        {
+            assert_eq!(edge.from_id, symbols[from].id);
+            assert_eq!(edge.to_id, symbols[to].id);
+            assert_eq!(edge.evidence[0].start_line, line);
+        }
+    }
+}
+
+#[test]
+fn fortran_assignments_to_keyword_names_keep_rhs_calls() {
+    let (mut inv, _) = graph(&[
+        (
+            "Fortran",
+            "main.f90",
+            "program main
+real :: real, integer(5), dimension
+real = compute()
+integer(idx()) = compute()
+dimension=compute()
+end",
+        ),
+        (
+            "Fortran",
+            "other.f90",
+            "real function compute()\nend\ninteger function idx()\nend",
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    for full in [false, true] {
+        let calls = profile_calls(&mut inv, full);
+        assert_eq!(calls.len(), 4, "{calls:?}");
+        for (call, (target, line)) in calls.iter().zip([(0, 3), (1, 4), (0, 4), (0, 5)]) {
+            assert_eq!(call.to_id, inv.files[1].symbols[target].id);
+            assert_eq!(call.evidence[0].start_line, line);
+        }
+    }
+}
