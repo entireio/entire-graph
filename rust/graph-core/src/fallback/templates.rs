@@ -229,7 +229,12 @@ fn block_markup<'a>(
     visit: &mut impl FnMut(usize, Site<'a>),
 ) {
     let mut markup = 0usize;
+    let mut boundary = true;
     while let Some(next) = text[pos..end].find(['<', '\'', '"', '/', '@', ';', '{', '}']) {
+        let preceding = text[pos..pos + next].trim_end();
+        if !preceding.is_empty() {
+            boundary = preceding.ends_with(':');
+        }
         pos += next;
         let tail = &text[pos..end];
         if tail.starts_with("<!--") {
@@ -237,24 +242,78 @@ fn block_markup<'a>(
             continue;
         }
         if let Some(n) = trivia(tail) {
+            if !tail.starts_with('/') && !tail.starts_with("@*") {
+                boundary = false;
+            }
             pos += n;
             continue;
         }
         if tail.starts_with("</") && markup > 0 {
             markup -= 1;
-        } else if tail.starts_with('<') {
-            let before = text[..pos].trim_end();
-            if markup > 0 || before.ends_with(['{', '}', ';', ':', '>']) {
+            pos += after(tail, ">");
+            boundary = true;
+            continue;
+        }
+        if tail.starts_with('@') && markup > 0 {
+            pos += implicit_expression(tail);
+            continue;
+        }
+        if tail.starts_with('<') {
+            if markup > 0 || boundary {
                 if let Some((next, opens)) = component_tag(&text[..end], pos, visit) {
                     if opens {
                         markup += 1;
                     }
                     pos = next;
+                    boundary = true;
                     continue;
                 }
             }
         }
+        boundary = tail.starts_with([';', '{', '}']);
         pos += 1;
+    }
+}
+
+// Foreach variables are visible in the body, not in the collection
+// expression or the statement following the loop.
+pub(crate) fn foreach_scopes(code: &str) -> impl Iterator<Item = (&str, Range<usize>)> {
+    re!(r"\bforeach\s*\(\s*(?:ref\s+)?[\w.<>?,\[\]]+\s+@?(\w+)\s+in\b")
+        .captures_iter(code)
+        .filter_map(|m| {
+            let start = m.get(0)?.start();
+            let open = start + code[start..].find('(')?;
+            let close = block_end(code, open + 1);
+            let body = code.get(close + 1..)?.trim_start();
+            let start = code.len() - body.len();
+            let end = if body.starts_with('{') {
+                block_end(code, start + 1)
+            } else {
+                start + body.find(';')?
+            };
+            Some((m.get(1)?.as_str(), start..end))
+        })
+}
+
+// Control-flow headers introduce C# blocks which may switch back to
+// markup. Apply the same literal and comment rules as explicit blocks.
+fn control<'a>(text: &'a str, mut pos: usize, visit: &mut impl FnMut(usize, Site<'a>)) -> usize {
+    loop {
+        let rest = text[pos..].trim_start();
+        if !rest.starts_with('{') {
+            return pos;
+        }
+        let start = text.len() - rest.len() + 1;
+        let end = block_end(text, start);
+        block_markup(text, start, end, visit);
+        pos = (end + 1).min(text.len());
+        let Some(next) = re!(r"^\s*else\b(?:\s+if\s*\()?").find(&text[pos..]) else {
+            return pos;
+        };
+        pos += next.end();
+        if next.as_str().ends_with('(') {
+            pos = (block_end(text, pos) + 1).min(text.len());
+        }
     }
 }
 
@@ -277,6 +336,11 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
             pos = component_tag(text, pos, &mut visit).map_or(pos + 1, |(next, _)| next);
         } else if let Some(rest) = s.strip_prefix("@*") {
             pos += 2 + after(rest, "*@");
+        } else if let Some(header) =
+            re!(r"^@(?:if|for|foreach|while|switch|lock|using)\s*\(").find(s)
+        {
+            let end = block_end(text, pos + header.end());
+            pos = control(text, (end + 1).min(text.len()), &mut visit);
         } else if s.starts_with("@(") || s.starts_with("@{") {
             let end = block_end(text, pos + 2);
             if s.starts_with("@{") {

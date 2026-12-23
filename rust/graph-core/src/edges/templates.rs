@@ -1,7 +1,7 @@
 //! Resolve template references within their language and target kind.
 //! An ambiguous path, component, type or overload stays unresolved.
 use super::*;
-use crate::fallback::templates::{member_code, scan, Site};
+use crate::fallback::templates::{foreach_scopes, member_code, scan, Site};
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
@@ -192,32 +192,32 @@ impl<'a> Index<'a> {
             let masked = member_code(body);
             // Walk lexical scopes in lockstep with calls. A shadowing local
             // suppresses the injected receiver until its block closes.
-            let mut bindings = re!(
-                r"[{}]|(@?\b[\w.]+)(?:<[^;{}()<>]*>)?(?:\[\])?\??\s+@?(\w+)\s*(?:=|;|,|\bin\b)"
-            )
-            .captures_iter(&masked)
-            // 'return Store;' uses the receiver. Only declarations
-            // can shadow an injected binding.
-            .filter(|m| {
-                !matches!(
-                    m.get(1).map(|t| t.as_str()),
-                    Some(
-                        "return"
-                            | "throw"
-                            | "await"
-                            | "else"
-                            | "yield"
-                            | "case"
-                            | "goto"
-                            | "ref"
-                            | "out"
-                            | "in"
-                            | "as"
-                            | "new"
-                    )
-                )
-            })
-            .peekable();
+            let mut bindings =
+                re!(r"[{}]|(@?\b[\w.]+)(?:<[^;{}()<>]*>)?(?:\[\])?\??\s+@?(\w+)\s*(?:=|;|,)")
+                    .captures_iter(&masked)
+                    // 'return Store;' uses the receiver. Only declarations
+                    // can shadow an injected binding.
+                    .filter(|m| {
+                        !matches!(
+                            m.get(1).map(|t| t.as_str()),
+                            Some(
+                                "return"
+                                    | "throw"
+                                    | "await"
+                                    | "else"
+                                    | "yield"
+                                    | "case"
+                                    | "goto"
+                                    | "ref"
+                                    | "out"
+                                    | "in"
+                                    | "as"
+                                    | "new"
+                            )
+                        )
+                    })
+                    .peekable();
+            let loops: Vec<_> = foreach_scopes(&masked).collect();
             let mut locals = Vec::new();
             let mut scopes = Vec::new();
             for call in
@@ -244,6 +244,9 @@ impl<'a> Index<'a> {
                             }
                         }
                         if locals.contains(&name)
+                            || loops.iter().any(|(var, range)| {
+                                *var == name && range.contains(&call.get(0).unwrap().start())
+                            })
                             || from
                                 .parameter_names
                                 .as_deref()
@@ -472,6 +475,36 @@ mod tests {
         assert_eq!(edges[0].to_id, inv.files[1].symbols[0].id);
         assert_eq!(edges[1].to_id, inv.files[4].symbols[0].id);
         assert_eq!(edges[2].to_id, inv.files[4].symbols[1].id);
+    }
+
+    #[test]
+    fn razor_controls_exclude_literals_and_end_loop_bindings() {
+        let (inv, edges) = snapshot(&[
+            (
+                "Page.razor",
+                "Razor",
+                r#"@inject Ledger Store
+@if (show) { var sample = "<Ghost />"; <div>@Model.OfType<Ghost>()</div><Card /> }
+else if (ready) { /* <Ghost /> */ <Real /> }
+else { var text = @"<Ghost />"; }
+@code {
+    void Loop() { foreach (var Store in stores) { Store.Add(); } Store.Add(); }
+    void Simple() { foreach (Ledger Store in stores) Store.Add(); Store.Add(); }
+}"#,
+            ),
+            ("Card.razor", "Razor", ""),
+            ("Real.razor", "Razor", ""),
+            ("Ghost.razor", "Razor", ""),
+            ("Ledger.cs", "C#", "class Ledger { public void Add() {} }"),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let calls: Vec<_> = edges.iter().filter(|r| r.kind == "CALLS").collect();
+        assert_eq!(calls.len(), 4, "{calls:?}");
+        assert_eq!(calls[0].to_id, inv.files[1].symbols[0].id);
+        assert_eq!(calls[1].to_id, inv.files[2].symbols[0].id);
+        for call in &calls[2..] {
+            assert!(call.to_id.ends_with(":Ledger.Add"));
+        }
     }
 
     #[test]
