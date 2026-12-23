@@ -248,7 +248,7 @@ func selectFixtureSites(t *testing.T, fixture relatedFixture, anchorID, query st
 	byID, byFile := fixture.indexes()
 	return selectSearchRelatedSites(
 		results, []SymbolRecord{fixture.symbol(t, anchorID)}, buildSearchQuery(query),
-		fixture.relations, byID, byFile, fixture.reader(), limit,
+		fixture.relations, testSearchSymbolIndex(byID), byFile, fixture.reader(), limit,
 	)
 }
 
@@ -444,13 +444,13 @@ func TestSelectSearchRelatedSitesUsesEveryHeadAnchor(t *testing.T) {
 		{Rank: 1, FilePath: "src/text/caller.go", StartLine: 3, EndLine: 10, FocusLine: 3, SnippetStartLine: 3, SnippetEndLine: 10, SymbolID: "run"},
 		{Rank: 2, FilePath: "src/text/format.go", StartLine: 3, EndLine: 9, FocusLine: 3, SnippetStartLine: 3, SnippetEndLine: 9, SymbolID: "alpha"},
 	}
-	anchors := searchRelatedAnchors(results, byID, byFile, searchEnclosureHeadRanks)
+	anchors := searchRelatedAnchors(results, testSearchSymbolIndex(byID), byFile, searchEnclosureHeadRanks)
 	if len(anchors) != 2 || anchors[0].ID != "run" || anchors[1].ID != "alpha" {
 		t.Fatalf("anchors = %v, want [run alpha] in rank order", relatedSymbolIDs(anchors))
 	}
 	sites := selectSearchRelatedSites(
 		results, anchors, buildSearchQuery("alpha handler drops the payload"),
-		fixture.relations, byID, byFile, fixture.reader(), 4,
+		fixture.relations, testSearchSymbolIndex(byID), byFile, fixture.reader(), 4,
 	)
 	if got := relatedSiteKinds(sites); !containsRelatedString(got, "near-dupe:betaHandler") {
 		t.Fatalf("related sites %v lost the rank-2 anchor's clone twin", got)
@@ -470,7 +470,7 @@ func TestSearchRelatedAnchorsSkipsDocsAndRepeats(t *testing.T) {
 		// A related-site entry is not an anchor either.
 		{Rank: 4, FilePath: "src/text/caller.go", StartLine: 3, EndLine: 10, FocusLine: 3, SnippetStartLine: 3, SnippetEndLine: 3, SymbolID: "run", Section: searchSectionRelated},
 	}
-	anchors := searchRelatedAnchors(results, byID, byFile, searchEnclosureHeadRanks)
+	anchors := searchRelatedAnchors(results, testSearchSymbolIndex(byID), byFile, searchEnclosureHeadRanks)
 	if len(anchors) != 1 || anchors[0].ID != "alpha" {
 		t.Fatalf("anchors = %v, want [alpha]", relatedSymbolIDs(anchors))
 	}

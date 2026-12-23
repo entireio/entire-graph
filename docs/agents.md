@@ -2,8 +2,7 @@
 
 This page is the reference for `entire graph setup`: what it writes, how
 reruns behave, how Claude inheritance is handled, how to verify that a coding
-agent loaded the guide, and how to recover from invalid instruction files. The
-behavior described here matches the 0.4.0 release target. Run
+agent loaded the guide, and how to recover from invalid instruction files. Run
 `entire graph setup --help` for the flags in your installed version.
 
 See [the coordination contract](agent-coordination.md) for generation-time mode
@@ -37,8 +36,35 @@ settings file:
   existing keys and hooks are preserved, the hook is added once, and a rerun
   leaves the file unchanged. `setup` refuses, before writing anything,
   settings that are not a JSON object, and a `.claude` or settings file that is
-  a symlink, hard link or other non-regular file. `--no-claude-hook` skips this
-  file. To remove the hook, delete its `SubagentStart` entry.
+  a symlink, hard link or other non-regular file. `--no-claude-hook` skips the
+  hook. To remove the hook, delete its `SubagentStart` entry.
+
+  If you choose it, the same file also gets the Claude Code status line, a
+  `statusLine` whose command is `entire graph statusline`: this session's
+  estimated graph tokens, never prices, the indexed graph's size when HEAD is
+  indexed (`N nodes | M edges`, as `entire graph index` reported them), and
+  how far behind HEAD the index is.
+  It is opt-in. When stdin and stdout are both terminals, `setup` asks
+  `[y/N]` and installs only on `y` or `yes`; otherwise it installs only with
+  `--statusline`. It does not ask when ours is already installed (the row says
+  `unchanged`), or when another status line is set. A project-local status
+  line overrides the shared and user ones, so when
+  `.claude/settings.local.json`, `.claude/settings.json` or the user's
+  `settings.json` (in `$CLAUDE_CONFIG_DIR` when that is set, else `~/.claude`)
+  already defines another, `setup` keeps it, writes nothing, and says so.
+  `--statusline` installs ours anyway, overriding a shared or user status line
+  in this repository only; a status line already in `settings.local.json` is
+  never replaced, except a legacy line running
+  `scripts/entire-graph-statusline.sh`, which `setup` names with the command to
+  switch to and `--statusline` replaces. If one of those files cannot be
+  read (not JSON, or in the repository a symlink, hard link or other
+  non-regular file, which is never followed), `setup` skips only the status
+  line and says why; `--statusline` installs it anyway. A leading UTF-8 BOM in
+  `.claude/settings.json` and the user's `settings.json` is accepted. Unless the
+  status line is chosen, `setup` never refuses a malformed
+  `settings.local.json` on its account. `--no-statusline` skips this step
+  without reading any settings. A skip never removes a status line installed
+  earlier; to remove it, delete the `statusLine` key.
 
 The installer preserves your ignore policy; it does not automatically ignore
 `.claude/settings.local.json`. Add `/.claude/settings.local.json` to your root
@@ -51,6 +77,14 @@ On macOS/Linux the hook uses a POSIX shell wrapper. On Windows it explicitly
 selects PowerShell, with syntax supported by PowerShell 5.1 and later, so it does
 not require Git Bash. Both wrappers suppress an unavailable/older Graph binary's
 error and return success. See Claude's [hook shell selection](https://code.claude.com/docs/en/hooks#command-hook-fields).
+
+The status line command setup writes, when chosen, is the bare
+`entire graph statusline` on every OS, with no `shell` key and no wrapper: on
+Windows Claude Code runs it through Git Bash when installed, else PowerShell,
+and neither wrapper syntax works under both. The Claude Code plugin does not
+turn it on. The subcommand fails open itself, printing nothing on any error or
+outside a checkout, and an older binary's "unknown command" goes to stderr,
+which Claude Code does not render.
 
 The direct managed block contains a pointer to the generated guide. Its
 identifying lines are:
@@ -157,8 +191,9 @@ creating or changing `.entire/agent-guide.md`, `AGENTS.md`, or `CLAUDE.md`.
 Preflight validates the current inputs, not future write access. Installation is
 not one transaction across the guide and settings files. A later permission,
 disk-full, or concurrent-change error can leave the guides installed without the
-hook. The command returns an error; fix its cause and rerun to finish, or rerun
-with `--no-claude-hook` to keep only guide activation. Existing settings are not
+hook or a chosen status line. The command returns an error; fix its cause and
+rerun to finish, or rerun with `--no-claude-hook --no-statusline` to keep only
+guide activation without being asked about the status line. Existing settings are not
 rolled back over a concurrent writer's changes.
 
 After preflight succeeds, a rerun:
@@ -185,16 +220,28 @@ The error names the file and the condition that blocked the run. To recover:
 
 ## Removal
 
-There is no removal command. To deactivate, delete
-`.entire/agent-guide.md` and any legacy guide redirects, and remove the managed block, including both marker
-lines, from `AGENTS.md` and `CLAUDE.md`. Delete `.entire/` or either instruction
-file only if it is otherwise empty.
+There is no removal command. To keep Brain active, remove only `graph` from
+the activation metadata's `enabled` list and regenerate with Brain as described
+in the [coordination contract](agent-coordination.md#preview-and-lifecycle).
+To remove all activation, delete `.entire/agent-guide.md` and any legacy guide
+redirects. Remove the managed block, including its marker lines, from each
+independent `AGENTS.md` and `CLAUDE.md`. Delete directories and instruction files
+only if otherwise empty.
 
-## Working-tree queries bypass the cache
+In either case, check `.claude/settings.local.json` for Graph integrations.
+Under `hooks.SubagentStart`, remove the command hook that runs
+`entire graph hook claude-subagent-start`, including its shell wrapper. Remove
+its matcher group if that leaves the group empty. Keep unrelated commands,
+hooks, and settings. If `statusLine` runs `entire graph statusline`
+or the legacy `scripts/entire-graph-statusline.sh`, remove that key too.
+`--no-claude-hook` and `--no-statusline` skip installation and leave existing
+entries in place. Start a fresh session to load the updated configuration.
 
-The interactive query family reads the working tree by default and rebuilds its
-snapshot on every query, whether or not the activation files are committed. Use
-`--head` when committed-tree semantics are acceptable and cache reuse matters.
+## Working-tree queries
+
+Interactive queries use the working tree by default. They can reuse a committed
+snapshot after verifying the file list and raw bytes against HEAD. The installed guide explicitly includes `--head` for
+committed-tree queries. Drop it when uncommitted changes affect the answer.
 See the [operations cache guide](operations.md#working-tree-queries).
 
 ## Client notes
@@ -220,8 +267,7 @@ and model, so verify the behavior rather than assuming it.
 
 Each layer has an observable check:
 
-1. **Installation.** `entire version` and `entire graph version` both succeed;
-   the second prints the installed release, such as `v0.4.0`.
+1. **Installation.** `entire version` and `entire graph version` both succeed.
 2. **Files.** The three managed paths exist. Each independent instruction file
    has exactly one ordered marker pair, and
    `diff <(entire graph agent-guide) .entire/agent-guide.md` is empty. If
@@ -230,7 +276,8 @@ Each layer has an observable check:
 3. **Instruction load.** Start a fresh agent session and give it a
    code-location task. The client-side signal depends on the client; behavior
    is checked in the next step.
-4. **Adoption.** The agent follows the generated workflow, reusing existing task
-   context and useful locations without ceremonial queries. Combined mode uses
-   Brain for substantive orientation and Graph for further discovery.
+4. **Adoption.** For a code-location task, the agent runs a Graph query with
+   `--profile full --head --format agent --max-context-bytes 4096`. Combined
+   mode runs the Brain brief first. Later code and relationship questions
+   also go through Graph.
 5. **Grounding.** Claims cite inspected source and executed focused verification.

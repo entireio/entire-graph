@@ -14,8 +14,7 @@ import (
 // whether to keep it. It is a pure projection of the summary a snapshot already
 // carries — no re-parsing, no second pass over source, no network — and every map
 // is sorted before printing, so the same snapshot always renders the same bytes.
-func renderGraphReport(snapshot sem.ProviderSnapshot) string {
-	header := snapshot.Header
+func renderGraphReport(header sem.SnapshotHeader, counts sem.IndexSymbolCounts) string {
 	stats := header.Stats
 	var out strings.Builder
 	out.WriteString("# Graph report\n\n")
@@ -50,13 +49,9 @@ func renderGraphReport(snapshot sem.ProviderSnapshot) string {
 		fmt.Fprintf(&out, "| %s | %s | %d | %d |\n", name, tier, completeness.Files, completeness.Symbols)
 	}
 
-	writeCountTable(&out, "Symbol kinds", "Kind", countBy(len(snapshot.Symbols), func(i int) string {
-		return snapshot.Symbols[i].Kind
-	}), 0)
+	writeCountTable(&out, "Symbol kinds", "Kind", counts.Kinds, 0)
 	writeCountTable(&out, "Relations", "Relation", header.Completeness.Relations, 0)
-	writeCountTable(&out, "Top files by symbol count", "File", countBy(len(snapshot.Symbols), func(i int) string {
-		return snapshot.Symbols[i].FilePath
-	}), 20)
+	writeCountTable(&out, "Top files by symbol count", "File", counts.Files, 20)
 	writeCountTable(&out, "Warnings", "Code", countBy(len(header.Warnings), func(i int) string {
 		return header.Warnings[i].Code
 	}), 0)

@@ -47,7 +47,9 @@ func collapseNearDuplicateCandidates(candidates []searchCandidate) []searchCandi
 	if len(candidates) < 2 {
 		return candidates
 	}
-	out := make([]searchCandidate, 0, len(candidates))
+	// Both search pools own their candidate rows. The write cursor never
+	// advances past the row being read. Discard references from the tail.
+	out := candidates[:0]
 	collapsed := make([]int, 0, len(candidates))
 	byText := make(map[string][]searchNearDuplicateEntry)
 	byVersionPath := make(map[string][]searchNearDuplicateEntry)
@@ -87,12 +89,12 @@ func collapseNearDuplicateCandidates(candidates []searchCandidate) []searchCandi
 			continue
 		}
 
-		if tokens == nil {
-			tokens = searchDuplicateTokens(text)
-		}
-		entry := searchNearDuplicateEntry{outIndex: len(out), path: path, tokens: tokens}
+		// The exact-text index only compares paths. The versioned index
+		// alone needs the tokens built by the Jaccard check above.
+		entry := searchNearDuplicateEntry{outIndex: len(out), path: path}
 		byText[text] = append(byText[text], entry)
 		if hasVersion {
+			entry.tokens = tokens
 			byVersionPath[versionKey] = append(byVersionPath[versionKey], entry)
 		}
 		out = append(out, candidate)
@@ -106,6 +108,7 @@ func collapseNearDuplicateCandidates(candidates []searchCandidate) []searchCandi
 			)
 		}
 	}
+	clear(candidates[len(out):])
 	return out
 }
 

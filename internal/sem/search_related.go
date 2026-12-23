@@ -261,7 +261,7 @@ func searchRelatedBodySimilarity(anchorTokens map[string]struct{}, lines []strin
 // neighbourhood of the change — and each distinct symbol anchors at most once.
 func searchRelatedAnchors(
 	results []SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	limit int,
 ) []SymbolRecord {
@@ -347,7 +347,7 @@ func selectSearchRelatedSites(
 	anchors []SymbolRecord,
 	q searchQuery,
 	relations []RelationRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	read contentReader,
 	limit int,
@@ -408,7 +408,7 @@ func searchRelatedCallerSites(
 	anchor SymbolRecord,
 	q searchQuery,
 	relations []RelationRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 ) []searchRelatedSite {
 	var sites []searchRelatedSite
 	for index := range relations {
@@ -416,7 +416,7 @@ func searchRelatedCallerSites(
 		if relation.ToID != anchor.ID || !searchRelatedCallRelation(relation.Type) {
 			continue
 		}
-		caller, known := symbolsByID[relation.FromID]
+		caller, known := symbolsByID.lookup(relation.FromID)
 		if !known || caller.ID == anchor.ID || !searchRelatedSiteEditable(q, caller.FilePath) {
 			continue
 		}
@@ -475,7 +475,7 @@ func searchRelatedSiblingSites(
 	anchor SymbolRecord,
 	q searchQuery,
 	relations []RelationRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	cache *searchRelatedFileCache,
 	anchorTokens map[string]struct{},
@@ -507,7 +507,7 @@ func searchRelatedSiblingSites(
 		case searchRelatedOverrideRelation(relation.Type) && relation.FromID == anchor.ID:
 			supermembers[relation.ToID] = true
 		case searchRelatedOverrideRelation(relation.Type) && relation.ToID == anchor.ID:
-			if symbol, known := symbolsByID[relation.FromID]; known {
+			if symbol, known := symbolsByID.lookup(relation.FromID); known {
 				add(symbol, searchRelatedEvidenceNamed)
 			}
 		case anchor.ContainerID != "" && searchRelatedInheritRelation(relation.Type):
@@ -524,7 +524,7 @@ func searchRelatedSiblingSites(
 			relation := &relations[index]
 			if searchRelatedOverrideRelation(relation.Type) && supermembers[relation.ToID] &&
 				relation.FromID != anchor.ID {
-				if symbol, known := symbolsByID[relation.FromID]; known {
+				if symbol, known := symbolsByID.lookup(relation.FromID); known {
 					add(symbol, searchRelatedEvidenceNamed)
 				}
 				continue
@@ -536,10 +536,11 @@ func searchRelatedSiblingSites(
 		}
 	}
 	for _, containerID := range sortedSearchRelatedIDs(containers) {
-		container, known := symbolsByID[containerID]
+		container, known := symbolsByID.lookup(containerID)
 		if !known {
 			continue
 		}
+		symbolsByID.lazy.files(container.FilePath)
 		for _, member := range symbolsByFile[container.FilePath] {
 			if member.ContainerID != containerID || member.Name != anchor.Name {
 				continue
@@ -550,7 +551,7 @@ func searchRelatedSiblingSites(
 	// The supertype member the anchor stands in for is itself a site: a contract change lands on
 	// the default implementation as often as on the overrides.
 	for _, memberID := range sortedSearchRelatedIDs(supermembers) {
-		if symbol, known := symbolsByID[memberID]; known {
+		if symbol, known := symbolsByID.lookup(memberID); known {
 			add(symbol, searchRelatedEvidenceNamed)
 		}
 	}
@@ -589,7 +590,7 @@ func searchRelatedNearDuplicateSites(
 	anchor SymbolRecord,
 	q searchQuery,
 	relations []RelationRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	cache *searchRelatedFileCache,
 	anchorTokens map[string]struct{},
@@ -623,7 +624,7 @@ func searchRelatedNearDuplicateSites(
 		default:
 			continue
 		}
-		if symbol, known := symbolsByID[twin]; known {
+		if symbol, known := symbolsByID.lookup(twin); known {
 			add(symbol, relation.Confidence)
 		}
 	}
@@ -955,6 +956,13 @@ func searchRelatedMergedPlan(results, entries []SearchResult, displaced []int) [
 // the highest-value context block in the payload, and the yield order documented in
 // search_blocks.go is inverted exactly when bytes are tight enough for it to matter.
 func searchRelatedDisplacementOrder(results []SearchResult, floor int) []int {
+	return searchRelatedDisplacementOrderSparing(results, floor, nil)
+}
+
+// searchRelatedDisplacementOrderSparing is searchRelatedDisplacementOrder with hits that must stay:
+// a spared hit is never offered, and it still counts as a mention of its file, so a second
+// fragment of that file is still redundant while the spared one remains.
+func searchRelatedDisplacementOrderSparing(results []SearchResult, floor int, spared map[searchRefitKey]bool) []int {
 	counts := make(map[string]int, len(results))
 	for _, result := range results {
 		counts[result.FilePath]++
@@ -962,6 +970,9 @@ func searchRelatedDisplacementOrder(results []SearchResult, floor int) []int {
 	order := make([]int, 0, len(results))
 	for index := len(results) - 1; index >= floor; index-- {
 		if results[index].Section == searchSectionCoveringTest {
+			continue
+		}
+		if spared != nil && spared[searchRefitKeyOf(results[index])] {
 			continue
 		}
 		// A result carrying SOURCE the reader will see is not a redundant locator, and this function

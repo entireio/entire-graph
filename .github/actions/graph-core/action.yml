@@ -1,0 +1,22 @@
+name: Build graph companion
+description: Reuse a native test companion only for identical build inputs
+runs:
+  using: composite
+  steps:
+    - id: toolchain
+      shell: bash
+      run: |
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          export RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu
+          echo "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN" >> "$GITHUB_ENV"
+        fi
+        echo "version=$(rustc -V)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: core
+      with:
+        path: dist/core
+        key: graph-core-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('rust/graph-core/Cargo.*', 'rust/graph-core/build.rs', 'rust/graph-core/src/**', 'internal/sem/grammars/**', 'internal/sem/zsh/**', 'go.mod', 'go.sum', 'scripts/graph-core.py', '.github/actions/graph-core/action.yml') }}
+    - if: steps.core.outputs.cache-hit != 'true'
+      shell: bash
+      run: python scripts/graph-core.py build dist/core

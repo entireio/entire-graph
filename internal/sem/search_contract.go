@@ -34,6 +34,8 @@ type searchContractContext struct {
 	note *SearchCoverageNote
 	// card is the type/signature card, already inside its allowance.
 	card []TypeCardEntry
+	// protected identifies the ranked hits the covering test depends on.
+	protected map[searchRefitKey]bool
 }
 
 // buildSearchContractContext computes both blocks for a payload. It is a pure read of the
@@ -44,7 +46,7 @@ func buildSearchContractContext(
 	anchors []SymbolRecord,
 	q searchQuery,
 	relations []RelationRecord,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	read contentReader,
 	includeCard bool,
@@ -74,6 +76,7 @@ func buildSearchContractContext(
 			continue
 		}
 		context.test = &entry
+		context.protected = searchCoveredAnchorKeys(results, anchor, symbolsByID, symbolsByFile)
 		context.note = buildSearchCoverageNote(anchor, test, peers, searchCoverageNoteBytes)
 		break
 	}
@@ -127,12 +130,13 @@ func mergeSearchContractContext(
 		cardBytes = 0
 	}
 	floor := minInt(len(results), searchEnclosureHeadRanks)
-	order := searchRelatedDisplacementOrder(results, floor)
+	order := searchRelatedDisplacementOrderSparing(results, floor, context.protected)
 	if context.test != nil && searchTopKResultCount(results)+1-len(order) > topK {
 		// No legal displacement can seat the test. Dropping a slot-free card cannot help,
 		// so omit only the test and its dependent note before considering byte tradeoffs.
 		context.test = nil
 		context.note = nil
+		order = searchRelatedDisplacementOrder(results, floor)
 	}
 	for {
 		outside := cardBytes + searchCoverageNoteCost(context.note)

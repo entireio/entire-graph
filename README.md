@@ -65,6 +65,11 @@ entire graph version
 `entire graph version` printing a release tag confirms that a versioned build
 is active.
 
+Rust is the default graph engine. Keep the CLI and its `standalone-graph`
+companion together. The frozen Go engine remains available with
+`ENTIRE_GRAPH_ENGINE=go`. Releases cover Linux and macOS on amd64 and
+arm64, and Windows on amd64. Windows arm64 releases are discontinued.
+
 ### Activate it for your agent
 
 Activation is per repository:
@@ -91,8 +96,16 @@ The command creates or updates these files:
 - `AGENTS.md` and `CLAUDE.md`: created if absent; otherwise one managed block
   between `<!-- entire-agent:begin -->` and `<!-- entire-agent:end -->` markers
   is added or replaced. Text outside the markers is preserved.
+- `.claude/settings.local.json` (per-user, keep it untracked): a Claude Code
+  `SubagentStart` hook (`--no-claude-hook` skips it) and, only if you choose
+  it, the status line `entire graph statusline`, which shows this session's
+  estimated graph tokens, the indexed graph's size in nodes and edges, and how
+  far behind HEAD the index is. At a terminal
+  setup asks (default no); otherwise pass `--statusline`. When a settings scope
+  already sets a status line, setup keeps yours unless you pass `--statusline`;
+  `--no-statusline` skips the step. See [agent activation](docs/agents.md).
 
-Review the three files, then commit them together when the instructions should
+Review the three instruction files, then commit them together when the instructions should
 apply to your team.
 
 After that, the interface is your coding agent: start it with the new instructions,
@@ -196,9 +209,8 @@ Callers (1 direct, 0 transitive; who breaks if behavior changes):
 - Router.ServeHTTP (mux.go:203, def :188)
 ```
 
-That point-in-time capture predates ADR 0004's security correction. A current
-default working-tree query reports `cache-miss`; committed-tree queries can
-still report `cache-hit` when a matching entry exists.
+This example predates [verified working-tree reuse](docs/adr/0005-verified-working-tree-reuse.md).
+The default view can report a hit after checking its inputs against HEAD.
 
 Only after the graph queries did the agent read source, in narrow line ranges
 around the reported locations. Its answer traced matching through
@@ -218,10 +230,10 @@ outputs, and the final answer verbatim.
 
 Activation succeeds when the managed guide and pointers are present and
 `agent-guide` matches the installed guide for the same target and invocation.
-Follow the [coordinated workflow](docs/agent-coordination.md): Brain supplies task
-context in combined mode; Graph handles further discovery and structural analysis.
-Sufficient task or brief locations permit direct source inspection. Ground claims
-in inspected source and executed verification.
+In the [coordinated workflow](docs/agent-coordination.md), tasks that require
+finding code start with a Graph query, preceded by a Brain brief in combined mode.
+Use Graph for subsequent code and relationship questions. Ground claims in
+inspected source and executed verification.
 
 ## Benchmarks
 
@@ -251,8 +263,9 @@ retractions, and reproduction steps.
 ## Working tree and cache
 
 The interactive query family (`query`, `def`, `explain`, `neighbors`, and
-`impact`) reads the working tree by default, so agents see uncommitted edits.
-Add `--head` to ask about the committed tree instead. Bulk streams
+`impact`) reads the working tree by default. The installed agent guide explicitly
+uses `--head` to query the committed tree. Drop that flag when uncommitted
+edits affect the answer. Bulk streams
 (`snapshot`, `symbols`, `edges`) and ref-based analysis (`diff`, `commit`)
 default to committed state.
 
@@ -261,24 +274,29 @@ Range commands (`diff`, its alias `analyze`, `commit`, and `checkpoint`) require
 They reject subdirectories rather than silently analyzing the entire checkout.
 To narrow a diff, use root-relative path filters, for example
 `entire graph diff --repo /path/to/checkout --base main --head HEAD -- src/`.
+`diff main HEAD` is short for `--base main --head HEAD`. A path filter before
+`--` must name a path, and one after `--` that matches no changed file, or
+only files the graph does not index, gets a `W_PATH_FILTER_NO_MATCH` warning.
 
 Queries can write a derivative local cache; they never modify repository files.
-Default working-tree queries always build fresh and do not load or store cache
-entries. A `--head` query can reuse a snapshot keyed to the committed tree and
-query options; changing `.graphignore` selects a different committed-tree
-entry.
+Default working-tree queries compare the listed files and raw input bytes
+with a pinned HEAD tree before using its cache and store. For verified
+body-only edits, an [in-memory overlay](docs/operations.md#working-tree-queries)
+can reuse unchanged files’ parsed declarations. Graph rebuilds if the
+interface changes or verification fails. `--head` reads committed content
+directly even when the checkout has edits.
 
 Cache state is visible where the format reports it: the default `query` JSON
 carries `stats.index_cache_hit`, and `impact`/`neighbors` text output opens
-with an `Index: cache-hit`/`cache-miss` line. Default working-tree queries
-report a miss; matching `--head` queries may hit. `query --format text` does
+with an `Index: cache-hit`/`cache-miss` line. `query --format text` does
 not report cache state.
 
-`entire graph index` prewarms committed-tree (`--head`) queries only, and
+`entire graph index` prewarms one committed-tree variant and
 defaults to profile `full` while plain `query` defaults to `fast`. A default
-`index` run therefore does not warm the default working-tree path. One caveat
-inside the query family: `def` and `explain` only cache when `--cache-dir` or
-`ENTIRE_PLUGIN_DATA_DIR` is set, unlike the other query commands. Cache
+`index` run warms the guide's `--profile full --head` query when the other
+cache inputs match. Verified working-tree queries can reuse the same entry.
+Only `explain`
+requires `--cache-dir` or `ENTIRE_PLUGIN_DATA_DIR` to cache lookups. Cache
 locations, key inputs, and prewarming are documented in
 [operations](docs/operations.md#cache).
 
@@ -331,6 +349,7 @@ the [trust and security](docs/trust-and-security.md) documentation.
 - [Agent activation and verification](docs/agents.md)
 - [Search results and ranking](docs/search.md)
 - [Operations: installs, cache, troubleshooting](docs/operations.md)
+- [Rust engine, native packages and rollback](docs/rust-engine.md)
 - [Trust and security](docs/trust-and-security.md)
 - [Language support](docs/language-support.md)
 - [Benchmark methodology and evidence](docs/benchmarks.md)

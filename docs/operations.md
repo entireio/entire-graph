@@ -25,8 +25,10 @@ To install a local development build instead, use:
 scripts/install-local.sh
 ```
 
-The script builds `./entire-graph`, installs it with `entire plugin install
-./entire-graph --force`, and prints `entire graph version`. It fails before
+The script builds `./standalone-graph` and `./entire-graph`, installs the CLI with `entire plugin install
+./entire-graph --force`, prints `entire graph version` and verifies a real parse through the
+installed command. The CLI embeds the worker so both linked and copied
+installations work. The script fails before
 writing anything if the parent `entire` CLI is not on `PATH`. The helper
 injects `git describe --tags --always --dirty` as the version. A raw `go build`
 without version linker flags reports `dev`.
@@ -36,8 +38,9 @@ without version linker flags reports `dev`.
 - The Entire CLI (0.10.0 or later) must be on `PATH`.
 - Git 2.36 or later must be on `PATH`; committed-tree readers use its
   single-session `cat-file --batch-command` protocol.
-- Development uses Go 1.27. Tree-sitter bindings require CGO and a working C
-  compiler for the target platform.
+- Building from source requires Go 1.27.5 or later with CGO, stable Rust,
+  Cargo, Python 3.9 or later and C and C++ compilers. See the
+  [Rust engine guide](rust-engine.md) for build and rollback instructions.
 - Local release builds require `tar` for non-Windows archives, `zip` or `7z`
   for Windows archives, and either `sha256sum` or `shasum`. Signing additionally
   requires `cosign` or `gpg` and a configured local key.
@@ -52,12 +55,12 @@ the cache directory costs a rebuild, nothing else.
 
 The cache root is resolved in order: `--cache-dir`, then
 `ENTIRE_PLUGIN_DATA_DIR`, then the per-user cache directory (`entire-graph`
-under the OS user cache path). The per-user fallback applies to `query`,
-`neighbors`, `impact`, `index`, `snapshot`, `symbols`, and `edges`. `def` and
-`explain` stop at `ENTIRE_PLUGIN_DATA_DIR`; with neither the flag nor the
-variable set they rebuild on every run. One directory is shared by every
-repository and worktree on the machine; keys, not directories, separate
-entries.
+under the OS user cache path). The per-user fallback applies to `def`, `query`,
+`neighbors`, `impact`, `index`, `health`, `store`, `context`, `snapshot`, `symbols`,
+and `edges`. Of the interactive commands, only `explain` stops at
+`ENTIRE_PLUGIN_DATA_DIR` and
+rebuilds when neither the flag nor the variable is set. Repositories and
+worktrees sharing a cache root use keys to separate entries.
 
 The caller-selected cache root is the filesystem trust boundary and may itself
 be a symlink. Beneath it, Entire Graph owns the family and version directories;
@@ -78,9 +81,10 @@ through the same writable namespace.
 
 ### Two cache families
 
-- The **search snapshot cache** backs `query`, `neighbors`, `impact`, and
-  `index`. It caches committed-tree (`--head`) queries; working-tree queries
-  always bypass it.
+- The **search snapshot cache** backs committed-tree lookups by `query`,
+  `def`, `explain`, `neighbors`, and `impact`, as well as `index` and `health`.
+  Working-tree queries can reuse verified entries. The associated SQLite
+  [store](store-contract.md) serves read-only `store` and `context` requests.
 - The **provider records cache** backs the bulk streams (`snapshot`,
   `symbols`, `edges`). It is committed-tree only; `--worktree` streams always
   bypass it.
@@ -114,6 +118,11 @@ checkout serving it: `repo_root` (which `def`, `neighbors`, and `impact` read
 source through), the commit, and, for a remote-less checkout, the
 `local/<name>` namespace in every symbol and file ID.
 
+For direct SQLite access, run `graph index --head` once per local namespace.
+A shared snapshot hit can still write a [store](store-contract.md#store-key)
+with the checkout's IDs. `graph context` can also translate the shared
+store's IDs when that checkout has no separate store yet.
+
 A provider-record entry binds the same graph-shaping inputs plus the exact
 commit and output mode, keyed on the full repository key; its header line's
 `repo_root` is restamped for the checkout replaying it. Exact commit identity is required because the cached
@@ -131,33 +140,113 @@ hits refresh co-change relations from at most 256 local commits so a different
 available history cannot supply stale edges. A failed or canceled refresh is a
 miss, rather than a reported hit with silently removed history relations.
 
+On a complete SQLite store hit, `query --head` reads the file inventory and
+selects candidate files before loading their symbols. Narrow selections use
+the relation endpoint index. Broad selections scan relations in order and
+decode evidence only for retained edges. This keeps memory use sensitive to
+how much of the repository matches. With `--index-all-files`, a compatible
+store loads symbols in batches and follows relations on demand. Older stores,
+checkout identity rewrites and failed batch reads can require the full
+snapshot. Existing v5 stores work without rebuilding. Newly written stores
+add an index on `symbols.file_path`.
+
+A cold `query --head --index-all-files` can also use this batched path
+when the complete build spills to disk and publishes a usable SQLite
+store. It still reports a cache miss. If the store cannot be used, Graph
+can load the records into memory to answer the query.
+
 ### Working-tree queries
 
-Interactive queries default to the working tree and always build a fresh
-snapshot. They neither load nor store search-snapshot cache entries, even when
-the checkout is clean. Git's status/diff machinery cannot establish raw
-worktree equality safely here because it may run repository-selected clean or
-process filters.
+Interactive queries default to the working tree. Graph compares the provider's
+file list and hashes the raw bytes of each input against a pinned HEAD tree.
+It also checks ignore policy and manifests used for import resolution. A match
+uses the committed cache and store for the selected engine and options.
 
-Use `--head` when committed-tree semantics are acceptable and repeated queries
-should reuse a cache entry. [ADR 0004](adr/0004-working-tree-cache-security-boundary.md)
-records the security decision; [ADR 0003](adr/0003-working-tree-search-snapshot-cache.md)
-is the superseded clean-tree reuse design.
+For body-only edits, Graph can reuse parsed declarations from a complete
+committed entry. It verifies the edited files’ signatures, owners, imports,
+exports and other declarations, then rebuilds relations from the selected
+sources. The overlay lasts for one request. Graph never stores working-tree
+bytes in the committed cache. A changed interface, inventory or policy,
+missing parser metadata, an edit outside the selected corpus, or uncertain
+verification triggers a fresh build. The overlay accepts up to 32 edited
+files and 4 MiB of combined old and new source.
+
+An overlay reports a cache miss and carries the usual working-tree warning.
+JSON responses report execution separately under `stats.worktree_overlay`
+for `query` and `worktree_overlay` for `def`, `neighbors` and `impact`.
+`files_reparsed` and `files_reused` count file-level entity extraction.
+`resolution_files` counts the selected inventory passed to the resolver.
+Resolution can include further source and scope scans. Use `--no-cache`
+to force a fresh comparison.
+
+Git status can invoke conversion filters and conceal raw edits. Graph avoids
+it and repeats verification on each request. See
+[ADR 0005](adr/0005-verified-working-tree-reuse.md). Use `--head` to read
+committed objects directly and skip verification.
 
 ### Prewarming with `index`
 
-`entire graph index` builds one committed-`HEAD` snapshot entry and verifies
-it was written. It warms exactly one cache variant: later queries reuse it
-only when they run with `--head` and matching profile, cache directory,
-ordered ignore/include inputs, and unchanged `.graphignore`. Two defaults make
-this easy to get wrong: `index` defaults to `--profile full` while `query`
-defaults to `--profile fast`, and `index` cannot warm the default
-working-tree path at all. To prewarm for the installed agent guide's
-committed-tree queries, `index`'s default profile is the right one, but the
-guide's queries use the working tree, so they do not reuse that entry.
+`entire graph index` builds and verifies one committed snapshot. Both
+`--head` and verified working-tree queries can reuse it with the same engine,
+profile, cache directory, ordered ignore/include inputs and unchanged
+`.graphignore`. The default profile is `full` for `index` and `fast` for
+`query`. The installed agent guide explicitly asks
+for `--profile full --head --format agent --max-context-bytes 4096`, so its
+queries can reuse the default `index` entry. Drop `--head` when the answer
+depends on uncommitted changes.
 
 `index --report <path>` additionally writes a Markdown summary of the built
 graph for human review.
+
+A parse timeout (`E_PARSE_TIMEOUT`) depends on the run, not on the tree, so
+a snapshot that carries one is never stored, whether built by `index`, a
+lookup, a query or `snapshot`; `snapshot`, `symbols` and `edges` say so on
+stderr. `index` still succeeds, reports the timeout, and adds the run
+warning `W_SNAPSHOT_NOT_CACHED`; the next run parses the tree again instead
+of replaying the timeout. Before a timeout is reported, a file that ran out
+of time while other files were parsing is parsed once more on its own, for
+at most eight files per run. A cache entry that is present but cannot be
+read is rebuilt, and the rebuilt answer carries the run warning
+`W_CACHE_ENTRY_REBUILT`, which `index` names in its text summary and lookups
+print after the answer.
+
+### Memory and temporary storage
+
+On macOS and Linux, the CLI estimates available memory at startup and
+resamples it during indexing and search. It accounts for recent swap activity,
+OS pressure signals and, on Linux, visible memory limits on standard cgroup
+mounts. Concurrent commands from the same user sharing a temporary directory
+divide estimated headroom using advisory locks on an empty
+`entire-graph-memory-<uid>.lock` file. The file may remain after exit.
+
+Graph uses this estimate to pace Go garbage collection, size the parser
+worker pool at launch and adjust source batches as a query runs. An explicit
+`GOMEMLIMIT` takes precedence when lower. This is a soft target for Go memory.
+The Rust companion, Git and native parsers also consume memory. A single
+large input or the retained graph can exceed available RAM. When the OS
+cannot supply a memory estimate, Graph keeps its usual scheduling and GC
+settings.
+
+For full-profile NDJSON exports with the Rust engine, the CLI streams
+symbols and keeps a smaller lookup of the source fields needed for
+external endpoints, such as route handlers. Memory still grows with the
+number of symbols and distinct relations. The Rust process also retains
+its input while resolving relations. SCIP export collects the complete
+graph before writing its protobuf output.
+
+For a cold `index` or `health` build, Graph can write symbol and relation
+records to a private temporary file while it sorts relation keys and builds
+the cache. This also applies to `index --report`, which collects counts by
+symbol kind and file as it goes. Allow space for the uncompressed records
+on the cache volume. If the file cannot be created, Graph uses the in-memory
+path. These decisions preserve file coverage, ranking and cache identity.
+
+On a cache hit, `index` and `health` still validate the SQLite records and
+refresh full-profile history. They can discard each symbol and relation
+after reading it. A missing or damaged store can be rebuilt from the gzip
+entry using temporary storage. Builds with the legacy Go JSON decoder,
+checkout identity changes and unavailable temporary storage can still
+require a full snapshot in memory during repair.
 
 ### Observing cache state
 
@@ -178,11 +267,10 @@ graph for human review.
 query per repository is cold because cache entries embed the provider version.
 Old entries simply stop matching and can be deleted at leisure.
 
-Working-tree queries always rebuild. If a `--head` query rebuilds when you
+Working-tree queries rebuild when verification fails. If `--head` also rebuilds when you
 expect a hit, check in order: a changed committed tree or `.graphignore`, a
-profile mismatch between runs, and, for `def`/`explain`, a missing
-`--cache-dir`/`ENTIRE_PLUGIN_DATA_DIR`, since those two commands do not fall
-back to the per-user cache directory.
+profile or ignore/include policy mismatch, and a different cache root. For
+`explain`, also check that `--cache-dir` or `ENTIRE_PLUGIN_DATA_DIR` is set.
 
 ## Reports and the status line
 
@@ -204,10 +292,9 @@ The comparison is `unavailable` unless a session has both result types; an
 available zero can also be cancellation between positive and negative sessions.
 `--verbose` includes observed usage, transcript-reported tokens, comparison
 population and assumptions, plus the legacy unvalidated 1:1 context model.
-`--format json` remains additive and independent of `--verbose`. The status line
-continues to use `estimated_savings_est_tokens_unfloored` and
-`sessions_with_savings_comparison`; the default stats headline uses the observed
-follow-up and `modeled_balance_*` fields. Legacy positive-only savings, percentage
+`--format json` remains additive and independent of `--verbose`. The default stats
+headline and the status line use the observed follow-up and `modeled_balance_*`
+fields. Legacy positive-only savings, percentage
 and graph-first fields are retained for compatibility, not endorsed as evidence.
 
 `--since` prunes transcripts by file mtime before parsing them, and unchanged
@@ -215,11 +302,24 @@ transcripts are memoised under the cache directory keyed on file identity plus
 the binary's own identity, so repeat runs do not re-parse gigabytes of session
 log. `--no-cache` forces a full re-parse; `--cache-dir` relocates the memo.
 
-`scripts/entire-graph-statusline.sh` renders the single-session variant as a
-Claude Code status line: `1:1 model +N tok`, `-N tok`, `0 tok`, or `unavailable`.
-It does not fall back to positive-only estimates from older binaries. Detail
-mode adds observed counts and estimated exploration tokens, not a savings
-percentage or an inferred graph-first behavior claim.
+`entire graph statusline` renders the single-session variant as a Claude Code
+status line: gross covered tokens (`gross_covered_est_tokens`) once the session
+has made a graph lookup, and the signed modeled balance
+(`modeled_balance_est_tokens`) when stats has a comparison, in estimated tokens
+only. When HEAD is indexed it shows the graph's size as `N nodes | M edges`,
+the `counts.symbols` and `counts.relations` that `entire graph index` last
+reported for HEAD's entry (full before fast), read from the `<key>.counts.json`
+file beside it; nodes are symbol nodes only, not file or external-endpoint
+nodes. When HEAD has no index it says how many commits behind the nearest indexed
+first-parent ancestor is (at most 5), else `not indexed`, and shows no size. The line shows no
+index state when there is no commit yet, when git cannot be run on the checkout (metadata
+validation or the HEAD read fails), or when the index state cannot be read. It is opt-in:
+`entire graph setup` asks at a terminal, or installs it with `--statusline`, in
+`.claude/settings.local.json`; see [agent activation](agents.md).
+`scripts/entire-graph-statusline.sh` remains only as a shim that runs the
+subcommand, for settings that still name it. It prefers `entire graph statusline`,
+which reads the cache `entire graph index` writes; `ENTIRE_GRAPH_BIN` or an
+`entire-graph` on PATH runs only when `entire` is not on PATH.
 
 ## Release archives
 
@@ -232,29 +332,21 @@ and a `checksums.txt` manifest. Non-Windows targets use `.tar.gz`; Windows
 targets use `.zip`. `VERSION=<value>` overrides the version; otherwise the
 script uses `git describe --tags --always --dirty`.
 
-Each archive carries the binary plus `README.md`, `LICENSE`, `NOTICES`, and
-`entire-plugin.yml`. `NOTICES` is the third-party attribution for everything
-statically linked into the binary: the tree-sitter parser sources vendored
-under `internal/sem/` and the Go modules the six released platforms reach. It
-is generated by `scripts/gen-notices.sh` from those license files and the
-resolved module graph, committed to the repository, and checked for drift in
-CI; `scripts/gen-notices.sh --check` runs the same check locally. The release
-script refuses to build an archive when any of the four files is missing,
-because a published release asset cannot be corrected in place.
+Each archive carries `entire-graph`, `standalone-graph`, `README.md`,
+`LICENSE`, `NOTICES`, `NOTICES-RUST` and `entire-plugin.yml`. The binaries
+have an `.exe` suffix on Windows. For single-file plugin installations,
+the release CLI carries a copy of the same worker and materializes it
+on demand as described in the [engine guide](rust-engine.md). Run `scripts/gen-notices.sh --check` to
+verify attribution for the grammars and Go dependencies. The release build
+generates `NOTICES-RUST` from the locked Cargo dependency licenses.
 
-By default the script builds the current host target. Set
-`ENTIRE_RELEASE_TARGETS` to a space-separated list of `GOOS/GOARCH` targets to
-request more builds:
+Build on the target host. If set, `ENTIRE_RELEASE_TARGET` must name that
+single native `GOOS/GOARCH` pair. Release targets are Linux and macOS on
+amd64 and arm64, and Windows on amd64. Windows arm64 no longer has an
+archive because it lacks a supported Rust companion.
 
-```sh
-ENTIRE_RELEASE_TARGETS="darwin/arm64 linux/amd64" scripts/release.sh
-```
-
-`entire-graph` includes native tree-sitter parser bindings, so cross-platform
-artifacts require the matching cgo-capable compiler/toolchain for each
-requested target. The script records checksums for artifacts it successfully
-builds; it also signs archives when a local signing key is explicitly
-configured:
+The script writes checksums and signs archives when configured with
+one of the following keys.
 
 - `COSIGN_KEY=<key-ref>` with `cosign` on `PATH` writes `<archive>.sig`.
 - `GPG_SIGNING_KEY=<key-id>` with `gpg` on `PATH` writes `<archive>.asc`.
@@ -263,7 +355,7 @@ If both signing variables are set and both tools are available, cosign takes
 precedence and the script writes only the `.sig` file.
 
 The script does not publish artifacts. The GitHub `release` workflow builds and
-verifies six platform archives. A manual workflow run on a branch only validates
+verifies five platform archives. A manual workflow run on a branch only validates
 them; pushing a `v*` tag also publishes the GitHub release and `checksums.txt`.
 Release notes come from the tag's `CHANGELOG.md` section when one exists, and
 fall back to auto-generated commit notes otherwise, which is the path nightly

@@ -27,6 +27,34 @@ related sites and covering tests. Explicit `--callee-hop` is an exception: it ma
 add called-helper results beyond that cap, under its existing byte-budget and
 ranked-source protections.
 
+### Experimental graph ranking
+
+`--ranking current` is the default. To rerank the same semantic candidates
+before selection, use `--ranking graph`. For example,
+
+```sh
+entire graph query --repo . --ranking graph --format json "token refresh failures"
+```
+
+The experiment seeds personalized PageRank with positive candidate scores
+and returns dangling mass to those seeds. Calls carry their resolution
+confidence as weight. Type references carry half that weight, and reverse
+links carry half the forward weight. Only the strongest link per ordered
+pair counts. The blend gives the existing score 80% and PageRank 20% after
+normalizing each to its maximum. With `--deep`, sparse fusion follows this
+step. Graph mode runs a fresh query even when a session payload is available.
+
+When the semantic pool contains exact symbol or path matches, the current
+ranking first selects results through diversity, sparse fusion and fix-site
+promotion. Graph ranking then reorders only the selected non-exact semantic
+hits. Exact hits and sparse results keep their slots. Each slot retains its
+selection score. The diagnostic combined score shows the blend before pinning.
+The entire current order is preserved when no candidate edges or positive seeds exist, or when work exceeds
+2,000 candidates, 100,000 relations incident to candidates, 10,000 directed transitions or
+80 iterations. JSON and NDJSON report the reason in `stats.ranking.fallback`.
+Text and agent output report it on stderr. Only JSON includes per-result
+`ranking.lexical`, `ranking.graph` and `ranking.combined` for reranked hits.
+
 ## What a response contains
 
 The default format is JSON, one object per query:
@@ -64,13 +92,12 @@ The default format is JSON, one object per query:
 
 ## Formats
 
-- `json` (default): everything above; what the installed agent guide's
-  command produces.
-- `ndjson`: the same data as a record stream with a trailing
+- `json` (CLI default): everything above, including the full diagnostics.
+- `ndjson`: a record stream without component scores, with a trailing
   `search_summary`.
 - `text`: human-readable tiers with full snippets for top hits, terse locators
   after, then the `VERIFY:` line. Does not report cache state.
-- `agent`: compact ranked output opening with a latency/cache header
+- `agent` (installed guide): compact ranked output with a latency/cache header
   (`Index: cache-hit (…ms) | Query: …ms | …`), degrading gracefully under
   tight byte budgets.
 

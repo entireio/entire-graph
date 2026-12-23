@@ -1,0 +1,426 @@
+//! Full-profile Go calls and field accesses. Keep each tier's insertion order:
+//! repeated edges are merged by the common emitter, including their evidence.
+use super::*;
+use std::collections::BTreeSet;
+
+const INTERFACE_FANOUT_CAP: usize = 8;
+
+mod chains;
+mod dispatch;
+mod receivers;
+mod signatures;
+mod values;
+type Members<'a> = HashMap<&'a str, HashMap<&'a str, &'a Symbol>>;
+type Imports = HashMap<String, String>;
+type SignatureCache<'a> = HashMap<(&'a str, &'a str), Option<String>>;
+
+pub(super) struct Index<'a> {
+    dispatch: crate::syntax::go_dispatch::Dispatch,
+    files: HashMap<&'a str, &'a File>,
+    names: ByName<'a>,
+    function_fields: ByName<'a>,
+    type_aliases: HashMap<String, Option<(&'a str, String)>>,
+    signature_keys: std::cell::RefCell<SignatureCache<'a>>,
+    budget_files: std::cell::RefCell<BTreeSet<&'a str>>,
+    methods: Members<'a>,
+    fields: Members<'a>,
+    implementations: std::cell::RefCell<ByName<'a>>,
+    packages: HashMap<&'a str, String>,
+    modules: HashSet<&'a str>,
+    imports: HashMap<&'a str, Imports>,
+    pkg_vars: HashMap<&'a str, HashMap<String, (String, String)>>,
+}
+
+fn aliases(source: &str) -> Imports {
+    let mut imports = Imports::new();
+    let mut group = false;
+    for line in source.lines().map(str::trim) {
+        if line.starts_with("import (") {
+            group = true;
+            continue;
+        }
+        if group && line.starts_with(')') {
+            group = false;
+            continue;
+        }
+        let spec = if group {
+            line
+        } else if let Some(spec) = line.strip_prefix("import ") {
+            spec.trim()
+        } else {
+            continue;
+        };
+        if let Some(c) = re!(r#"^(?:([A-Za-z0-9_]+)\s+)?"([^"]+)""#).captures(spec) {
+            let path = &c[2];
+            let key = c.get(1).map_or_else(
+                || {
+                    path.trim_matches('/')
+                        .rsplit('/')
+                        .next()
+                        .unwrap()
+                        .trim_end_matches(".git")
+                        .replace('-', "_")
+                },
+                |s| s.as_str().to_string(),
+            );
+            imports.insert(key, path.to_owned());
+        }
+    }
+    imports
+}
+fn external_call(from: &Symbol, id: String, detail: &str) -> Relation {
+    Relation {
+        record_type: "relation",
+        from_id: from.id.clone(),
+        to_id: id,
+        kind: "CALLS".into(),
+        confidence: 0.78,
+        reason: "call expression resolved to imported external symbol".into(),
+        relation_scope: "external".into(),
+        resolution: "import_external".into(),
+        target_kind: "external".into(),
+        evidence: vec![Evidence::symbol("imported_call_site", from, detail)],
+        provenance: "AMBIGUOUS".into(),
+        ..Default::default()
+    }
+}
+fn distance(path: &str, site: &str) -> usize {
+    if path == site {
+        return 0;
+    }
+    let (a, b) = (directory(path), directory(site));
+    if a == b {
+        return 1;
+    }
+    let common = a
+        .split('/')
+        .zip(b.split('/'))
+        .take_while(|(l, r)| l == r)
+        .count();
+    2 + a.split('/').count() + b.split('/').count() - 2 * common
+}
+fn unique<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
+    let one = iter.next()?;
+    iter.next().is_none().then_some(one)
+}
+fn scope(from: &Symbol, to: &Symbol) -> &'static str {
+    if from.file_path == to.file_path {
+        "file"
+    } else {
+        "module"
+    }
+}
+
+impl<'a> Index<'a> {
+    pub(super) fn failures(self) -> Vec<Diagnostic> {
+        self.budget_files.into_inner().into_iter().map(|path| Diagnostic {
+            code: "E_GO_SIGNATURE_BUDGET_EXCEEDED".into(),
+            severity: "warning".into(),
+            file_path: path.into(),
+            effect_scope: "file".into(),
+            effect_on_semantic_completeness: "Go signature evidence exceeded its work or key-size budget; inferred interface implementation calls omitted where signatures cannot be compared".into(),
+            detail: "Signature evidence expansion exceeded the bounded type-node or aggregate key-byte limit".into(),
+            ..Default::default()
+        }).collect()
+    }
+
+    pub(super) fn new(inv: &'a Inventory) -> Self {
+        let roots = modules::go_roots(inv);
+        let mut this = Self {
+            dispatch: Default::default(),
+            files: HashMap::new(),
+            names: HashMap::new(),
+            function_fields: HashMap::new(),
+            type_aliases: HashMap::new(),
+            signature_keys: Default::default(),
+            budget_files: Default::default(),
+            methods: HashMap::new(),
+            fields: HashMap::new(),
+            implementations: Default::default(),
+            packages: HashMap::new(),
+            modules: roots.values().copied().collect(),
+            imports: HashMap::new(),
+            pkg_vars: HashMap::new(),
+        };
+        for f in inv.files.iter().filter(|f| f.language == "Go") {
+            this.files.insert(&f.path, f);
+            let dir = directory(&f.path);
+            if !this.packages.contains_key(dir) {
+                if let Some(package) = modules::go_package(&roots, dir) {
+                    this.packages.insert(dir, package);
+                }
+            }
+            let source = String::from_utf8_lossy(&f.content);
+            this.imports.insert(&f.path, aliases(&source));
+            // Package-level var blocks have parentheses, while braces nest
+            // functions and literals. Strip comments and strings before counting.
+            let mut depth = 0isize;
+            for line in resolver::masked(&source).lines() {
+                if depth == 0 {
+                    if let Some(cap) =
+                        re!(r"(?-u)^\s*type\s+([A-Za-z_]\w*)\s*=\s*((?u:[^;]+))").captures(line)
+                    {
+                        let package = this.packages.get(dir).map_or(dir, String::as_str);
+                        let key = format!("{}.{}", package, &cap[1]);
+                        this.type_aliases
+                            .entry(key)
+                            .and_modify(|slot| *slot = None)
+                            .or_insert_with(|| Some((&f.path, cap[2].trim().to_owned())));
+                    }
+                    if let Some(cap) = re!(
+                        r"(?-u)^[ \t]*(?:var\s+)?([A-Za-z_]\w*)\s*=\s*&?([a-z]\w+)\.([A-Z]\w*)\s*\{"
+                    )
+                    .captures(line)
+                    {
+                        this.pkg_vars
+                            .entry(dir)
+                            .or_default()
+                            .insert(cap[1].to_owned(), (cap[2].to_owned(), cap[3].to_owned()));
+                    }
+                }
+                depth = (depth + line.matches('{').count() as isize
+                    - line.matches('}').count() as isize)
+                    .max(0);
+            }
+            for s in &f.symbols {
+                if matches!(s.kind.as_str(), "function" | "method") || is_type(s) {
+                    this.names.entry(&s.name).or_default().push(s);
+                }
+                if s.kind == "field" && s.signature.contains('(') {
+                    this.function_fields.entry(&s.name).or_default().push(s);
+                }
+                if !s.container_id.is_empty() {
+                    let members = match s.kind.as_str() {
+                        "method" => &mut this.methods,
+                        "field" => &mut this.fields,
+                        _ => continue,
+                    };
+                    let slot = members.entry(&s.container_id).or_default().entry(&s.name);
+                    slot.and_modify(|old| {
+                        if s.kind == "field" || old.bodyless && !s.bodyless {
+                            *old = s;
+                        }
+                    })
+                    .or_insert(s);
+                }
+            }
+        }
+        this
+    }
+    fn named(&self, name: &str) -> &[&'a Symbol] {
+        self.names.get(name).map_or(&[], Vec::as_slice)
+    }
+    fn method(&self, owner: &str, name: &str) -> Option<&'a Symbol> {
+        self.methods.get(owner)?.get(name).copied()
+    }
+    fn nearest(&self, site: &str, name: &str, method: &str) -> Option<&'a Symbol> {
+        self.named(name)
+            .iter()
+            .copied()
+            .filter(|s| is_type(s))
+            .min_by_key(|s| {
+                (
+                    !method.is_empty() && self.method(&s.id, method).is_none(),
+                    distance(&s.file_path, site),
+                )
+            })
+    }
+    fn qualified(&self, file: &str, alias: &str, name: &str) -> Option<&'a Symbol> {
+        let import = self.imports.get(file)?.get(alias);
+        unique(self.named(name).iter().copied().filter(|s| {
+            let dir = directory(&s.file_path);
+            is_type(s)
+                && match import {
+                    Some(_) => self.packages.get(dir) == import,
+                    None => dir.rsplit('/').next() == Some(alias),
+                }
+        }))
+    }
+    fn internal(&self, path: &str) -> bool {
+        let mut next = path;
+        while !next.is_empty() {
+            if self.modules.contains(next) {
+                return true;
+            }
+            next = directory(next);
+        }
+        false
+    }
+    fn direct(
+        &self,
+        f: &File,
+        from: Option<&Symbol>,
+        name: &str,
+        methods: bool,
+    ) -> Option<Relation> {
+        let id = from.map_or(&f.id, |s| &s.id);
+        let candidates = self.named(name).iter().copied().filter(|s| {
+            (methods || s.kind != "method")
+                && &s.id != id
+                && (!s.local
+                    || from.is_some_and(|p| {
+                        s.file_path == f.path && (p.start_line..=p.end_line).contains(&s.start_line)
+                    }))
+        });
+        let mut local = candidates.clone().filter(|s| s.file_path == f.path);
+        let mut relation = if let Some(mut best) = local.next() {
+            let line = from.map_or(0, |s| s.start_line);
+            let mut n = 1;
+            for other in local {
+                n += 1;
+                if other.start_line.abs_diff(line) < best.start_line.abs_diff(line) {
+                    best = other;
+                }
+            }
+            if n == 1 {
+                (
+                    best,
+                    0.92,
+                    "direct call expression resolved to same-file symbol".to_owned(),
+                    "file",
+                    "exact",
+                )
+            } else {
+                (
+                    best,
+                    0.62,
+                    format!("ambiguous same-file call: nearest candidate among {n} same-name declarations"),
+                    "file",
+                    "name_only",
+                )
+            }
+        } else if let Some(module) = self
+            .imports
+            .get(f.path.as_str())
+            .and_then(|imports| imports.get(name))
+        {
+            // An explicit import blocks unrelated workspace fallbacks.
+            let mut binding = imports::Binding::default();
+            binding.raw.push(module.clone());
+            if let Some(to) = unique(candidates.filter(|s| {
+                binding.matches(&f.path, &s.file_path)
+                    || (!s.file_path.ends_with("_test.go")
+                        && self.packages.get(directory(&s.file_path)) == Some(module))
+            })) {
+                (
+                    to,
+                    0.86,
+                    "direct call expression resolved through import path".into(),
+                    "module",
+                    "import_resolved",
+                )
+            } else {
+                if methods || module.starts_with('.') {
+                    return None;
+                }
+                return Some(external_call(
+                    from?,
+                    format!("external:symbol:{}.{}", module.trim_end_matches('/'), name),
+                    name,
+                ));
+            }
+        } else if let Some(to) = unique(
+            candidates
+                .clone()
+                .filter(|s| s.kind != "method" && directory(&s.file_path) == directory(&f.path)),
+        ) {
+            (
+                to,
+                0.8,
+                "direct call expression resolved to same-package symbol".into(),
+                "module",
+                "package",
+            )
+        } else {
+            (
+                unique(candidates)?,
+                0.68,
+                "direct call expression matched globally unique symbol name".into(),
+                "workspace",
+                "name_only",
+            )
+        };
+        let evidence = if let Some(s) = from {
+            Evidence::new("call_site", &f.path, s.start_line, s.end_line, name)
+        } else {
+            relation.1 = f64::min(relation.1, 0.8);
+            relation.2 = "top-level call expression resolved to symbol".into();
+            Evidence::new("top_level_call_site", &f.path, 0, 0, name)
+        };
+        let (to, confidence, reason, scope, resolution) = relation;
+        Some(Relation {
+            record_type: "relation",
+            from_id: id.clone(),
+            to_id: to.id.clone(),
+            kind: if is_type(to) { "CONSTRUCTS" } else { "CALLS" }.into(),
+            confidence,
+            reason,
+            relation_scope: scope.into(),
+            resolution: resolution.into(),
+            target_kind: "symbol".into(),
+            evidence: vec![evidence],
+            provenance: "EXTRACTED".into(),
+            ..Default::default()
+        })
+    }
+    pub(super) fn scan(
+        &self,
+        f: &File,
+        from: Option<&Symbol>,
+        block: &str,
+        _offset: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        if from.is_some_and(is_type) {
+            return;
+        }
+        let masked = resolver::masked(block);
+        for name in resolver::scan_names(&masked, false, false, true)
+            .keys()
+            .copied()
+        {
+            if from.is_some_and(|s| {
+                s.name == name
+                    || f.symbols
+                        .iter()
+                        .any(|c| c.name == name && c.container_id == s.id)
+            }) {
+                continue;
+            }
+            if let Some(r) = self.direct(f, from, name, false) {
+                emit(r);
+            }
+        }
+        if let Some(s) = from {
+            let names: BTreeSet<_> = re!(r"(?-u)\b(?:go|await)\s+([A-Za-z_]\w*)\s*\(")
+                .captures_iter(&masked)
+                .map(|cap| cap.get(1).unwrap().as_str())
+                .collect();
+            for name in names {
+                if s.name == name {
+                    continue;
+                }
+                if let Some(mut r) = self
+                    .direct(f, from, name, false)
+                    .filter(|r| r.kind == "CALLS" && r.target_kind == "symbol")
+                {
+                    r.kind = "ASYNC_CALLS".into();
+                    r.confidence = r.confidence.min(0.85);
+                    r.reason = "async call site resolved to symbol".into();
+                    r.evidence[0].kind = "async_call_site".into();
+                    emit(r);
+                }
+            }
+        }
+    }
+    pub(super) fn targets(&self, from: &Symbol, name: &str) -> Vec<Relation> {
+        self.files
+            .get(from.file_path.as_str())
+            .and_then(|f| self.direct(f, Some(from), name, true))
+            .into_iter()
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

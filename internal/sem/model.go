@@ -46,11 +46,18 @@ type Entity struct {
 	// name. Private, like the other parse metadata, so the frozen schema and the
 	// compound-v1 IDs are unchanged.
 	cLinkage bool
+	vue      *vueDeclaration
 	// sourceStartByte/sourceEndByte are the exact tree-sitter declaration range.
 	// They are internal parse metadata: public schema and stable symbol identity
 	// intentionally remain line based. A zero start is valid when end > start.
 	sourceStartByte int
 	sourceEndByte   int
+	// Enclosing lexical block of a nested JS/TS declaration. The symbol
+	// container alone cannot distinguish siblings in different blocks.
+	jsBlock jsBlockScope
+	// Byte offset of a direct JS object method’s variable declarator.
+	// The declaration keyword precedes the binding, so zero means absent.
+	jsObjectOwner uint32
 	// nameLine is the 1-based line of the token that NAMES the declaration in the parse tree (the
 	// grammar's `name` field, or the identifier leaf spelled like the name outside comments,
 	// literals and annotations), 0 when the extractor had no parse node for it. It is what renderers
@@ -58,6 +65,11 @@ type Entity struct {
 	// comment, a raw string or a type spelled like the name is never the name node. Private parse
 	// metadata, like the byte range, so the frozen schema is unchanged.
 	nameLine int
+	// declarationLine is the 1-based first line of the declaration node itself when StartLine was
+	// moved up to a wrapper around it (a Python decorator, a C++ template head; see
+	// extendEntityToDeclarationWrapper), 0 otherwise. The relation scans start reading here, so
+	// a wrapper changes the symbol's span but none of its relations. Private parse metadata.
+	declarationLine int
 	// parameterNames holds JS/TS parameter identifiers read from the
 	// declaration's formal_parameters AST node (internal parse metadata, like
 	// the byte range). Signature-string parsing cannot recover these reliably:

@@ -4,7 +4,8 @@ Status: Accepted. [ADR 0003](0003-working-tree-search-snapshot-cache.md)
 temporarily replaced this document's "working-tree mode stays uncached"
 consequence for the search snapshot cache;
 [ADR 0004](0004-working-tree-cache-security-boundary.md) (2026-08-21) restores
-that bypass. The committed-tree key-totality decision below is unchanged.
+that bypass. [ADR 0005](0005-verified-working-tree-reuse.md) allows verified
+working-tree queries to use committed readers. The key decision is unchanged.
 Date: 2026-07-28
 
 ## Context

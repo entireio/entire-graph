@@ -27,13 +27,15 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	}
 	fmt.Fprint(out, "\n\nSummary:\n")
 
-	var callers, tests, mentions, callees, flows []impactEntry
+	var callers, tests, support, mentions, callees, flows []impactEntry
 	seen := map[string]bool{}
 	for _, entry := range response.Callers.Entries {
 		switch {
 		case entry.Detail == impactMentionDetail:
 			mentions = append(mentions, entry)
-		case isConventionalTestPath(entry.Endpoint.FilePath):
+		case entry.Endpoint.TestSupport:
+			support = append(support, entry)
+		case endpointIsTest(entry.Endpoint):
 			tests = append(tests, entry)
 		default:
 			callers = append(callers, entry)
@@ -74,6 +76,9 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 		// External endpoints do not establish whether a dependency is stdlib.
 		fmt.Fprintf(out, "- %d external callee%s (--format json for names)\n", external, pluralSuffix(external))
 	}
+	if len(support) > 0 {
+		fmt.Fprintf(out, "- %d test helper%s\n", len(support), pluralSuffix(len(support)))
+	}
 	if len(mentions) > 0 {
 		fmt.Fprintf(out, "- %d documentation mention%s\n", len(mentions), pluralSuffix(len(mentions)))
 	}
@@ -83,6 +88,9 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	// Beside the caller counts it qualifies, and above every section, so the bounded
 	// renderer's section caps and hard cut reach it last. See value_refs.go.
 	if note := valueReferenceNote(response.Warnings, focus.Name); note != "" {
+		fmt.Fprintf(out, "- %s\n", note)
+	}
+	if note := inventoryMentionNote(response.Warnings); note != "" {
 		fmt.Fprintf(out, "- %s\n", note)
 	}
 	// Same reason as the note above: it qualifies the counts beside them and sits
@@ -121,6 +129,7 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	}
 	section(fmt.Sprintf("Callers (%d) — may break if behavior changes", len(callers)), callers, len(callers), false)
 	section(fmt.Sprintf("Tests (%d) — run these after editing", len(tests)), tests, len(tests), false)
+	section(fmt.Sprintf("Test helpers (%d) — test code, not tests to run", len(support)), support, len(support), false)
 	section(fmt.Sprintf("Documentation mentions (%d)", len(mentions)), mentions, len(mentions), false)
 	// A response decoded from capped JSON may lack rows needed to classify its
 	// totals. Disclose those omissions instead of guessing their categories.

@@ -5,10 +5,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -56,14 +61,49 @@ import (
 // W_COCHANGE_HISTORY_UNAVAILABLE. The sidecar sits beside the entry under this
 // version's directory, so the bump orphans stale stores as well.
 // v29 retires body-laden Julia signatures and module DATA_FLOWS edges.
-const searchSnapshotCacheVersion = "search-snapshot-v29-" + IdentityRevision
+// v30 retires headers that report valid Go the bundled grammar cannot fully
+// parse as an E_PARSE_ERROR partial failure instead of a W_GO_GRAMMAR_GAP warning.
+// v31 retires entries built from an ignore file whose first bytes are a UTF-8
+// byte-order mark. That mark used to stay attached to the first pattern, which
+// then matched nothing, so such an entry holds files the repository asked to
+// exclude. The ignore file's own bytes are in the key and they have not
+// changed -- only what they mean has -- so nothing else would stop this build
+// serving one.
+// v32 retires DATA_FLOWS edges with evidence from only the first producer.
+// v33 and v35–v47 are skipped here to avoid reusing cache keys from
+// parallel development branches with different parser changes.
+// v34 retires Kotlin separator errors and missing Python calls and Go value references.
+// v48 retires incomplete TypeScript import and call targets.
+// v49 retires entries predating Go method-set and receiver resolution.
+// v50 retains JS lexical blocks for selective derivation and resolves default re-exports.
+// v51 includes JSX and TSX component render calls.
+// v52 retires incomplete Vue script ownership, symbols and calls.
+// v53 retires incomplete Vue store declarations and member targets.
+// v54 adds Vue template calls and events.
+// v55 retires snapshots with missing or incorrect Jest and Vitest TESTS edges.
+// v56 retires false calls to shadowed JavaScript and TypeScript imports.
+// v57 includes corrected Go dispatch paths and the TESTS feature in the header.
+// v58 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules,
+// marks every function in such a module as a test or test support, and limits
+// an inner #![cfg(test)] in an inline module to that module.
+const searchSnapshotCacheVersion = "search-snapshot-v58-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`
 	End   int `json:"end"`
 }
 
+type cachedCPPSymbol struct {
+	Linkage    bool     `json:"linkage"`
+	Owners     []string `json:"owners"`
+	Definition string   `json:"definition"`
+}
+
 type cachedSearchSnapshot struct {
+	// Older entries without parser provenance remain usable for clean hits.
+	ParseMetadata   bool                       `json:"parse_metadata,omitempty"`
+	CPP             map[string]cachedCPPSymbol `json:"cpp,omitempty"`
+	indexSpool      *indexSpool
 	CacheVersion    string  `json:"cache_version"`
 	ProviderVersion string  `json:"provider_version"`
 	Commit          string  `json:"commit"`
@@ -79,11 +119,15 @@ type cachedSearchSnapshot struct {
 	// intentionally absent from the public wire format, but relation resolution
 	// consumes them. Preserve those internal fields so a complete preindex can
 	// derive an exact selective view without reparsing source files.
-	FileLines                    map[string]int                   `json:"file_lines,omitempty"`
-	LocalSymbolIDs               []string                         `json:"local_symbol_ids,omitempty"`
-	SymbolByteRanges             map[string]cachedSymbolByteRange `json:"symbol_byte_ranges,omitempty"`
-	SymbolParameterNames         map[string][]string              `json:"symbol_parameter_names,omitempty"`
-	SymbolParameterNamesKnownIDs []string                         `json:"symbol_parameter_names_known_ids,omitempty"`
+	FileLines        map[string]int                   `json:"file_lines,omitempty"`
+	LocalSymbolIDs   []string                         `json:"local_symbol_ids,omitempty"`
+	SymbolByteRanges map[string]cachedSymbolByteRange `json:"symbol_byte_ranges,omitempty"`
+	// A nested declaration may be visible in only part of its container.
+	// Replaying a selective search needs the same lexical range as a cold scan.
+	SymbolJSBlocks               map[string][2]uint32 `json:"symbol_js_blocks,omitempty"`
+	SymbolJSObjectOwners         map[string]uint32    `json:"symbol_js_object_owners,omitempty"`
+	SymbolParameterNames         map[string][]string  `json:"symbol_parameter_names,omitempty"`
+	SymbolParameterNamesKnownIDs []string             `json:"symbol_parameter_names_known_ids,omitempty"`
 	// Signature types travel with the same reasoning as parameter names: they
 	// are AST metadata the type passes consume, so a cache hit must reproduce
 	// them or a cached run would fall back to the signature-string split and
@@ -99,6 +143,11 @@ type cachedSearchSnapshot struct {
 	// token, which search copies to SearchResult.SymbolNameLine. Without it a warm cache would
 	// answer with the text heuristic where a cold run anchors on the parse tree.
 	SymbolNameLines map[string]int `json:"symbol_name_lines,omitempty"`
+	// SymbolDeclarationLines carries SymbolRecord.declarationLine, the declaration's own first
+	// line for a symbol whose StartLine covers a Python decorator or a C++ template head. The type
+	// card renders a declaration from that line; without it a warm cache would render the
+	// decorator instead and drop an entry a cold run shows.
+	SymbolDeclarationLines map[string]int `json:"symbol_declaration_lines,omitempty"`
 	// DerivedFrom is the generation of the complete entry this selective view was
 	// derived from, empty on a complete entry. Removing the derived directory
 	// cannot stop a derivation that read the OUTGOING complete snapshot before
@@ -113,23 +162,11 @@ type cachedSearchSnapshot struct {
 	// loader re-checks it before restamping Header.RepoRoot for another checkout,
 	// so a root is only ever rewritten between two checkouts of the same scope.
 	RepoScope string `json:"repo_scope,omitempty"`
-	// UnmergedDataFlowEdges carries ProviderSnapshot.unmergedDataFlowEdges as
-	// sorted [from, to] pairs, so a view derived from a cached snapshot discloses
-	// the unmerged DATA_FLOWS edges it retains exactly as one derived in memory.
-	UnmergedDataFlowEdges [][2]string `json:"unmerged_data_flow_edges,omitempty"`
 }
 
 type cachedSignatureTypes struct {
 	Params  string `json:"params,omitempty"`
 	Returns string `json:"returns,omitempty"`
-}
-
-// worktreeSnapshotCacheable deliberately rejects every working-tree snapshot.
-// A cleanliness comparison cannot pin Git's listing, info/exclude, nested
-// ignore files, and filesystem content to one atomic view; A→B→A changes can
-// therefore evade any pre/post recheck and poison a persistent entry.
-func worktreeSnapshotCacheable(_ context.Context, _ string, options ProviderSnapshotOptions) bool {
-	return !options.Worktree
 }
 
 // loadOrBuildSearchGraphSnapshot preserves the exact candidate-file scope even
@@ -139,7 +176,7 @@ func worktreeSnapshotCacheable(_ context.Context, _ string, options ProviderSnap
 //
 // It used to consult loadCachedCompleteSearchSnapshot here first. That shortcut is
 // gone: the shared loader now performs the same derivation itself, under the same
-// worktree-cleanliness gate, so a second entry point could only reintroduce the
+// committed-reader check, so a second entry point could only reintroduce the
 // divergence between a warm and a cold result set that confinement removed.
 func loadOrBuildSearchGraphSnapshot(
 	ctx context.Context,
@@ -169,6 +206,9 @@ type preloadedCompleteSnapshot struct {
 	snapshot        ProviderSnapshot
 	generation      string
 	generationKnown bool
+	// Only query may defer materializing the records until preselection.
+	// When set, snapshot contains the full header, files and fresh history.
+	store *searchSelectionStore
 }
 
 func loadCachedCompleteSearchSnapshot(
@@ -195,6 +235,15 @@ func loadCachedCompleteSearchSnapshotBinding(
 	options ProviderSnapshotOptions,
 	cacheDir string,
 ) (preloadedCompleteSnapshot, bool, error) {
+	return loadSearchPreindex(ctx, repo, providerVersion, options, cacheDir, false)
+}
+
+// loadSearchPreindex may pin an immutable store for a selective query. The
+// caller closes it even on a no-hit query or a subsequent identity change.
+func loadSearchPreindex(
+	ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions,
+	cacheDir string, deferRecords bool,
+) (preloadedCompleteSnapshot, bool, error) {
 	if cacheDir == "" {
 		return preloadedCompleteSnapshot{}, false, nil
 	}
@@ -202,7 +251,7 @@ func loadCachedCompleteSearchSnapshotBinding(
 	if err != nil {
 		return preloadedCompleteSnapshot{}, false, err
 	}
-	if !worktreeSnapshotCacheable(ctx, absRepo, options) {
+	if options.Worktree {
 		return preloadedCompleteSnapshot{}, false, nil
 	}
 	capturedOptions, captureErr := ensureProviderCachePolicy(absRepo, options)
@@ -236,6 +285,13 @@ func loadCachedCompleteSearchSnapshotBinding(
 	fullEntry, entryErr := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, fullKey)
 	if entryErr != nil {
 		return preloadedCompleteSnapshot{}, false, entryErr
+	}
+	if deferRecords && generationErr == nil && searchStoreEnabled() {
+		if preload, ok := openSearchSelectionStore(ctx, fullEntry, absRepo, commit, repositoryKey, providerVersion, tree, fullOptions); ok {
+			preload.generation = generation
+			preload.generationKnown = true
+			return preload, true, nil
+		}
 	}
 	cached, ok := loadCachedSearchSnapshot(fullEntry, absRepo, commit, repositoryKey, providerVersion, tree, fullOptions, ctx)
 	if !ok {
@@ -280,6 +336,40 @@ func loadOrBuildSearchSnapshotPersisting(
 	preloadedFull *preloadedCompleteSnapshot,
 	persistBuilt bool,
 ) (ProviderSnapshot, bool, error) {
+	// A caller that brought its own note (preindex) reports the damage itself,
+	// once it has persisted the entry it rebuilt.
+	if options.cacheDamage != nil {
+		return loadOrBuildSearchSnapshotNoting(ctx, repo, providerVersion, options, cacheDir, disableCache, preloadedFull, persistBuilt)
+	}
+	note := &cacheDamageNote{}
+	options.cacheDamage = note
+	snapshot, hit, err := loadOrBuildSearchSnapshotNoting(ctx, repo, providerVersion, options, cacheDir, disableCache, preloadedFull, persistBuilt)
+	if err == nil && !hit {
+		// Added after any store above, so the warning describes this call and
+		// is never persisted with the entry it explains.
+		snapshot = note.annotate(snapshot)
+	}
+	return snapshot, hit, err
+}
+
+// loadOrBuildSearchSnapshotNoting is loadOrBuildSearchSnapshotPersisting with
+// options.cacheDamage set: every cache read records an entry it found present
+// but unreadable there, and the caller annotates the snapshot it rebuilt.
+func loadOrBuildSearchSnapshotNoting(
+	ctx context.Context,
+	repo, providerVersion string,
+	options ProviderSnapshotOptions,
+	cacheDir string,
+	disableCache bool,
+	preloadedFull *preloadedCompleteSnapshot,
+	persistBuilt bool,
+) (ProviderSnapshot, bool, error) {
+	// A query may spool only a complete build published under the lock.
+	// Keep every uncached path and cache read on its ordinary full loader.
+	var querySpool *indexSpool
+	if persistBuilt {
+		querySpool, options.indexSpool = options.indexSpool, nil
+	}
 	if options.Profile == "" {
 		options.Profile = ProfileFull
 	}
@@ -300,7 +390,7 @@ func loadOrBuildSearchSnapshotPersisting(
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
-	if !worktreeSnapshotCacheable(ctx, absRepo, options) {
+	if options.Worktree {
 		return uncached()
 	}
 	capturedOptions, captureErr := ensureProviderCachePolicy(absRepo, options)
@@ -316,6 +406,9 @@ func loadOrBuildSearchSnapshotPersisting(
 	if headErr != nil {
 		return uncached()
 	}
+	// Every uncached route has returned by now, so this query really uses the
+	// cache: record that, and reclaim older version directories nothing uses.
+	noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
 	repositoryKey := repoKey(ctx, absRepo)
 	// A selective snapshot is DERIVED from the complete one for the same tree, so
 	// it is addressed beneath the complete entry rather than beside it. That is
@@ -378,9 +471,14 @@ func loadOrBuildSearchSnapshotPersisting(
 	// selective search without rebuilding the same tree for every query. Keep
 	// the selected file/symbol scope; relation resolution uses the complete graph
 	// and may omit guesses from a selection-only build, as documented below.
+	//
+	// completeStoreErr is the sidecar error of a complete build below that
+	// published its entry. It must reach the snapshot this call finally serves
+	// even when that is not the one derived from the build.
+	var completeStoreErr error
 	if len(options.OnlyFiles) > 0 {
-		deriveFromFull := func(full ProviderSnapshot) (ProviderSnapshot, bool) {
-			selective, deriveErr := selectiveSearchSnapshotFromFull(ctx, absRepo, providerVersion, options, full)
+		deriveFromFull := func(full ProviderSnapshot, store *searchSelectionStore) (ProviderSnapshot, bool) {
+			selective, deriveErr := deriveSelectiveSearchSnapshot(ctx, absRepo, providerVersion, options, full, store)
 			if deriveErr != nil {
 				// Provenance or internal-metadata mismatches make this complete
 				// snapshot unsuitable for derivation. Fall through instead of
@@ -416,7 +514,7 @@ func loadOrBuildSearchSnapshotPersisting(
 		// falling through costs a decode and keeps the guarantee.
 		if generationKnown && preloadedFull != nil &&
 			preloadedFull.generationKnown && preloadedFull.generation == derivedFrom {
-			if selective, ok := deriveFromFull(preloadedFull.snapshot); ok {
+			if selective, ok := deriveFromFull(preloadedFull.snapshot, preloadedFull.store); ok {
 				return selective, true, nil
 			}
 		}
@@ -425,7 +523,7 @@ func loadOrBuildSearchSnapshotPersisting(
 			return ProviderSnapshot{}, false, entryErr
 		}
 		if cached, ok := loadCachedSearchSnapshot(fullEntry, absRepo, commit, repositoryKey, providerVersion, tree, completeOptions, ctx); ok {
-			if selective, ok := deriveFromFull(cached.Snapshot); ok {
+			if selective, ok := deriveFromFull(cached.Snapshot, nil); ok {
 				return selective, true, nil
 			}
 		}
@@ -460,7 +558,7 @@ func loadOrBuildSearchSnapshotPersisting(
 				}
 				defer lock.release()
 				if cached, ok := loadCachedSearchSnapshot(fullEntry, absRepo, commit, repositoryKey, providerVersion, tree, completeOptions, ctx); ok {
-					if selective, ok := deriveFromFull(cached.Snapshot); ok {
+					if selective, ok := deriveFromFull(cached.Snapshot, nil); ok {
 						return selective, true, true, nil
 					}
 				}
@@ -474,9 +572,16 @@ func loadOrBuildSearchSnapshotPersisting(
 				if buildErr == nil && validateBuiltSearchSnapshot(full, repositoryKey, providerVersion, tree, completeOptions) == nil {
 					full.Header.Commit = commit
 					// Best effort, like every query-time store: an unwritable cache
-					// still serves this query from the snapshot in memory.
-					_ = writeSearchSnapshotAndStore(ctx, fullEntry, newCachedSearchSnapshot(providerVersion, commit, tree, completeOptions, full, ctx))
-					if selective, ok := deriveFromFull(full); ok {
+					// still serves this query from the snapshot in memory. A sidecar
+					// failure rides on the complete header, which is the header
+					// the query reports (onCompleteDerivation); when the derivation
+					// fails, the fallback below carries it instead.
+					completeStoreErr, _ = writeSearchSnapshotAndStore(ctx, fullEntry, newCachedSearchSnapshot(providerVersion, commit, tree, completeOptions, full, ctx))
+					full = withSearchStoreUnavailable(full, completeStoreErr)
+					// The query reports the complete header (onCompleteDerivation),
+					// so a rebuild of a damaged complete entry is said there too.
+					full = options.cacheDamage.annotate(full)
+					if selective, ok := deriveFromFull(full, nil); ok {
 						return selective, false, true, nil
 					}
 				}
@@ -492,7 +597,7 @@ func loadOrBuildSearchSnapshotPersisting(
 	// lock (above for a selective view, below for a complete one). Building the
 	// selection itself would parse every file the uncapped grep matched.
 	if options.coldComplete.required && (len(options.OnlyFiles) > 0 || !persistBuilt || !generationKnown) {
-		return ProviderSnapshot{}, false, errColdCompleteUnavailable
+		return ProviderSnapshot{}, false, refuseColdComplete(completeStoreErr)
 	}
 	// A complete query that missed builds exactly the artifact a concurrent cold
 	// query on the same tree is building, so it takes the same lock and re-checks
@@ -510,8 +615,18 @@ func loadOrBuildSearchSnapshotPersisting(
 		if beforeColdCompleteBuild != nil {
 			beforeColdCompleteBuild()
 		}
+		if querySpool != nil {
+			querySpool.entry = entry
+			options.indexSpool = querySpool
+		}
 	}
 	snapshot, err := BuildProviderSnapshotWithOptions(ctx, repo, providerVersion, options)
+	if err != nil && querySpool.active() && querySpool.scratchFailed && ctx.Err() == nil {
+		// A scratch write failure must not make an optional cache mandatory.
+		querySpool.close()
+		options.indexSpool = nil
+		snapshot, err = BuildProviderSnapshotWithOptions(ctx, repo, providerVersion, options)
+	}
 	if err != nil {
 		if options.coldComplete.required && ctx.Err() == nil {
 			return ProviderSnapshot{}, false, errColdCompleteUnavailable
@@ -535,9 +650,32 @@ func loadOrBuildSearchSnapshotPersisting(
 	// Cache persistence is best effort. Retrieval correctness never depends on
 	// a writable cache directory.
 	if generationKnown && persistBuilt {
-		_ = writeSearchSnapshot(entry, newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom, options, snapshot, ctx))
+		cache := newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom, options, snapshot, ctx)
+		if len(options.OnlyFiles) == 0 {
+			// A complete entry gets its sidecar here too, as on the cold-query
+			// path above: this is where a cold lookup (`def`, `neighbors`,
+			// `impact`, `explain` with --head) persists, and without the
+			// sidecar the NEXT lookup on this tree would pay the full gz decode
+			// instead of reading the store. A sidecar failure is surfaced on
+			// the snapshot this call returns; the gz entry stays best effort.
+			storeErr, _ := writeSearchSnapshotAndStore(ctx, entry, cache)
+			if querySpool.active() {
+				snapshot, err = cache.querySnapshot(ctx)
+				if err != nil {
+					if ctx.Err() != nil {
+						return ProviderSnapshot{}, false, ctx.Err()
+					}
+					return ProviderSnapshot{}, false, errLazySearchGraph
+				}
+			}
+			snapshot = withSearchStoreUnavailable(snapshot, storeErr)
+		} else {
+			_ = writeSearchSnapshot(entry, cache)
+		}
 	}
-	return snapshot, false, nil
+	// A selective build that fell through from a complete build which
+	// published its entry but could not serve this selection.
+	return withSearchStoreUnavailable(snapshot, completeStoreErr), false, nil
 }
 
 // coldCompleteSnapshotMaxFiles is the largest repository, in source files after
@@ -576,6 +714,23 @@ func completeSnapshotAffordableOnColdQuery(ctx context.Context, absRepo string, 
 // not validate. The search then selects again with the bounded content scan, so
 // the fallback builds exactly what it built before the warm route existed.
 var errColdCompleteUnavailable = errors.New("no complete snapshot for a cold-complete selection")
+
+// coldCompleteRefusal is errColdCompleteUnavailable from a complete build that
+// published its entry but whose sqlite sidecar could not be written. The search
+// retries the selection, and that retry reports storeErr: nothing else will,
+// since the retry finds the published entry and writes no sidecar itself.
+type coldCompleteRefusal struct{ storeErr error }
+
+func (r coldCompleteRefusal) Error() string { return errColdCompleteUnavailable.Error() }
+func (r coldCompleteRefusal) Unwrap() error { return errColdCompleteUnavailable }
+
+// refuseColdComplete is errColdCompleteUnavailable, carrying storeErr when there is one.
+func refuseColdComplete(storeErr error) error {
+	if storeErr == nil {
+		return errColdCompleteUnavailable
+	}
+	return coldCompleteRefusal{storeErr: storeErr}
+}
 
 // coldCompleteSnapshotFits is the corpus-size bound on the cold-complete build. Cold
 // preselection asks it too, so it takes the warm route only where that build can follow.
@@ -649,16 +804,36 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if err != nil {
 		return ProviderSnapshot{}, false, fmt.Errorf("resolve committed HEAD for preindex: %w", err)
 	}
+	// A forced rebuild skips the query pipeline, which is where a use is
+	// otherwise noted; noting it here covers both, and the second is a no-op.
+	noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
 	repositoryKey := repoKey(ctx, absRepo)
+	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
+	if err != nil {
+		return ProviderSnapshot{}, false, err
+	}
+	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
+	if err != nil {
+		return ProviderSnapshot{}, false, err
+	}
+	if options.indexSpool != nil {
+		options.indexSpool.entry = entry
+	}
 	var snapshot ProviderSnapshot
 	var cacheHit bool
+	// The load below writes nothing (persistBuilt is false), so a digest it
+	// hashes while checking the store sidecar still describes the entry when
+	// the hit's sidecar repair checks it again.
+	hitCtx := withEntryDigestMemo(ctx)
+	damage := &cacheDamageNote{}
 	if options.ForceRebuild {
 		// --force: rebuild from HEAD regardless of any cached entry. The fresh
 		// snapshot overwrites that entry below so later queries serve it.
 		snapshot, err = BuildProviderSnapshotWithOptions(ctx, absRepo, providerVersion, options)
 	} else {
+		options.cacheDamage = damage
 		// The complete entry is persisted below, verified, rather than best effort here.
-		snapshot, cacheHit, err = loadOrBuildSearchSnapshotPersisting(ctx, absRepo, providerVersion, options, cacheDir, false, nil, false)
+		snapshot, cacheHit, err = loadOrBuildSearchSnapshotPersisting(hitCtx, absRepo, providerVersion, options, cacheDir, false, nil, false)
 	}
 	if err != nil {
 		return ProviderSnapshot{}, false, err
@@ -673,24 +848,31 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	// command promises a durable artifact: persist it here with any error
 	// surfaced, then prove the entry a later query will open holds exactly those
 	// bytes.
-	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
-	if err != nil {
-		return ProviderSnapshot{}, false, err
-	}
-	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
-	if err != nil {
-		return ProviderSnapshot{}, false, err
-	}
 	if cacheHit {
 		// A hit is returned only after the persisted entry has been fully decoded
 		// and validated, so reading the same artifact again cannot strengthen the
 		// durability guarantee. The store sidecar, though, may be missing when
-		// the entry was persisted by a run without the store flag; the explicit
+		// the entry was persisted by a run with the store disabled; the explicit
 		// prebuild is the documented remedy for that, so it repairs the sidecar
-		// rather than no-op on the hit. Surfaced, not best effort: the operator
-		// asked for the store and would otherwise retry forever.
-		if err := repairSearchStoreSidecarForEntry(ctx, entry); err != nil {
-			return ProviderSnapshot{}, false, fmt.Errorf("build store sidecar for cached preindex entry: %w", err)
+		// rather than no-op on the hit.
+		//
+		// A repair failure does not fail the index: the sidecar is on by
+		// default, so an operator who never asked for it must not see `index`
+		// start failing on, say, a full disk. The complete entry is durable and
+		// every lookup falls back to it. The failure is surfaced as a header
+		// warning instead, never dropped.
+		if err := repairSearchStoreSidecarForEntry(hitCtx, entry, tree, absRepo, repositoryKey); err != nil {
+			if ctx.Err() != nil {
+				return ProviderSnapshot{}, false, ctx.Err()
+			}
+			snapshot = withSearchStoreUnavailable(snapshot, err)
+		}
+		// The counts file holds what this run reports. It may be missing (an entry from an
+		// earlier build) or differ: the key covers the tree, but a full-profile hit recomputes
+		// Stats.Relations from this commit's history. Best effort, like every counts write.
+		stats := snapshot.Header.Stats
+		if symbols, relations, ok := readSearchSnapshotCounts(entry); !ok || symbols != stats.Symbols || relations != stats.Relations {
+			_ = writeSearchSnapshotCounts(entry, cachedSearchSnapshot{Snapshot: snapshot})
 		}
 		return snapshot, true, nil
 	}
@@ -699,10 +881,23 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// serves, not whatever HEAD happened to be mid-build on a same-tree race.
 		snapshot.Header.Commit = commit
 	}
+	if partialFailuresRunDependent(snapshot.Header.PartialFailures) {
+		// The durable artifact `index` promises is this tree's answer, and a
+		// parse timeout is not part of it. Report the snapshot as built, leave
+		// any earlier entry in place, and say why nothing was stored.
+		return damage.annotate(withSnapshotNotCached(snapshot)), false, nil
+	}
 	cache := newCachedSearchSnapshot(providerVersion, commit, tree, options, snapshot, ctx)
-	if err := persistVerifiedSearchSnapshot(ctx, entry, cache, readPersistedDigest); err != nil {
+	storeErr, err := persistVerifiedSearchSnapshot(ctx, entry, cache, readPersistedDigest)
+	if err != nil {
 		return ProviderSnapshot{}, false, fmt.Errorf("persist preindex snapshot: %w", err)
 	}
+	if storeErr != nil && ctx.Err() != nil {
+		return ProviderSnapshot{}, false, ctx.Err()
+	}
+	// A sidecar that could not be written does not fail the index, for the
+	// reason given on the hit path above; it is a header warning instead.
+	snapshot = damage.annotate(withSearchStoreUnavailable(snapshot, storeErr))
 	if options.ForceRebuild {
 		// Refreshing the complete entry is not what --force promises. A selective
 		// search is served from its OWN entry before the complete one is ever
@@ -750,15 +945,15 @@ func persistVerifiedSearchSnapshot(
 	entry cacheEntry,
 	cache cachedSearchSnapshot,
 	readPersistedDigest func(cacheEntry) (cacheDigest, error),
-) error {
+) (storeErr, err error) {
 	if err := refuseTruncatedSnapshot(cache); err != nil {
-		return err
+		return nil, err
 	}
 	var verifyErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		written, err := entry.writeDigest("snapshot", cache)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		stored, err := readPersistedDigest(entry)
 		switch {
@@ -767,13 +962,16 @@ func persistVerifiedSearchSnapshot(
 		case stored != written:
 			verifyErr = errors.New("persisted entry does not match the bytes written")
 		default:
+			// The entry landed and verified, so its counts may describe it now
+			// (writeSearchSnapshotCounts); best effort.
+			_ = writeSearchSnapshotCounts(entry, cache)
 			// The explicit prebuild is exactly where a reader expects the
-			// sidecar to exist; best effort, like writeSearchSnapshot's.
-			_ = writeSearchStoreSidecar(ctx, entry, written.String(), &cache)
-			return nil
+			// sidecar to exist. Its failure does not fail the persist, as in
+			// writeSearchSnapshotAndStore; it is returned as storeErr.
+			return writeSearchStoreSidecar(ctx, entry, written.String(), &cache), nil
 		}
 	}
-	return verifyErr
+	return nil, verifyErr
 }
 
 // validateBuiltSearchSnapshot closes the transaction between cache keying and
@@ -810,26 +1008,23 @@ func newCachedSearchSnapshot(providerVersion, commit, tree string, options Provi
 }
 
 func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom string, options ProviderSnapshotOptions, snapshot ProviderSnapshot, contexts ...context.Context) cachedSearchSnapshot {
-	cache := cachedSearchSnapshot{
-		DerivedFrom:     derivedFrom,
-		CacheVersion:    searchSnapshotCacheVersion,
-		ProviderVersion: providerVersion,
-		Commit:          commit,
-		Tree:            tree,
-		Profile:         options.Profile,
-		MaxParseBytes:   options.MaxParseBytes,
-		Worktree:        options.Worktree,
-		RepoScope:       cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...),
-		Snapshot:        snapshot,
+	var cache cachedSearchSnapshot
+	if options.indexSpool.active() {
+		// The spooled symbols have already contributed all private fields.
+		cache = options.indexSpool.meta
+		cache.indexSpool = options.indexSpool
 	}
-	for key := range snapshot.unmergedDataFlowEdges {
-		fromID, toID, _ := strings.Cut(key, "\x00")
-		cache.UnmergedDataFlowEdges = append(cache.UnmergedDataFlowEdges, [2]string{fromID, toID})
-	}
-	sort.Slice(cache.UnmergedDataFlowEdges, func(i, j int) bool {
-		left, right := cache.UnmergedDataFlowEdges[i], cache.UnmergedDataFlowEdges[j]
-		return left[0] < right[0] || (left[0] == right[0] && left[1] < right[1])
-	})
+	cache.ParseMetadata = len(options.OnlyFiles) == 0 && !options.Worktree
+	cache.DerivedFrom = derivedFrom
+	cache.CacheVersion = searchSnapshotCacheVersion
+	cache.ProviderVersion = providerVersion
+	cache.Commit = commit
+	cache.Tree = tree
+	cache.Profile = options.Profile
+	cache.MaxParseBytes = options.MaxParseBytes
+	cache.Worktree = options.Worktree
+	cache.RepoScope = cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...)
+	cache.Snapshot = snapshot
 	for _, file := range snapshot.Files {
 		if file.Lines == 0 {
 			continue
@@ -840,56 +1035,84 @@ func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom stri
 		cache.FileLines[file.ID] = file.Lines
 	}
 	for _, symbol := range snapshot.Symbols {
-		if symbol.Local {
-			cache.LocalSymbolIDs = append(cache.LocalSymbolIDs, symbol.ID)
-		}
-		if symbol.bodyless {
-			cache.BodylessSymbolIDs = append(cache.BodylessSymbolIDs, symbol.ID)
-		}
-		if symbol.nameLine > 0 {
-			if cache.SymbolNameLines == nil {
-				cache.SymbolNameLines = make(map[string]int)
-			}
-			cache.SymbolNameLines[symbol.ID] = symbol.nameLine
-		}
-		if symbol.sourceEndByte > symbol.sourceStartByte {
-			if cache.SymbolByteRanges == nil {
-				cache.SymbolByteRanges = make(map[string]cachedSymbolByteRange)
-			}
-			cache.SymbolByteRanges[symbol.ID] = cachedSymbolByteRange{
-				Start: symbol.sourceStartByte,
-				End:   symbol.sourceEndByte,
-			}
-		}
-		if symbol.parameterNamesKnown {
-			cache.SymbolParameterNamesKnownIDs = append(cache.SymbolParameterNamesKnownIDs, symbol.ID)
-		}
-		if symbol.signatureTypesKnown {
-			if cache.SymbolSignatureTypes == nil {
-				cache.SymbolSignatureTypes = make(map[string]cachedSignatureTypes)
-			}
-			cache.SymbolSignatureTypes[symbol.ID] = cachedSignatureTypes{
-				Params:  symbol.paramTypeText,
-				Returns: symbol.returnTypeText,
-			}
-		}
-		if len(symbol.parameterNames) > 0 {
-			if cache.SymbolParameterNames == nil {
-				cache.SymbolParameterNames = make(map[string][]string)
-			}
-			cache.SymbolParameterNames[symbol.ID] = append([]string(nil), symbol.parameterNames...)
-		}
+		cache.addSymbolMetadata(symbol)
 	}
 	return cache
 }
 
-func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
-	for _, edge := range cache.UnmergedDataFlowEdges {
-		if cache.Snapshot.unmergedDataFlowEdges == nil {
-			cache.Snapshot.unmergedDataFlowEdges = map[string]struct{}{}
+// Uncontained JS methods may belong to an exported object literal. Record
+// zero explicitly so a missing entry in an older cache prevents parse reuse.
+func needsJSObjectOwner(symbol *SymbolRecord) bool {
+	return symbol.Kind == "method" && symbol.ContainerID == "" && (symbol.Language == "JavaScript" || symbol.Language == "TypeScript")
+}
+
+func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
+	if needsJSObjectOwner(&symbol) || symbol.jsObjectOwner != 0 {
+		if cache.SymbolJSObjectOwners == nil {
+			cache.SymbolJSObjectOwners = make(map[string]uint32)
 		}
-		cache.Snapshot.unmergedDataFlowEdges[unmergedDataFlowEdgeKey(edge[0], edge[1])] = struct{}{}
+		cache.SymbolJSObjectOwners[symbol.ID] = symbol.jsObjectOwner
 	}
+	if symbol.cLinkage || len(symbol.cPlusPlusOwners) > 0 || symbol.cPlusPlusDefinitionName != "" {
+		if cache.CPP == nil {
+			cache.CPP = make(map[string]cachedCPPSymbol)
+		}
+		cache.CPP[symbol.ID] = cachedCPPSymbol{symbol.cLinkage, symbol.cPlusPlusOwners, symbol.cPlusPlusDefinitionName}
+	}
+	if symbol.Local {
+		cache.LocalSymbolIDs = append(cache.LocalSymbolIDs, symbol.ID)
+	}
+	if symbol.bodyless {
+		cache.BodylessSymbolIDs = append(cache.BodylessSymbolIDs, symbol.ID)
+	}
+	if symbol.nameLine > 0 {
+		if cache.SymbolNameLines == nil {
+			cache.SymbolNameLines = make(map[string]int)
+		}
+		cache.SymbolNameLines[symbol.ID] = symbol.nameLine
+	}
+	if symbol.declarationLine > 0 {
+		if cache.SymbolDeclarationLines == nil {
+			cache.SymbolDeclarationLines = make(map[string]int)
+		}
+		cache.SymbolDeclarationLines[symbol.ID] = symbol.declarationLine
+	}
+	if symbol.sourceEndByte > symbol.sourceStartByte {
+		if cache.SymbolByteRanges == nil {
+			cache.SymbolByteRanges = make(map[string]cachedSymbolByteRange)
+		}
+		cache.SymbolByteRanges[symbol.ID] = cachedSymbolByteRange{
+			Start: symbol.sourceStartByte,
+			End:   symbol.sourceEndByte,
+		}
+	}
+	if block := symbol.jsBlock; block.end > block.start {
+		if cache.SymbolJSBlocks == nil {
+			cache.SymbolJSBlocks = make(map[string][2]uint32)
+		}
+		cache.SymbolJSBlocks[symbol.ID] = [2]uint32{block.start, block.end}
+	}
+	if symbol.parameterNamesKnown {
+		cache.SymbolParameterNamesKnownIDs = append(cache.SymbolParameterNamesKnownIDs, symbol.ID)
+	}
+	if symbol.signatureTypesKnown {
+		if cache.SymbolSignatureTypes == nil {
+			cache.SymbolSignatureTypes = make(map[string]cachedSignatureTypes)
+		}
+		cache.SymbolSignatureTypes[symbol.ID] = cachedSignatureTypes{
+			Params:  symbol.paramTypeText,
+			Returns: symbol.returnTypeText,
+		}
+	}
+	if len(symbol.parameterNames) > 0 {
+		if cache.SymbolParameterNames == nil {
+			cache.SymbolParameterNames = make(map[string][]string)
+		}
+		cache.SymbolParameterNames[symbol.ID] = append([]string(nil), symbol.parameterNames...)
+	}
+}
+
+func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 	for index := range cache.Snapshot.Files {
 		cache.Snapshot.Files[index].Lines = cache.FileLines[cache.Snapshot.Files[index].ID]
 	}
@@ -907,12 +1130,24 @@ func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 	}
 	for index := range cache.Snapshot.Symbols {
 		symbol := &cache.Snapshot.Symbols[index]
+		if cpp, ok := cache.CPP[symbol.ID]; ok {
+			symbol.cLinkage, symbol.cPlusPlusOwners, symbol.cPlusPlusDefinitionName = cpp.Linkage, cpp.Owners, cpp.Definition
+		}
 		symbol.Local = localIDs[symbol.ID]
 		symbol.bodyless = bodylessIDs[symbol.ID]
 		symbol.nameLine = cache.SymbolNameLines[symbol.ID]
+		symbol.declarationLine = cache.SymbolDeclarationLines[symbol.ID]
 		if sourceRange, ok := cache.SymbolByteRanges[symbol.ID]; ok && sourceRange.End > sourceRange.Start {
 			symbol.sourceStartByte = sourceRange.Start
 			symbol.sourceEndByte = sourceRange.End
+		}
+		if owner, ok := cache.SymbolJSObjectOwners[symbol.ID]; ok {
+			symbol.jsObjectOwner = owner
+		} else if needsJSObjectOwner(symbol) {
+			cache.ParseMetadata = false
+		}
+		if block, ok := cache.SymbolJSBlocks[symbol.ID]; ok {
+			symbol.jsBlock = jsBlockScope{block[0], block[1]}
 		}
 		symbol.parameterNames = append([]string(nil), cache.SymbolParameterNames[symbol.ID]...)
 		symbol.parameterNamesKnown = parameterNamesKnownIDs[symbol.ID]
@@ -959,6 +1194,15 @@ func selectiveSearchSnapshotFromFull(
 	options ProviderSnapshotOptions,
 	full ProviderSnapshot,
 ) (ProviderSnapshot, error) {
+	return deriveSelectiveSearchSnapshot(ctx, repo, providerVersion, options, full, nil)
+}
+
+// Both sources feed the same profile filters, external record construction,
+// deduplication and diagnostics. A store read error discards the entire view.
+func deriveSelectiveSearchSnapshot(
+	ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions,
+	full ProviderSnapshot, store *searchSelectionStore,
+) (ProviderSnapshot, error) {
 	sc, err := prepareSource(ctx, repo, options)
 	if err != nil {
 		return ProviderSnapshot{}, err
@@ -997,6 +1241,19 @@ func selectiveSearchSnapshotFromFull(
 			selective.Files = append(selective.Files, file)
 		}
 	}
+	var paths string
+	var stringsForSelection snapshotStrings
+	if store != nil {
+		paths, err = searchSelectionPaths(allowedFiles)
+		if err != nil {
+			return ProviderSnapshot{}, err
+		}
+		stringsForSelection = newSnapshotStrings(selective.Files)
+		selective.Symbols, err = store.symbols(ctx, paths, stringsForSelection)
+		if err != nil {
+			return ProviderSnapshot{}, err
+		}
+	}
 	for i, symbol := range full.Symbols {
 		if i%stopPollStride == 0 && shouldStop() {
 			return ProviderSnapshot{}, ctx.Err()
@@ -1006,13 +1263,15 @@ func selectiveSearchSnapshotFromFull(
 		}
 	}
 
-	recordsByFile := make(map[string][]SymbolRecord)
+	// Syntax-only reconstructs structural edges. Full uses the same records
+	// for evidence. Fast needs neither and can skip this index altogether.
+	var recordsByFile map[string][]SymbolRecord
 	structuralByFile := make(map[string][]structuralSymbol)
-	for i, symbol := range selective.Symbols {
-		if i%stopPollStride == 0 && shouldStop() {
-			return ProviderSnapshot{}, ctx.Err()
+	if spec.name == ProfileSyntaxOnly || spec.includeEvidence {
+		recordsByFile, err = searchSymbolGroups(ctx, selective.Symbols)
+		if err != nil {
+			return ProviderSnapshot{}, err
 		}
-		recordsByFile[symbol.FilePath] = append(recordsByFile[symbol.FilePath], symbol)
 	}
 	if spec.name == ProfileSyntaxOnly {
 		for filePath, symbols := range recordsByFile {
@@ -1021,20 +1280,13 @@ func selectiveSearchSnapshotFromFull(
 			}
 			structuralByFile[filePath] = compactStructuralSymbols(symbols)
 		}
-	} else {
-		for filePath, symbols := range recordsByFile {
-			if shouldStop() {
-				return ProviderSnapshot{}, ctx.Err()
-			}
-			recordsByFile[filePath] = retainedSymbolsForProfile(symbols, spec)
-		}
 	}
 
 	seenRelations := make(map[uint64]struct{})
 	externalsByID := make(map[string]ExternalRecord)
 	relationsByType := make(map[string]int)
-	var symbolsByID map[string]SymbolRecord
-	var filesByID map[string]FileRecord
+	var symbolsByID map[string]*SymbolRecord
+	var filesByID map[string]*FileRecord
 	if spec.includeEvidence {
 		symbolsByID, filesByID = recordIndexes(selective.Files, recordsByFile, shouldStop)
 	}
@@ -1058,7 +1310,7 @@ func selectiveSearchSnapshotFromFull(
 		seenRelations[key] = struct{}{}
 		for _, id := range []string{relation.FromID, relation.ToID} {
 			if strings.HasPrefix(id, "external:") {
-				mergeExternalRecord(externalsByID, externalRecordFor(relation, id, symbolsByID, filesByID))
+				mergeExternalRecord(externalsByID, externalRecordFor(relation, id, symbolsByID, filesByID, nil))
 			}
 		}
 		relationsByType[relation.Type]++
@@ -1072,36 +1324,47 @@ func selectiveSearchSnapshotFromFull(
 		// about two files computed over history independently of the file set, so
 		// keeping the pairs whose files are both selected is exactly what a fresh
 		// selective build emits.
-		selectedIDs := make(map[string]bool, len(selective.Files)+len(selective.Symbols))
-		for i, file := range selective.Files {
+		// The membership lookup also supplies the existing ID bytes. Borrow
+		// from the completed record slices, which cannot grow in this phase.
+		selectedIDs := make(map[string]*string, len(selective.Files)+len(selective.Symbols))
+		for i := range selective.Files {
 			if i%stopPollStride == 0 && shouldStop() {
 				break
 			}
-			selectedIDs[file.ID] = true
+			id := &selective.Files[i].ID
+			selectedIDs[*id] = id
 		}
-		for i, symbol := range selective.Symbols {
+		for i := range selective.Symbols {
 			if i%stopPollStride == 0 && shouldStop() {
 				break
 			}
-			selectedIDs[symbol.ID] = true
+			id := &selective.Symbols[i].ID
+			selectedIDs[*id] = id
 		}
+		if store != nil {
+			for i := range selective.Symbols {
+				if i%stopPollStride == 0 && shouldStop() {
+					return ProviderSnapshot{}, ctx.Err()
+				}
+				symbol := &selective.Symbols[i]
+				if symbol.ContainerID != "" {
+					if id := selectedIDs[symbol.ContainerID]; id != nil {
+						symbol.ContainerID = *id
+					}
+				}
+			}
+			if err := store.relations(ctx, paths, selectedIDs, stringsForSelection, emitRelation); err != nil {
+				return ProviderSnapshot{}, err
+			}
+		}
+		// With a store these are only the freshly computed co-change pairs.
 		for _, relation := range full.Relations {
 			if shouldStop() {
 				break
 			}
-			if !selectiveRelationRetained(relation, selectedIDs) {
-				continue
+			if bindSelectedRelation(&relation, selectedIDs) {
+				emitRelation(relation)
 			}
-			if relation.Type == "DATA_FLOWS" {
-				key := unmergedDataFlowEdgeKey(relation.FromID, relation.ToID)
-				if _, unmerged := full.unmergedDataFlowEdges[key]; unmerged {
-					if selective.unmergedDataFlowEdges == nil {
-						selective.unmergedDataFlowEdges = map[string]struct{}{}
-					}
-					selective.unmergedDataFlowEdges[key] = struct{}{}
-				}
-			}
-			emitRelation(relation)
 		}
 	}
 	// The structural path and the loops above stop without a reason; the
@@ -1118,18 +1381,15 @@ func selectiveSearchSnapshotFromFull(
 	for _, id := range externalIDs {
 		selective.Externals = append(selective.Externals, externalsByID[id])
 	}
-	sort.Slice(selective.Relations, func(i, j int) bool {
-		left := selective.Relations[i].Type + selective.Relations[i].FromID + selective.Relations[i].ToID
-		right := selective.Relations[j].Type + selective.Relations[j].FromID + selective.Relations[j].ToID
-		return left < right
-	})
+	sortSnapshotRelations(selective.Relations)
 
 	warnings := append([]ProviderWarning{}, sc.warnings...)
-	// The complete graph's own W_DATA_FLOW_EVIDENCE_UNMERGED counts the whole
-	// tree; this view recounts the unmerged edges it kept, placed where a build
-	// of the view would place it, after the source warnings.
-	if len(selective.unmergedDataFlowEdges) > 0 {
-		warnings = append(warnings, unmergedDataFlowEvidenceWarning(len(selective.unmergedDataFlowEdges)))
+	// Per-file warnings come next, where a build of the view places them, kept
+	// only for the files the view retains.
+	for _, warning := range full.Header.Warnings {
+		if warning.Code == GoGrammarGapCode && allowedFiles[filepath.ToSlash(filepath.Clean(warning.FilePath))] {
+			warnings = append(warnings, warning)
+		}
 	}
 	// The co-change edges filtered above came from the complete graph, so the view
 	// is missing them for the same reason it was, and a build of the view would say
@@ -1173,8 +1433,8 @@ func selectiveSearchSnapshotFromFull(
 	}
 	selective.Header.Languages = sortedKeys(languageSet)
 	selective.Header.LanguageTiers = languageTiers(languageSet)
-	selective.Header.Warnings = warnings
-	selective.Header.PartialFailures = failures
+	selective.Header.Warnings = withWarningEffectScopes(warnings)
+	selective.Header.PartialFailures = withFailureEffectScopes(failures)
 	selective.Header.Stats = ProviderStats{
 		Files:           len(selective.Files),
 		ParsedFiles:     parsedFiles,
@@ -1191,16 +1451,23 @@ func selectiveSearchSnapshotFromFull(
 	return selective, nil
 }
 
-// selectiveRelationRetained is the filter selectiveSearchSnapshotFromFull applies
+// bindSelectedRelation reuses selected IDs and applies the same filter
 // to the complete graph: the relation must start at a selected file or symbol and
 // end at a selected one or at an `external:` target. An edge into an unselected
 // symbol is dropped rather than kept dangling, because a fresh selective build
 // never names an unselected symbol either.
-func selectiveRelationRetained(relation RelationRecord, selectedIDs map[string]bool) bool {
-	if !selectedIDs[relation.FromID] {
+func bindSelectedRelation(relation *RelationRecord, selectedIDs map[string]*string) bool {
+	from := selectedIDs[relation.FromID]
+	if from == nil {
 		return false
 	}
-	return selectedIDs[relation.ToID] || strings.HasPrefix(relation.ToID, "external:")
+	if to := selectedIDs[relation.ToID]; to != nil {
+		relation.ToID = *to
+	} else if !strings.HasPrefix(relation.ToID, "external:") {
+		return false
+	}
+	relation.FromID = *from
+	return true
 }
 
 // filterSearchPartialFailures keeps the complete build's failures that belong to
@@ -1219,8 +1486,7 @@ func filterSearchPartialFailures(failures []PartialFailure, allowedFiles map[str
 }
 
 // LoadOrBuildProviderSnapshot reuses the tree-keyed, option-keyed compressed
-// provider snapshot cache shared with search. Worktree snapshots always bypass
-// the cache so dirty edits cannot be hidden by committed-tree state.
+// provider snapshot cache shared with search after verifying worktree inputs.
 func LoadOrBuildProviderSnapshot(
 	ctx context.Context,
 	repo, providerVersion string,
@@ -1228,7 +1494,8 @@ func LoadOrBuildProviderSnapshot(
 	cacheDir string,
 	disableCache bool,
 ) (ProviderSnapshot, bool, error) {
-	return loadOrBuildSearchSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, nil)
+	snapshot, _, hit, err := LoadFocusedProviderSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, SnapshotFocus{})
+	return snapshot, hit, err
 }
 
 // searchSnapshotKey is deliberately tree-only, not commit-keyed: parsing is a
@@ -1260,6 +1527,15 @@ func searchSnapshotKeyForSchema(schemaVersion, absRepo, repositoryKey, providerV
 // searchSnapshotKeyForVersions also takes the cache version explicitly, so a test
 // can address the entry an earlier build wrote for the same tree.
 func searchSnapshotKeyForVersions(cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions, contexts ...context.Context) (string, error) {
+	return searchSnapshotKeyForScope(cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree, options, func() string {
+		return cacheCheckoutScope(absRepo, contexts...)
+	})
+}
+
+// searchSnapshotKeyForScope is the key itself. scope supplies the repository-scope term at the
+// point the key hashes it: cacheCheckoutScope for every reader and writer, and an already strictly
+// derived term for HeadIndexEntries, which must not key on cacheCheckoutScope's path: fallback.
+func searchSnapshotKeyForScope(cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions, scope func() string) (string, error) {
 	if options.Worktree {
 		return "", errors.New("working-tree snapshots cannot have persistent cache keys")
 	}
@@ -1269,6 +1545,9 @@ func searchSnapshotKeyForVersions(cacheVersion, schemaVersion, absRepo, reposito
 	}
 	hash := sha256.New()
 	writeCacheKeyString(hash, "cache-version", cacheVersion)
+	if err := writeCacheEngine(hash, options.engineDigest); err != nil {
+		return "", err
+	}
 	writeCacheKeyString(hash, "schema-version", schemaVersion)
 	// No checkout path: the entry is content-addressed by the tree, so every
 	// worktree and clone of one repository at one tree shares it, and the loader
@@ -1286,7 +1565,7 @@ func searchSnapshotKeyForVersions(cacheVersion, schemaVersion, absRepo, reposito
 	// each is served as the other: a root query after a subdir one reported a hit
 	// with none of the root's symbols. Two worktrees or clones at the same tree and
 	// the same prefix still share; that is what the path-free key is for.
-	writeCacheKeyString(hash, "repository-scope", cacheCheckoutScope(absRepo, contexts...))
+	writeCacheKeyString(hash, "repository-scope", scope())
 	writeCacheKeyString(hash, "provider-version", providerVersion)
 	writeCacheKeyString(hash, "tree", tree)
 	writeCacheKeyString(hash, "profile", string(options.Profile))
@@ -1398,6 +1677,20 @@ func cacheCheckoutScope(absRepo string, contexts ...context.Context) string {
 	return "path:" + filepath.Clean(absRepo)
 }
 
+// cacheCheckoutScopeStrict is cacheCheckoutScope for a caller that keeps the answer it keys: metadata
+// git may not run on, or a failed `--show-prefix`, is an error rather than the path: fallback, so a
+// transient failure cannot be recorded as a different entry key.
+func cacheCheckoutScopeStrict(ctx context.Context, absRepo string) (string, error) {
+	if !gitMetadataSafeForSubprocessContext(ctx, absRepo) {
+		return "", gitMetadataRefusalError(absRepo)
+	}
+	prefix, err := gitutil.RepoPrefix(ctx, absRepo)
+	if err != nil {
+		return "", err
+	}
+	return "prefix:" + filepath.ToSlash(prefix), nil
+}
+
 // searchCacheRepositoryKeyTerm is the repository-identity term of a search
 // snapshot key. A gh/<owner>/<name> key is globally unique and is hashed as is.
 // Every local/<basename> key hashes to one term: two remote-less clones of one
@@ -1423,10 +1716,58 @@ func loadCachedSearchSnapshot(
 
 	contexts ...context.Context,
 ) (cachedSearchSnapshot, bool) {
-	cached, err := readSearchSnapshotPreferringStore(entry, contexts...)
+	if options.indexSpool != nil {
+		ctx := options.indexSpool.ctx
+		if len(contexts) > 0 && contexts[0] != nil {
+			ctx = contexts[0]
+		}
+		return readIndexSummary(ctx, entry, absRepo, commit, repositoryKey, providerVersion, tree, options)
+	}
+	cached, err := readSearchSnapshotPreferringStore(entry, repositoryKey, contexts...)
 	if err != nil {
+		options.cacheDamage.record(err)
 		return cachedSearchSnapshot{}, false
 	}
+	return bindCachedSearchSnapshot(cached, storedRelationCountsOf(cached.Snapshot.Relations),
+		absRepo, commit, repositoryKey, providerVersion, tree, options, contexts...)
+}
+
+// storedRelationCounts are the relation counts of a cache entry as stored,
+// before the post-load chain replaces its FILE_CHANGES_WITH relations with
+// fresh history. The chain takes them as inputs rather than reading
+// len(Relations), so a loader that holds only part of the relations still
+// reports the whole snapshot's Stats.Relations.
+type storedRelationCounts struct {
+	total           int
+	fileChangesWith int
+}
+
+// storedRelationCountsOf counts a complete relation slice.
+func storedRelationCountsOf(relations []RelationRecord) storedRelationCounts {
+	counts := storedRelationCounts{total: len(relations)}
+	for index := range relations {
+		if relations[index].Type == "FILE_CHANGES_WITH" {
+			counts.fileChangesWith++
+		}
+	}
+	return counts
+}
+
+// bindCachedSearchSnapshot is the post-load chain every cache read applies
+// once its entry is decoded: the scope check, the local/ namespace rebind, the
+// validity check, the commit restamp and, on the full profile, the
+// FILE_CHANGES_WITH refresh with its warning retirement. A history read that
+// fails is a miss. The full load and the focused sidecar load
+// (search_store_focus.go) both go through it, so neither can drift from the
+// other. stored carries the entry's relation counts; Stats.Relations is
+// derived from them, never from len(cached.Snapshot.Relations).
+func bindCachedSearchSnapshot(
+	cached cachedSearchSnapshot,
+	stored storedRelationCounts,
+	absRepo, commit, repositoryKey, providerVersion, tree string,
+	options ProviderSnapshotOptions,
+	contexts ...context.Context,
+) (cachedSearchSnapshot, bool) {
 	// Restamp the root only between checkouts of the same scope. The key already
 	// separates scopes; this keeps a hand-edited, colliding or pre-scope entry from
 	// being adopted by a checkout whose subtree it does not describe. Same root
@@ -1465,7 +1806,9 @@ func loadCachedSearchSnapshot(
 		// leaves the relations untouched but still retires the warning.
 		cached.Snapshot.Header.Warnings = withoutWarningCode(cached.Snapshot.Header.Warnings, CochangeHistoryUnavailableCode)
 		cached.Snapshot.Relations = refreshed
-		cached.Snapshot.Header.Stats.Relations = len(refreshed)
+		// The splice replaces the stored FILE_CHANGES_WITH block with history, so
+		// for a complete slice this is len(refreshed).
+		cached.Snapshot.Header.Stats.Relations = stored.total - stored.fileChangesWith + len(history)
 		counts := make(map[string]int, len(cached.Snapshot.Header.Completeness.Relations))
 		for kind, count := range cached.Snapshot.Header.Completeness.Relations {
 			if kind != "FILE_CHANGES_WITH" {
@@ -1508,23 +1851,11 @@ func spliceFileChangesWithRelations(relations, history []RelationRecord) []Relat
 			}
 		}
 		refreshed = append(refreshed, history...)
-		sort.Slice(refreshed, func(i, j int) bool {
-			left, right := refreshed[i], refreshed[j]
-			return left.Type+left.FromID+left.ToID < right.Type+right.FromID+right.ToID
-		})
+		sortSnapshotRelations(refreshed)
 		return refreshed
 	}
-	keys := make([]string, len(history))
-	order := make([]int, len(history))
-	for index, relation := range history {
-		keys[index] = relation.Type + relation.FromID + relation.ToID
-		order[index] = index
-	}
-	sort.Slice(order, func(i, j int) bool { return keys[order[i]] < keys[order[j]] })
-	sorted := make([]RelationRecord, len(history))
-	for position, index := range order {
-		sorted[position] = history[index]
-	}
+	sorted := slices.Clone(history)
+	sortSnapshotRelations(sorted)
 	start, end, insert := -1, -1, len(relations)
 	for index := range relations {
 		kind := relations[index].Type
@@ -1600,13 +1931,7 @@ func rebindCachedSearchSnapshot(cache cachedSearchSnapshot, repoRoot, repository
 	if from == repositoryKey || !strings.HasPrefix(from, "local/") || !strings.HasPrefix(repositoryKey, "local/") {
 		return cache
 	}
-	prefix := from + ":"
-	rename := func(id string) string {
-		if strings.HasPrefix(id, prefix) {
-			return repositoryKey + ":" + id[len(prefix):]
-		}
-		return id
-	}
+	rename := localIDRewriter(from, repositoryKey)
 	snapshot := &cache.Snapshot
 	snapshot.Header.RepoKey = repositoryKey
 	for index := range snapshot.Files {
@@ -1622,14 +1947,6 @@ func rebindCachedSearchSnapshot(cache cachedSearchSnapshot, repoRoot, repository
 		relation.FromID = rename(relation.FromID)
 		relation.ToID = rename(relation.ToID)
 	}
-	if len(snapshot.unmergedDataFlowEdges) > 0 {
-		renamed := make(map[string]struct{}, len(snapshot.unmergedDataFlowEdges))
-		for key := range snapshot.unmergedDataFlowEdges {
-			fromID, toID, _ := strings.Cut(key, "\x00")
-			renamed[unmergedDataFlowEdgeKey(rename(fromID), rename(toID))] = struct{}{}
-		}
-		snapshot.unmergedDataFlowEdges = renamed
-	}
 	// External IDs are `external:` and carry no namespace; renaming them is a
 	// no-op kept so the rewrite covers every ID field the snapshot has.
 	for index := range snapshot.Externals {
@@ -1638,7 +1955,22 @@ func rebindCachedSearchSnapshot(cache cachedSearchSnapshot, repoRoot, repository
 	return cache
 }
 
+// localIDRewriter rewrites only the repository prefix, leaving external IDs alone.
+func localIDRewriter(from, repositoryKey string) func(string) string {
+	prefix := from + ":"
+	return func(id string) string {
+		if strings.HasPrefix(id, prefix) {
+			return repositoryKey + ":" + id[len(prefix):]
+		}
+		return id
+	}
+}
+
 func readSearchSnapshot(entry cacheEntry) (cachedSearchSnapshot, error) {
+	return readSearchSnapshotProjection(entry, nil)
+}
+
+func readSearchSnapshotProjection(entry cacheEntry, summary *indexProjection) (cachedSearchSnapshot, error) {
 	file, err := entry.open()
 	if err != nil {
 		return cachedSearchSnapshot{}, err
@@ -1650,6 +1982,12 @@ func readSearchSnapshot(entry cacheEntry) (cachedSearchSnapshot, error) {
 	}
 	defer reader.Close()
 	var cache cachedSearchSnapshot
+	if summary != nil {
+		if err := decodeIndexProjection(reader, &cache, summary); err != nil {
+			return cachedSearchSnapshot{}, err
+		}
+		return cache, nil
+	}
 	if err := decodeCacheValue(reader, &cache); err != nil {
 		return cachedSearchSnapshot{}, err
 	}
@@ -1666,17 +2004,92 @@ func readSearchSnapshot(entry cacheEntry) (cachedSearchSnapshot, error) {
 // sites so that a new call site cannot reintroduce the hole.
 var ErrTruncatedSnapshotNotCacheable = errors.New("refusing to cache a truncated snapshot (E_ANALYSIS_BUDGET_EXCEEDED)")
 
+// CacheEntryRebuiltCode is the run warning on a snapshot that was rebuilt
+// because its cache entry was present but could not be read: truncated,
+// corrupted, or unreadable. The answer is the rebuilt one and is complete; the
+// warning says why the call took a build's time instead of a hit's.
+const CacheEntryRebuiltCode = "W_CACHE_ENTRY_REBUILT"
+
+// SnapshotNotCachedCode is the run warning `index` adds when the snapshot it
+// built carries a run-dependent failure (snapshotRunDependent) and was
+// therefore not persisted: the next run parses the tree again instead of
+// replaying this run's timeout.
+const SnapshotNotCachedCode = "W_SNAPSHOT_NOT_CACHED"
+
+// cacheDamageNote holds the first error of a search cache entry that was
+// present but could not be read. A missing entry is an ordinary miss.
+type cacheDamageNote struct {
+	err error
+}
+
+func (note *cacheDamageNote) record(err error) {
+	if note == nil || note.err != nil || err == nil || errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	note.err = err
+}
+
+// annotate returns snapshot with a CacheEntryRebuiltCode warning when damage
+// was recorded. The slice is fresh, as in withSearchStoreUnavailable.
+func (note *cacheDamageNote) annotate(snapshot ProviderSnapshot) ProviderSnapshot {
+	if note == nil || note.err == nil {
+		return snapshot
+	}
+	for _, warning := range snapshot.Header.Warnings {
+		if warning.Code == CacheEntryRebuiltCode {
+			return snapshot
+		}
+	}
+	warnings := make([]ProviderWarning, 0, len(snapshot.Header.Warnings)+1)
+	warnings = append(warnings, snapshot.Header.Warnings...)
+	snapshot.Header.Warnings = append(warnings, ProviderWarning{
+		Code:                 CacheEntryRebuiltCode,
+		Severity:             "warning",
+		EffectOnCompleteness: "none: the cached snapshot for this tree could not be read, so it was rebuilt and this answer comes from the rebuild",
+		EffectScope:          DiagnosticEffectScope(CacheEntryRebuiltCode, ""),
+		Detail:               note.err.Error(),
+	})
+	return snapshot
+}
+
+func withSnapshotNotCached(snapshot ProviderSnapshot) ProviderSnapshot {
+	warnings := make([]ProviderWarning, 0, len(snapshot.Header.Warnings)+1)
+	warnings = append(warnings, snapshot.Header.Warnings...)
+	snapshot.Header.Warnings = append(warnings, ProviderWarning{
+		Code:                 SnapshotNotCachedCode,
+		Severity:             "warning",
+		EffectOnCompleteness: "none beyond the partial failures listed: a parse timeout depends on the run, not the tree, so this snapshot was not stored and the next run parses the tree again",
+		EffectScope:          DiagnosticEffectScope(SnapshotNotCachedCode, ""),
+	})
+	return snapshot
+}
+
+// ErrRunDependentSnapshotNotCacheable is returned when a caller tries to persist
+// a snapshot carrying a failure of the run rather than of the tree
+// (snapshotRunDependent, today E_PARSE_TIMEOUT). Stored, it would be served as
+// this tree's answer until --force, while the file it lost parses cleanly on
+// the next run. It is refused in the same writers as a truncation.
+var ErrRunDependentSnapshotNotCacheable = errors.New("refusing to cache a snapshot with a run-dependent failure (E_PARSE_TIMEOUT)")
+
 // readSearchSnapshotPreferringStore answers from the sqlite sidecar when the
-// operator opted in (ENTIRE_GRAPH_SEARCH_STORE) and the sidecar matches the
+// store is enabled (ENTIRE_GRAPH_SEARCH_STORE, on unless set to 0) and the sidecar matches the
 // entry, and otherwise from the gz JSON entry. The sidecar exists because the
 // monolithic JSON decode is the single largest cost of a warm query; the gz
 // entry remains authoritative and every sidecar problem is a silent fallback.
-func readSearchSnapshotPreferringStore(entry cacheEntry, contexts ...context.Context) (cachedSearchSnapshot, error) {
+func readSearchSnapshotPreferringStore(entry cacheEntry, repositoryKey string, contexts ...context.Context) (cachedSearchSnapshot, error) {
 	ctx := context.Background()
 	if len(contexts) > 0 && contexts[0] != nil {
 		ctx = contexts[0]
 	}
-	if cache, ok := loadSearchStoreForEntry(ctx, entry); ok {
+	// Prefer the projection so a warm index validates its rows during the
+	// normal full load. A broken projection still leaves the shared store.
+	if strings.HasPrefix(repositoryKey, "local/") {
+		store := localSearchStoreEntry(entry, repositoryKey)
+		if cache, ok := loadSearchStoreForEntry(ctx, entry, store); ok && cache.Snapshot.Header.RepoKey == repositoryKey {
+			return cache, nil
+		}
+	}
+	if cache, ok := loadSearchStoreForEntry(ctx, entry, searchStoreEntryFor(entry)); ok {
 		return cache, nil
 	}
 	return readSearchSnapshot(entry)
@@ -1696,29 +2109,148 @@ func writeSearchSnapshot(entry cacheEntry, cache cachedSearchSnapshot) error {
 // added later and both go straight to entry.writeDigest, so a check that lived
 // only in writeSearchSnapshot protected one of three paths.
 // TestEverySearchSnapshotWriterRefusesATruncatedSnapshot enumerates them.
+//
+// It also refuses a run-dependent snapshot (ErrRunDependentSnapshotNotCacheable),
+// for the same reason and through the same writers.
 func refuseTruncatedSnapshot(cache cachedSearchSnapshot) error {
 	if partialFailuresTruncated(cache.Snapshot.Header.PartialFailures) {
 		return ErrTruncatedSnapshotNotCacheable
 	}
+	if partialFailuresRunDependent(cache.Snapshot.Header.PartialFailures) {
+		return ErrRunDependentSnapshotNotCacheable
+	}
 	return nil
+}
+
+// searchSnapshotCountsMaxBytes bounds a counts file read; the file is two small integers.
+const searchSnapshotCountsMaxBytes = 4 << 10
+
+// searchSnapshotCounts is a complete entry's size as `index` reports it in counts: symbol nodes
+// and relations. It is stored beside the entry as raw JSON, so the status line reads it without
+// decoding the entry.
+type searchSnapshotCounts struct {
+	Symbols   *int `json:"symbols"`
+	Relations *int `json:"relations"`
+}
+
+// searchSnapshotCountsEntryFor is the ONE place the counts file's name is derived from its entry:
+// the entry's relative path with .counts.json replacing .json.gz, as searchStoreEntryFor derives
+// the sqlite sidecar. It does not end in .json.gz, so it is never taken for an entry.
+func searchSnapshotCountsEntryFor(entry cacheEntry) cacheEntry {
+	counts := entry
+	counts.relative = strings.TrimSuffix(entry.relative, ".json.gz") + ".counts.json"
+	return counts
+}
+
+// writeSearchSnapshotCounts records cache.Snapshot.Header.Stats' symbol and relation counts beside
+// a COMPLETE entry, through the confined entry directory (ADR 0004). Every complete entry writer
+// calls it only once the entry has landed (renamed into place, and for `index` verified), so the
+// counts never describe a build that was not published; a render between the two renames sees
+// the previous counts or none. A selective view must never reach it, since its stats count a
+// subset. It calls refuseTruncatedSnapshot itself and writes nothing on a refusal, so a caller
+// that does not refuse first (the index hit's backfill) is guarded too. It is best effort: its
+// error never fails a write, an `index` or a lookup. A failed write only leaves the status line
+// without a size (on Windows a render holding the old file open can make the replacing rename
+// fail).
+func writeSearchSnapshotCounts(entry cacheEntry, cache cachedSearchSnapshot) error {
+	if err := refuseTruncatedSnapshot(cache); err != nil {
+		return err
+	}
+	stats := cache.Snapshot.Header.Stats
+	data, err := json.Marshal(searchSnapshotCounts{Symbols: &stats.Symbols, Relations: &stats.Relations})
+	if err != nil {
+		return err
+	}
+	counts := searchSnapshotCountsEntryFor(entry)
+	directory, err := openCacheEntryDirectory(counts)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	temporary, temporaryName, err := createRootTemp(directory, "counts")
+	if err != nil {
+		return err
+	}
+	removeTemporary := true
+	defer func() {
+		if removeTemporary {
+			_ = directory.Remove(temporaryName)
+		}
+	}()
+	if err := temporary.Chmod(0o600); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if _, err := temporary.Write(data); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	if err := directory.Rename(temporaryName, filepath.Base(counts.relative)); err != nil {
+		return err
+	}
+	removeTemporary = false
+	return nil
+}
+
+// readSearchSnapshotCounts reads the counts file beside entry through the cache root, bounded at
+// searchSnapshotCountsMaxBytes. Anything but a regular file holding both counts, neither negative,
+// is ok=false. The path is Lstat'ed through the root and opened only when it is a regular file, as
+// exists() checks an entry, because opening a FIFO there would block the render that reads it.
+func readSearchSnapshotCounts(entry cacheEntry) (symbols, relations int, ok bool) {
+	path := searchSnapshotCountsEntryFor(entry)
+	root, err := os.OpenRoot(path.root)
+	if err != nil {
+		return 0, 0, false
+	}
+	defer root.Close()
+	if info, err := root.Lstat(path.relative); err != nil || !info.Mode().IsRegular() {
+		return 0, 0, false
+	}
+	file, err := openRootBoundedRegularFile(root, path.relative)
+	if err != nil {
+		return 0, 0, false
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return 0, 0, false
+	}
+	data, err := io.ReadAll(io.LimitReader(file, searchSnapshotCountsMaxBytes+1))
+	if err != nil || len(data) > searchSnapshotCountsMaxBytes {
+		return 0, 0, false
+	}
+	var counts searchSnapshotCounts
+	if json.Unmarshal(data, &counts) != nil || counts.Symbols == nil || counts.Relations == nil ||
+		*counts.Symbols < 0 || *counts.Relations < 0 {
+		return 0, 0, false
+	}
+	return *counts.Symbols, *counts.Relations, true
 }
 
 // writeSearchSnapshotAndStore persists a COMPLETE entry plus its sqlite
 // sidecar. Derived selective views stay on writeSearchSnapshot: they are small
 // per-query artifacts whose JSON decode was never the cost the store exists to
 // remove, so building a store there would spend the build and the disk on
-// queries that had no problem. The sidecar is best effort: the gz entry is
-// authoritative, and writeSearchStoreSidecar removes any previous sidecar on
-// failure so a stale one cannot outlive the entry it mirrored (readers also
-// verify the embedded digest).
-func writeSearchSnapshotAndStore(ctx context.Context, entry cacheEntry, cache cachedSearchSnapshot) error {
+// queries that had no problem. The sidecar never fails the write: the gz entry
+// is authoritative, and writeSearchStoreSidecar removes any previous sidecar
+// on failure so a stale one cannot outlive the entry it mirrored (readers also
+// verify the embedded digest). Its error is returned apart from the entry's,
+// as storeErr, for the caller to surface (withSearchStoreUnavailable).
+func writeSearchSnapshotAndStore(ctx context.Context, entry cacheEntry, cache cachedSearchSnapshot) (storeErr, err error) {
 	if err := refuseTruncatedSnapshot(cache); err != nil {
-		return err
+		return nil, err
 	}
 	digest, err := entry.writeDigest("snapshot", cache)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_ = writeSearchStoreSidecar(ctx, entry, digest.String(), &cache)
-	return nil
+	// Best effort, and only once the entry has landed (see writeSearchSnapshotCounts).
+	_ = writeSearchSnapshotCounts(entry, cache)
+	storeErr = writeSearchStoreSidecar(ctx, entry, digest.String(), &cache)
+	if storeErr == nil && cache.indexSpool.active() {
+		cache.indexSpool.published = digest.String()
+	}
+	return storeErr, nil
 }

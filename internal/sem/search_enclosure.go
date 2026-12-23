@@ -364,7 +364,7 @@ const CompleteSymbolSignal = searchCompleteSymbolSignal
 // budget (after funded context blocks) may pay for the signal.
 func certifyAlreadyCompleteSearchResults(
 	results, eligible []SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	read contentReader,
 	maxBytes, reservedBytes int,
 ) ([]SearchResult, int) {
@@ -386,7 +386,7 @@ func certifyAlreadyCompleteSearchResults(
 			hasSearchSignal(result, searchCompleteSymbolSignal) || hasSearchSignal(result, searchFullUnitElidedSignal) {
 			continue
 		}
-		symbol, ok := symbolsByID[result.SymbolID]
+		symbol, ok := symbolsByID.lookup(result.SymbolID)
 		if !ok || symbol.ID != result.SymbolID || symbol.FilePath != result.FilePath || !searchEnclosableSymbolKind(symbol.Kind) ||
 			result.Kind != symbol.Kind || result.SymbolName != symbol.Name ||
 			symbol.StartLine < 1 || symbol.EndLine < symbol.StartLine {
@@ -496,11 +496,11 @@ func searchEnclosableSymbolKind(kind string) bool {
 // symbol of their own.
 func enclosingCallableForResult(
 	result SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 ) (SymbolRecord, bool) {
 	if result.SymbolID != "" {
-		symbol, ok := symbolsByID[result.SymbolID]
+		symbol, ok := symbolsByID.lookup(result.SymbolID)
 		if ok && symbol.FilePath == result.FilePath && searchEnclosableSymbolKind(symbol.Kind) {
 			return symbol, true
 		}
@@ -521,14 +521,14 @@ func enclosingCallableForResult(
 // sites that the opportunistic path returns with no source at all.
 func enclosingUnitForResult(
 	result SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 ) (SymbolRecord, bool) {
 	if callable, ok := enclosingCallableForResult(result, symbolsByID, symbolsByFile); ok {
 		return callable, true
 	}
 	if result.SymbolID != "" {
-		if symbol, ok := symbolsByID[result.SymbolID]; ok && symbol.FilePath == result.FilePath {
+		if symbol, ok := symbolsByID.lookup(result.SymbolID); ok && symbol.FilePath == result.FilePath {
 			return symbol, true
 		}
 	}
@@ -543,7 +543,7 @@ func enclosingUnitForResult(
 // only has to seat what it is given.
 func planSearchEnclosures(
 	results []SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	read contentReader,
 	maxLines int,
@@ -715,7 +715,7 @@ func planSearchEnclosures(
 // rank 1 is exactly that case: `lpopCommand` is five lines, printed whole, and unsignalled.
 func planForcedSearchUnit(
 	result SearchResult,
-	symbolsByID map[string]SymbolRecord,
+	symbolsByID *searchSymbolIndex,
 	symbolsByFile map[string][]SymbolRecord,
 	lines []string,
 ) (searchEnclosure, bool) {

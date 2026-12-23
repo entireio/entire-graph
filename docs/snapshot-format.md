@@ -71,6 +71,57 @@ provider version, source commit, and tree are unchanged. Older cache entries are
 rebuilt rather than replayed without the new feature. Parser identity revision,
 stable symbol IDs, and the persisted diff/checkpoint `Result` shape are unchanged.
 
+## Diagnostic effect scope (schema 1.6)
+
+Schema 1.6 adds the optional `effect_scope` field to every warning and partial
+failure: in snapshot headers and summaries, in search, index and relation-verb
+responses, and in the `warnings` of `diff`, `commit` and `checkpoint` results.
+The snapshot header advertises it as `partial_failure_effect_scope` in
+`schema_features`, and `capabilities --json` as
+`optional_local_only_features.partial_failure_effect_scope: true`.
+
+| Value | Meaning |
+|---|---|
+| `file` | The loss is confined to what the graph reads from `file_path`: symbols defined there, and relations that start or end at them, may be missing or partial. Every other file was read in full. |
+| `snapshot` | No file bound: the diagnostic describes the run or the corpus (a narrowed corpus, a spent budget, a working-tree read, ...). Treat any fact as possibly affected. |
+
+The value is a function of `code` and `file_path` alone
+(`sem.DiagnosticEffectScope`): a code is `file` only when it is classified as
+file-confined and the record names a file. Some snapshot-scoped codes name a
+path anyway, as an example rather than a bound: the repo-ignore shortfalls,
+`W_REPO_IGNORED_SOURCE`, `W_INDEX_POLICY_CHANGED` and `W_MOVE_AMBIGUOUS`. A
+test fails when any code in the source has no classification. An absent field
+means a producer older than 1.6: read it as unknown, not as `file`.
+
+`effect_on_semantic_completeness` is unchanged and stays the human explanation.
+The schema minor bump selects new raw-record and search cache keys, so entries
+written without the field are rebuilt rather than replayed. Parser identity
+revision and stable symbol IDs are unchanged; the persisted `Result` gains the
+field on its `warnings` only.
+
+### Coverage level in `query --format agent`
+
+The `Coverage:` line (compact `!N` / `!D`) has two levels, decided by
+`sem.PartialFailureAffectsCode`. It reads `degraded` when at least one partial
+failure can have removed a code fact:
+
+- its `effect_scope` is `snapshot` (a repo-ignore shortfall, a spent analysis
+  budget), or
+- it is confined to a source file, or to a file whose language cannot be
+  resolved.
+
+It reads `notice` when every failure is confined to a data, configuration or
+documentation file (JSON, YAML, TOML, XML, Markdown and the like). "Source" is
+the policy health accounting uses for `completeness.health`. There is no
+percentage threshold: one syntax error in one source file gives `degraded`.
+Every failure is still counted on the line and listed at either level.
+
+Known gap, tracked as a follow-up: configuration formats are exempt as a
+whole, including those in the semantic tier of `capabilities --json`. A parse
+failure in a Terraform `.tf` file, a Compose or Kubernetes YAML manifest, or a
+CUE file therefore gives `notice`, although the graph extracts resources and
+relations from such files.
+
 ## Streaming NDJSON
 
 The `snapshot`/`symbols`/`edges` commands stream records to stdout as they are
@@ -200,6 +251,15 @@ Consumers must also reject unknown format or schema-major versions, malformed
 known field values, missing required fields, non-first or duplicate headers,
 and missing summaries.
 
+Save the artifact with `snapshot --format compact-ndjson --output <path>`.
+A shell redirect works wherever the shell writes the bytes through unchanged,
+but it is the shell that decides the encoding: in Windows PowerShell 5.1 `>`
+is `Out-File`, whose default is UTF-16LE, and the result is not a compact
+snapshot at all. The loader forgives one leading UTF-8 byte-order mark, which
+is what that shell's `-Encoding utf8` adds, and refuses a UTF-16 or UTF-32
+artifact by naming its encoding -- there is nothing to decode partway through,
+since every byte of such a file is in that encoding.
+
 All `h`, `d`, data, and `m` bytes count as raw compact artifact bytes;
 dictionary overhead must never be subtracted. Compact output is loaded only
 through the production compact loader and queried with
@@ -236,7 +296,7 @@ changing what an existing one counts is a breaking change and bumps the version 
 
 The stderr note also reports what the encoder could not carry. `unidentified_records` counts records it could not key at all (a file with no path, a symbol or external endpoint with no id), and `unlocated_symbols` counts symbols with no file path, which are emitted but land in a synthetic document with no navigable definition location. `missing_source_relations` reports implementation metadata or containment that could not be attached because its source symbol was absent; missing targets remain in `missing_target_relations`. These are provider bugs rather than expected input, but this format reports them rather than letting an incomplete index look complete.
 
-The protobuf contains `Metadata`, one `Document` per source path, `SymbolInformation` for native symbol definitions, definition occurrences, and reference occurrences for supported reference-like relations: `IMPORTS`, `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`, `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `READS_FIELD`, `WRITES_FIELD`, and `ACCESSES`. Occurrence ranges cover the complete one-based inclusive line spans supplied by Entire Graph; the export does not invent unavailable columns. Well-formed native `DEFINES` and `CONTAINS` relations are represented by symbol metadata and definition occurrences rather than emitted as relation edges. Extension-member `CONTAINS` relations that disagree with `ContainerID`, and malformed structural relations that disagree with the defining file or reference a missing endpoint, cannot be represented and are reported in the note. The inheritance family -- `IMPLEMENTS`, `INHERITS`, `EXTENDS`, `OVERRIDES` -- additionally becomes `SymbolInformation.relationships` with `is_implementation`, because SCIP answers "Find Implementations" from relationships and not from occurrences; `emitted_implementations` in the note counts them. `is_reference` is added only for member-to-member relationships, where SCIP should merge the two members' references, never merely because the source happens to be callable. A definition occurrence marks the declaration line only, with the full declaration-through-body span carried as its `enclosing_range`, so a definition does not overlap every reference inside its own body and positional lookups stay unambiguous. Other relation families are omitted from the SCIP protobuf and counted by relation type in the stderr note:
+The protobuf contains `Metadata`, one `Document` per source path, `SymbolInformation` for native symbol definitions, definition occurrences, and reference occurrences for supported reference-like relations: `IMPORTS`, `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`, `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `READS_FIELD`, `WRITES_FIELD`, `ACCESSES`, and `X-ENTIRE:REFERENCES`. Occurrence ranges cover the complete one-based inclusive line spans supplied by Entire Graph; the export does not invent unavailable columns. Well-formed native `DEFINES` and `CONTAINS` relations are represented by symbol metadata and definition occurrences rather than emitted as relation edges. Extension-member `CONTAINS` relations that disagree with `ContainerID`, and malformed structural relations that disagree with the defining file or reference a missing endpoint, cannot be represented and are reported in the note. The inheritance family -- `IMPLEMENTS`, `INHERITS`, `EXTENDS`, `OVERRIDES` -- additionally becomes `SymbolInformation.relationships` with `is_implementation`, because SCIP answers "Find Implementations" from relationships and not from occurrences; `emitted_implementations` in the note counts them. `is_reference` is added only for member-to-member relationships, where SCIP should merge the two members' references, never merely because the source happens to be callable. A definition occurrence marks the declaration's first line only, which for a declaration written below annotations, decorators or a `template<...>` head is the first of those lines, with the full declaration-through-body span carried as its `enclosing_range`, so a definition does not overlap every reference inside its own body and positional lookups stay unambiguous. Other relation families are omitted from the SCIP protobuf and counted by relation type in the stderr note:
 
 ```json
 {"record_type":"scip_omissions","version":"entire-graph-scip-omissions/v1","format":"scip","unsupported_relation_counts":{"DATA_FLOWS":1},"missing_target_relations":0,"missing_evidence_relations":0,"emitted_definitions":2,"emitted_references":1}

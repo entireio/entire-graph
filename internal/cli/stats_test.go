@@ -1217,9 +1217,9 @@ func TestRoundToRoundsHalfAwayFromZero(t *testing.T) {
 
 // --- the JSON contract ----------------------------------------------------------------------
 
-// TestStatsJSONContractKeepsEveryPublishedKey guards the machine contract. Callers exist —
-// scripts/entire-graph-statusline.sh reads two of these on every prompt render — so keys may be
-// added but never removed or renamed.
+// TestStatsJSONContractKeepsEveryPublishedKey guards the machine contract. Callers exist — status
+// line scripts written against `stats --format json` read these keys — so keys may be added but
+// never removed or renamed.
 func TestStatsJSONContractKeepsEveryPublishedKey(t *testing.T) {
 	t.Parallel()
 	raw, err := json.Marshal(statsResponse{})
@@ -1417,9 +1417,9 @@ func sortedKeys(report map[string]any) []string {
 //
 // Savings are computed per session and the total sums max(0, saved). Wins are kept and losses are
 // discarded, so the headline can only ever move up: a corpus that lost bytes overall still reports
-// a positive saving. The floored total stays — scripts/entire-graph-statusline.sh reads it on every
-// prompt render, and its awk `number()` returns -1 for a MISSING key, so a genuine negative on that
-// key would be indistinguishable from an absent one — and the signed total is published beside it.
+// a positive saving. The floored total stays — it is a published JSON key, and a reader that maps a
+// MISSING key to -1 (as the old awk status line script did) could not tell a genuine negative on it
+// from an absent one — and the signed total is published beside it.
 //
 // Two sessions, one of each sign: s1 saves 500 B, s2 loses 1,900 B. Floored: +500. Truth: -1,400.
 func TestStatsUnflooredSavingsKeepsTheLosses(t *testing.T) {
@@ -1786,5 +1786,114 @@ func TestCombinedRedirectIsARedirectNotAStatementBoundary(t *testing.T) {
 	// A real backgrounding `&` is still a boundary.
 	if stages := pipelineHeadStages(`sleep 1 & grep -rn foo .`); len(stages) != 2 {
 		t.Fatalf("a backgrounding & must still split statements, got %q", stages)
+	}
+}
+
+// TestStatsFindsTranscriptsUnderClaudeConfigDir catches the sessions directory looked up under
+// ~/.claude when CLAUDE_CONFIG_DIR moves Claude Code's data: without --sessions-dir, stats reads
+// $CLAUDE_CONFIG_DIR/projects/<slug>, where Claude Code files this repository's sessions.
+func TestStatsFindsTranscriptsUnderClaudeConfigDir(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+	repo := t.TempDir()
+	writeTranscript(t, filepath.Join(configDir, "projects", sessionSlugCandidates(repo)[0]), "s1.jsonl",
+		toolUseLine(t, statsTime(0), "Bash", "toolu_1", map[string]any{"command": "entire graph query --query 'where is A'"}))
+	report := runStatsRawJSON(t, "--repo", repo, "--since", "all", "--format", "json", "--no-cache")
+	dir, _ := report["sessions_dir"].(string)
+	if found, _ := report["sessions_dir_found"].(bool); !found || !strings.HasPrefix(dir, configDir) {
+		t.Fatalf("sessions_dir = %q (found %v), want a directory under %s", dir, found, configDir)
+	}
+	if got := rawInt(t, report, "transcripts"); got != 1 {
+		t.Fatalf("transcripts = %d, want the 1 under %s", got, configDir)
+	}
+}
+
+func TestStatsSinceFiltersCallsWithinSession(t *testing.T) {
+	repo, sessions := t.TempDir(), t.TempDir()
+	old, recent := statsTime(-60*24*time.Hour), statsTime(-time.Hour)
+	writeTranscript(t, sessions, "s.jsonl",
+		toolUseLine(t, old, "Grep", "old", map[string]any{"pattern": "x"}),
+		usageLine(t, old, 100, 0, 0, 0),
+		toolResultLine(t, recent, "old", "late"),
+		toolUseLine(t, recent, "Grep", "old", map[string]any{"pattern": "x"}),
+		toolUseLine(t, recent, "Bash", "new", map[string]any{"command": "entire graph query --query x"}),
+		toolResultLine(t, recent, "new", "hits"),
+		usageLine(t, recent, 7, 0, 0, 0),
+	)
+	writeTranscript(t, filepath.Join(sessions, "s", "subagents"), "old.jsonl",
+		toolUseLine(t, old, "Read", "sub", map[string]any{"file_path": "foo.go"}),
+	)
+	for _, window := range []string{"all", "7d", "all", "7d"} {
+		report := runStatsJSON(t, "--repo", repo, "--sessions-dir", sessions, "--format", "json", "--since", window)
+		wantExplore, wantInput, wantFirst := 0, int64(7), 1
+		if window == "all" {
+			wantExplore, wantInput, wantFirst = 2, 107, 0
+		}
+		if report.GraphCalls != 1 || report.ExplorationCalls != wantExplore || report.SessionTokens.Input != wantInput || report.GraphFirstSessions != wantFirst {
+			t.Fatalf("%s: graph=%d exploration=%d input=%d graph-first=%d", window, report.GraphCalls, report.ExplorationCalls, report.SessionTokens.Input, report.GraphFirstSessions)
+		}
+	}
+}
+
+func TestStatsSinceExcludesReplaysAcrossTranscripts(t *testing.T) {
+	t.Parallel()
+	sessions, cache := t.TempDir(), t.TempDir()
+	old, recent := statsTime(-60*24*time.Hour), statsTime(-time.Hour)
+	query := map[string]any{"command": "entire graph query --query x"}
+	usage := func(ts string) string {
+		return usageBlocksLine(t, ts, "billed", []any{textBlock("ok")}, 100, 0, 0, 9)
+	}
+	// The new transcript sorts before the original. A replay must neither
+	// count as a new query nor look like a follow-up to the real new query.
+	writeTranscript(t, sessions, "s.jsonl",
+		toolUseLine(t, recent, "Bash", "new", query),
+		toolResultLine(t, recent, "new", "1. pkg/a.go:1-5 A"),
+		toolUseLine(t, recent, "Bash", "replayed", query),
+		toolResultLine(t, recent, "replayed", "stale"),
+		usage(recent),
+	)
+	dir := filepath.Join(sessions, "s", "subagents")
+	writeTranscript(t, dir, "original.jsonl", toolUseLine(t, old, "Bash", "replayed", query), usage(old))
+	// Force the memo on. A small fixture alone wouldn't exercise it.
+	for i := 2; i < statsCacheMinTranscripts; i++ {
+		writeTranscript(t, dir, fmt.Sprintf("empty-%d.jsonl", i), "{}")
+	}
+	args := []string{"--sessions-dir", sessions, "--cache-dir", cache, "--format", "json", "--since"}
+	for i, window := range []string{"7d", "all", "7d"} {
+		r := runStatsJSON(t, append(args, window)...)
+		if i == 2 && r.TranscriptsFromCache != statsCacheMinTranscripts-1 {
+			t.Fatalf("warm 7d: cache hits=%d, expected only the replay file to be rescanned", r.TranscriptsFromCache)
+		}
+		if window == "all" {
+			if r.GraphCalls != 2 || r.SessionTokens.Input != 100 || r.TranscriptsFromCache != statsCacheMinTranscripts {
+				t.Fatalf("all: graph=%d input=%d cache hits=%d", r.GraphCalls, r.SessionTokens.Input, r.TranscriptsFromCache)
+			}
+		} else if r.GraphCalls != 1 || r.GraphReturnedBytes != int64(len("1. pkg/a.go:1-5 A")) || r.GraphLocateRequery != 0 || r.GraphLocateCensored != 1 || r.SessionTokens.Input != 0 {
+			t.Fatalf("7d: graph=%d bytes=%d requery=%d censored=%d input=%d", r.GraphCalls, r.GraphReturnedBytes, r.GraphLocateRequery, r.GraphLocateCensored, r.SessionTokens.Input)
+		}
+	}
+}
+
+func TestStatsSinceSkipsReplayedUsageInMixedTranscript(t *testing.T) {
+	t.Parallel()
+	sessions := t.TempDir()
+	cutoff := time.Now().UTC().Add(-time.Hour)
+	old, recent := cutoff.Add(-time.Nanosecond).Format(time.RFC3339Nano), cutoff.Format(time.RFC3339Nano)
+	writeTranscript(t, sessions, "s.jsonl",
+		usageBlocksLine(t, old, "old", []any{textBlock("ok")}, 100, 0, 0, 9),
+		usageBlocksLine(t, recent, "old", []any{textBlock("ok")}, 100, 0, 0, 9),
+		usageLine(t, recent, 7, 0, 0, 0),
+		usageLine(t, "", 3, 0, 0, 0),
+	)
+	files, err := listTranscriptFiles(sessions, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	collector := newStatsCollector()
+	collector.run(files, cutoff)
+	var r statsResponse
+	collector.finish(&r, cutoff)
+	if r.SessionTokens.Input != 10 || r.SessionTokens.Output != 0 {
+		t.Fatalf("replayed usage counted again: %+v", r.SessionTokens)
 	}
 }

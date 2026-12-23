@@ -36,19 +36,16 @@ import (
 //
 // So this is not another instruction. It is a command that composes with the build in ONE shell call,
 // and the VERIFY block emits it pre-composed, so the agent runs the command it was given and the
-// declarations arrive with the failure:
+// declarations arrive with the failure. The shell runs the build and the
+// provider stays read-only.
 //
-//	( o=$(go test ./internal/configs -run '^TestX$' 2>&1); r=$?; printf '%s\n' "$o" | entire graph explain --repo .; exit $r )
-//
-// The status capture is not decoration. `<test> 2>&1 | entire graph explain` replaces the test's exit
-// status with the PIPE's, which is this command's — so a failing test reports success and the agent
-// stops. `set -o pipefail` cannot fix it either: the line runs in whatever shell the caller has, and
-// on Debian-family systems /bin/sh is dash, where `set -o pipefail` is fatal rather than merely
-// absent. The POSIX capture above keeps the test's own `$?` and exits with it.
-//
-// One turn replaces build -> grep symbol -> read range. It quotes no source it was not asked for and
-// it stays read-only: the build is run by the shell, not by this process, so the provider remains a
-// pure analyzer.
+// Use the same POSIX sh wrapper in both examples and in VERIFY. Only the
+// numeric test status is captured. The reader drains the pipe if explain
+// exits early, so the test can finish and report its own failure status.
+const explainExampleCommand = `go test ./internal/configs -run '^TestX$'`
+
+var explainExample, _ = sem.ComposeSearchVerifyExplain(explainExampleCommand, "entire graph explain --repo .")
+
 const (
 	// explainMaxSymbols bounds how many distinct names are resolved. A cascading build failure can
 	// name hundreds; the first few are the cause and the rest are consequences.
@@ -192,6 +189,26 @@ type ExplainResponse struct {
 	Commit           string `json:"commit,omitempty"`
 	Tree             string `json:"tree,omitempty"`
 	WorktreeSnapshot bool   `json:"worktree_snapshot,omitempty"`
+	// Warnings reports what went wrong in this run's own work rather than the
+	// graph's diagnostics: today a sqlite store this run could not write
+	// (explainWarnings). Absent when there is none.
+	Warnings []sem.ProviderWarning `json:"warnings,omitempty"`
+}
+
+// explainWarnings selects the snapshot warnings explain reports. Explain has
+// never printed the graph's own diagnostics, and a working-tree snapshot
+// always carries one, so passing them all through would change every answer.
+// A failed store write is different: it is this run's partial failure, and
+// it is never dropped silently. def's text and agent cards report the same
+// selection.
+func explainWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
+	var reported []sem.ProviderWarning
+	for _, warning := range warnings {
+		if sem.IsRunWarning(warning.Code) {
+			reported = append(reported, warning)
+		}
+	}
+	return reported
 }
 
 type explainFlags struct {
@@ -222,8 +239,7 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 		// Spelled with the status capture, not a bare pipe: a bare pipe hands the caller this
 		// command's exit status in place of the test's, so a failing test reads as a pass. Anyone who
 		// copies the example gets the form that keeps the status.
-		return errors.New("explain reads a failing build's output on stdin: pipe it, e.g. " +
-			`( o=$(<verify command> 2>&1); r=$?; printf '%s\n' "$o" | entire graph explain --repo .; exit $r )`)
+		return errors.New("explain reads a failing build's output on stdin. Example for POSIX sh: " + explainExample)
 	}
 	// PASS THE BUILD OUTPUT THROUGH, AS IT ARRIVES. This is what makes the command safe to bake into
 	// the VERIFY line as `<test command> 2>&1 | entire graph explain`: a filter adds to what the agent
@@ -278,13 +294,13 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	// Worktree is the default on purpose: the agent has just edited the tree, and a declaration read
 	// from HEAD would describe code that no longer exists. --head remains available for callers that
 	// explicitly want the committed baseline.
-	snapshot, _, err := sem.LoadOrBuildProviderSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
+	snapshot, _, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
 		NoNetwork:    true,
 		Worktree:     flags.Worktree,
 		IgnoreFiles:  flags.IgnoreFile,
 		IncludeFiles: flags.IncludeFile,
 		Profile:      profile,
-	}, cacheDir, flags.DisableCache)
+	}, cacheDir, flags.DisableCache, explainLookupFocus(candidates), opts.Env.TraceLoad, opts.Stderr)
 	if err != nil {
 		return err
 	}
@@ -292,9 +308,10 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	// One decision, both renderings. The text header and the JSON fields are computed from the same
 	// expression so they can never disagree about which tree was read — the disagreement this command's
 	// provenance work exists to remove.
-	useHead := !flags.Worktree && snapshot.Header.Commit != ""
+	useHead := !snapshotUsesWorktree(snapshot)
 	response.Commit, response.Tree = snapshot.Header.Commit, snapshot.Header.Tree
 	response.WorktreeSnapshot = !useHead
+	response.Warnings = explainWarnings(snapshot.Header.Warnings)
 	switch flags.Format {
 	case "json":
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
@@ -621,7 +638,29 @@ func RenderExplain(response ExplainResponse, maxBytes int) []byte {
 // RenderExplainWithProvenance renders the same declaration block while making
 // its source view explicit. useHead is true only when a committed snapshot was
 // actually selected; the no-HEAD fallback therefore keeps the worktree label.
+// Any response warnings follow the block, one "- warning" line each, as in
+// the neighbors and impact coverage banner.
 func RenderExplainWithProvenance(response ExplainResponse, maxBytes int, useHead bool) []byte {
+	block := renderExplainBlock(response, maxBytes, useHead)
+	// The warning lines sit outside the byte budget, which bounds the
+	// declarations: a budget that dropped them would drop a failure silently.
+	return appendWarningLines(block, response.Warnings)
+}
+
+// appendWarningLines appends one "- warning" line per warning, the form
+// explain and def print their explainWarnings in.
+func appendWarningLines(block []byte, warnings []sem.ProviderWarning) []byte {
+	for _, warning := range warnings {
+		if warning.FilePath == "" {
+			block = fmt.Appendf(block, "- warning %s\n", warning.Code)
+		} else {
+			block = fmt.Appendf(block, "- warning %s: %s\n", warning.Code, termsafe.Line(warning.FilePath))
+		}
+	}
+	return block
+}
+
+func renderExplainBlock(response ExplainResponse, maxBytes int, useHead bool) []byte {
 	if len(response.Symbols) == 0 {
 		return nil
 	}

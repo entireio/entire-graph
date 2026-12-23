@@ -74,7 +74,7 @@ func TestSelectSearchCoveringTestRejectsNameOnlyCandidatesThatAssertNothing(t *t
 			byID, byFile := fixture.indexes()
 			cache := newSearchRelatedFileCache(fixture.reader(), searchCoveringTestFileReads)
 			shown, _, found := selectSearchCoveringTest(
-				nil, anchor, buildSearchQuery("expression rewrite"), nil, byID, byFile, cache,
+				nil, anchor, buildSearchQuery("expression rewrite"), nil, testSearchSymbolIndex(byID), byFile, cache,
 			)
 			if testCase.want == "" {
 				if found {
@@ -143,7 +143,7 @@ func TestCoveringTestAnchorKind(t *testing.T) {
 		byID, byFile := fixture.indexes()
 		cache := newSearchRelatedFileCache(fixture.reader(), searchCoveringTestFileReads)
 		if _, _, found := selectSearchCoveringTest(
-			nil, field, buildSearchQuery("expression rewrite"), nil, byID, byFile, cache,
+			nil, field, buildSearchQuery("expression rewrite"), nil, testSearchSymbolIndex(byID), byFile, cache,
 		); found {
 			t.Fatal("a field anchored the covering-test block")
 		}

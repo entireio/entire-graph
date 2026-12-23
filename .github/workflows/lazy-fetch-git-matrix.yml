@@ -37,17 +37,21 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
-        with: { go-version: "1.27.x" }
+      - uses: actions/setup-go@v7.1.0
+        with: { go-version-file: go.mod }
+      - run: python3 scripts/graph-core.py build
       - name: Build boundary Git releases from source
         working-directory: ${{ runner.temp }}
         run: |
           set -eu
           sudo apt-get update && sudo apt-get install -y zlib1g-dev
-          base=https://mirrors.edge.kernel.org/pub/software/scm/git
-          curl -fsSL "$base/sha256sums.asc" -o sha256sums.asc
+          download_git_source() {
+            curl -fsSL --connect-timeout 15 --retry 3 --retry-all-errors \
+              "https://cdn.kernel.org/pub/software/scm/git/$1" -o "$1"
+          }
+          download_git_source sha256sums.asc
           for v in $BOUNDARY_GITS; do
-            curl -fsSL "$base/git-$v.tar.gz" -o "git-$v.tar.gz"
+            download_git_source "git-$v.tar.gz"
             grep " git-$v.tar.gz\$" sha256sums.asc | sha256sum -c -
             tar xzf "git-$v.tar.gz"
             make -C "git-$v" -j"$(nproc)" prefix="$RUNNER_TEMP/git-install-$v" \
@@ -60,6 +64,7 @@ jobs:
           set -euo pipefail
           gits=""
           for v in $BOUNDARY_GITS; do gits="$gits${gits:+:}$RUNNER_TEMP/git-install-$v/bin/git"; done
+          export ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"
           export ENTIRE_GRAPH_TEST_GITS="$gits"
           go test -count=1 -v -run 'TestLazyFetchGuardMatchesObservedGitBehaviour' ./internal/gitutil | tee gitutil.log
           go test -count=1 -v -run 'TestNoProviderCommandStartsALazyFetchWhicheverGitIsOnPath' ./internal/cli | tee cli.log

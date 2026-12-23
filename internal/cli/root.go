@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/membudget"
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
@@ -31,6 +32,9 @@ type Options struct {
 	// piped input, because it is the only one whose question ("what are these names the build is
 	// complaining about") is asked by composing with another command rather than by naming a symbol.
 	Stdin io.Reader
+	// Only Execute sets this hook. Library callers of Run must never change
+	// the process-wide GC limit or join the standalone command budget.
+	startMemoryBudget func() func()
 	// buildInfo overrides how the session replay reads this binary's build metadata. Unexported and
 	// nil in production (debug.ReadBuildInfo); tests set it to exercise specific producer identities.
 	buildInfo func() (*debug.BuildInfo, bool)
@@ -38,6 +42,48 @@ type Options struct {
 	// tests can hand runProviderRecords a summary no build in sem produces any
 	// more -- one marked truncated -- and prove the cache refusals still hold.
 	streamSnapshot func(ctx context.Context, repo, providerVersion string, options sem.ProviderSnapshotOptions, emit func(record any) error) error
+	// homeDir stands in for os.UserHomeDir when non-nil: the home whose .claude/settings.json setup
+	// inspects for an existing status line; when set, CLAUDE_CONFIG_DIR is not read. Tests set it so
+	// they never read the real one.
+	homeDir func() string
+	// interactive stands in for "stdin and stdout are both terminals" when non-nil: whether setup
+	// may ask before installing the status line. Tests set it to answer the prompt through Stdin.
+	interactive func() bool
+}
+
+// claudeConfigDir is Claude Code's config directory, found as Claude Code finds it:
+// CLAUDE_CONFIG_DIR when set, else <home>/.claude; "" when neither is known. It holds the user's
+// settings.json (setup's user scope) and projects/<slug>/ (the transcripts stats reads).
+func claudeConfigDir() string {
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".claude")
+	}
+	return ""
+}
+
+// userSettingsDir is the directory whose settings.json setup inspects for the user's status line:
+// claudeConfigDir, unless the homeDir test seam is set, which stands in for the whole lookup
+// (<seam>/.claude) so a test never reads the real environment's CLAUDE_CONFIG_DIR. "" skips the
+// user scope.
+func (o Options) userSettingsDir() string {
+	if o.homeDir == nil {
+		return claudeConfigDir()
+	}
+	if home := o.homeDir(); home != "" {
+		return filepath.Join(home, ".claude")
+	}
+	return ""
+}
+
+// isInteractive reports whether setup may ask a question: stdin and stdout are both terminals.
+func (o Options) isInteractive() bool {
+	if o.interactive != nil {
+		return o.interactive()
+	}
+	return isTerminalReader(o.Stdin) && isTerminal(o.Stdout)
 }
 
 // SignalError reports that Execute stopped because it received a signal
@@ -82,11 +128,12 @@ func (e *SignalError) Unwrap() error { return e.Err }
 func Execute(version string, args []string) error {
 	return runUnderSignals(func(ctx context.Context) error {
 		return Run(ctx, Options{
-			Version: version,
-			Env:     EnvFromOS(),
-			Stdout:  os.Stdout,
-			Stderr:  os.Stderr,
-			Stdin:   os.Stdin,
+			Version:           version,
+			Env:               EnvFromOS(),
+			Stdout:            os.Stdout,
+			Stderr:            os.Stderr,
+			Stdin:             os.Stdin,
+			startMemoryBudget: membudget.Start,
 		}, args)
 	})
 }
@@ -304,55 +351,56 @@ func Run(ctx context.Context, opts Options, args []string) error {
 		return nil
 	}
 
+	// Graph and transcript workloads share a memory budget. Lightweight
+	// commands return directly to avoid starting a process monitor.
+	var budgeted func(context.Context, Options, []string) error
 	switch args[0] {
 	case "diff":
-		return runDiff(ctx, opts, args[1:])
+		budgeted = runDiff
 	case "commit":
-		return runCommit(ctx, opts, args[1:])
+		budgeted = runCommit
 	case "checkpoint":
-		return runCheckpoint(ctx, opts, args[1:])
+		budgeted = runCheckpoint
 	case "analyze":
-		return runAnalyze(ctx, opts, args[1:])
+		budgeted = runAnalyze
 	case "doctor":
 		return runDoctor(ctx, opts, args[1:])
 	case "capabilities":
 		return runCapabilities(opts, args[1:])
-	case "snapshot":
-		return runProviderRecords(ctx, opts, args[1:], "snapshot")
+	case "snapshot", "symbols", "edges":
+		budgeted = func(ctx context.Context, opts Options, flags []string) error {
+			return runProviderRecords(ctx, opts, flags, args[0])
+		}
 	case "snapshot-query":
 		return runSnapshotQuery(opts, args[1:])
-	case "symbols":
-		return runProviderRecords(ctx, opts, args[1:], "symbols")
-	case "edges":
-		return runProviderRecords(ctx, opts, args[1:], "edges")
 	case "query", "search":
-		return runSearch(ctx, opts, args[1:])
+		budgeted = runSearch
 	case "store":
-		return runStore(ctx, opts, args[1:])
+		budgeted = runStore
 	case "context":
-		return runContext(ctx, opts, args[1:])
+		budgeted = runContext
 	case "index":
-		return runIndex(ctx, opts, args[1:])
+		budgeted = runIndex
 	case "health":
-		return runHealth(ctx, opts, args[1:])
+		budgeted = runHealth
 	case "def":
-		return runDef(ctx, opts, args[1:])
+		budgeted = runDef
 	case "explain":
-		return runExplain(ctx, opts, args[1:])
+		budgeted = runExplain
 	case "neighbors":
-		return runNeighbors(ctx, opts, args[1:])
+		budgeted = runNeighbors
 	case "impact":
-		return runImpact(ctx, opts, args[1:])
+		budgeted = runImpact
 	case "risk":
-		return runRisk(ctx, opts, args[1:])
-	case "verify":
-		return runVerify(ctx, opts, args[1:])
+		budgeted = runRisk
 	case "stats":
-		return runStats(ctx, opts, args[1:])
+		budgeted = runStats
+	case "statusline":
+		return runStatusline(ctx, opts, args[1:])
 	case "agent-guide":
-		return runAgentGuide(opts, args[1:])
+		return runAgentGuide(ctx, opts, args[1:])
 	case "setup":
-		return runSetup(opts, args[1:])
+		return runSetup(ctx, opts, args[1:])
 	case "hook":
 		return runHook(opts, args[1:])
 	case "version", "--version", "-v":
@@ -376,6 +424,11 @@ func Run(ctx context.Context, opts Options, args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q; run \"entire graph help\" to list commands", args[0])
 	}
+	if opts.startMemoryBudget != nil {
+		stop := opts.startMemoryBudget()
+		defer stop()
+	}
+	return budgeted(ctx, opts, args[1:])
 }
 
 // printHelp renders the grouped root listing. Per-command detail lives in
@@ -507,7 +560,7 @@ func runCapabilities(opts Options, args []string) error {
 	return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(sem.Capabilities())
 }
 
-func runProviderRecords(ctx context.Context, opts Options, args []string, mode string) error {
+func runProviderRecords(ctx context.Context, opts Options, args []string, mode string) (err error) {
 	flags, rest, err := parseProviderFlags(args)
 	if err != nil {
 		return err
@@ -539,6 +592,37 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
 	if err != nil {
 		return err
+	}
+	// --output is opened after every flag combination has been judged, so a
+	// rejected invocation never truncates a file, and after the repository is
+	// known, because the destination is judged against it. `--output
+	// graph.compact.ndjson` is the in-repo spelling the documentation shows,
+	// and a path inside the scanned checkout was chosen by the repository
+	// rather than by the caller, so a committed symlink there is refused
+	// instead of followed. That is `index --report`'s rule and literally its
+	// code (openOutputFile, internal/cli/outputpath.go); a second caller-named
+	// destination with its own answer would be the one that gets it wrong.
+	//
+	// The destination replaces stdout for the record stream alone: progress,
+	// warnings and the SCIP omission note are stderr's, as they are without
+	// the flag, and the bytes written here are the same ones stdout would have
+	// received -- terminal safety wrap included -- so a file saved either way
+	// is identical.
+	recordsOut := opts.Stdout
+	if flags.Output != "" {
+		file, openErr := openOutputFile(ctx, repo, flags.Output, 0o644)
+		if openErr != nil {
+			return fmt.Errorf("open --output file: %w", openErr)
+		}
+		recordsOut = file
+		defer func() {
+			// A close error on a regular file is where a lost final write
+			// surfaces, so it fails the command. It never masks the real
+			// error on a path that already has one.
+			if closeErr := file.Close(); closeErr != nil && err == nil {
+				err = fmt.Errorf("close --output file: %w", closeErr)
+			}
+		}()
 	}
 	profile, err := parseProfile(flags.Profile)
 	if err != nil {
@@ -591,7 +675,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		encoder.SetEscapeHTML(false) // match json.Marshal used elsewhere (no < escaping)
 		return encoder.Encode
 	}
-	encodeRecord := newRecordEncoder(contextChunkWriterFor(ctx, opts.Stdout))
+	encodeRecord := newRecordEncoder(contextChunkWriterFor(ctx, recordsOut))
 	if scipEncoder != nil {
 		// The version is read inside the snapshot build, through the reader that
 		// is already validated, bounded and pinned to this snapshot's revision.
@@ -695,7 +779,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 				if ok {
 					// Same wrap as the unfiltered hit below: escaping is idempotent, and an
 					// entry written before the C1 rule must not reach the terminal raw.
-					if err := writeBytesWithContext(ctx, termsafe.NewJSONWriter(opts.Stdout), filtered); err != nil {
+					if err := writeBytesWithContext(ctx, termsafe.NewJSONWriter(recordsOut), filtered); err != nil {
 						return err
 					}
 					warnIfPartial(opts.Stderr, flags.Worktree, cachedSummary)
@@ -762,7 +846,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 			// C1 rule existed — or by any build that predates it — would stream the
 			// repository's raw control straight to the terminal on every hit. Escaping
 			// is idempotent, so a clean entry passes through unchanged.
-			if err := writeBytesWithContext(ctx, termsafe.NewJSONWriter(opts.Stdout), records); err != nil {
+			if err := writeBytesWithContext(ctx, termsafe.NewJSONWriter(recordsOut), records); err != nil {
 				return err
 			}
 			warnIfPartial(opts.Stderr, flags.Worktree, cachedSummary)
@@ -778,12 +862,13 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	// output — or, capped, silently stored nothing on exactly the large
 	// repositories the cache matters most for.
 	//
-	// The stdout side stays wrapped for cancellation: a run that is cancelled
+	// The record side stays wrapped for cancellation: a run that is cancelled
 	// must stop writing, not drain the rest of the graph into a pipe nobody is
-	// reading. The wrapper is idempotent,
-	// so this is a no-op when opts.Stdout was already wrapped at entry.
+	// reading, or into an --output file nobody will finish. The wrapper is
+	// idempotent, so this is a no-op when the destination was already wrapped
+	// at entry.
 	if spool = beginRecordsSpool(recordsCache, opts.Stderr); spool != nil {
-		encodeRecord = newRecordEncoder(io.MultiWriter(contextChunkWriterFor(ctx, opts.Stdout), spool))
+		encodeRecord = newRecordEncoder(io.MultiWriter(contextChunkWriterFor(ctx, recordsOut), spool))
 	}
 	if err := streamSnapshot(ctx, repo, opts.Version, options, func(record any) error {
 		capture(record)
@@ -956,12 +1041,9 @@ func includeRecord(mode string, record any) bool {
 	}
 }
 
-// defaultMaxSeconds is the wall-clock budget applied to diff/commit/analyze
-// when --max-seconds is not given. Large repos with hot changed names can
-// otherwise grind for many minutes and produce nothing; with the budget the
-// command stops cleanly at the limit and emits the partial result plus
-// machine-readable W_ANALYSIS_BUDGET_EXCEEDED warnings. --max-seconds 0
-// disables the budget.
+// defaultMaxSeconds sets the analysis budget for diff, commit and analyze.
+// Passing --max-seconds 0 disables it. The caller's context still governs
+// writing the result and any W_ANALYSIS_BUDGET_EXCEEDED warnings to stdout.
 const defaultMaxSeconds = 120
 
 type commonFlags struct {
@@ -995,6 +1077,13 @@ type providerFlags struct {
 	// falls back to ENTIRE_PLUGIN_DATA_DIR; --no-cache disables it entirely.
 	CacheDir     string
 	DisableCache bool
+	// Output sends the record stream to a file instead of stdout. The saved
+	// artifact is what `snapshot-query --input` reads, and the only way to
+	// produce one used to be a shell redirect -- which in Windows PowerShell
+	// 5.1 saves UTF-16LE and makes the file unreadable. Writing it here never
+	// meets a shell. Progress, warnings and the SCIP omission note stay on
+	// stderr either way.
+	Output string
 }
 
 // idMatches reports whether a stable symbol ID matches a user-supplied selector:
@@ -1054,6 +1143,12 @@ func parseProviderFlags(args []string) (providerFlags, []string, error) {
 				return flags, nil, errors.New("--repo requires a value")
 			}
 			flags.Repo = args[i]
+		case "--output":
+			i++
+			if i >= len(args) {
+				return flags, nil, errors.New("--output requires a value")
+			}
+			flags.Output = args[i]
 		case "--format":
 			i++
 			if i >= len(args) {
@@ -1255,6 +1350,12 @@ type diffFlags struct {
 	base   string
 	head   string
 	paths  []string
+	// positional is the subset of paths given before the `--` separator. resolveDiffPositionals
+	// checks those against the repository; paths after `--` are taken as written.
+	positional []string
+	// revisionFlags records whether --base or --head was given, which rules out reading two
+	// positional arguments as the revisions.
+	revisionFlags bool
 }
 
 // parseDiffFlags parses `diff`/`analyze` arguments, returning any flag-shaped argument it does
@@ -1319,7 +1420,7 @@ func parseDiffFlags(args []string) (diffFlags, []string, error) {
 			if err := validateRevision("--base", rest[i]); err != nil {
 				return diffFlags{}, nil, err
 			}
-			parsed.base = rest[i]
+			parsed.base, parsed.revisionFlags = rest[i], true
 		case "--head":
 			i++
 			if i >= len(rest) {
@@ -1328,7 +1429,7 @@ func parseDiffFlags(args []string) (diffFlags, []string, error) {
 			if err := validateRevision("--head", rest[i]); err != nil {
 				return diffFlags{}, nil, err
 			}
-			parsed.head = rest[i]
+			parsed.head, parsed.revisionFlags = rest[i], true
 		default:
 			if strings.HasPrefix(rest[i], "-") && rest[i] != "-" {
 				unknown = append(unknown, rest[i])
@@ -1337,7 +1438,8 @@ func parseDiffFlags(args []string) (diffFlags, []string, error) {
 			parsed.paths = append(parsed.paths, rest[i])
 		}
 	}
-	parsed.paths = append(parsed.paths, literalPaths...)
+	parsed.positional = parsed.paths
+	parsed.paths = append(append([]string(nil), parsed.paths...), literalPaths...)
 	return parsed, unknown, nil
 }
 
@@ -1357,7 +1459,87 @@ func runDiff(ctx context.Context, opts Options, args []string) error {
 	if err := requireRangeRepoRoot(ctx, repo, "diff"); err != nil {
 		return err
 	}
+	if err := resolveDiffPositionals(ctx, repo, &parsed); err != nil {
+		return err
+	}
 	return analyzeAndPrint(ctx, opts, repo, parsed.base, parsed.head, parsed.paths, parsed.common)
+}
+
+// resolveDiffPositionals decides what the arguments before `--` mean.
+//
+// Exactly two positional arguments without --base/--head are the base and head when both resolve
+// to a tree and neither names a path; paths after `--` still filter, as in `git diff A B -- path`. Otherwise every positional
+// argument must name a path, the way `git diff` requires before its own `--`: a path in the
+// working tree, the index, base or head, or one changed in the range. Anything else is an error
+// that points at --base/--head. Arguments after `--` skip this check; a filter there that matches
+// nothing is reported by the analysis as W_PATH_FILTER_NO_MATCH.
+func resolveDiffPositionals(ctx context.Context, repo string, parsed *diffFlags) error {
+	if len(parsed.positional) == 0 {
+		return nil
+	}
+	isRevision := func(arg string) bool {
+		_, err := gitutil.RevParse(ctx, repo, arg+"^{tree}")
+		return err == nil
+	}
+	if len(parsed.positional) == 2 && !parsed.revisionFlags &&
+		isRevision(parsed.positional[0]) && isRevision(parsed.positional[1]) {
+		// Read as paths, the two arguments would filter the default range, so a name that is a
+		// path anywhere in that range (including one deleted by it) is ambiguous. A path deleted
+		// before the default base cannot match that range under either reading.
+		for _, arg := range parsed.positional {
+			named, err := diffArgumentNamesPath(ctx, repo, arg, parsed.base, parsed.head)
+			if err != nil {
+				return err
+			}
+			if named {
+				return fmt.Errorf("diff: %q is both a revision and a path; use --base <rev> --head <rev> for revisions, or put paths after \"--\"", arg)
+			}
+		}
+		parsed.base, parsed.head = parsed.positional[0], parsed.positional[1]
+		parsed.paths = parsed.paths[len(parsed.positional):]
+		parsed.positional = nil
+		return nil
+	}
+	if !isRevision(parsed.base) || !isRevision(parsed.head) {
+		// The analysis reports an unresolvable --base or --head with its own error.
+		return nil
+	}
+	for _, arg := range parsed.positional {
+		named, err := diffArgumentNamesPath(ctx, repo, arg, parsed.base, parsed.head)
+		if err != nil {
+			return err
+		}
+		if named {
+			continue
+		}
+		changed, err := gitutil.ChangedFiles(ctx, repo, parsed.base, parsed.head, []string{arg})
+		if err != nil {
+			return err
+		}
+		if len(changed) != 0 {
+			continue
+		}
+		if isRevision(arg) {
+			return fmt.Errorf("diff: %q is a revision, not a path; diff takes revisions as --base <rev> --head <rev>, or as exactly two arguments: diff <base> <head>", arg)
+		}
+		return fmt.Errorf("diff: %q is neither a path in the repository nor a revision; to compare revisions use --base <rev> --head <rev>, and to filter by a path that may match nothing put it after \"--\"", arg)
+	}
+	return nil
+}
+
+// diffArgumentNamesPath reports whether arg names a path in the working tree, matches a file in
+// the index, or names a path in one of the given revisions. The working-tree check stays on the
+// repository's volume, so an ancestor link to a network share is not followed.
+func diffArgumentNamesPath(ctx context.Context, repo, arg string, revisions ...string) (bool, error) {
+	if sem.WorktreePathExists(repo, arg) {
+		return true, nil
+	}
+	for _, rev := range revisions {
+		if _, err := gitutil.RevParse(ctx, repo, rev+":"+arg); err == nil {
+			return true, nil
+		}
+	}
+	return gitutil.IndexMatchesPathspec(ctx, repo, arg)
 }
 
 func requireRangeRepoRoot(ctx context.Context, repo, command string) error {
@@ -1404,7 +1586,20 @@ func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, e
 }
 
 // discoverImplicitCheckoutRoot applies an inherited ceiling without a Git
-// subprocess. With no usable ceiling it keeps the established two-spelling
+// subprocess.
+//
+// It is not the only answer to GIT_CEILING_DIRECTORIES in this binary, and the
+// other one is deliberately weaker. internal/agentsetup applies the same rule
+// lexically, never touching the filesystem, and leaves its walk unfenced when
+// an entry does not match. That is right there: its answer only decides where
+// a guide is written, while the path THIS function returns is one Git is then
+// run in, so an entry that cannot be resolved safely has to fail closed here.
+//
+// Consolidating the two is not available. internal/cli imports
+// internal/agentsetup, so the dependency cannot run the other way; the guarded
+// resolver below lives on internal/sem; and entire-brain keeps its own copy of
+// internal/agentsetup, byte-identical file by file, with no sem package at all
+// -- a dependency there would fork the two copies for good. With no usable ceiling it keeps the established two-spelling
 // filesystem fallback. Git canonicalizes entries before the first empty list
 // element, while an empty element promises that subsequent entries contain no
 // symlinks and can stay lexical. Canonicalization uses the provider's guarded

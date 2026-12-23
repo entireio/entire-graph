@@ -15,7 +15,7 @@ relying on command defaults.
 
 ## What this gives you
 
-A precomputed code graph is available through the `entire graph` command — functions, classes, methods, types, routes, and the calls/inheritance/field/service relations between them, parsed with tree-sitter. Built-in analysis is local and no-egress (no network, no model, no keys). Use it to **LOCATE** and **UNDERSTAND** code when additional discovery is needed. The same repository view and options yield the same graph, but static relations can be heuristic or incomplete; inspect focused source and verify the resulting change. Some commands write derivative caches or explicitly requested setup/report files; inspect command help when filesystem writes matter.
+A precomputed code graph is available through the `entire graph` command — functions, classes, methods, types, routes, and the calls/inheritance/field/service relations between them, parsed with tree-sitter. Built-in analysis is local and no-egress (no network, no model, no keys). Use it for every code-location or relationship question, including when you already know the file. The same repository view and options yield the same graph, but static relations can be heuristic or incomplete; inspect focused source and verify the resulting change. Some commands write derivative caches or explicitly requested setup/report files; inspect command help when filesystem writes matter.
 
 Default flags to remember: pass `--repo .` when you're not inside an Entire session. The interactive query family (`query`, `def`, `explain`, `neighbors`, and `impact`) reads your **working tree by default** so uncommitted edits are visible; `--head` switches those commands to committed-tree semantics. Other command families have different defaults.
 
@@ -25,7 +25,7 @@ Default flags to remember: pass `--repo .` when you're not inside an Entire sess
 
 Reach for the smallest tool that answers your question.
 
-### 🔍 query — *find the code for a task* (when discovery is needed)
+### 🔍 query — *find the code for a task*
 Ranked source regions for a plain-language description, with the source and `file:line` inline. Hybrid ranking over bodies, identifiers (camelCase/snake_case aware), signatures, paths, and graph neighbors. Output is byte-budgeted to drop straight into context.
 
 ```sh
@@ -34,10 +34,10 @@ entire graph query --repo . --query "<the task or bug in one plain sentence>" --
 
 - `--format agent` for compact ranked output with latency telemetry; `json`/`ndjson` for the full schema (completeness, partial failures, diagnostics).
 - `--top-k N` result count; `--max-context-bytes N` byte budget (`0` = unbounded).
-- Working tree by default (always rebuilt and never cached); add `--head` for cached committed-tree semantics.
+- Working-tree queries can reuse a committed snapshot after verifying raw inputs. Add `--head` to read the committed tree directly.
 - `--profile syntax-only|fast|full` (default `fast`); `--index-all-files` or `--max-indexed-files N` to widen/bound cold-search parsing.
 
-**When:** additional code discovery is needed; reuse locations already supplied by the task or Brain brief.
+**When:** every task that requires finding code, including when a task or Brain brief supplies locations.
 
 ### 🕸️ neighbors — *who calls this / what does it call* (targeted relations)
 Direct incoming/outgoing relations for **one** symbol, with definition locations, plus bounded two-hop paths at `--depth 2`. For the full blast radius of a change, prefer `impact`; use `neighbors` when you want one specific relation/direction. Never `edges` for this (full stream).
@@ -56,14 +56,15 @@ entire graph neighbors --repo . --symbol NAME --relation CALLS --direction out  
 **When:** "what breaks if I change X", "who uses this", tracing a call chain — after query has given you a concrete symbol name.
 
 ### 💥 impact — *one-shot blast radius for a change*
-Everything the graph knows about changing **one** symbol, in a single bounded explanation: direct + transitive callers (depth ≤ 2), callees, type consumers (`USES_TYPE`/`PARAM_TYPE`/`RETURNS_TYPE`), data flows, files that historically change together with the symbol's file, and same-container siblings. Text output is sectioned, `file:line` per entry, capped per section and ~4 KB total.
+Everything the graph knows about changing **one** symbol, in a single bounded explanation: direct + transitive callers (two hops by default), callees, type consumers (`USES_TYPE`/`PARAM_TYPE`/`RETURNS_TYPE`), data flows, files that historically change together with the symbol's file, and same-container siblings. Text output is sectioned, `file:line` per entry, capped per section and ~4 KB total.
 
 ```sh
-entire graph impact --repo . --symbol NAME [--file path] [--depth 1|2] [--format text|json]
+entire graph impact --repo . --symbol NAME [--file path] [--depth N|all] [--format text|json]
 ```
 
 - Ambiguous names return the definition list — rerun with `--file` to pick one.
-- `--depth` 1|2 (default: 2); `--limit N` per-section entry cap; `--max-context-bytes N` total text budget; `--exclude-tests`; `--head` / `--profile` as in `neighbors`.
+- `--depth` N|all (default: 2). Above two hops or with `all`, inspect dependency paths and covering tests. Budget stops mean counts are lower bounds.
+- `--limit N` per-section entry cap; `--max-context-bytes N` total text budget; `--exclude-tests`; `--head` / `--profile` as in `neighbors`.
 
 **When:** before changing behavior of a specific function/type — "you're changing ordering: here is every place results are ordered, limited, or consumed downstream" — one command instead of chaining neighbors + edges + git log.
 
@@ -92,7 +93,12 @@ store as a JSON descriptor without building it. Consumers open read-only and
 verify the entry digest; see [the store contract](docs/store-contract.md).
 `--ignore-file` and `--include-file` are repeatable and must match the indexed
 policy. `--cache-dir` selects its cache root. Missing stores report
-`store_unavailable=true`; build with `ENTIRE_GRAPH_SEARCH_STORE=1 entire graph index --head`.
+`store_unavailable=true`; build with `entire graph index --head`. The store is
+written by default. `ENTIRE_GRAPH_SEARCH_STORE=0` disables automatic reads and
+writes. Explicit `store` and `context` requests can still read an existing store.
+If `index`, a lookup or a query cannot write the store, the command still
+succeeds with a `W_SEARCH_STORE_UNAVAILABLE` warning. Lookups then load
+the full snapshot.
 
 ### context — bounded task context from the code store
 
@@ -147,8 +153,8 @@ entire graph index --repo . --head --profile full --cache-dir /path/to/cache --f
 
 **When:** once, up front, on a large repo before a batch of `--head`
 searches/neighbors queries that use the same cache variant. `index` defaults to
-`--profile full` while `query` defaults to `fast`, so the command above warms
-neither a default `query --head` nor the default working-tree agent path.
+`--profile full` while `query` defaults to `fast`. The installed guide uses
+`query --profile full --head`, which can reuse that index in the same cache directory.
 Match the whole variant: unchanged keyed inputs and tree produce a hit, while
 a changed tree or changed input selects or builds another entry.
 
@@ -165,7 +171,7 @@ entire graph version [--json]       # provider name + plugin version
 entire graph stats --repo . [--since 30d|7d|all] [--format text|json] [--sessions-dir path|--transcript path]
 ```
 
-Local, read-only report over the coding-agent session transcripts already on disk
+Local report over the coding-agent session transcripts already on disk
 (`~/.claude/projects/<path-slug>/*.jsonl`; `--sessions-dir` overrides the lookup). Reports graph
 calls per verb vs. exploration calls (`Read` whole-file / `Read` line-range / `Grep` / `Glob` /
 shell `grep|find|cat|head|tail|sed|awk`), observed result bytes, session tokens reported by transcript
@@ -192,14 +198,20 @@ The legacy 1:1 model (`--verbose`, `estimated_savings_*`) assumes each observed 
 exploration result, priced using that session's average exploration bytes/result, then subtracts
 graph result bytes. The 1:1 substitution is unvalidated; bytes/4 is only a rough token estimate.
 Queries, output truncation and task quality are not controlled, so this does not establish causal
-savings. `estimated_savings_est_tokens_unfloored` keeps negative sessions (the status line reads
-it), and `sessions_with_savings_comparison` distinguishes an available zero from no comparison.
+savings. `estimated_savings_est_tokens_unfloored` keeps negative sessions, and
+`sessions_with_savings_comparison` distinguishes an available zero from no comparison. The status
+line reads `modeled_balance_est_tokens` (net, signed) and `gross_covered_est_tokens` (gross).
 Legacy positive-only savings, percentage and graph-first JSON fields remain for compatibility;
 they are not human-facing evidence of savings or behavior. No network; local parse-cache writes
 can be disabled with `--no-cache`.
 `--transcript <path>` narrows
 the whole report to one session (that transcript plus its `<session>/subagents/*.jsonl`), which is
-what `scripts/entire-graph-statusline.sh` renders as a live Claude Code status line badge.
+the scope `entire graph statusline` renders as a live Claude Code status line, in tokens only,
+after the indexed graph's size (`N nodes | M edges`, shown only when HEAD itself is indexed).
+The status line is opt-in: `entire graph setup` asks at a terminal (default no) before installing
+it in `.claude/settings.local.json`, and never when another settings scope already defines one;
+`entire graph setup --statusline` installs it without asking, overriding a shared or user line,
+and `entire graph setup --no-statusline` skips it.
 
 **When:** a human asks what the graph is buying them. Agents should not run it as part of a coding task.
 
@@ -207,16 +219,14 @@ what `scripts/entire-graph-statusline.sh` renders as a live Claude Code status l
 
 ## Repository-specific workflow
 
-Follow `.entire/agent-guide.md`, generated from repository state. Both Graph-only
-and combined instructions make the same obligation: the first action on any task that
-requires finding code is a Graph query,
-`entire graph query --repo . --profile full --head --format agent --max-context-bytes 4096 --query "<task>"`,
-and each later locate or relationship question also goes through Graph (`def`,
-`neighbors`, `impact`, all with `--head`), with grep reserved for literal text.
-That holds for small edits, follow-ups, tasks that already name the file, and tasks
-where a Brain brief has already reported locations — a brief reports where code is,
-not what depends on it. Combined instructions also begin substantive orientation with
-`entire brain brief "<task>" --json` unless equivalent task context is available.
+Follow `.entire/agent-guide.md`, generated from repository state. For tasks that
+require finding code, combined mode starts with `entire brain brief "<task>" --json`.
+Both combined and Graph-only modes require
+`entire graph query --repo . --profile full --head --format agent --max-context-bytes 4096 --query "<task>"`
+even for small edits, follow-ups, or known locations. Each later locate or
+relationship question also goes through Graph (`def`, `neighbors`, `impact`,
+all with `--head`). Drop `--head` when the answer depends on uncommitted changes.
+Reserve grep for literal text.
 Use Graph for discovery, structural analysis, and semantic revision comparisons, and
 Brain for retained knowledge, prior decisions, and checkpoint/session history.
 
@@ -228,7 +238,7 @@ See [the contract](docs/agent-coordination.md).
 
 ## Operating doctrine
 
-1. **Answer the information gap.** Follow the generated workflow; query Graph when further discovery is needed.
+1. **Follow the generated workflow.** Start every code-location task with the required lookup sequence and use Graph for each follow-up code question.
 2. **Treat results as evidence, not truth.** Read focused source around the result and widen the check when behavior, aliases, generated code, or dynamic dispatch could matter.
 3. **Use graph follow-ups when they answer a real question.** `impact`, `callers`, and `neighbors` are appropriate for blast radius and related-site checks; avoid exploratory whole-graph dumps.
 4. **Make the smallest complete change.** Check sibling sites and contracts when the task implies them.
@@ -254,12 +264,54 @@ report  →  entire graph stats --repo .                  (human-facing: graph v
 If your task is modifying this repository (not just using it), the build/test surface is in `mise.toml`:
 
 ```sh
-mise run build   # go build -o entire-graph ./cmd/entire-graph  (needs CGO for tree-sitter)
-mise run test    # go test ./...
-mise run check   # fmt + vet + race tests + build
+mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
+mise run test    # Go suite against the native companion
+mise run check   # fmt + vet + race tests + Rust tests + build
 ```
 
-Contract rules that must not break: schema `1.x` is frozen and additive-only (`docs/adr/0001-ga-schema-contract.md`); the provider is **no-egress** (never add remote fetches, hosted API calls, telemetry, or runtime grammar downloads); `compound-v1` symbol IDs must stay stable across ordinary edits, and any parser change that RE-KEYS existing symbols must bump `IdentityRevision` (`internal/sem/provider.go`) in the same commit — the record and search caches are keyed on the git tree of the source, which a parser edit does not change, so without the bump upgraded users keep being served the old symbols from a stale cache and the fix is invisible; unsupported/unparseable files must surface as machine-readable partial failures, never silent drops. All logic lives under `internal/` (`sem` = parsing/graph/search, `cli` = hand-rolled dispatch, `gitutil` = git subprocess); `cmd/entire-graph/main.go` is a thin entry point. The plugin manifest (`entire-plugin.yml`) registers the subcommand `graph`, so users type `entire graph ...`. This project was **previously named `entire-sem`** — do not reintroduce the old name. **Entire Brain** (`entire-brain`) is the separate downstream consumer of this provider's NDJSON — not an old name for this project.
+For direct Go test commands on Unix, first run `mise run build:rust` and
+`export ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"`. On Windows,
+use the absolute path with the `.exe` suffix.
+
+Contract rules that must not break: schema `1.x` is frozen and additive-only (`docs/adr/0001-ga-schema-contract.md`); the provider is **no-egress** (never add remote fetches, hosted API calls, telemetry, or runtime grammar downloads); `compound-v1` symbol IDs must stay stable across ordinary edits, and any parser change that RE-KEYS existing symbols must bump `IdentityRevision` (`internal/sem/provider.go`) in the same commit — the record and search caches are keyed on the git tree of the source, which a parser edit does not change, so without the bump upgraded users keep being served the old symbols from a stale cache and the fix is invisible; unsupported/unparseable files must surface as machine-readable partial failures, never silent drops. The maintained parser and relation engine lives in `rust/graph-core`. The Go engine is frozen for explicit rollback. Go host logic lives under `internal/` (`sem` = graph/search, `cli` = hand-rolled dispatch, `gitutil` = git subprocess); `cmd/entire-graph/main.go` is a thin entry point. The plugin manifest (`entire-plugin.yml`) registers the subcommand `graph`, so users type `entire graph ...`. This project was **previously named `entire-sem`** — do not reintroduce the old name. **Entire Brain** (`entire-brain`) is the separate downstream consumer of this provider's NDJSON — not an old name for this project.
+
+For C++ member functions declared without a body, the ID includes a hash of
+the emitted `signature` even for a lone declaration. Inserting or reordering
+distinct overloads preserves existing IDs. Changing the emitted `signature`
+changes that declaration’s ID.
+
+### Analyze every PR locally with Graph
+
+**Run and analyze a local Graph semantic diff for every PR review**, even
+when hosted Semantic Diff succeeds. Fetch the current target and PR commits.
+Compare their merge base with the exact PR head. Repeat after either ref moves.
+
+For open, same-repository PRs, use a trusted copy of the helper with Python 3,
+authenticated `gh` and the Graph plugin. Set `PR` to the GitHub PR number.
+
+- Review the published head with `python3 scripts/graph-evidence.py "$PR"`.
+- Before pushing, commit first and run
+  `python3 scripts/graph-evidence.py "$PR" --before-push`. Confirm the
+  reported head is the commit you intend to push. Verify the published head
+  again after the push.
+
+For other PRs, run `entire graph diff --repo . --base "$MERGE_BASE" --head "$HEAD_SHA" --json`
+with the resolved commit IDs. Use trusted tooling throughout. If the installed
+plugin lags the repository's parser, repeat the comparison with a local build
+from trusted `main`. Never build an untrusted PR to obtain the reviewer.
+
+Check the reported revisions. Inspect changed entities, signatures, moves,
+renames, dependent counts and their evidence. Trace consequential changes
+with Graph and verify them against source and tests. Compare the file list
+with Git, inspect warnings, and review unsupported or missing files directly.
+Summarize the semantic impact and any failures or coverage gaps for the user.
+Zero parsed entities alone cannot establish that nothing changed.
+
+Keep the Graph report local. **Never put Graph evidence in a trail description,
+even temporarily.** Do not post it as a comment or finding to feed an agent.
+Hosted Semantic Diff runs independently as one of eight ready-only project
+agents. Check its rationale for the current commit and distinguish Git-only
+results from local Graph analysis. Do not enable file runners.
 
 ### Working in a scratch worktree: adopt the session first
 

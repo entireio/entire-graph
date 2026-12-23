@@ -10,7 +10,7 @@ import math
 import re
 import sys
 from collections import defaultdict
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PureWindowsPath
 from typing import Any, Iterable
 
 import targets
@@ -63,13 +63,15 @@ def write_json(path: Path, value: Any) -> None:
     temporary.replace(path)
 
 
-def _safe_relative_directory(value: Any, label: str) -> str:
-    if not isinstance(value, str) or not value or "\\" in value:
-        raise ValueError(f"{label} must be a non-empty normalized POSIX path")
-    path = PurePosixPath(value)
-    if path.is_absolute() or ".." in path.parts or "." in path.parts:
-        raise ValueError(f"{label} is unsafe: {value!r}")
-    return value
+def _is_safe_relative_directory(value: Any) -> bool:
+    if not isinstance(value, str) or "\\" in value or "\x00" in value:
+        return False
+    # Check raw components before pathlib can collapse empty or dot segments.
+    # The Windows runner joins each component separately, so none may set a drive.
+    return all(
+        part not in ("", ".", "..") and not PureWindowsPath(part).drive
+        for part in value.split("/")
+    )
 
 
 def load_settings(path: Path) -> dict[str, Any]:
@@ -119,7 +121,12 @@ def load_settings(path: Path) -> dict[str, Any]:
         import_path = item.get("importPath")
         binary_name = item.get("binaryName")
         expected_test_mains = item.get("expectedTestMainDeclarations")
-        if not isinstance(argument, str) or not argument.startswith("./") or " " in argument:
+        if (
+            not isinstance(argument, str)
+            or not argument.startswith("./")
+            or any(character.isspace() for character in argument)
+            or not _is_safe_relative_directory(argument[2:])
+        ):
             raise ValueError(f"{path}: unsafe heavy package argument {argument!r}")
         if not isinstance(import_path, str) or not import_path or any(c.isspace() for c in import_path):
             raise ValueError(f"{path}: unsafe heavy package importPath {import_path!r}")
@@ -286,7 +293,12 @@ def load_inventories(
             or not binary.endswith(target.binary_suffix)
         ):
             raise ValueError(f"{path}: unsafe binaryName")
-        if value.get("listExitCode") != 0:
+        list_exit_code = value.get("listExitCode")
+        if (
+            not isinstance(list_exit_code, int)
+            or isinstance(list_exit_code, bool)
+            or list_exit_code != 0
+        ):
             raise ValueError(f"{path}: compiled binary listing did not exit zero")
         if not isinstance(value.get("repositorySha"), str) or not _SHA.fullmatch(value["repositorySha"]):
             raise ValueError(f"{path}: invalid repositorySha")
@@ -294,7 +306,12 @@ def load_inventories(
             raise ValueError(f"{path}: invalid goVersion")
         if not isinstance(value.get("binarySha256"), str) or not _SHA256.fullmatch(value["binarySha256"]):
             raise ValueError(f"{path}: invalid binarySha256")
-        if not isinstance(value.get("binarySizeBytes"), int) or value["binarySizeBytes"] <= 0:
+        binary_size = value.get("binarySizeBytes")
+        if (
+            not isinstance(binary_size, int)
+            or isinstance(binary_size, bool)
+            or binary_size <= 0
+        ):
             raise ValueError(f"{path}: invalid binarySizeBytes")
         target_environment = {
             "GOOS": value.get("goos"),
@@ -313,9 +330,9 @@ def load_inventories(
             "goToolDirectoryPrependedToPath": True,
         }:
             raise ValueError(f"{path}: direct binary listing contract is missing or unexpected")
-        relative = _safe_relative_directory(
-            value.get("packageDirectoryRelative"), f"{path}: packageDirectoryRelative"
-        )
+        relative = value.get("packageDirectoryRelative")
+        if not _is_safe_relative_directory(relative):
+            raise ValueError(f"{path}: unsafe or non-normalized packageDirectoryRelative {relative!r}")
         if not isinstance(roots, list) or not roots:
             raise ValueError(f"{path}: roots must be a non-empty list")
         names: set[str] = set()

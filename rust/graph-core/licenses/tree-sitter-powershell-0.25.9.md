@@ -1,0 +1,1 @@
+The tree-sitter-powershell 0.25.9 crate omits its license file. The adjacent copy comes from the [upstream commit recorded in Cargo’s .cargo_vcs_info.json](https://github.com/airbus-cert/tree-sitter-powershell/blob/f272e5ac9bc48d0f6df2429cab914d216e9413cd/LICENSE).

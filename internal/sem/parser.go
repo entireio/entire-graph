@@ -5,6 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	goast "go/ast"
+	goparser "go/parser"
+	gotoken "go/token"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -21,9 +24,10 @@ import (
 	objc "github.com/entireio/entire-graph/internal/sem/grammars/objc"
 	perl "github.com/entireio/entire-graph/internal/sem/grammars/perl"
 	rlang "github.com/entireio/entire-graph/internal/sem/grammars/r"
+	rust "github.com/entireio/entire-graph/internal/sem/grammars/rust"
+	sqlgrammar "github.com/entireio/entire-graph/internal/sem/grammars/sql"
 	swift "github.com/entireio/entire-graph/internal/sem/grammars/swift"
 	zig "github.com/entireio/entire-graph/internal/sem/grammars/zig"
-	"github.com/entireio/entire-graph/internal/sem/pgsql"
 	"github.com/entireio/entire-graph/internal/sem/zsh"
 	sitter "github.com/smacker/go-tree-sitter"
 	"github.com/smacker/go-tree-sitter/bash"
@@ -42,7 +46,6 @@ import (
 	"github.com/smacker/go-tree-sitter/protobuf"
 	"github.com/smacker/go-tree-sitter/python"
 	"github.com/smacker/go-tree-sitter/ruby"
-	"github.com/smacker/go-tree-sitter/rust"
 	"github.com/smacker/go-tree-sitter/scala"
 	treesittertsx "github.com/smacker/go-tree-sitter/typescript/tsx"
 	treesitterts "github.com/smacker/go-tree-sitter/typescript/typescript"
@@ -230,8 +233,136 @@ type ParseStatus struct {
 	// the depth limit" — as opposed to "is what came back trustworthy" —
 	// read this field, not Partial.
 	DepthExceeded bool
-	Code          string
-	Detail        string
+	// GrammarGap reports that the bundled tree-sitter grammar found syntax
+	// errors in bytes the language's reference parser accepts: the file is
+	// valid, and the grammar is behind the language (Go 1.26's new(expr) is the
+	// case that prompted it). ParseError stays true, because the tree really
+	// was recovered from errors and facts inside the construct may be missing,
+	// so every consumer still reports the file; GrammarGap tells them to report
+	// a grammar limitation rather than a file that failed to parse. Only Go sets
+	// it, with go/parser as the reference, and only while the recovered tree
+	// still yields every top-level function, method and type go/parser found
+	// (goDeclarationsLost): a file that lost a declaration keeps E_PARSE_ERROR.
+	GrammarGap bool
+	Code       string
+	Detail     string
+}
+
+// GoGrammarGapCode is the warning code for a Go file that go/parser accepts but
+// the bundled tree-sitter Go grammar reports syntax errors in.
+const GoGrammarGapCode = "W_GO_GRAMMAR_GAP"
+
+// goReferenceParse parses src with the Go toolchain's parser and reports
+// whether it accepts src as a Go source file. It checks syntax only, which is
+// the question a grammar gap asks. The caller runs it only for Go files
+// tree-sitter already rejected, and the input is bounded by the parser's byte
+// cap.
+func goReferenceParse(src []byte) (*goast.File, bool) {
+	file, err := goparser.ParseFile(gotoken.NewFileSet(), "", src, goparser.SkipObjectResolution)
+	if err != nil {
+		return nil, false
+	}
+	return file, true
+}
+
+// goDeclarationsLost names the top-level functions, methods and defined types
+// go/parser found in a file that have no entity in the tree-sitter recovery. A
+// grammar gap is only a warning while the recovered tree still yields every
+// declaration; once one is missing, a symbol the graph should hold is gone and
+// the file must stay a counted partial failure.
+//
+// Declarations are matched as a multiset on the names the Go entity walk
+// assigns (a function by name, a method as Receiver.Name, a type by name), so
+// two init functions need two entities. Type aliases and top-level var and
+// const declarations are skipped: the entity walk does not emit them from a
+// clean parse either, so there is no symbol to lose. A naming mismatch can only
+// err towards reporting a loss, which keeps the pre-existing E_PARSE_ERROR.
+func goDeclarationsLost(file *goast.File, entities []Entity) []string {
+	recovered := map[string]int{}
+	for _, entity := range entities {
+		switch entity.Kind {
+		case "function", "type":
+			recovered[entity.Kind+" "+entity.Name]++
+		case "method":
+			// The entity walk keeps a generic receiver's type arguments
+			// (G[K].Method); go/parser's receiver is compared by base name.
+			name := entity.Name
+			if dot := strings.LastIndex(name, "."); dot >= 0 {
+				receiver := name[:dot]
+				if bracket := strings.Index(receiver, "["); bracket >= 0 {
+					receiver = receiver[:bracket]
+				}
+				name = strings.TrimPrefix(receiver, "*") + name[dot:]
+			}
+			recovered["method "+name]++
+		}
+	}
+	var lost []string
+	claim := func(kind, name string) {
+		key := kind + " " + name
+		if recovered[key] > 0 {
+			recovered[key]--
+			return
+		}
+		lost = append(lost, name)
+	}
+	for _, decl := range file.Decls {
+		switch decl := decl.(type) {
+		case *goast.FuncDecl:
+			if decl.Recv == nil || len(decl.Recv.List) == 0 {
+				claim("function", decl.Name.Name)
+				continue
+			}
+			if receiver := goReceiverTypeName(decl.Recv.List[0].Type); receiver != "" {
+				claim("method", receiver+"."+decl.Name.Name)
+			}
+		case *goast.GenDecl:
+			if decl.Tok != gotoken.TYPE {
+				continue
+			}
+			for _, spec := range decl.Specs {
+				if typeSpec, ok := spec.(*goast.TypeSpec); ok && !typeSpec.Assign.IsValid() {
+					claim("type", typeSpec.Name.Name)
+				}
+			}
+		}
+	}
+	return lost
+}
+
+// goReceiverTypeName returns the base type name of a method receiver: T for T,
+// *T, T[K] and *T[K, V].
+func goReceiverTypeName(expr goast.Expr) string {
+	for {
+		switch typed := expr.(type) {
+		case *goast.Ident:
+			return typed.Name
+		case *goast.StarExpr:
+			expr = typed.X
+		case *goast.ParenExpr:
+			expr = typed.X
+		case *goast.IndexExpr:
+			expr = typed.X
+		case *goast.IndexListExpr:
+			expr = typed.X
+		default:
+			return ""
+		}
+	}
+}
+
+// goDeclarationsLostDetail is the suffix a lost-declaration file adds to its
+// E_PARSE_ERROR detail, bounded so one large file cannot flood a header.
+func goDeclarationsLostDetail(lost []string) string {
+	const shown = 5
+	names := lost
+	suffix := ""
+	if len(names) > shown {
+		names = names[:shown]
+		suffix = fmt.Sprintf(" and %d more", len(lost)-shown)
+	}
+	return "; go/parser accepts the file, but the bundled tree-sitter Go grammar recovered no symbol for " +
+		strings.Join(names, ", ") + suffix
 }
 
 func (TreeSitterParser) Parse(path, content string) ([]Entity, string) {
@@ -283,16 +414,19 @@ func parseStoppedStatus(ctx context.Context, where string) ParseStatus {
 	}
 }
 
-// ParseWithStatusCtx is ParseWithStatus under a caller deadline. Both halves of
-// the per-file cost observe ctx: the tree-sitter parse (whose 5s internal cap is
-// now derived from ctx rather than from context.Background, so an expiring budget
-// sets the C parser's cancellation flag) and the entity walk, which is the far
-// larger term — it is superlinear in nesting depth and, before ctx reached it,
-// could run for minutes on one pathological file with nothing able to stop it.
-func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content string) ([]Entity, string, ParseStatus) {
-	spec, ok := languageForContent(path, content)
+// rawParserLanguage resolves the content-sensitive language of a raw parse.
+// Both change-analysis engines use it, including on an absent side of a diff.
+func rawParserLanguage(path, content string) (languageSpec, bool) {
+	return rawParserLanguageWithEngine(path, content, RustEngineEnabled)
+}
+
+func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, rustEnabled)
 	if !ok {
-		return nil, "", ParseStatus{}
+		spec, ok = languageForShebang(content)
+	}
+	if !ok {
+		return languageSpec{}, false
 	}
 	if spec.language == "Kustomize" && looksLikeFluxKustomizationManifest(content) {
 		spec = treeSitterLanguages[".yaml"]
@@ -307,6 +441,35 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 	} else if strings.EqualFold(filepath.Ext(path), ".h") && looksLikeCPlusPlusHeader(content) {
 		spec = treeSitterLanguages[".hpp"]
 	}
+	return spec, true
+}
+
+// ParseWithStatusCtx is ParseWithStatus under a caller deadline. Both halves of
+// the per-file cost observe ctx: the tree-sitter parse (whose 5s internal cap is
+// now derived from ctx rather than from context.Background, so an expiring budget
+// sets the C parser's cancellation flag) and the entity walk, which is the far
+// larger term — it is superlinear in nesting depth and, before ctx reached it,
+// could run for minutes on one pathological file with nothing able to stop it.
+func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content string) ([]Entity, string, ParseStatus) {
+	spec, ok := rawParserLanguage(path, content)
+	if !ok {
+		return nil, "", ParseStatus{}
+	}
+	if spec.language == "Vue" {
+		// A single-file component parses through its script blocks under their
+		// JavaScript or TypeScript grammar (see vue.go). A component with no
+		// script, or a script language the provider does not parse, keeps the
+		// grammar-less component/element extraction below.
+		if view, ok := vueScriptViewOf(content); ok {
+			return parseVueComponent(ctx, path, content, view)
+		} else if view.unsupported {
+			entities, language, status := parseWithSpec(ctx, path, content, spec, false, false)
+			if !status.ParseError {
+				status = ParseStatus{ParseError: true, Partial: true, Code: "E_UNSUPPORTED_LANGUAGE", Detail: "Vue script language is not supported"}
+			}
+			return entities, language, status
+		}
+	}
 	flowJS := false
 	if spec.language == "JavaScript" && looksLikeFlowJavaScript(content) {
 		// Flow-typed JavaScript parses with the vendored TSX grammar (a
@@ -318,8 +481,16 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		flowJS = true
 	}
 	if spec.language == "SQL" {
-		spec.grammar = pgsql.GetLanguage()
+		spec.grammar = sqlgrammar.GetLanguage()
 	}
+	return parseWithSpec(ctx, path, content, spec, strings.EqualFold(filepath.Ext(path), ".tsx"), flowJS)
+}
+
+// parseWithSpec parses content under an already selected language spec. tsx
+// selects the TSX mask for TypeScript, and flowJS the Flow mask for JavaScript
+// parsed with the TSX grammar. It is ParseWithStatusCtx minus spec selection, so
+// a .vue file can parse its script view under the script's own grammar.
+func parseWithSpec(ctx context.Context, path, content string, spec languageSpec, tsx, flowJS bool) ([]Entity, string, ParseStatus) {
 	// The stop predicate is built HERE, above the three return paths that never
 	// reach tree-sitter, not below them: the dedicated Groovy parser, every
 	// grammar-less fallback parser and YAML's entity extraction each returned
@@ -383,8 +554,11 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		entitySrc = []byte(original)
 		entityLineOffset = lineOffset
 	}
+	badIndexHint := -1
 	if spec.language == "SQL" {
-		parseSrc = []byte(maskPostgresUnsupportedSyntax(ctx, content))
+		var sql string
+		sql, badIndexHint = preparePostgresSource(ctx, content)
+		parseSrc = []byte(sql)
 	}
 	if spec.language == "C" {
 		parseSrc = []byte(maskCUnsupportedSyntax(content))
@@ -426,7 +600,7 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		parseSrc = []byte(maskYAMLUnsupportedSyntax(content))
 	}
 	if spec.language == "TypeScript" {
-		if strings.EqualFold(filepath.Ext(path), ".tsx") {
+		if tsx {
 			parseSrc = []byte(maskTSXUnsupportedSyntax(content))
 		} else {
 			parseSrc = []byte(maskTypeScriptUnsupportedSyntax(content))
@@ -453,6 +627,17 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 	defer parser.Close()
 	parser.SetLanguage(spec.grammar)
 	tree, err := parser.ParseCtx(parseCtx, nil, parseSrc)
+	if err == nil && tree != nil && (spec.language == "JavaScript" || spec.language == "TypeScript") {
+		// Share the first parse's deadline. Defer Close only after recovery,
+		// which closes any tree it replaces.
+		tree, _, err = reparseJSXBareAmpersands(parseCtx, parser, tree, parseSrc)
+	}
+	if err == nil && tree != nil && spec.language == "Python" {
+		tree, err = reparsePythonTemplateStrings(parseCtx, parser, tree, parseSrc)
+	}
+	if err == nil && tree != nil && spec.language == "SQL" {
+		tree, err = reparseSQLQualifyAliases(parseCtx, parser, tree, parseSrc)
+	}
 	if tree != nil {
 		defer tree.Close()
 	}
@@ -528,6 +713,9 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 		entities = appendMissingEntities(entities, javascriptAssignmentMethodEntities(content)...)
 		entities = appendMissingEntities(entities, javascriptDefaultExportEntities(path, content)...)
 		entities = append(entities, graphqlResolverEntities(path, content)...)
+		if mayHaveVueDeclarations(path, content) {
+			entities = vueScriptDeclarations(root, entitySrc, isVuePath(path), entities)
+		}
 	}
 	if stopped(stop) {
 		return nil, spec.language, parseStoppedStatus(ctx, "supplemental entity recovery")
@@ -577,6 +765,9 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 			if entities[index].nameLine > 0 {
 				entities[index].nameLine -= entityLineOffset
 			}
+			if entities[index].declarationLine > 0 {
+				entities[index].declarationLine -= entityLineOffset
+			}
 			// prepareProtocolBuffersParseSource prepends one synthetic syntax
 			// declaration to both parser and entity views. Byte metadata must point
 			// back into the authored content just like the adjusted line metadata.
@@ -591,14 +782,20 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 	if stopped(stop) {
 		return nil, spec.language, parseStoppedStatus(ctx, "entity sort")
 	}
+	// Ordered by each declaration's own first line, below any decorator or template head its span
+	// starts at, so a wrapper changes no order-dependent result: signature-suffix ordinals,
+	// lexical parents, the symbol stream.
 	sort.Slice(entities, func(i, j int) bool {
-		if entities[i].StartLine == entities[j].StartLine {
+		left, right := entityRelationStartLine(entities[i]), entityRelationStartLine(entities[j])
+		if left == right {
 			return entities[i].Name < entities[j].Name
 		}
-		return entities[i].StartLine < entities[j].StartLine
+		return left < right
 	})
 	status := ParseStatus{}
 	switch {
+	case badIndexHint >= 0 && !root.HasError() && !depthExceeded:
+		status = ParseStatus{ParseError: true, Code: "E_PARSE_ERROR", Detail: fmt.Sprintf("invalid index hint at byte %d", badIndexHint)}
 	case depthExceeded && root.HasError():
 		// BOTH too deep and malformed. Truncation alone is a partial result,
 		// but a malformed tree is not: the entities recovered from it may be
@@ -633,8 +830,34 @@ func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content st
 			Code:          "E_PARSE_DEPTH_EXCEEDED",
 			Detail:        fmt.Sprintf("AST nesting exceeded the %d-level walk limit; declarations nested deeper than that were not extracted", maxParseWalkDepth),
 		}
+	case root.HasError() && spec.language == "Kotlin" && kotlinMissingMemberSeparators(parseCtx, parser, root, parseSrc):
+		// The complete original tree is safe to use.
 	case root.HasError():
 		status = ParseStatus{ParseError: true, Code: "E_PARSE_ERROR", Detail: parseErrorDetailWithLineOffset(root, entitySrc, entityLineOffset)}
+		// Every consumer turns this status into its diagnostic, so deciding the
+		// grammar gap here is what lets all of them inherit it. A Go file that
+		// go/parser accepts is valid Go: the error nodes are the grammar's, not
+		// the file's.
+		if spec.language == "Go" {
+			if stopped(stop) {
+				return nil, spec.language, parseStoppedStatus(ctx, "go syntax check")
+			}
+			if file, valid := goReferenceParse(src); valid {
+				if lost := goDeclarationsLost(file, entities); len(lost) > 0 {
+					// Valid Go, but the recovery dropped declarations: symbols
+					// are known to be missing, so this stays a counted
+					// E_PARSE_ERROR rather than a grammar-gap warning.
+					status.Detail += goDeclarationsLostDetail(lost)
+				} else {
+					status = ParseStatus{
+						ParseError: true,
+						GrammarGap: true,
+						Code:       GoGrammarGapCode,
+						Detail:     status.Detail + "; go/parser accepts the file",
+					}
+				}
+			}
+		}
 	}
 	return entities, spec.language, status
 }
@@ -872,6 +1095,7 @@ var rustItemWrapperMacroName = regexp.MustCompile(`^cfg_[A-Za-z0-9_]*$`)
 // whitespace so the contents parse at identical byte offsets. Wrappers nest
 // (`cfg_net! { cfg_io! { ... } }`), so unwrapping iterates to a fixed point.
 func maskRustUnsupportedSyntax(ctx context.Context, content string) string {
+	content = maskRustSplitInnerAttribute(content)
 	if !rustItemWrapperMacroHint.MatchString(content) {
 		return content
 	}
@@ -883,6 +1107,54 @@ func maskRustUnsupportedSyntax(ctx context.Context, content string) string {
 		}
 	}
 	return string(src)
+}
+
+// tree-sitter-rust 0.24.2 can read a leading #! as a shebang even
+// after comments. Move it next to the attribute bracket so that the byte
+// offsets from the bracket onward and all declaration lines stay intact.
+func maskRustSplitInnerAttribute(content string) string {
+	if !strings.Contains(content, "#!") {
+		return content
+	}
+	first := rustAfterLeadingComments(content)
+	rest, ok := strings.CutPrefix(first, "#!")
+	if !ok {
+		return content
+	}
+	attr := strings.TrimLeft(rest, " \t\r\n\v\f")
+	gap := rest[:len(rest)-len(attr)]
+	if !strings.HasPrefix(attr, "[") || !strings.Contains(gap, "\n") {
+		return content
+	}
+	return content[:len(content)-len(first)] + gap + "#!" + attr
+}
+
+// Stop at the first token so a later #! in a literal or macro stays untouched.
+func rustAfterLeadingComments(src string) string {
+	src = strings.TrimPrefix(src, "\ufeff")
+	for {
+		src = strings.TrimLeft(src, " \t\r\n\v\f")
+		switch {
+		case strings.HasPrefix(src, "//"):
+			_, src, _ = strings.Cut(src, "\n")
+		case strings.HasPrefix(src, "/*"):
+			src = src[2:]
+			for depth := 1; depth > 0 && len(src) > 0; {
+				switch {
+				case strings.HasPrefix(src, "/*"):
+					depth++
+					src = src[2:]
+				case strings.HasPrefix(src, "*/"):
+					depth--
+					src = src[2:]
+				default:
+					src = src[1:]
+				}
+			}
+		default:
+			return src
+		}
+	}
 }
 
 // unwrapRustItemWrapperMacros blanks one layer of item-position cfg_*! macro
@@ -2550,6 +2822,10 @@ func maskKotlinGradleBlocks(content, marker, replacement string) string {
 }
 
 func maskCPlusPlusUnsupportedSyntax(content string) string {
+	libcxx := strings.Contains(content, "_LIBCPP_")
+	if libcxx && strings.Contains(content, "_LIBCPP_REQUIRE_CPP17_OUTPUT_ITERATOR(") {
+		content = maskLibcxxOutputChecks(content)
+	}
 	content = maskCPlusPlusTemplateDecltypeExpressions(content)
 	content = jlAnnotationMacroPattern.ReplaceAllStringFunc(content, func(m string) string { return strings.Repeat(" ", len(m)) })
 	lines := strings.SplitAfter(content, "\n")
@@ -2572,6 +2848,10 @@ func maskCPlusPlusUnsupportedSyntax(content string) string {
 		if cPreprocessorSkipping(preprocessorSkipStack) {
 			lines[i] = maskLineText(text) + newline
 			continue
+		}
+		if libcxx {
+			text = maskLibcxxLine(text)
+			trimmed = strings.TrimSpace(text)
 		}
 		switch trimmed {
 		case "FMT_BEGIN_NAMESPACE":
@@ -2923,7 +3203,9 @@ func maskCPlusPlusUnsupportedSyntax(content string) string {
 				if strings.Contains(text, "->*") {
 					text = paddedReplacement(leadingWhitespace(text), "auto call_result = call();", len(text))
 				}
-				if strings.HasPrefix(strings.TrimSpace(text), "if (auto ") {
+				// Leave multiline init-statements intact. Masking just the
+				// first line strands the condition and its closing parenthesis.
+				if strings.HasPrefix(strings.TrimSpace(text), "if (auto ") && balancedCallEnd(text, strings.IndexByte(text, '(')) >= 0 {
 					replacement := "if (true)"
 					if strings.Contains(text, "{") {
 						replacement = "if (true) {"
@@ -3013,7 +3295,8 @@ func cPlusPlusLikelyFunctionBodyCloseSemi(lines []string, i int) bool {
 		balance += strings.Count(text, "}") - strings.Count(text, "{")
 		if balance == 0 {
 			openBrace := strings.Index(trimmed, "{")
-			if openBrace < 0 || strings.Contains(trimmed[:openBrace], "=") {
+			// A returned lambda is an expression and needs its semicolon.
+			if openBrace < 0 || strings.Contains(trimmed[:openBrace], "=") || strings.HasPrefix(trimmed, "return [") {
 				return false
 			}
 			return strings.Contains(trimmed[:openBrace], ")")
@@ -3558,8 +3841,7 @@ func maskLineText(text string) string {
 }
 
 func Supported(path string) bool {
-	_, ok := languageForPath(path)
-	return ok
+	return languageRouter(RustEngineEnabled).supports(path)
 }
 
 var (
@@ -3628,8 +3910,94 @@ func looksLikeCPlusPlusHeader(content string) bool {
 		strings.Contains(content, "::")
 }
 
+// The host filters paths before dispatch. Reuse the host language's tier
+// for Rust dialects without changing the Go engine's extension tables.
+var rustLanguageExtensions = map[string]languageSpec{
+	".cbl":      {language: "COBOL"},
+	".cob":      {language: "COBOL"},
+	".cobol":    {language: "COBOL"},
+	".cpy":      {language: "COBOL"},
+	".f":        {language: "Fortran"},
+	".f90":      {language: "Fortran"},
+	".f95":      {language: "Fortran"},
+	".f03":      {language: "Fortran"},
+	".f08":      {language: "Fortran"},
+	".vb":       {language: "Visual Basic .NET"},
+	".xaml":     {language: "XAML"},
+	".csproj":   {language: "MSBuild Project"},
+	".vbproj":   {language: "MSBuild Project"},
+	".fsproj":   {language: "MSBuild Project"},
+	".sln":      {language: "MSBuild Project"},
+	".slnx":     {language: "MSBuild Project"},
+	".lisp":     {language: "Common Lisp"},
+	".cl":       {language: "Common Lisp"},
+	".lsp":      {language: "Common Lisp"},
+	".asd":      {language: "Common Lisp"},
+	".dm":       {language: "DreamMaker"},
+	".dme":      {language: "DreamMaker"},
+	".robot":    {language: "Robot Framework"},
+	".resource": {language: "Robot Framework"},
+	".gd":       {language: "GDScript"},
+	".mjs":      treeSitterLanguages[".js"],
+	".cjs":      treeSitterLanguages[".js"],
+	".mts":      treeSitterLanguages[".ts"],
+	".cts":      treeSitterLanguages[".ts"],
+	".pyi":      treeSitterLanguages[".py"],
+	// The companion checks .inc content and may refine a Puppet .pp file to Pascal.
+	".pas": {language: "Pascal"},
+	".dpr": {language: "Pascal"},
+	".dpk": {language: "Pascal"},
+	".lpr": {language: "Pascal"},
+	".inc": {language: "Pascal"},
+	".dfm": {language: "Pascal"},
+	".lfm": {language: "Pascal"},
+	// Rust inspects .cls content before emitting a file or parsing a change.
+	".cls":       {language: "Apex"},
+	".trigger":   {language: "Apex"},
+	".ps1":       {language: "PowerShell"},
+	".psm1":      {language: "PowerShell"},
+	".psd1":      {language: "PowerShell"},
+	".razor":     {language: "Razor"},
+	".cshtml":    {language: "Razor"},
+	".blade.php": {language: "Blade"},
+	".liquid":    {language: "Liquid"},
+	".luau":      treeSitterLanguages[".lua"],
+	".ets":       treeSitterLanguages[".ts"],
+	".cu":        treeSitterLanguages[".cpp"],
+	".cuh":       treeSitterLanguages[".cpp"],
+	".ino":       treeSitterLanguages[".cpp"],
+	".metal":     treeSitterLanguages[".cpp"],
+	// .v starts as V. The Rust companion checks the source for HDL.
+	".vh":  {language: "Verilog"},
+	".sv":  {language: "SystemVerilog"},
+	".svh": {language: "SystemVerilog"},
+}
+
+func rustTemplateLanguage(language string) bool {
+	return language == "Razor" || language == "Blade" || language == "Liquid"
+}
+
 func languageForPath(path string) (languageSpec, bool) {
-	base := strings.ToLower(filepath.Base(path))
+	return languageRouter(RustEngineEnabled).forPath(path)
+}
+
+// A shared extension is sufficient to request content, but cannot supply a
+// language for diagnostics or health when there is no source to inspect.
+func (r languageRouter) forPath(path string) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, r)
+	if pascalInclude(path, spec.language) || sharedScriptExtension(path, spec.language) {
+		return languageSpec{}, false
+	}
+	return spec, ok
+}
+
+// Providers reuse the engine selected for this snapshot.
+func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
+	base := filepath.Base(path)
+	if base == "go.mod" && rustEnabled() {
+		return languageSpec{language: "Go Module"}, true
+	}
+	base = strings.ToLower(base)
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
 		return languageSpec{language: "Dockerfile"}, true
 	}
@@ -3640,9 +4008,18 @@ func languageForPath(path string) (languageSpec, bool) {
 		return languageSpec{language: "Kustomize"}, true
 	}
 	if spec, ok := inventoryLanguageForSuffix(base); ok {
+		if rustTemplateLanguage(spec.language) && rustEnabled() {
+			spec.inventoryOnly = false
+		}
 		return spec, true
 	}
-	ext := strings.ToLower(filepath.Ext(path))
+	ext := filepath.Ext(base)
+	if spec, ok := rustLanguageExtensions[ext]; ok && rustEnabled() {
+		return spec, true
+	}
+	if ext == ".mdx" && rustEnabled() {
+		return treeSitterLanguages[".md"], true
+	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true
 	}
@@ -3898,36 +4275,246 @@ func makeEntities(content string, stop func() bool) []Entity {
 
 var (
 	markdownEntitiesHeadingRe = regexp.MustCompile(`^(#{1,6})\s+(.+)$`)
-	markdownEntitiesFenceRe   = regexp.MustCompile("^```\\s*([A-Za-z0-9_+-]*)")
+	markdownEntitiesFenceRe   = regexp.MustCompile("^(```+|~~~+)\\s*([A-Za-z0-9_+-]*)")
+	// Count the padding separately: it depends on the marker's column.
+	markdownListMarkerRe    = regexp.MustCompile(`^(?:[-*+]|[0-9]{1,9}[.)])`)
+	markdownThematicBreakRe = regexp.MustCompile(`^(?:-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,})[ \t]*$`)
 )
 
+// markdownEntities emits a section per heading and a code_fence per fence. Lines
+// inside a fence are code, not Markdown: a `# comment` in a shell fence is not a
+// heading, and the closing fence is not a second fence.
+//
+// A fence inside a list item, whether on the item's first line ("- ```sh") or
+// on a line indented under it, ends at its closer or with the item, whichever
+// comes first, as CommonMark specifies. Any other fence counts only once a later
+// line closes it: CommonMark runs an unclosed fence to the end of its container,
+// but this scan tracks list items only, not block quotes or HTML blocks, so a
+// delimiter it misjudged would otherwise hide every heading after it. Such an
+// opener is an ordinary line instead.
 func markdownEntities(content string, stop func() bool) []Entity {
 	lines := strings.Split(content, "\n")
+	closers, ok := newMarkdownFenceClosers(lines, stop)
+	if !ok {
+		return nil
+	}
 	var entities []Entity
 	fenceIndex := 0
+	var fence markdownFence
+	var items markdownListItems
 	for i, line := range lines {
 		if i%stopPollStride == 0 && stopped(stop) {
 			return entities
 		}
+		if fence.holds(line) {
+			continue
+		}
+		item, body := items.enter(lines[i:])
 		if match := markdownEntitiesHeadingRe.FindStringSubmatch(line); match != nil {
 			name := strings.TrimSpace(strings.Trim(match[2], "#"))
 			entities = append(entities, simpleFallbackEntity("section", slugName(name), "markdown heading "+name, i+1, i+1, strings.TrimSpace(line)))
 			continue
 		}
-		if match := markdownEntitiesFenceRe.FindStringSubmatch(line); match != nil {
+		if marker, lang, ok := markdownFenceOpens(body); ok && (item > 0 || closers.closeAfter(i, marker)) {
+			fence = markdownFence{marker: marker, item: item}
 			fenceIndex++
-			lang := match[1]
-			if lang == "" {
-				lang = "text"
-			}
-			name := fmt.Sprintf("code_fence_%d_%s", fenceIndex, lang)
-			entities = append(entities, simpleFallbackEntity("code_fence", name, "markdown code fence "+lang, i+1, i+1, strings.TrimSpace(line)))
+			entities = append(entities, markdownFenceEntity(fenceIndex, lang, i+1, line))
 		}
 	}
 	return entities
 }
 
-var htmlEntitiesIdRe = regexp.MustCompile(`\bid\s*=\s*["']([^"']+)["']`)
+// markdownFence is the fence a Markdown scan is inside, if any.
+type markdownFence struct {
+	marker string // the opening run; empty outside a fence
+	item   int    // content column of the list item it is in, 0 outside one
+}
+
+// holds reports whether line belongs to the open fence, closing the fence when
+// line is its closer. A nonblank line that leaves the fence's list item ends
+// the fence without belonging to it, so it is never the fence's closer.
+func (fence *markdownFence) holds(line string) bool {
+	if fence.marker == "" {
+		return false
+	}
+	if fence.item > 0 {
+		indent, body := markdownIndent(line, 0)
+		if indent < fence.item && body != "" && body != "\r" {
+			fence.marker = "" // the list item ended, and its fence with it
+			return false
+		}
+	}
+	if markdownFenceCloses(line, fence.marker, fence.item) {
+		fence.marker = ""
+	}
+	return true
+}
+
+func markdownFenceEntity(index int, lang string, lineNumber int, line string) Entity {
+	if lang == "" {
+		lang = "text"
+	}
+	name := fmt.Sprintf("code_fence_%d_%s", index, lang)
+	return simpleFallbackEntity("code_fence", name, "markdown code fence "+lang, lineNumber, lineNumber, strings.TrimSpace(line))
+}
+
+// markdownListItems holds the content columns of the list items the scan is
+// inside, innermost last.
+type markdownListItems []int
+
+// enter processes lines[0]. It leaves each item that a nonblank line is
+// indented less than, and starts the item a list marker opens. It returns the
+// content column of the innermost item holding line (0 outside a list) and the
+// text where a fence could start: line without that indentation and marker, or
+// "" when line is blank or indented code. CommonMark lets a paragraph's lazy
+// continuation line stay in an item unindented; here it ends the item, so a
+// fence after it reads as one outside the list.
+func (items *markdownListItems) enter(lines []string) (item int, body string) {
+	column, body := markdownIndent(strings.TrimSuffix(lines[0], "\r"), 0)
+	if body == "" {
+		return items.innermost(), ""
+	}
+	for len(*items) > 0 && column < items.innermost() {
+		*items = (*items)[:len(*items)-1]
+	}
+	item = items.innermost()
+	if column > item+3 || markdownThematicBreakRe.MatchString(body) {
+		return item, ""
+	}
+
+	// A nested item can start on its parent's first line.
+	for {
+		marker := markdownListMarkerRe.FindString(body)
+		if marker == "" {
+			return item, body
+		}
+		end := column + len(marker)
+		next, rest := markdownIndent(body[len(marker):], end)
+		if next == end && rest != "" {
+			return item, body // no separator, e.g. "-flag"
+		}
+		// A marker alone already counts as the item's one permitted
+		// initial blank line. A second blank leaves no item to continue.
+		if rest == "" && len(lines) > 1 && strings.Trim(lines[1], " \t\r") == "" {
+			return item, ""
+		}
+		// An empty first line has one implicit column of padding, even
+		// with trailing whitespace. Five or more columns start indented
+		// code, also with just one column of list padding.
+		if rest == "" || next-end > 4 {
+			*items = append(*items, end+1)
+			return end + 1, ""
+		}
+		*items = append(*items, next)
+		item, column, body = next, next, rest
+	}
+}
+
+func (items markdownListItems) innermost() int {
+	if len(items) == 0 {
+		return 0
+	}
+	return items[len(items)-1]
+}
+
+// markdownFenceOpens reports whether body, a line without its list indentation,
+// opens a code fence, returning its marker run and its info-string language. A
+// backtick fence's info string cannot itself hold a backtick, so "```x```" is
+// inline code at the start of a line.
+func markdownFenceOpens(body string) (marker, lang string, ok bool) {
+	match := markdownEntitiesFenceRe.FindStringSubmatch(body)
+	if match == nil || match[1][0] == '`' && strings.Contains(body[len(match[1]):], "`") {
+		return "", "", false
+	}
+	return match[1], match[2], true
+}
+
+// markdownFenceCloses reports whether line closes a fence opened by marker in a
+// list item whose content starts at column item (0 outside one): a run of the
+// same character at least as long, with nothing else on the line.
+func markdownFenceCloses(line, marker string, item int) bool {
+	char, run, ok := markdownFenceDelimiter(line, item)
+	return ok && char == marker[0] && run >= len(marker)
+}
+
+// markdownFenceDelimiter reports whether line holds only a run of three or more
+// backticks or tildes, as a closing fence does, and returns its character and
+// length.
+func markdownFenceDelimiter(line string, item int) (char byte, run int, ok bool) {
+	column, body := markdownIndent(line, 0)
+	if column < item || column > item+3 {
+		return 0, 0, false
+	}
+	body = strings.TrimRight(body, " \t\r")
+	if len(body) < 3 || body[0] != '`' && body[0] != '~' || strings.Trim(body, body[:1]) != "" {
+		return 0, 0, false
+	}
+	return body[0], len(body), true
+}
+
+// markdownIndent consumes horizontal whitespace starting at an absolute
+// column. A tab advances to the next multiple of four, including after a
+// list marker. Only the columns beyond the item's padding indent a fence.
+func markdownIndent(line string, column int) (int, string) {
+	for i, char := range line {
+		switch char {
+		case ' ':
+			column++
+		case '\t':
+			column += 4 - column%4
+		default:
+			return column, line[i:]
+		}
+	}
+	return column, ""
+}
+
+// markdownFenceClosers indexes possible top-level closers. Scanning backwards,
+// keep a delimiter only if it is longer than every later one of the same kind.
+// A later run of equal or greater width would close the same openers. A file
+// full of identical delimiters thus needs only one entry.
+type markdownFenceClosers map[byte][]markdownFenceEnd
+
+type markdownFenceEnd struct {
+	line, width int
+}
+
+func newMarkdownFenceClosers(lines []string, stop func() bool) (markdownFenceClosers, bool) {
+	closers := make(markdownFenceClosers)
+	for offset := range lines {
+		if offset%stopPollStride == 0 && stopped(stop) {
+			return nil, false
+		}
+		i := len(lines) - 1 - offset
+		char, width, ok := markdownFenceDelimiter(lines[i], 0)
+		if !ok {
+			continue
+		}
+		ends := closers[char]
+		if len(ends) == 0 || width > ends[len(ends)-1].width {
+			closers[char] = append(ends, markdownFenceEnd{line: i, width: width})
+		}
+	}
+	return closers, true
+}
+
+// Openers are visited in order. Discard runs we have passed, leaving the
+// longest possible closer for this marker at the end of its slice.
+func (closers markdownFenceClosers) closeAfter(i int, marker string) bool {
+	ends := closers[marker[0]]
+	for len(ends) > 0 && ends[len(ends)-1].line <= i {
+		ends = ends[:len(ends)-1]
+	}
+	closers[marker[0]] = ends
+	return len(ends) > 0 && ends[len(ends)-1].width >= len(marker)
+}
+
+// htmlEntitiesIdRe matches a literal `id` attribute. The attribute name must start
+// the line or follow whitespace: `\b` also matched after `-` and `:`, so
+// `data-id=`, `:task-id="selectedId"` and the Vue bindings `:id="inputId"` and
+// `v-bind:id="rowDomId"` minted elements named after data attributes or bound
+// expressions.
+var htmlEntitiesIdRe = regexp.MustCompile(`(?:^|\s)id\s*=\s*["']([^"']+)["']`)
 
 func htmlEntities(path, content string, stop func() bool) []Entity {
 	lines := strings.Split(content, "\n")
@@ -3975,7 +4562,13 @@ func componentEntities(path, content, language string, stop func() bool) []Entit
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	entities := []Entity{simpleFallbackEntity("component", base, language+" component "+base, 1, maxInt(1, len(lines)), base)}
 	if language == "Vue" {
-		entities = append(entities, htmlEntities(path, content, stop)...)
+		// Only the template contains HTML IDs. Keep the original line numbers
+		// and document range even when the template follows a script.
+		markup := []byte(vueBlankView(content))
+		for _, block := range vueBlocks(content, "template") {
+			copy(markup[block.bodyStart:block.bodyEnd], content[block.bodyStart:block.bodyEnd])
+		}
+		entities = append(entities, htmlEntities(path, string(markup), stop)...)
 	}
 	return entities
 }
@@ -4157,7 +4750,9 @@ func fastCFamilyTypeEntities(lines, originalLines []string, stop func() bool) []
 			}
 			seen[key] = true
 			end := fastCFamilyStatementEnd(lines, i, stop)
-			entities = append(entities, fastCFamilyEntity(kind, name, i+1, end, originalLines))
+			// This kind is a regexp capture into the stripped file. Other
+			// callers pass a literal kind.
+			entities = append(entities, fastCFamilyEntity(strings.Clone(kind), name, i+1, end, originalLines))
 		}
 		if !strings.HasPrefix(trimmed, "typedef ") {
 			continue
@@ -4316,10 +4911,17 @@ func fastCFamilyEntity(kind, name string, startLine, endLine int, lines []string
 	if signature == "" {
 		signature = kind + " " + name
 	}
+	// Regexp captures can pin the entire stripped file or a long pending
+	// statement. A one-field signature also aliases the original file:
+	// normalize joins fields with spaces and Join returns a lone field as is.
+	signature = normalize(signature)
+	if !strings.Contains(signature, " ") {
+		signature = strings.Clone(signature)
+	}
 	return Entity{
 		Kind:        kind,
-		Name:        name,
-		Signature:   normalize(signature),
+		Name:        strings.Clone(name),
+		Signature:   signature,
 		StartLine:   startLine,
 		EndLine:     maxInt(startLine, endLine),
 		BodyHash:    "",
@@ -4490,12 +5092,20 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 			entity.Kind = "function"
 		}
 		setEntitySourceRange(&entity, node, language, src)
+		extendEntityToDeclarationWrapper(&entity, node, language, src)
 		entity.cLinkage = declaredWithCLinkage(ctx, language, node, src)
 		if language == "C++" && node.Type() == "function_definition" {
 			entity.cPlusPlusDefinitionName = cPlusPlusDefinitionName(node, src)
 		}
 		if entity.Kind == "function" || entity.Kind == "method" {
 			if language == "JavaScript" || language == "TypeScript" {
+				if node.Type() == "method_definition" {
+					if body := node.Parent(); validNode(body) && body.Type() == "object" {
+						if decl := body.Parent(); validNode(decl) && decl.Type() == "variable_declarator" {
+							entity.jsObjectOwner = decl.StartByte()
+						}
+					}
+				}
 				entity.parameterNames = jsEntityParameterNames(node, src)
 				entity.parameterNamesKnown = true
 			} else if names, known := astParameterNames(node, src); known {
@@ -4513,6 +5123,9 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 		}
 		if inFunc && (entity.Kind == "function" || entity.Kind == "method") {
 			entity.Local = true // nested inside another function
+			if entity.Kind == "function" && (language == "JavaScript" || language == "TypeScript") {
+				entity.jsBlock = enclosingJSBlock(node)
+			}
 		}
 		*entities = append(*entities, entity)
 		// A C/C++ typedef can bind several names at once; entityFromNode
@@ -5579,6 +6192,113 @@ func cPlusPlusDeclarationSpan(node *sitter.Node) *sitter.Node {
 	return node
 }
 
+// declarationWrapper returns the node that holds a declaration together with
+// the syntax written in front of it, or the declaration itself. Two grammars
+// put that syntax OUTSIDE the declaration node. tree-sitter-python nests a
+// decorated function or class under a decorated_definition whose decorator
+// children precede it. tree-sitter-cpp nests a template under one
+// template_declaration per `template<...>` head, so a member template defined
+// outside its class template (`template<class T> template<class U> ...`) has
+// two, and the outermost is where the construct starts. A head counts only
+// when cPlusPlusOwnTemplateHead finds nothing but that head between it and
+// what it holds. Java, C# and Kotlin keep annotations and attributes inside
+// the declaration node, so their range already starts at them.
+func declarationWrapper(node *sitter.Node, language string, src []byte) *sitter.Node {
+	switch language {
+	case "Python":
+		if parent := node.Parent(); validNode(parent) && parent.Type() == "decorated_definition" {
+			return parent
+		}
+	case "C++":
+		for parent := node.Parent(); validNode(parent) && parent.Type() == "template_declaration"; parent = parent.Parent() {
+			if !cPlusPlusOwnTemplateHead(parent, node, src) {
+				break
+			}
+			node = parent
+		}
+	}
+	return node
+}
+
+// cPlusPlusOwnTemplateHead reports whether outer, a template_declaration
+// holding inner (the declaration, or the template_declaration of its next
+// head), is a head written for inner. tree-sitter parses the MASKED source, and
+// the C++ masking blanks a line such as `const _Tp* addressof(const _Tp&&) =
+// delete;` but leaves the `template<typename _Tp>` above it, which then parses
+// as a head of whatever follows. The blanked declaration is still in the
+// unmasked source between that head and what follows, and a declaration ends
+// in `;` or holds a body, so a head counts unless that text has `;`, `{` or
+// `}` outside the head's own parameter list, requires clause and comments.
+// Other masked text there, such as `__attribute__((__always_inline__))`,
+// `#if` lines or `_GLIBCXX_NODISCARD`, belongs to the declaration and keeps the
+// head.
+func cPlusPlusOwnTemplateHead(outer, inner *sitter.Node, src []byte) bool {
+	pos := int(outer.StartByte())
+	for i := 0; i < int(outer.NamedChildCount()); i++ {
+		child := outer.NamedChild(i)
+		if int(child.StartByte()) >= int(inner.StartByte()) {
+			break
+		}
+		switch child.Type() {
+		case "template_parameter_list", "requires_clause", "comment":
+			if !cPlusPlusHeadGap(src, pos, int(child.StartByte())) {
+				return false
+			}
+			pos = int(child.EndByte())
+		}
+		// Any other child, such as an ERROR around an unexpanded macro, stays
+		// in the text the next gap check reads.
+	}
+	return cPlusPlusHeadGap(src, pos, int(inner.StartByte()))
+}
+
+// cPlusPlusHeadGap reports whether src[start:end] holds no end or body of a
+// declaration.
+func cPlusPlusHeadGap(src []byte, start, end int) bool {
+	if start < 0 || end > len(src) || start > end {
+		return false
+	}
+	return !strings.ContainsAny(string(src[start:end]), ";{}")
+}
+
+// extendEntityToDeclarationWrapper starts an entity at its declarationWrapper,
+// so the decorators or template heads in front of it are part of its source:
+// the lines search prints and marks [complete], and the body hash change
+// detection compares. Search tells an agent a [complete] body needs no
+// re-read, and without this a decorated function's body arrived without the
+// decorators that change what it does. The signature, the name line and the
+// end stay as the declaration node gave them, so a symbol keeps its compound
+// key and its signature suffix.
+//
+// The relations stay as the declaration node gave them too. declarationLine
+// and sourceStartByte keep the declaration's own start, and the relation scans
+// read from there (relationStartLine), so a decorator's calls still belong to
+// the module, resolved through the module's imports, and a decorator argument
+// spelled like a parameter is not read as the function forwarding it.
+//
+// The fingerprint combines the wrapper text with the fingerprint the
+// declaration already had, rather than being recomputed over the whole block.
+// Rename detection relies on a fingerprint without the symbol's name, and
+// entityFingerprintSource leaves the name out by dropping the block's first
+// line: over the whole block that line is a decorator or a template head, so
+// the name would stay in and a renamed decorated function would read as one
+// removed and one added.
+func extendEntityToDeclarationWrapper(entity *Entity, node *sitter.Node, language string, src []byte) {
+	wrapper := declarationWrapper(node, language, src)
+	if wrapper == node {
+		return
+	}
+	start, end := int(wrapper.StartByte()), entity.sourceEndByte
+	if start < 0 || start >= entity.sourceStartByte || end <= start || end > len(src) {
+		return
+	}
+	prefix := string(src[start:entity.sourceStartByte])
+	entity.declarationLine = entity.StartLine
+	entity.StartLine = int(wrapper.StartPoint().Row) + 1
+	entity.BodyHash = hash(normalize(string(src[start:end])))
+	entity.Fingerprint = hash(normalize(prefix) + "\x00" + entity.Fingerprint)
+}
+
 // cFamilyNameEndsAtTokenBoundary reports whether a name node's range still ends
 // at a token boundary in the ENTITY source. The C++ masks rewrite constructs
 // tree-sitter cannot parse into same-length stand-ins before parsing
@@ -6592,6 +7312,13 @@ func entityFromNode(ctx context.Context, node *sitter.Node, src []byte, language
 			name = qualify(scope, name)
 		}
 	case "block":
+		// Rust, Scala and Elixir have `block` nodes too. One that holds a bare
+		// identifier (`{ n }`, `(x)`) gave hclBlockName a label to collect, so
+		// the local became a symbol. Its range began on the enclosing
+		// signature, and the call scan read that signature's name as a call.
+		if language != "HCL" {
+			return Entity{}, false
+		}
 		kind = "block"
 		name = hclBlockName(node, src)
 	case "attribute":
@@ -7035,9 +7762,13 @@ var postgresAlterOperatorPattern = regexp.MustCompile(`(?is)\balter\s+operator\s
 var postgresAlterOperatorGenericPattern = regexp.MustCompile(`(?is)\balter\s+operator\s+[^\s(]+\s*\([^)]*\)[^;]*;`)
 var postgresForeignAndTriggerDDLPattern = regexp.MustCompile(`(?is)\b(?:create|alter|drop)\s+(?:foreign\s+data\s+wrapper|server|user\s+mapping|event\s+trigger|publication|subscription)\b[^;]*;`)
 var postgresAlterTextSearchPattern = regexp.MustCompile(`(?is)\balter\s+text\s+search\s+(?:configuration|dictionary|parser|template)\b[^;]*;`)
-var postgresCommentOnObjectPattern = regexp.MustCompile(`(?is)\bcomment\s+on\s+(?:access\s+method|operator(?:\s+(?:family|class))?|aggregate|type|domain|collation|text\s+search\s+\w+|transform|extension|cast|function|procedure|language|server|publication|subscription)\b[^;]*;`)
+var postgresCommentOnObjectPattern = regexp.MustCompile(`(?is)\bcomment\s+on\s+(?:(?:access\s+method|operator(?:\s+(?:family|class))?|aggregate|type|domain|collation|text\s+search\s+\w+|transform|extension|cast|function|procedure|language|server|publication|subscription)\b[^;]*|(?:constraint|conversion|policy|rule|statistics|event\s+trigger|foreign\s+(?:data\s+wrapper|table)|large\s+object|procedural\s+language|routine)\s+[^;\s][^;]*?\s+is\s+(?:null|(?:e|u&)?'\s*'|\$[a-z_0-9]*\$\s*\$[a-z_0-9]*\$)\s*);`)
 
 func maskPostgresUnsupportedSyntax(ctx context.Context, content string) string {
+	masked, _ := preparePostgresSource(ctx, content)
+	return masked
+}
+func preparePostgresSource(ctx context.Context, content string) (string, int) {
 	// Use the SQL-aware comment stripper instead of raw comment regexes so `--`
 	// and `/* ... */` inside string or dollar-quoted literals remain ordinary
 	// literal content in the parse source.
@@ -7086,6 +7817,7 @@ func maskPostgresUnsupportedSyntax(ctx context.Context, content string) string {
 	// particular, CHECK text in defaults and parentheses in quoted values must
 	// not change the boundary of a real constraint.
 	clauseSearch := maskSQLLiteralContentsForSearch(search)
+	badIndexHint := maskCockroachSyntax(masked, clauseSearch)
 	maskPostgresIdentityColumns(masked, clauseSearch)
 	maskPostgresCheckConstraints(masked, clauseSearch)
 	for _, loc := range postgresCreateFunctionPattern.FindAllStringIndex(search, -1) {
@@ -7122,6 +7854,11 @@ func maskPostgresUnsupportedSyntax(ctx context.Context, content string) string {
 		maskBytesPreservingNewlines(masked, loc[0], loc[1])
 	}
 	for _, loc := range postgresExtschemaPlaceholderPattern.FindAllStringIndex(search, -1) {
+		// A placeholder starts a token. Replacing the middle of t@idx@other
+		// would silently turn a malformed index reference into a valid name.
+		if !postgresClauseKeywordStart(search, loc[0]) || (loc[0] > 0 && search[loc[0]-1] == '"') {
+			continue
+		}
 		replaceBytesPreservingWidth(masked, loc[0], loc[1], strings.Repeat("a", loc[1]-loc[0]))
 	}
 	for _, loc := range postgresCreateDomainCastPattern.FindAllStringIndex(search, -1) {
@@ -7209,7 +7946,7 @@ func maskPostgresUnsupportedSyntax(ctx context.Context, content string) string {
 		maskBytesPreservingNewlines(masked, start, end)
 		offset = end
 	}
-	return string(masked)
+	return string(masked), badIndexHint
 }
 
 // maskPostgresDoBlocks projects static DDL out of dollar-quoted anonymous
@@ -7283,10 +8020,14 @@ func maskPostgresDoBlocks(ctx context.Context, masked []byte) {
 func postgresProjectionParses(ctx context.Context, projected string) bool {
 	parser := sitter.NewParser()
 	defer parser.Close()
-	parser.SetLanguage(pgsql.GetLanguage())
+	parser.SetLanguage(sqlgrammar.GetLanguage())
 	ctx, cancel := context.WithTimeout(ctx, treeSitterParseTimeout)
 	defer cancel()
-	tree, err := parser.ParseCtx(ctx, nil, []byte(maskPostgresUnsupportedSyntax(ctx, projected)))
+	src := []byte(maskPostgresUnsupportedSyntax(ctx, projected))
+	tree, err := parser.ParseCtx(ctx, nil, src)
+	if err == nil && tree != nil {
+		tree, err = reparseSQLQualifyAliases(ctx, parser, tree, src)
+	}
 	if tree == nil {
 		return false
 	}
@@ -8671,6 +9412,20 @@ func javascriptExportedVariableEntities(content string, stop func() bool) []Enti
 // its signature.
 var jsDefaultExportPattern = regexp.MustCompile(`(?m)^[ \t]*export\s+default\s+(async\s+)?(function\s*\*?\s*\(|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|class\s*\{)`)
 
+// Declaration extraction and import resolution use the same synthetic
+// name, including the first-dot rule for files such as loader.worker.ts.
+func jsAnonymousDefault(path, stripped string) (string, []int) {
+	loc := jsDefaultExportPattern.FindStringSubmatchIndex(stripped)
+	if loc == nil {
+		return "", nil
+	}
+	base := filepath.Base(path)
+	if dot := strings.IndexByte(base, '.'); dot > 0 {
+		base = base[:dot]
+	}
+	return base, loc
+}
+
 func javascriptDefaultExportEntities(path, content string) []Entity {
 	// Match on comment- and literal-stripped source, exactly as the SQL regex
 	// fallbacks above do and for the same reason: this pattern is line-anchored
@@ -8682,14 +9437,7 @@ func javascriptDefaultExportEntities(path, content string) []Entity {
 	// index the ORIGINAL content and the signature, block and hashes are cut
 	// from real source.
 	stripped := stripCodeLiteralsAndComments(content)
-	loc := jsDefaultExportPattern.FindStringSubmatchIndex(stripped)
-	if loc == nil {
-		return nil
-	}
-	base := filepath.Base(path)
-	if dot := strings.IndexByte(base, '.'); dot > 0 {
-		base = base[:dot]
-	}
+	base, loc := jsAnonymousDefault(path, stripped)
 	if base == "" {
 		return nil
 	}
@@ -9239,7 +9987,8 @@ func collapseFunctionValueBindings(entities []Entity) []Entity {
 // instead of surviving as a phantom symbol.
 func bindingOverlapsFunctionValue(binding Entity, functions []Entity) bool {
 	for _, function := range functions {
-		if binding.StartLine >= function.StartLine-1 && binding.StartLine <= maxInt(function.StartLine, function.EndLine) {
+		start := entityRelationStartLine(function)
+		if binding.StartLine >= start-1 && binding.StartLine <= maxInt(start, function.EndLine) {
 			return true
 		}
 	}
@@ -10579,4 +11328,46 @@ func entityFingerprintSource(entity Entity, block string) string {
 func hash(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])[:16]
+}
+
+// The Kotlin grammar expects a hidden automatic semicolon even between a
+// complete member and the closing class brace. Validate that boundary with
+// one retry, keeping all entities and byte offsets from the original tree.
+func kotlinMissingMemberSeparators(ctx context.Context, parser *sitter.Parser, root *sitter.Node, src []byte) bool {
+	var patched []byte
+	last := 0
+	var visit func(*sitter.Node, int)
+	visit = func(node *sitter.Node, depth int) {
+		if depth >= maxParseWalkDepth || !node.HasError() || ctx.Err() != nil {
+			return
+		}
+		for i := 0; i < int(node.NamedChildCount()); i++ {
+			visit(node.NamedChild(i), depth+1)
+		}
+		if node.Type() != "class_body" || node.ChildCount() < 3 {
+			return
+		}
+		close := node.Child(int(node.ChildCount()) - 1)
+		i := int(node.ChildCount()) - 2
+		for i > 0 && node.Child(i).Type() == "multiline_comment" {
+			i--
+		}
+		member := node.Child(i)
+		if close.Type() != "}" || close.IsMissing() || member.Type() != "function_declaration" || member.HasError() || member.EndPoint().Row != close.StartPoint().Row {
+			return
+		}
+		at := int(member.EndByte())
+		patched = append(patched, src[last:at]...)
+		patched = append(patched, ';')
+		last = at
+	}
+	visit(root, 0)
+	if last == 0 || ctx.Err() != nil {
+		return false
+	}
+	next, err := parser.ParseCtx(ctx, nil, append(patched, src[last:]...))
+	if next != nil {
+		defer next.Close()
+	}
+	return err == nil && next != nil && validNode(next.RootNode()) && !next.RootNode().HasError()
 }

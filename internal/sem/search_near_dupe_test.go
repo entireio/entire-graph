@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -100,6 +101,7 @@ func TestCollapseNearDuplicateCandidates(t *testing.T) {
 			if len(out) != len(test.wantPath) {
 				t.Fatalf("got %d results, want %d: %#v", len(out), len(test.wantPath), out)
 			}
+			checkDedupedStorage(t, test.in, out)
 			for index, candidate := range out {
 				if candidate.result.FilePath != test.wantPath[index] {
 					t.Fatalf("result %d = %q, want %q", index, candidate.result.FilePath, test.wantPath[index])
@@ -122,6 +124,18 @@ func TestCollapseNearDuplicateCandidates(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func checkDedupedStorage(t *testing.T, rows, kept []searchCandidate) {
+	t.Helper()
+	if len(kept) > 0 && &rows[0] != &kept[0] {
+		t.Fatal("allocated another candidate array")
+	}
+	for _, row := range rows[len(kept):] {
+		if !reflect.DeepEqual(row, searchCandidate{}) {
+			t.Fatal("discarded candidate references kept alive in tail")
+		}
 	}
 }
 

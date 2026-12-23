@@ -206,7 +206,7 @@ func sigTypesFixture() (SymbolRecord, map[string]SymbolRecord, map[string][]Symb
 func TestSearchSignatureTypeSurfaceResolvesTheDeclaringType(t *testing.T) {
 	t.Parallel()
 	anchor, byID, byFile, relations := sigTypesFixture()
-	block := searchSignatureTypeSurface(anchor, byID, byFile, relations, searchSignatureTypeLimit)
+	block := searchSignatureTypeSurface(anchor, testSearchSymbolIndex(byID), byFile, relations, searchSignatureTypeLimit)
 	if len(block) == 0 {
 		t.Fatal("no signature-type entries")
 	}
@@ -266,7 +266,7 @@ func TestSearchSignatureTypeRetainsEveryCountedMemberFile(t *testing.T) {
 	}
 	sort.Strings(wantPaths)
 
-	block := searchSignatureTypeSurface(anchor, byID, byFile, relations, searchSignatureTypeLimit)
+	block := searchSignatureTypeSurface(anchor, testSearchSymbolIndex(byID), byFile, relations, searchSignatureTypeLimit)
 	if len(block) != 1 {
 		t.Fatalf("signature type entries = %d, want 1", len(block))
 	}
@@ -313,7 +313,7 @@ func TestSearchSignatureTypeSurfaceSkipsAmbiguousNames(t *testing.T) {
 	); !strings.Contains(names, "Edit") {
 		t.Fatalf("test setup: %v does not offer Edit as a candidate", names)
 	}
-	block := searchSignatureTypeSurface(anchorElsewhere, byID, byFile, relations, searchSignatureTypeLimit)
+	block := searchSignatureTypeSurface(anchorElsewhere, testSearchSymbolIndex(byID), byFile, relations, searchSignatureTypeLimit)
 	for _, entry := range block {
 		if entry.Name == "Edit" {
 			t.Errorf("ambiguous name resolved anyway: %#v", entry)
@@ -381,7 +381,7 @@ func TestFundSearchSignatureTypesNeverGrowsThePayload(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			baseline := serializedSearchResultBytes(testCase.results)
-			kept, seated := fundSearchSignatureTypes(testCase.results, block, searchEnclosureHeadRanks)
+			kept, seated := fundSearchSignatureTypes(testCase.results, block, searchEnclosureHeadRanks, nil)
 			if testCase.wantBlock != (len(seated) > 0) {
 				t.Fatalf("seated block = %v, want %v", len(seated) > 0, testCase.wantBlock)
 			}

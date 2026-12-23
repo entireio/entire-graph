@@ -29,14 +29,14 @@ func TestSearchVerifyExplainStreamsAndDrains(t *testing.T) {
 					"[ -f " + marker + " ] && break; sleep 0.1; done; " +
 					"[ -f " + marker + " ] || exit 9; printf 'done\\n'"
 				filter := "read -r line; : > " + marker + "; printf '%s\\n' \"$line\"; cat"
-				command, _ := composeSearchVerifyExplain(producer, filter)
+				command, _ := ComposeSearchVerifyExplain(producer, filter)
 				out, err := exec.Command(shell, "-c", command).CombinedOutput()
 				if err != nil || string(out) != "ready\ndone\n" {
 					t.Fatalf("output did not stream: %v, %q", err, out)
 				}
 			})
 			t.Run("binary output and trailing newlines survive", func(t *testing.T) {
-				command, _ := composeSearchVerifyExplain(`printf '\000x\n\n'`, "cat")
+				command, _ := ComposeSearchVerifyExplain(`printf '\000x\n\n'`, "cat")
 				out, err := exec.Command(shell, "-c", command).CombinedOutput()
 				if err != nil || !bytes.Equal(out, []byte{0, 'x', '\n', '\n'}) {
 					t.Fatalf("stream changed: %v, %q", err, out)
@@ -49,7 +49,7 @@ func TestSearchVerifyExplainStreamsAndDrains(t *testing.T) {
 					// alive after the filter exits, dd fails with SIGPIPE.
 					producer := "dd if=/dev/zero bs=65536 count=128 2>/dev/null || exit 91; " +
 						": > " + shellQuote(marker) + "; exit " + strconv.Itoa(statuses[0])
-					command, _ := composeSearchVerifyExplain(producer, "exit "+strconv.Itoa(statuses[1]))
+					command, _ := ComposeSearchVerifyExplain(producer, "exit "+strconv.Itoa(statuses[1]))
 					out, err := exec.Command(shell, "-e", "-c", command).CombinedOutput()
 					exitCode := 0
 					if err != nil {

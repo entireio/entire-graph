@@ -66,7 +66,7 @@ func cardFor(t *testing.T, fixture relatedFixture, results []SearchResult, ancho
 	byID, byFile := fixture.indexes()
 	card := selectSearchTypeCard(
 		results, []SymbolRecord{fixture.symbol(t, anchorID)}, fixture.relations,
-		byID, byFile, fixture.reader(), byteCap,
+		testSearchSymbolIndex(byID), byFile, fixture.reader(), byteCap,
 	)
 	rendered := make([]string, 0, len(card))
 	for _, entry := range card {

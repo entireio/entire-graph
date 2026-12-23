@@ -31,8 +31,12 @@ type GraphHealth struct {
 // the parser's resolved language first, including content-routed shell scripts
 // and mixed-language components. Unknown files are not assumed to be source.
 func sourceFileLanguage(path, language string) (string, bool) {
+	return languageRouter(RustEngineEnabled).sourceFileLanguage(path, language)
+}
+
+func (r languageRouter) sourceFileLanguage(path, language string) (string, bool) {
 	if language == "" {
-		if spec, ok := languageForPath(path); ok {
+		if spec, ok := r.forPath(path); ok {
 			language = spec.language
 		} else if unsupportedLanguageHint(path) != "" {
 			language = "Unsupported"
@@ -42,7 +46,7 @@ func sourceFileLanguage(path, language string) (string, bool) {
 	case "", "Markdown", "reStructuredText", "Textile", "TeX", "BibTeX",
 		"Mermaid", "VuePress", "Diff", "Patch", "JSON", "JSON5", "YAML",
 		"TOML", "XML", "INI", "RON", "Property List", "HCL", "CUE",
-		"Kustomize", "Dockerfile", "Make", "CMake", "Cabal", "MSBuild Project",
+		"Go Module", "Kustomize", "Dockerfile", "Make", "CMake", "Cabal", "MSBuild Project",
 		"Bicep", "Dhall", "Nix", "Puppet", "Augeas", "Babel Config",
 		"EditorConfig", "Dotenv", "Git Ignore", "NPM Config", "Homebrew Bundle",
 		"Bundler", "Pip Requirements", "RubyGems", "Just", "Rake":
@@ -65,8 +69,9 @@ func calculateGraphHealth(files []FileRecord, failures []PartialFailure, stats P
 	parsed := make(map[string]bool)
 	flagged := make(map[string]bool)
 	skipped := make(map[string]bool)
+	route := newLanguageRouter()
 	for _, file := range files {
-		if language, eligible := sourceFileLanguage(file.Path, file.Language); eligible {
+		if language, eligible := route.sourceFileLanguage(file.Path, file.Language); eligible {
 			path := filepath.ToSlash(filepath.Clean(file.Path))
 			languages[path] = language
 			parsed[path] = true
@@ -80,7 +85,7 @@ func calculateGraphHealth(files []FileRecord, failures []PartialFailure, stats P
 		language, exists := languages[path]
 		if !exists {
 			var eligible bool
-			language, eligible = sourceFileLanguage(path, failure.Language)
+			language, eligible = route.sourceFileLanguage(path, failure.Language)
 			if !eligible {
 				continue
 			}

@@ -1,0 +1,1486 @@
+//! Full profile call resolution. Unlike the shallow scanner this keeps
+//! ambiguous, name-only and external callees, together with their evidence.
+use super::*;
+use std::collections::BTreeMap;
+
+mod direct;
+mod hierarchy;
+pub(super) use hierarchy::has_bases;
+mod nominal;
+mod python_calls;
+mod receivers;
+pub(super) mod sql;
+pub(in crate::edges) use receivers::{php_mask, rank};
+pub(super) mod variables;
+
+#[derive(Default)]
+pub(super) struct Index<'a> {
+    declared: receivers::Declarations<'a>,
+    bases: HashMap<&'a str, Vec<hierarchy::Base<'a>>>,
+    overrides: Vec<(&'a str, &'a str)>,
+    other_named: ByName<'a>,
+    pub(super) methods: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
+    fields: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
+    parent: HashMap<&'a str, &'a str>,
+    python_multiple_bases: HashSet<&'a str>,
+    children: HashMap<&'a str, Vec<&'a str>>,
+    returns: HashMap<&'a str, HashMap<&'a str, Vec<String>>>,
+    swift_fields: ByName<'a>,
+    swift_cases: HashMap<&'a str, HashMap<String, String>>,
+    php_properties: HashMap<&'a str, HashMap<String, String>>,
+    properties: HashMap<&'a str, HashMap<String, String>>,
+    cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
+}
+
+fn evidence(r: &mut Relation, from: &Symbol, kind: &str, detail: &str) {
+    r.evidence.push(Evidence::new(
+        kind,
+        &from.file_path,
+        from.start_line,
+        from.end_line,
+        detail,
+    ))
+}
+
+fn external(
+    from: &Symbol,
+    module: &str,
+    member: &str,
+    detail: &str,
+    emit: &mut dyn FnMut(Relation),
+) {
+    let module = module.trim().trim_matches(['\'', '"']);
+    if module.is_empty() || module.starts_with('.') || member.is_empty() {
+        return;
+    }
+    let target = format!(
+        "external:symbol:{}.{member}",
+        module.strip_suffix('/').unwrap_or(module)
+    );
+    external_call(from, target, detail, emit);
+}
+
+fn external_call(from: &Symbol, to_id: String, detail: &str, emit: &mut dyn FnMut(Relation)) {
+    let mut r = Relation {
+        from_id: from.id.clone(),
+        to_id,
+        kind: "CALLS".into(),
+        confidence: 0.78,
+        reason: "call expression resolved to imported external symbol".into(),
+        relation_scope: "external".into(),
+        resolution: "import_external".into(),
+        target_kind: "external".into(),
+        ..Default::default()
+    };
+    evidence(&mut r, from, "imported_call_site", detail);
+    emit(r)
+}
+
+// A PHP function import applies only to bare calls. Use the masked source
+// so a comment between a receiver operator and the name cannot hide it.
+pub(super) fn php_bare_call(text: &str, site: usize) -> bool {
+    let prefix = text[..site].trim_end();
+    !prefix.ends_with(['\\', '$'])
+        && !prefix.ends_with("->")
+        && !prefix.ends_with("::")
+        && text.as_bytes().get(site) != Some(&b'$')
+        && !prefix
+            .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("new"))
+}
+
+fn compatible(source: &str, target: &str) -> bool {
+    let jvm = |s: &str| matches!(s, "Kotlin" | "Java" | "Groovy" | "Scala" | "Clojure");
+    source == target
+        || (js(source) && js(target))
+        || (jvm(source) && jvm(target))
+        || matches!(
+            (source, target),
+            ("C#" | "F#", "C#" | "F#")
+                | ("Bash" | "Zsh", "Bash" | "Zsh")
+                | ("Clojure" | "ClojureScript", "Clojure" | "ClojureScript")
+                | ("Swift", "Objective-C" | "C" | "C++")
+                | ("Objective-C", "Swift" | "C")
+        )
+}
+
+impl Calls<'_> {
+    pub(super) fn scan_profile(
+        &self,
+        index: Option<&Index<'_>>,
+        from: Option<&Symbol>,
+        block: &str,
+        offset: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        if from.is_none() && self.source.language == "Python" && !self.bindings.is_empty() {
+            self.dotted(None, &python::mask(block), emit);
+        }
+        if let Some(owner) = from.filter(|_| self.source.language == "Java") {
+            self.java_qualified_constructors(owner, block, offset, index.is_some(), emit);
+        }
+        let Some(index) = index else {
+            return self.scan(from, block, emit);
+        };
+        let lang = self.source.language.as_str();
+        if from.is_none() && js(lang) {
+            self.commonjs_top_level(index, block, emit);
+        }
+        if matches!(lang, "C" | "C++" | "Go") {
+            return self.scan(from, block, emit);
+        }
+        if lang == "Python" {
+            self.python_calls(index, from, block, offset, emit);
+        } else {
+            self.direct(from, block, emit);
+        }
+        if let Some(from) = from {
+            async_calls(
+                from,
+                block,
+                |name, offsets| {
+                    let sites = self.scoped_use(Some(from), name).map(|s| s.at(offsets));
+                    self.targets_at(Some(from), name, false, sites.as_ref())
+                },
+                emit,
+            );
+        }
+    }
+
+    pub(super) fn call_site(&self, r: &mut Relation, from: Option<&Symbol>, name: &str) {
+        if let Some(from) = from {
+            evidence(r, from, "call_site", name)
+        } else {
+            r.evidence.push(Evidence::new(
+                "top_level_call_site",
+                &self.source.path,
+                0,
+                0,
+                name,
+            ));
+            r.confidence = r.confidence.min(0.8);
+            r.reason = "top-level call expression resolved to symbol".into();
+        }
+    }
+
+    // PHP imports bind types independently of functions. Resolve explicit
+    // constructors in both profiles before passing bare calls to the scanner.
+    pub(super) fn php_names<'b>(
+        &self,
+        from: Option<&Symbol>,
+        block: &'b str,
+        full: bool,
+        emit: &mut dyn FnMut(Relation),
+    ) -> BTreeMap<&'b str, bool> {
+        let masked = receivers::php_mask(block);
+        let (functions, mut constructors) = resolver::scan_php_names(block, &masked);
+        // Parentheses are optional when there are no arguments. Require a
+        // complete literal type followed by an expression delimiter, so
+        // dynamic names like new Item::$class never bind the prefix.
+        for cap in re!(r"(?i)\bnew\s+(\\?[A-Z_]\w*(?:\\[A-Z_]\w*)*)\s*(?:[;,)\]]|\?>|$)")
+            .captures_iter(&masked)
+        {
+            let site = cap.get(1).unwrap();
+            let spelling = &block[site.range()];
+            if !spelling.eq_ignore_ascii_case("class") {
+                constructors.insert((spelling, site.start()));
+            }
+        }
+        // A top-level block covers the whole file. Resolve each occurrence
+        // before deduplicating names shared by multiple namespace blocks.
+        let mut seen = HashSet::new();
+        let mut names = BTreeMap::new();
+        let mut imported = HashSet::new();
+        for (name, site, kind) in constructors
+            .into_iter()
+            .map(|(n, i)| (n, i, "CONSTRUCTS"))
+            .chain(functions.into_iter().map(|(n, i)| (n, i, "CALLS")))
+        {
+            let at = from.map_or(site, |s| s.source_start_byte);
+            let to = if kind == "CONSTRUCTS" {
+                let type_imports::Choice::Bound(to) =
+                    self.type_imports.php_type(self.source, at, name)
+                else {
+                    continue;
+                };
+                to
+            } else {
+                let Some(spec) = self
+                    .type_imports
+                    .php_function_import(&self.source.path, at, name)
+                else {
+                    names.insert(name, false);
+                    continue;
+                };
+                // Do not send a qualified use back to direct name resolution:
+                // it would see the same import without the site's qualifier.
+                if !php_bare_call(&masked, site)
+                    || !imported.insert((name, spec))
+                    || self.skip_name(from, name, block)
+                {
+                    continue;
+                }
+                let Some(to) = self.modules.php_function(spec) else {
+                    if let (Some(from), Some(path)) =
+                        (from.filter(|_| full), imports::php_function_path(spec))
+                    {
+                        if let Some((namespace, member)) = path.rsplit_once('\\') {
+                            external(from, namespace, member, name, emit);
+                        } else {
+                            external_call(from, format!("external:symbol:{path}"), name, emit);
+                        }
+                    }
+                    continue;
+                };
+                to
+            };
+            if !seen.insert((name, &to.id))
+                || self.skip_name(from, name, block)
+                || from.is_some_and(|s| s.id == to.id)
+            {
+                continue;
+            }
+            let mut relation = self.php_target(from, name, to, kind);
+            if full {
+                if let Some(from) = from {
+                    evidence(&mut relation, from, "call_site", name);
+                } else {
+                    let line = self.line_starts.partition_point(|&start| start <= site);
+                    relation.evidence.push(Evidence::new(
+                        "top_level_call_site",
+                        &self.source.path,
+                        line,
+                        line,
+                        name,
+                    ));
+                }
+            }
+            emit(relation);
+        }
+        names
+    }
+
+    fn php_target(&self, from: Option<&Symbol>, name: &str, to: &Symbol, kind: &str) -> Relation {
+        // An unqualified global class in this file needs no import
+        // resolution. Keep the ordinary direct call's exact confidence.
+        let local = kind == "CONSTRUCTS"
+            && to.file_path == self.source.path
+            && name.eq_ignore_ascii_case(&to.name)
+            && self
+                .type_imports
+                .namespace(&to.file_path, to.source_start_byte)
+                .is_empty();
+        let (confidence, reason, scope, resolution) = if local {
+            (0.92, call_forms::local_reason("PHP", to), "file", "exact")
+        } else {
+            (
+                0.86,
+                "direct call expression resolved through import path",
+                "module",
+                "import_resolved",
+            )
+        };
+        Relation {
+            from_id: from.map_or(&self.source.id, |s| &s.id).clone(),
+            to_id: to.id.clone(),
+            kind: kind.into(),
+            confidence: if from.is_some() { confidence } else { 0.8 },
+            reason: if from.is_some() {
+                reason
+            } else {
+                "top-level call expression resolved to symbol"
+            }
+            .into(),
+            relation_scope: scope.into(),
+            resolution: resolution.into(),
+            target_kind: "symbol".into(),
+            ..Default::default()
+        }
+    }
+
+    // Multiple occurrences with the same argument and terminal name can
+    // contribute to one fact, even if they construct different types or
+    // include a bare call bound through a separate function import.
+    pub(super) fn php_flow_targets(
+        &self,
+        from: &Symbol,
+        name: &str,
+        offsets: &[usize],
+        masked: &str,
+    ) -> Vec<Relation> {
+        let mut targets = Vec::new();
+        let mut direct = false;
+        let mut seen = HashSet::new();
+        for &site in offsets {
+            if let Some(start) = resolver::php_constructor_start(masked.as_bytes(), site) {
+                let Some(spelling) = masked.get(start..site + name.len()) else {
+                    continue;
+                };
+                let type_imports::Choice::Bound(to) =
+                    self.type_imports
+                        .php_type(self.source, from.source_start_byte, spelling)
+                else {
+                    continue;
+                };
+                if seen.insert(&to.id) {
+                    targets.push(self.php_target(Some(from), spelling, to, "CONSTRUCTS"));
+                }
+            } else if php_bare_call(masked, site)
+                || self
+                    .type_imports
+                    .php_function_import(&self.source.path, from.source_start_byte, name)
+                    .is_none()
+            {
+                direct = true;
+            }
+        }
+        if direct {
+            targets.extend(self.targets_at(Some(from), name, true, None));
+        }
+        targets
+    }
+
+    fn direct(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
+        let lang = self.source.language.as_str();
+        let id = from.map_or(&self.source.id, |s| &s.id);
+        let template = (lang == "Rust")
+            .then(|| modules::mask_codegen(block))
+            .flatten();
+        let ruby = (lang == "Ruby").then(|| ruby::mask(block));
+        let block = ruby.as_deref().or(template.as_deref()).unwrap_or(block);
+        let julia_mask = (lang == "Julia").then(|| julia::mask(block));
+        let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
+        let mut names = if julia_mask.is_some() {
+            std::collections::BTreeMap::new()
+        } else if lang == "PHP" {
+            self.php_names(from, block, true, emit)
+        } else {
+            resolver::scan_names_with_sites(block, js(lang), lang == "Dart", false, sites.as_mut())
+        };
+        call_forms::extend(lang, julia_mask.as_deref().unwrap_or(block), &mut names);
+        if let Some(from) = from {
+            self.restore_local_calls(from, &mut names);
+        }
+        let scope = julia_mask
+            .as_deref()
+            .filter(|_| !names.is_empty())
+            .and_then(|masked| julia::Scope::new(from, block, masked, &self.source.symbols));
+        if ruby.is_some() {
+            ruby::suffixes(block, &mut names);
+        }
+        if from.is_some() && matches!(lang, "Bash" | "Zsh") {
+            shell::scan(block, &mut names);
+        }
+        let rust;
+        if lang == "Rust" && block.contains("::") {
+            rust = resolver::masked(block);
+            for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
+                names.insert(c.get(1).unwrap().as_str(), false);
+            }
+        }
+        if let Some(extra) = self
+            .js
+            .get(self.source.path.as_str())
+            .and_then(|s| s.calls.get(id))
+        {
+            for name in extra {
+                names.insert(name, false);
+            }
+        }
+        for (name, callback_only) in names {
+            if js(lang) && name.contains('.') {
+                self.namespace_call(from, name, &mut |mut r| {
+                    self.call_site(&mut r, from, name);
+                    emit(r)
+                });
+                continue;
+            }
+            if self.skip_name(from, name, block) {
+                continue;
+            }
+            if let (Some(scope), Some(from)) = (&scope, from) {
+                if flows::params(from).contains(name) {
+                    continue;
+                }
+                match scope.resolution(name, self.file.get(name).map_or(&[][..], Vec::as_slice)) {
+                    julia::Resolution::Generic => {}
+                    julia::Resolution::Blocked => continue,
+                    julia::Resolution::Method(to) => {
+                        let mut r = resolved_call(
+                            from,
+                            to,
+                            0.92,
+                            call_forms::local_reason(lang, to),
+                            "file",
+                            "exact",
+                        );
+                        evidence(&mut r, from, "call_site", name);
+                        emit(r);
+                        continue;
+                    }
+                }
+            }
+            let shadowed = self.stores.pinia(name);
+            let targets = if shadowed && self.scoped_use(from, name).is_none() {
+                // Resolve the local spelling even for a renamed import.
+                self.bound_targets(from, name, false, None, Some(name))
+            } else {
+                self.targets(from, name, false)
+            };
+            if targets.is_empty() && !shadowed {
+                if let (Some(from), Some(binding)) = (from, self.bindings.get(name)) {
+                    for module in &binding.raw {
+                        external(from, module, name, name, emit)
+                    }
+                }
+            }
+            for mut r in targets {
+                if callback_only && r.kind == "CONSTRUCTS" {
+                    continue;
+                }
+                self.call_site(&mut r, from, name);
+                if let Some(offset) = sites.as_ref().and_then(|s| s.get(name)) {
+                    let line = from.map_or(1, Symbol::relation_start) + offset;
+                    if let Some(site) = r.evidence.last_mut() {
+                        site.start_line = line;
+                        site.end_line = line;
+                    }
+                }
+                emit(r)
+            }
+        }
+    }
+}
+
+pub(super) fn async_calls(
+    from: &Symbol,
+    block: &str,
+    mut targets: impl FnMut(&str, &[usize]) -> Vec<Relation>,
+    emit: &mut dyn FnMut(Relation),
+) {
+    if ![
+        "await",
+        "go",
+        "Promise.",
+        "asyncio.gather",
+        "tokio::spawn",
+        "Task.Run",
+    ]
+    .iter()
+    .any(|needle| block.contains(needle))
+    {
+        return;
+    }
+    let stripped = if from.language == "PHP" {
+        php_mask(block)
+    } else {
+        resolver::masked(block)
+    };
+    let mut names = BTreeMap::<_, Vec<usize>>::new();
+    for pattern in [
+        re!(r"(?-u)\bawait\s+([A-Za-z_$][\w$]*)\s*\("),
+        re!(r"(?-u)\bgo\s+([A-Za-z_]\w*)\s*\("),
+        re!(
+            r"\b(?:Promise\.all|Promise\.race|asyncio\.gather|tokio::spawn|Task\.Run)\s*\([^)]*?([A-Za-z_]\w*)\s*\("
+        ),
+    ] {
+        for c in pattern.captures_iter(&stripped) {
+            let site = c.get(1).unwrap();
+            if from.language == "PHP" && !php_bare_call(&stripped, site.start()) {
+                continue;
+            }
+            let n = site.as_str();
+            names
+                .entry(n.strip_prefix('$').unwrap_or(n))
+                .or_default()
+                .push(site.start());
+        }
+    }
+    for (name, offsets) in names {
+        if name == from.name {
+            continue;
+        }
+        for mut r in targets(name, &offsets) {
+            if r.kind == "CONSTRUCTS" {
+                continue;
+            }
+            r.kind = "ASYNC_CALLS".into();
+            r.confidence = r.confidence.min(0.85);
+            r.reason = "async call site resolved to symbol".into();
+            evidence(&mut r, from, "async_call_site", name);
+            emit(r);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn snapshot(files: &[(&str, &str)], full: bool) -> Vec<Relation> {
+        let mut inv = Inventory {
+            full,
+            key: "local/unit".into(),
+            ..Default::default()
+        };
+        for &(path, text) in files {
+            if path == "go.mod" || path.ends_with("/go.mod") {
+                inv.manifests.insert(path.into(), text.as_bytes().to_vec());
+                continue;
+            }
+            let mut f = File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: match extension(path) {
+                    "py" | "pyi" | "" => "Python",
+                    "go" => "Go",
+                    "json" => "JSON",
+                    "m" => "Objective-C",
+                    "c" | "h" => "C",
+                    "java" => "Java",
+                    "rb" => "Ruby",
+                    "rs" => "Rust",
+                    "cs" => "C#",
+                    "kt" => "Kotlin",
+                    "dart" => "Dart",
+                    "jl" => "Julia",
+                    "js" | "mjs" | "cjs" => "JavaScript",
+                    "php" => "PHP",
+                    "pm" => "Perl",
+                    "swift" => "Swift",
+                    "ml" => "OCaml",
+                    _ => "TypeScript",
+                }
+                .into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let parsed = if full && f.language == "C" {
+                crate::syntax::c_family::classify(&mut f);
+                crate::syntax::c_family::parse(&f)
+            } else {
+                crate::parse(&f)
+            };
+            f.symbols = crate::symbols::records(&inv.key, &f, parsed.entities);
+            inv.files.push(f)
+        }
+        let mut rows = Vec::new();
+        resolve(&inv, &mut |r| rows.push(r));
+        rows
+    }
+
+    fn has_edge(rows: &[Relation], kind: &str, from: &str, to: &str) -> bool {
+        rows.iter().any(|r| {
+            r.kind == kind
+                && r.from_id.ends_with(from)
+                && r.to_id.ends_with(to)
+                && r.target_kind != "external"
+        })
+    }
+
+    #[test]
+    fn named_default_and_namespace_imports_follow_barrels() {
+        let files = [
+            (
+                "src/app.mts",
+                r#"import local, { source as renamed } from './impl.mjs';
+import { ns, X } from './index';
+export function run(){ local(); renamed(); ns.extra(); X() }"#,
+            ),
+            (
+                "src/impl.mts",
+                "export default function real() {}\nexport function source() {}",
+            ),
+            (
+                "src/index.ts",
+                r#"export * as ns from './more.cjs'; export { default as X } from './x.mjs';
+export * from './impl.mjs';
+// export * from './comment'"#,
+            ),
+            ("src/more.cts", "export function extra() {}"),
+            ("src/x.mjs", "export default function other() {}"),
+        ];
+        let rows = snapshot(&files, true);
+        for to in [
+            "src/impl.mts:function:real",
+            "src/impl.mts:function:source",
+            "src/x.mjs:function:other",
+            "src/more.cts:function:extra",
+        ] {
+            assert!(
+                has_edge(&rows, "CALLS", "app.mts:function:run", to),
+                "{to}: {rows:?}"
+            );
+        }
+        let sources: HashSet<_> = rows
+            .iter()
+            .filter(|r| r.kind == "IMPORTS" && r.from_id == "file:src/index.ts")
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert_eq!(
+            sources,
+            HashSet::from(["file:src/impl.mts", "file:src/x.mjs", "file:src/more.cts"])
+        );
+    }
+
+    #[test]
+    fn destructured_imports_follow_lexical_declarations() {
+        let files = [
+            ("a.cjs", "export function first() {}"),
+            ("b.mjs", "export function second() {}"),
+            (
+                "main.js",
+                r#"async function left(){ const {first: work} = await import('./a.cjs'); work() }
+async function right(){ const {second: work} = await import('./b.mjs'); work() }
+async function shadow(work){ work() }"#,
+            ),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            for (from, to) in [("left", "first"), ("right", "second")] {
+                assert!(
+                    has_edge(
+                        &rows,
+                        "CALLS",
+                        &format!(":function:{from}"),
+                        &format!(":function:{to}")
+                    ),
+                    "{rows:?}"
+                );
+            }
+            assert_eq!(
+                rows.iter().filter(|r| r.kind == "CALLS").count(),
+                2,
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tsconfig_conditions_and_config_dir_pick_the_intended_source() {
+        let rows=snapshot(&[
+            ("tsconfig.json",r#"{"extends":"./shared/base.json","compilerOptions":{"customConditions":["source"]}}"#),
+            ("shared/base.json",r#"{"compilerOptions":{"paths":{"@/*":["${configDir}/src/*"]}}}"#),
+            ("package.json",r##"{"name":"app","exports":{".":{"source":"./src/real.ts","default":"./fallback.ts"}},"imports":{"#private":{"source":"./src/real.ts","default":"./fallback.ts"}}}"##),
+            ("src/real.ts","export function chosen() {}"),
+            ("fallback.ts","export function chosen() {}"),
+            ("main.ts","import {chosen} from 'app';\nimport {chosen as privateFn} from '#private';\nimport {chosen as pathFn} from '@/real';\nfunction run(){chosen(); privateFn(); pathFn()}"),
+        ],true);
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "IMPORTS")
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert_eq!(targets, ["file:src/real.ts"; 3]);
+    }
+
+    #[test]
+    fn deferred_selectors_keep_late_and_conditional_imports() {
+        for full in [false, true] {
+            for code in [
+                "def run(): api.send()\nimport pkg as api\n",
+                "try:\n    import pkg as api\nexcept ImportError:\n    api = None\ndef run(): api.send()\n",
+                "import pkg as api\nif debug:\n    api = None\ndef run(): api.send()\n",
+                "import pkg as api\nclass Local: pass\nif debug:\n    api = Local()\ndef run(): api.send()\n",
+            ] {
+                for module in ["pkg.py", "pkg/__init__.py"] {
+                    let rows = snapshot(&[(module,"def send(): pass\n"),("app.py",code)],full);
+                    assert!(has_edge(&rows,"CALLS",":function:run",":function:send"), "{code}: {rows:?}");
+                }
+            }
+            let rows = snapshot(
+                &[
+                    ("pkg.py", "def send(): pass\n"),
+                    (
+                        "app.py",
+                        "import pkg as api\ndef run(): api.send()\napi = None\n",
+                    ),
+                ],
+                full,
+            );
+            assert!(
+                !has_edge(&rows, "CALLS", ":function:run", ":function:send"),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn module_reassignment_blocks_forwarded_selectors() {
+        for full in [false, true] {
+            let rows=snapshot(&[
+                ("pkg/__init__.py","from .helpers import send\n"),
+                ("pkg/helpers.py","def send(): pass\n"),
+                ("app.py","import pkg as api\nclass LocalClient:\n    def send(self): pass\napi=LocalClient()\napi.send()\ndef shadow(api): api.send()\n"),
+            ],full);
+            assert!(
+                !rows
+                    .iter()
+                    .any(|r| r.kind == "CALLS" && r.to_id.ends_with("helpers.py:function:send")),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn class_attributes_are_not_package_exports() {
+        for full in [false, true] {
+            let rows=snapshot(&[
+                ("pkg/__init__.py","from .impl import Client, send\n"),
+                ("pkg/impl.py","class Client:\n    @staticmethod\n    def send(): pass\ndef send(): pass\n"),
+                ("app.py","from pkg import Client\nimport pkg as api\ndef run(): Client.send()\ndef control(): api.send()\n"),
+            ],full);
+            assert!(
+                !has_edge(&rows, "CALLS", ":function:run", "impl.py:function:send"),
+                "{rows:?}"
+            );
+            assert!(
+                has_edge(&rows, "CALLS", ":function:control", "impl.py:function:send"),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn php_readonly_imports_use_the_declared_class() {
+        for modifier in ["readonly", "final readonly", "#[Entity] readonly"] {
+            let code = format!("<?php\nnamespace Lib;\n{modifier} class User {{ public static function speak(){{}} }}");
+            let rows = snapshot(
+                &[
+                    (
+                        "App.php",
+                        "<?php\nuse Lib\\User;\nfunction app(){ User::speak(); }",
+                    ),
+                    ("User.php", &code),
+                    (
+                        "Other.php",
+                        "<?php\nnamespace Other;\nclass User { public static function speak(){} }",
+                    ),
+                ],
+                true,
+            );
+            assert!(
+                has_edge(
+                    &rows,
+                    "CALLS",
+                    "App.php:function:app",
+                    "User.php:method:User.speak"
+                ),
+                "{modifier}: {rows:?}"
+            );
+            assert!(!has_edge(
+                &rows,
+                "CALLS",
+                "App.php:function:app",
+                "Other.php:method:User.speak"
+            ));
+        }
+    }
+
+    #[test]
+    fn ambiguous_php_use_does_not_guess_a_class() {
+        let rows = snapshot(
+            &[
+                (
+                    "App.php",
+                    "<?php\nuse Lib\\Foo;\nfunction app(){ Foo::bar(); }",
+                ),
+                (
+                    "a/Foo.php",
+                    "<?php\nnamespace Lib;\nclass Foo { public static function bar(){} }",
+                ),
+                (
+                    "b/Foo.php",
+                    "<?php\nnamespace Lib;\nclass Foo { public static function bar(){} }",
+                ),
+            ],
+            true,
+        );
+        assert!(
+            !has_edge(&rows, "CALLS", ":function:app", "Foo.php:method:Foo.bar"),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn python_submodules_reexports_stubs_and_siblings() {
+        let files=[
+            ("pkg/__init__.py","from .helpers import target as api\n"),
+            ("pkg/helpers.py","def target(): pass"),
+            ("pkg/util.py","def f(): pass"),
+            ("pkg/sibling.py","from . import util\n"),
+            ("top.py","import pkg\nfrom pkg import util\nutil.f()\npkg.api()\ndef call(): pkg.api()"),
+            ("stubs.pyi","def stub() -> None: ..."),
+            ("main.py","from pkg import util, api as renamed\nfrom stubs import stub\ndef run(): util.f(); renamed(); stub()"),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            for to in [
+                "pkg/helpers.py:function:target",
+                "pkg/util.py:function:f",
+                "stubs.pyi:function:stub",
+            ] {
+                assert!(
+                    has_edge(&rows, "CALLS", ":function:run", to),
+                    "{to}: {rows:?}"
+                );
+            }
+            for edge in rows
+                .iter()
+                .filter(|r| r.kind == "CALLS" && r.from_id == "file:top.py")
+            {
+                assert_eq!(edge.confidence, 0.8);
+                assert_eq!(edge.reason, "top-level call expression resolved to symbol");
+                assert_eq!(edge.evidence[0].kind, "top_level_call_site");
+                assert_eq!(edge.evidence[0].file_path, "top.py");
+            }
+            assert!(has_edge(
+                &rows,
+                "CALLS",
+                "file:top.py",
+                "pkg/helpers.py:function:target"
+            ));
+            assert!(has_edge(
+                &rows,
+                "CALLS",
+                "file:top.py",
+                "pkg/util.py:function:f"
+            ));
+            assert!(has_edge(
+                &rows,
+                "CALLS",
+                "top.py:function:call",
+                "pkg/helpers.py:function:target"
+            ));
+            assert!(has_edge(
+                &rows,
+                "IMPORTS",
+                "file:pkg/sibling.py",
+                "file:pkg/util.py"
+            ));
+        }
+    }
+
+    #[test]
+    fn python_package_attributes_win_over_submodules_and_replaced_imports() {
+        let files=[
+            ("pkg/__init__.py", "from .helpers import target as api, stale\nstale = None\ndef api(): pass\ndef util(): pass"),
+            ("pkg/helpers.py","def target(): pass\ndef stale(): pass"),
+            ("pkg/util.py","def util(): pass"),
+            ("app.py","from pkg import api, util, stale\ndef run(): api(); util(); stale()"),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            for name in ["api", "util"] {
+                assert!(
+                    has_edge(
+                        &rows,
+                        "CALLS",
+                        "app.py:function:run",
+                        &format!("pkg/__init__.py:function:{name}")
+                    ),
+                    "{rows:?}"
+                );
+            }
+            assert!(!has_edge(
+                &rows,
+                "IMPORTS",
+                "file:app.py",
+                "file:pkg/util.py"
+            ));
+            assert!(!rows.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.ends_with("app.py:function:run")
+                && (r.to_id.contains("pkg/helpers.py") || r.to_id.contains("pkg/util.py"))));
+        }
+    }
+
+    #[test]
+    fn python_implicit_sibling_resolution_is_only_for_scripts() {
+        let files = [
+            ("pkg/__init__.py", ""),
+            ("pkg/logging.py", "def log(): pass"),
+            (
+                "pkg/app.py",
+                "import logging as logger\ndef run(): logger.log()",
+            ),
+            ("scripts/utility.py", "def helper(): pass"),
+            ("scripts/tool.py", "import utility"),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            assert!(!rows.iter().any(|r|r.from_id.contains("pkg/app.py") && r.to_id.contains("pkg/logging.py")),"{rows:?}");
+            assert!(has_edge(
+                &rows,
+                "IMPORTS",
+                "file:scripts/tool.py",
+                "file:scripts/utility.py"
+            ));
+        }
+    }
+
+    #[test]
+    fn python_workspace_candidates_prefer_implementations_but_keep_stub_only_names() {
+        let mut files = [
+            ("mod.pyi", "def f() -> None: ...\ndef stub_only() -> None: ...\nclass Box:\n    def save(self) -> None: ..."),
+            ("mod.py", "def f(): pass\nclass Box:\n    def save(self): pass"),
+            ("app.py", "from mod import *\ndef run():\n    f()\n    stub_only()\n    box = Box()\n    box.save()"),
+        ];
+        for _ in 0..2 {
+            for full in [false, true] {
+                let rows = snapshot(&files, full);
+                let from = "app.py:function:run";
+                if !full {
+                    assert!(
+                        !rows
+                            .iter()
+                            .any(|r| r.from_id.ends_with(from) && r.resolution == "name_only"),
+                        "{rows:?}"
+                    );
+                    continue;
+                }
+                assert!(
+                    rows.iter().any(|r| r.from_id.ends_with(from)
+                        && r.to_id.ends_with("mod.py:function:f")
+                        && r.confidence == 0.68),
+                    "{rows:?}"
+                );
+                assert!(
+                    has_edge(&rows, "CALLS", from, "mod.pyi:function:stub_only"),
+                    "{rows:?}"
+                );
+                assert!(
+                    has_edge(&rows, "CONSTRUCTS", from, "mod.py:class:Box"),
+                    "{rows:?}"
+                );
+                assert!(
+                    has_edge(&rows, "CALLS", from, "mod.py:method:Box.save"),
+                    "{rows:?}"
+                );
+                assert!(
+                    !rows.iter().any(|r| r.from_id.ends_with(from)
+                        && r.to_id.contains("mod.pyi:")
+                        && !r.to_id.ends_with("stub_only")),
+                    "{rows:?}"
+                );
+            }
+            files.swap(0, 1);
+        }
+    }
+
+    #[test]
+    fn python_dotted_calls_prefer_implementation_over_stub() {
+        for app in ["app.py", "app.pyi"] {
+            let files = [
+                ("mod.pyi", "def f() -> None: ...\nclass Box: ..."),
+                ("mod.py", "def f(): pass\nclass Box: pass"),
+                (app, "import mod as m\nm.f()\ndef run(): m.f(); m.Box()"),
+            ];
+            for full in [false, true] {
+                let rows = snapshot(&files, full);
+                assert!(
+                    !rows
+                        .iter()
+                        .any(|r| r.from_id.contains(app) && r.to_id.contains("mod.pyi")),
+                    "{rows:?}"
+                );
+                assert!(has_edge(
+                    &rows,
+                    "CALLS",
+                    &format!("{app}:function:run"),
+                    "mod.py:function:f"
+                ));
+                assert!(has_edge(
+                    &rows,
+                    "CONSTRUCTS",
+                    &format!("{app}:function:run"),
+                    "mod.py:class:Box"
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn rust_and_php_imports_keep_the_original_member() {
+        let rows=snapshot(&[
+            ("src/main.rs","use crate::worker::real as alias;\nfn main(){alias();}"),
+            ("src/worker.rs","pub fn real() {}"),
+            ("App.php","<?php\nuse Lib\\User as Profile;\nuse function Lib\\greet as hello;\nfunction app(){ hello(); Profile::speak(); }"),
+            ("User.php","<?php\nnamespace Lib;\nclass User { public static function speak(){} }"),
+            ("Functions.php","<?php\nnamespace Lib;\nfunction greet() {}"),
+        ],true);
+        for (from, to) in [
+            ("main.rs:function:main", "worker.rs:function:real"),
+            ("App.php:function:app", "Functions.php:function:greet"),
+            ("App.php:function:app", "User.php:method:User.speak"),
+        ] {
+            assert!(has_edge(&rows, "CALLS", from, to), "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn nested_go_module_uses_nearest_manifest_in_both_passes() {
+        for declaration in [
+            "module example.org/tools // tool module",
+            "module (\n  \"example.org/tools\" // tool module\n)",
+        ] {
+            let rows = snapshot(
+                &[
+                    ("go.mod", "module other"),
+                    ("tools/go.mod", declaration),
+                    ("tools/lib/lib.go", "package lib\nfunc Work() {}"),
+                    (
+                        "tools/main.go",
+                        "package main\nimport \"example.org/tools/lib\"\nfunc main(){lib.Work()}",
+                    ),
+                ],
+                true,
+            );
+            assert!(
+                has_edge(
+                    &rows,
+                    "IMPORTS",
+                    "file:tools/main.go",
+                    "file:tools/lib/lib.go"
+                ),
+                "{rows:?}"
+            );
+            assert!(
+                has_edge(
+                    &rows,
+                    "CALLS",
+                    "main.go:function:main",
+                    "lib.go:function:Work"
+                ),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn typed_receivers_and_nested_constructor_calls() {
+        let files = [(
+            "handler.ts",
+            r#"class Service {
+    load() {}
+}
+class Handler {
+    private api = inject(Service);
+    status: number;
+    run() {
+        this.api.load();
+        this.status = this.status + 1;
+    }
+}
+function check() {
+    return wrap(new Service().load());
+}
+"#,
+        )];
+        let rows = snapshot(&files, true);
+        let relation = |kind: &str, detail: &str| {
+            rows.iter()
+                .find(|r| r.kind == kind && r.evidence.first().is_some_and(|e| e.detail == detail))
+                .unwrap()
+        };
+        assert_eq!(relation("CALLS", "api.load").confidence, 0.8);
+        assert!(relation("CALLS", "new Service().load")
+            .to_id
+            .ends_with(":method:Service.load"));
+        for kind in ["READS_FIELD", "WRITES_FIELD"] {
+            assert!(relation(kind, "this.status")
+                .to_id
+                .ends_with(":field:Handler.status"));
+        }
+        let fast = snapshot(&files, false);
+        assert!(!fast
+            .iter()
+            .any(|r| r.to_id.ends_with(":method:Service.load") || r.kind.ends_with("_FIELD")));
+    }
+
+    #[test]
+    fn external_imports_and_async_calls_use_distinct_evidence() {
+        let rows = snapshot(
+            &[(
+                "worker.ts",
+                r#"import {send} from 'transport';
+async function work() { await run(); send(); }
+function run() {}
+"#,
+            )],
+            true,
+        );
+        let external = rows
+            .iter()
+            .find(|r| r.to_id == "external:symbol:transport.send")
+            .unwrap();
+        assert_eq!(external.evidence[0].kind, "imported_call_site");
+        assert_eq!(external.evidence[0].detail, "send");
+        let call = rows.iter().find(|r| r.kind == "ASYNC_CALLS").unwrap();
+        assert_eq!(call.evidence[0].kind, "async_call_site");
+        assert_eq!(call.evidence[0].detail, "run");
+        assert_eq!(call.confidence, 0.85);
+    }
+
+    #[test]
+    fn imports_allow_callable_variables_for_receiver_calls() {
+        let rows = snapshot(
+            &[
+                ("api.ts", "export const element = injector.get();\n"),
+                (
+                    "use.ts",
+                    "import * as api from './api';\nfunction make() { api.element(); }\n",
+                ),
+            ],
+            true,
+        );
+        let edge = rows
+            .iter()
+            .find(|r| r.kind == "CALLS" && r.to_id.ends_with(":variable:element"))
+            .unwrap();
+        assert_eq!(edge.resolution, "import_resolved");
+        assert_eq!(edge.evidence[0].detail, "api.element");
+    }
+
+    #[test]
+    fn module_selectors_and_bare_imports_in_python() {
+        let rows=snapshot(&[("paths.py","import os\nfrom io import StringIO\ndef collect(p):\n    b = StringIO()\n    return os.path.basename(p)\n")],true);
+        let external: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.target_kind == "external")
+            .map(|r| (r.to_id.as_str(), r.evidence[0].detail.as_str()))
+            .collect();
+        assert_eq!(
+            external,
+            [
+                ("external:symbol:io.StringIO", "StringIO"),
+                ("external:symbol:os.path.basename", "basename")
+            ]
+        );
+    }
+
+    #[test]
+    fn full_receiver_calls_preserve_language_specific_evidence() {
+        let examples = [
+            (
+                "parser.rs",
+                "struct Parser;\nimpl Parser { fn parse(&self) {} }\n\
+                 fn run() { let parser = Parser::new(); parser.parse(); }\n",
+                "Parser.parse",
+                "parser.parse",
+                0.85,
+            ),
+            (
+                "Box.java",
+                "class Box {\n  int span() { return 1; }\n  void use() { new Box().span(); }\n}\n",
+                "Box.span",
+                "new Box().span",
+                0.78,
+            ),
+            (
+                "job.rb",
+                "class Job\n  def run\n    perform\n  end\n  def perform\n    true\n  end\nend\n",
+                "Job.perform",
+                "perform",
+                0.85,
+            ),
+            (
+                "Service.cs",
+                "public class Service { public void Run() {} }\npublic class Handler {\n  \
+                 public Service Target {get;set;}\n  public void Invoke() { Target.Run(); }\n}\n",
+                "Service.Run",
+                "Target.Run",
+                0.8,
+            ),
+            (
+                // The exact same-file method wins before extension dispatch.
+                "task.kt",
+                "class Task {\n  fun run() {}\n}\nfun Task.execute() { run() }\n",
+                "Task.run",
+                "run",
+                0.92,
+            ),
+        ];
+        for (path, code, target, detail, confidence) in examples {
+            let rows = snapshot(&[(path, code)], true);
+            let edge = rows
+                .iter()
+                .find(|r| r.kind == "CALLS" && r.to_id.ends_with(target))
+                .unwrap_or_else(|| panic!("{path} did not resolve {target}"));
+            assert_eq!(edge.confidence, confidence, "{path}");
+            assert_eq!(edge.evidence[0].detail, detail, "{path}");
+        }
+    }
+
+    #[test]
+    fn python_parser_recovery_keeps_external_fallback_distinct_from_shadowing() {
+        for (source, expected) in [
+            (
+                "from lib import compute\ndef run():\n    return compute(1)\nbroken = (\n",
+                true,
+            ),
+            (
+                "from lib import compute\ndef run(compute):\n    return compute(1)\n",
+                false,
+            ),
+        ] {
+            let rows = snapshot(&[("app.py", source)], true);
+            assert_eq!(
+                rows.iter()
+                    .any(|r| r.kind == "CALLS" && r.to_id == "external:symbol:lib.compute"),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn python_selector_imports_follow_the_file_extension_and_sort_modules() {
+        let code = "#!/usr/bin/env python3\nimport signals\ndef run():\n    signals.z.stop()\n    signals.a.stop()\n";
+        for (path, expected) in [
+            (
+                "tool.py",
+                vec![
+                    "external:symbol:signals.a.stop",
+                    "external:symbol:signals.z.stop",
+                ],
+            ),
+            ("tool", vec![]),
+        ] {
+            let rows = snapshot(&[(path, code)], true);
+            let calls = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS")
+                .map(|r| r.to_id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(calls, expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn full_imported_receiver_reaches_a_macro_but_bare_calls_ignore_it() {
+        let rows = snapshot(
+            &[
+                ("logging.h", "#define trace(value) do {} while(0)\n"),
+                (
+                    "app.py",
+                    "import logging\ndef run():\n    logging.trace(1)\n",
+                ),
+                ("main.m", "trace(1);\n"),
+            ],
+            true,
+        );
+        let edge = rows
+            .iter()
+            .find(|r| r.kind == "CALLS" && r.to_id.ends_with(":macro:trace"))
+            .unwrap();
+        assert_eq!(edge.resolution, "import_resolved");
+        assert_eq!(edge.evidence[0].detail, "logging.trace");
+        assert!(!rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.from_id.ends_with("main.m")));
+    }
+
+    #[test]
+    fn nested_python_header_can_forward_enclosing_parameters() {
+        let rows = snapshot(
+            &[(
+                "outer.py",
+                "def outer(arg):\n    def inner(arg):\n        return arg\n    return inner\n",
+            )],
+            true,
+        );
+        assert!(rows
+            .iter()
+            .any(|r| r.kind == "DATA_FLOWS" && r.evidence[0].detail == "arg -> inner()"));
+        assert!(!rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.evidence[0].detail == "inner"));
+    }
+
+    #[test]
+    fn dart_setter_and_objective_c_messages_have_receiver_evidence() {
+        let cases = [
+            ("code.dart","class Request {\n  set data(String body) {}\n}\nvoid send() {\n  var req = Request();\n  req.data = 'body';\n}\n","req.data"),
+            ("code.m","@implementation Example\n- (int)read { return 1; }\n- (int)run { return [self read]; }\n@end\n","self.read"),
+        ];
+        for (path, code, detail) in cases {
+            let rows = snapshot(&[(path, code)], true);
+            assert!(
+                rows.iter()
+                    .any(|r| r.kind == "CALLS" && r.evidence[0].detail == detail),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn computed_require_and_malformed_python_alias_keep_authored_target() {
+        for (path, code, expected) in [
+            ("loader.js", "const prefix = 'node:'\nconst mod = prefix + 'fs'\nconst fs = require(mod)\nfunction load(path) { return fs.readFileSync(path); }\n", "external:symbol:node:fs.readFileSync"),
+            ("app.py", "from source import compute as c\ndef run():\n    return c(1)\nbroken=(\n", "external:symbol:source.compute"),
+        ] {
+            let rows=snapshot(&[(path,code)],true);
+            assert!(rows.iter().any(|r|r.kind=="CALLS"&&r.to_id==expected),"{path}");
+        }
+    }
+
+    #[test]
+    fn julia_arguments_and_php_heredoc_are_not_method_calls() {
+        for (path, code) in [
+            ("scope.jl", "module Scope\nhelper() = 1\nrun(helper) = helper()\nend\n"),
+            ("sender.php", "<?php\nclass Transport { public static function leak() {} }\nfunction send() {\n  # Transport::leak()\n  $x = <<<TXT\nTransport::leak()\nTXT;\n}\n"),
+        ] {
+            let rows=snapshot(&[(path,code)],true);
+            assert!(!rows.iter().any(|r|r.kind=="CALLS"&&matches!(r.evidence[0].detail.as_str(),"helper"|"Transport::leak")),"{path}");
+        }
+    }
+
+    #[test]
+    fn nested_factory_disambiguates_receiver_overload_across_files() {
+        let rows=snapshot(&[
+            ("Events.java","class Events {\n  public static void send(Other value) {}\n  public static void send(Payload value) {}\n}\n"),
+            ("Producer.java","class Producer {\n  Payload build() { return new Payload(); }\n  void publish() { Events.send(build()); }\n}\n"),
+        ],true);
+        let edge = rows
+            .iter()
+            .find(|r| r.kind == "CALLS" && r.evidence[0].detail == "Events.send")
+            .unwrap();
+        assert_eq!(edge.resolution, "type_inferred");
+        assert_eq!(edge.confidence, 0.78);
+        assert!(edge.reason.contains("nested argument return type"));
+    }
+
+    #[test]
+    fn malformed_top_level_alias_uses_original_name() {
+        let rows = snapshot(
+            &[("app.py", "from one import compute as c\nc(1)\nbroken=(\n")],
+            true,
+        );
+        let edge = rows.iter().find(|r| r.kind == "CALLS").unwrap();
+        assert_eq!(edge.from_id, "file:app.py");
+        assert_eq!(edge.to_id, "external:symbol:one.compute");
+        assert_eq!(edge.evidence[0].detail, "compute");
+        assert_eq!(edge.evidence[0].start_line, 0);
+    }
+
+    #[test]
+    fn perl_generic_and_arrow_scanners_apply_different_comment_masks() {
+        let rows = snapshot(
+            &[(
+                "lib/App.pm",
+                r#"package App;
+sub set_variable { return 1 }
+sub ignored { return 2 }
+sub read_config {
+    # $object->ignored
+    # overrides the previous one.
+    set_variable($name, $value);
+}
+"#,
+            )],
+            true,
+        );
+        let receivers = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.reason.starts_with("Perl receiver"))
+            .map(|r| (r.evidence[0].detail.as_str(), r.confidence))
+            .collect::<Vec<_>>();
+        assert_eq!(receivers, [("one.set_variable", 0.68)]);
+    }
+
+    #[test]
+    fn perl_reassignment_invalidates_package_inference() {
+        let rows=snapshot(&[
+            ("lib/Foo.pm","package Foo;\nsub greet { return 1 }\n"),
+            ("lib/Other.pm","package Other;\nsub greet { return 2 }\n"),
+            ("lib/App.pm","package App;\nsub run {\n  my $x = Foo->new;\n  ($x, $y) = fetch();\n  return $x->greet;\n}\n"),
+        ],true);
+        assert!(!rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.evidence[0].detail == "x.greet"));
+    }
+
+    #[test]
+    fn ocaml_reference_filter_only_applies_in_full_profile() {
+        let files = [(
+            "code.ml",
+            "let run x =\n  let value = 1 in\n  consume x value\n",
+        )];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            assert_eq!(
+                rows.iter()
+                    .any(|r| r.kind == "CALLS" && r.to_id.ends_with(":function:value")),
+                !full
+            );
+        }
+    }
+
+    #[test]
+    fn swift_existential_property_falls_back_to_argument_labels() {
+        let rows = snapshot(
+            &[(
+                "Request.swift",
+                r#"protocol Delegate: AnyObject {
+    func retry(after delay: Int)
+}
+class Session: Delegate {
+    func retry(after delay: Int) {}
+}
+class Request {
+    public private(set) weak var delegate: (any Delegate)?
+    func run() {
+        guard let delegate else { return }
+        delegate.retry(after: 1)
+    }
+}
+"#,
+            )],
+            true,
+        );
+        let calls = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.to_id.ends_with("Session.retry"))
+            .map(|r| {
+                (
+                    r.evidence[0].detail.as_str(),
+                    r.resolution.as_str(),
+                    r.confidence,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls, [("delegate.retry", "signature", 0.66)]);
+    }
+
+    #[test]
+    fn swift_optional_and_inout_receivers_ignore_multiline_text() {
+        let rows = snapshot(
+            &[(
+                "Store.swift",
+                r#"struct Buffer {
+    mutating func clear() {}
+}
+struct Store {
+    private var cache: Buffer?
+    func run(_ value: inout Buffer) {
+        cache?.clear()
+        value.clear()
+    }
+    func describe(_ value: inout Buffer) {
+        let message = """
+            value.clear()
+            """
+    }
+}
+"#,
+            )],
+            true,
+        );
+        let mut calls = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.to_id.ends_with("Buffer.clear"))
+            .map(|r| (r.evidence[0].detail.as_str(), r.confidence))
+            .collect::<Vec<_>>();
+        calls.sort_by_key(|r| r.0);
+        assert_eq!(calls, [("cache.clear", 0.8), ("value.clear", 0.83)]);
+    }
+}

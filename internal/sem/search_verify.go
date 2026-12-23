@@ -87,8 +87,8 @@ const (
 	// searchVerifyNoneCommand is the residual floor. A payload with ranked results and no derivable
 	// command used to emit NOTHING, and silent absence is the worst outcome available: paired with the
 	// stop-early doctrine it lets an agent ship unverified, and it is indistinguishable from a bug in
-	// the deriver. One line that states the fact and prescribes the fallback costs 96 bytes.
-	searchVerifyNoneCommand = "none derivable (no build manifest found) - syntax-check the file you edited and stop."
+	// the deriver. A manifest may exist without establishing which project owns the file.
+	searchVerifyNoneCommand = "none derivable (no safe verification command found) - syntax-check the file you edited and stop."
 
 	// searchVerifyRunnerNote annotates a command whose runner is not installed HERE. It is an
 	// annotation and never a suppression: the command is still the right one, and a caller who cannot
@@ -330,8 +330,7 @@ func searchVerifyControlBytes(command string) bool {
 	return termsafe.EscapesLine(command)
 }
 
-// searchVerifyResidualFloor is the last rung: no manifest, no test file, no single-file checker. It
-// states the fact and prescribes the fallback, which is strictly better than the silence it replaces.
+// searchVerifyResidualFloor provides a fallback when no command can be derived.
 func searchVerifyResidualFloor(sourcePath, prefix, preFixStatus string) *SearchVerifyCommand {
 	targets := sourcePath
 	if targets == "" {
@@ -340,7 +339,7 @@ func searchVerifyResidualFloor(sourcePath, prefix, preFixStatus string) *SearchV
 	return &SearchVerifyCommand{
 		Command:      searchVerifyNoneCommand,
 		Targets:      targets,
-		DerivedFrom:  "no manifest, no test file, no single-file checker for this language",
+		DerivedFrom:  "repository evidence did not establish a safe verification command",
 		Tier:         searchVerifyTierNone,
 		Prefix:       prefix,
 		PreFixStatus: preFixStatus,
@@ -707,6 +706,20 @@ func deriveSearchVerifySuiteGradle(dir string, subject searchVerifySubject, evid
 	if !searchVerifySuiteApplies(subject, "Gradle") {
 		return nil
 	}
+	target, ok := searchVerifyGradleTargetForDir(dir, subject.sourcePath, "", evidence)
+	if !ok {
+		return nil
+	}
+	return searchVerifySuiteCommand(target.wrapperDir, "./gradlew "+target.arguments, target.derivedFrom)
+}
+
+type searchVerifyGradleTarget struct {
+	wrapperDir, arguments, derivedFrom string
+}
+
+// Both tiers use the nearest wrapper, but the wrapper only selects a Gradle
+// distribution. The settings script determines which build owns the project.
+func searchVerifyGradleTargetForDir(dir, sourcePath, testPath string, evidence *searchVerifyEvidence) (searchVerifyGradleTarget, bool) {
 	manifest := ""
 	for _, name := range []string{"build.gradle", "build.gradle.kts"} {
 		if evidence.exists(searchVerifyJoin(dir, name)) {
@@ -715,61 +728,111 @@ func deriveSearchVerifySuiteGradle(dir string, subject searchVerifySubject, evid
 		}
 	}
 	if manifest == "" {
-		return nil
+		return searchVerifyGradleTarget{}, false
 	}
 	wrapperDir, wrapperPath, ok := searchVerifyAncestorFile(dir, "gradlew", evidence)
-	if !ok {
-		return nil
+	if !ok || searchVerifyGradleUnownedBelow(dir, wrapperDir, sourcePath, evidence) ||
+		searchVerifyGradleUnownedBelow(dir, wrapperDir, testPath, evidence) {
+		return searchVerifyGradleTarget{}, false
 	}
-	if wrapperDir == dir {
-		return searchVerifySuiteCommand(wrapperDir, "./gradlew test", manifest+" + "+wrapperPath)
+	arguments, settingsPath, owned := searchVerifyGradleProjectTest(dir, wrapperDir, evidence)
+	if !owned {
+		return searchVerifyGradleTarget{}, false
 	}
-	// The wrapper lives above the build this derivation is about. Running `./gradlew test` from the
-	// wrapper's own directory would test whatever build sits THERE, because Gradle does not discover
-	// a descendant build by walking down — but WHICH command names this one is decided by the
-	// settings script, not by the directory layout.
-	//
-	// Gradle locates the settings file by walking UP from its start directory and then keeps what it
-	// found only if that file declares a project AT the start directory; otherwise it discards the
-	// settings and runs the start directory as its own empty-settings build. So `-p <dir> test` is
-	// NOT "the root build with a different default project": in an ordinary multi-project layout it
-	// is the root build when the root settings declares <dir>, and a different, sibling-less build
-	// when it does not — where `project(":core")` dependencies no longer resolve. A `build.gradle`
-	// sitting in a subdirectory says nothing about which of the two it is.
-	relative, inside := searchVerifyRelative(wrapperDir, dir)
-	if !inside {
-		return nil
+	derived := manifest + " + " + wrapperPath
+	if settingsPath != "" {
+		derived += " + " + settingsPath
+	}
+	return searchVerifyGradleTarget{wrapperDir, arguments, derived}, true
+}
+
+// searchVerifyGradleProjectTest returns the task arguments relative to the wrapper.
+// A project with its own settings is a build root. Otherwise prefer an explicit
+// declaration in the wrapper's build, then check the nearest enclosing settings
+// script. A nested wrapper can sit below that script, even in the project itself.
+func searchVerifyGradleProjectTest(dir, wrapperDir string, evidence *searchVerifyEvidence) (string, string, bool) {
+	if dir == "" {
+		return "test", "", true
 	}
 	if settingsPath, _, own := searchVerifyGradleSettings(dir, evidence); own {
-		// The directory carries its own settings script, so it IS a build root and that is the
-		// settings file Gradle finds first when started there. `-p` is the spelling for that.
-		return searchVerifySuiteCommand(
-			wrapperDir,
-			"./gradlew -p "+shellQuotePath(relative)+" test",
-			manifest+" + "+wrapperPath+" + "+settingsPath,
-		)
+		if dir == wrapperDir {
+			return "test", settingsPath, true
+		}
+		relative, _ := searchVerifyRelative(wrapperDir, dir)
+		return "-p " + shellQuotePath(relative) + " test", settingsPath, true
 	}
-	settingsPath, settings, found := searchVerifyGradleSettings(wrapperDir, evidence)
-	project := ":" + strings.ReplaceAll(relative, "/", ":")
-	if !found || !searchVerifyGradleSettingsIncludes(settings, project) {
-		// Nothing in the tree says this directory is a build Gradle can be pointed at, so there is
-		// no command to emit. Silence costs a lookup; a `-p` that quietly ran a different build
-		// would report a pass the edit never earned.
-		return nil
+	if dir != wrapperDir {
+		relative, inside := searchVerifyRelative(wrapperDir, dir)
+		if !inside {
+			return "", "", false
+		}
+		project := ":" + strings.ReplaceAll(relative, "/", ":")
+		if settingsPath, settings, found := searchVerifyGradleSettings(wrapperDir, evidence); found &&
+			searchVerifyGradleSettingsIncludes(settings, project) {
+			if searchVerifyGradleSettingsRemapsProject(settings, project) {
+				return "", "", false
+			}
+			return shellQuote(project + ":test"), settingsPath, true
+		}
 	}
-	if searchVerifyGradleSettingsRemapsProject(settings, project) {
-		// The project path is declared, but the settings script moves it somewhere else on disk, so
-		// the path derived from THIS directory names a different tree. `./gradlew :lib:test` would
-		// run, and pass, about code the edit never touched — which is worse than emitting nothing.
-		return nil
+	root := dir
+	for depth := 0; root != "" && depth < searchVerifyMaxDepth; depth++ {
+		root = searchVerifyStartDir(root)
+		settingsPath, settings, found := searchVerifyGradleSettings(root, evidence)
+		if !found {
+			continue
+		}
+		nested, _ := searchVerifyRelative(root, dir)
+		project := ":" + strings.ReplaceAll(nested, "/", ":")
+		if !searchVerifyGradleSettingsIncludes(settings, project) || searchVerifyGradleSettingsRemapsProject(settings, project) {
+			return "", "", false
+		}
+		buildRoot, inside := searchVerifyRelative(wrapperDir, root)
+		if !inside {
+			// Both directories are ancestors of dir. Walk up one level per
+			// wrapper component below the settings directory.
+			below, _ := searchVerifyRelative(root, wrapperDir)
+			buildRoot = strings.Repeat("../", strings.Count(below, "/")) + ".."
+		}
+		return "-p " + shellQuotePath(buildRoot) + " " + shellQuote(project+":test"), settingsPath, true
 	}
-	// An included subproject is addressed by its project path from the root of the build that
-	// declares it — the documented spelling, `gradle :subproject:taskName`.
-	return searchVerifySuiteCommand(
-		wrapperDir,
-		"./gradlew "+shellQuote(project+":test"),
-		manifest+" + "+wrapperPath+" + "+settingsPath,
-	)
+	// A standalone wrapper with no enclosing settings runs its own build.
+	// Exhausting the search budget is not evidence that settings are absent.
+	if dir == wrapperDir && root == "" && evidence.reads < searchVerifyMaxReads {
+		return "test", "", true
+	}
+	return "", "", false
+}
+
+// searchVerifyGradleUnownedBelow reports whether a Gradle project directory that no settings script
+// can be shown to own lies between filePath and dir, an ancestor directory holding a build script.
+//
+// Both tiers decline AT such a directory, and the manifest walk then carries on to its parent. A
+// Gradle build standing there must not answer in its place: `./gradlew test` at the root of a build
+// whose settings script reads `include ':app'` does not compile `lib/`, so for an edit in `lib/` it
+// runs, and passes, about code the edit never touched. The directory has a build script, so it is
+// SOME Gradle project; when nothing says whose, no Gradle build above it is this file's build. Only
+// Gradle stops here — a `pom.xml` or `package.json` further out is still asked.
+//
+// A directory without a build script is not a project, and one the build does own is a subproject
+// the ancestor build really contains, so neither ends the walk.
+func searchVerifyGradleUnownedBelow(dir, wrapperDir, filePath string, evidence *searchVerifyEvidence) bool {
+	if _, inside := searchVerifyRelative(dir, filePath); filePath == "" || !inside {
+		return false
+	}
+	below := filePath
+	for depth := 0; depth <= searchVerifyMaxDepth; depth++ {
+		if below = searchVerifyStartDir(below); below == dir || below == "" {
+			return false
+		}
+		if !evidence.exists(searchVerifyJoin(below, "build.gradle")) && !evidence.exists(searchVerifyJoin(below, "build.gradle.kts")) {
+			continue
+		}
+		if _, _, owned := searchVerifyGradleProjectTest(below, wrapperDir, evidence); !owned {
+			return true
+		}
+	}
+	return false
 }
 
 // searchVerifyGradleSettings returns the settings script that makes a directory a Gradle build root,
@@ -807,7 +870,14 @@ func searchVerifyGradleSettingsIncludes(settings, project string) bool {
 
 // searchVerifyGradleSettingsRemapsProject reports whether the settings script MOVES the project's
 // directory, with `project(':lib').projectDir = file('other')` or the block spelling of the same
-// assignment.
+// assignment, or RENAMES it, with `project(':lib').name = 'core'`.
+//
+// A rename breaks the derivation from the other side: the directory is still the project's, but its
+// path is now `:core`, and `./gradlew :lib:test` answers "Project 'lib' not found in root project".
+// Either assignment on a PARENT project counts too. A project path is the names of its ancestors,
+// so renaming `:modules` re-keys `:modules:lib`; and whether moving a parent moves its children
+// depends on whether they were included before or after the assignment, which this does not model
+// and so declines.
 //
 // A project path is derived here from a directory, and `include ':lib'` alone says that derivation
 // holds. A remap breaks it: `:lib` is then a different tree, and `./gradlew :lib:test` for an edit
@@ -851,14 +921,57 @@ func searchVerifyGradleSettingsRemapsProject(settings, project string) bool {
 		}
 		named := false
 		for _, argument := range arguments {
-			if strings.TrimPrefix(argument, ":") == want {
+			argument = strings.TrimPrefix(argument, ":")
+			if argument != "" && (argument == want || strings.HasPrefix(want, argument+":")) {
 				named = true
 				break
 			}
 		}
 		index += width
-		if named && searchVerifyGradleAssignsProjectDir(searchVerifyGradleStatementTail(script[index:])) {
+		if !named {
+			continue
+		}
+		tail := searchVerifyGradleStatementTail(script[index:])
+		if searchVerifyGradleAssignsProjectDir(tail) || searchVerifyGradleRenamesProject(tail) {
 			return true
+		}
+	}
+	return false
+}
+
+// searchVerifyGradleRenamesProject reports whether a statement assigns a project's `name`, by the
+// property or by the setter it is sugar for.
+//
+// It reads identifiers rather than searching for the word: `buildFileName = …` is another property,
+// `.name)` and `.name == 'lib'` only read this one, and a `name = …` inside a string literal is
+// text. A rename it cannot tell from a named argument is read as a rename, which costs a command.
+func searchVerifyGradleRenamesProject(statement string) bool {
+	for index := 0; index < len(statement); {
+		character := statement[index]
+		if character == '\'' || character == '"' {
+			if width := searchVerifyGradleLiteralWidth(statement[index:]); width > 0 {
+				index += width
+				continue
+			}
+			index++
+			continue
+		}
+		if !searchVerifyScriptIdentifierByte(character) {
+			index++
+			continue
+		}
+		start := index
+		for index < len(statement) && searchVerifyScriptIdentifierByte(statement[index]) {
+			index++
+		}
+		switch statement[start:index] {
+		case "setName":
+			return true
+		case "name":
+			after := strings.TrimLeft(statement[index:], " \t\r\n")
+			if strings.HasPrefix(after, "=") && !strings.HasPrefix(after, "==") {
+				return true
+			}
 		}
 	}
 	return false
@@ -2584,47 +2697,17 @@ func searchVerifyModuleLabel(dir string) string {
 	return dir
 }
 
-// deriveSearchVerifyGradle derives a Gradle command. It requires the wrapper — a bare `gradle` may
-// not be installed and would not be the repository's own version — and a covering test class,
-// because `:module:test` without `--tests` is the whole module and Gradle's project path is only
-// worth deriving when it buys a filter.
-//
-// A project path is not a directory path. `:lib` resolves against the projects the SETTINGS script
-// declares, and a `build.gradle` sitting in `lib/` says nothing about whether the root build
-// declares it: in a build whose settings script reads `include ':app'`, `./gradlew :lib:test`
-// answers "Project 'lib' not found in root project". So this tier asks the same question the SUITE
-// tier asks, through the same two predicates, and the two tiers now share one notion of what
-// declares a project. The three answers are the suite tier's three, with `--tests` on them:
-//
-//   - the directory carries its OWN settings script, so it is a separate build root and Gradle is
-//     pointed at it with `-p`;
-//   - the root settings script declares the project path, which is the documented
-//     `gradle :subproject:taskName` spelling;
-//   - nothing declares it, or the settings script REMAPS the project onto another tree, and the
-//     tier emits nothing.
-//
-// The remap case is the one that is not merely loud: `project(':lib').projectDir = file('other')`
-// leaves `./gradlew :lib:test` runnable, and passing, about code the edit never touched.
-//
-// A settings script that COMPUTES its includes declares nothing either predicate can read, so this
-// tier goes silent where it used to emit. That is the trade the suite tier already accepted, taken
-// here for the same reason: a command that cannot run is a hard gate on the agent's only
-// verification step, and silence leaves it free to find one.
+// deriveSearchVerifyGradle restricts the owned project's test task to the
+// covering class. A bare Gradle installation cannot substitute for the wrapper.
 func deriveSearchVerifyGradle(dir string, subject searchVerifySubject, evidence *searchVerifyEvidence) *SearchVerifyCommand {
-	manifest := ""
-	for _, name := range []string{"build.gradle", "build.gradle.kts"} {
-		if evidence.exists(searchVerifyJoin(dir, name)) {
-			manifest = searchVerifyJoin(dir, name)
-			break
-		}
-	}
-	if manifest == "" || !evidence.exists("gradlew") {
-		return nil
-	}
 	if subject.testPath == "" {
 		return nil
 	}
 	if _, inside := searchVerifyRelative(dir, subject.testPath); !inside {
+		return nil
+	}
+	target, ok := searchVerifyGradleTargetForDir(dir, subject.sourcePath, subject.testPath, evidence)
+	if !ok {
 		return nil
 	}
 	class := searchVerifyStem(subject.testPath)
@@ -2634,32 +2717,14 @@ func deriveSearchVerifyGradle(dir string, subject searchVerifySubject, evidence 
 		// byte-for-byte form while routing unsafe patterns through the same token encoder.
 		classArg = "'" + class + "'"
 	}
-	command := func(task, derived string) *SearchVerifyCommand {
-		return &SearchVerifyCommand{
-			Command:     "./gradlew " + task + " --tests " + classArg,
-			Targets:     subject.testPath,
-			DerivedFrom: derived + " + " + subject.testEvidence + " class",
-		}
+	if target.arguments == "test" {
+		target.arguments = ":test"
 	}
-	derived := manifest + " + gradlew"
-	if dir == "" {
-		// The root project is the build. Nothing has to declare it.
-		return command(shellQuote(":test"), derived)
+	return &SearchVerifyCommand{
+		Command:     searchVerifyRunIn(target.wrapperDir, "./gradlew "+target.arguments+" --tests "+classArg),
+		Targets:     subject.testPath,
+		DerivedFrom: target.derivedFrom + " + " + subject.testEvidence + " class",
 	}
-	if settingsPath, _, own := searchVerifyGradleSettings(dir, evidence); own {
-		// The directory carries its own settings script, so it IS a build root and that is the
-		// settings file Gradle finds first when started there. `-p` is the spelling for that.
-		return command("-p "+shellQuotePath(dir)+" test", derived+" + "+settingsPath)
-	}
-	settingsPath, settings, found := searchVerifyGradleSettings("", evidence)
-	project := ":" + strings.ReplaceAll(dir, "/", ":")
-	if !found || !searchVerifyGradleSettingsIncludes(settings, project) {
-		return nil
-	}
-	if searchVerifyGradleSettingsRemapsProject(settings, project) {
-		return nil
-	}
-	return command(shellQuote(project+":test"), derived+" + "+settingsPath)
 }
 
 // searchVerifyNodeRunners maps a declared dependency or test script to the invocation that runs ONE
@@ -3189,7 +3254,7 @@ func RenderSearchVerifyCommand(command *SearchVerifyCommand) []byte {
 	return []byte(rendered + searchVerifyContractNote)
 }
 
-// composeSearchVerifyExplain pipes a derived VERIFY command through the caller's `explain` filter
+// ComposeSearchVerifyExplain pipes a derived VERIFY command through the caller's `explain` filter
 // WITHOUT letting the filter decide the line's exit status.
 //
 // `<test> 2>&1 | <explain>` is a pipeline, and a pipeline's exit status in every POSIX shell is the
@@ -3198,8 +3263,8 @@ func RenderSearchVerifyCommand(command *SearchVerifyCommand) []byte {
 // verification as a passing one. That is the severe direction of the error: a verification tool
 // reporting success on a run that actually failed.
 //
-// `set -o pipefail` is NOT the fix here. The emitted line is run by whatever shell the caller has,
-// and the only shell this binary itself invokes is `sh -c` (see runVerifyShell). On Debian-family
+// `set -o pipefail` is NOT the fix here. The emitted line is run by whatever shell the caller has —
+// this binary itself invokes no shell at all. On Debian-family
 // systems /bin/sh is dash, where `set -o pipefail` is not merely absent but fatal:
 //
 //	$ dash -c 'set -o pipefail; echo REACHED'
@@ -3219,7 +3284,7 @@ func RenderSearchVerifyCommand(command *SearchVerifyCommand) []byte {
 // A failing test's status takes precedence. Otherwise a filter or drain failure
 // is returned with a diagnostic. The outer subshell disables inherited errexit
 // for bookkeeping, and contains all descriptor, option, and variable changes.
-func composeSearchVerifyExplain(command, explain string) (composed string, overhead int) {
+func ComposeSearchVerifyExplain(command, explain string) (composed string, overhead int) {
 	const (
 		prefix = "( set +e; exec 4>&1; r=$( { { ( "
 		middle = " ) 3>&- 4>&- 2>&1; printf '%s\\n' \"$?\" >&3; } | { ( "

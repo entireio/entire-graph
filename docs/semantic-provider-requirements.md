@@ -7,10 +7,9 @@ Entire Graph owns everything repository-local: tree-sitter parsing and
 semantic extraction, repository indexing and its derivative caches, cache
 freshness for one requested repository view, the interactive query surface
 (`query`, `def`, `explain`, `neighbors`, `impact`), and distribution of the
-agent instruction files via `setup`. Entire Brain owns durable and
-cross-repository state: persistence of ingested snapshots, memory that
-outlives one command, cross-project reconciliation, and the MCP/presentation
-surfaces built on top. The boundary rationale is in
+agent instruction files via `setup`. Entire Brain persists ingested snapshots,
+maintains durable memory, and reconciles facts across projects. Its CLI
+provides access to that context. The boundary rationale is in
 [Entire Brain and Entire Graph boundaries](brain-and-graph-boundaries.md).
 
 ## Scope
@@ -88,7 +87,7 @@ profile never silently drops a relation family.
 - `full` — the complete relation graph: `DEFINES`, `CONTAINS`, `IMPORTS`,
   `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`,
   `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `READS_FIELD`,
-  `WRITES_FIELD`, `ACCESSES`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
+  `WRITES_FIELD`, `ACCESSES`, `X-ENTIRE:REFERENCES`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
   `HANDLES_GRAPHQL`, `HANDLES_TRPC`, `HTTP_CALLS`, `EMITS`, `LISTENS_ON`,
   `HANDLES_TOOL`, `CONFIGURES`, `SIMILAR_TO`, `TESTS`,
   `RESOURCE_DEPENDS_ON`, `DATA_FLOWS`, and `FILE_CHANGES_WITH`, with full
@@ -115,6 +114,18 @@ closed with a clear error. Callers may also pass repeatable `--include-file
 applied after `.gitignore` and `--ignore-file`, so they can reopen otherwise
 ignored paths. Configuration-derived `core.excludesFile` is deliberately empty
 at the Git subprocess boundary and is not part of the effective ignore policy.
+
+A `.graphignore` applies to its own directory and descendants. Patterns can
+use `*`, `**`, `?`, character classes such as `[a-z]` or `[!0-9]`, and backslash
+escapes such as `\!` and `\*`. A leading slash anchors a pattern at the file's
+directory. A deeper matching `.graphignore` can reopen a path with `!`. Built-in
+credential exclusions and caller policy still take precedence.
+
+The root `.graphignore` remains a checkout override in both views. Nested
+policies come from the selected revision for committed listings and from disk
+for working-tree listings. An explicit `--repo` below an ignored directory
+reopens the path to that directory for untracked discovery. Rules inside it
+still apply.
 
 ## Schema Contract
 
@@ -188,8 +199,22 @@ is **not** positionally parseable. See "Symbol ID fields are not escaped" in
 This is stable across ordinary content edits. Duplicate same-name symbols are
 disambiguated by signature hash plus a definition ordinal
 (`...#sig:<hash>[#<n>]`) rather than source line ranges, so overloads keep
-stable IDs across edits that shift line numbers. File moves and some renames are
-reconciled in the semantic diff (see below) rather than in the snapshot ID.
+stable IDs across edits that shift line numbers.
+
+For C++ member functions declared without a body, even a lone declaration
+gets a `#sig:<hash>` suffix. The hash covers the emitted `signature` text.
+For example, renaming `amount` to `value` in `int Add(int amount);` changes
+the ID. Extra spaces between `int` and `Add` collapse during extraction and
+leave the ID intact.
+
+Inserting or reordering overloads with distinct signatures preserves existing
+IDs. A source-order key could assign an existing ID to a different overload
+after insertion. Only declarations with the same compound key and identical
+signature text need an ordinal. The first keeps the signature suffix alone,
+and later occurrences append `#2`, `#3`, and so on in source order.
+
+File moves and some renames are reconciled in the semantic diff (see below)
+rather than in the snapshot ID.
 `entire-graph` should document that breakage and emit enough diff data for later
 rename reconciliation using body hash, signature similarity, and semantic diff
 records.
@@ -201,8 +226,11 @@ dropping edges.
 Semantic diffs reconcile identity continuity and tag it with explicit
 `reconciliation` metadata on each entity change:
 
-- `RENAMED`: a same-file rename (delete+add reconciled by body/signature
-  similarity at or above 0.92).
+- `RENAMED` requires a similarity of at least 0.92 and a unique best match
+  in both directions among the original same-file removals and additions.
+  A tie for best match leaves separate removals and additions that cannot
+  become moves. Claiming a stronger match never promotes a second choice
+  to a rename. Untied leftovers remain eligible for cross-file moves.
 - `MOVED`: a symbol moved across files (a removed entity in one file matched to
   an added entity in another with similarity at or above 0.92). The change
   carries `old_path`/`new_path` and is reported on the destination file; if the
@@ -244,33 +272,18 @@ unknown fields):
   source pointers. Several facts can justify one edge — forwarding three caller
   parameters into the same callee is three `DATA_FLOWS` flows on one relation —
   and the array holds all of them, in a canonical order, not one representative.
-  Two bounds qualify that. It is capped per relation, and a relation whose array
-  was cut off carries an `EVIDENCE_TRUNCATED` warning code, so a partial list is
-  never reported as an exhaustive one, and `evidence_dropped` carries how many
-  flows did not fit, so a relation that lost one is distinguishable from one that
-  lost ninety (absent and `0` mean the same thing). Separately, the array is exhaustive per
-  *producing* symbol: an edge two symbols can each justify — mutual recursion,
-  where `A` forwards a parameter into `B` and `B` returns `A()` — keeps the
-  first producer's evidence and drops the other's, because the producers are
-  emitted in different passes and a streamed record cannot be revisited once
-  written. The relation, its `confidence` and its `reason` are unaffected; only
-  the evidence array is one-sided. Rather than leave that silent, the snapshot
-  counts the affected edges and reports them as a
-  `W_DATA_FLOW_EVIDENCE_UNMERGED` warning, so a consumer can distinguish a thin
-  evidence array from a complete one without re-deriving the graph. It rides on
-  the summary record: a streamed header is written before the count is known, so
-  only the summary carries it, while a buffered snapshot backfills the header
-  from the summary and carries it in both. The count identifies no individual
-  relation — each record was already written when its second producer appeared,
-  so a consumer cannot tell from a relation alone whether it is one of the
-  affected edges. The two incompleteness bounds are independent: one edge can be
-  both truncated and one-sided, neither supersedes the other, and the count
-  includes edges that were also truncated. A few edges on this repository
-  (currently 4 of 5,240).
-  `reason` is a single field, so it names one of those facts rather than all of
-  them. Absent `EVIDENCE_TRUNCATED`, `evidence[].kind` is the complete set of
-  kinds for that producer and `reason` is one member of it; past the cap, a kind
-  occurring only after the cutoff is not represented at all.
+  For `DATA_FLOWS`, both endpoints can contribute. For example, if `A`
+  forwards a parameter to `B` and `B` returns the result of calling `A`,
+  the `A → B` edge carries both source locations. The stream emits that
+  edge after scanning the later endpoint file. Evidence follows file and
+  symbol traversal order, then the canonical flow order within each symbol.
+  The first flow determines `reason`, `confidence` and resolution metadata.
+  The provider [spills pending flows to local temporary storage](trust-and-security.md#what-it-writes)
+  above a shared memory budget. Spilling preserves the same order and evidence.
+  The first eight flows fit on each edge. If more flows justify the edge,
+  `EVIDENCE_TRUNCATED` marks the partial array and `evidence_dropped` counts
+  the omitted flows across both endpoints. Absent and zero both mean that
+  the array is complete.
 
 The snapshot header also carries optional `schema_features` (features present in
 the stream), `language_versions` (parser/grammar versions), and `completeness`
@@ -281,12 +294,14 @@ Relation vocabulary:
 - `DEFINES`
 - `CONTAINS`
 - `IMPORTS`
-- `CALLS`
+- `CALLS` — includes JSX and TSX renders from the enclosing symbol to the
+  component declaration. `render_site` evidence identifies the opening tag.
 - `CONSTRUCTS` — a call expression constructs a known local type.
 - `EXTENDS` — class extends class, interface extends interface, Rust supertrait.
 - `INHERITS` — normalized inheritance edge emitted alongside language-specific
   `EXTENDS` or `IMPLEMENTS` facts where applicable.
-- `IMPLEMENTS` — class implements interface, Rust `impl Trait for Type`.
+- `IMPLEMENTS` — class implements interface, Rust `impl Trait for Type`,
+  or a Go type satisfies a named interface.
 - `OVERRIDES` — a method that redefines a same-named method on a resolved
   supertype (derived from EXTENDS/IMPLEMENTS; only when both the supertype and
   its methods are known local symbols).
@@ -297,9 +312,19 @@ Relation vocabulary:
   an unresolved/dynamic receiver, or to a name that is not a known field, are
   skipped — no guessed edges. Bare implicit-`this` access (no `receiver.`) is
   not resolved in this pass.
-- `USES_TYPE` — a function/method references a local type in its signature
+- `X-ENTIRE:REFERENCES` — a Go function passes a method value as an argument,
+  or a package variable initializer references a function value. The source
+  of an initializer reference is its file. The resolver requires a unique
+  target and a known receiver type for methods. It supports one declared
+  field in the selector and skips ambiguous bindings and indirect calls.
+- `USES_TYPE` — a Go file references a type in a package variable initializer,
+  or a function/method references a local type in its signature
   (resolved against known type symbols, so primitives and library types are
-  excluded). This is the broad signature edge.
+  excluded). In full-profile Rust snapshots, a SQL table, view or routine
+  also uses this edge for a referenced table. The file owns standalone
+  statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
+  reads (`sql_read`) and writes (`sql_write`). A unique schema definition
+  takes precedence over migration copies. Ambiguous targets are skipped.
 - `PARAM_TYPE` / `RETURNS_TYPE` — a function/method references a local type in
   parameter or return position. These positional edges are emitted only when the
   parser captured enough signature text to classify the reference.
@@ -326,7 +351,11 @@ Relation vocabulary:
   from protobuf RPC declarations, GraphQL operation literals, JS/TS GraphQL
   resolver-map fields and modular resolver root objects (`Query`, `Mutation`,
   `Subscription`), GraphQL schema root fields, and tRPC procedure declarations
-  to stable external endpoint nodes.
+  to stable external endpoint nodes. In Go, the scanner looks inside indexed
+  symbol bodies for a literal first argument to `graphql.NewRequest` or a
+  string with `#graphql` on its first line. It matches the spelling of the
+  selector without resolving imports. Aliased constructors, computed strings
+  and standalone package-level constants are outside this heuristic.
 - `HTTP_CALLS` — an outbound HTTP client call (fetch/axios/requests/httpx/http
   client) to a path. Client calls and route registrations to the same path
   share an `external:route:<path>` node, enabling client-to-route matching. When
@@ -335,13 +364,22 @@ Relation vocabulary:
   that handler/boundary symbol.
 - `EMITS` / `LISTENS_ON` — pub/sub and event-emitter calls
   (`emit`/`publish`/`dispatch` and `on`/`subscribe`/`addEventListener`). Emitter
-  and listener of the same name share an `external:channel:<name>` node. Weak
-  naming-pattern detections: low confidence (0.6) with a `WEAK_PATTERN` code.
+  and listener of the same name share an `external:channel:<name>` node. In Vue
+  templates, static `@event` and `v-on:event` listeners on custom tags yield
+  `LISTENS_ON` from the enclosing component. Dynamic names and `.native`
+  listeners are excluded. A literal `$emit('saved')` in a handler yields
+  `EMITS` from that component. Weak naming patterns carry confidence 0.6
+  and a `WEAK_PATTERN` code.
 - `HANDLES_TOOL`
 - `RESOURCE_DEPENDS_ON` — a Terraform/HCL block (resource/module) that
   references another block (e.g. `aws_vpc.main.id`, `var.cidr`) depends on it.
-  Blocks are indexed by their referenceable name and references resolved within
-  the module.
+  Blocks are indexed by their referenceable name and references resolve only
+  within the module directory that declares them; `local.NAME` resolves to the
+  `locals` block declaring `NAME`. Modules connect only through a `module`
+  block with a local (`./`, `../`) source: its arguments depend on the child's
+  variables, and `module.NAME.OUT` depends on the child's output. Names declared
+  twice in one module, and remote module sources, get no edge; `override.tf`
+  and `*_override.tf` files declare nothing of their own.
 - `CONFIGURES` — configuration artifacts point at stable external config nodes:
   HCL blocks, Dockerfile stages, Kubernetes-looking YAML sections, and GitHub
   Actions workflow jobs, Kustomize sections, common JSON/TOML/XML project
@@ -362,9 +400,15 @@ Relation vocabulary:
   rename detection), the snapshot has none of these edges and says so with a
   `W_COCHANGE_HISTORY_UNAVAILABLE` warning carrying Git's reason, so an empty
   co-change answer reads as unknown rather than uncoupled.
-- `TESTS` — a test function maps to the unit it covers by naming convention
-  (`TestFoo`/`testFoo` → `Foo`, `test_foo` → `foo`, `FooTest`/`FooSpec` → `Foo`)
-  when the subject resolves to a non-test function/method/type.
+- `TESTS` — `to_id` identifies the subject symbol. Consumers must resolve
+  `from_id` against both symbol and file records.
+  - With `test_name` evidence, `from_id` identifies a test function or method
+    whose name maps to a non-test function, method or type
+    (`TestFoo`/`testFoo` → `Foo`, `test_foo` → `foo`, `FooTest`/`FooSpec` → `Foo`).
+  - For Jest and Vitest, `from_id` identifies the spec file for both inline
+    and named callbacks. The provider emits one `import_resolved` edge per
+    spec file and resolved subject. The `test_call` evidence points to the
+    line where the callback exercises the imported subject.
 - `SIMILAR_TO` — near-duplicate symbol bodies, found by MinHash+LSH over
   normalized function/method bodies. Tiny bodies are suppressed and only pairs
   above an estimated-Jaccard threshold are emitted, with the estimate as
@@ -376,6 +420,38 @@ resolved to a local type symbol when one exists or an external `type` endpoint
 otherwise. C# cannot syntactically separate a base class from interfaces, so it
 uses the `I<Upper>` naming heuristic at lower confidence. Per-language support
 is reported in `capabilities` under `relation_support_by_language`.
+
+### Go method sets and receiver calls
+
+In the full profile, the provider compares the signatures of every explicit
+method of a nonempty named Go interface with methods declared on a concrete
+type in the repository. Unexported methods must belong to the same package.
+An inferred `IMPLEMENTS` edge (confidence 0.85) runs from the concrete type to
+the interface. Its `method_set` evidence names `T` when values satisfy the
+interface and `*T` when any required method needs a pointer. Both share the
+existing type symbol.
+
+An interface call keeps its edge to the requirement. With one to eight matching
+types, it also gets a `CALLS` candidate per implementing method at confidence
+at most 0.7. Candidates are considered in file, line and symbol ID order.
+Above eight matches the call stays on the requirement alone. The cap does
+not truncate `IMPLEMENTS` edges.
+
+Receiver inference follows named fields, package variables, conversions,
+composite literals and functions or methods with a single declared result.
+A value temporary cannot call a pointer method directly. An addressable
+local can. Closures inherit outer bindings and may shadow them. The resolver
+checks one level of promotion through embedded fields. Ties and unresolved
+field paths yield no inferred target. These edges use `type_inferred` and
+`call_site` evidence. The walk stops at expression depth 16 or closure depth
+64. Functions without a syntax plan retain the source-based receiver and
+import passes.
+
+The provider recognizes methods on an explicitly named generic receiver but
+does not instantiate type arguments, track function values or predict the
+runtime type. It skips interfaces with embedded requirements or type sets
+to avoid matching only part of a contract. Promoted methods do not count
+toward the explicit method set used for `IMPLEMENTS`.
 
 Relation extraction continues to grow. Remaining known expansion areas are
 deeper fallback-format semantics and deeper flow analysis; the current contract
@@ -394,6 +470,9 @@ allowed as human detail, but every warning needs:
 - severity
 - file path when applicable
 - effect on semantic completeness
+- effect scope (`file` or `snapshot`, schema 1.6): whether what the diagnostic
+  says may be missing is confined to the file it names; see
+  [snapshot format](snapshot-format.md#diagnostic-effect-scope-schema-16)
 - optional human detail
 
 One parser failure should not fail a whole-repo snapshot. The provider should
@@ -410,6 +489,19 @@ provider applies a per-file parser input cap to avoid pathological generated
 files dominating large-repo runs. Files above the cap still emit file records,
 but symbol parsing is skipped and an `E_FILE_TOO_LARGE` partial failure is
 reported.
+
+A grammar that lags its language is not a malformed file. When the bundled
+tree-sitter Go grammar recovers a file from errors but `go/parser` accepts the
+same bytes (Go 1.26's `new(expr)` is the known case), the file is valid Go, and
+the provider reports a `W_GO_GRAMMAR_GAP` warning naming it instead of an
+`E_PARSE_ERROR` partial failure. The warning does not count against
+completeness; its effect says that facts inside the construct the grammar could
+not parse may be missing. The same decision reaches the snapshot, search and
+`diff` paths, including the `diff` dependents scan. Go that `go/parser` rejects
+keeps `E_PARSE_ERROR`. So does valid Go whose recovery lost a declaration: when
+`go/parser` finds a top-level function, method or defined type the recovered
+tree has no symbol for, a fact is known to be missing, so the file stays a
+counted `E_PARSE_ERROR` partial failure whose `detail` names what was lost.
 
 ## Git Subprocess Configuration Boundary
 
@@ -429,7 +521,15 @@ Repository-local configuration remains available for structural settings
 required to read the selected repository, but the bounded metadata preflight
 rejects active `[include]` and `[includeIf]` sections before Git starts,
 including sections in `config.worktree` when `extensions.worktreeConfig`
-enables it. The same preflight parses and checks an active `core.worktree` path.
+enables it. The one exception is a single plain `[include]` in the repository
+config whose `path` is a bare filename beside that config: the preflight opens
+that file with the same rooted, regular-file, no-symlink and size checks, and
+applies the same checks to its contents where Git reads them. Any other include
+(a directory component, `~`, `%(prefix)/`, a second include, an include inside
+the included file, `[includeIf]`, or a missing or unreadable file) is still
+rejected. Git also reads the repository config directly during setup. The
+preflight checks both `core.worktree` paths if the two reads disagree and
+checks `config.worktree` if either read enables it.
 It also detects active partial-clone/promisor
 configuration: `extensions.partialClone`, a true `remote.*.promisor`, or any
 `remote.*.partialCloneFilter`. Such a repository is admitted only when the Git
@@ -467,7 +567,18 @@ traversal ceiling. A nested marker routes to the existing bounded filesystem
 fallback only after the full preflight proves that no other directory is a
 mount or traversable redirect. Unreadable local subtrees retain the fallback's
 warned omission while the preflight checks every other reachable directory.
-Redirects, mount boundaries, cancellation, and traversal ceilings fail closed.
+Redirects, mount boundaries, cancellation, and traversal ceilings fail closed,
+except that on Linux a directory that is itself a mount point is skipped without
+being opened: Git enumeration is declined, the filesystem fallback prunes the
+directory unread and reports `W_WALK_MOUNT_SKIPPED` (snapshot-scoped), source
+reads at or below it are refused and every read opens its file refusing any
+symlink or mount crossing on the way, neither repository-ignore accounting nor the
+`.git` pointer sweep over pruned trees enters it, working-tree `git grep` is not
+used, and Git-structured directories are excluded fail-closed because a `.git`
+pointer inside the mount cannot be read. Only a mount that a fresh read of the
+kernel's mount table names at the final component of a directory being opened,
+and at no component before it, qualifies; anything else that crosses a mount
+still fails closed.
 Fallbacks selected by earlier Git failures pass through the same safety gate.
 The provider exposes this filesystem-traversal gate to local consumers such as
 `stats`, so a non-provider fallback cannot silently reintroduce mount traversal.
@@ -657,7 +768,9 @@ Current implemented foundation:
 
 - Whole-repo NDJSON snapshot output with schema headers.
 - Machine-readable provider capability and diagnostic commands.
-- Stable `compound-v1` symbol IDs for ordinary body/signature edits.
+- Stable `compound-v1` symbol IDs across ordinary body edits. A signature
+  edit alone preserves a bare ID because it contains only the compound
+  key. IDs with a signature suffix follow the overload rules above.
 - File, symbol, external endpoint, and relation records.
 - Stable warning and partial-failure records for unsupported files, syntax errors,
   missing `HEAD`, and explicit working-tree snapshots.

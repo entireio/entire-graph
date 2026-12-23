@@ -1,0 +1,8 @@
+1. two.go:2-2 score=15.6646 symbol=Callee kind=function signals=body,all-query-terms,graph:callers,complete-symbol
+func Callee() int { /* flux vortex */ return 42 }
+
+2. one.go:2-2 score=14.3646 symbol=Caller kind=function signals=body,all-query-terms,complete-symbol
+func Caller() int { /* flux vortex */ return Callee() }
+
+VERIFY: none derivable (no safe verification command found) - syntax-check the file you edited and stop.
+  targets two.go (from repository evidence did not establish a safe verification command) tier=none

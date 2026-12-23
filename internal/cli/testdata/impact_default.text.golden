@@ -1,0 +1,33 @@
+
+Service.Orders — method in Service, app.go:10
+
+Summary:
+- 2 production callers
+- 0 tests
+- 1 internal callee
+- 2 types
+- 1 additional data flow
+- 1 co-change file
+- 1 sibling symbol
+
+Callers (2) — may break if behavior changes:
+- Handler (web.go:5)
+- Route (web.go:15) [via Handler]
+
+Callees (1 internal, 0 external) — its dependencies:
+- SortOrders (orders.go:8)
+
+Types (2):
+- Limit (app.go:1) [-> parameter]
+- Sink (orders.go:30) [<- body use]
+
+Data flows (1 additional):
+- -> Sink (orders.go:30)
+
+Co-change coupling (1):
+- orders.go [files changed together in 3 recent commits]
+
+Same-container siblings (1):
+- Service.List (app.go:20)
+
+Index: cache-miss (0ms) | Query: 0ms | Total: 0ms

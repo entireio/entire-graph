@@ -62,6 +62,7 @@ const (
 )
 
 type searchFlags struct {
+	Ranking string
 	// VerifyExplain is appended to the emitted VERIFY line as `... 2>&1 | <cmd>`.
 	VerifyExplain         string
 	Repo                  string
@@ -199,7 +200,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	// ZERO-TOLL DELIVERY. When the caller has already computed this session's payload and handed it
 	// to the agent inside context the session pays for anyway, this call must cost nothing: echo
 	// those bytes and return, before the profile, the repo, the cache and the index are touched.
-	if path := strings.TrimSpace(opts.Env.PresearchPath); path != "" {
+	if path := strings.TrimSpace(opts.Env.PresearchPath); path != "" && flags.Ranking != "graph" {
 		return echoPresearchPayload(opts.Stdout, path)
 	}
 	// The echo is decided before any INDEXING work: a replayed payload must not pay for an index
@@ -214,6 +215,11 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	session, err := newSearchSession(opts.Env, opts.Stderr)
 	if err != nil {
 		return err
+	}
+	// Opaque pre-rendered payloads cannot be reranked. Keep the experiment
+	// independent of the current ranking's replay state in both directions.
+	if flags.Ranking == "graph" {
+		session = nil
 	}
 	profile, err := parseProfile(flags.Profile)
 	if err != nil {
@@ -343,6 +349,8 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		flags.MaxContextBytes = 0
 	}
 	response, err := sem.SearchRepository(ctx, repo, opts.Version, flags.Query, sem.SearchOptions{
+		Ranking:           flags.Ranking,
+		RankingComponents: flags.Format == "json",
 		Worktree:          flags.Worktree,
 		IgnoreFiles:       flags.IgnoreFiles,
 		IncludeFiles:      flags.IncludeFiles,
@@ -386,6 +394,9 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
+	if ranking := response.Stats.Ranking; ranking != nil && ranking.Fallback != "" && (flags.Format == "agent" || flags.Format == "text") {
+		fmt.Fprintf(opts.Stderr, "Graph ranking retained current order (%s)\n", ranking.Fallback)
+	}
 	if err := response.Validate(); err != nil {
 		return err
 	}
@@ -397,14 +408,27 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		out = io.MultiWriter(opts.Stdout, &payload)
 	}
 	render := agentSearchRender{exactName: true, topK: sem.EffectiveSearchTopK(flags.TopK), sessionCapped: session != nil}
+	// answer remembers the answer's last byte, so the run-warning line below starts a line of its own.
+	answer := &explainEchoWriter{out: out}
 	var exactAnswer bool
 	if flags.Format == "agent" && !flags.MaxContextBytesSet {
-		exactAnswer, err = writeAgentSearchAdaptiveFor(out, response, contextBudget, render)
+		exactAnswer, err = writeAgentSearchAdaptiveFor(answer, response, contextBudget, render)
 	} else {
-		exactAnswer, err = writeSearchResponseFor(out, response, flags.Format, contextBudget, render)
+		exactAnswer, err = writeSearchResponseFor(answer, response, flags.Format, contextBudget, render)
 	}
 	if err != nil {
 		return err
+	}
+	if flags.Format == "agent" || flags.Format == "text" {
+		// Outside --max-context-bytes and the session's stored payload (opts.Stdout,
+		// not the tee). JSON and NDJSON carry the warnings in `warnings`.
+		var last []byte
+		if answer.wrote {
+			last = []byte{answer.lastByte}
+		}
+		if err := writeRunWarningLines(opts.Stdout, last, response.Warnings); err != nil {
+			return err
+		}
 	}
 	if session != nil {
 		payloadPaths := sem.SearchResponsePaths(response)
@@ -520,8 +544,10 @@ func searchResponseCanReplay(format string, response sem.SearchResponse) bool {
 		return false
 	}
 	// Agent diagnostics render corpus-wide language/file and warning/failure counts. Ordinary agent
-	// output and text output render only fields whose direct source provenance is retained.
-	return format != "agent" || (len(response.Warnings) == 0 && len(response.PartialFailures) == 0)
+	// output and text output render only fields whose direct source provenance is retained. A run
+	// warning (sem.IsRunWarning) is not among them: it is printed after the stored payload, never
+	// in it, and a replay is a later run that wrote no store.
+	return format != "agent" || (len(graphWarnings(response.Warnings)) == 0 && len(response.PartialFailures) == 0)
 }
 
 // echoPresearchPayload returns a payload that was computed before the agent started, verbatim.
@@ -2047,8 +2073,12 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 		payload = []byte(fmt.Sprintf("Index: cache-%s\n", cacheState))
 	}
 	if len(compactDiagnostics) > 0 {
+		// The same level decision as the full coverage line: this rung used to
+		// print !D for any partial failure, so a payload too small for the line
+		// called a repository of minified JSON degraded while the roomy form of
+		// the same response said notice.
 		marker := "!N"
-		if len(response.PartialFailures) > 0 {
+		if agentFailuresDegradeCoverage(response.PartialFailures) {
 			marker = "!D"
 		}
 		// The exclusion count degrades WITH the marker rather than being dropped
@@ -2116,10 +2146,15 @@ func searchLowConfidenceNotices(response sem.SearchResponse) ([]byte, []byte) {
 	if ceiling := sem.LowConfidenceScoreCeiling(); err == nil && shown < ceiling {
 		score += fmt.Sprintf(" (weak, below %.0f)", ceiling)
 	}
-	full := []byte(fmt.Sprintf(
-		"LOW CONFIDENCE: %s and %s. This repo may not contain what you asked for; verify before editing.\n",
-		score, assessment.Reason,
-	))
+	// An empty ranking is marked only by the preselection notice, and has no top score.
+	if len(response.Results) == 0 {
+		score = "no results"
+	}
+	advice := assessment.Advice
+	if advice == "" {
+		advice = "This repo may not contain what you asked for; verify before editing."
+	}
+	full := []byte(fmt.Sprintf("LOW CONFIDENCE: %s and %s. %s\n", score, assessment.Reason, advice))
 	compact := []byte(fmt.Sprintf("!LOW s=%.1f\n", assessment.TopScore))
 	return full, compact
 }
@@ -2180,13 +2215,15 @@ func agentSearchTypeCard(card []sem.TypeCardEntry) []byte {
 }
 
 func agentSearchDiagnostics(response sem.SearchResponse) ([]byte, []byte) {
+	// A run warning is not the graph's diagnostic: runSearch prints it after the answer.
+	response.Warnings = graphWarnings(response.Warnings)
 	if len(response.Warnings) == 0 && len(response.PartialFailures) == 0 &&
 		response.Stats.RepoIgnoredFiles == 0 {
 		return nil, nil
 	}
 	languages, files := searchCompletenessCounts(response.Completeness)
 	level := "notice"
-	if len(response.PartialFailures) > 0 {
+	if agentFailuresDegradeCoverage(response.PartialFailures) {
 		level = "degraded"
 	}
 	var full bytes.Buffer
@@ -2240,6 +2277,22 @@ func agentSearchDiagnostics(response sem.SearchResponse) ([]byte, []byte) {
 	compact := []byte(fmt.Sprintf("!%s W%d F%d L%d/%d%s\n",
 		marker, len(response.Warnings), len(response.PartialFailures), languages, files, excluded))
 	return full.Bytes(), compact
+}
+
+// agentFailuresDegradeCoverage decides the coverage line's level. "degraded"
+// claims that a fact the answer could have used may be missing, so it fires only
+// for a failure that can remove a code fact: one not confined to a single file
+// (a narrowed corpus, a spent budget), or one confined to a source file. A
+// minified JSON fixture or an oversized data file holds no code facts, so a
+// repository full of them stays at "notice". Every failure is still counted on
+// the line and listed exactly as before; only the level depends on this.
+func agentFailuresDegradeCoverage(failures []sem.PartialFailure) bool {
+	for _, failure := range failures {
+		if sem.PartialFailureAffectsCode(failure) {
+			return true
+		}
+	}
+	return false
 }
 
 // repoIgnoreDisclosureWarning is the code of the warning that names a file the
@@ -3292,6 +3345,15 @@ func parseSearchFlags(args []string) (searchFlags, []string, error) {
 				return flags, nil, err
 			}
 			flags.Format, i = value, next
+		case "--ranking":
+			value, next, err := searchFlagValue(args, i)
+			if err != nil {
+				return flags, nil, err
+			}
+			if value != "current" && value != "graph" {
+				return flags, nil, errors.New("--ranking must be current or graph")
+			}
+			flags.Ranking, i = value, next
 		case "--profile":
 			value, next, err := searchFlagValue(args, i)
 			if err != nil {

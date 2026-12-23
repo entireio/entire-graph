@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -43,6 +42,9 @@ type StoreContextRelation struct {
 	ToID       string  `json:"to_id"`
 	Type       string  `json:"type"`
 	Confidence float64 `json:"confidence"`
+	// targetKind is the stored target_kind, kept off the wire: it tells a
+	// TESTS scope marker onto a file from a TESTS edge onto a unit.
+	targetKind string
 }
 
 type SearchStoreContext struct {
@@ -293,10 +295,14 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 	// when the task text never names it: TESTS edges and test-file callers of
 	// the top symbols fill remaining slots.
 	if testsLimit > len(result.Tests) {
-		testIDs := map[string]struct{}{}
+		// Retain a selected target for the evidence lookup. Never hydrate
+		// an unrelated edge omitted by the cap or the ancestor filter.
+		testIDs := map[string]string{}
 		for _, relation := range relations {
-			if relation.Type == "TESTS" {
-				testIDs[relation.FromID] = struct{}{}
+			// A TESTS edge onto a file is a scope marker (a Rust #[cfg(test)]
+			// function and its file): it names no returned unit a test exercises.
+			if relation.Type == "TESTS" && relation.targetKind != "file" && testIDs[relation.FromID] == "" {
+				testIDs[relation.FromID] = relation.ToID
 			}
 		}
 		if len(testIDs) > 0 {
@@ -304,7 +310,7 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 			for _, test := range result.Tests {
 				already[test.ID] = struct{}{}
 			}
-			extra, err := searchStoreSymbolsByIDs(ctx, db, testIDs, already, testsLimit-len(result.Tests))
+			extra, err := searchStoreTestSources(ctx, db, testIDs, already, testsLimit-len(result.Tests))
 			if err != nil {
 				return SearchStoreContext{}, 0, err
 			}
@@ -319,23 +325,42 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 // as it would with the plugin absent; the remedy is one indexed build with the
 // store enabled.
 var ErrSearchStoreMissing = fmt.Errorf(
-	"search store not built for this commit: run `entire graph index --head` with %s=1", searchStoreEnv)
+	"search store not built for this commit: run `entire graph index --head` (with %s unset or 1)", searchStoreEnv)
 
 // LoadSearchStoreContext resolves the committed tree's complete search entry
 // and answers the context query from its sqlite sidecar. It never builds: a
 // missing sidecar (or one that does not match the current entry) returns
 // ErrSearchStoreMissing so the caller can degrade instead of paying a parse.
 func LoadSearchStoreContext(ctx context.Context, repo, providerVersion, cacheDir, task string, options ProviderSnapshotOptions, limit, testsLimit, relationsLimit int) (SearchStoreContext, error) {
-	descriptor, err := DescribeSearchStore(ctx, repo, providerVersion, cacheDir, options)
+	store, db, err := resolveSearchStore(ctx, repo, providerVersion, cacheDir, options)
 	if err != nil {
 		return SearchStoreContext{}, err
 	}
-	path, digest := descriptor.Path, descriptor.EntryDigest
-	result, err := QuerySearchStoreContext(ctx, path, digest, task, limit, testsLimit, relationsLimit)
+	_ = db.Close()
+	result, err := QuerySearchStoreContext(ctx, store.path, store.entryDigest, task, limit, testsLimit, relationsLimit)
 	if err != nil {
 		return SearchStoreContext{}, err
 	}
+	result.rebindIDs(store.header.RepoKey, store.repositoryKey)
 	return result, nil
+}
+
+// Translate after all joins and exclusions, which use the stored IDs.
+func (result *SearchStoreContext) rebindIDs(from, to string) {
+	if from == to {
+		return
+	}
+	rename := localIDRewriter(from, to)
+	for i := range result.Symbols {
+		result.Symbols[i].ID = rename(result.Symbols[i].ID)
+	}
+	for i := range result.Tests {
+		result.Tests[i].ID = rename(result.Tests[i].ID)
+	}
+	for i := range result.Relations {
+		result.Relations[i].FromID = rename(result.Relations[i].FromID)
+		result.Relations[i].ToID = rename(result.Relations[i].ToID)
+	}
 }
 
 func storeContextTestPath(lowerPath string) bool {
@@ -404,10 +429,10 @@ func searchStoreRelationsForIDs(ctx context.Context, db *sql.DB, ids []string, l
 			binds = append(binds, id)
 		}
 		touching := `from_id IN (` + placeholders + `) OR to_id IN (` + placeholders + `)`
-		query := `SELECT from_id, to_id, type, confidence, rowid FROM relations WHERE ` + touching +
+		query := `SELECT from_id, to_id, type, confidence, target_kind, rowid FROM relations WHERE ` + touching +
 			` ORDER BY confidence DESC, rowid LIMIT ?`
 		if excluded != nil {
-			query = `SELECT from_id, to_id, type, confidence, rowid FROM relations WHERE (` + touching +
+			query = `SELECT from_id, to_id, type, confidence, target_kind, rowid FROM relations WHERE (` + touching +
 				`) AND from_id NOT IN (SELECT value FROM json_each(?)) AND to_id NOT IN (SELECT value FROM json_each(?))` +
 				` ORDER BY confidence DESC, rowid LIMIT ?`
 			if err := collectSearchStoreRowids(ctx, db, `SELECT rowid FROM relations WHERE (`+touching+
@@ -425,7 +450,7 @@ func searchStoreRelationsForIDs(ctx context.Context, db *sql.DB, ids []string, l
 		for rows.Next() {
 			var ranked rankedRelation
 			if err := rows.Scan(&ranked.relation.FromID, &ranked.relation.ToID,
-				&ranked.relation.Type, &ranked.relation.Confidence, &ranked.rowid); err != nil {
+				&ranked.relation.Type, &ranked.relation.Confidence, &ranked.relation.targetKind, &ranked.rowid); err != nil {
 				rows.Close()
 				return nil, false, 0, err
 			}
@@ -499,7 +524,7 @@ func searchStoreFileIDsForPaths(ctx context.Context, db *sql.DB, paths map[strin
 	return ids, err
 }
 
-func searchStoreSymbolsByIDs(ctx context.Context, db *sql.DB, ids map[string]struct{}, exclude map[string]struct{}, limit int) ([]StoreContextSymbol, error) {
+func searchStoreTestSources(ctx context.Context, db *sql.DB, ids map[string]string, exclude map[string]struct{}, limit int) ([]StoreContextSymbol, error) {
 	ordered := make([]string, 0, len(ids))
 	for id := range ids {
 		if _, ok := exclude[id]; ok {
@@ -517,6 +542,19 @@ func searchStoreSymbolsByIDs(ctx context.Context, db *sql.DB, ids map[string]str
 		err := db.QueryRowContext(ctx, `SELECT name, qualified_name, kind, file_path, record FROM symbols WHERE id = ?`, id).
 			Scan(&name, &qualified, &kind, &filePath, &record)
 		if err == sql.ErrNoRows {
+			// File-sourced tests have no row in symbols. The indexed endpoint
+			// lookup keeps the suggestion anchored to its recorded call line.
+			row := db.QueryRowContext(ctx, "SELECT "+searchStoreRelationColumns+" FROM relations WHERE from_id=? AND to_id=? AND type='TESTS' ORDER BY rowid LIMIT 1", id, ids[id])
+			relation, err := scanSearchStoreRelation(row.Scan)
+			if err != nil {
+				return nil, err
+			}
+			if file, ok := searchTestFileSource(relation); ok {
+				out = append(out, StoreContextSymbol{
+					ID: file.ID, Name: file.Name, QualifiedName: file.QualifiedName, Kind: file.Kind,
+					FilePath: file.FilePath, StartLine: file.StartLine, EndLine: file.EndLine,
+				})
+			}
 			continue
 		}
 		if err != nil {
@@ -553,38 +591,18 @@ type SearchStoreDescriptor struct {
 // DescribeSearchStore never builds or scans a snapshot. It verifies the same
 // cache identity as context before handing out a read-only store capability.
 func DescribeSearchStore(ctx context.Context, repo, providerVersion, cacheDir string, options ProviderSnapshotOptions) (SearchStoreDescriptor, error) {
-	if cacheDir == "" {
-		return SearchStoreDescriptor{}, fmt.Errorf("store context requires a cache directory")
-	}
-	options.Worktree = false
-	options.OnlyFiles = nil
-	if options.Profile == "" {
-		options.Profile = ProfileFull
-	}
-	absRepo, err := filepath.Abs(repo)
-	if err != nil {
-		return SearchStoreDescriptor{}, err
-	}
-	options, err = CaptureProviderCachePolicy(absRepo, options)
-	if err != nil {
-		return SearchStoreDescriptor{}, err
-	}
-	_, tree, err := resolveCommittedHEAD(ctx, absRepo)
-	if err != nil {
-		return SearchStoreDescriptor{}, fmt.Errorf("resolve committed HEAD for store context: %w", err)
-	}
-	repositoryKey := repoKey(ctx, absRepo)
-	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
-	if err != nil {
-		return SearchStoreDescriptor{}, err
-	}
-	store, db, err := openExactSearchStore(ctx, cacheDir, key, tree)
+	store, db, err := resolveSearchStore(ctx, repo, providerVersion, cacheDir, options)
 	if err != nil {
 		return SearchStoreDescriptor{}, err
 	}
 	defer db.Close()
 	result := SearchStoreDescriptor{ContractVersion: 1, Path: store.path, EntryDigest: store.entryDigest, Commit: store.meta.Commit, Tree: store.meta.Tree}
-	if err := readSearchStoreMetaKey(ctx, db, "header", &result.Header); err != nil {
+	// A direct reader cannot translate another checkout's IDs.
+	if store.header.RepoKey != store.repositoryKey {
+		return SearchStoreDescriptor{}, ErrSearchStoreMissing
+	}
+	result.Header, err = json.Marshal(store.header)
+	if err != nil {
 		return SearchStoreDescriptor{}, err
 	}
 	if err := db.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM files), (SELECT count(*) FROM symbols), (SELECT count(*) FROM relations), (SELECT count(*) FROM externals)").Scan(&result.Files, &result.Symbols, &result.Relations, &result.Externals); err != nil {
@@ -593,13 +611,46 @@ func DescribeSearchStore(ctx context.Context, repo, providerVersion, cacheDir st
 	return result, nil
 }
 
+func resolveSearchStore(ctx context.Context, repo, providerVersion, cacheDir string, options ProviderSnapshotOptions) (exactSearchStore, *sql.DB, error) {
+	if cacheDir == "" {
+		return exactSearchStore{}, nil, fmt.Errorf("store context requires a cache directory")
+	}
+	options.Worktree = false
+	options.OnlyFiles = nil
+	if options.Profile == "" {
+		options.Profile = ProfileFull
+	}
+	absRepo, err := filepath.Abs(repo)
+	if err != nil {
+		return exactSearchStore{}, nil, err
+	}
+	options, err = CaptureProviderCachePolicy(absRepo, options)
+	if err != nil {
+		return exactSearchStore{}, nil, err
+	}
+	_, tree, err := resolveCommittedHEAD(ctx, absRepo)
+	if err != nil {
+		return exactSearchStore{}, nil, fmt.Errorf("resolve committed HEAD for store context: %w", err)
+	}
+	repositoryKey := repoKey(ctx, absRepo)
+	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
+	if err != nil {
+		return exactSearchStore{}, nil, err
+	}
+	store, db, err := openExactSearchStore(ctx, cacheDir, key, tree, repositoryKey)
+	store.header.RepoRoot = absRepo
+	return store, db, err
+}
+
 // exactSearchStore is a store sidecar verified against the key it was looked
 // up by: present, at this build's store version, mirroring its gz entry's
 // digest, and recording the very tree the key was derived from.
 type exactSearchStore struct {
-	path        string
-	entryDigest string
-	meta        searchStoreMeta
+	path          string
+	entryDigest   string
+	meta          searchStoreMeta
+	header        SnapshotHeader
+	repositoryKey string
 }
 
 // openExactSearchStore resolves the sidecar addressed by key and verifies it
@@ -612,19 +663,74 @@ type exactSearchStore struct {
 // passed off as the current one). That is refused loudly, with an error that
 // is deliberately not ErrSearchStoreMissing, so `graph store` and the exact
 // `graph context` path fail instead of serving or describing it.
-func openExactSearchStore(ctx context.Context, cacheDir, key, tree string) (exactSearchStore, *sql.DB, error) {
+func openExactSearchStore(ctx context.Context, cacheDir, key, tree, repositoryKey string) (exactSearchStore, *sql.DB, error) {
 	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
 	if err != nil {
 		return exactSearchStore{}, nil, err
 	}
-	store := searchStoreEntryFor(entry)
-	path := filepath.Join(store.root, store.relative)
-	if _, err := os.Stat(path); err != nil {
+	open := func(candidate cacheEntry) (exactSearchStore, *sql.DB, error) {
+		store, db, err := openExactSearchStoreAt(ctx, entry, candidate, tree, cacheEntry.digest, false)
+		if err != nil {
+			return exactSearchStore{}, nil, err
+		}
+		if err := readSearchStoreMetaKey(ctx, db, "header", &store.header); err != nil {
+			_ = db.Close()
+			return exactSearchStore{}, nil, err
+		}
+		store.repositoryKey = repositoryKey
+		return store, db, nil
+	}
+	// A missing or unreadable projection need not hide a usable shared
+	// store. A verified tree mismatch remains a hard failure on either path.
+	if strings.HasPrefix(repositoryKey, "local/") {
+		store, db, err := open(localSearchStoreEntry(entry, repositoryKey))
+		if err == nil {
+			if store.header.RepoKey == repositoryKey {
+				return store, db, nil
+			}
+			_ = db.Close()
+		} else if errors.Is(err, errSearchStoreNotExact) || ctx.Err() != nil {
+			return exactSearchStore{}, nil, err
+		}
+	}
+	store, db, err := open(searchStoreEntryFor(entry))
+	if err != nil {
+		return exactSearchStore{}, nil, err
+	}
+	if store.header.RepoKey != repositoryKey && !(strings.HasPrefix(store.header.RepoKey, "local/") && strings.HasPrefix(repositoryKey, "local/")) {
+		_ = db.Close()
 		return exactSearchStore{}, nil, ErrSearchStoreMissing
 	}
-	digest, err := entry.digest()
-	if err != nil {
+	return store, db, nil
+}
+
+// openExactSearchStoreForEntry is openExactSearchStore's check for an entry
+// already resolved, reading only the sidecar's meta. entryDigest supplies the
+// gz entry's digest and is called only once a sidecar exists; the prebuild's
+// repair passes one that reuses the digest its cache hit already hashed.
+//
+// trustStamp lets an entry whose size and modification time are the ones the
+// sidecar recorded stand for the recorded digest without being hashed (see
+// searchStoreEntryStamp). Only the lookup verbs' focused load passes it; the
+// store descriptor, `graph context` and the prebuild hash the entry.
+func openExactSearchStoreForEntry(ctx context.Context, entry cacheEntry, tree string, entryDigest func(cacheEntry) (cacheDigest, error), trustStamp bool) (exactSearchStore, *sql.DB, error) {
+	return openExactSearchStoreAt(ctx, entry, searchStoreEntryFor(entry), tree, entryDigest, trustStamp)
+}
+
+func openExactSearchStoreAt(ctx context.Context, entry, store cacheEntry, tree string, entryDigest func(cacheEntry) (cacheDigest, error), trustStamp bool) (exactSearchStore, *sql.DB, error) {
+	path := filepath.Join(store.root, store.relative)
+	if !searchStoreFileIsRegular(path) {
 		return exactSearchStore{}, nil, ErrSearchStoreMissing
+	}
+	// Without trustStamp the entry is hashed before the sidecar is opened, as
+	// it always was, so an unreadable entry is a quiet miss whatever state the
+	// sidecar is in. With it, the hash waits for the sidecar's recorded stamp.
+	var digest cacheDigest
+	var err error
+	if !trustStamp {
+		if digest, err = entryDigest(entry); err != nil {
+			return exactSearchStore{}, nil, ErrSearchStoreMissing
+		}
 	}
 
 	db, err := sql.Open("sqlite", "file:"+sqliteURLPath(path)+"?immutable=1&mode=ro")
@@ -642,7 +748,17 @@ func openExactSearchStore(ctx context.Context, cacheDir, key, tree string) (exac
 	if err := readSearchStoreMetaKey(ctx, db, "entry_digest", &storedDigest); err != nil {
 		return fail(err)
 	}
-	if version != searchStoreVersion || storedDigest != digest.String() {
+	if version != searchStoreVersion {
+		return fail(ErrSearchStoreMissing)
+	}
+	// A matching stamp stands for the recorded digest (searchStoreEntryStamp).
+	stamped := trustStamp && searchEntryStampMatches(ctx, db, entry)
+	if trustStamp && !stamped {
+		if digest, err = entryDigest(entry); err != nil {
+			return fail(ErrSearchStoreMissing)
+		}
+	}
+	if !stamped && storedDigest != digest.String() {
 		return fail(ErrSearchStoreMissing)
 	}
 	var meta searchStoreMeta
@@ -652,6 +768,9 @@ func openExactSearchStore(ctx context.Context, cacheDir, key, tree string) (exac
 	if meta.Tree != tree {
 		return fail(searchStoreTreeMismatch(tree, meta.Tree))
 	}
+	// A store read builds nothing, so the version directory's mtime never shows
+	// it. Record the use so a newer build sharing this cache root keeps it.
+	noteCacheVersionRead(entry.root, "search", searchSnapshotCacheVersion)
 	return exactSearchStore{path: path, entryDigest: storedDigest, meta: meta}, db, nil
 }
 

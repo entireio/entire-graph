@@ -1,0 +1,187 @@
+# Rust graph engine
+
+Rust is the default and the only maintained parser and relation resolver.
+Make engine changes in `rust/graph-core`. The Go CLI still selects the
+repository view, enforces input policy, reads Git history, handles the
+public formats, and manages search, storage and caching.
+
+The CLI runs `standalone-graph` beside `entire-graph` (both with `.exe` on
+Windows). Keep both executables from the same build together. Graph does
+not search PATH or the repository for a worker. The CLI supplies source
+through private local pipes. No runtime downloads are needed.
+
+The Entire index installer extracts only the CLI from the archive.
+Release builds and `scripts/install-local.sh` embed the matching companion
+and its build digest. The status line and cache lookups use that digest
+without extracting the worker. Before execution, the CLI verifies the
+worker against it. If a sibling is absent or stale, the CLI writes a
+private `standalone-graph-<digest>` executable beside the installed CLI.
+It repairs corrupt private copies and leaves unrelated siblings intact.
+First installation of the private copy requires a writable directory with
+hard link support. For a read-only installation, unpack the full archive.
+After an upgrade, older digest-named copies can be removed when those
+versions are no longer running.
+
+## Intentional call and import differences
+
+Rust recognizes `.mjs`, `.cjs`, `.mts`, `.cts` and `.pyi` files and
+follows import aliases and package exports. These files and some
+`IMPORTS` and `CALLS` targets can differ under the Go fallback.
+The Rust snapshot fixtures pin these targets and their evidence.
+
+Rust filters call-like text in SQL comments and literals, C
+prototypes and unreachable statements, Clojure quoted and discarded forms,
+and PHP first-class callable references. TypeScript dynamic imports in text
+or comments produce no import edge. Rust also separates C# declarations on
+one line and respects Kotlin lambda parameters and Python import rebinding.
+
+In the multilang-relations fixture, the Kotlin declaration
+`class Session(val token: String)` does not instantiate `Session`.
+The Rust fixture includes the constructor declaration and omits the
+`CONSTRUCTS` edge from `Session.token` to `Session`. The separate Go
+reference retains that edge. The fixture quality report counts the
+reference files under `internal/sem/testdata/fixtures/`.
+
+In Python, Rust assigns nested calls to the function that executes them.
+Decorators and default arguments execute in the enclosing scope.
+`TestRustMixedLanguageWorkerOrder` checks the Rust output for those cases
+against pinned snapshots in all three profiles.
+
+## Rust declaration coverage
+
+Rust indexes Go package variables, Swift protocol requirements, Kotlin
+constructors and TypeScript mixin classes. The Go fallback retains its
+previous extraction. `TestRustMixedLanguageWorkerOrder` verifies these
+records in the Rust stream.
+
+The provider uses one identity revision for both engines. Revision 23
+changed method ownership. Revision 24 also qualifies Perl subroutines
+by package and Dart methods by owner. Each change invalidates existing
+snapshots and search caches.
+The selected engine also forms part of the cache key.
+
+## Syntax recovery
+
+Rust accepts unnamed C bitfields, Kotlin one-line members and Dart extension
+types. The Go fallback can report syntax errors for these inputs.
+
+## Full-profile receiver calls
+
+Rust infers receiver types in the full profile. Calls through declared fields, constructors, parameters, imports and
+returned values can have different targets and evidence. Rust marks those
+edges `type_inferred` and omits a Rust method call when the returned receiver
+is unknown and the only evidence is a unique method name. The Go engine keeps
+its existing behavior. Inspect differences against the
+[receiver fixtures](../rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs)
+and the host tests `TestTypeScriptAbstractBaseMethodNeighborhood` and
+`TestRustTokioStyleBlockingSpawnEdges`. Worker-order tests compare complete Rust streams against the checked-in fixtures.
+
+## Build and verify
+
+Use Go 1.27.5 or newer with CGO, stable Rust and Cargo, Python 3.9 or
+newer, Git, and native C and C++ compilers. On Windows amd64 install
+MinGW and the `stable-x86_64-pc-windows-gnu` Rust toolchain. The build
+uses vendored grammars and the Tree-sitter module pinned in `go.mod`.
+Cargo also compiles the PowerShell parser and scanner from
+`tree-sitter-powershell` 0.25.9 (ABI 14). The release includes its
+[upstream license](../rust/graph-core/licenses/tree-sitter-powershell-0.25.9.LICENSE).
+`TestPowerShellEngineProfiles` checks PowerShell extraction in Rust and
+the Go fallback's exclusion of these files.
+
+```sh
+mise run build
+./entire-graph symbols --repo . --worktree
+mise run check
+```
+
+Without mise, build the companion and CLI in the repository root. Test
+binaries live in temporary directories, so pass an absolute path to the
+trusted companion for direct Go tests. On Windows append `.exe`.
+
+```sh
+python3 scripts/graph-core.py build
+go build -o entire-graph ./cmd/entire-graph
+python3 scripts/graph-core.py smoke
+python3 scripts/graph-core.py test
+ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test -timeout 30m ./...
+```
+
+The provider fixtures in `internal/sem/testdata/fixtures` and the change
+parser fixture in `internal/sem/testdata/rust-change-parser.golden` record
+Rust output. The provider, mixed-language and Vue helpdesk examples keep
+their full-profile streams in `testdata/rust-*.ndjson.golden` for review.
+Other worker-order cases pin the record count and SHA-256 of the normalized
+Rust stream in `rust-streams.golden`.
+These checks include diagnostics and relation evidence. For a readable
+fixture, a mismatch reports the first differing line and a short excerpt
+from both streams. Digest mismatches print the actual stream. Review the
+output before accepting a change. To update a single
+stream fixture on Unix, run its test with `-update`, as in the second
+command below.
+
+```sh
+ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
+  -run '^(TestProviderGoldenSnapshots|TestRustChangeParserGolden)$' -update
+ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
+  -run '^TestRustMixedLanguageWorkerOrder$' -update
+git diff -- internal/sem/testdata
+```
+
+## Component support
+
+Rust indexes Svelte scripts and Astro front matter by default. The Go
+fallback retains their inventory. Both engines parse Vue scripts.
+`TestComponentScriptEngines` checks both engines across analysis profiles.
+
+Rust preserves the Svelte component and Astro document IDs. It adds an
+Astro component symbol, script declarations and relations, including links
+from template tags to imported components. Script imports and direct calls
+in these two formats include line numbers in the full profile. Existing
+JavaScript, TypeScript and Vue import records retain file-level evidence
+for compatibility. Mixed default and named imports bind in all five formats.
+
+For JavaScript and TypeScript symbols, `neighbors` and `impact` also check
+component text for possible missing callers. This scan keeps nested browser
+scripts and non-JavaScript blocks visible. It skips recognized leading
+Svelte scripts and Astro front matter in successfully parsed files. A
+Svelte script after markup can still trigger a warning even if its calls
+appear in the graph.
+
+## Script language coverage
+
+The default Rust engine adds semantic support for Common Lisp, DreamMaker,
+Robot Framework and GDScript. The Go fallback keeps `.lisp`, `.dm` and
+`.gd` in inventory and labels `.dm` as DM. Rust uses DreamMaker for
+both `.dm` and `.dme`. See [language support](language-support.md) for
+shared extension handling and extraction details.
+
+Native release checks run `TestScriptLanguageEngines`,
+`TestScriptSharedExtensions` and `TestScriptNativePaths` to cover both
+engine profiles, shared file extensions, CRLF and platform paths.
+
+## Rollback and caches
+
+With `ENTIRE_GRAPH_ENGINE` unset, empty or set to `rust`, analysis requires
+a working companion. An explicit `ENTIRE_GRAPH_RUST_BINARY` takes
+precedence over sibling discovery and the embedded copy. Set `ENTIRE_GRAPH_ENGINE=go`
+to select the frozen Go implementation explicitly. It works without a
+companion and receives no new graph features. Unset the variable to return
+to Rust.
+
+The engines use separate cache keys, including for SQLite stores. Rust
+keys include a digest of the executable. Changing engines or replacing
+the companion with different bytes can cause a cold lookup. Rebuild the
+selected engine's committed index before using `store` or `context`.
+Switching back requires no deletion or migration.
+
+Record the selected engine alongside the identity revision when comparing
+snapshots from different builds. The revision is shared by both engines.
+For example, Rust qualifies a Perl subroutine as `Org::Tools.ping`, while
+the Go fallback retains `ping`. Rebuild references when switching engines.
+
+## Release targets
+
+Native release archives contain both executables for Linux and macOS
+on amd64 and arm64, and Windows on amd64. Windows arm64 releases end
+with this change because there is no supported native Rust companion
+for that target. See [Operations](operations.md) for packaging details.

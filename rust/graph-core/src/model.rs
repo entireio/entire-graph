@@ -1,0 +1,332 @@
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+pub fn hash(s: &str) -> String {
+    format!("{:x}", Sha256::digest(s.as_bytes()))[..16].into()
+}
+pub fn normalize(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+// Full-profile ABI and member resolution. Keep this sparse: ordinary C
+// symbols and the other language frontends need none of these allocations.
+#[derive(Default, Debug, Clone, Serialize)]
+pub struct CppMetadata {
+    pub c_linkage: bool,
+    pub owners: Vec<String>,
+    pub definition_name: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum VueDeclaration {
+    Method {
+        template: bool,
+    },
+    Option,
+    TemplateNames(Vec<String>),
+    Computed,
+    Watch(String),
+    Factory {
+        pinia: bool,
+        members: std::collections::HashMap<String, usize>,
+    },
+}
+
+#[derive(Default, Debug, Clone, Serialize)]
+pub struct Entity {
+    #[serde(skip)]
+    pub vue: Option<Box<VueDeclaration>>,
+    pub cpp: Option<Box<CppMetadata>>,
+    pub kind: String,
+    pub name: String,
+    pub signature: String,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub body_hash: String,
+    pub fingerprint: String,
+    pub local: bool,
+    pub bodyless: bool,
+    pub source_start_byte: usize,
+    pub source_end_byte: usize,
+    #[serde(skip)]
+    pub js_block: std::ops::Range<u32>,
+    #[serde(skip)]
+    pub js_object_owner: u32,
+    pub name_line: usize,
+    pub declaration_line: usize,
+    pub parameter_names: Option<Vec<String>>,
+    pub signature_types: Option<Box<(String, String)>>,
+}
+#[derive(Default, Debug, Clone, Serialize)]
+pub struct Diagnostic {
+    pub code: String,
+    pub severity: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub file_path: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub language: String,
+    pub effect_on_semantic_completeness: String,
+    pub effect_scope: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+#[derive(Default, Debug)]
+pub struct Parsed {
+    pub legacy: Option<Box<crate::legacy::References>>,
+    pub call_exclusions: Vec<std::ops::Range<usize>>,
+    pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
+    pub powershell: Option<Box<crate::syntax::powershell::Script>>,
+    pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
+    pub entities: Vec<Entity>,
+    pub failures: Vec<Diagnostic>,
+    pub warnings: Vec<Diagnostic>,
+}
+#[derive(Default, Debug, Serialize)]
+pub struct File {
+    #[serde(skip)]
+    pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
+    #[serde(skip)]
+    pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
+    pub record_type: &'static str,
+    pub id: String,
+    pub path: String,
+    pub blob: String,
+    pub language: String,
+    pub bytes: usize,
+    #[serde(skip)]
+    pub content: Vec<u8>,
+    #[serde(skip)]
+    pub legacy: Option<Box<crate::legacy::References>>,
+    #[serde(skip)]
+    pub call_exclusions: Vec<std::ops::Range<usize>>,
+    #[serde(skip)]
+    pub powershell: Option<Box<crate::syntax::powershell::Script>>,
+    #[serde(skip)]
+    pub script_sources: Vec<String>,
+    #[serde(skip)]
+    pub svelte_module: Option<std::ops::Range<usize>>,
+    #[serde(skip)]
+    pub template_tags: Vec<(usize, usize, String)>,
+    #[serde(skip)]
+    pub vue_template: Vec<u8>,
+    #[serde(skip)]
+    pub vue_blocks: Vec<crate::fallback::vue::TemplateBlock>,
+    #[serde(skip)]
+    pub vue_setup: Option<std::ops::Range<usize>>,
+    #[serde(skip)]
+    pub skip: bool,
+    #[serde(skip)]
+    pub cached: bool,
+    #[serde(skip)]
+    pub symbols: Vec<Symbol>,
+    #[serde(skip)]
+    pub failures: Vec<Diagnostic>,
+}
+#[derive(Default, Debug)]
+pub struct Inventory {
+    pub workers: usize,
+    pub stream_flows: bool,
+    pub scope_timeout: Option<(u64, String)>,
+    pub full: bool,
+    pub manifests: std::collections::BTreeMap<String, Vec<u8>>,
+    pub root: String,
+    pub key: String,
+    pub commit: String,
+    pub tree: String,
+    pub files: Vec<File>,
+    pub warnings: Vec<Diagnostic>,
+    pub failures: Vec<Diagnostic>,
+}
+// Paths, languages, kinds and parent IDs repeat across many symbols in a file.
+// A single pointer per field keeps symbols small. Empty values (in particular
+// root container IDs) need neither an allocation nor a reference count.
+#[derive(Default, Debug, Clone, Eq, PartialEq, PartialOrd, Ord, Hash, serde::Deserialize)]
+#[serde(from = "String")]
+pub struct SharedText(Option<std::sync::Arc<String>>);
+
+impl SharedText {
+    pub fn as_str(&self) -> &str {
+        self.0.as_deref().map_or("", String::as_str)
+    }
+}
+impl From<String> for SharedText {
+    fn from(value: String) -> Self {
+        Self((!value.is_empty()).then(|| std::sync::Arc::new(value)))
+    }
+}
+impl From<&str> for SharedText {
+    fn from(value: &str) -> Self {
+        value.to_owned().into()
+    }
+}
+impl std::ops::Deref for SharedText {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+impl PartialEq<&str> for SharedText {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+impl PartialEq<String> for SharedText {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other
+    }
+}
+impl PartialEq<SharedText> for String {
+    fn eq(&self, other: &SharedText) -> bool {
+        self == other.as_str()
+    }
+}
+impl PartialEq<SharedText> for &str {
+    fn eq(&self, other: &SharedText) -> bool {
+        *self == other.as_str()
+    }
+}
+impl std::fmt::Display for SharedText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[derive(Default, Debug, Clone, serde::Deserialize)]
+#[serde(default)]
+pub struct Symbol {
+    #[serde(skip)]
+    pub vue: Option<Box<VueDeclaration>>,
+    pub name_line: usize,
+    pub declaration_line: usize,
+    pub signature_types: Option<Box<(String, String)>>,
+    pub parameter_names: Option<Box<[String]>>,
+    #[serde(skip)]
+    pub cpp: Option<Box<CppMetadata>>,
+    pub id: String,
+    pub kind: SharedText,
+    pub name: String,
+    pub qualified_name: String,
+    pub file_path: SharedText,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub signature: String,
+    pub body_hash: Box<str>,
+    pub language: SharedText,
+    pub container_id: SharedText,
+    pub aliases: Vec<String>,
+    pub local: bool,
+    pub bodyless: bool,
+    pub source_start_byte: usize,
+    pub source_end_byte: usize,
+    pub js_block: std::ops::Range<u32>,
+    pub js_object_owner: u32,
+}
+
+impl Entity {
+    pub fn relation_start(&self) -> usize {
+        self.start_line.max(self.declaration_line)
+    }
+}
+impl Symbol {
+    pub fn relation_start(&self) -> usize {
+        self.start_line.max(self.declaration_line)
+    }
+
+    // These are only used while constructing and serializing public records.
+    pub fn release_wire_fields(&mut self) {
+        self.body_hash = Box::default();
+        self.aliases = Vec::new();
+    }
+}
+
+// Keep the wire order and omission rules stable without storing constant
+// record and version strings on every symbol.
+impl Serialize for Symbol {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let count =
+            12 + usize::from(!self.container_id.is_empty()) + usize::from(!self.aliases.is_empty());
+        let mut row = serializer.serialize_struct("Symbol", count)?;
+        row.serialize_field("record_type", "symbol")?;
+        row.serialize_field("id", &self.id)?;
+        row.serialize_field("stable_id_version", "compound-v1")?;
+        row.serialize_field("kind", self.kind.as_str())?;
+        row.serialize_field("name", &self.name)?;
+        row.serialize_field("qualified_name", &self.qualified_name)?;
+        row.serialize_field("file_path", self.file_path.as_str())?;
+        row.serialize_field("start_line", &self.start_line)?;
+        row.serialize_field("end_line", &self.end_line)?;
+        row.serialize_field("signature", &self.signature)?;
+        row.serialize_field("body_hash", &self.body_hash)?;
+        row.serialize_field("language", self.language.as_str())?;
+        if !self.container_id.is_empty() {
+            row.serialize_field("container_id", self.container_id.as_str())?;
+        }
+        if !self.aliases.is_empty() {
+            row.serialize_field("aliases", &self.aliases)?;
+        }
+        row.end()
+    }
+}
+#[derive(Default, Debug, Clone, Serialize)]
+pub struct Relation {
+    // One-based ordinal on private provider frames only.
+    #[serde(skip_serializing_if = "zero")]
+    pub flow_file: usize,
+    pub record_type: &'static str,
+    pub from_id: String,
+    pub to_id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(serialize_with = "number")]
+    pub confidence: f64,
+    pub reason: String,
+    pub relation_scope: String,
+    pub resolution: String,
+    pub target_kind: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<Evidence>,
+    pub warning_codes: Vec<String>,
+    #[serde(skip_serializing_if = "zero")]
+    pub evidence_dropped: usize,
+    pub provenance: String,
+}
+
+pub fn number<S: serde::Serializer>(v: &f64, s: S) -> Result<S::Ok, S::Error> {
+    if v.fract() == 0.0 {
+        s.serialize_u64(*v as u64)
+    } else {
+        s.serialize_f64(*v)
+    }
+}
+
+fn zero(n: &usize) -> bool {
+    *n == 0
+}
+
+#[derive(Default, Debug, Clone, Serialize)]
+pub struct Evidence {
+    pub kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub file_path: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub start_line: usize,
+    #[serde(skip_serializing_if = "zero")]
+    pub end_line: usize,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+impl Evidence {
+    pub fn new(kind: &str, path: &str, start: usize, end: usize, detail: &str) -> Self {
+        Self {
+            kind: kind.into(),
+            file_path: path.into(),
+            start_line: start,
+            end_line: end,
+            detail: detail.into(),
+        }
+    }
+    pub fn symbol(kind: &str, s: &Symbol, detail: &str) -> Self {
+        Self::new(kind, &s.file_path, s.start_line, s.end_line, detail)
+    }
+}

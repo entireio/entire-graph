@@ -15,17 +15,20 @@ This file exists so the items below are not re-litigated each time a competitor 
 
 ## The verdicts
 
-### MCP server surface — **Brain's job**
-An MCP surface adds client-facing tool, lifecycle, and policy decisions that are not graph facts.
-Entire Brain already owns that integration. The provider stays a one-shot, no-egress binary whose
-output is a stable NDJSON contract. Direct provider calls remain shell-outs; Entire Brain supplies
-the local MCP tool surface for clients that need one. That boundary is intentional, not a reason
-to grow a second server in this repository.
+### Client integration and MCP — **the calling application's job**
+
+Graph exposes a local CLI, [NDJSON snapshots](snapshot-format.md), and a
+[read-only SQLite store](store-contract.md) for committed-tree lookups.
+Brain consumes Graph data alongside its retained memories and history.
+Use the Brain CLI for that context. Brain
+[removed its local MCP server](https://github.com/entireio/entire-brain/blob/22e5bdfa9ea6fced2d05dad8eaceed959581ad38/CHANGELOG.md#L336),
+and Graph has no MCP server. Client lifecycle and access policy belong in the
+integration that invokes these tools.
 
 ### Multi-repo / cross-project graph — **Brain's job**
-`repoKey` is per-repository and every command takes one `--repo` on purpose. Committed-tree cache
-identity includes the repository, checkout, tree, profile, limits, selected files, and ignore
-inputs; there is no equivalent identity for "nine repositories as of roughly now." A merged
+Graph indexes one repository at a time. Its [cache identity](operations.md#cache)
+depends on the requested tree and indexing policy. Combining repositories
+requires a separate decision about which revisions to include. A merged
 cross-project graph is inherently a continuously reconciled store — Brain's shape, not a
 provider's. The provider's contribution is that its snapshots are cheap to ingest and its symbol
 IDs are stable, so N of them can be merged upstream.

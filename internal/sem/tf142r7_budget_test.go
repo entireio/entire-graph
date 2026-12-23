@@ -12,9 +12,8 @@ import (
 
 // tf142r7TypeRecords builds a single-file symbol table in which every function
 // signature references a declaration that lives in the SAME file. That is the
-// shape resolveTypeReference is quadratic on: firstTypeLikeNamed rescans the
-// whole file slice once per reference.
-func tf142r7TypeRecords(functions int) (map[string][]SymbolRecord, map[string][]SymbolRecord, map[string][]SymbolRecord) {
+// shape that used to rescan the whole file slice once per reference.
+func tf142r7TypeRecords(functions int) (map[string][]SymbolRecord, map[string][]SymbolRecord) {
 	const path = "a.ts"
 	records := make([]SymbolRecord, 0, functions+1)
 	for index := 0; index < functions; index++ {
@@ -39,9 +38,8 @@ func tf142r7TypeRecords(functions int) (map[string][]SymbolRecord, map[string][]
 	records = append(records, target)
 
 	recordsByFile := map[string][]SymbolRecord{path: records}
-	symbolsByFile := map[string][]SymbolRecord{path: records}
 	symbolsByShortName := map[string][]SymbolRecord{"Zzz": {target}}
-	return recordsByFile, symbolsByFile, symbolsByShortName
+	return recordsByFile, symbolsByShortName
 }
 
 func itoaTF142R7(n int) string {
@@ -56,31 +54,27 @@ func itoaTF142R7(n int) string {
 	return string(digits)
 }
 
-// TestTF142R7TypeProducersStopWhenTheBudgetIsGone is the narrowing direction of
-// the provider.go:3998 finding.
-//
-// forEachRelation guards these producers before the stage, between stages and
-// per emitted record, but never DURING the producer, and both of these are
-// quadratic in symbols-per-file rather than the single linear pass the rest of
-// the disclosed set is: resolveTypeReference calls firstTypeLikeNamed, which
-// rescans the whole same-file slice for every identifier in every signature.
-// Measured on one 16k-symbol TypeScript file, a run stopped during that pass
-// kept working for 5.2 s and emitted exactly one USES_TYPE record: the slice was
-// built in full, then the per-record guard fired on the first record.
-//
-// The invariant: with the predicate already true, neither producer does any work.
+func collectTF142R7Relations(stop func() bool, records, byName map[string][]SymbolRecord, kinds ...string) []RelationRecord {
+	spec := resolveProfile(ProfileFull)
+	spec.relations = relationTypeSet(kinds...)
+	var got []RelationRecord
+	emitSignatureRelations(stop, records, byName, nil, spec, func(r RelationRecord) {
+		got = append(got, r)
+	})
+	return got
+}
+
+// With the predicate already true, neither signature pass should emit anything.
 func TestTF142R7TypeProducersStopWhenTheBudgetIsGone(t *testing.T) {
 	t.Parallel()
-	recordsByFile, symbolsByFile, symbolsByShortName := tf142r7TypeRecords(64)
-	imports := map[string]map[string][]string{}
+	records, byName := tf142r7TypeRecords(64)
 	expired := func() bool { return true }
 
-	if got := usesTypeRelations(expired, recordsByFile, symbolsByFile, symbolsByShortName, imports); len(got) != 0 {
-		t.Fatalf("usesTypeRelations ran to completion on an expired budget: built %d relation(s)", len(got))
+	if got := collectTF142R7Relations(expired, records, byName, "USES_TYPE"); len(got) != 0 {
+		t.Fatalf("built %d USES_TYPE relations on an expired budget", len(got))
 	}
-	spec := resolveProfile(ProfileFull)
-	if got := signatureTypeRelations(expired, recordsByFile, symbolsByFile, symbolsByShortName, imports, spec); len(got) != 0 {
-		t.Fatalf("signatureTypeRelations ran to completion on an expired budget: built %d relation(s)", len(got))
+	if got := collectTF142R7Relations(expired, records, byName, "PARAM_TYPE", "RETURNS_TYPE"); len(got) != 0 {
+		t.Fatalf("built %d parameter or return type relations on an expired budget", len(got))
 	}
 }
 
@@ -90,17 +84,15 @@ func TestTF142R7TypeProducersStopWhenTheBudgetIsGone(t *testing.T) {
 func TestTF142R7TypeProducersUnbudgetedAreUnchanged(t *testing.T) {
 	t.Parallel()
 	const functions = 64
-	recordsByFile, symbolsByFile, symbolsByShortName := tf142r7TypeRecords(functions)
-	imports := map[string]map[string][]string{}
-	spec := resolveProfile(ProfileFull)
+	records, byName := tf142r7TypeRecords(functions)
 
-	nilStop := usesTypeRelations(nil, recordsByFile, symbolsByFile, symbolsByShortName, imports)
+	nilStop := collectTF142R7Relations(nil, records, byName, "USES_TYPE")
 	if len(nilStop) != functions {
-		t.Fatalf("a nil predicate changed usesTypeRelations output: want %d relation(s), got %d", functions, len(nilStop))
+		t.Fatalf("a nil predicate changed USES_TYPE output: want %d relation(s), got %d", functions, len(nilStop))
 	}
-	neverStop := usesTypeRelations(func() bool { return false }, recordsByFile, symbolsByFile, symbolsByShortName, imports)
+	neverStop := collectTF142R7Relations(func() bool { return false }, records, byName, "USES_TYPE")
 	if len(neverStop) != len(nilStop) {
-		t.Fatalf("a live-but-unexpired predicate changed usesTypeRelations output: %d vs %d", len(neverStop), len(nilStop))
+		t.Fatalf("a live-but-unexpired predicate changed USES_TYPE output: %d vs %d", len(neverStop), len(nilStop))
 	}
 	for index := range nilStop {
 		if nilStop[index].FromID != neverStop[index].FromID ||
@@ -111,12 +103,12 @@ func TestTF142R7TypeProducersUnbudgetedAreUnchanged(t *testing.T) {
 		}
 	}
 
-	nilSig := signatureTypeRelations(nil, recordsByFile, symbolsByFile, symbolsByShortName, imports, spec)
-	neverSig := signatureTypeRelations(func() bool { return false }, recordsByFile, symbolsByFile, symbolsByShortName, imports, spec)
+	nilSig := collectTF142R7Relations(nil, records, byName, "PARAM_TYPE", "RETURNS_TYPE")
+	neverSig := collectTF142R7Relations(func() bool { return false }, records, byName, "PARAM_TYPE", "RETURNS_TYPE")
 	if len(nilSig) == 0 {
 		t.Fatal("the fixture produced no PARAM_TYPE/RETURNS_TYPE relations, so this test proves nothing")
 	}
 	if len(neverSig) != len(nilSig) {
-		t.Fatalf("a live-but-unexpired predicate changed signatureTypeRelations output: %d vs %d", len(neverSig), len(nilSig))
+		t.Fatalf("a live-but-unexpired predicate changed parameter or return type output: %d vs %d", len(neverSig), len(nilSig))
 	}
 }

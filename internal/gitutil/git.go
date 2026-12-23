@@ -478,6 +478,17 @@ func ListIndexFiles(ctx context.Context, repo string) ([]string, error) {
 	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", "ls-files", "-z"))
 }
 
+// IndexMatchesPathspec reports whether pathspec matches at least one file in the
+// working tree's git index. It accepts Git's full pathspec syntax (wildcards and
+// magic such as :(glob)), which an existence check on the literal string cannot.
+func IndexMatchesPathspec(ctx context.Context, repo, pathspec string) (bool, error) {
+	out, err := run(ctx, repo, "git", "ls-files", "-z", "--", pathspec)
+	if err != nil {
+		return false, err
+	}
+	return out != "", nil
+}
+
 // ListWorktreeFiles lists the working tree the way Git itself sees it: tracked
 // files plus untracked files that no exclude rule covers
 // (`git ls-files --cached --others --exclude-standard`). Delegating the exclude
@@ -489,7 +500,11 @@ func ListIndexFiles(ctx context.Context, repo string) ([]string, error) {
 // order with duplicates removed; a non-git directory returns an error so callers
 // can fall back to a filesystem walk.
 func ListWorktreeFiles(ctx context.Context, repo string) ([]string, error) {
-	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"))
+	args, err := scopedWorktreeArgs(ctx, repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", args...))
 }
 
 // ListIgnoredWorktreeFiles lists the untracked working-tree files Git's exclude
@@ -498,7 +513,11 @@ func ListWorktreeFiles(ctx context.Context, repo string) ([]string, error) {
 // paths the project gitignores. Nothing else should enumerate ignored content —
 // that is the tree whose size is the reason the exclude rules exist.
 func ListIgnoredWorktreeFiles(ctx context.Context, repo string) ([]string, error) {
-	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard"))
+	args, err := scopedWorktreeArgs(ctx, repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", args...))
 }
 
 const (
@@ -924,18 +943,25 @@ func GrepTreePathsCaseSensitiveIncludingBinary(ctx context.Context, repo, treeis
 // caller reads the matched files itself to get line numbers, so no output parsing beyond the
 // NUL-delimited path list this package already does.
 func GrepFixedStringPaths(ctx context.Context, repo, treeish, pattern string) ([]string, error) {
+	return GrepFixedStringPathsExcluding(ctx, repo, treeish, pattern, nil)
+}
+
+// GrepFixedStringPathsExcluding skips a bounded subset of the supplied
+// literal paths. As with GrepTreePatternFiles, callers must still filter
+// the returned paths. Unrepresentable names and over-budget paths are scanned.
+func GrepFixedStringPathsExcluding(ctx context.Context, repo, treeish, pattern string, exclude []string) ([]string, error) {
 	if pattern == "" {
 		return []string{}, nil
 	}
-	return grepTreePaths(ctx, repo, treeish, []string{pattern}, false, true)
+	return grepTreePathsWithFiles(ctx, repo, treeish, []string{pattern}, false, true, nil, exclude)
 }
 
 func grepTreePaths(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool) ([]string, error) {
-	return grepTreePathsWithFiles(ctx, repo, treeish, patterns, textOnly, caseSensitive, nil)
+	return grepTreePathsWithFiles(ctx, repo, treeish, patterns, textOnly, caseSensitive, nil, nil)
 }
 
-// files is nil for the whole tree; scoped callers must never pass an empty batch.
-func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files []string) ([]string, error) {
+// files is nil for the whole tree before exclusions. Scoped callers must never pass an empty batch.
+func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files, exclude []string) ([]string, error) {
 	if strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
 		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
 	}
@@ -979,6 +1005,7 @@ func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns 
 	for _, path := range files {
 		args = append(args, ":(literal)"+path)
 	}
+	args = append(args, grepExcludePathspecs(exclude)...)
 	cmd := newGitCmdWithCallerLocale(ctx, repo, args...)
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -2682,6 +2709,28 @@ func RemoteURLs(ctx context.Context, repo string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseRemoteURLs(out), nil
+}
+
+// RemoteURLsStrict is RemoteURLs that tells "no remote is configured" apart from a failure: git
+// config exits 1 with no output when nothing matches, and that is (nil, nil). Every other failure,
+// including a cancelled ctx, is an error. RemoteURLs reports both as an error.
+func RemoteURLsStrict(ctx context.Context, repo string) ([]string, error) {
+	args := []string{"config", "--get-regexp", `^remote\..*\.url$`}
+	stdout, stderr, err := runWithStderr(ctx, repo, "git", args...)
+	if err != nil {
+		var exitError *exec.ExitError
+		if ctx.Err() == nil && errors.As(err, &exitError) && exitError.ExitCode() == 1 && stdout == "" && stderr == "" {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return parseRemoteURLs(stdout), nil
+}
+
+// parseRemoteURLs reads `git config --get-regexp` output: origin's URL first, then the rest in
+// config order.
+func parseRemoteURLs(out string) []string {
 	origin := ""
 	var urls []string
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
@@ -2700,7 +2749,7 @@ func RemoteURLs(ctx context.Context, repo string) ([]string, error) {
 	if origin != "" {
 		urls = append([]string{origin}, urls...)
 	}
-	return urls, nil
+	return urls
 }
 
 func run(ctx context.Context, dir, name string, args ...string) (string, error) {
@@ -2789,6 +2838,7 @@ func newGitCmdWithCallerLocale(ctx context.Context, dir string, args ...string) 
 	// name the repository Git opens, rather than an inherited GIT_DIR or object
 	// store silently replacing it.
 	cmd.Env = gitSubprocessEnvironment(cmd.Environ(), dir)
+	hideConsoleWindow(cmd)
 	return cmd
 }
 
@@ -2977,6 +3027,7 @@ func newCmd(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
 		env = gitSubprocessEnvironment(env, dir)
 	}
 	cmd.Env = append(env, "LC_ALL=C", "LANG=C")
+	hideConsoleWindow(cmd)
 	return cmd
 }
 

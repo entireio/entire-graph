@@ -391,7 +391,7 @@ func TestPlanSearchEnclosuresPadsAnAlreadyCompleteBody(t *testing.T) {
 		SnippetStartLine: 40, SnippetEndLine: 44, SymbolID: symbol.ID,
 	}
 
-	got := planSearchEnclosures([]SearchResult{result}, byID, nil, reader, 0, 10, 0, 0, 0, false)
+	got := planSearchEnclosures([]SearchResult{result}, testSearchSymbolIndex(byID), nil, reader, 0, 10, 0, 0, 0, false)
 	if !got[0].available() {
 		t.Fatal("--enclosure-context-lines produced no enclosure for a body the snippet already covered")
 	}
@@ -404,7 +404,7 @@ func TestPlanSearchEnclosuresPadsAnAlreadyCompleteBody(t *testing.T) {
 
 	// Without a margin the short-circuit still holds: there is nothing to gain, and no bytes are
 	// spent. This is what keeps the default payload byte-identical.
-	if plain := planSearchEnclosures([]SearchResult{result}, byID, nil, reader, 0, 0, 0, 0, 0, false); plain[0].available() {
+	if plain := planSearchEnclosures([]SearchResult{result}, testSearchSymbolIndex(byID), nil, reader, 0, 0, 0, 0, 0, false); plain[0].available() {
 		t.Fatalf("an unpadded complete body was upgraded anyway: %+v", plain[0])
 	}
 }
@@ -452,6 +452,9 @@ func TestSearchRepositorySectionLabelsFitTheByteBudget(t *testing.T) {
 		if err := response.Validate(); err != nil {
 			t.Fatalf("document-resolution=%v: %v", documentResolution, err)
 		}
+		// The budget re-fit would hide a label that landed outside the budget, so ask whether it
+		// had to act: the label must be priced by the fitter, not rescued after it.
+		assertSearchRefitIdle(t, fmt.Sprintf("document-resolution=%v", documentResolution), response)
 		if response.Stats.ResultBytes > ceiling {
 			t.Fatalf("document-resolution=%v: result_bytes %d over the %d ceiling",
 				documentResolution, response.Stats.ResultBytes, ceiling)
@@ -616,6 +619,7 @@ func TestSearchRepositoryFitsTheBudgetOnTheWidenedIntents(t *testing.T) {
 		if err := response.Validate(); err != nil {
 			t.Fatalf("%q: the widened intent overshot its own validator: %v", query, err)
 		}
+		assertSearchRefitIdle(t, fmt.Sprintf("%q", query), response)
 		if response.Stats.ResultBytes > ceiling {
 			t.Fatalf("%q: result_bytes %d over the %d ceiling",
 				query, response.Stats.ResultBytes, ceiling)

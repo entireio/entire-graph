@@ -11,12 +11,14 @@ import (
 // fingerprint and their paths must look related. A directory name alone never
 // excludes a result, so first-party code kept in lib/, dist/, or build/ remains
 // searchable when it is not an exact copy of another result.
-func dedupeSemanticMirrorCandidates(candidates []searchCandidate, q searchQuery, symbolsByID map[string]SymbolRecord) []searchCandidate {
+func dedupeSemanticMirrorCandidates(candidates []searchCandidate, q searchQuery, symbolsByID *searchSymbolIndex) []searchCandidate {
 	if len(candidates) < 2 {
 		return candidates
 	}
 
-	out := make([]searchCandidate, 0, len(candidates))
+	// Both search pools own their candidate rows. The write cursor never
+	// advances past the row being read. Discard references from the tail.
+	out := candidates[:0]
 	byFingerprint := make(map[string][]int)
 	for _, candidate := range candidates {
 		fingerprint, ok := searchMirrorFingerprint(candidate.result, symbolsByID)
@@ -52,6 +54,7 @@ func dedupeSemanticMirrorCandidates(candidates []searchCandidate, q searchQuery,
 			out[duplicateIndex] = kept
 		}
 	}
+	clear(candidates[len(out):])
 	return out
 }
 
@@ -63,7 +66,7 @@ func searchMirrorQueryDistinguishesPaths(q searchQuery, left, right string) bool
 	return pathSearchScore(q, left) != pathSearchScore(q, right)
 }
 
-func searchMirrorFingerprint(result SearchResult, symbolsByID map[string]SymbolRecord) (string, bool) {
+func searchMirrorFingerprint(result SearchResult, symbolsByID *searchSymbolIndex) (string, bool) {
 	language := strings.ToLower(strings.TrimSpace(result.Language))
 	kind := strings.ToLower(strings.TrimSpace(result.Kind))
 	qualified := normalize(result.QualifiedName)
@@ -71,7 +74,7 @@ func searchMirrorFingerprint(result SearchResult, symbolsByID map[string]SymbolR
 		qualified = normalize(result.SymbolName)
 	}
 	signature := normalize(result.Signature)
-	if symbol, ok := symbolsByID[result.SymbolID]; ok {
+	if symbol, ok := symbolsByID.lookup(result.SymbolID); ok {
 		if language == "" {
 			language = strings.ToLower(strings.TrimSpace(symbol.Language))
 		}

@@ -1,0 +1,1329 @@
+//! Resolve HDL references only against HDL definitions. Reuse the token view
+//! on both fresh and cached symbols so an overlay sees the same call sites.
+use super::*;
+use crate::syntax::verilog::{identifier, tokens, Token};
+
+fn unique<'a>(mut candidates: impl Iterator<Item = &'a Symbol>) -> Option<&'a Symbol> {
+    let first = candidates.next()?;
+    candidates.next().is_none().then_some(first)
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum Import<'a> {
+    Explicit(&'a str),
+    Wildcard(&'a str),
+    Include(&'a str),
+}
+
+#[derive(Clone, Copy)]
+struct Binding<'a> {
+    depth: usize,
+    // Missing or conflicting explicit imports still shadow outer names.
+    package: Option<&'a str>,
+}
+
+#[derive(PartialEq)]
+enum Block {
+    Begin,
+    Fork,
+}
+
+#[derive(Default)]
+struct Scope<'a> {
+    // Keep only the innermost binding for each key. Lookups probe the name
+    // and the candidate owners directly, independent of block nesting.
+    imports: HashMap<Import<'a>, Binding<'a>>,
+    undo: Vec<(Import<'a>, Option<Binding<'a>>)>,
+    blocks: Vec<(Block, usize)>,
+    cases: usize,
+    conditionals: usize,
+    instances: HashMap<&'a str, &'a str>,
+    instance_names: HashSet<usize>,
+    constructs: HashMap<usize, &'a Symbol>,
+}
+
+impl<'a> Scope<'a> {
+    fn bind(&mut self, key: Import<'a>, package: Option<&'a str>) {
+        let depth = self.blocks.len();
+        if let Some(previous) = self.imports.get_mut(&key).filter(|b| b.depth == depth) {
+            if previous.package != package {
+                previous.package = None;
+            }
+            return;
+        }
+        let previous = self.imports.insert(key, Binding { depth, package });
+        if depth != 0 {
+            self.undo.push((key, previous));
+        }
+    }
+
+    fn close_block(&mut self, kind: Block) {
+        let Some((_, mark)) = self.blocks.pop_if(|(top, _)| *top == kind) else {
+            return;
+        };
+        for (key, previous) in self.undo.drain(mark..) {
+            if let Some(binding) = previous {
+                self.imports.insert(key, binding);
+            } else {
+                self.imports.remove(&key);
+            }
+        }
+    }
+
+    // A parameter group may precede several instances, each with optional
+    // array dimensions. Only a port list confirms an instantiation.
+    fn bind_instances(&mut self, ts: &[Token<'a>], mut j: usize, target: &'a Symbol) -> bool {
+        let word = |i: usize| ts.get(i).map_or("", |t| t.text);
+        let after = |i: usize| ts[i].after;
+        if word(j) == "#" && word(j + 1) == "(" {
+            j = after(j + 1);
+        }
+        let mut bound = false;
+        while identifier(word(j)) {
+            let instance = ts[j];
+            j += 1;
+            while word(j) == "[" {
+                j = after(j);
+            }
+            if word(j) != "(" {
+                break;
+            }
+            self.instances.insert(instance.text, &target.id);
+            self.instance_names.insert(instance.start);
+            bound = true;
+            j = after(j);
+            if word(j) != "," {
+                break;
+            }
+            j += 1;
+        }
+        bound
+    }
+}
+
+// Prefer local declarations and explicit imports to wildcard imports. An
+// ambiguous match in an inner scope still shadows names in outer scopes.
+impl<'a> Index<'a> {
+    fn visible(
+        &self,
+        name: &str,
+        candidates: impl Iterator<Item = &'a Symbol> + Clone,
+        file: &File,
+        scopes: &[Scope],
+        owners: &[&Symbol],
+        allow_global: bool,
+    ) -> Option<&'a Symbol> {
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+        enum Priority {
+            Wildcard,
+            Include,
+            Explicit,
+            Local,
+        }
+        for (level, scope) in scopes.iter().enumerate().rev() {
+            let container = level.checked_sub(1).map_or("", |n| owners[n].id.as_str());
+            let explicit = scope.imports.get(&Import::Explicit(name));
+            let mut best = None;
+            let mut target = None;
+            for candidate in candidates.clone() {
+                let parent = self.parent(candidate);
+                // Local definitions in this declaration beat its own imports.
+                // Nested imports beat both. Includes win wildcard ties.
+                let rank = if parent == container && (level > 0 || candidate.file_path == file.path)
+                {
+                    (0, Priority::Local)
+                } else if parent.is_empty() {
+                    let Some(binding) = scope.imports.get(&Import::Include(&candidate.file_path))
+                    else {
+                        continue;
+                    };
+                    (binding.depth, Priority::Include)
+                } else {
+                    let Some(binding) = scope.imports.get(&Import::Wildcard(parent)) else {
+                        continue;
+                    };
+                    (binding.depth, Priority::Wildcard)
+                };
+                if Some(rank) > best {
+                    best = Some(rank);
+                    target = Some(candidate);
+                } else if Some(rank) == best {
+                    target = None;
+                }
+            }
+            if let Some(binding) = explicit {
+                if Some((binding.depth, Priority::Explicit)) > best {
+                    let package = binding.package?;
+                    return unique(candidates.clone().filter(|s| self.parent(s) == package));
+                }
+            }
+            if best.is_some() {
+                return target;
+            }
+            // An out-of-class definition has a semantic parent that is
+            // absent from the lexical stack. Consult it before file scope.
+            if let Some(owner) = level.checked_sub(1).map(|n| owners[n]) {
+                let parent = self.parent(owner);
+                if !parent.is_empty() && (level == 1 || owners[level - 2].id != parent) {
+                    let mut members = candidates
+                        .clone()
+                        .filter(|s| self.parent(s) == parent)
+                        .peekable();
+                    if members.peek().is_some() {
+                        return unique(members);
+                    }
+                }
+            }
+        }
+        if allow_global {
+            unique(candidates.filter(|s| self.parent(s).is_empty()))
+        } else {
+            None
+        }
+    }
+}
+struct Index<'a> {
+    files: HashMap<&'a str, &'a File>,
+    names: ByName<'a>,
+    parents: HashMap<&'a str, &'a str>,
+}
+
+impl<'a> Index<'a> {
+    fn parent<'s>(&'s self, s: &'s Symbol) -> &'s str {
+        self.parents
+            .get(s.id.as_str())
+            .copied()
+            .unwrap_or(s.container_id.as_str())
+    }
+
+    fn include(&self, file: &File, token: &str) -> Option<&'a File> {
+        let path = token.strip_prefix('"')?.strip_suffix('"')?;
+        let rel = modules::clean(directory(&file.path), path);
+        self.files
+            .get(rel.as_str())
+            .or_else(|| self.files.get(path))
+            .copied()
+    }
+
+    // File-local symbol records are cacheable without the included files.
+    // Bind extern definitions to classes in their visible headers only in
+    // the resolution index, retaining the emitted declaration IDs.
+    fn bind_externs(&mut self, file: &'a File) {
+        let mut pending = file
+            .symbols
+            .iter()
+            .filter(|s| {
+                s.container_id.is_empty()
+                    && matches!(s.kind.as_str(), "function" | "task")
+                    && !s.name.contains('\\')
+                    && s.name.contains('.')
+            })
+            .peekable();
+        if pending.peek().is_none() {
+            return;
+        }
+        let (ts, _) = tokens(&file.content);
+        let mut includes = ts.windows(2).filter(|w| w[0].text == "`include").peekable();
+        let mut classes: HashMap<&str, Option<&Symbol>> = HashMap::new();
+        let mut seen = HashSet::new();
+        for s in pending {
+            while let Some(pair) = includes.next_if(|w| w[0].start < s.source_start_byte) {
+                let Some(header) = self.include(file, pair[1].text) else {
+                    continue;
+                };
+                if !seen.insert(header.path.as_str()) {
+                    continue;
+                }
+                for class in header
+                    .symbols
+                    .iter()
+                    .filter(|s| s.kind == "class" && s.container_id.is_empty())
+                {
+                    classes
+                        .entry(&class.name)
+                        .and_modify(|slot| *slot = None)
+                        .or_insert(Some(class));
+                }
+            }
+            let Some((owner, method)) = s.name.rsplit_once('.') else {
+                continue;
+            };
+            if let Some(Some(class)) = classes.get(owner) {
+                self.parents.insert(&s.id, &class.id);
+                self.names.entry(method).or_default().push(s);
+            }
+        }
+    }
+
+    fn top(&self, name: &str, kinds: &[&str]) -> Option<&'a Symbol> {
+        unique(
+            self.names
+                .get(name)?
+                .iter()
+                .copied()
+                .filter(|s| s.container_id.is_empty() && kinds.contains(&s.kind.as_str())),
+        )
+    }
+
+    // Instances are visible throughout their declaring scope. Collect them
+    // before looking up hierarchical calls, excluding nested declarations.
+    fn instances(&self, file: &'a File, ts: &[Token<'a>]) -> HashMap<usize, Scope<'a>> {
+        let mut scopes = HashMap::<usize, Scope>::new();
+        let mut owners = Vec::<&Symbol>::new();
+        let mut declarations = file.symbols.iter().peekable();
+        let mut header = true;
+        for (i, t) in ts.iter().enumerate() {
+            while owners.last().is_some_and(|s| s.source_end_byte <= t.start) {
+                owners.pop();
+            }
+            if declarations
+                .peek()
+                .is_some_and(|s| s.source_start_byte == t.start)
+            {
+                owners.push(declarations.next().unwrap());
+                header = true;
+            }
+            if t.text == ";" {
+                header = false;
+            }
+            let Some(owner) = owners.last() else { continue };
+            if header
+                || !matches!(owner.kind.as_str(), "module" | "interface")
+                || (i > 0 && ts[i - 1].text == ".")
+            {
+                continue;
+            }
+            if let Some(target) = self.top(t.text, &["module", "interface", "primitive"]) {
+                let scope = scopes.entry(owner.source_start_byte).or_default();
+                if scope.bind_instances(ts, i + 1, target) {
+                    scope.constructs.insert(t.start, target);
+                }
+            }
+        }
+        scopes
+    }
+
+    fn scan(&self, file: &'a File, emit: &mut dyn FnMut(Relation)) {
+        let (ts, _) = tokens(&file.content);
+        let word = |i: usize| ts.get(i).map_or("", |t| t.text);
+        let mut bindings = self.instances(file, &ts);
+        let mut scopes = vec![Scope::default()];
+        let mut owners = Vec::<&Symbol>::new();
+        let mut declarations = file.symbols.iter().peekable();
+        let mut header = false;
+        let mut default_end = 0;
+        let mut case_label = false;
+        let mut group_end = 0;
+        let mut i = 0;
+        while i < ts.len() {
+            let token = ts[i];
+            let name = token.text;
+            let prev = word(i.wrapping_sub(1));
+            let next = word(i + 1);
+            let before = word(i.wrapping_sub(2));
+            while owners
+                .last()
+                .is_some_and(|s| s.source_end_byte <= token.start)
+            {
+                owners.pop();
+                scopes.pop();
+            }
+            if declarations
+                .peek()
+                .is_some_and(|s| s.source_start_byte == token.start)
+            {
+                owners.push(declarations.next().unwrap());
+                scopes.push(bindings.remove(&token.start).unwrap_or_default());
+                header = true;
+            }
+            // Prototypes have no body symbol to enter. Only default values
+            // in an argument list can contribute calls to the current owner.
+            if matches!(name, "function" | "task") {
+                header = true;
+            }
+            // Bound a header default by the next top-level separator.
+            // Jump over paired tokens here but visit their calls in the scan.
+            if header && name == "=" && i >= default_end {
+                default_end = i + 1;
+                while let Some(t) = ts.get(default_end) {
+                    if matches!(t.text, "," | ")" | ";" | "]" | "}") {
+                        break;
+                    }
+                    default_end = t.after;
+                }
+            }
+            let owner = owners.last().copied();
+            let from = owner.map_or(&file.id, |s| &s.id);
+            let mut edge = |kind: &str, to: &str, target: &str, reason: &str| {
+                emit(Relation {
+                    from_id: from.clone(),
+                    to_id: to.into(),
+                    kind: kind.into(),
+                    confidence: 1.,
+                    reason: reason.into(),
+                    relation_scope: "module".into(),
+                    resolution: if kind == "IMPORTS" {
+                        "import_resolved"
+                    } else {
+                        "exact"
+                    }
+                    .into(),
+                    target_kind: target.into(),
+                    evidence: vec![Evidence::new(
+                        "source", &file.path, token.line, token.line, name,
+                    )],
+                    ..Default::default()
+                });
+            };
+            i += 1;
+            let scope = scopes.last_mut().unwrap();
+            let after_case_label = case_label;
+            case_label = false;
+            // The lexer already paired (), [] and {}. Their internal ranges,
+            // assignment patterns and ternaries cannot delimit a case item.
+            group_end = group_end.max(token.after);
+            match name {
+                ":" | "?" | "default" if i < group_end => {}
+                "case" | "casez" | "casex" | "randcase" => scope.cases += 1,
+                "endcase" => scope.cases = scope.cases.saturating_sub(1),
+                // A conditional expression also uses a colon. Its false
+                // operand is a value, not a bare task statement.
+                "?" if scope.cases > 0 => scope.conditionals += 1,
+                ":" if scope.conditionals > 0 => scope.conditionals -= 1,
+                ":" if scope.cases > 0 => case_label = true,
+                "default" if scope.cases > 0 => case_label = true,
+                "begin" => scope.blocks.push((Block::Begin, scope.undo.len())),
+                "fork" if matches!(prev, "disable" | "wait") => continue,
+                "fork" => scope.blocks.push((Block::Fork, scope.undo.len())),
+                "end" => scope.close_block(Block::Begin),
+                "join" | "join_any" | "join_none" => scope.close_block(Block::Fork),
+                ";" => {
+                    header = false;
+                    scope.conditionals = 0;
+                }
+                _ => {}
+            }
+            if name == "`include" {
+                if let Some(f) = self.include(file, next) {
+                    scope.bind(Import::Include(&f.path), None);
+                    edge("IMPORTS", &f.id, "file", "Verilog include resolved by path");
+                }
+                continue;
+            }
+            if name == "import" {
+                while identifier(word(i)) && word(i + 1) == "::" {
+                    let package = self.top(word(i), &["package"]);
+                    let item = word(i + 2);
+                    if let Some(pkg) = package {
+                        edge("IMPORTS", &pkg.id, "symbol", "SystemVerilog package import");
+                        if item == "*" {
+                            scope.bind(Import::Wildcard(&pkg.id), None);
+                        }
+                    }
+                    if identifier(item) {
+                        let id = package.map(|pkg| pkg.id.as_str());
+                        scope.bind(Import::Explicit(item), id);
+                    }
+                    i += 3;
+                    if word(i) != "," {
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            let Some(owner) = owner else { continue };
+            if !identifier(name) || next == "::" {
+                continue;
+            }
+            let mut first = i - 1;
+            while first >= 2 && word(first - 1) == "::" {
+                first -= 2;
+            }
+            let extends = word(first.wrapping_sub(1)) == "extends";
+            if header && !extends && (i > default_end || next != "(") {
+                continue;
+            }
+            // Skip only the instance identifier. Parameter and port
+            // expressions can contain calls, even to the same spelling.
+            if scope.instance_names.contains(&token.start) {
+                continue;
+            }
+            if let Some(target) = scope.constructs.get(&token.start) {
+                edge(
+                    "CONSTRUCTS",
+                    &target.id,
+                    "symbol",
+                    "HDL module or interface instantiation",
+                );
+            }
+            // Parenthesized controls end at ')'. Simple delay and event
+            // controls put one value token between the marker and task.
+            let timed = matches!(before, "#" | "@")
+                && (identifier(prev)
+                    || prev.starts_with(|c: char| c.is_ascii_digit())
+                    || prev == "*");
+            let named_block = before == ":" && matches!(word(i.wrapping_sub(4)), "begin" | "fork");
+            let bare = next == ";"
+                && (timed
+                    || named_block
+                    || after_case_label
+                    || matches!(
+                        prev,
+                        ";" | "begin"
+                            | "initial"
+                            | "else"
+                            | ")"
+                            | "::"
+                            | "."
+                            | "always"
+                            | "always_comb"
+                            | "always_ff"
+                            | "always_latch"
+                            | "forever"
+                            | "fork"
+                            | "final"
+                            | "do"
+                            | "end"
+                            | "endcase"
+                            | "join"
+                            | "join_any"
+                            | "join_none"
+                    ));
+            if !extends && next != "(" && !bare {
+                continue;
+            }
+            let Some(candidates) = self.names.get(name) else {
+                continue;
+            };
+            let matches = || {
+                candidates.iter().copied().filter(|s| {
+                    if extends {
+                        s.kind == "class"
+                    } else {
+                        s.kind == "task" || !bare && s.kind == "function"
+                    }
+                })
+            };
+            let target = if matches!(prev, "::" | ".") {
+                // Instance bindings are local to the lexical scope. The b
+                // in a.b.tick is a member of a, never the caller's local b.
+                let qualifier = word(i.wrapping_sub(4));
+                if qualifier == "." || qualifier == "::" && prev != "::" {
+                    continue;
+                }
+                let receiver = match (prev, before) {
+                    ("::", _) => {
+                        let mut pos = first;
+                        if word(pos.wrapping_sub(1)) == "." {
+                            continue;
+                        }
+                        // Resolve only the first qualifier lexically. Every
+                        // later qualifier must belong to the selected scope.
+                        let Some(roots) = self.names.get(word(pos)) else {
+                            continue;
+                        };
+                        let mut owner = self.visible(
+                            word(pos),
+                            roots
+                                .iter()
+                                .copied()
+                                .filter(|s| matches!(s.kind.as_str(), "package" | "class")),
+                            file,
+                            &scopes,
+                            &owners,
+                            true,
+                        );
+                        while owner.is_some() && pos < i.saturating_sub(3) {
+                            pos += 2;
+                            owner =
+                                owner.and_then(|parent| {
+                                    unique(self.names.get(word(pos))?.iter().copied().filter(|s| {
+                                        s.kind == "class" && self.parent(s) == parent.id
+                                    }))
+                                });
+                        }
+                        owner.map(|s| s.id.as_str())
+                    }
+                    (".", "this") => owners
+                        .iter()
+                        .rev()
+                        .find(|s| s.kind == "class")
+                        .map(|s| s.id.as_str())
+                        .or_else(|| (!self.parent(owner).is_empty()).then_some(self.parent(owner))),
+                    _ => scopes
+                        .iter()
+                        .rev()
+                        .find_map(|scope| scope.instances.get(before).copied()),
+                };
+                receiver.and_then(|id| unique(matches().filter(|s| self.parent(s) == id)))
+            } else {
+                self.visible(name, matches(), file, &scopes, &owners, extends)
+            };
+            if let Some(target) = target.filter(|s| !extends || s.id != owner.id) {
+                if extends {
+                    edge(
+                        "EXTENDS",
+                        &target.id,
+                        "symbol",
+                        "SystemVerilog class extends clause",
+                    );
+                } else {
+                    edge(
+                        "CALLS",
+                        &target.id,
+                        "symbol",
+                        "HDL function or task invocation",
+                    );
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    let files = inv
+        .files
+        .iter()
+        .filter(|f| !f.skip && matches!(f.language.as_str(), "Verilog" | "SystemVerilog"));
+    let mut index = Index {
+        files: HashMap::new(),
+        names: HashMap::new(),
+        parents: HashMap::new(),
+    };
+    for f in files.clone() {
+        index.files.insert(&f.path, f);
+        for s in &f.symbols {
+            index.names.entry(&s.name).or_default().push(s);
+        }
+    }
+    for f in files.clone() {
+        index.bind_externs(f);
+    }
+    for f in files {
+        index.scan(f, emit);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bare_task_after_statement_or_timing_control() {
+        for control in [
+            "initial #5",
+            "initial #(5)",
+            "initial #DELAY",
+            "initial @changed",
+            "initial @(posedge clock)",
+            "initial @*",
+            "always",
+            "always_comb",
+            "always_latch",
+            "final",
+            "initial forever",
+            "initial fork",
+            "initial fork : group",
+        ] {
+            let close = if control.contains("fork") { "join" } else { "" };
+            let src = format!("module board; task tick; endtask {control} tick; {close} endmodule");
+            let mut inv = Inventory {
+                key: "fixture".into(),
+                full: true,
+                files: vec![File {
+                    id: "board.sv".into(),
+                    path: "board.sv".into(),
+                    language: "SystemVerilog".into(),
+                    content: src.into_bytes(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let symbols = &inv.files[0].symbols;
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((r.from_id, r.to_id))
+                }
+            });
+            assert_eq!(
+                calls,
+                [(symbols[0].id.clone(), symbols[1].id.clone())],
+                "{control}"
+            );
+        }
+    }
+
+    #[test]
+    fn case_items_call_bare_tasks_but_conditional_values_do_not() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: "control.sv".into(),
+                id: "control.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"module board;
+                    task tick; endtask
+                    task fallback; endtask
+                    task other; endtask
+                    initial case (1)
+                        1: tick;
+                        2: result = cond ? x : other;
+                        3: result = cond ? v[1:0] : other;
+                        4: result = cond ? {v[3:2], v[1:0]} : other;
+                        5: result = cond ? (sel ? x : v[3:2]) : other;
+                        6: result = cond ? '{default:0} : other;
+                        default: fallback;
+                    endcase
+                    initial casez (bits)
+                        default tick;
+                    endcase
+                endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols = &inv.files[0].symbols;
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                assert_eq!(r.from_id, symbols[0].id);
+                calls.push(r.to_id);
+            }
+        });
+        assert_eq!(
+            calls,
+            [
+                symbols[1].id.clone(),
+                symbols[2].id.clone(),
+                symbols[1].id.clone()
+            ]
+        );
+    }
+
+    #[test]
+    fn header_defaults_resolve_calls_without_calling_declarations() {
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![File {
+                    path: "defaults.sv".into(),
+                    id: "defaults.sv".into(),
+                    language: "SystemVerilog".into(),
+                    content: b"package p;
+                        function int width(); return 8; endfunction
+                        function int sum(int x, int y); return x+y; endfunction
+                    endpackage
+                    module top #(parameter N = p::width()) ();
+                        task drive(input int n = p::sum(1, p::width())); endtask
+                    endmodule
+                    module second #(parameter N = p::sum(1, p::width()), parameter M = p::width()) (); endmodule"
+                        .to_vec(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let names: HashMap<_, _> = inv.files[0]
+                .symbols
+                .iter()
+                .map(|s| (&s.id, s.qualified_name.as_str()))
+                .collect();
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((names[&r.from_id], names[&r.to_id]));
+                }
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("top", "p.width"),
+                    ("top.drive", "p.sum"),
+                    ("top.drive", "p.width"),
+                    ("second", "p.sum"),
+                    ("second", "p.width"),
+                    ("second", "p.width"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn recursive_calls_are_not_declaration_headers() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: "defs.sv".into(),
+                id: "defs.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"module m;
+                    function automatic int fact(int n);
+                        return n > 1 ? n * fact(n-1) : 1;
+                    endfunction
+                    task automatic visit; if (more) visit; endtask
+                    task automatic other(); other(); endtask
+                    task idle(); endtask
+                endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                assert_eq!(r.from_id, r.to_id);
+                calls.push(r.evidence[0].start_line);
+            }
+        });
+        assert_eq!(calls, [3, 5, 6]);
+    }
+
+    #[test]
+    fn package_imports_keep_ports_and_qualified_class_calls() {
+        let header =
+            "module board import pkg::*; import other::C; #(parameter N=4) (input logic clk)";
+        let src = format!("package pkg; class C; static function int make(); return 0; endfunction endclass endpackage
+package other; class C; static function int make(); return 1; endfunction endclass endpackage
+{header}; initial pkg::C::make(); initial unknown::C::make(); endmodule");
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "scope.sv".into(),
+                path: "scope.sv".into(),
+                language: "SystemVerilog".into(),
+                content: src.into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(inv.files[0].symbols.last().unwrap().signature, header);
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push(r.to_id);
+            }
+        });
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(calls[0].ends_with("pkg.C.make"), "{calls:?}");
+    }
+
+    #[test]
+    fn class_qualifiers_follow_lexical_imports_before_global_names() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, src) in [
+            ("p.sv", "package p;
+                class C;
+                    static function void run(); endfunction
+                    class Inner; static task tick; endtask endclass
+                endclass
+                class D; static task ping; endtask endclass
+            endpackage"),
+            ("q.sv", "package q; class C; static function void run(); endfunction endclass endpackage"),
+            ("board.sv", "
+                class C; static function void run(); endfunction endclass
+                module board; import p::C; initial C::run(); initial C::Inner::tick;
+                    class Derived extends C::Inner; endclass
+                    class Qualified extends p::C::Inner; endclass
+                endmodule
+                module wildcard; import p::*; initial C::run(); initial D::ping(); endmodule
+                module preferred; import q::*, p::C; initial C::run(); initial q::C::run(); endmodule
+                module nested; import p::*; class C; static task run; endtask endclass initial C::run(); endmodule
+                module ambiguous; import p::*, q::*; initial C::run(); endmodule
+                module missing; import absent::C; initial C::run(); endmodule
+                module conflict; import p::C, q::C; initial C::run(); endmodule
+                module sibling; initial C::run(); endmodule
+            "),
+        ] {
+            inv.files.push(File {
+                id: path.into(), path: path.into(), language: "SystemVerilog".into(),
+                content: src.as_bytes().to_vec(), ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            let mut bases = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((names[&r.from_id], names[&r.to_id]));
+                } else if r.kind == "EXTENDS" {
+                    bases.push((names[&r.from_id], names[&r.to_id]));
+                }
+            });
+            assert_eq!(
+                bases,
+                [
+                    ("board.Derived", "p.C.Inner"),
+                    ("board.Qualified", "p.C.Inner")
+                ]
+            );
+            assert_eq!(
+                calls,
+                [
+                    ("board", "p.C.run"),
+                    ("board", "p.C.Inner.tick"),
+                    ("wildcard", "p.C.run"),
+                    ("wildcard", "p.D.ping"),
+                    ("preferred", "p.C.run"),
+                    ("preferred", "q.C.run"),
+                    ("nested", "nested.C.run"),
+                    ("sibling", "C.run"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn instance_names_are_declarations_but_port_expressions_still_call_functions() {
+        let mut inv = Inventory {
+            files: vec![File {
+                path: "board.sv".into(),
+                id: "board.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"package lib;
+                    task start; endtask
+                    function int stop(); return 0; endfunction
+                    function int seed(); return 1; endfunction
+                    function int wrap(int n); return n; endfunction
+                endpackage
+                module Child #(parameter N=1)(input int x); task tick; endtask endmodule
+                module Board;
+                    import lib::*;
+                    Child #(.N(seed())) start(.x(wrap(seed()))), stop(seed());
+                    initial start.tick();
+                    initial lib::start();
+                endmodule
+                module Control; import lib::*; initial start(); endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            let mut constructs = Vec::new();
+            resolve(&inv, &mut |r| match r.kind.as_str() {
+                "CALLS" => calls.push((names[&r.from_id], names[&r.to_id])),
+                "CONSTRUCTS" => constructs.push((names[&r.from_id], names[&r.to_id])),
+                _ => {}
+            });
+            assert_eq!(constructs, [("Board", "Child")]);
+            assert_eq!(
+                calls,
+                [
+                    ("Board", "lib.seed"),
+                    ("Board", "lib.wrap"),
+                    ("Board", "lib.seed"),
+                    ("Board", "lib.seed"),
+                    ("Board", "Child.tick"),
+                    ("Board", "lib.start"),
+                    ("Control", "lib.start"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn hierarchical_calls_do_not_use_a_local_suffix() {
+        let src = "module local_unit; task tick(); endtask endmodule
+module child; task tick(); endtask endmodule
+module container; child b(); endmodule
+module board; local_unit b(); container a(); initial a.b.tick(); initial a.b.tick; endmodule
+module direct; local_unit b(); initial b.tick(); endmodule";
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "instances.sv".into(),
+                path: "instances.sv".into(),
+                language: "SystemVerilog".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push((r.from_id, r.to_id));
+            }
+        });
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(
+            calls[0].0.ends_with(":direct") && calls[0].1.contains("local_unit"),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn escaped_names_and_forward_instance_calls() {
+        for body in [
+            r"initial u.\tick.now (); \foo.bar u();",
+            r"\foo.bar u(); initial u.\tick.now ();",
+        ] {
+            let src = format!(
+                r"module \foo.bar ; task \tick.now (); endtask endmodule
+module board; {body} endmodule
+interface bus; initial u.\tick.now (); \foo.bar u(); endinterface
+module unrelated; initial u.\tick.now (); endmodule"
+            );
+            let mut inv = Inventory {
+                key: "fixture".into(),
+                full: true,
+                files: vec![File {
+                    id: "chip.sv".into(),
+                    path: "chip.sv".into(),
+                    language: "SystemVerilog".into(),
+                    content: src.into_bytes(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let symbols = &inv.files[0].symbols;
+            assert_eq!(symbols[0].name, r"\foo.bar");
+            assert_eq!(symbols[1].name, r"\tick.now");
+            assert_eq!(symbols[1].container_id, symbols[0].id);
+            let mut edges = Vec::new();
+            resolve(&inv, &mut |r| edges.push((r.from_id, r.kind, r.to_id)));
+            assert_eq!(edges.len(), 4, "{edges:?}");
+            for owner in &symbols[2..=3] {
+                for (kind, index) in [("CONSTRUCTS", 0), ("CALLS", 1)] {
+                    assert!(
+                        edges.contains(&(owner.id.clone(), kind.into(), symbols[index].id.clone())),
+                        "{edges:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn extern_methods_in_an_included_class_resolve_without_rekeying() {
+        for include in [true, false] {
+            let mut inv = Inventory {
+                full: true,
+                ..Default::default()
+            };
+            let header = if include { "`include \"c.svh\"\n" } else { "" };
+            for (path,src) in [
+                ("hdl/c.svh","class C; extern static function int f(); extern static task g(); endclass".to_string()),
+                ("hdl/main.sv",format!("{header}function int C::f(); g(); return 0; endfunction\ntask C::g(); endtask\nmodule top; initial C::f(); endmodule")),
+            ] {
+                inv.files.push(File{path:path.into(),id:path.into(),language:"SystemVerilog".into(),content:src.into_bytes(),..Default::default()});
+            }
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((r.from_id, r.to_id));
+                }
+            });
+            if include {
+                let defs = &inv.files[1].symbols;
+                assert_eq!(
+                    calls,
+                    [
+                        (defs[0].id.clone(), defs[1].id.clone()),
+                        (defs[2].id.clone(), defs[0].id.clone())
+                    ]
+                );
+            } else {
+                assert!(calls.is_empty(), "{calls:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn out_of_class_definitions_have_a_class_owner() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: "defs.sv".into(),
+                id: "defs.sv".into(),
+                language: "SystemVerilog".into(),
+                content: br#"class C;
+  extern static function int f();
+  extern static task g();
+endclass
+task g(); endtask
+function int C::f(); g(); return 1; endfunction
+task C::g(); endtask
+module top; initial begin C::f(); C::g(); end endmodule"#
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty());
+        let symbols = &inv.files[0].symbols;
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push(r.to_id)
+            }
+        });
+        assert_eq!(calls.len(), 3, "prototype calls: {calls:?}");
+        let method = symbols.iter().find(|s| s.qualified_name == "C.g").unwrap();
+        assert_eq!(
+            calls.iter().filter(|id| **id == method.id).count(),
+            2,
+            "{calls:?}"
+        );
+        for method in ["C.f", "C.g"] {
+            let s = symbols.iter().find(|s| s.qualified_name == method).unwrap();
+            assert_eq!(s.container_id, symbols[0].id);
+            assert!(calls.contains(&s.id), "{calls:?}");
+        }
+    }
+
+    #[test]
+    fn procedural_imports_follow_block_boundaries_and_source_order() {
+        let mut inv = Inventory {
+            files: vec![File {
+                path: "blocks.sv".into(),
+                id: "blocks.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"package p; function int tick(); return 1; endfunction endpackage
+                    package q; function int tick(); return 2; endfunction endpackage
+                    module board import q::*; ();
+                        initial begin : outer_block
+                            int first = tick();
+                            import p::tick;
+                            tick();
+                            begin import q::*; tick(); end
+                            tick();
+                        end : outer_block
+                        initial begin tick(); end
+                        initial begin
+                            fork : group
+                                import p::tick;
+                                begin tick(); end
+                                fork import q::tick; tick(); join_any
+                                tick();
+                            join : group
+                            tick();
+                            fork import p::*; tick(); join_none
+                            tick();
+                        end
+                        initial begin
+                            import p::tick;
+                            wait fork;
+                            disable fork;
+                            tick();
+                        end
+                        initial begin import missing::tick; tick(); end
+                        initial begin import p::*, q::*; tick(); end
+                        initial tick();
+                        task work;
+                            import p::tick;
+                            begin import q::tick; tick(); end
+                            tick();
+                        endtask
+                        initial tick();
+                    endmodule
+                    module sibling;
+                        initial begin import p::tick; tick(); end
+                        initial tick();
+                    endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((names[&r.from_id], names[&r.to_id]));
+                }
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("board", "q.tick"),
+                    ("board", "p.tick"),
+                    ("board", "q.tick"),
+                    ("board", "p.tick"),
+                    ("board", "q.tick"),
+                    ("board", "p.tick"),
+                    ("board", "q.tick"),
+                    ("board", "p.tick"),
+                    ("board", "q.tick"),
+                    ("board", "p.tick"),
+                    ("board", "q.tick"),
+                    ("board", "p.tick"),
+                    ("board", "q.tick"),
+                    ("board.work", "q.tick"),
+                    ("board.work", "p.tick"),
+                    ("board", "q.tick"),
+                    ("sibling", "p.tick"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_nested_imports_share_one_lookup_entry() {
+        let mut scope = Scope::default();
+        let key = Import::Explicit("tick");
+        scope.bind(key, Some("outer"));
+        for depth in 1..=4096 {
+            scope.blocks.push((Block::Begin, scope.undo.len()));
+            scope.bind(key, Some("inner"));
+            scope.bind(key, Some("inner"));
+            assert_eq!(scope.imports.len(), 1);
+            assert_eq!(scope.undo.len(), depth);
+        }
+        assert_eq!(scope.imports[&key].package, Some("inner"));
+        for _ in 0..4096 {
+            scope.close_block(Block::Begin);
+        }
+        assert!(scope.undo.is_empty());
+        assert_eq!(scope.imports[&key].package, Some("outer"));
+    }
+
+    #[test]
+    fn deep_blocks_keep_imports_and_recover_outer_visibility() {
+        let src = format!(
+            "package p; task tick; endtask endpackage
+             package q; task tick; endtask endpackage
+             module board; import q::*;
+                initial {} import p::tick;
+                    begin import q::tick; begin tick(); end tick(); end
+                    tick();
+                {}
+                initial tick();
+             endmodule",
+            "begin ".repeat(128),
+            "end ".repeat(128),
+        );
+        let mut inv = Inventory {
+            files: vec![File {
+                path: "deep.sv".into(),
+                id: "deep.sv".into(),
+                language: "SystemVerilog".into(),
+                content: src.into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        let mut edges = Vec::new();
+        resolve(&inv, &mut |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "IMPORTS") {
+                assert_eq!(names[&r.from_id], "board");
+                edges.push(names[&r.to_id]);
+            }
+        });
+        assert_eq!(
+            edges,
+            ["q", "p", "q", "q.tick", "q.tick", "p.tick", "q.tick"]
+        );
+    }
+
+    #[test]
+    fn package_visibility_and_shadowing() {
+        let mut inv = Inventory {
+            key: "fixture".into(),
+            full: true,
+            ..Default::default()
+        };
+        for (path, src) in [
+            ("a.sv", "package a; task tick; endtask endpackage"),
+            ("b.sv", "package b; task tick; endtask endpackage"),
+            (
+                "chip.sv",
+                r#"
+                module scoped; import a::tick; initial tick; endmodule
+                module local_task; import a::*; task tick; endtask initial tick(); endmodule
+                module neither; initial tick(); endmodule
+                module both; import a::*, b::*; initial tick(); endmodule
+                module preferred; import b::*, a::tick; initial tick(); endmodule
+                module scoped_call; initial b::tick(); endmodule
+                module masked; import a::*; initial $display("tick()"); /* tick(); */ endmodule
+                "#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                id: path.into(),
+                language: "SystemVerilog".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push((names[&r.from_id], names[&r.to_id]))
+            }
+        });
+        assert_eq!(
+            calls,
+            [
+                ("scoped", "a.tick"),
+                ("local_task", "local_task.tick"),
+                ("preferred", "a.tick"),
+                ("scoped_call", "b.tick")
+            ]
+        );
+    }
+}

@@ -1,0 +1,345 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
+)
+
+func impactEdge(from, to, kind string) sem.RelationRecord {
+	return sem.RelationRecord{FromID: from, ToID: to, Type: kind, Resolution: "exact", Confidence: 1,
+		Evidence: []sem.Evidence{{Kind: "site", FilePath: from + ".go", StartLine: 3, EndLine: 5}}}
+}
+
+func impactGraph(edges ...sem.RelationRecord) sem.ProviderSnapshot {
+	s := sem.ProviderSnapshot{Relations: edges}
+	seen := map[string]bool{}
+	for _, edge := range edges {
+		for _, id := range []string{edge.FromID, edge.ToID} {
+			if !seen[id] {
+				s.Symbols = append(s.Symbols, sem.SymbolRecord{ID: id, Name: id, QualifiedName: id, FilePath: id + ".go", Kind: "function", StartLine: 2})
+				seen[id] = true
+			}
+		}
+	}
+	return s
+}
+
+func impactWalk(t *testing.T, s sem.ProviderSnapshot, args ...string) impactResponse {
+	t.Helper()
+	f, err := parseImpactFlags(append([]string{"--symbol", "Root", "--depth", "all"}, args...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := buildImpactAnalysis(t.Context(), s, f, nil)
+	if err != nil || response.Traversal == nil {
+		t.Fatalf("impact: %v, %#v", err, response)
+	}
+	return response
+}
+
+func TestImpactPathsFourCallsAndCycle(t *testing.T) {
+	s := impactGraph(impactEdge("B", "Root", "CALLS"), impactEdge("C", "B", "CALLS"), impactEdge("D", "C", "CALLS"),
+		impactEdge("E", "D", "CALLS"), impactEdge("Root", "E", "CALLS"), impactEdge("TestE", "E", "TESTS"))
+	shallow := impactWalk(t, s, "--depth", "3").Traversal
+	if len(shallow.Results) != 3 || len(shallow.CoveringTests) != 0 || !shallow.DepthReached || shallow.Truncated || shallow.CountsLowerBounds || len(shallow.StopReasons) != 0 {
+		t.Fatalf("depth: %+v", shallow)
+	}
+	response := impactWalk(t, s)
+	r := response.Traversal
+	if r.Truncated || r.VisitedNodes != 6 || len(r.Results) != 4 || len(r.CoveringTests) != 1 {
+		t.Fatalf("closure: %+v", r)
+	}
+	path := r.CoveringTests[0].Paths[0]
+	if len(path.Steps) != 5 {
+		t.Fatalf("path: %+v", path)
+	}
+	for i, step := range path.Steps {
+		edge := s.Relations[[]int{0, 1, 2, 3, 5}[i]]
+		if step.FromID != edge.FromID || step.ToID != edge.ToID || step.Relation != edge.Type || step.Direction != "in" || step.Resolution != "exact" || step.Confidence != edge.Confidence || !slices.Equal(step.Evidence, edge.Evidence) {
+			t.Fatalf("step %d: %+v", i, step)
+		}
+	}
+	if got := string(boundedImpactText(response, 4096)); !strings.Contains(got, "Covering tests (1)") || !strings.Contains(got, "TestE (TestE.go:2) -TESTS-> E -CALLS-> D -CALLS-> C -CALLS-> B -CALLS-> Root") {
+		t.Fatal(got)
+	}
+}
+
+func TestImpactPathsDiamondRenderSitesAndShuffle(t *testing.T) {
+	// Two inferred targets for the same call, then a diamond through
+	// component callers. The other possible target is not a caller.
+	inferred := impactEdge("B", "Root", "CALLS")
+	inferred.Confidence, inferred.Resolution = .55, "type_inferred"
+	candidate := inferred
+	candidate.ToID = "OtherTarget"
+	render := impactEdge("Page", "B", "CALLS")
+	render.Evidence = []sem.Evidence{{Kind: "jsx", FilePath: "ui.tsx", StartLine: 7}, {Kind: "jsx", FilePath: "ui.tsx", StartLine: 4}}
+	second := render
+	second.Evidence = []sem.Evidence{{Kind: "vue", FilePath: "ui.vue", StartLine: 21}}
+	s := impactGraph(inferred, candidate, impactEdge("C", "Root", "CALLS"), render, second, second,
+		impactEdge("Page", "C", "CALLS"), impactEdge("TestPage", "Page", "TESTS"))
+	want := impactWalk(t, s)
+	r := want.Traversal
+	if len(r.Results) != 3 || r.Results[2].Endpoint.ID != "Page" || len(r.Results[2].Paths) != 3 || len(r.CoveringTests) != 1 || r.Truncated {
+		t.Fatalf("diamond: %+v", r)
+	}
+	path := r.Results[2].Paths[0]
+	if path.WeakestConfidence != .55 || path.Steps[0].Resolution != "type_inferred" || path.Steps[1].Evidence[0].StartLine != 4 || render.Evidence[0].StartLine != 7 {
+		t.Fatalf("lost inference or changed input: %+v", path)
+	}
+	rng := rand.New(rand.NewPCG(48, 16))
+	for range 20 {
+		rng.Shuffle(len(s.Relations), func(i, j int) { s.Relations[i], s.Relations[j] = s.Relations[j], s.Relations[i] })
+		rng.Shuffle(len(s.Symbols), func(i, j int) { s.Symbols[i], s.Symbols[j] = s.Symbols[j], s.Symbols[i] })
+		if got := impactWalk(t, s); !reflect.DeepEqual(got, want) {
+			t.Fatalf("shuffle changed output: %+v", got)
+		}
+	}
+}
+
+func TestImpactPathsPolicyAndTestOnlyRoutes(t *testing.T) {
+	for _, relation := range []string{"CONTAINS", "FILE_CHANGES_WITH", "SIMILAR_TO", "DATA_FLOWS", "IMPORTS"} {
+		s := impactGraph(impactEdge("Bridge", "Root", relation), impactEdge("Unrelated", "Bridge", "CALLS"))
+		response := impactWalk(t, s)
+		if response.Traversal.VisitedNodes != 1 || !strings.Contains(string(boundedImpactText(response, 4096)), "Verify changes") {
+			t.Fatalf("%s: %+v", relation, response)
+		}
+	}
+	for _, relation := range []string{"CONSTRUCTS", "ASYNC_CALLS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"} {
+		s := impactGraph(impactEdge("Bridge", "Root", relation), impactEdge("TestCase", "Bridge", "TESTS"), impactEdge("TestCase", "Bridge", "CALLS"),
+			impactEdge("Unrelated", "TestCase", "CALLS"), impactEdge("TestFallback_test", "Bridge", "CALLS"), impactEdge("Leak", "TestFallback_test", "CALLS"))
+		r := impactWalk(t, s).Traversal
+		if len(r.Results) != 1 || len(r.CoveringTests) != 2 || len(r.CoveringTests[0].Paths) != 2 || r.Truncated {
+			t.Fatalf("%s: %+v", relation, r)
+		}
+		if got := impactWalk(t, s, "--exclude-tests").Traversal; got.VisitedNodes != 2 || len(got.CoveringTests) != 0 {
+			t.Fatalf("%s leaked tests: %+v", relation, got)
+		}
+	}
+}
+
+func TestImpactPathsHubBudgets(t *testing.T) {
+	var edges []sem.RelationRecord
+	for i := range 60 {
+		edges = append(edges, impactEdge(fmt.Sprintf("user%02d", i), "Root", "CALLS"))
+	}
+	s := impactGraph(edges...)
+	for _, tt := range []struct{ flag, reason string }{{"--max-nodes", "node_bound"}, {"--max-edges", "edge_bound"}, {"--max-paths", "path_bound"}, {"--max-path-steps", "path_step_bound"}} {
+		t.Run(tt.flag, func(t *testing.T) {
+			response := impactWalk(t, s, tt.flag, "4")
+			r := response.Traversal
+			if !r.Truncated || !r.CountsLowerBounds || !slices.Equal(r.StopReasons, []string{tt.reason}) || r.VisitedNodes > r.Limits.MaxNodes || r.ExaminedEdges > r.Limits.MaxEdges || r.RetainedPaths > r.Limits.MaxPaths || r.RetainedSteps > r.Limits.MaxSteps {
+				t.Fatalf("budget: %+v", r)
+			}
+			if text := string(boundedImpactText(response, 200)); !strings.Contains(text, tt.reason) || !strings.Contains(text, "lower bounds") {
+				t.Fatal(text)
+			}
+			slices.Reverse(s.Relations)
+			if got := impactWalk(t, s, tt.flag, "4"); !reflect.DeepEqual(response, got) {
+				t.Fatalf("budget varied with order: %+v", got.Traversal)
+			}
+		})
+	}
+	if got := impactWalk(t, s, "--max-paths", "60").Traversal; got.Truncated || got.RetainedPaths != 60 {
+		t.Fatalf("false stop at exact bound: %+v", got)
+	}
+}
+
+func TestImpactPathsParsingAndCancellation(t *testing.T) {
+	for _, args := range [][]string{{"--depth", "0"}, {"--depth", "-4"}, {"--depth", "unlimited"}, {"--depth"}, {"--max-nodes", "3"}, {"--depth", "all", "--max-paths", "0"}} {
+		if _, err := parseImpactFlags(append([]string{"--symbol", "Root"}, args...)); err == nil {
+			t.Fatalf("accepted %q", args)
+		}
+	}
+	s := impactGraph(impactEdge("B", "Root", "CALLS"))
+	f, err := parseImpactFlags([]string{"--symbol", "Root", "--depth", strconv.Itoa(int(^uint(0) >> 1))})
+	if err != nil || len(impactLookupFocus(f, ".").focus.Hops) > 0 {
+		t.Fatalf("large depth: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := buildImpactAnalysis(ctx, s, f, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel: %v", err)
+	}
+}
+
+func impactPathRepo(t *testing.T) string {
+	t.Helper()
+	repo := engineFixtureRepo(t)
+	write(t, repo, "chain.go", "package sample\nfunc Middle() { Caller() }\nfunc Handler() { Middle() }\nfunc Route() { Handler() }\n")
+	write(t, repo, "chain_test.go", "package sample\nimport \"testing\"\nfunc TestRoute(t *testing.T) { Route() }\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-qm", "chain")
+	return repo
+}
+
+func TestImpactPathsCachedHead(t *testing.T) {
+	repo := impactPathRepo(t)
+	dir := t.TempDir()
+	for _, depth := range []string{"2", "all", "4"} {
+		var out bytes.Buffer
+		err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo, PluginDataDir: dir}, Version: "impact-test", Stdout: &out}, []string{"impact", "--symbol", "Callee", "--depth", depth, "--head", "--format", "json", "--cache-dir", dir})
+		var got impactResponse
+		if err != nil || json.Unmarshal(out.Bytes(), &got) != nil {
+			t.Fatalf("depth %s: %v, %s", depth, err, out.String())
+		}
+		switch depth {
+		case "2":
+			if got.Traversal != nil || got.Callers.Total != 2 {
+				t.Fatal(out.String())
+			}
+		case "all":
+			if !got.IndexCacheHit || got.Traversal == nil || len(got.Traversal.CoveringTests) != 1 || got.Traversal.CoveringTests[0].Endpoint.Name != "TestRoute" {
+				t.Fatal(out.String())
+			}
+		case "4":
+			if got.Traversal == nil || len(got.Traversal.Results) != 4 || len(got.Traversal.CoveringTests) != 0 {
+				t.Fatal(out.String())
+			}
+		}
+	}
+}
+
+func TestDefaultImpactPathBudgets(t *testing.T) {
+	repo := impactPathRepo(t)
+	for _, flags := range [][]string{nil, {"--max-nodes", "2"}, {"--max-edges", "2"}, {"--max-paths", "2"}, {"--max-path-steps", "2"}} {
+		args := append([]string{"impact", "--symbol", "Callee", "--depth", "all", "--format", "json", "--no-cache"}, flags...)
+		out, diag, err := runEngineCommand(t, repo, "", args)
+		var got impactResponse
+		if err != nil || json.Unmarshal(out, &got) != nil || got.Traversal == nil {
+			t.Fatalf("%v, %s %s", err, diag, out)
+		}
+		limited := len(flags) > 0
+		if got.Traversal.Truncated != limited || got.Traversal.CountsLowerBounds != limited {
+			t.Fatalf("flags %v: %+v", flags, got.Traversal)
+		}
+	}
+}
+
+func TestImpactPathsTestHelperAndOverview(t *testing.T) {
+	s := impactGraph(impactEdge("Setup", "Root", "CALLS"), impactEdge("TestConsumer", "Setup", "CALLS"), impactEdge("TestSuite", "Setup", "TESTS"), impactEdge("TestCaller", "TestSuite", "CALLS"), impactEdge("Root", "Data", "DATA_FLOWS"), impactEdge("Typed", "Root", "USES_TYPE"))
+	for i := range s.Symbols {
+		if s.Symbols[i].ID == "Setup" || strings.HasPrefix(s.Symbols[i].ID, "Test") {
+			s.Symbols[i].FilePath = "helpers_test.go"
+		}
+	}
+	deep := impactWalk(t, s)
+	if len(deep.Traversal.CoveringTests) != 2 || len(deep.Traversal.Results) != 2 {
+		t.Fatalf("helper not expanded: %+v", deep.Traversal)
+	}
+	if r := impactWalk(t, s, "--exclude-tests").Traversal; len(r.CoveringTests) != 0 || len(r.Results) != 1 {
+		t.Fatalf("excluded helpers: %+v", r)
+	}
+	for _, focus := range []string{"Root", "Setup", "TestSuite"} {
+		f, err := parseImpactFlags([]string{"--symbol", focus, "--depth", "2"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		base, err := buildImpactAnalysis(t.Context(), s, f, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := impactWalk(t, s, "--symbol", focus)
+		if len(got.Traversal.CoveringTests) == 0 {
+			t.Errorf("%s lost test callers", focus)
+		}
+		if !reflect.DeepEqual(base.Callers, got.Callers) || !reflect.DeepEqual(base.Callees, got.Callees) || !reflect.DeepEqual(base.DataFlows, got.DataFlows) || !reflect.DeepEqual(base.CoChanges, got.CoChanges) || !reflect.DeepEqual(base.TypeConsumers, got.TypeConsumers) {
+			t.Errorf("%s overview changed", focus)
+		}
+	}
+}
+
+func TestImpactPathsFileTestsAreTerminal(t *testing.T) {
+	s := impactGraph(impactEdge("A", "Root", "CALLS"), impactEdge("Unrelated", "A", "IMPORTS"))
+	s.Files = []sem.FileRecord{{ID: "spec", Path: "inline.spec.ts", Language: "TypeScript"}}
+	s.Relations = append(s.Relations, impactEdge("spec", "A", "TESTS"), impactEdge("spec", "Root", "CALLS"), impactEdge("Unrelated", "spec", "CALLS"))
+	response := impactWalk(t, s)
+	r := response.Traversal
+	if len(r.Results) != 1 || len(r.CoveringTests) != 1 || r.CoveringTests[0].Endpoint.ID != "spec" || len(r.CoveringTests[0].Paths[0].Steps) != 2 {
+		t.Fatalf("expected only an explicit file test via A: %+v", r)
+	}
+	if text := string(boundedImpactText(response, 4096)); !strings.Contains(text, "inline.spec.ts) -TESTS-> A -CALLS-> Root") {
+		t.Fatal(text)
+	}
+	if got := impactWalk(t, s, "--exclude-tests").Traversal; len(got.CoveringTests) != 0 || got.VisitedNodes != 2 {
+		t.Fatalf("excluded file: %+v", got)
+	}
+}
+
+func TestImpactPathsInlineSpec(t *testing.T) {
+	repo := engineFixtureRepo(t)
+	for _, name := range []string{"models.ts", "inline.spec.ts"} {
+		src, err := os.ReadFile("../sem/testdata/vue-specs/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, repo, name, string(src))
+	}
+	args := []string{"impact", "--symbol", "persist", "--depth", "all", "--format", "json", "--no-cache"}
+	out, diag, err := runEngineCommand(t, repo, "", args)
+	var got impactResponse
+	if err != nil || json.Unmarshal(out, &got) != nil || got.Traversal == nil || len(got.Traversal.CoveringTests) != 1 {
+		t.Fatalf("%v, %s %s", err, diag, out)
+	}
+	test := got.Traversal.CoveringTests[0]
+	step := test.Paths[0].Steps[0]
+	if test.Endpoint.Kind != "file" || test.Endpoint.FilePath != "inline.spec.ts" || step.Relation != "TESTS" || len(step.Evidence) == 0 || step.Evidence[0].StartLine != 3 {
+		t.Fatalf("%+v", test)
+	}
+}
+
+func TestImpactPathsIncompleteGraph(t *testing.T) {
+	s := impactGraph(impactEdge("A", "Root", "CALLS"), impactEdge("B", "Root", "CALLS"))
+	for i := range s.Symbols {
+		s.Symbols[i].Language = "Go"
+	}
+	baseline := impactWalk(t, s)
+	s.Header.Stats.CompletenessLevel = "degraded"
+	s.Files = []sem.FileRecord{{Path: "broken.py", Language: "Python"}, {Path: "broken.go", Language: "Go"}}
+	s.Header.PartialFailures = []sem.PartialFailure{{FilePath: "broken.py", Code: "E_PARSE_ERROR"}}
+	unrelated := impactWalk(t, s)
+	if unrelated.CompletenessScope.OtherFailures != 1 || !reflect.DeepEqual(unrelated.Traversal, baseline.Traversal) || unrelated.EvidenceState != baseline.EvidenceState {
+		t.Fatalf("unrelated failure changed traversal: %+v", unrelated.Traversal)
+	}
+	s.Header.PartialFailures = append(s.Header.PartialFailures, sem.PartialFailure{FilePath: "broken.go", Code: "E_PARSE_ERROR"})
+	response := impactWalk(t, s)
+	r := response.Traversal
+	if !r.IncompleteSourceGraph || !r.CountsLowerBounds || r.Truncated || len(r.StopReasons) != 0 || r.EvidenceState != sem.EvidenceRequiresVerification || len(r.Results) != 2 {
+		t.Fatalf("missing partial disclosure: %+v", r)
+	}
+	if text := string(boundedImpactText(response, 4096)); strings.Contains(text, "Stopped") || !strings.Contains(text, "lower bounds") {
+		t.Fatal(text)
+	}
+	limited := impactWalk(t, s, "--max-nodes", "2").Traversal
+	if !limited.IncompleteSourceGraph || !limited.Truncated || !slices.Equal(limited.StopReasons, []string{"node_bound"}) {
+		t.Fatalf("budget stops: %+v", limited)
+	}
+}
+
+func TestImpactPathsNamedTests(t *testing.T) {
+	for _, tc := range []struct {
+		path, name string
+		want       bool
+	}{
+		{"x_test.go", "TestPath", true}, {"x_test.go", "Testing", false}, {"x_test.go", "Testé", false},
+		{"x_test.go", "FuzzDecode", true}, {"x_test.go", "Example", true}, {"x_test.go", "ExampleClient_Open", true},
+		{"x_test.go", "BenchmarkLoad", true}, {"x_test.go", "Benchmarking", false},
+		{"tests/x.py", "test_read", true}, {"tests/x.py", "helper", false},
+		{"x.spec.js", "testChange", true}, {"x.spec.js", "change_test", true}, {"x.spec.js", "testingHelper", false},
+	} {
+		if got := namedImpactTest(sem.SymbolRecord{FilePath: tc.path, Name: tc.name, Kind: "function"}); got != tc.want {
+			t.Errorf("%s %s got %t, want %t", tc.path, tc.name, got, tc.want)
+		}
+	}
+}

@@ -22,7 +22,7 @@ func TestAlreadyCompleteSnippetGainsSignalWithoutChangingSource(t *testing.T) {
 		result.EndLine, result.SnippetEndLine = bounds[1], bounds[1]
 		result.Snippet = strings.Join(lines[bounds[0]-1:bounds[1]], "\n")
 		results := []SearchResult{result}
-		got, bodies := certifyAlreadyCompleteSearchResults(results, results, map[string]SymbolRecord{symbol.ID: symbol},
+		got, bodies := certifyAlreadyCompleteSearchResults(results, results, testSearchSymbolIndex(map[string]SymbolRecord{symbol.ID: symbol}),
 			enclosureTestReader(lines), serializedSearchResultBytes(results)+128, 0)
 		if bodies != 1 || !hasSearchSignal(got[0], searchCompleteSymbolSignal) {
 			t.Fatalf("bounds=%v: bodies=%d signals=%v", bounds, bodies, got[0].Signals)
@@ -57,7 +57,7 @@ func TestAlreadyCompleteCertificationDoesNotBuyMetadataWithSiblingSource(t *test
 		{"metadata and reserved blocks fit exactly", serializedSearchResultBytes(wantMarked) + 100, 100, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, bodies := certifyAlreadyCompleteSearchResults(results, results[:1], map[string]SymbolRecord{symbol.ID: symbol}, enclosureTestReader(lines), tc.budget, tc.reserved)
+			got, bodies := certifyAlreadyCompleteSearchResults(results, results[:1], testSearchSymbolIndex(map[string]SymbolRecord{symbol.ID: symbol}), enclosureTestReader(lines), tc.budget, tc.reserved)
 			want := results
 			if tc.marked {
 				want = wantMarked
@@ -108,7 +108,7 @@ func TestAlreadyCompleteCertificationRequiresVerifiedSource(t *testing.T) {
 			lines, symbol, result := alreadyCompleteTestSource()
 			tc.mutate(&symbol, &result, &lines)
 			results := []SearchResult{result}
-			got, _ := certifyAlreadyCompleteSearchResults(results, results, map[string]SymbolRecord{symbol.ID: symbol}, enclosureTestReader(lines), 10000, 0)
+			got, _ := certifyAlreadyCompleteSearchResults(results, results, testSearchSymbolIndex(map[string]SymbolRecord{symbol.ID: symbol}), enclosureTestReader(lines), 10000, 0)
 			if hasSearchSignal(got[0], searchCompleteSymbolSignal) {
 				t.Fatalf("unverified source certified: %+v", got[0])
 			}
@@ -123,11 +123,11 @@ func TestAlreadyCompleteCertificationPreservesIdentityEligibilityAfterRenumberin
 	// inherit its eligibility merely because it now occupies that array index.
 	results := []SearchResult{unknown, result}
 	results[1].Rank = 2
-	got, count := certifyAlreadyCompleteSearchResults(results, []SearchResult{result}, map[string]SymbolRecord{symbol.ID: symbol}, enclosureTestReader(lines), 10000, 0)
+	got, count := certifyAlreadyCompleteSearchResults(results, []SearchResult{result}, testSearchSymbolIndex(map[string]SymbolRecord{symbol.ID: symbol}), enclosureTestReader(lines), 10000, 0)
 	if count != 1 || !reflect.DeepEqual(got[0], unknown) || !hasSearchSignal(got[1], searchCompleteSymbolSignal) {
 		t.Fatalf("eligibility moved by index: %+v", got)
 	}
-	got, count = certifyAlreadyCompleteSearchResults(results, []SearchResult{unknown}, map[string]SymbolRecord{symbol.ID: symbol}, enclosureTestReader(lines), 10000, 0)
+	got, count = certifyAlreadyCompleteSearchResults(results, []SearchResult{unknown}, testSearchSymbolIndex(map[string]SymbolRecord{symbol.ID: symbol}), enclosureTestReader(lines), 10000, 0)
 	if count != 0 || !reflect.DeepEqual(got, results) {
 		t.Fatalf("an ineligible identity was certified: %+v", got)
 	}
@@ -141,7 +141,7 @@ func TestAlreadyCompleteCertificationDoesNotPromoteLocatorTails(t *testing.T) {
 	}
 	result.Rank = len(results)
 	results[len(results)-1] = result
-	got, count := certifyAlreadyCompleteSearchResults(results, []SearchResult{result}, map[string]SymbolRecord{symbol.ID: symbol}, enclosureTestReader(lines), 10000, 0)
+	got, count := certifyAlreadyCompleteSearchResults(results, []SearchResult{result}, testSearchSymbolIndex(map[string]SymbolRecord{symbol.ID: symbol}), enclosureTestReader(lines), 10000, 0)
 	if count != 0 || !reflect.DeepEqual(got, results) {
 		t.Fatalf("locator tail gained a body: %+v", got)
 	}
@@ -152,7 +152,7 @@ func TestAlreadyCompleteSingleLineRequiresAllSourceBytes(t *testing.T) {
 	symbol := SymbolRecord{ID: "one", FilePath: "one.go", Kind: "function", Name: "Answer", StartLine: 1, EndLine: 1}
 	for _, snippet := range []string{source, "func Answer() int"} {
 		result := SearchResult{Rank: 1, FilePath: symbol.FilePath, SymbolID: symbol.ID, SymbolName: symbol.Name, Kind: symbol.Kind, StartLine: 1, EndLine: 1, FocusLine: 1, SnippetStartLine: 1, SnippetEndLine: 1, Snippet: snippet}
-		got, count := certifyAlreadyCompleteSearchResults([]SearchResult{result}, []SearchResult{result}, map[string]SymbolRecord{symbol.ID: symbol}, func(string) (string, bool) { return source, true }, 10000, 0)
+		got, count := certifyAlreadyCompleteSearchResults([]SearchResult{result}, []SearchResult{result}, testSearchSymbolIndex(map[string]SymbolRecord{symbol.ID: symbol}), func(string) (string, bool) { return source, true }, 10000, 0)
 		if (count == 1) != (snippet == source) || hasSearchSignal(got[0], searchCompleteSymbolSignal) != (snippet == source) {
 			t.Fatalf("snippet=%q signals=%v count=%d", snippet, got[0].Signals, count)
 		}
@@ -162,7 +162,7 @@ func TestAlreadyCompleteSingleLineRequiresAllSourceBytes(t *testing.T) {
 func TestAlreadyCompleteCertificationRejectsMismatchedRecordIdentity(t *testing.T) {
 	lines, symbol, result := alreadyCompleteTestSource()
 	symbol.ID = "other"
-	got, count := certifyAlreadyCompleteSearchResults([]SearchResult{result}, []SearchResult{result}, map[string]SymbolRecord{result.SymbolID: symbol}, enclosureTestReader(lines), 10000, 0)
+	got, count := certifyAlreadyCompleteSearchResults([]SearchResult{result}, []SearchResult{result}, testSearchSymbolIndex(map[string]SymbolRecord{result.SymbolID: symbol}), enclosureTestReader(lines), 10000, 0)
 	if count != 0 || !reflect.DeepEqual(got, []SearchResult{result}) {
 		t.Fatalf("mismatched record identity certified: %+v", got)
 	}
@@ -179,7 +179,7 @@ func TestAlreadyCompleteCertificationPreservesEmptyResults(t *testing.T) {
 func TestAlreadyCompleteCertificationChecksTheFinalClippedSpan(t *testing.T) {
 	lines, symbol, original := alreadyCompleteTestSource()
 	clipped := tersifySearchResult(original, 1)
-	got, count := certifyAlreadyCompleteSearchResults([]SearchResult{clipped}, []SearchResult{original}, map[string]SymbolRecord{symbol.ID: symbol}, enclosureTestReader(lines), 10000, 0)
+	got, count := certifyAlreadyCompleteSearchResults([]SearchResult{clipped}, []SearchResult{original}, testSearchSymbolIndex(map[string]SymbolRecord{symbol.ID: symbol}), enclosureTestReader(lines), 10000, 0)
 	if count != 0 || !reflect.DeepEqual(got, []SearchResult{clipped}) {
 		t.Fatalf("old eligibility certified a clipped final body: %+v", got)
 	}

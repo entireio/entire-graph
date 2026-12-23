@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"testing"
 )
 
@@ -17,13 +16,15 @@ import (
 func relationFactsCorpus(t testing.TB) map[string]string {
 	t.Helper()
 	sources := map[string]string{}
-	specs := supportedLanguageSpecs()
 	for _, root := range []string{"testdata/langmatrix", "testdata/fixtures"} {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			if entry.IsDir() || !callExtractionLanguage(specs[strings.ToLower(filepath.Ext(path))].language) {
+			// Honor compound suffixes such as .blade.php before deciding
+			// whether the generic call scanner handles this fixture.
+			spec, ok := languageForPath(path)
+			if entry.IsDir() || !ok || !callExtractionLanguage(spec.language) {
 				return nil
 			}
 			content, err := os.ReadFile(path)
@@ -117,7 +118,7 @@ func TestRelationFactsAllLanguageRelationsMatchReference(t *testing.T) {
 					}
 					var output bytes.Buffer
 					encoder := json.NewEncoder(&output)
-					forEachRelation(t.Context(), "test", snapshot.Files, records, read, nil, spec, workers, nil, func(record RelationRecord) {
+					if err := forEachRelation(t.Context(), "test", snapshot.Files, records, read, nil, spec, workers, nil, func(record RelationRecord) {
 						if err := encoder.Encode(record); err != nil {
 							t.Error(err)
 						}
@@ -125,7 +126,9 @@ func TestRelationFactsAllLanguageRelationsMatchReference(t *testing.T) {
 						if err := encoder.Encode(failure); err != nil {
 							t.Error(err)
 						}
-					})
+					}); err != nil {
+						t.Fatal(err)
+					}
 					if reference == nil {
 						reference = append([]byte(nil), output.Bytes()...)
 						if len(reference) == 0 {

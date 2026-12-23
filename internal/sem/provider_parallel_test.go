@@ -31,7 +31,7 @@ func UseThing() string { return NewThing("ok").Value }
 	writeFile(t, repo, "broken.go", "package sample\nfunc Broken( {\n")
 	writeFile(t, repo, "odd dir/雪 test.py", "def unusual_name(value):\n    return value\n")
 	writeFile(t, repo, "big.ts", "export function huge() { return 1 }\n"+string(bytes.Repeat([]byte("// generated payload\n"), 80)))
-	writeFile(t, repo, "unsupported.f90", "subroutine unsupported\nend subroutine unsupported\n")
+	writeFile(t, repo, "unsupported.for", "subroutine unsupported\nend subroutine unsupported\n")
 	return repo
 }
 
@@ -412,5 +412,16 @@ func BenchmarkStreamSnapshotWorkerCounts(b *testing.B) {
 			b.ReportMetric(float64(summary.Stats.Symbols), "symbols/op")
 			b.ReportMetric(float64(summary.Stats.Relations), "relations/op")
 		})
+	}
+}
+
+func TestProviderWorkersForBudget(t *testing.T) {
+	for _, tc := range []struct {
+		growth int64
+		want   int
+	}{{0, 8}, {1, 1}, {12 * defaultMaxParseBytes, 3}, {32 * defaultMaxParseBytes, 8}, {1 << 50, 8}} {
+		if got := providerWorkersForBudget(8, defaultMaxParseBytes, tc.growth); got != tc.want {
+			t.Fatalf("growth %d: got %d workers, want %d", tc.growth, got, tc.want)
+		}
 	}
 }

@@ -323,7 +323,7 @@ func (entry cacheEntry) writeValue(temporaryPrefix string, value any, withDigest
 	}
 	buffered := bufio.NewWriterSize(destination, 1<<16)
 	writer := gzip.NewWriter(buffered)
-	if err := encodeCacheValue(writer, value); err != nil {
+	if err := encodePersistedCacheValue(writer, value); err != nil {
 		_ = writer.Close()
 		_ = temporary.Close()
 		return cacheDigest{}, err

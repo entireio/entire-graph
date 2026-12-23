@@ -1,124 +1,91 @@
 ---
 name: stats
 description: >
-  Report how much this repo's coding-agent sessions used the entire-graph code graph
-  versus grep/read exploration, and the estimated tokens that saved. Use when the user
-  asks "how much did the graph save", "token savings", "graph usage", "am I actually
-  using the graph", or invokes /entire-graph:stats. Read-only, local, no network.
+  Report how this repo's coding-agent sessions used Entire Graph and what
+  happened after each lookup. Use when the user asks about graph usage, token
+  savings, or the modeled balance, or invokes /entire-graph:stats. Local only.
 ---
 
-# entire graph stats
+# Entire Graph stats
 
-Run the report, then read it back in plain language. Do not paste the whole output —
-report the numbers that matter and what they mean. The bare command prints only the headline
-number, so use `--verbose` (or `--format json`) whenever you need the per-verb and per-kind
-detail the reporting rules below ask for.
+Run this report for a user who asks about usage. Keep it out of routine coding
+tasks. Summarize the observed behavior first and explain the assumptions
+behind any estimate.
 
-## Run it
+## Run the report
 
 ```sh
-entire graph stats --repo .            # last 30 days (default) -> ONE line: tokens saved
-entire graph stats --repo . --verbose  # the full report: tables, billed tokens, model text
-entire graph stats --repo . --since all
-entire graph stats --repo . --format json   # for scripting; --verbose does not change it
-entire graph stats --repo . --transcript ~/.claude/projects/<slug>/<session>.jsonl
+entire graph stats --repo .                       # headline, last 30 days
+entire graph stats --repo . --since 7d --verbose  # breakdown and assumptions
+entire graph stats --repo . --since all --format json
+entire graph stats --repo . --transcript "$session_path"
 ```
 
-The default output is a single line — `[entire-graph] ~128,400 tokens saved` — because that is
-the question people ask. Everything else moved behind `--verbose`; `--format json` is unchanged.
+The report reads existing Claude Code transcripts under
+`~/.claude/projects/<repo-path-slug>/` or `$CLAUDE_CONFIG_DIR/projects/`.
+It makes no network or model calls. Local summary caching can be disabled
+with `--no-cache` or relocated with `--cache-dir`.
 
-`--since 7d|30d|all` windows the sessions, and it now prunes transcripts by file mtime BEFORE
-parsing them, so a narrow window is fast instead of reading the whole directory. `--sessions-dir <path>` overrides transcript
-discovery. `--transcript <path>` narrows the report to ONE session — that transcript plus its
-`<session>/subagents/*.jsonl` — instead of a whole project directory; mutually exclusive with
-`--sessions-dir`. Per-transcript summaries are memoised under the cache directory, keyed on file
-identity (path + size + mtime) and on the binary's own identity; `--no-cache` re-parses
-everything and `--cache-dir` relocates the memo. Requires the `entire-graph` plugin on PATH
-(`entire graph version`).
+Use `--sessions-dir <path>` to override discovery or `--transcript <path>`
+to narrow the report to one session and its subagent transcripts. These
+flags are mutually exclusive. If there are no sessions, give the scope and
+window checked. Use `--since all` to distinguish an empty time window from
+missing transcripts when appropriate.
 
-## What it reads
+## Report observed follow-up
 
-Coding-agent session transcripts already on disk: `~/.claude/projects/<repo-path-slug>/**/*.jsonl`
-(the slug is the repo's absolute path with non-alphanumerics folded to `-`). Nothing is
-uploaded and no model is called; the only thing written is the summary memo under the cache
-directory. If there are no sessions for the repo it says so and exits 0.
+1. Give the scope, time window, and number of observed Graph locate results.
+   The report classifies `query`, `search`, `neighbors`, and `impact` results.
+   With no locate results, say so and omit rates.
+2. Report re-query, read of a named file, no follow-up, censored, error, and
+   ineligible rates. The headline combines the last two. All classes share
+   one denominator. In JSON use the six top-level `graph_locate_*` class
+   counts, excluding read subcategories, call counts, and bytes.
+3. For usage detail, use `--verbose` or JSON to break down Graph calls by
+   verb and exploration calls by kind (Read, Grep, Glob, shell searches
+   and reads). Label transcript-reported token usage as session totals.
 
-## What it counts
+The window covers the next five tool calls issued in the same transcript
+after delivery. Another lookup or search counts as a re-query if it comes
+before a qualifying read. A read of a named file can overlap the delivered
+lines, cover a different region, have unknown span, or be shared across
+results. Path suffix matching can confuse files with the same name or miss
+extensionless files. Subagent calls stay in their own transcripts.
 
-- **graph calls** — `entire graph <verb>` invocations, split per verb. A call only counts
-  when `entire graph` is in *command position* (a real invocation), not when the string
-  appears as an argument — `find ~/src/entire-graph -name '*.go'` is not a graph call.
-- **exploration calls** — what the graph is meant to replace: `Read` (split whole-file vs
-  line-range), `Grep`, `Glob`, and shell `grep`/`find`/`cat`/`head`/`tail`.
-- **graph-first rate** — share of sessions whose *first* locate-type call was a graph call.
-  Sessions that never needed to locate anything are excluded from the denominator.
-- **session tokens** — billed totals read from the transcript's own usage records
-  (input + cache-creation + cache-read + output).
+An error or a result naming no file located nothing. A transcript ending
+before five calls with no qualifying follow-up is censored. Only a complete
+window with no qualifying event counts as no follow-up. Neither outcome
+establishes that Graph avoided an exploration call.
 
-## How the savings estimate is computed (say this out loud when reporting)
+## Explain the signed modeled balance
 
-It is an **estimate with a stated assumption, not a measurement** — but both of its prices are
-measured from the session's own transcript, so only the substitution ratio is assumed:
+Use `modeled_balance_est_tokens` and preserve its sign. If
+`sessions_with_savings_comparison` is zero, report the comparison as
+**unavailable**. An available zero can reflect gains and losses cancelling.
 
-1. Only **locate** calls are credited — `query`, `neighbors`, `impact`. Bulk verbs
-   (`symbols`, `edges`, `snapshot`, `diff`, …) appear in the table but are never credited.
-2. Within each session, both per-call prices are **measured**:
-   `graph bytes/call = locate result bytes ÷ locate calls`, and
-   `exploration bytes/call = exploration result bytes ÷ exploration calls`.
-3. **saving per substitution = exploration bytes/call − graph bytes/call, floored at 0**, and
-   each credited locate call is credited with one substitution.
-4. Bytes → tokens at 4 bytes ≈ 1 token (real code runs ~3.2–3.6, so this understates).
+Include the number of sessions with both result types, their locate results
+(`comparable_graph_locate_results`), and the number credited
+(`modeled_balance_credited_results`). The model assumes each no-follow-up
+result in those sessions replaced one exploration result of that session's
+average size. It subtracts the bytes of **all** locate results in those
+sessions and estimates one token per four bytes. A negative balance means
+the returned Graph bytes exceeded the assumed replacement bytes.
 
-The 1:1 substitution ratio is the only assumption, and it is not invented: a paired A/B
-benchmark of this tool measured **0.980 exploration calls displaced per graph call**. 1:1 is
-that number rounded in the understating direction.
+The transcripts cannot establish causal or billed savings. The separate
+legacy 1:1 model in `--verbose` assumes every locate result replaced one
+exploration result. Avoid using the legacy `estimated_savings_*`, positive-only
+percentages, or graph-first fields as evidence of savings or adoption.
 
-Two consequences worth stating to the user:
+## Claude Code status line
 
-- It can legitimately report **~0**, and often does. A session whose graph calls returned more
-  bytes per call than the exploration they displaced saved nothing — this repo's own paired
-  benchmark found exactly that pattern, and the report must be able to say it. On the machine
-  this was developed against, 4 of 10 sessions had a positive per-call advantage and 4 had a
-  negative one.
-- It goes to **zero when the graph isn't used**, and zero in a repo full of activity is the
-  report working, not a bug.
+The opt-in `entire graph statusline` command shows the current session and
+its subagents. When HEAD is indexed it includes node and edge counts.
+Gross coverage (`gross_covered_est_tokens`) compares each successful
+lookup's output size with the combined size of the distinct existing files
+it names, counting only positive differences. This says nothing about how
+much of each file the agent would have read. Net uses the signed modeled
+balance above when a comparison is available.
 
-## Reporting rules
-
-- Lead with the ratio: graph calls vs exploration calls, and the graph-first rate. That is
-  the behavioral signal, and it is measured, not modelled.
-- Give the estimate with its label: "estimated; both per-call costs measured from this
-  session, 1:1 substitution assumed". Never drop the `~`.
-- If graph calls are 0 while exploration is high, say so plainly and point at the fix:
-  `entire graph setup` installs the search-first, verify-once doctrine into `AGENTS.md`/`CLAUDE.md`
-  so agents in this repo actually use it.
-- Never present the estimate as billed savings; the billed number in the same report is the
-  session total, not a saving.
-
-## Status line
-
-The same numbers render as a live one-line Claude Code badge:
-
-```text
-[GRAPH] ↗ 2.1M saved · 28 search · 9 impact · graph-first ✓ · 75% of locates · 12% of session
-```
-
-If the user wants it on, add to `~/.claude/settings.json` (project-local: `.claude/settings.json`):
-
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "sh /path/to/entire-graph/scripts/entire-graph-statusline.sh"
-  }
-}
-```
-
-Under the plugin, the path is `sh "$CLAUDE_PLUGIN_ROOT/scripts/entire-graph-statusline.sh"`.
-The plugin manifest declares the same block, but Claude Code drops non-allowlisted
-plugin-provided settings (`statusLine` is not on the list as of 2.1.219), so the settings.json
-entry is what actually enables it.
-
-The badge is scoped to the CURRENT session via `--transcript` and is cached on the transcript's
-size+mtime, so it costs one bounded transcript scan rather than a re-scan of every session in the
-project. Its savings number carries exactly the caveats above — same estimator, same assumption.
+`entire graph setup` can offer to install the status line interactively.
+`--statusline` opts in explicitly and `--no-statusline` skips installation.
+Reporting usage requires no configuration changes.

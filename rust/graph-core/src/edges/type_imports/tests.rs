@@ -1,0 +1,3648 @@
+use super::*;
+
+// Exercise the parser and all edge producers together: an independent call
+// pass must not reintroduce a second, incorrect target.
+fn check(language: &str, source: &str, chosen: &str, other: &str, expected: &[(&str, &str)]) {
+    let ext = match language {
+        "Java" => "java",
+        "C#" => "cs",
+        "PHP" => "php",
+        "Swift" => "swift",
+        "Python" => "py",
+        "TypeScript" => "ts",
+        _ => unreachable!(),
+    };
+    for (right, wrong) in [("a", "z"), ("z", "a")] {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        let source = source.replace("TARGET", right);
+        for (path, code) in [
+            (right, chosen),
+            (wrong, other),
+            ("consumer", source.as_str()),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: format!("{path}.{ext}"),
+                language: language.to_owned(),
+                content: code.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        inv.files.sort_by(|a, b| a.path.cmp(&b.path));
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s))
+            .collect();
+        let mut actual = HashSet::new();
+        let mut inspect = |r: Relation| {
+            let (Some(from), Some(to)) = (symbols.get(&r.from_id), symbols.get(&r.to_id)) else {
+                return;
+            };
+            if !from.file_path.starts_with("consumer.") || from.file_path == to.file_path {
+                return;
+            }
+            assert_eq!(to.file_path.as_str(), format!("{right}.{ext}"), "{r:?}");
+            actual.insert((r.kind, to.name.clone()));
+        };
+        super::super::resolve(&inv, &mut inspect);
+        signature::resolve(&inv, &mut inspect);
+        if expected.is_empty() {
+            assert!(actual.is_empty(), "{language}: {actual:?}");
+        }
+        for &(kind, name) in expected {
+            assert!(
+                actual.contains(&(kind.into(), name.into())),
+                "{language}: missing {kind} {name} in {actual:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn imported_receivers_and_signatures() {
+    let expected = [
+        ("CALLS", "ping"),
+        ("CALLS", "load"),
+        ("CONSTRUCTS", "Item"),
+        ("PARAM_TYPE", "Item"),
+        ("USES_TYPE", "Item"),
+        ("RETURNS_TYPE", "Item"),
+    ];
+    check("C#", "using Good;\nclass Client { Item run(Item it) { it.ping(); Item.load(); return new Item(); } }",
+          "namespace Good { class Item { public void ping() {} public static void load() {} } }",
+          "namespace Bad { class Item { public void ping() {} public static void load() {} } }", &expected);
+    check("PHP", "<?php\nnamespace User;\nuse Good\\Item;\nfunction run(Item $it): Item { $it->ping(); Item::load(); return new Item(); }",
+          "<?php namespace Good; class Item { public function ping() {} public static function load() {} }",
+          "<?php namespace Bad; class Item { public function ping() {} public static function load() {} }", &expected);
+    check("Java", "import good.Outer.Item;\nclass Client { Item run(Item it) { it.ping(); Item.load(); new Item().ping(); return new Item(); } }",
+          "package good; class Outer { static class Item { void ping() {} static void load() {} } }",
+          "package bad; class Outer { static class Item { void ping() {} static void load() {} } }", &expected);
+}
+
+#[test]
+fn nested_owners() {
+    check(
+        "Swift",
+        "func run(_ it: Good.Item) { it.ping(); Good.Item.load() }",
+        "struct Good { struct Item { func ping() {}; static func load() {} } }",
+        "struct Bad { struct Item { func ping() {}; static func load() {} } }",
+        &[("CALLS", "ping"), ("CALLS", "load"), ("PARAM_TYPE", "Item")],
+    );
+    check("Java", "import good.Outer;\nclass Client { void run(Outer.Item it) { it.ping(); new Outer.Item().ping(); } }",
+          "package good; class Outer { static class Item { void ping() {} } }",
+          "package bad; class Outer { static class Item { void ping() {} } }",
+          &[("CALLS","ping"), ("PARAM_TYPE","Item")]);
+}
+
+#[test]
+fn java_nested_bases_ignore_spacing_around_dots() {
+    let edges = fixture(
+        true,
+        &[(
+            "Client.java",
+            "Java",
+            "class Outer { static class Base { void ping() {} } }
+         class Child extends Outer . Base { void ping() {} }",
+        )],
+    );
+    for kind in ["EXTENDS", "INHERITS"] {
+        targets(&edges, "Child", kind, "Client.java:class:Base");
+    }
+    targets(&edges, "Child.ping", "OVERRIDES", "Base.ping");
+
+    check(
+        "Java",
+        "import good.Outer; class Child extends Outer . Base implements good . Outer . Task { public void ping() {} }",
+        "package good; class Outer { static class Base {} interface Task { void ping(); } }",
+        "package bad; class Outer { static class Base {} interface Task { void ping(); } }",
+        &[("EXTENDS", "Base"), ("IMPLEMENTS", "Task"), ("OVERRIDES", "ping")],
+    );
+}
+
+#[test]
+fn imported_bases_and_overrides() {
+    let expected = [
+        ("EXTENDS", "Base"),
+        ("INHERITS", "Base"),
+        ("OVERRIDES", "ping"),
+    ];
+    let python = "class Base:\n    def ping(self): pass\n";
+    check(
+        "Python",
+        "from TARGET import Base\nclass Child(Base):\n    def ping(self): pass\n",
+        python,
+        python,
+        &expected,
+    );
+    for prefix in [
+        "if TYPE_CHECKING:\n    from TARGET import Base\n",
+        "try:\n    from TARGET import Base\nexcept ImportError:\n    pass\n",
+    ] {
+        check(
+            "Python",
+            &format!("{prefix}class Child(Base):\n    def ping(self): pass\n"),
+            python,
+            python,
+            &expected,
+        );
+    }
+    let ts = "export class Base { ping() {} }";
+    check(
+        "TypeScript",
+        "import { Base } from './TARGET';\nclass Child extends Base { ping() {} }",
+        ts,
+        ts,
+        &expected,
+    );
+}
+
+#[test]
+fn external_and_ambiguous_names_do_not_bind_locally() {
+    check(
+        "Java",
+        "import java.util.UUID;\nclass Client { void run(UUID id) { UUID.randomUUID(); } }",
+        "package local; class UUID { static UUID randomUUID() { return null; } }",
+        "class Other {}",
+        &[],
+    );
+    check("TypeScript", "import * as lib from 'external';\nclass Child extends lib.Item {}\nfunction run(it: lib.Item) { it.ping(); lib.Item.load(); new lib.Item().ping(); const x: lib.Item = it; x.ping(); }",
+          "export class Item { ping() {} static load() {} }", "export class Other {}", &[]);
+    check(
+        "C#",
+        "using Good;\nusing Bad;\nclass Client { void run(Item it) { it.ping(); Item.load(); } }",
+        "namespace Good { class Item { public void ping() {} public static void load() {} } }",
+        "namespace Bad { class Item { public void ping() {} public static void load() {} } }",
+        &[],
+    );
+}
+
+fn python_import_targets(mut files: Vec<(&str, &str, &str)>, expected: &[&str]) {
+    for full in [false, true] {
+        for _ in 0..2 {
+            let edges = fixture(full, &files);
+            let mut imports = Vec::new();
+            for r in edges
+                .iter()
+                .filter(|r| r.kind == "IMPORTS" && r.from_id.ends_with("client.py"))
+            {
+                let external = r.to_id.starts_with("external:");
+                assert_eq!(r.target_kind, if external { "external" } else { "file" });
+                assert_eq!(
+                    r.resolution,
+                    if external {
+                        "name_only"
+                    } else {
+                        "import_resolved"
+                    }
+                );
+                imports.push(r.to_id.as_str());
+            }
+            imports.sort_unstable();
+            assert_eq!(imports, expected, "full={full}, files={files:?}");
+            files.reverse();
+        }
+    }
+}
+
+#[test]
+fn python_imports_resolve_nearer_packages_and_keep_ties_external() {
+    for root in ["a/src/pkg", "z/src/pkg", "unrelated"] {
+        let caller = format!("{root}/client.py");
+        let files = vec![
+            ("a/src/pkg/__init__.py", "Python", ""),
+            ("a/src/pkg/base.py", "Python", "class Base: pass"),
+            ("z/src/pkg/__init__.py", "Python", ""),
+            ("z/src/pkg/base.py", "Python", "class Base: pass"),
+            (caller.as_str(), "Python", "import pkg\nimport pkg.base"),
+        ];
+        if root == "unrelated" {
+            // Without a known search path order neither project owns this import.
+            python_import_targets(files, &["external:import:pkg", "external:import:pkg.base"]);
+        } else {
+            python_import_targets(
+                files,
+                &[
+                    &format!("file:{root}/__init__.py"),
+                    &format!("file:{root}/base.py"),
+                ],
+            );
+        }
+    }
+}
+
+#[test]
+fn python_imports_prefer_a_package_to_a_sibling_module() {
+    let mut files = vec![
+        ("pkg.py", "Python", "class Module: pass"),
+        ("pkg.pyi", "Python", "class Module: ..."),
+        ("pkg/base.py", "Python", "class Base: pass"),
+        ("client.py", "Python", "import pkg"),
+    ];
+    python_import_targets(files.clone(), &["file:pkg.py"]);
+    files.push(("pkg/__init__.py", "Python", "class Package: pass"));
+    python_import_targets(files, &["file:pkg/__init__.py"]);
+}
+
+#[test]
+fn repeated_python_package_exports_follow_the_importing_project() {
+    let source = r#"from pkg import Base, Public as Alias
+class Child(Base):
+    def run(self): pass
+def use(x: Base) -> Alias: pass
+"#;
+    let base = "class Base:\n    def run(self): pass";
+    for export in [
+        "from .base import Base, Base as Public",
+        "from pkg.base import Base, Base as Public",
+    ] {
+        for reverse in [false, true] {
+            for root in ["a/src/pkg", "z/src/pkg", "unrelated"] {
+                let caller = format!("{root}/client.py");
+                let mut files = [
+                    ("a/src/pkg/__init__.py", "Python", export),
+                    ("a/src/pkg/base.py", "Python", base),
+                    ("z/src/pkg/__init__.py", "Python", export),
+                    ("z/src/pkg/base.py", "Python", base),
+                    (caller.as_str(), "Python", source),
+                ];
+                if reverse {
+                    files.reverse();
+                }
+                let edges = fixture(true, &files);
+                for (kind, from) in [
+                    ("EXTENDS", "Child"),
+                    ("INHERITS", "Child"),
+                    ("OVERRIDES", "Child.run"),
+                    ("PARAM_TYPE", "use"),
+                    ("RETURNS_TYPE", "use"),
+                    ("USES_TYPE", "use"),
+                ] {
+                    if root == "unrelated" {
+                        assert!(
+                            !edges
+                                .iter()
+                                .any(|r| r.kind == kind && r.from_id.ends_with(from)),
+                            "{kind}: {edges:?}"
+                        );
+                    } else {
+                        targets(&edges, from, kind, &format!("{root}/base.py"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_python_module_uses_importing_tree() {
+    for project in ["a", "z"] {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, code) in [
+            ("a/pkg/base.py".into(), "class Base: pass"),
+            ("z/pkg/base.py".into(), "class Base: pass"),
+            (
+                format!("{project}/app/main.py"),
+                "from pkg.base import Base\nclass Child(Base): pass",
+            ),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path,
+                language: "Python".into(),
+                content: code.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut edges = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "EXTENDS" {
+                edges.push(r.to_id);
+            }
+        });
+        assert_eq!(edges.len(), 1);
+        assert!(
+            edges[0].contains(&format!(":{project}/pkg/base.py:")),
+            "{edges:?}"
+        );
+    }
+}
+
+fn inventory(full: bool, files: &[(&str, &str, &str)]) -> Inventory {
+    let mut inv = Inventory {
+        full,
+        ..Default::default()
+    };
+    for &(path, language, content) in files {
+        inv.files.push(File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: language.into(),
+            content: content.as_bytes().to_vec(),
+            ..Default::default()
+        });
+    }
+    crate::populate_with_options(&mut inv, 1, false);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    inv
+}
+
+fn fixture(full: bool, files: &[(&str, &str, &str)]) -> Vec<Relation> {
+    let inv = inventory(full, files);
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    if full {
+        signature::resolve(&inv, &mut |r| edges.push(r));
+    }
+    edges
+}
+
+fn targets(edges: &[Relation], from: &str, kind: &str, path: &str) {
+    let matches: Vec<_> = edges
+        .iter()
+        .filter(|r| r.from_id.ends_with(from) && r.kind == kind)
+        .collect();
+    assert!(
+        !matches.is_empty() && matches.iter().all(|r| r.to_id.contains(path)),
+        "expected {from} {kind} to {path}: {matches:?}"
+    );
+}
+
+#[test]
+fn namespace_blocks_and_import_edges_agree() {
+    for (lang, ext, definitions, consumer) in [
+        (
+            "PHP",
+            "php",
+            "<?php namespace A { class Item {} } namespace B { class Thing {} }",
+            "<?php namespace X { use B\\Thing; function run(Thing $x) {} }",
+        ),
+        (
+            "C#",
+            "cs",
+            "namespace A { class Item {} } namespace B { class Thing {} }",
+            "namespace X { using B; class Test { void run(Thing x) {} } }",
+        ),
+    ] {
+        let path = format!("defs.{ext}");
+        let edges = fixture(
+            true,
+            &[
+                (&path, lang, definitions),
+                (&format!("consumer.{ext}"), lang, consumer),
+            ],
+        );
+        targets(&edges, "run", "PARAM_TYPE", &path);
+        targets(&edges, &format!("consumer.{ext}"), "IMPORTS", &path);
+    }
+}
+
+#[test]
+fn java_imports_kotlin_and_prefers_enclosing_type() {
+    let edges=fixture(true,&[
+        ("Item.kt","Kotlin","package other\nclass Item {\n fun ping() {}\n}\n"),
+        ("Client.java","Java","import other.Item; class Client { void run(Item it) { it.ping(); } }"),
+        ("Outer.java","Java","import other.Item; class Outer { static class Item { void ping() {} } void use(Item it) { it.ping(); } }"),
+    ]);
+    for kind in ["PARAM_TYPE", "CALLS"] {
+        targets(&edges, "Client.run", kind, "Item.kt");
+        targets(&edges, "Outer.use", kind, "Outer.java");
+    }
+}
+
+#[test]
+fn python_lexical_constructors_in_both_profiles() {
+    for full in [false, true] {
+        let edges=fixture(full,&[
+            ("a.py","Python","class Item: pass"),
+            ("b.py","Python","class Item: pass"),
+            ("client.py","Python","def left():\n    from a import Item\n    Item()\n\ndef right():\n    from b import Item\n    Item()\n"),
+        ]);
+        targets(&edges, "left", "CONSTRUCTS", "a.py");
+        targets(&edges, "right", "CONSTRUCTS", "b.py");
+    }
+}
+
+#[test]
+fn php_trait_use_is_not_a_namespace_import() {
+    for import in ["", "use App\\HasFactory;"] {
+        let code = format!("<?php namespace App; {import}\nclass Test {{\n use HasFactory;\n}}\nfunction work(HasFactory $x) {{}}");
+        let edges = fixture(
+            true,
+            &[
+                (
+                    "Other.php",
+                    "PHP",
+                    "<?php namespace Other; trait HasFactory {}",
+                ),
+                (
+                    "Factory.php",
+                    "PHP",
+                    "<?php namespace App; trait HasFactory {}",
+                ),
+                ("Test.php", "PHP", &code),
+            ],
+        );
+        targets(&edges, "work", "PARAM_TYPE", "Factory.php");
+        targets(&edges, "Test", "INHERITS", "Factory.php");
+        assert_eq!(
+            edges.iter().filter(|r| r.kind == "IMPORTS").count(),
+            usize::from(!import.is_empty())
+        );
+    }
+}
+
+#[test]
+fn php_absolute_base_bypasses_local_namespace() {
+    check(
+        "PHP",
+        "<?php namespace Local; class Child extends \\Other\\Item {}",
+        "<?php namespace Other; class Item {}",
+        "<?php namespace Local; class Item {}",
+        &[("EXTENDS", "Item")],
+    );
+}
+
+#[test]
+fn swift_package_targets_and_imports() {
+    check(
+        "Swift",
+        "func run() { let x = Good.Item(); x.ping() }",
+        "struct Good { struct Item { func ping() {} } }",
+        "struct Bad { struct Item { func ping() {} } }",
+        &[("CALLS", "ping")],
+    );
+    let edges = fixture(
+        true,
+        &[
+            (
+                "Sources/A/Config.swift",
+                "Swift",
+                "struct Config { func read() {} }",
+            ),
+            (
+                "Sources/B/Config.swift",
+                "Swift",
+                "struct Config { func read() {} }",
+            ),
+            (
+                "Sources/B/Run.swift",
+                "Swift",
+                "func local(_ x: Config) { x.read() }",
+            ),
+            (
+                "Sources/Client/Run.swift",
+                "Swift",
+                "import A\nfunc remote(_ x: Config) { x.read() }",
+            ),
+        ],
+    );
+    for kind in ["PARAM_TYPE", "CALLS"] {
+        targets(&edges, "local", kind, "Sources/B/Config.swift");
+        targets(&edges, "remote", kind, "Sources/A/Config.swift");
+    }
+}
+
+#[test]
+fn typescript_local_alias_and_conflicting_annotations() {
+    let edges=fixture(true,&[
+        ("src/services/api.ts","TypeScript","export function load() {}"),
+        ("src/model.ts","TypeScript","export class Item { ping() {} }"),
+        ("use.ts","TypeScript","import * as api from '@/services/api';\nimport * as m from '@/model';\nfunction run(it: m.Item) { api.load(); it.ping(); }\nfunction conflict() { { let x: m.Item; } { let x: other.Item; x.ping(); } }"),
+    ]);
+    targets(&edges, "run", "PARAM_TYPE", "src/model.ts");
+    assert!(edges.iter().any(|r| r.from_id.ends_with("run")
+        && r.kind == "CALLS"
+        && r.to_id.contains("src/services/api.ts")));
+    assert!(!edges
+        .iter()
+        .any(|r| r.from_id.ends_with("conflict") && r.to_id.ends_with("ping")));
+}
+
+#[test]
+fn qualified_method_is_not_a_constructor() {
+    let edges = fixture(
+        true,
+        &[
+            (
+                "Create.ts",
+                "TypeScript",
+                "export class Create { ping() {} }",
+            ),
+            (
+                "run.ts",
+                "TypeScript",
+                "function run(foo: any) { const x = foo.Create(); x.ping(); }",
+            ),
+        ],
+    );
+    assert!(!edges
+        .iter()
+        .any(|r| r.from_id.ends_with("run") && r.to_id.ends_with("ping")));
+}
+
+#[test]
+fn python_annotations_use_definition_scope() {
+    let edges = fixture(true,&[
+        ("backup.py","Python","class Mailer: pass"),
+        ("primary.py","Python","class Mailer: pass"),
+        ("unrelated.py","Python","class ExternalMailer: pass"),
+        ("annotated.py","Python","from primary import Mailer\nfrom third_party import ExternalMailer\nclass Outer:\n    def use(self, m: Mailer, x: ExternalMailer):\n        from backup import Mailer\nclass Inner:\n    from backup import Mailer\n    def use(self, m: Mailer): pass\n")
+    ]);
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&edges, "Outer.use", kind, "primary.py");
+        targets(&edges, "Inner.use", kind, "backup.py");
+    }
+}
+
+#[test]
+fn python_nested_annotations_use_the_enclosing_definition_scope() {
+    for (first, second) in [("a", "z"), ("z", "a")] {
+        let code = format!(
+            r#"def outer():
+    from {first} import Item
+    def use(x: Item) -> Item:
+        from {second} import Item
+    from {second} import Item
+    def later(x: Item) -> Item: pass
+    from {first} import Item as Result
+    @decorate
+    def many(x: list[Result]) -> list[Result]: pass
+    import {first} as lib
+    def qualified(x: lib.Item) -> lib.Item: pass
+    import {second} as other
+    def convert(x: lib.Item) -> other.Item: pass
+def another():
+    from {second} import Item
+    def sibling(x: Item) -> Item: pass
+"#
+        );
+        let edges = fixture(
+            true,
+            &[
+                ("a.py", "Python", "class Item: pass"),
+                ("caller.py", "Python", &code),
+                ("z.py", "Python", "class Item: pass"),
+            ],
+        );
+        targets(
+            &edges,
+            "convert",
+            "PARAM_TYPE",
+            &format!("{first}.py:class:Item"),
+        );
+        targets(
+            &edges,
+            "convert",
+            "RETURNS_TYPE",
+            &format!("{second}.py:class:Item"),
+        );
+        for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+            for name in ["use", "many", "qualified"] {
+                targets(&edges, name, kind, &format!("{first}.py:class:Item"));
+            }
+            for name in ["later", "sibling"] {
+                targets(&edges, name, kind, &format!("{second}.py:class:Item"));
+            }
+        }
+    }
+}
+
+#[test]
+fn python_dotted_imports_do_not_hide_local_annotations() {
+    for (first, second) in [("a", "z"), ("z", "a")] {
+        let code = format!(
+            r#"from {second} import Item as Inner
+class Outer:
+    class Inner: pass
+    class Item: pass
+def outer():
+    import {first} as lib
+    def mixed(x: lib . Item, y: Outer . Inner) -> Outer.Inner: pass
+    def fallback(x: lib.Item, y: unknown.Inner) -> unknown.Inner: pass
+    def both(x: lib.Item, y: Outer.Item) -> Outer.Item: pass
+    def bare(x: Inner) -> lib . Result: pass
+def unrelated():
+    import {second} as Outer
+"#
+        );
+        let types = "class Item: pass\nclass Result: pass";
+        let edges = fixture(
+            true,
+            &[
+                ("a.py", "Python", types),
+                ("client.py", "Python", &code),
+                ("z.py", "Python", types),
+            ],
+        );
+        for (function, leaf) in [("mixed", "Inner"), ("both", "Item"), ("fallback", "Inner")] {
+            for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                let ids: Vec<_> = edges
+                    .iter()
+                    .filter(|r| r.from_id.ends_with(function) && r.kind == kind)
+                    .map(|r| &r.to_id)
+                    .collect();
+                assert_eq!(ids.len(), 2, "{function} {kind}: {ids:?}");
+                assert!(
+                    ids.iter()
+                        .any(|id| id.contains(&format!("{first}.py:class:Item"))),
+                    "{ids:?}"
+                );
+                assert!(
+                    ids.iter()
+                        .any(|id| id.contains("client.py:class:") && id.ends_with(leaf)),
+                    "{ids:?}"
+                );
+            }
+            targets(
+                &edges,
+                function,
+                "RETURNS_TYPE",
+                &format!("client.py:class:{leaf}"),
+            );
+        }
+        targets(
+            &edges,
+            "bare",
+            "PARAM_TYPE",
+            &format!("{second}.py:class:Item"),
+        );
+        targets(
+            &edges,
+            "bare",
+            "RETURNS_TYPE",
+            &format!("{first}.py:class:Result"),
+        );
+    }
+}
+
+#[test]
+fn python_dotted_imports_respect_shadowed_class_names() {
+    let source = r#"class Outer:
+    class Inner: pass
+def parameter(Outer):
+    import a as lib
+    def hidden(x: lib.Item) -> Outer.Inner: pass
+def assignment():
+    import a as lib
+    def before(x: lib.Item) -> Outer.Inner: pass
+    Outer = choose()
+    def after(x: lib.Item) -> Outer.Inner: pass
+"#;
+    let edges = fixture(
+        true,
+        &[
+            ("a.py", "Python", "class Item: pass"),
+            ("client.py", "Python", source),
+        ],
+    );
+    for function in ["hidden", "before", "after"] {
+        for kind in ["USES_TYPE", "PARAM_TYPE"] {
+            targets(&edges, function, kind, "a.py:class:Item");
+        }
+        assert!(!edges
+            .iter()
+            .any(|r| r.from_id.ends_with(function) && r.kind == "RETURNS_TYPE"));
+    }
+}
+
+#[test]
+fn python_nested_annotations_respect_shadowing_and_source_order() {
+    let source = r#"from a import Item
+def before():
+    def early(x: Item) -> Item: pass
+    from z import Item
+    def after(x: Item) -> Item: pass
+def shadow(Item):
+    def hidden(x: Item) -> Item: pass
+def replace():
+    from z import Item
+    Item = choose()
+    def replaced(x: Item) -> Item: pass
+def local():
+    class Item: pass
+    def nearby(x: Item) -> Item: pass
+def unrelated(x: Item) -> Item: pass
+"#;
+    let edges = fixture(
+        true,
+        &[
+            ("a.py", "Python", "class Item: pass"),
+            ("client.py", "Python", source),
+            ("z.py", "Python", "class Item: pass"),
+        ],
+    );
+    for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+        targets(&edges, "unrelated", kind, "a.py:class:Item");
+        targets(&edges, "after", kind, "z.py:class:Item");
+        targets(&edges, "nearby", kind, "client.py:class:Item");
+        for child in ["early", "hidden", "replaced"] {
+            assert!(
+                !edges
+                    .iter()
+                    .any(|r| r.kind == kind && r.from_id.ends_with(child)),
+                "{edges:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn python_method_results_use_the_class_import_visible_at_definition() {
+    for (primary, backup) in [("a", "z"), ("z", "a")] {
+        let code = format!("class Owner:\n    from {primary} import Item\n    def run(self) -> Item:\n        from {backup} import Item\n    from {backup} import Item\n    def later(self) -> Item: pass\n    from {primary} import Item as Result\n    def many(self) -> list[Result]: pass\n");
+        let edges = fixture(
+            true,
+            &[
+                ("a.py", "Python", "class Item: pass"),
+                ("caller.py", "Python", &code),
+                ("z.py", "Python", "class Item: pass"),
+            ],
+        );
+        for kind in ["RETURNS_TYPE", "USES_TYPE"] {
+            targets(&edges, "Owner.run", kind, &format!("{primary}.py"));
+            targets(&edges, "Owner.later", kind, &format!("{backup}.py"));
+            targets(&edges, "Owner.many", kind, &format!("{primary}.py"));
+        }
+    }
+}
+
+#[test]
+fn module_receivers_do_not_call_same_named_class_members() {
+    for (language, ext, definitions, consumer) in [
+        (
+            "TypeScript",
+            "ts",
+            "export class Item { static load() {} }\nexport function load() {}",
+            "import * as Item from './Item';\nexport function run() { Item.load(); }",
+        ),
+        (
+            "Python",
+            "py",
+            "class Item:\n    def load(self): pass\n\ndef load(): pass\n",
+            "import Item\n\ndef run():\n    Item.load()\n",
+        ),
+    ] {
+        let file = format!("Item.{ext}");
+        let edges = fixture(
+            true,
+            &[
+                (&file, language, definitions),
+                (&format!("user.{ext}"), language, consumer),
+            ],
+        );
+        targets(&edges, "run", "CALLS", &format!("{file}:function:load"));
+    }
+}
+
+#[test]
+fn imported_object_without_a_type_keeps_qualified_method() {
+    let mut inv = inventory(
+        true,
+        &[
+            (
+                "store.ts",
+                "TypeScript",
+                "export const store = { load() {} };",
+            ),
+            (
+                "user.ts",
+                "TypeScript",
+                "import { store } from './store';\nexport function run() { store.load(); }",
+            ),
+        ],
+    );
+    // The TS extractor emits only the leaf name for object methods. Supply
+    // the qualified symbol directly to exercise that resolver path.
+    inv.files[0]
+        .symbols
+        .iter_mut()
+        .find(|s| s.name == "load")
+        .unwrap()
+        .qualified_name = "store.load".into();
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    assert!(
+        edges.iter().any(|r| r.from_id.ends_with("run")
+            && r.kind == "CALLS"
+            && r.to_id.contains("store.ts")
+            && r.reason.contains("qualified method")),
+        "{edges:?}"
+    );
+}
+
+#[test]
+fn root_relative_module_receiver_requires_a_complete_path_suffix() {
+    let edges = fixture(
+        true,
+        &[
+            (
+                "src/services/api.ts",
+                "TypeScript",
+                "export function load() {}",
+            ),
+            (
+                "src/other-services/api.ts",
+                "TypeScript",
+                "export function load() {}",
+            ),
+            (
+                "user.ts",
+                "TypeScript",
+                "import * as api from 'services/api';\nexport function run() { api.load(); }",
+            ),
+        ],
+    );
+    targets(&edges, "run", "CALLS", "src/services/api.ts");
+}
+
+#[test]
+fn only_inheritance_requires_early_import_bindings() {
+    let files = [
+        ("base.py", "Python", "class Base: pass"),
+        ("base.ts", "TypeScript", "export class Base {}"),
+        (
+            "sub.py",
+            "Python",
+            "from base import Base\nclass Sub(Base): pass",
+        ),
+        (
+            "sub.ts",
+            "TypeScript",
+            "import { Base } from './base';\nclass Sub extends Base {}",
+        ),
+    ];
+    let inv = inventory(true, &files);
+    for file in &inv.files {
+        assert_eq!(
+            super::super::full_calls::has_bases(file),
+            file.path.starts_with("sub."),
+            "{}",
+            file.path
+        );
+    }
+    let fast = fixture(false, &files);
+    let full = fixture(true, &files);
+    for ext in ["py", "ts"] {
+        let from = format!("file:sub.{ext}");
+        let to = format!("file:base.{ext}");
+        for edges in [&fast, &full] {
+            assert_eq!(
+                edges
+                    .iter()
+                    .filter(|r| r.from_id == from && r.kind == "IMPORTS" && r.to_id == to)
+                    .count(),
+                1,
+                "{from} imports {to}"
+            );
+        }
+        targets(
+            &full,
+            &format!("sub.{ext}:class:Sub"),
+            "EXTENDS",
+            &format!("base.{ext}:class:Base"),
+        );
+    }
+}
+
+#[test]
+fn commonjs_require_can_return_the_exported_class() {
+    for definition in [
+        "class Item { static load() {} }\nexport = Item;",
+        "class Item { static load() {} }\nmodule.exports = Item;",
+    ] {
+        let edges = fixture(
+            true,
+            &[
+                ("Item.ts", "TypeScript", definition),
+                (
+                    "other.ts",
+                    "TypeScript",
+                    "export class Item { static load() {} }",
+                ),
+                (
+                    "user.ts",
+                    "TypeScript",
+                    "const Item = require('./Item');\nexport function run() { Item.load(); }",
+                ),
+            ],
+        );
+        targets(&edges, "run", "CALLS", "Item.ts:method:Item.load");
+    }
+}
+
+#[test]
+fn python_bases_use_the_import_visible_at_the_class_header() {
+    let base = "class Base:\n    def run(self): pass";
+    for (left, right) in [("a", "z"), ("z", "a")] {
+        let source = format!(
+            r#"from {right} import Base
+def first():
+    class Early(Base): pass
+    from {left} import Base
+    class Child(Base):
+        def run(self): pass
+    from {right} import Base
+    class Later(Base): pass
+def second():
+    from {left} import Base as Parent
+    class Alias(Parent): pass
+    import {left} as lib
+    class Qualified(lib.Base): pass
+    class Sibling(Base): pass
+def hidden(Base):
+    class Parameter(Base): pass
+def replaced():
+    from {left} import Base
+    Base = choose()
+    class Rebound(Base): pass
+class Outside(Base): pass
+"#
+        );
+        let files = [
+            ("a.py", "Python", base),
+            ("caller.py", "Python", source.as_str()),
+            ("z.py", "Python", base),
+        ];
+        let edges = fixture(true, &files);
+        for kind in ["EXTENDS", "INHERITS"] {
+            for child in ["Child", "Alias", "Qualified"] {
+                targets(&edges, child, kind, &format!("{left}.py:class:Base"));
+            }
+            for child in ["Later", "Sibling", "Outside"] {
+                targets(&edges, child, kind, &format!("{right}.py:class:Base"));
+            }
+            for child in ["Early", "Parameter", "Rebound"] {
+                assert!(
+                    !edges
+                        .iter()
+                        .any(|r| r.from_id.ends_with(child) && r.kind == kind),
+                    "{edges:?}"
+                );
+            }
+        }
+        targets(
+            &edges,
+            "Child.run",
+            "OVERRIDES",
+            &format!("{left}.py:method:Base.run"),
+        );
+    }
+}
+
+#[test]
+fn python_imports_only_use_module_level_classes() {
+    let caller = r#"from a import Base
+class Child(Base):
+    def run(self): pass
+def use(x: Base) -> Base: pass
+"#;
+    for scope in ["class Outer:", "def factory():"] {
+        for public in [false, true] {
+            let mut module = format!("{scope}\n    class Base:\n        def run(self): pass\n");
+            if public {
+                module.push_str("class Base:\n    def run(self): pass\n");
+            }
+            let inv = inventory(
+                true,
+                &[
+                    ("a.py", "Python", &module),
+                    ("caller.py", "Python", caller),
+                    ("other.py", "Python", "class Base: pass"),
+                ],
+            );
+            let mut edges = Vec::new();
+            super::super::resolve(&inv, &mut |r| edges.push(r));
+            signature::resolve(&inv, &mut |r| edges.push(r));
+            for (kind, from, line) in [
+                ("EXTENDS", "Child", 4),
+                ("INHERITS", "Child", 4),
+                ("OVERRIDES", "Child.run", 5),
+                ("PARAM_TYPE", "use", 4),
+                ("RETURNS_TYPE", "use", 4),
+                ("USES_TYPE", "use", 4),
+            ] {
+                let ids: Vec<_> = edges
+                    .iter()
+                    .filter(|r| r.kind == kind && r.from_id.ends_with(from))
+                    .map(|r| &r.to_id)
+                    .collect();
+                let expected: Vec<_> = inv.files[0]
+                    .symbols
+                    .iter()
+                    .filter(|s| public && s.relation_start() == line)
+                    .map(|s| &s.id)
+                    .collect();
+                assert_eq!(expected.len(), usize::from(public));
+                assert_eq!(ids, expected, "{scope} {public} {kind}");
+            }
+        }
+    }
+}
+
+#[test]
+fn python_package_reexports_keep_bases_and_annotations() {
+    for (export, import, parent) in [
+        ("from .base import Base", "from pkg import Base", "Base"),
+        (
+            "if flag:\n    from .base import Base\nelse:\n    from .base import Base",
+            "from pkg import Base",
+            "Base",
+        ),
+        (
+            "from .base import Base as Public",
+            "from pkg import Public as Parent",
+            "Parent",
+        ),
+        (
+            "from .base import Base as Public",
+            "import pkg as p",
+            "p.Public",
+        ),
+        (
+            "from .inner import Intermediate as Public",
+            "from pkg import Public",
+            "Public",
+        ),
+        (
+            "from .base import Outer as Public",
+            "from pkg import Public as Alias",
+            "Alias.Inner",
+        ),
+    ] {
+        let source = format!(
+            r#"{import}
+class Child({parent}):
+    def run(self): pass
+def use(x: {parent}) -> {parent}: pass
+"#
+        );
+        let definitions = r#"class Base:
+    def run(self): pass
+class Outer:
+    class Inner:
+        def run(self): pass
+"#;
+        let edges = fixture(
+            true,
+            &[
+                ("pkg/__init__.py", "Python", export),
+                (
+                    "pkg/inner/__init__.py",
+                    "Python",
+                    "from ..base import Base as Intermediate",
+                ),
+                ("pkg/base.py", "Python", definitions),
+                (
+                    "other.py",
+                    "Python",
+                    "class Base:\n    def run(self): pass\nclass Inner: pass",
+                ),
+                ("client.py", "Python", &source),
+            ],
+        );
+        let class = if parent.ends_with(".Inner") {
+            "Inner"
+        } else {
+            "Base"
+        };
+        let path = format!("pkg/base.py:class:{class}");
+        for kind in ["EXTENDS", "INHERITS"] {
+            targets(&edges, "Child", kind, &path);
+        }
+        targets(
+            &edges,
+            "Child.run",
+            "OVERRIDES",
+            &format!("pkg/base.py:method:{class}.run"),
+        );
+        for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+            targets(&edges, "use", kind, &path);
+        }
+    }
+}
+
+#[test]
+fn python_package_reexports_do_not_guess_cycles_or_ambiguous_classes() {
+    let source = "from pkg import Base\nclass Child(Base):\n    def run(self): pass\ndef use(x: Base) -> Base: pass";
+    for (export, target) in [
+        (
+            "from .base import Base",
+            "if flag:\n    class Base: pass\nelse:\n    class Base: pass",
+        ),
+        (
+            "from .base import Base\nBase = factory()",
+            "class Base: pass",
+        ),
+        ("from other import Base", "class Base: pass"),
+        (
+            "if flag:\n    from .base import Base\nelse:\n    from decoy import Base",
+            "class Base: pass",
+        ),
+    ] {
+        let edges = fixture(
+            true,
+            &[
+                ("pkg/__init__.py", "Python", export),
+                ("pkg/base.py", "Python", target),
+                ("other/__init__.py", "Python", "from pkg import Base"),
+                ("decoy.py", "Python", "class Base:\n    def run(self): pass"),
+                ("client.py", "Python", source),
+            ],
+        );
+        assert!(
+            !edges.iter().any(|r| matches!(
+                r.kind.as_str(),
+                "EXTENDS" | "INHERITS" | "OVERRIDES" | "PARAM_TYPE" | "RETURNS_TYPE" | "USES_TYPE"
+            )),
+            "{export}: {edges:?}"
+        );
+    }
+}
+
+#[test]
+fn python_imports_keep_single_guarded_or_recovered_classes() {
+    let base = "class Base:\n    def run(self): pass";
+    let guarded = "    class Base:\n        def run(self): pass";
+    for module in [
+        format!("if flag:\n{guarded}"),
+        format!("try:\n{guarded}\nexcept ImportError:\n    pass"),
+        format!("for item in items:\n{guarded}"),
+        format!("while flag:\n{guarded}"),
+        "match mode:\n    case 1:\n        class Base:\n            def run(self): pass".into(),
+        format!("{base}\nbroken ="),
+    ] {
+        let module = format!("class Outer:\n    class Item: pass\n{module}");
+        let source = r#"from pkg.a import Base, Outer
+from pkg.a import Base as Parent
+import pkg.a
+class Child(Base):
+    def run(self): pass
+class Qualified(pkg.a.Base):
+    def run(self): pass
+class Nested(Outer.Item): pass
+def use(x: Parent) -> pkg.a.Base: pass
+def nested(x: Outer.Item) -> Outer.Item: pass
+"#;
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, content) in [
+            ("pkg/a.py", module.as_str()),
+            ("app.py", source),
+            ("other.py", base),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "Python".into(),
+                content: content.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        if module.ends_with("broken =") {
+            assert!(inv
+                .failures
+                .iter()
+                .any(|d| d.file_path == "pkg/a.py" && d.code == "E_PARSE_ERROR"));
+        } else {
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        }
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        signature::resolve(&inv, &mut |r| edges.push(r));
+        targets(&edges, "Nested", "EXTENDS", "pkg/a.py:class:Item");
+        for kind in ["PARAM_TYPE", "RETURNS_TYPE"] {
+            targets(&edges, "nested", kind, "pkg/a.py:class:Item");
+        }
+        for child in ["Child", "Qualified"] {
+            for kind in ["EXTENDS", "INHERITS"] {
+                targets(&edges, child, kind, "pkg/a.py:class:Base");
+            }
+            targets(
+                &edges,
+                &format!("{child}.run"),
+                "OVERRIDES",
+                "pkg/a.py:method:Base.run",
+            );
+        }
+        for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+            targets(&edges, "use", kind, "pkg/a.py:class:Base");
+        }
+    }
+}
+
+#[test]
+fn python_single_guarded_nested_class_is_visible_locally_and_through_imports() {
+    let module = r#"if enabled:
+    class Outer:
+        if available:
+            class Base:
+                def run(self): pass
+class Local(Outer.Base):
+    def run(self): pass
+"#;
+    let client = r#"from a import Outer
+class Child(Outer.Base):
+    def run(self): pass
+def use(x: Outer.Base) -> Outer.Base: pass
+"#;
+    let edges = fixture(
+        true,
+        &[
+            ("a.py", "Python", module),
+            ("client.py", "Python", client),
+            ("other.py", "Python", "class Base: pass"),
+        ],
+    );
+    for child in ["Local", "Child"] {
+        targets(&edges, child, "EXTENDS", "a.py:class:Base");
+        targets(
+            &edges,
+            &format!("{child}.run"),
+            "OVERRIDES",
+            "a.py:method:Base.run",
+        );
+    }
+    for kind in ["PARAM_TYPE", "RETURNS_TYPE"] {
+        targets(&edges, "use", kind, "a.py:class:Base");
+    }
+}
+
+#[test]
+fn python_imported_nested_types_keep_the_module_and_class_path() {
+    let classes = r#"class Base:
+    def run(self): pass
+class Other:
+    class Base:
+        def run(self): pass
+class Outer:
+    class Base:
+        def run(self): pass
+    class Middle:
+        class Base:
+            def run(self): pass
+"#;
+    for (import, owner) in [
+        ("from pkg.a import Outer", "Outer"),
+        ("from .a import Outer as Alias", "Alias"),
+        ("import pkg.a", "pkg.a.Outer"),
+        ("import pkg.a as lib", "lib.Outer"),
+        ("from pkg import a as lib", "lib.Outer"),
+        ("from . import a", "a.Outer"),
+    ] {
+        let source = format!(
+            r#"{import}
+class Child({owner}.Base):
+    def run(self): pass
+class Deep({owner}.Middle.Base):
+    def run(self): pass
+def use(x: {owner}.Base) -> {owner}.Middle.Base: pass
+"#
+        );
+        let inv = inventory(
+            true,
+            &[
+                ("pkg/a.py", "Python", classes),
+                ("pkg/client.py", "Python", &source),
+                ("pkg/z.py", "Python", classes),
+            ],
+        );
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        signature::resolve(&inv, &mut |r| edges.push(r));
+        for (kind, caller, line) in [
+            ("EXTENDS", "Child", 7),
+            ("INHERITS", "Child", 7),
+            ("OVERRIDES", "Child.run", 8),
+            ("EXTENDS", "Deep", 10),
+            ("INHERITS", "Deep", 10),
+            ("OVERRIDES", "Deep.run", 11),
+            ("PARAM_TYPE", "use", 7),
+            ("RETURNS_TYPE", "use", 10),
+        ] {
+            let expected = &inv.files[0]
+                .symbols
+                .iter()
+                .find(|s| s.relation_start() == line)
+                .unwrap()
+                .id;
+            let ids: Vec<_> = edges
+                .iter()
+                .filter(|r| r.kind == kind && r.from_id.ends_with(caller))
+                .map(|r| &r.to_id)
+                .collect();
+            assert_eq!(ids, [expected], "{import}: {caller} {kind}");
+        }
+    }
+}
+
+#[test]
+fn python_imported_nested_types_prefer_an_exported_class_to_a_submodule() {
+    let owner = "class Outer:\n    class Base:\n        def run(self): pass";
+    for import in ["from . import Outer", "from pkg import Outer"] {
+        let source = format!("{import}\nclass Child(Outer.Base):\n    def run(self): pass");
+        let edges = fixture(
+            true,
+            &[
+                ("pkg/__init__.py", "Python", owner),
+                (
+                    "pkg/Outer.py",
+                    "Python",
+                    "class Base:\n    def run(self): pass",
+                ),
+                ("pkg/client.py", "Python", &source),
+            ],
+        );
+        for kind in ["EXTENDS", "INHERITS"] {
+            targets(&edges, "Child", kind, "pkg/__init__.py:class:Base");
+        }
+        targets(
+            &edges,
+            "Child.run",
+            "OVERRIDES",
+            "pkg/__init__.py:method:Base.run",
+        );
+    }
+}
+
+#[test]
+fn python_imported_nested_types_reject_shadowed_or_missing_owners() {
+    let source = r#"from a import Outer
+class Child(Outer.Base):
+    def run(self): pass
+def use(x: Outer.Base) -> Outer.Base: pass
+"#;
+    for module in [
+        "class Other:\n    class Base: pass",
+        "class Outer:\n    class Base: pass\n    Base = factory()",
+        "class Outer:\n    class Base: pass\nOuter = factory()",
+        "class Outer:\n    if flag:\n        class Base: pass\n    else:\n        class Base: pass",
+        "def hidden():\n    class Outer:\n        class Base: pass",
+        "if flag:\n    class Outer:\n        class Base: pass\nelse:\n    class Outer:\n        class Base: pass",
+    ] {
+        let edges = fixture(
+            true,
+            &[
+                ("a.py", "Python", module),
+                ("client.py", "Python", source),
+                ("other.py", "Python", "class Base:\n    def run(self): pass"),
+            ],
+        );
+        assert!(
+            !edges.iter().any(|r| matches!(
+                r.kind.as_str(),
+                "EXTENDS" | "INHERITS" | "OVERRIDES" | "PARAM_TYPE" | "RETURNS_TYPE" | "USES_TYPE"
+            )),
+            "{module}: {edges:?}"
+        );
+    }
+}
+
+#[test]
+fn python_base_follows_visible_nested_class_instead_of_shadowed_import() {
+    let other = "class Outer:\n    class Base:\n        def run(self): pass";
+    for import in ["from foreign import Outer", "import foreign as Outer", ""] {
+        let source = format!(
+            r#"{import}
+class Unrelated:
+    class Base:
+        def run(self): pass
+class Outer:
+    class Base:
+        def run(self): pass
+    class Middle:
+        class Base: pass
+        class Base:
+            def run(self): pass
+class Child(Outer.Base):
+    def run(self): pass
+@decorate
+class Deep(Outer . Middle . Base):
+    def run(self): pass
+"#
+        );
+        let inv = inventory(
+            true,
+            &[
+                ("client.py", "Python", &source),
+                ("foreign.py", "Python", other),
+            ],
+        );
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        let target = |line| {
+            &inv.files[0]
+                .symbols
+                .iter()
+                .find(|s| s.relation_start() == line)
+                .unwrap()
+                .id
+        };
+        for (child, base) in [("Child", 6), ("Deep", 10)] {
+            for (kind, from, to) in [
+                ("EXTENDS", child.to_string(), target(base)),
+                ("INHERITS", child.to_string(), target(base)),
+                ("OVERRIDES", format!("{child}.run"), target(base + 1)),
+            ] {
+                let ids: Vec<_> = edges
+                    .iter()
+                    .filter(|r| r.kind == kind && r.from_id.ends_with(&from))
+                    .map(|r| &r.to_id)
+                    .collect();
+                assert_eq!(ids, [to], "{import}: {from} {kind}");
+            }
+        }
+    }
+}
+
+#[test]
+fn python_nested_base_does_not_guess_a_hidden_or_ambiguous_member() {
+    let source = r#"from foreign import Outer
+class Base:
+    def run(self): pass
+class Outer:
+    class Missing: pass
+    class Inner:
+        class Base: pass
+        Base = factory()
+    class Conditional:
+        if flag:
+            class Base: pass
+        else:
+            class Base: pass
+class Absent(Outer.Missing.Base):
+    def run(self): pass
+class Rebound(Outer.Inner.Base):
+    def run(self): pass
+class Ambiguous(Outer.Conditional.Base):
+    def run(self): pass
+def hidden(Outer):
+    class Hidden(Outer.Base): pass
+class Unresolved(unknown.External): pass
+"#;
+    let edges = fixture(
+        true,
+        &[
+            ("client.py", "Python", source),
+            (
+                "foreign.py",
+                "Python",
+                "class Outer:\n    class Base:\n        def run(self): pass",
+            ),
+        ],
+    );
+    for kind in ["EXTENDS", "INHERITS"] {
+        targets(&edges, "Unresolved", kind, "external:type:External");
+    }
+    assert!(
+        !edges.iter().any(
+            |r| matches!(r.kind.as_str(), "EXTENDS" | "INHERITS" | "OVERRIDES")
+                && ["Absent", "Rebound", "Ambiguous", "Hidden"]
+                    .iter()
+                    .any(|name| r.from_id.contains(name))
+        ),
+        "{edges:?}"
+    );
+}
+
+#[test]
+fn python_local_base_imports_are_isolated_between_scopes() {
+    let base = "class Base:\n    def run(self): pass";
+    for (left, right) in [("a", "z"), ("z", "a")] {
+        let source = format!(
+            r#"def first():
+    from {left} import Base
+    class Child(Base):
+        from {right} import Base
+        def run(self): pass
+    def inner():
+        class Captured(Base): pass
+def other():
+    from {right} import Base
+    @decorate
+    class Other(Base):
+        def run(self): pass
+class Unrelated(Base): pass
+class Host:
+    from {left} import Base
+    class Nested(Base): pass
+    class Container:
+        class Invisible(Base): pass
+    def method(self):
+        class Hidden(Base): pass
+"#
+        );
+        let files = [
+            ("a.py", "Python", base),
+            ("client.py", "Python", source.as_str()),
+            ("z.py", "Python", base),
+        ];
+        let edges = fixture(true, &files);
+        for kind in ["EXTENDS", "INHERITS"] {
+            for child in ["Child", "Captured", "Nested"] {
+                targets(&edges, child, kind, &format!("{left}.py:class:Base"));
+            }
+            targets(&edges, "Other", kind, &format!("{right}.py:class:Base"));
+            for child in ["Unrelated", "Hidden", "Invisible"] {
+                assert!(
+                    !edges
+                        .iter()
+                        .any(|r| r.from_id.ends_with(child) && r.kind == kind),
+                    "{edges:?}"
+                );
+            }
+        }
+        for (child, module) in [("Child.run", left), ("Other.run", right)] {
+            targets(
+                &edges,
+                child,
+                "OVERRIDES",
+                &format!("{module}.py:method:Base.run"),
+            );
+        }
+    }
+}
+
+#[test]
+fn python_conditional_base_fallback_does_not_guess_a_supertype() {
+    // Either branch can supply Base. A fallback assignment leaves no
+    // unambiguous parent, even with just one workspace class named Base.
+    for conditional in [
+        "try:\n    from a import Base\nexcept ImportError:\n    Base = object",
+        "if TYPE_CHECKING:\n    from a import Base\nelse:\n    Base = object",
+    ] {
+        let code = format!(
+            "{conditional}
+class Child(Base):
+    def run(self): pass
+def uncertain(x: Base) -> Base: pass
+from a import Base
+class Known(Base):
+    def run(self): pass
+def restored(x: Base) -> Base: pass"
+        );
+        let edges = fixture(
+            true,
+            &[
+                ("a.py", "Python", "class Base:\n    def run(self): pass"),
+                ("caller.py", "Python", &code),
+            ],
+        );
+        for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+            assert!(
+                !edges
+                    .iter()
+                    .any(|r| r.kind == kind && r.from_id.ends_with("uncertain")),
+                "{edges:?}"
+            );
+            targets(&edges, "restored", kind, "a.py:class:Base");
+        }
+        for kind in ["EXTENDS", "INHERITS", "OVERRIDES"] {
+            assert!(
+                !edges
+                    .iter()
+                    .any(|r| r.kind == kind && r.from_id.contains("Child")),
+                "{edges:?}"
+            );
+            targets(
+                &edges,
+                if kind == "OVERRIDES" {
+                    "Known.run"
+                } else {
+                    "Known"
+                },
+                kind,
+                "a.py",
+            );
+        }
+    }
+}
+
+#[test]
+fn python_local_import_does_not_change_unrelated_headers() {
+    let edges=fixture(true,&[
+        ("backup.py","Python","class Base: pass"),
+        ("local.py","Python","class Base: pass\nclass Child(Base): pass\ndef use(arg: Base): pass\ndef unrelated():\n    from backup import Base\n"),
+    ]);
+    targets(&edges, "Child", "EXTENDS", "local.py:class:Base");
+    targets(&edges, "use", "PARAM_TYPE", "local.py:class:Base");
+}
+
+#[test]
+fn computed_commonjs_require_can_return_a_class() {
+    let edges=fixture(true,&[
+        ("Item.ts","TypeScript","class Item { static load() {} }\nmodule.exports = Item;"),
+        ("user.ts","TypeScript","const path = require('path');\nconst Item = require(path.join(__dirname, 'Item'));\nexport function run() { Item.load(); }"),
+    ]);
+    targets(&edges, "run", "CALLS", "Item.ts:method:Item.load");
+}
+
+// Vary both the order of the inventory and the path sort order used by
+// later resolution passes. Keep the filenames themselves stable for imports.
+fn both_orders(files: &[(&str, &str, &str)], mut check: impl FnMut(&[(&str, &str, &str)])) {
+    for (first, second) in [("a", "z"), ("z", "a")] {
+        let a = format!("{first}/{}", files[0].0);
+        let b = format!("{second}/{}", files[1].0);
+        let mut ordered = files.to_vec();
+        ordered[0].0 = &a;
+        ordered[1].0 = &b;
+        ordered.sort_by_key(|f| f.0);
+        check(&ordered);
+    }
+}
+
+#[test]
+fn java_qualified_constructors_follow_the_owner_path() {
+    both_orders(
+        &[
+            (
+                "Group.java",
+                "Java",
+                "package good; public class Group { public static class Item<T> { public Item(){} } }",
+            ),
+            (
+                "Other.java",
+                "Java",
+                "package other; class Group { static class Item {} }",
+            ),
+            ("Item.java", "Java", "package app; class Item {}"),
+            (
+                "Use.java",
+                "Java",
+                r#"package app;
+import good.Group;
+class Use {
+    void nested() { new Group.Item(); } void neighbor() {}
+    void spaced() { new Group . Item<String>(); }
+    void absolute() { new other.Group.Item(); }
+    void missing() { new missing.Group.Item(); }
+    void unrelated() {
+        String ignored = "new Group.Item()";
+        /* new other.Group.Item(); */
+        Group.Item();
+    }
+}"#,
+            ),
+        ],
+        |files| {
+            for full in [false, true] {
+                let edges = fixture(full, files);
+                let mut hits = Vec::new();
+                for edge in edges
+                    .iter()
+                    .filter(|e| e.kind == "CONSTRUCTS" && e.from_id.contains("Use.java:"))
+                {
+                    assert_eq!(edge.resolution, "import_resolved");
+                    let caller = edge.from_id.rsplit('.').next().unwrap();
+                    let target = edge.to_id.rsplit('/').next().unwrap();
+                    if full {
+                        let site = &edge.evidence[0];
+                        assert_eq!(site.kind, "call_site");
+                        assert_eq!(site.file_path, "Use.java");
+                        let (line, text) = match caller {
+                            "nested" => (4, "Group.Item"),
+                            "spaced" => (5, "Group . Item"),
+                            "absolute" => (6, "other.Group.Item"),
+                            _ => panic!("unexpected constructor {edge:?}"),
+                        };
+                        assert_eq!(site.start_line, line);
+                        assert_eq!(site.detail, text);
+                    }
+                    hits.push((caller, target));
+                }
+                hits.sort_unstable();
+                assert_eq!(hits, [
+                    ("absolute", "Other.java:class:Item"),
+                    ("nested", "Group.java:class:Item"),
+                    ("spaced", "Group.java:class:Item"),
+                ]);
+            }
+        },
+    );
+}
+
+#[test]
+fn csharp_qualified_types_resolve_fsharp_namespaces() {
+    let item = (
+        "Item.fs",
+        "F#",
+        "namespace Lib
+(*
+namespace Ignored
+*)
+type Item = { Value: int }
+namespace More
+type Extra = { Value: int }
+module Nested =
+    type Special = { Value: int }",
+    );
+    let client = (
+        "Client.cs",
+        "C#",
+        "class Client {
+        void Run(Lib.Item x) {}
+        void Wrong(Elsewhere.Item x) {}
+        void Nested(More.Nested.Special x) {}
+        void Missing(More.Special x) {}
+        void Extra(global::More.Extra x) {}
+    }",
+    );
+    both_orders(&[item, client], |files| {
+        let edges = fixture(true, files);
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&edges, "Client.Run", kind, "Item.fs:type:Item");
+            targets(&edges, "Client.Nested", kind, "Item.fs:type:Special");
+            targets(&edges, "Client.Extra", kind, "Item.fs:type:Extra");
+            for method in ["Client.Wrong", "Client.Missing"] {
+                assert!(
+                    !edges
+                        .iter()
+                        .any(|r| r.from_id.ends_with(method) && r.kind == kind),
+                    "{edges:?}"
+                );
+            }
+        }
+    });
+    let other = ("Other.cs", "C#", "namespace Other { class Item {} }");
+    let consumer = (
+        "Consumer.cs",
+        "C#",
+        "using Lib; class Consumer {
+        void Run(Item x) {}
+        void Global(global::Lib.Item x) {}
+        void Local(Other.Item x) {}
+    }",
+    );
+    both_orders(&[item, other, consumer], |files| {
+        let edges = fixture(true, files);
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&edges, "Consumer.Run", kind, "Item.fs:type:Item");
+            targets(&edges, "Consumer.Global", kind, "Item.fs:type:Item");
+            targets(&edges, "Consumer.Local", kind, "Other.cs:class:Item");
+        }
+    });
+}
+
+#[test]
+fn csharp_relative_using_prefers_enclosing_fsharp_namespace() {
+    let local = (
+        "Local.fs",
+        "F#",
+        "namespace App.Lib\ntype Item = { Value: int }",
+    );
+    let global = ("Global.cs", "C#", "namespace Lib { class Item {} }");
+    let consumer = (
+        "Consumer.cs",
+        "C#",
+        "namespace App {
+        using Lib;
+        class Consumer {
+            void Run(Item x) {}
+            void Global(global::Lib.Item x) {}
+        }
+    }",
+    );
+    both_orders(&[local, global, consumer], |files| {
+        let edges = fixture(true, files);
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&edges, "Consumer.Run", kind, "Local.fs:type:Item");
+            targets(&edges, "Consumer.Global", kind, "Global.cs:class:Item");
+        }
+    });
+}
+
+#[test]
+fn csharp_qualified_type_beats_open_namespace() {
+    both_orders(&[
+        ("Bad.cs","C#","namespace Bad { class Item {} }"),
+        ("Client.cs","C#","using Bad; namespace Good { class Item {} } class Client { void Run(Good.Item x) {} }"),
+    ], |files| {
+        let edges = fixture(true, files);
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&edges, "Client.Run", kind, "Client.cs");
+        }
+    });
+}
+
+#[test]
+fn csharp_global_type_beats_open_namespace() {
+    both_orders(
+        &[
+            ("Good.cs", "C#", "namespace Good { class Item {} }"),
+            (
+                "Client.cs",
+                "C#",
+                "using Good; class Item {} class Client { void Run(Item x) {} }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                targets(&edges, "Client.Run", kind, "Client.cs");
+            }
+        },
+    );
+}
+
+#[test]
+fn java_qualified_nested_types_precede_imports() {
+    let local = fixture(
+        true,
+        &[(
+            "Outer.java",
+            "Java",
+            "import java.util.*;
+         class Outer { static class Group { static class Item {} } void run(Group.Item x) {} }
+         class Outside { void missing(Group.Item x) {} }",
+        )],
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&local, "Outer.run", kind, "Outer.java:class:Item");
+        assert!(!local
+            .iter()
+            .any(|r| r.kind == kind && r.from_id.ends_with("Outside.missing")));
+    }
+    for import in [
+        "import lib.*;",
+        "import lib.Group;",
+        "import static lib.Factory.Group;",
+    ] {
+        let source = format!(
+            r#"package app; {import}
+class Outer {{
+    static class Group {{ static class Item {{ void ping() {{}} }} }}
+    static class Nested {{
+        Group.Item run(Group.Item x) {{ x.ping(); return x; }}
+    }}
+    static class Child extends Group.Item {{}}
+}}
+class Sibling {{ void other(Group.Item x) {{}} }}"#
+        );
+        let imported = if import.contains("static") {
+            "package lib; public class Factory { public static class Group { public static class Item { public void ping() {} } } }"
+        } else {
+            "package lib; public class Group { public static class Item { public void ping() {} } }"
+        };
+        both_orders(
+            &[
+                ("Outer.java", "Java", &source),
+                ("Library.java", "Java", imported),
+            ],
+            |files| {
+                let edges = fixture(true, files);
+                targets(&edges, "Nested.run", "CALLS", "Outer.java:method:Item.ping");
+                for kind in ["PARAM_TYPE", "USES_TYPE", "RETURNS_TYPE"] {
+                    targets(&edges, "Nested.run", kind, "Outer.java:class:Item");
+                }
+                for kind in ["EXTENDS", "INHERITS"] {
+                    targets(&edges, "Child", kind, "Outer.java:class:Item");
+                }
+                for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                    targets(&edges, "Sibling.other", kind, "Library.java:class:Item");
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn swift_qualified_nested_types_precede_imports() {
+    let source = r#"import Lib
+struct Outer {
+    struct Group { struct Item {} }
+    struct Nested {
+        func run(_ x: Group.Item) -> Group.Item { x }
+    }
+}
+func other(_ x: Group.Item) {}"#;
+    both_orders(
+        &[
+            ("Sources/App/Outer.swift", "Swift", source),
+            (
+                "Sources/Lib/Group.swift",
+                "Swift",
+                "struct Group { struct Item {} }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            for kind in ["PARAM_TYPE", "USES_TYPE", "RETURNS_TYPE"] {
+                targets(&edges, "Nested.run", kind, "Outer.swift:struct:Item");
+            }
+            for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                targets(&edges, "other", kind, "Group.swift:struct:Item");
+            }
+        },
+    );
+}
+
+#[test]
+fn csharp_qualified_nested_types_precede_namespace_and_import_candidates() {
+    let local = fixture(
+        true,
+        &[(
+            "Outer.cs",
+            "C#",
+            "class Outer { class Group { public class Item {} } void Run(Group.Item x) {} }",
+        )],
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&local, "Outer.Run", kind, "Outer.cs:class:Item");
+    }
+
+    both_orders(
+        &[
+            (
+                "Global.cs",
+                "C#",
+                "namespace Group { public class Item {} }",
+            ),
+            (
+                "Imported.cs",
+                "C#",
+                "namespace Lib.Group { public class Item {} }",
+            ),
+            (
+                "Outer.cs",
+                "C#",
+                "namespace App { using Lib; class Outer {
+            class Group { public class Item {} }
+            class Nested { Group.Item Run(Group.Item x) { return x; } }
+            void Absolute(global::Group.Item x) {}
+        } class Sibling { void Other(Group.Item x) {} } }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            for kind in ["PARAM_TYPE", "USES_TYPE", "RETURNS_TYPE"] {
+                targets(&edges, "Nested.Run", kind, "Outer.cs:class:Item");
+            }
+            for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                targets(&edges, "Outer.Absolute", kind, "Global.cs:class:Item");
+                targets(&edges, "Sibling.Other", kind, "Imported.cs:class:Item");
+            }
+        },
+    );
+}
+
+#[test]
+fn import_resolution_keeps_qualified_and_nested_owners() {
+    both_orders(&[
+        ("Item.cs","C#","namespace Good { class Item { public void Ping() {} } }"),
+        ("Outer.cs","C#","using Good; class Outer { class Item { public void Ping(){} } void Run(Item x) { x.Ping(); } }"),
+    ], |files| {
+        let edges = fixture(true, files);
+        for kind in ["PARAM_TYPE", "CALLS"] {
+            targets(&edges, "Outer.Run", kind, "Outer.cs");
+        }
+    });
+    both_orders(
+        &[
+            (
+                "Bad.php",
+                "PHP",
+                "<?php\nnamespace Bad;\nclass Item { static function ping() {} }",
+            ),
+            (
+                "App.php",
+                "PHP",
+                r"<?php
+namespace Good;
+class Item { static function ping() {} }
+namespace App;
+use Bad\Item;
+function run() { \Good\Item::ping(); }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            targets(&edges, "run", "CALLS", "App.php");
+        },
+    );
+}
+
+#[test]
+fn imported_static_overload_uses_factory_return_type() {
+    both_orders(&[
+        ("Events.java","Java","package good; class Events { static void send(String x) {} static void send(Item x) {} }"),
+        ("Events.java","Java","package bad; class Events { static void send(Item x) {} }"),
+        ("consumer/Demo.java","Java","package good; class Demo { Item build(){ return null; } void run(){ Events.send(build()); } }"),
+    ], |files| {
+        let inv = inventory(true,files);
+        let expected = inv.files.iter().find(|f| f.content.starts_with(b"package good; class Events")).unwrap()
+            .symbols
+            .iter()
+            .find(|s| s.name == "send" && s.signature.contains("Item"))
+            .unwrap();
+        let mut targets = HashSet::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.from_id.ends_with("Demo.run") && r.kind == "CALLS" && r.to_id.contains("Events.send") {
+                targets.insert(r.to_id);
+            }
+        });
+        assert_eq!(targets, HashSet::from([expected.id.clone()]));
+    });
+}
+
+#[test]
+fn csharp_partial_declarations_share_type_and_member_owners() {
+    for (local, other) in [("a.cs", "z.cs"), ("z.cs", "a.cs")] {
+        let mut files = [
+            (
+                local,
+                "C#",
+                "namespace N { partial class Item { void Run(Item x) { x.Ping(); } } }",
+            ),
+            (
+                other,
+                "C#",
+                "namespace N { partial class Item { public void Ping() {} } }",
+            ),
+            (
+                "consumer.cs",
+                "C#",
+                "using N; class Client { void Use(Item x) { x.Ping(); } }",
+            ),
+            (
+                "decoy.cs",
+                "C#",
+                "namespace Other { class Item { public void Ping() {} } }",
+            ),
+        ];
+        files.sort_by_key(|f| f.0);
+        let edges = fixture(true, &files);
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&edges, "Item.Run", kind, local);
+            targets(&edges, "Client.Use", kind, "a.cs");
+        }
+        for source in ["Item.Run", "Client.Use"] {
+            targets(&edges, source, "CALLS", other);
+        }
+    }
+}
+
+#[test]
+fn csharp_namespace_declarations_and_imports_follow_lexical_order() {
+    for (client, expected) in [
+        ("namespace A { namespace B { class Client { void Run(Item x) { x.Ping(); } } } }", "A.cs"),
+        ("namespace A.B { class Client { void Run(Item x) { x.Ping(); } } }", "A.cs"),
+        ("namespace A.B; class Client { void Run(Item x) { x.Ping(); } }", "A.cs"),
+        ("namespace A { namespace B { using Inner; class Client { void Run(Item x) { x.Ping(); } } } }", "Inner.cs"),
+        ("namespace C { using Inner; namespace B { class Client { void Run(Item x) { x.Ping(); } } } }", "Inner.cs"),
+        ("namespace C { using Inner; } namespace C { class Client { void Run(Item x) { x.Ping(); } } }", "Other.cs"),
+    ] {
+        both_orders(&[
+            ("A.cs", "C#", "namespace A { class Item { public void Ping() {} } }"),
+            ("Other.cs", "C#", "namespace Other { class Item { public void Ping() {} } }"),
+            ("Inner.cs", "C#", "namespace Inner { class Item { public void Ping() {} } }"),
+            ("Client.cs", "C#", &format!("using Other; {client}")),
+        ], |files| {
+            let edges = fixture(true, files);
+            for kind in ["PARAM_TYPE", "USES_TYPE", "CALLS"] {
+                targets(&edges, "Client.Run", kind, expected);
+            }
+        });
+    }
+}
+
+#[test]
+fn csharp_parent_types_own_bases_and_constructors() {
+    for (here, other) in [("a.cs", "z.cs"), ("z.cs", "a.cs")] {
+        let mut files = [
+            (here, "C#", "using Other; namespace A { class Item {} namespace B { class Client : Item { void Run(Item x) { new Item(); } } } }"),
+            (other, "C#", "namespace Other { class Item {} }"),
+        ];
+        files.sort_by_key(|f| f.0);
+        let edges = fixture(true, &files);
+        targets(&edges, "Client", "EXTENDS", here);
+        for kind in ["USES_TYPE", "PARAM_TYPE", "CONSTRUCTS"] {
+            targets(&edges, "Client.Run", kind, here);
+        }
+        targets(&fixture(false, &files), "Client.Run", "CONSTRUCTS", here);
+    }
+}
+
+#[test]
+fn csharp_equal_priority_imports_do_not_collapse_distinct_partial_types() {
+    both_orders(
+        &[
+            ("Left.cs", "C#", "namespace Left { partial class Item {} }"),
+            (
+                "Right.cs",
+                "C#",
+                "namespace Right { partial class Item {} }",
+            ),
+            (
+                "Client.cs",
+                "C#",
+                "using Left; using Right; namespace App { class Client { void Run(Item x) {} } }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            assert!(
+                !edges.iter().any(|r| r.from_id.ends_with("Client.Run")
+                    && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE")),
+                "{edges:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn csharp_unique_partial_type_keeps_static_calls_without_explicit_using() {
+    both_orders(
+        &[
+            (
+                "Extra.cs",
+                "C#",
+                "namespace Lib { static partial class Item {} }",
+            ),
+            (
+                "Methods.cs",
+                "C#",
+                "namespace Lib { static partial class Item { public static void Ping() {} } }",
+            ),
+            (
+                "Client.cs",
+                "C#",
+                "namespace App { class Client { void Run() { Item.Ping(); } } }",
+            ),
+        ],
+        |files| targets(&fixture(true, files), "Client.Run", "CALLS", "Methods.cs"),
+    );
+}
+
+#[test]
+fn csharp_method_types_follow_each_occurrence() {
+    both_orders(
+        &[
+            ("A.cs", "C#", "namespace A { class Item {} }"),
+            (
+                "B.cs",
+                "C#",
+                "namespace B {
+                class Item {}
+                class Client {
+                    A.Item Run(B.Item x) { return null; }
+                    Item Local(A.Item x) { return null; }
+                    A.Item Remote(Item x) { return null; }
+                    void Mix(A.Item x, B.Item y, Item z, A.Item w) {}
+                    void Only(B.Item x, Item y) {}
+                }
+            }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            let check = |source: &str, kind: &str, expected: &[&str]| {
+                let mut actual: Vec<_> = edges
+                    .iter()
+                    .filter(|r| r.from_id.ends_with(source) && r.kind == kind)
+                    .map(|r| {
+                        r.to_id
+                            .split('/')
+                            .next_back()
+                            .unwrap()
+                            .split(':')
+                            .next()
+                            .unwrap()
+                    })
+                    .collect();
+                actual.sort_unstable();
+                assert_eq!(actual, expected, "{source} {kind}");
+            };
+            for (source, parameter, result) in [
+                ("Client.Run", "B.cs", "A.cs"),
+                ("Client.Local", "A.cs", "B.cs"),
+                ("Client.Remote", "B.cs", "A.cs"),
+            ] {
+                check(source, "PARAM_TYPE", &[parameter]);
+                check(source, "RETURNS_TYPE", &[result]);
+                check(source, "USES_TYPE", &["A.cs", "B.cs"]);
+            }
+            for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                check("Client.Mix", kind, &["A.cs", "B.cs"]);
+                check("Client.Only", kind, &["B.cs"]);
+            }
+        },
+    );
+}
+
+#[test]
+fn csharp_relative_using_follows_the_declaring_namespace() {
+    for (scope, target) in [
+        ("namespace A { using B; CLIENT }", "Local.cs"),
+        (
+            "namespace A { using B; namespace C { CLIENT } }",
+            "Local.cs",
+        ),
+        ("namespace A.C.D { using B; CLIENT }", "Local.cs"),
+        ("namespace A { using global::B; CLIENT }", "Global.cs"),
+        ("using B; namespace A { CLIENT }", "Global.cs"),
+    ] {
+        let client = scope.replace(
+            "CLIENT",
+            "class Client : Item { void Run(Item x) { x.Ping(); new Item(); } }",
+        );
+        both_orders(
+            &[
+                (
+                    "Local.cs",
+                    "C#",
+                    "namespace A.B { class Item { public void Ping() {} } }",
+                ),
+                (
+                    "Global.cs",
+                    "C#",
+                    "namespace B { class Item { public void Ping() {} } }",
+                ),
+                ("Client.cs", "C#", &client),
+            ],
+            |files| {
+                let edges = fixture(true, files);
+                targets(&edges, "Client", "EXTENDS", target);
+                targets(&edges, "Client.cs", "IMPORTS", target);
+                for kind in ["USES_TYPE", "PARAM_TYPE", "CALLS", "CONSTRUCTS"] {
+                    targets(&edges, "Client.Run", kind, target);
+                }
+                targets(&fixture(false, files), "Client.Run", "CONSTRUCTS", target);
+            },
+        );
+    }
+}
+
+#[test]
+fn csharp_imports_keep_source_spelling_across_namespace_scopes() {
+    let client = "namespace A { using B; using global::B; using global::Missing; class X {} }
+                  namespace C { using B; class Y {} }";
+    for full in [false, true] {
+        let edges = fixture(
+            full,
+            &[
+                ("A.cs", "C#", "namespace A.B { class One {} }"),
+                ("C.cs", "C#", "namespace C.B { class Two {} }"),
+                ("Root.cs", "C#", "namespace B { class Three {} }"),
+                ("Client.cs", "C#", client),
+                ("Plain.cs", "C#", "using Missing; class Plain {}"),
+            ],
+        );
+        assert!(edges.iter().any(|r| {
+            r.kind == "IMPORTS"
+                && r.from_id == "file:Plain.cs"
+                && r.to_id == "external:import:Missing"
+                && r.evidence[0].detail == "Missing"
+        }));
+        let mut imports: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "IMPORTS" && r.from_id == "file:Client.cs")
+            .map(|r| (r.to_id.as_str(), r.evidence[0].detail.as_str()))
+            .collect();
+        imports.sort_unstable();
+        assert_eq!(
+            imports,
+            [
+                ("external:import:Missing", "global::Missing"),
+                ("file:A.cs", "B"),
+                ("file:C.cs", "B"),
+                ("file:Root.cs", "global::B"),
+            ]
+        );
+    }
+}
+
+#[test]
+fn csharp_using_and_global_qualification_can_differ_in_one_file() {
+    both_orders(
+        &[
+            (
+                "Client.cs",
+                "C#",
+                "namespace A.B { class Item {} }
+            namespace A { using B; class Client { global::B.Item Run(Item x) { return null; } } }",
+            ),
+            ("Other.cs", "C#", "namespace B { class Item {} }"),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            targets(&edges, "Client.Run", "PARAM_TYPE", "Client.cs");
+            targets(&edges, "Client.Run", "RETURNS_TYPE", "Other.cs");
+        },
+    );
+}
+
+#[test]
+fn csharp_relative_using_miss_does_not_probe_global_namesake() {
+    both_orders(
+        &[
+            (
+                "Client.cs",
+                "C#",
+                "namespace A.B { class Unrelated {} }
+             namespace A { using B; class Client { void Run(Item x) {} } }",
+            ),
+            ("Other.cs", "C#", "namespace B { class Item {} }"),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            assert!(
+                !edges.iter().any(|r| r.from_id.ends_with("Client.Run")
+                    && matches!(r.kind.as_str(), "USES_TYPE" | "PARAM_TYPE")),
+                "{edges:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn renamed_constructor_uses_exported_member_before_name_lookup() {
+    for full in [false, true] {
+        let edges = fixture(full, &[
+            ("good.ts","TypeScript","export class Widget {}"),
+            ("other.ts","TypeScript","export class Widget {}\nexport class Alias {}"),
+            ("consumer.ts","TypeScript","import { Widget as Alias } from './good';\nfunction run() { return new Alias(); }"),
+        ]);
+        targets(&edges, "run", "CONSTRUCTS", "good.ts:class:Widget");
+    }
+}
+
+#[test]
+fn php_alias_wins_over_a_same_namespace_type() {
+    for full in [false, true] {
+        for (good, other) in [("A.php", "Z.php"), ("Z.php", "A.php")] {
+            let mut files = [
+                (
+                    good,
+                    "PHP",
+                    "<?php namespace Good; class Item { function hit() {} } class Extra {}",
+                ),
+                (
+                    other,
+                    "PHP",
+                    "<?php namespace App; class Entity { function hit() {} } class Extra {}",
+                ),
+                (
+                    "Consumer.php",
+                    "PHP",
+                    r"<?php namespace App; use Good\Item as Entity, Good\Extra; class Child extends Entity {} function run(Entity $x): Entity { $x->hit(); return new Entity(); }
+function second(Extra $x) {}",
+                ),
+            ];
+            files.sort_by_key(|f| f.0);
+            let edges = fixture(full, &files);
+            targets(&edges, "Consumer.php", "IMPORTS", good);
+            targets(&edges, "run", "CONSTRUCTS", good);
+            if full {
+                for kind in ["PARAM_TYPE", "RETURNS_TYPE", "CALLS"] {
+                    targets(&edges, "run", kind, good);
+                }
+                targets(&edges, "second", "PARAM_TYPE", good);
+                targets(&edges, "Child", "INHERITS", good);
+            }
+        }
+    }
+}
+
+#[test]
+fn php_qualified_names_expand_namespace_imports() {
+    for import in [r"Good\Tools", r"Good\More as Tools"] {
+        let code = format!(
+            r"<?php namespace Client; use {import}; function run() {{ Tools\Item::ping(); }}"
+        );
+        let ns = import.split_whitespace().next().unwrap();
+        let definition =
+            format!("<?php namespace {ns}; class Item {{ static function ping() {{}} }}");
+        let edges = fixture(
+            true,
+            &[
+                ("Good.php", "PHP", &definition),
+                (
+                    "Other.php",
+                    "PHP",
+                    r"<?php namespace Client\Tools; class Item { static function ping() {} }",
+                ),
+                ("Client.php", "PHP", &code),
+            ],
+        );
+        targets(&edges, "run", "CALLS", "Good.php");
+    }
+}
+
+#[test]
+fn php_non_type_imports_are_preserved_without_shadowing_types() {
+    for full in [false, true] {
+        let edges = fixture(
+            full,
+            &[
+                (
+                    "Client.php",
+                    "PHP",
+                    r"<?php namespace Client; use function Good\helper as Entity, Good\other; use const Good\X; function run(Entity $x) {}",
+                ),
+                (
+                    "Entity.php",
+                    "PHP",
+                    "<?php namespace Client; class Entity {}",
+                ),
+            ],
+        );
+        let imports: Vec<_> = edges.iter().filter(|r| r.kind == "IMPORTS").collect();
+        assert_eq!(imports.len(), 3, "{imports:?}");
+        if full {
+            targets(&edges, "run", "PARAM_TYPE", "Entity.php");
+        }
+    }
+}
+
+#[test]
+fn php_inferred_receivers_keep_constructor_and_annotation_paths() {
+    for (caller, other) in [("a.php", "z.php"), ("z.php", "a.php")] {
+        let mut files = [
+            (
+                caller,
+                "PHP",
+                r"<?php
+                namespace Good;
+                class Item { function ping() {} }
+                namespace Client;
+                use Good as Tools;
+                function local() { $x = new \Good\Item(); $x->ping(); }
+                function alias() { $x = new Tools\Item; $x->ping(); }
+                function chain() { (new \Good\Item())->ping(); }
+                function parameter(\Good\Item $x) { $x->ping(); }
+                function unqualified() { $x = new Item(); $x->ping(); }
+                function absent() { $x = new \Missing\Item(); $x->ping(); }
+                class Service {
+                    private \Good\Item $item;
+                    function property() { $this->item->ping(); }
+                    function build(): \Good\Item { return new \Good\Item(); }
+                    function factory() { $x = $this->build(); $x->ping(); }
+                    /** @return \Good\Item */
+                    function make() { return new \Good\Item(); }
+                    function documented() { $x = $this->make(); $x->ping(); }
+                    /** @var \Good\Item */
+                    private $entry;
+                    function field() { $this->entry->ping(); }
+                }
+            ",
+            ),
+            (
+                other,
+                "PHP",
+                r"<?php namespace Client; class Item { function ping() {} }",
+            ),
+        ];
+        files.sort_by_key(|f| f.0);
+        for full in [false, true] {
+            let edges = fixture(full, &files);
+            for name in ["local", "chain", "alias"] {
+                targets(&edges, name, "CONSTRUCTS", caller);
+            }
+            targets(&edges, "unqualified", "CONSTRUCTS", other);
+            assert!(!edges.iter().any(|r| r.from_id.ends_with("absent")
+                && matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS")));
+            if full {
+                for name in [
+                    "local",
+                    "alias",
+                    "chain",
+                    "parameter",
+                    "Service.property",
+                    "Service.field",
+                ] {
+                    targets(&edges, name, "CALLS", caller);
+                }
+                for name in ["Service.factory", "Service.documented"] {
+                    targets(&edges, name, "CALLS", caller);
+                    assert!(
+                        edges
+                            .iter()
+                            .any(|r| r.from_id.ends_with(name) && r.to_id.ends_with("Item.ping")),
+                        "{name}"
+                    );
+                }
+                targets(&edges, "unqualified", "CALLS", other);
+            }
+        }
+    }
+}
+
+#[test]
+fn php_qualified_types_bypass_leaf_aliases() {
+    for (good, other) in [("a.php", "z.php"), ("z.php", "a.php")] {
+        for (caller, decl, spelling) in [
+            ("namespace Client;", "namespace Client;", r"namespace\Item"),
+            ("", "", r"namespace\Item"),
+            ("namespace Client;", r"namespace Client\Sub;", r"Sub\Item"),
+            ("namespace Client;", "namespace Target;", r"\Target\Item"),
+            ("namespace Client;", "", r"\Item"),
+            (
+                r"namespace Client; use Target as Sub;",
+                "namespace Target;",
+                r"Sub\Item",
+            ),
+        ] {
+            let consumer = format!(
+                r"<?php {caller}
+                use Other\Different as Item;
+                class Child extends {spelling} {{ static function ping() {{}} }}
+                function run({spelling} $x): {spelling} {{
+                    {spelling}::ping();
+                    return new {spelling}();
+                }}
+                class Bare extends Item {{}}
+                function plain() {{ return new Item(); }}
+                function both() {{ new Item(); new {spelling}(); }}
+                function missing() {{ new Missing\Item(); }}"
+            );
+            let chosen = format!("<?php {decl} class Item {{ static function ping() {{}} }}");
+            let mut files = [
+                (good, "PHP", chosen.as_str()),
+                (
+                    other,
+                    "PHP",
+                    r"<?php namespace Other; class Different { static function ping() {} }",
+                ),
+                ("consumer.php", "PHP", consumer.as_str()),
+            ];
+            files.sort_by_key(|f| f.0);
+            for full in [true, false] {
+                let edges = fixture(full, &files);
+                if full {
+                    for child in ["EXTENDS", "INHERITS"] {
+                        targets(&edges, "Child", child, good);
+                        targets(&edges, "Bare", child, other);
+                    }
+                    targets(&edges, "Child.ping", "OVERRIDES", good);
+                    for kind in ["CALLS", "PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+                        targets(&edges, "run", kind, good);
+                    }
+                }
+                targets(&edges, "run", "CONSTRUCTS", good);
+                targets(&edges, "plain", "CONSTRUCTS", other);
+                for path in [good, other] {
+                    assert!(edges.iter().any(|r| r.from_id.ends_with("both")
+                        && r.kind == "CONSTRUCTS"
+                        && r.to_id.contains(path)));
+                }
+                assert!(!edges
+                    .iter()
+                    .any(|r| r.from_id.ends_with("missing") && r.kind == "CONSTRUCTS"));
+            }
+        }
+    }
+}
+
+#[test]
+fn php_case_insensitive_types_share_imports_and_qualified_references() {
+    for full in [false, true] {
+        let edges = fixture(
+            full,
+            &[(
+                "both.php",
+                "PHP",
+                r"<?php namespace Good { class Item {} } namespace Client { use good\Item; function run() { new Item(); } }",
+            )],
+        );
+        targets(&edges, "run", "CONSTRUCTS", "both.php");
+        for (directive, spelling) in [
+            (r"use gOOD\iTEM;", "item"),
+            (r"use gOOD\iTEM as Entry;", "eNtRy"),
+            (r"use gOOD as Prefix;", r"pRefix\iTeM"),
+            ("", r"\GOOD\item"),
+            ("", r"NaMeSpAcE\ITEM"),
+            ("", "item"),
+        ] {
+            let namespace = if directive.is_empty() && !spelling.starts_with('\\') {
+                "gOoD"
+            } else {
+                "Client"
+            };
+            let code = format!(
+                r"<?php namespace {namespace}; {directive}
+class Child extends {spelling} {{}}
+function run({spelling} $x): {spelling} {{
+  {spelling}::ping();
+  return new {spelling}();
+}}"
+            );
+            both_orders(
+                &[
+                    (
+                        "Chosen.php",
+                        "PHP",
+                        "<?php namespace Good; class Item { static function ping() {} }",
+                    ),
+                    (
+                        "Other.php",
+                        "PHP",
+                        "<?php namespace Other; class item { static function ping() {} }",
+                    ),
+                    ("Caller.php", "PHP", &code),
+                ],
+                |files| {
+                    let edges = fixture(full, files);
+                    targets(&edges, "run", "CONSTRUCTS", "Chosen.php");
+                    if directive.contains('\\') {
+                        targets(&edges, "Caller.php", "IMPORTS", "Chosen.php");
+                    }
+                    if full {
+                        for kind in ["USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "CALLS"] {
+                            targets(&edges, "run", kind, "Chosen.php");
+                        }
+                        for kind in ["EXTENDS", "INHERITS"] {
+                            targets(&edges, "Child", kind, "Chosen.php");
+                        }
+                    }
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn php_folded_names_do_not_choose_among_collisions() {
+    for (namespace, directive, spelling) in [
+        ("gOOD", r"use Good\Item;", "Item"),
+        ("gOOD", r"use Good\{Item};", "Item"),
+        (
+            "Other",
+            r"use Good\{Item as Entry, Different as entry};",
+            "Entry",
+        ),
+        ("gOOD", "", r"\Good\Item"),
+        (
+            "Other",
+            r"use Good\Item as Entry, Other\ITEM as entry;",
+            "Entry",
+        ),
+        (
+            "Other",
+            r"use Good as Prefix, Other as prefix;",
+            r"Prefix\Item",
+        ),
+    ] {
+        let code = format!(
+            r"<?php namespace Client; {directive}
+class Child extends {spelling} {{}}
+function run({spelling} $x): {spelling} {{ new {spelling}; return new {spelling}(); }}"
+        );
+        let duplicate = format!("<?php namespace {namespace}; class ITEM {{}}");
+        both_orders(
+            &[
+                ("First.php", "PHP", "<?php namespace Good; class Item {}"),
+                ("Second.php", "PHP", &duplicate),
+                ("Caller.php", "PHP", &code),
+            ],
+            |files| {
+                for full in [true, false] {
+                    let edges = fixture(full, files);
+                    assert!(
+                        !edges.iter().any(|e| (e.from_id.ends_with("run")
+                            || e.from_id.ends_with("Child"))
+                            && matches!(
+                                e.kind.as_str(),
+                                "CONSTRUCTS"
+                                    | "PARAM_TYPE"
+                                    | "RETURNS_TYPE"
+                                    | "USES_TYPE"
+                                    | "EXTENDS"
+                                    | "INHERITS"
+                            )
+                            && (e.to_id.contains("First.php") || e.to_id.contains("Second.php"))),
+                        "{code}: {edges:?}"
+                    );
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn php_case_insensitive_aliases_apply_to_interfaces_and_traits() {
+    both_orders(
+        &[
+            (
+                "Chosen.php",
+                "PHP",
+                "<?php namespace Good; trait Helper {} interface Api {}",
+            ),
+            (
+                "Other.php",
+                "PHP",
+                "<?php namespace Other; trait fEAture {} interface acCEss {}",
+            ),
+            (
+                "Caller.php",
+                "PHP",
+                r"<?php namespace Client;
+use good\HELPER as Feature, GOOD\aPi as Access;
+class Child implements acCEss {
+    use fEAture;
+}",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            targets(&edges, "Child", "INHERITS", "Chosen.php");
+            targets(&edges, "Child", "IMPLEMENTS", "Chosen.php");
+        },
+    );
+}
+
+#[test]
+fn php_case_insensitive_type_alias_does_not_capture_a_function_call() {
+    for full in [false, true] {
+        let edges = fixture(
+            full,
+            &[
+                ("Chosen.php", "PHP", "<?php namespace Good; class Item {}"),
+                (
+                    "Caller.php",
+                    "PHP",
+                    r"<?php namespace Client;
+use good\ITEM as Entry;
+function entry() {}
+function run() { entry(); new entry(); }
+function plain() { entry(); }",
+                ),
+            ],
+        );
+        targets(&edges, "run", "CONSTRUCTS", "Chosen.php");
+        for name in ["run", "plain"] {
+            targets(&edges, name, "CALLS", "Caller.php");
+        }
+        assert!(!edges
+            .iter()
+            .any(|e| e.from_id.ends_with("plain") && e.kind == "CONSTRUCTS"));
+    }
+}
+
+#[test]
+fn php_local_constructors_keep_exact_confidence_and_source_spelling() {
+    for full in [false, true] {
+        for (spelling, args) in [("Item", "()"), ("iTeM", "()"), ("iTeM", "")] {
+            let code = format!("<?php class Item {{}}\nfunction run() {{ new {spelling}{args}; }}");
+            let edges = fixture(full, &[("Caller.php", "PHP", &code)]);
+            targets(&edges, "run", "CONSTRUCTS", "Caller.php");
+            let edge = edges
+                .iter()
+                .find(|r| r.from_id.ends_with("run") && r.kind == "CONSTRUCTS")
+                .unwrap();
+            assert_eq!(edge.resolution, "exact");
+            assert_eq!(edge.relation_scope, "file");
+            assert_eq!(edge.confidence, 0.92);
+            assert_eq!(
+                edge.reason,
+                "direct call expression resolved to same-file symbol"
+            );
+            if full {
+                assert_eq!(edge.evidence[0].kind, "call_site");
+                assert_eq!(edge.evidence[0].detail, spelling);
+                assert_eq!(edge.evidence[0].file_path, "Caller.php");
+                assert_eq!(edge.evidence[0].start_line, 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn php_parenthesis_free_constructors_preserve_aliases_and_evidence() {
+    let code = r#"<?php namespace Client;
+use good\Item as Entry, GOOD as Tools;
+function entry() {}
+function run() {
+    # résumé: preserve source byte offsets
+    entry(); return NEW /* type */ entry;
+}
+function qualified() { return new \good\ITEM; }
+function prefix() { return (new tOols\itEm); }
+function relative() { return new namespace\item; }
+function dynamic($entry) { new $entry; new ($entry); new Entry::$entry; }
+function missing() { return new Missing\item; }
+function anonymous() { return new class extends Entry {}; }
+function ignored() {
+    $unused = 'new Entry;'; // new Entry;
+    /* new Entry; */
+    # new Entry;
+    $text = <<<TXT
+new Entry;
+TXT;
+}
+"#;
+    both_orders(
+        &[
+            ("Chosen.php", "PHP", "<?php namespace Good; class Item {}"),
+            (
+                "Local.php",
+                "PHP",
+                "<?php namespace Client; class Item {} class entry {}",
+            ),
+            ("Caller.php", "PHP", code),
+        ],
+        |files| {
+            for full in [false, true] {
+                let edges = fixture(full, files);
+                targets(&edges, "run", "CALLS", "Caller.php");
+                for (name, spelling, dest) in [
+                    ("run", "entry", "Chosen.php"),
+                    ("qualified", r"\good\ITEM", "Chosen.php"),
+                    ("prefix", r"tOols\itEm", "Chosen.php"),
+                    ("relative", r"namespace\item", "Local.php"),
+                ] {
+                    targets(&edges, name, "CONSTRUCTS", dest);
+                    if full {
+                        assert!(edges.iter().any(|r| r.from_id.ends_with(name)
+                            && r.kind == "CONSTRUCTS"
+                            && r.evidence.iter().any(|e| e.kind == "call_site"
+                                && e.detail == spelling
+                                && e.file_path == "Caller.php")));
+                    }
+                }
+                for name in ["dynamic", "anonymous", "ignored", "missing"] {
+                    assert!(
+                        !edges
+                            .iter()
+                            .any(|r| r.from_id.ends_with(name) && r.kind == "CONSTRUCTS"),
+                        "{name}: {edges:?}"
+                    );
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn php_function_aliases_are_local_to_each_namespace_block() {
+    for caller in [
+        r"<?php namespace A; use function Good\first as invoke; function a() { invoke(); } invoke();
+namespace B; use function Other\second as invoke; function b() { invoke(); } invoke();",
+        r"<?php namespace A { use Good\{function first as invoke}; function a() { invoke(); } invoke(); }
+namespace B { use function Other\{second as invoke}; function b() { invoke(); } invoke(); }",
+        r"<?php namespace A { use function Good\first as invoke; function a() { invoke(); } invoke(); }
+namespace A { use function Other\second as invoke; function b() { invoke(); } invoke(); }",
+    ] {
+        both_orders(
+            &[
+                (
+                    "Good.php",
+                    "PHP",
+                    "<?php namespace Good; function first() {}",
+                ),
+                (
+                    "Other.php",
+                    "PHP",
+                    "<?php namespace Other; function second() {}",
+                ),
+                ("Caller.php", "PHP", caller),
+            ],
+            |files| {
+                for full in [false, true] {
+                    let edges = fixture(full, files);
+                    targets(&edges, ":function:a", "CALLS", "Good.php:function:first");
+                    targets(&edges, ":function:b", "CALLS", "Other.php:function:second");
+                    let top: Vec<_> = edges
+                        .iter()
+                        .filter(|r| r.from_id == "file:Caller.php" && r.kind == "CALLS")
+                        .collect();
+                    assert_eq!(top.len(), 2, "{caller}: {top:?}");
+                    for (path, line) in [("Good.php", 1), ("Other.php", 2)] {
+                        let edge = top.iter().find(|r| r.to_id.contains(path)).unwrap();
+                        assert_eq!(edge.resolution, "import_resolved");
+                        if full {
+                            assert_eq!(edge.evidence[0].start_line, line);
+                            assert_eq!(edge.evidence[0].detail, "invoke");
+                        }
+                    }
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn php_function_imports_do_not_escape_into_unbound_or_external_scopes() {
+    for full in [false, true] {
+        let edges = fixture(
+            full,
+            &[
+                (
+                    "Good.php",
+                    "PHP",
+                    "<?php namespace Good; function first() {}",
+                ),
+                (
+                    "Caller.php",
+                    "PHP",
+                    r"<?php
+namespace A { use function Good\first as invoke; function a() { Invoke(); } }
+namespace B { use function Missing\second as invoke; function b() { invoke(); } }
+namespace C { function c() { invoke(); } }",
+                ),
+            ],
+        );
+        targets(&edges, ":function:a", "CALLS", "Good.php:function:first");
+        assert!(
+            !edges
+                .iter()
+                .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:c")),
+            "{edges:?}"
+        );
+        if full {
+            targets(
+                &edges,
+                ":function:b",
+                "CALLS",
+                r"external:symbol:Missing.second",
+            );
+        } else {
+            assert!(
+                !edges
+                    .iter()
+                    .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:b")),
+                "{edges:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn php_external_function_identity_ignores_local_aliases() {
+    for (import, call) in [
+        (r"function Vendor\Missing\second", "second"),
+        (r"function \Vendor\Missing\second as invoke", "invoke"),
+        (r"function Vendor\Missing\{second AS alias}", "Alias"),
+        (r"Vendor\{function Missing\second as renamed}", "renamed"),
+    ] {
+        let caller = format!(r"<?php namespace A; use {import}; function run() {{ {call}(); }}");
+        let edges = fixture(true, &[("Caller.php", "PHP", &caller)]);
+        let calls: Vec<_> = edges.iter().filter(|r| r.kind == "CALLS").collect();
+        assert_eq!(calls.len(), 1, "{caller}: {calls:?}");
+        assert_eq!(calls[0].to_id, r"external:symbol:Vendor\Missing.second");
+        assert_eq!(calls[0].evidence[0].detail, call);
+        let import = edges.iter().find(|r| r.kind == "IMPORTS").unwrap();
+        assert_eq!(
+            import.to_id,
+            r"external:import:function Vendor\Missing\second"
+        );
+    }
+    let global = fixture(
+        true,
+        &[(
+            "Caller.php",
+            "PHP",
+            r"<?php namespace A; use function \strlen as size; function run() { size('x'); }",
+        )],
+    );
+    targets(&global, ":function:run", "CALLS", "external:symbol:strlen");
+}
+
+#[test]
+fn php_constructor_arguments_flow_to_types_not_functions() {
+    let local = fixture(
+        true,
+        &[(
+            "Caller.php",
+            "PHP",
+            "<?php class Item {} function run($value) { new Item($value); }",
+        )],
+    );
+    targets(&local, ":function:run", "DATA_FLOWS", ":class:Item");
+    let edge = local.iter().find(|r| r.kind == "DATA_FLOWS").unwrap();
+    assert_eq!(edge.resolution, "exact");
+    assert_eq!(edge.evidence[0].detail, "value -> Item()");
+
+    let caller = r"<?php namespace Client;
+use Good\{Item as Entry, function make as Entry};
+use Missing\Ghost as Absent;
+function mixed($a, $b, $shared) {
+    new Entry($a);
+    Entry($b);
+    new Entry($shared);
+    Entry($shared);
+}
+function qualified($p) { new /* type */ \Good\Item($p); }
+function missing($p) { new \Missing\Item($p); new Absent($p); }
+function namesakes($p) { new \Good\Item($p); new \Other\Item($p); }
+";
+    both_orders(
+        &[
+            (
+                "Good.php",
+                "PHP",
+                "<?php namespace Good; class Item {} function make($p) {}",
+            ),
+            (
+                "Other.php",
+                "PHP",
+                "<?php namespace Other; class Item {} class Absent {} function Absent($p) {}",
+            ),
+            ("Caller.php", "PHP", caller),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            let mut flows: Vec<_> = edges
+                .iter()
+                .filter(|r| r.kind == "DATA_FLOWS" && r.from_id.contains("Caller.php"))
+                .map(|r| {
+                    (
+                        r.from_id.rsplit(':').next().unwrap(),
+                        r.to_id.rsplit('/').next().unwrap(),
+                        r.evidence
+                            .iter()
+                            .map(|e| e.detail.as_str())
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect();
+            flows.sort_unstable();
+            assert_eq!(
+                flows,
+                [
+                    (
+                        "mixed",
+                        "Good.php:class:Item",
+                        vec!["a -> Entry()", "shared -> Entry()"]
+                    ),
+                    (
+                        "mixed",
+                        "Good.php:function:make",
+                        vec!["b -> Entry()", "shared -> Entry()"]
+                    ),
+                    ("namesakes", "Good.php:class:Item", vec!["p -> Item()"]),
+                    ("namesakes", "Other.php:class:Item", vec!["p -> Item()"]),
+                    ("qualified", "Good.php:class:Item", vec!["p -> Item()"]),
+                ],
+                "{edges:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn php_function_aliases_only_receive_bare_call_arguments() {
+    let caller = r"<?php namespace Client;
+use function Good\first as invoke;
+function bare($p) { invoke($p); }
+function receiver($obj, $p) { $obj->invoke($p); }
+function commented($obj, $p) { $obj?-> /* comment */ invoke($p); }
+function constructor($p) { new invoke($p); }
+function staticCall($p) { Handler::invoke($p); }
+function qualified($p) { Other\invoke($p); }
+function dynamic($p) { $invoke($p); }
+function mixed($a, $b, $obj) { $obj->invoke($a); invoke($b); }
+";
+    let edges = fixture(
+        true,
+        &[
+            (
+                "Good.php",
+                "PHP",
+                "<?php namespace Good; function first($p) {}",
+            ),
+            ("Caller.php", "PHP", caller),
+        ],
+    );
+    for kind in ["DATA_FLOWS", "CALLS"] {
+        let related: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == kind && r.to_id.ends_with("Good.php:function:first"))
+            .collect();
+        assert_eq!(related.len(), 2, "{kind}: {related:?}");
+        for caller in ["bare", "mixed"] {
+            let edge = related
+                .iter()
+                .find(|r| r.from_id.ends_with(caller))
+                .unwrap();
+            if kind == "DATA_FLOWS" {
+                assert_eq!(edge.evidence.len(), 1, "{edge:?}");
+                assert_eq!(
+                    edge.evidence[0].detail,
+                    if caller == "bare" {
+                        "p -> invoke()"
+                    } else {
+                        "b -> invoke()"
+                    }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn php_grouped_imports_separate_functions_and_types_with_the_same_alias() {
+    check(
+        "PHP",
+        r"<?php namespace Client;
+use Good\{Item as Entry, function make as Entry};
+function run() { Entry(); Entry::load(); return new Entry(); }",
+        r"<?php namespace Good; function make() {} class Item { public static function load() {} }",
+        r"<?php namespace Other; function make() {} class Item { public static function load() {} }",
+        &[("CALLS", "make"), ("CALLS", "load"), ("CONSTRUCTS", "Item")],
+    );
+}
+
+#[test]
+fn php_grouped_imports_expand_types_and_preserve_non_type_dependencies() {
+    let caller = r"<?php namespace Client {
+use Good\{
+    Item, Tools\ParentType as Base, Extra as Entry,
+    function helper as LocalType, const Flag as LocalType,
+};
+use function Good\{load as Entry, other};
+use const Good\{FLAG_A, FLAG_B as Entry};
+class Child extends base {}
+function run(Item $x): iTem { return new Item(); }
+function alias() { return new entry; }
+function local(LocalType $x) { return new LocalType(); }
+}";
+    let files = [
+        (
+            "Chosen.php",
+            "PHP",
+            r"<?php namespace Good { class Item {} class Extra {} class helper {} class Flag {} } namespace Good\Tools { class ParentType {} }",
+        ),
+        (
+            "Local.php",
+            "PHP",
+            "<?php namespace Client; class Item {} class Entry {} class Base {} class LocalType {}",
+        ),
+        ("Caller.php", "PHP", caller),
+    ];
+    both_orders(&files, |files| {
+        for full in [false, true] {
+            let edges = fixture(full, files);
+            targets(&edges, "run", "CONSTRUCTS", "Chosen.php");
+            targets(&edges, "alias", "CONSTRUCTS", "Chosen.php");
+            targets(&edges, "local", "CONSTRUCTS", "Local.php");
+            if full {
+                targets(&edges, "Child", "EXTENDS", "Chosen.php");
+                targets(&edges, "run", "PARAM_TYPE", "Chosen.php");
+                targets(&edges, "run", "RETURNS_TYPE", "Chosen.php");
+                targets(&edges, "local", "PARAM_TYPE", "Local.php");
+            }
+            let imports: Vec<_> = edges.iter().filter(|r| r.kind == "IMPORTS").collect();
+            assert_eq!(imports.len(), 9, "{imports:?}");
+            for spec in [r"Good\Item", r"Good\Tools\ParentType", r"Good\Extra"] {
+                assert!(
+                    imports
+                        .iter()
+                        .any(|r| r.to_id.contains("Chosen.php") && r.evidence[0].detail == spec),
+                    "{imports:?}"
+                );
+            }
+            for spec in [
+                r"function Good\helper as LocalType",
+                r"const Good\Flag as LocalType",
+                r"function Good\load as Entry",
+                r"function Good\other",
+                r"const Good\FLAG_A",
+                r"const Good\FLAG_B as Entry",
+            ] {
+                assert!(
+                    imports
+                        .iter()
+                        .any(|r| r.target_kind == "external" && r.evidence[0].detail == spec),
+                    "{imports:?}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn php_top_level_constructors_resolve_each_site_in_its_namespace() {
+    for caller in [
+        r"<?php namespace Client; use Good\Item; new Item();
+# café: namespace Fake; use Missing\Item;
+namespace Other; use Bad\Item; new Item();",
+        r"<?php namespace Client { use Good\{Item}; function inner() {} new Item; }
+namespace Other { use Bad\{Item}; new Item; }",
+        r"<?php namespace Client { use Good\{Item}; new Item(); }
+namespace Client { use Bad\{Item}; new Item(); }",
+        r"<?php namespace Client { use Good\Item as Entry; new entry; }
+namespace Other { use Bad\Item as Entry; new entry(); }",
+    ] {
+        both_orders(
+            &[
+                ("Good.php", "PHP", "<?php namespace Good; class Item {}"),
+                ("Bad.php", "PHP", "<?php namespace Bad; class Item {}"),
+                ("Global.php", "PHP", "<?php class Item {} class Entry {}"),
+                ("Caller.php", "PHP", caller),
+            ],
+            |files| {
+                for full in [false, true] {
+                    let edges = fixture(full, files);
+                    let constructors: Vec<_> =
+                        edges.iter().filter(|r| r.kind == "CONSTRUCTS").collect();
+                    assert_eq!(constructors.len(), 2, "{caller}: {constructors:?}");
+                    let spelling = if caller.contains("as Entry") {
+                        "entry"
+                    } else {
+                        "Item"
+                    };
+                    for (path, line) in [("Good.php", 1), ("Bad.php", caller.lines().count())] {
+                        let edge = constructors
+                            .iter()
+                            .find(|r| r.to_id.contains(path))
+                            .unwrap_or_else(|| panic!("{caller}: {constructors:?}"));
+                        assert_eq!(edge.from_id, "file:Caller.php");
+                        assert_eq!(edge.confidence, 0.8);
+                        if full {
+                            let site = &edge.evidence[0];
+                            assert_eq!(site.kind, "top_level_call_site");
+                            assert_eq!(site.file_path, "Caller.php");
+                            assert_eq!(site.detail, spelling);
+                            assert_eq!((site.start_line, site.end_line), (line, line));
+                        }
+                    }
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn php_invalid_utf8_keeps_method_and_namespace_byte_offsets() {
+    let caller = [
+        "<?php // café ".as_bytes(),
+        &[0xe9; 26],
+        br"
+namespace Client; use Good\Item;
+class Service {
+    function first() { new Item(); }
+    function later() { new Item(); }
+}
+namespace Other; use Bad\Item;
+new Item();",
+    ]
+    .concat();
+    for full in [false, true] {
+        let mut inv = Inventory {
+            full,
+            ..Default::default()
+        };
+        for (path, content) in [
+            (
+                "Good.php",
+                b"<?php namespace Good; class Item {}".as_slice(),
+            ),
+            ("Bad.php", b"<?php namespace Bad; class Item {}".as_slice()),
+            ("Caller.php", caller.as_slice()),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "PHP".into(),
+                content: content.to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = vec![];
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        targets(&edges, "Service.first", "CONSTRUCTS", "Good.php");
+        targets(&edges, "Service.later", "CONSTRUCTS", "Good.php");
+        targets(&edges, "file:Caller.php", "CONSTRUCTS", "Bad.php");
+        if full {
+            let top = edges
+                .iter()
+                .find(|r| r.kind == "CONSTRUCTS" && r.from_id == "file:Caller.php")
+                .unwrap();
+            assert_eq!(top.evidence[0].start_line, 8);
+        }
+    }
+}
+
+#[test]
+fn swift_enclosing_type_precedes_module_type_only_inside_the_owner() {
+    let outer = r"struct Outer {
+    struct Item { func ping() {} }
+    func run(_ x: Item) -> Item { x.ping(); return Item() }
+}
+func outside(_ x: Item) -> Item { x.ping(); return Item() }";
+    let nested = "Sources/App/Outer.swift";
+    let module = "Sources/App/Item.swift";
+    both_orders(
+        &[
+            (nested, "Swift", outer),
+            (module, "Swift", "struct Item { func ping() {} }"),
+        ],
+        |files| {
+            for full in [false, true] {
+                let edges = fixture(full, files);
+                for (name, path) in [("Outer.run", nested), ("outside", module)] {
+                    targets(&edges, name, "CONSTRUCTS", path);
+                    if full {
+                        for kind in ["PARAM_TYPE", "RETURNS_TYPE", "CALLS"] {
+                            targets(&edges, name, kind, path);
+                        }
+                    }
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn unconstrained_chain_prefers_the_owner_with_the_member_in_both_orders() {
+    both_orders(
+        &[
+            ("Plain.kt", "Kotlin", "class Item {}"),
+            ("Ready.kt", "Kotlin", "class Item { fun ping() {} }"),
+            ("Client.kt", "Kotlin", "fun run() { Item().ping() }"),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            targets(&edges, "run", "CALLS", "Ready.kt");
+            assert!(
+                edges.iter().any(|r| r.from_id.ends_with("run")
+                    && r.kind == "CALLS"
+                    && r.to_id.ends_with("Item.ping")
+                    && r.reason == "method call resolved via chained constructor type"),
+                "{edges:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn java_nested_signature_types_ignore_spacing_around_dots() {
+    for spelling in ["Outer .Item", "Outer. Item", "Outer . Item"] {
+        let source = format!("class Outer {{ static class Item {{}} }} class Client {{ void run({spelling} x) {{}} }}");
+        let edges = fixture(true, &[("Local.java", "Java", &source)]);
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            assert!(
+                edges.iter().any(|r| r.from_id.ends_with("Client.run")
+                    && r.kind == kind
+                    && r.to_id.ends_with(":class:Item")),
+                "{source}: {edges:?}"
+            );
+        }
+        let caller = format!("import good.Outer; class Client {{ void run({spelling} x) {{}} }}");
+        both_orders(
+            &[
+                (
+                    "Right.java",
+                    "Java",
+                    "package good; class Outer { static class Item {} }",
+                ),
+                (
+                    "Wrong.java",
+                    "Java",
+                    "package bad; class Outer { static class Item {} }",
+                ),
+                ("Client.java", "Java", &caller),
+            ],
+            |files| {
+                let edges = fixture(true, files);
+                for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                    targets(&edges, "Client.run", kind, "Right.java");
+                    assert!(
+                        edges
+                            .iter()
+                            .any(|r| r.kind == kind && r.to_id.ends_with(":class:Item")),
+                        "{caller}: {edges:?}"
+                    );
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn java_signature_resolves_each_qualified_occurrence() {
+    let edges = fixture(true, &[
+        ("a/A.java", "Java", "package a; public class A { public static class Item {} }"),
+        ("b/B.java", "Java", "package b; class B { static class Item {} a.A.Item make(B.Item x) { return null; } B.Item take(a.A.Item x) { return null; } }"),
+    ]);
+    for (name, param, ret) in [
+        ("make", "b/B.java", "a/A.java"),
+        ("take", "a/A.java", "b/B.java"),
+    ] {
+        targets(&edges, name, "PARAM_TYPE", param);
+        targets(&edges, name, "RETURNS_TYPE", ret);
+        for path in [param, ret] {
+            assert!(
+                edges.iter().any(|r| r.from_id.ends_with(name)
+                    && r.kind == "USES_TYPE"
+                    && r.to_id.contains(path)
+                    && r.to_id.ends_with("Item")),
+                "{edges:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn python_signature_observes_rebinding_of_a_single_import() {
+    let edges = fixture(true, &[
+        ("a.py", "Python", "class Item: pass"),
+        ("client.py", "Python", "from a import Item\ndef before(x: Item) -> Item: pass\nclass Item: pass\ndef after(x: Item) -> Item: pass\n"),
+    ]);
+    for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+        targets(&edges, "before", kind, "a.py:class:Item");
+        targets(&edges, "after", kind, "client.py:class:Item");
+    }
+}
+
+#[test]
+fn php_mixin_edges_require_an_unambiguous_trait_in_declaration_scope() {
+    let mut files = [
+        (
+            "chosen.php",
+            "PHP",
+            r"<?php namespace Good; trait Actual {}",
+        ),
+        (
+            "unrelated.php",
+            "PHP",
+            r"<?php namespace Other; trait Alias {} trait Missing {}",
+        ),
+        ("one.php", "PHP", r"<?php namespace First; trait Slot {}"),
+        ("two.php", "PHP", r"<?php namespace Second; trait Slot {}"),
+        (
+            "app/local.php",
+            "PHP",
+            r"<?php namespace Dup; trait Ambiguous {}",
+        ),
+        (
+            "remote.php",
+            "PHP",
+            r"<?php namespace DUP; trait AMBIGUOUS {}",
+        ),
+        (
+            "app/user.php",
+            "PHP",
+            r"<?php namespace App;
+use Good\Actual as Alias;
+class User {
+    use Alias;
+    use \First\Slot, \Second\Slot;
+    use \Second\Slot;
+    use Missing;
+    use \Dup\Ambiguous;
+}",
+        ),
+    ];
+    for _ in 0..2 {
+        let edges = fixture(true, &files);
+        let uses: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "INHERITS" && r.from_id.ends_with(":User"))
+            .collect();
+        assert_eq!(uses.len(), 5, "{uses:?}");
+        for (target, kind, detail) in [
+            (":chosen.php:trait:Actual", "symbol", "Alias"),
+            (":one.php:trait:Slot", "symbol", "Slot"),
+            (":two.php:trait:Slot", "symbol", "Slot"),
+            ("external:type:Missing", "external", "Missing"),
+            ("external:type:Ambiguous", "external", "Ambiguous"),
+        ] {
+            let edge = uses
+                .iter()
+                .find(|r| r.to_id.ends_with(target))
+                .unwrap_or_else(|| panic!("missing {target}: {uses:?}"));
+            assert_eq!(edge.target_kind, kind);
+            assert_eq!(edge.evidence[0].kind, "mixin_declaration");
+            assert_eq!(edge.evidence[0].detail, detail);
+            assert_eq!(edge.evidence[0].file_path, "app/user.php");
+        }
+        files.reverse();
+    }
+}
+
+#[test]
+fn php_trait_lists_share_parsed_spelling_for_calls_properties_and_hierarchy() {
+    // This grammar accepts older PHP's whitespace inside paths as well as
+    // modern syntax with comments and line breaks between complete names.
+    both_orders(
+        &[
+            (
+                "features.php",
+                "PHP",
+                r"<?php namespace Features;
+trait Actual { protected Worker $worker; function hit(){} }
+class Worker { function work() {} }",
+            ),
+            (
+                "wrong.php",
+                "PHP",
+                r"<?php namespace Wrong;
+trait Actual { function hit() {} } trait Alias { function hit() {} }",
+            ),
+            (
+                "user.php",
+                "PHP",
+                r"<?php namespace App;
+use Features as F;
+use Features /* old */ \ Actual as Alias;
+trait Local { function local() {} }
+class Legacy {
+    use F /* separator */ \
+        Actual, Local;
+    function run() { $this->hit(); $this->worker->work(); $this->local(); }
+}
+class Current {
+    use /* comment */ \Features\Actual,
+        /* local */ Local;
+    function run() { $this->hit(); $this->worker->work(); $this->local(); }
+}
+class Imported { use Alias; function run(){ $this->hit(); } }
+enum Mode {
+    use Local;
+    case Active;
+}",
+            ),
+        ],
+        |files| {
+            for full in [false, true] {
+                let edges = fixture(full, files);
+                let mut facts = Vec::new();
+                for edge in edges
+                    .iter()
+                    .filter(|e| matches!(e.kind.as_str(), "INHERITS" | "CALLS"))
+                {
+                    assert!(!edge.to_id.contains("wrong.php"), "{edge:?}");
+                    assert_eq!(edge.target_kind, "symbol", "{edge:?}");
+                    facts.push((
+                        edge.from_id.rsplit(':').next().unwrap(),
+                        edge.kind.as_str(),
+                        edge.to_id.rsplit(':').next().unwrap(),
+                    ));
+                }
+                facts.sort_unstable();
+                let expected = [
+                    ("Current", "INHERITS", "Actual"),
+                    ("Current", "INHERITS", "Local"),
+                    ("Current.run", "CALLS", "Actual.hit"),
+                    ("Current.run", "CALLS", "Local.local"),
+                    ("Current.run", "CALLS", "Worker.work"),
+                    ("Imported", "INHERITS", "Actual"),
+                    ("Imported.run", "CALLS", "Actual.hit"),
+                    ("Legacy", "INHERITS", "Actual"),
+                    ("Legacy", "INHERITS", "Local"),
+                    ("Legacy.run", "CALLS", "Actual.hit"),
+                    ("Legacy.run", "CALLS", "Local.local"),
+                    ("Legacy.run", "CALLS", "Worker.work"),
+                    ("Mode", "INHERITS", "Local"),
+                ];
+                assert_eq!(facts, if full { &expected[..] } else { &[] });
+            }
+        },
+    );
+}
+
+#[test]
+fn malformed_php_trait_names_are_not_repaired_into_known_bindings() {
+    for name in [
+        r"Go od\Actual",
+        r"Good\\Actual",
+        r"Good\A ctual",
+        r"Good\Actual,",
+    ] {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "file:bad.php".into(),
+                path: "bad.php".into(),
+                language: "PHP".into(),
+                content: format!(
+                    r"<?php namespace Good;
+trait Actual {{ function hit() {{}} }}
+namespace Main;
+use Good as Good;
+class User {{
+    use {name};
+    function run() {{ $this->hit(); }}
+}}"
+                )
+                .into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(!inv.failures.is_empty(), "{name}");
+        super::super::resolve(&inv, &mut |edge| {
+            assert!(
+                !matches!(edge.kind.as_str(), "INHERITS" | "CALLS"),
+                "{name}: {edge:?}"
+            );
+        });
+    }
+}

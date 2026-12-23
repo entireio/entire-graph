@@ -7,6 +7,7 @@ import (
 	"math"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,11 +32,10 @@ func AnalyzeGitRange(ctx context.Context, repo, base, head string, paths []strin
 // AnalyzeOptions configures optional semantic diff behavior.
 type AnalyzeOptions struct {
 	Progress func(AnalyzeProgressEvent)
-	// MaxDuration is the overall wall-clock budget for the analysis. When it
-	// runs out the analysis stops cleanly and returns the partial result built
-	// so far, with machine-readable W_ANALYSIS_BUDGET_EXCEEDED warnings
-	// enumerating what was skipped. Zero means no budget (historical
-	// behavior).
+	// MaxDuration sets a time budget for analysis. Zero disables the budget.
+	// If work is skipped, the partial result includes W_ANALYSIS_BUDGET_EXCEEDED
+	// warnings. The budget does not limit how long the caller can spend writing
+	// that result to a stalled output stream.
 	MaxDuration time.Duration
 }
 
@@ -159,9 +159,22 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		}
 	}
 	policyWarnings := indexPolicyChangeWarnings(policySource, basePolicy)
+	admit := func(files []gitutil.ChangedFile) []gitutil.ChangedFile {
+		return admitChangedFiles(slices.Clone(files), basePolicy, headPolicy)
+	}
+	filterWarnings, err := pathFilterNoMatchWarnings(ctx, repo, objectRepo, pinnedBase, pinnedHead, base, head, paths, changed, admit, overBudget)
+	if err != nil {
+		return Result{}, err
+	}
+	policyWarnings = append(policyWarnings, filterWarnings...)
 	changed = admitChangedFiles(changed, basePolicy, headPolicy)
 	emitProgress("parse", 0, len(changed))
-	parser := TreeSitterParser{}
+	parser, err := newChangeParser(ctx, deadline)
+	if err != nil {
+		return Result{}, err
+	}
+	defer parser.abort()
+	route := languageRouter(func() bool { return parser.binary != "" })
 	baseReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedBase, maxDiffFileBytes)
 	headReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedHead, maxDiffFileBytes)
 	baseReader.SetDeadline(deadline)
@@ -289,7 +302,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		// Fast-path: a file WITH a recognized-unsupported extension classifies without reading
 		// its blobs — shebang sniffing only matters for extensionless files. Avoids loading a
 		// large binary twice just to conclude "unsupported"; the marker below needs no content.
-		if extensionUnsupported(oldPath) && extensionUnsupported(path) {
+		if route.extensionUnsupported(oldPath) && route.extensionUnsupported(path) {
 			beforeOK = file.Status != "A"
 			afterOK = file.Status != "D"
 		} else {
@@ -394,23 +407,47 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			}
 		}
 
-		// Support is content-aware: extensionless executables can still route to a
-		// parser through their shebang, so each existing side is classified
-		// independently.
-		//
-		// A side with no parser holds nothing in the graph — that is what "the
-		// graph does not index .txt" means — so a rename across the parser
-		// boundary is a file leaving or entering the index, and the honest delta
-		// is the removals or additions that a snapshot of each side would show.
-		// This used to suppress the whole record to avoid a "one-sided phantom
-		// remove/add", but the removals are not phantom: `x.go` -> `x.txt` really
-		// does take Run out of every snapshot, and suppressing it left a consumer
-		// unable to retire the old compound-v1 IDs while the warning named only
-		// the head path. The marker below still says the comparison is one-sided.
-		_, beforeSupported := languageForContent(oldPath, before)
-		_, afterSupported := languageForContent(path, after)
-		beforeUnsupported := beforeOK && !beforeSupported
-		afterUnsupported := afterOK && !afterSupported
+		// Only send existing blobs to the selected parser. A missing side
+		// must not produce a diagnostic for an empty source file.
+		parseSide := func(path, content string, exists bool) ([]Entity, string, ParseStatus, error) {
+			if !exists {
+				return nil, "", ParseStatus{}, nil
+			}
+			return parser.parse(workerCtx, path, content)
+		}
+		// Both blob reads are done and the two tree-sitter parses below are the
+		// expensive half of this file, so re-ask before each one. Without this
+		// the worker runs a canceled or already-out-of-budget file to
+		// completion and the pipeline's deferred join waits for it.
+		if out, stop := abandon(); stop {
+			return out
+		}
+		beforeEntities, beforeLanguage, beforeStatus, parseErr := parseSide(oldPath, before, beforeOK)
+		if parseErr != nil {
+			if out, stop := abandon(); stop {
+				return out
+			}
+			scan.err = parseErr
+			return scan
+		}
+		if out, stop := abandon(); stop {
+			return out
+		}
+		afterEntities, afterLanguage, afterStatus, parseErr := parseSide(path, after, afterOK)
+		if parseErr != nil {
+			if out, stop := abandon(); stop {
+				return out
+			}
+			scan.err = parseErr
+			return scan
+		}
+
+		// The parser makes the final content-aware routing decision. A
+		// shebang can select an extensionless script, and Rust can reject
+		// a .cls candidate as unrelated to Apex. An empty language means
+		// this side is outside the graph, even on a same-path edit.
+		beforeUnsupported := beforeOK && beforeLanguage == ""
+		afterUnsupported := afterOK && afterLanguage == ""
 		if beforeUnsupported || afterUnsupported {
 			warningPath := path
 			detail := "head version has no supported parser"
@@ -467,18 +504,6 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			}
 		}
 
-		// Both blob reads are done and the two tree-sitter parses below are the
-		// expensive half of this file, so re-ask before each one. Without this
-		// the worker runs a canceled or already-out-of-budget file to
-		// completion and the pipeline's deferred join waits for it.
-		if out, stop := abandon(); stop {
-			return out
-		}
-		beforeEntities, beforeLanguage, beforeStatus := parser.ParseWithStatus(oldPath, before)
-		if out, stop := abandon(); stop {
-			return out
-		}
-		afterEntities, afterLanguage, afterStatus := parser.ParseWithStatus(path, after)
 		// The head side names the file as it now is, and a rename can cross
 		// extensions: mod.js -> mod.ts is one file whose language changed with
 		// its path. The graph indexes the head path under the head parser's
@@ -680,7 +705,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			if oldCandidatePath == "" {
 				oldCandidatePath = candidate.Path
 			}
-			if extensionUnsupported(oldCandidatePath) && extensionUnsupported(candidate.Path) {
+			if route.extensionUnsupported(oldCandidatePath) && route.extensionUnsupported(candidate.Path) {
 				continue
 			}
 			if candidate.Status != "A" && gitutil.IsCanonicalGitTreePath(oldCandidatePath) {
@@ -732,6 +757,9 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if windowErr != nil && !errors.Is(windowErr, errAnalyzeParseStopped) {
 			return Result{}, windowErr
 		}
+	}
+	if err := parser.finish(); err != nil {
+		return Result{}, err
 	}
 	emitProgress("parse", len(changed), len(changed))
 	baseCloseErr := baseReader.Close()
@@ -793,6 +821,9 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		return Result{}, err
 	}
 	emitProgress("complete", len(changed), len(changed))
+	// Every warning is in; stamp each one's effect_scope here, once, rather
+	// than at each of the builders above.
+	result.Warnings = withWarningEffectScopes(result.Warnings)
 	return result, nil
 }
 
@@ -1030,12 +1061,16 @@ func parseFailureWarning(path string, status ParseStatus, outcome diffParseOutco
 	switch {
 	case outcome == diffSuppressed && code == "E_PARSE_TIMEOUT":
 		effect = "file diff suppressed; changes omitted because parser time budget was exceeded"
+	case outcome == diffSuppressed && status.GrammarGap:
+		effect = "file diff suppressed; the file is valid Go (go/parser accepts it), but the bundled tree-sitter Go grammar recovered no declarations from it on one side, so its changes are omitted"
 	case outcome == diffSuppressed:
 		effect = "file diff suppressed; changes omitted because the file could not be parsed"
 	case outcome == diffEntitiesSkipped:
 		// The entity sets were never compared, so this file cannot produce
 		// phantom entity changes; what it can do is omit real ones.
 		effect = "entity comparison skipped; one side's parser walk was truncated before it reached any declaration, so only this file's module-scope change is reported and individual symbol changes are omitted"
+	case code == "E_UNSUPPORTED_LANGUAGE":
+		effect = "component diff kept, but an unsupported script language limits comparison to facts visible on both sides"
 	case code == "E_PARSE_DEPTH_EXCEEDED":
 		// Never suppressed (ParseStatus.Partial), so the "syntax errors" wording
 		// below would be wrong on both counts: the file parsed, and what is
@@ -1044,6 +1079,8 @@ func parseFailureWarning(path string, status ParseStatus, outcome diffParseOutco
 		// this outcome, so what is omitted is a real change below the limit,
 		// not a phantom one.
 		effect = "diff kept, but declarations nested deeper than the parser walk limit were not compared on one side; only changes visible on both sides are reported, so an addition or removal below the limit is omitted"
+	case status.GrammarGap:
+		effect = "the file is valid Go (go/parser accepts it) that the bundled tree-sitter Go grammar cannot fully parse on one side; diff kept, but changes inside the construct the grammar could not parse may be missing or reported as phantom changes"
 	default:
 		effect = "file parsed with syntax errors on one side; diff kept but may be incomplete or contain phantom changes"
 	}
@@ -1215,11 +1252,10 @@ func Compare(before, after []Entity) []EntityChange {
 }
 
 // compareEntities diffs two entity sets from the same file. It returns the
-// resolved changes (signature/body changes and within-file renames) plus the
-// removed and added entities that were not reconciled, sorted deterministically
-// so callers can run a cross-file reconciliation pass over the leftovers.
-// compareEntities matches before/after entities by key and reports what
-// changed. suppressOneSided drops removed, added, and renamed results — every
+// resolved changes plus the removals and additions still eligible for
+// cross-file reconciliation, sorted deterministically.
+//
+// suppressOneSided drops removed, added, and renamed results — every
 // one of which is derived from a key present on only one side — while keeping
 // signature_changed/body_changed results, which require the key to be present
 // (and extracted) on BOTH sides and so cannot be manufactured by one side's
@@ -1269,29 +1305,64 @@ func compareEntities(before, after []Entity, suppressOneSided bool) (changes []E
 		return changes, nil, nil
 	}
 
-	for oldKey, oldEntity := range deleted {
-		bestKey, bestEntity, score := bestRename(oldEntity, addedByKey)
-		if score >= renameThreshold {
-			delete(deleted, oldKey)
-			delete(addedByKey, bestKey)
+	oldEntities, newEntities := sortedEntities(deleted), sortedEntities(addedByKey)
+	if len(oldEntities) == 0 || len(newEntities) == 0 {
+		return changes, oldEntities, newEntities
+	}
+
+	// Score each pair once, before consuming any candidate. A rename must
+	// be the unique best match in both directions in the original sets.
+	// Never promote a runner-up after its competitor is taken. Doing so
+	// could hide an exact move to another file behind a weaker local match.
+	successors := make([]renameChoice, len(oldEntities))
+	predecessors := make([]renameChoice, len(newEntities))
+	for i, from := range oldEntities {
+		for j, to := range newEntities {
+			if from.Kind != to.Kind {
+				continue
+			}
+			if score := similarity(from, to); score >= renameThreshold {
+				successors[i].consider(j, score)
+				predecessors[j].consider(i, score)
+			}
+		}
+	}
+
+	// Report ties here so the cross-file pass cannot turn either endpoint
+	// of an ambiguous rename into a move.
+	for i, from := range oldEntities {
+		best := successors[i]
+		switch {
+		case best.ambiguous(predecessors):
+			changes = append(changes, removedChange(from))
+		case best.score == 0 || predecessors[best.index].index != i:
+			removed = append(removed, from)
+		default:
+			to := newEntities[best.index]
 			changes = append(changes, EntityChange{
 				Type:            "renamed",
-				Kind:            oldEntity.Kind,
-				Name:            bestEntity.Name,
-				OldName:         oldEntity.Name,
-				NewName:         bestEntity.Name,
-				OldSignature:    oldEntity.Signature,
-				NewSignature:    bestEntity.Signature,
-				BeforeStartLine: oldEntity.StartLine,
-				AfterStartLine:  bestEntity.StartLine,
-				Similarity:      score,
+				Kind:            from.Kind,
+				Name:            to.Name,
+				OldName:         from.Name,
+				NewName:         to.Name,
+				OldSignature:    from.Signature,
+				NewSignature:    to.Signature,
+				BeforeStartLine: from.StartLine,
+				AfterStartLine:  to.StartLine,
+				Similarity:      best.score,
 				Reconciliation:  "RENAMED",
 			})
 		}
 	}
-
-	removed = sortedEntities(deleted)
-	added = sortedEntities(addedByKey)
+	for j, to := range newEntities {
+		best := predecessors[j]
+		switch {
+		case best.ambiguous(successors):
+			changes = append(changes, addedChange(to))
+		case best.score == 0 || successors[best.index].index != j:
+			added = append(added, to)
+		}
+	}
 	return changes, removed, added
 }
 
@@ -1345,6 +1416,7 @@ func (p diffIndexPolicy) resolvedForTree(ctx context.Context, repo, tree string)
 		return diffIndexPolicy{}, err
 	}
 	p.vendorRules = rules
+	p.ignores.nested = rules.byDir
 	p.vendorRulesLoaded = true
 	return p, nil
 }
@@ -1483,23 +1555,101 @@ func indexPolicyChangeWarnings(changed []gitutil.ChangedFile, policy diffIndexPo
 // membership, anchored at the repository root so a caller's cwd cannot narrow
 // them. Git matches a wildcard pathspec at any depth, which is what nested
 // .gitignore files need.
-var indexPolicyPathspecs = []string{":(top)*.gitignore", ":(top)" + graphIgnoreFileName}
+var indexPolicyPathspecs = []string{":(top)*.gitignore", ":(top)*" + graphIgnoreFileName}
 
 // isIndexPolicyFile reports whether a path is one of the committed files whose
 // contents decide what the graph indexes.
-//
-// The two files are scoped differently, and the warning must follow that rather
-// than match on name alone. Git applies a .gitignore to its own directory and
-// below, and the vendored-tree rules read every one of them in the tree, so any
-// of them can change membership. A .graphignore is only ever read from the
-// repository root (loadExplicitIgnoreMatcher), so `pkg/.graphignore` decides
-// nothing and warning about it would be a false report of incompleteness.
 func isIndexPolicyFile(rel string) bool {
-	rel = filepath.ToSlash(rel)
-	if rel == graphIgnoreFileName {
-		return true
+	name := path.Base(filepath.ToSlash(rel))
+	return name == graphIgnoreFileName || name == ".gitignore"
+}
+
+// PathFilterNoMatchCode marks a diff path filter that matched no changed file the graph
+// indexes in the range: either no file changed there at all, or every one that did is excluded
+// by .graphignore or the vendored-tree rule.
+const PathFilterNoMatchCode = "W_PATH_FILTER_NO_MATCH"
+
+// pathFilterNoMatchWarnings reports each path filter that matches no file changed between the
+// pinned trees, or only files that admit drops. changed is what Git reported for all of paths
+// together, before the index policy. A single filter needs no second query, and neither does a
+// literal path that names a changed file or one of its directories. The other filters each cost
+// one Git query, so they stop when the budget runs out: a filter left unchecked gets no warning.
+func pathFilterNoMatchWarnings(
+	ctx context.Context,
+	repo, objectRepo, pinnedBase, pinnedHead, base, head string,
+	paths []string,
+	changed []gitutil.ChangedFile,
+	admit func([]gitutil.ChangedFile) []gitutil.ChangedFile,
+	overBudget func() bool,
+) ([]ProviderWarning, error) {
+	// Changed names are relative to objectRepo and filters to repo, so a literal filter can be
+	// compared with them only when the two are the same directory.
+	literalFrame := sameAbsoluteDirectory(repo, objectRepo)
+	var warnings []ProviderWarning
+	for _, filter := range paths {
+		files := changed
+		if len(paths) > 1 && len(changed) != 0 {
+			files = nil
+			if literalFrame {
+				files = changedFilesUnderLiteralPath(changed, filter)
+			}
+			if len(files) == 0 {
+				if overBudget() {
+					continue
+				}
+				var err error
+				files, err = gitutil.ChangedFiles(ctx, repo, pinnedBase, pinnedHead, []string{filter})
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		switch {
+		case len(files) == 0:
+			warnings = append(warnings, ProviderWarning{
+				Code:                 PathFilterNoMatchCode,
+				Severity:             "warning",
+				EffectOnCompleteness: "none: the filter contributes nothing to this result; check it for a typo before reading the result as no change",
+				Detail:               fmt.Sprintf("path filter %q matched no file changed between %s and %s", filter, base, head),
+			})
+		case len(admit(files)) == 0:
+			warnings = append(warnings, ProviderWarning{
+				Code:                 PathFilterNoMatchCode,
+				Severity:             "warning",
+				EffectOnCompleteness: "none: the graph does not index the files this filter matched, so their changes are not in this result",
+				Detail: fmt.Sprintf("path filter %q matched %d file(s) changed between %s and %s, all excluded from the graph by .graphignore or the vendored-tree rule",
+					filter, len(files), base, head),
+			})
+		}
 	}
-	return path.Base(rel) == ".gitignore"
+	return warnings, nil
+}
+
+// changedFilesUnderLiteralPath returns the changed files that filter names or contains, when
+// filter is a plain relative path that Git would match the same way: no pathspec magic, no glob
+// character, and already in clean form. Any other filter returns nil, as does a literal one that
+// matches nothing, and the caller asks Git.
+func changedFilesUnderLiteralPath(changed []gitutil.ChangedFile, filter string) []gitutil.ChangedFile {
+	if filter == "" || filter == "." || strings.HasPrefix(filter, ":") || strings.ContainsAny(filter, "*?[\\") ||
+		path.IsAbs(filter) || path.Clean(filter) != filter || strings.HasPrefix(filter, "../") || filter == ".." {
+		return nil
+	}
+	under := func(name string) bool {
+		return name == filter || strings.HasPrefix(name, filter+"/")
+	}
+	var files []gitutil.ChangedFile
+	for _, file := range changed {
+		if under(file.Path) || (file.OldPath != "" && under(file.OldPath)) {
+			files = append(files, file)
+		}
+	}
+	return files
+}
+
+func sameAbsoluteDirectory(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && absA == absB
 }
 
 func indexPolicyChangedWarning(rel string) ProviderWarning {
@@ -1543,13 +1693,18 @@ func newDiffIndexPolicies(
 	// below is proved against.
 	base := diffIndexPolicy{ignores: ignores, vendorRules: ignoreMatcher{}, enabled: true}
 	head := base
-	if !changedFilesMayBeVendored(changed) {
+	needed, err := changedFilesNeedNestedRules(ctx, repo, baseTree, headTree, changed)
+	if err != nil {
+		return diffIndexPolicy{}, diffIndexPolicy{}, err
+	}
+	if !needed {
 		return base, head, nil
 	}
 	baseRules, err := treeVendorIgnoreRules(ctx, repo, baseTree, ignores)
 	if err != nil {
 		return diffIndexPolicy{}, diffIndexPolicy{}, err
 	}
+	base.ignores.nested = baseRules.byDir
 	base.vendorRules = baseRules
 	base.vendorRulesLoaded = true
 	if overBudget() {
@@ -1558,6 +1713,7 @@ func newDiffIndexPolicies(
 		return diffIndexPolicy{}, diffIndexPolicy{}, nil
 	}
 	if headTree == baseTree {
+		head.ignores.nested = baseRules.byDir
 		head.vendorRules = baseRules
 		head.vendorRulesLoaded = true
 		return base, head, nil
@@ -1566,38 +1722,55 @@ func newDiffIndexPolicies(
 	if err != nil {
 		return diffIndexPolicy{}, diffIndexPolicy{}, err
 	}
+	head.ignores.nested = headRules.byDir
 	head.vendorRules = headRules
 	head.vendorRulesLoaded = true
 	return base, head, nil
 }
 
-// changedFilesMayBeVendored reports whether any changed path could be excluded by
-// the vendored-tree heuristic, evaluated against EMPTY re-inclusion rules.
-//
-// The probe is exact rather than approximate. Rules reach the heuristic only
-// through ReincludesDescendant in skipVendoredDir, which can only ever
-// un-vendor a path, so empty rules yield the maximal candidate set and "no
-// candidate here" proves that loading the real rules would change no verdict.
-// That keeps the two tree listings they cost off the overwhelmingly common range
-// that touches nothing vendorable.
-func changedFilesMayBeVendored(changed []gitutil.ChangedFile) bool {
+// Outside vendored trees only ancestor .graphignore files can change a
+// path's membership. Probe both sides of a rename with literal pathspecs.
+// Fall back to the bounded listing for large ranges instead of issuing
+// unbounded batches of git subprocesses.
+func changedFilesNeedNestedRules(ctx context.Context, repo, baseTree, headTree string, changed []gitutil.ChangedFile) (bool, error) {
+	const maxProbes = 256
+	seen := make(map[string]bool)
+	var probes []string
 	for _, file := range changed {
-		if vendoredPath(filepath.ToSlash(file.Path), ignoreMatcher{}) {
-			return true
-		}
-		if file.OldPath != "" && vendoredPath(filepath.ToSlash(file.OldPath), ignoreMatcher{}) {
-			return true
+		for _, name := range []string{file.Path, file.OldPath} {
+			if name == "" {
+				continue
+			}
+			rel := filepath.ToSlash(name)
+			if vendoredPath(rel, ignoreMatcher{}) {
+				return true, nil
+			}
+			for dir := path.Dir(rel); dir != "." && dir != "/" && !seen[dir]; dir = path.Dir(dir) {
+				if len(probes) == maxProbes {
+					return true, nil
+				}
+				seen[dir] = true
+				probes = append(probes, path.Join(dir, graphIgnoreFileName))
+			}
 		}
 	}
-	return false
+	if len(probes) == 0 {
+		return false, nil
+	}
+	matches, err := gitutil.TreeContainsPaths(ctx, repo, baseTree, probes)
+	if err != nil || len(matches) > 0 || baseTree == headTree {
+		return len(matches) > 0, err
+	}
+	matches, err = gitutil.TreeContainsPaths(ctx, repo, headTree, probes)
+	return len(matches) > 0, err
 }
 
 // treeVendorIgnoreRules loads one compared tree's nested .gitignore rules the way
 // the snapshot loads its own: from that exact tree, through the same bounded
 // reader, so the diff and a snapshot of the same revision cannot disagree about
 // which vendored trees a project meant to keep.
-func treeVendorIgnoreRules(ctx context.Context, repo, tree string, policyBase ignoreMatcher) (vendorIgnoreRules, error) {
-	paths, err := gitutil.ListFiles(ctx, repo, tree)
+func treeVendorIgnoreRules(ctx context.Context, repo, tree string, policyBase ignoreMatcher) (*nestedIgnoreRules, error) {
+	paths, err := gitutil.ListRegularFiles(ctx, repo, tree)
 	if err != nil {
 		return nil, err
 	}
@@ -1735,8 +1908,7 @@ func sortChanges(changes []EntityChange) {
 
 // keyedEntityMaps assigns each entity an ephemeral key such that entities that
 // should be diffed against each other receive the same key on both sides. The
-// keys are opaque: they are used only inside compareEntities/bestRename and are
-// never persisted or emitted.
+// keys are private to compareEntities and are never persisted or emitted.
 //
 // Matching is evidence-first within each Kind:Name group:
 //
@@ -1941,22 +2113,23 @@ func lineForSort(change EntityChange) int {
 	return change.BeforeStartLine
 }
 
-func bestRename(old Entity, added map[string]Entity) (string, Entity, float64) {
-	var bestKey string
-	var best Entity
-	var bestScore float64
-	for key, candidate := range added {
-		if candidate.Kind != old.Kind {
-			continue
-		}
-		score := similarity(old, candidate)
-		if score > bestScore {
-			bestKey = key
-			best = candidate
-			bestScore = score
-		}
+type renameChoice struct {
+	index int
+	score float64
+	tied  bool
+}
+
+func (best *renameChoice) consider(index int, score float64) {
+	switch {
+	case score > best.score:
+		*best = renameChoice{index: index, score: score}
+	case score == best.score:
+		best.tied = true
 	}
-	return bestKey, best, bestScore
+}
+
+func (best renameChoice) ambiguous(reverse []renameChoice) bool {
+	return best.tied || (best.score > 0 && reverse[best.index].tied && reverse[best.index].score == best.score)
 }
 
 func similarity(a, b Entity) float64 {
@@ -2017,10 +2190,9 @@ func tokenSet(value string) map[string]bool {
 // extensionUnsupported reports whether the path carries an extension and that extension has
 // no supported parser. Extensionless files return false — they may still route to a parser
 // via shebang, which requires reading content.
-func extensionUnsupported(path string) bool {
+func (route languageRouter) extensionUnsupported(path string) bool {
 	if filepath.Ext(path) == "" {
 		return false
 	}
-	_, ok := languageForContent(path, "")
-	return !ok
+	return !route.supports(path)
 }

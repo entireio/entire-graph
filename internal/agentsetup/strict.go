@@ -98,9 +98,9 @@ a relationship question.
 
 ALWAYS use --head for interactive Graph queries by default, including the first
 query. Use the working tree ONLY when the answer depends on uncommitted edits;
-then omit --head. Working-tree queries rebuild the snapshot on every call and
-never cache; --head permits reuse of the committed-tree cache. Never present
-committed-tree results as analysis of edits they do not contain.
+then omit --head. Working-tree queries reuse the committed cache only after
+verifying the file list and raw inputs against HEAD. Otherwise they rebuild.
+Never present committed-tree results as analysis of edits they do not contain.
 Before several --head queries, prewarm the matching cache variant.
 Ask per-symbol commands before bulk streams. Never dump unfiltered whole-repo
 NDJSON into context; redirect it to a file and extract the needed records.
@@ -149,6 +149,14 @@ with query and not from the brief's memories sample alone:
 
     entire brain recall "<question>" --json
 
+Memories are the default retrieval surface. The brief's precedent section lists
+each surfaced memory's source sessions (session, transcript, commit,
+checkpoint); follow those anchors when you need the detail behind a memory.
+The brief does not search transcript history. Search transcripts only as an
+explicit escalation, when memories and their anchors miss:
+
+    entire brain query --source history "<question>" --json
+
 Use Brain retrieval for recorded knowledge. Use entities history when connecting
 code changes to earlier checkpoints or sessions. ALWAYS retrieve relevant prior
 decisions and attempts before proposing to replace an existing approach.
@@ -167,9 +175,10 @@ invariant, a gotcha that cost you time - RECORD it before finishing:
     entire brain remember "<memory>" --path <category.subcategory.type> --json
 
 Categories are architecture, constraints, preferences, project and workflow.
+Each path segment uses only lowercase letters, digits and underscores: write
+project.ci_cache.layout, not project.ci-cache.layout.
 Omitting --path classifies the memory for you and requires a supported coding
-agent on PATH; pass --path when none is guaranteed. Over MCP the same write is
-the brain_remember tool, which requires path. Retrieve with recall and
+agent on PATH; pass --path when none is guaranteed. Retrieve with recall and
 re-check anchors with verify. A memory you author has no source anchor, so verify
 reports it unverifiable-here - that is expected, not a failure.
 
@@ -195,7 +204,7 @@ func guideFor(active map[string]bool, mode Mode) string {
 			if active["graph"] {
 				return "# Entire repository agent guide — Graph and Brain\n\n" + strictCombinedWorkflow + "\n" + strictGraphCommonGuide
 			}
-			return "# Entire repository agent guide — Brain\n\n" + strictBrainWorkflow + "\nUse Brain's semantic inspection tools for relevant code questions.\n\n" + strictCommonGuide + "\n" + brainReference
+			return "# Entire repository agent guide — Brain\n\n" + strictBrainWorkflow + "\nUse Brain's code inspection tools for relevant code questions.\n\n" + strictCommonGuide + "\n" + brainReference
 		}
 		return "# Entire repository agent guide — Graph\n\n" + strictGraphWorkflow + "\n" + strictGraphCommonGuide
 	}
@@ -212,8 +221,8 @@ func guideFor(active map[string]bool, mode Mode) string {
 // activation that produces it ("<mode>:<products>").
 //
 // Exported because the guards that hold these texts to what the binary
-// actually ships -- the registered MCP tools, the registered commands -- have
-// to live in a package that can see both, and internal/cli imports this one.
+// actually ships -- the registered commands -- have to live in a package that
+// can see both, and internal/cli imports this one.
 // Checking only the exported BrainGuide/CombinedGuide/GraphGuide would leave
 // the strict variants, which are a separate copy of the same prose, unguarded.
 func AllGuides() map[string]string {

@@ -1,7 +1,12 @@
 package sem
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -23,7 +28,7 @@ func TestSearchNeedleGrepDropsCredentialStores(t *testing.T) {
 	repo := credentialStoreRepo(t)
 
 	// The control: no ignore rules at all, which is what this route did before.
-	unfiltered, ok := newSearchNeedleGrep(t.Context(), repo, "", ignoreMatcher{})("STRIPE_SECRET_KEY")
+	unfiltered, ok := newSearchNeedleGrep(t.Context(), repo, "", ignoreMatcher{}, nil)("STRIPE_SECRET_KEY")
 	if !ok {
 		t.Fatal("git grep could not answer; the assertions below would be vacuous")
 	}
@@ -38,7 +43,7 @@ func TestSearchNeedleGrepDropsCredentialStores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	filtered, ok := newSearchNeedleGrep(t.Context(), repo, "", ignores)("STRIPE_SECRET_KEY")
+	filtered, ok := newSearchNeedleGrep(t.Context(), repo, "", ignores, nil)("STRIPE_SECRET_KEY")
 	if !ok {
 		t.Fatal("git grep could not answer through the filtered route")
 	}
@@ -72,7 +77,7 @@ func TestSearchNeedleGrepHonoursIncludeFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths, ok := newSearchNeedleGrep(t.Context(), repo, "", ignores)("STRIPE_SECRET_KEY")
+	paths, ok := newSearchNeedleGrep(t.Context(), repo, "", ignores, nil)("STRIPE_SECRET_KEY")
 	if !ok {
 		t.Fatal("git grep could not answer")
 	}
@@ -81,5 +86,54 @@ func TestSearchNeedleGrepHonoursIncludeFile(t *testing.T) {
 	}
 	if slices.Contains(paths, "deploy/secrets/prod-secrets.yaml") {
 		t.Errorf("--include-file naming .env also re-admitted an unrelated credential store: %v", paths)
+	}
+}
+
+func TestSearchNeedleGrepSkipsIgnoredBlobsOnly(t *testing.T) {
+	repo := aliasGrepFixture(t, map[string]string{
+		"outside.go":        "Needle\n",
+		"src/.graphignore":  "*.c\n",
+		"src/value.go":      "Needle\n",
+		"src/other.go":      "needle\n",
+		"src/not listed.go": "Needle\n",
+		"src/keep.c":        "Needle\n",
+		"src/generated.c":   strings.Repeat("Needle\n", 64),
+		"src/café.c":        "Needle\n",
+	})
+	commit := gitHead(t, repo)
+	root := filepath.Join(repo, "src")
+	include := writeCredentialIncludeFile(t, "keep.c\n")
+	ignores, err := loadExplicitIgnoreMatcher(root, nil, []string{include})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The output filter alone could also hide generated.c. Record the
+	// actual git grep arguments to distinguish avoidance from filtering.
+	var logPath string
+	if runtime.GOOS != "windows" {
+		realGit, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		logPath = filepath.Join(dir, "args")
+		shim := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"" + logPath + "\"\nexec \"" + realGit + "\" \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(shim), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	// A capped listing can omit an otherwise searchable path. It must
+	// remain part of the exact count even though the corpus omits it.
+	grep := newSearchNeedleGrep(t.Context(), root, commit, ignores, []string{"value.go"})
+	got, ok := grep("Needle")
+	if !ok || !slices.Equal(sortedPaths(got), []string{"keep.c", "not listed.go", "value.go"}) {
+		t.Fatalf("committed needle paths = %q, ok=%t", got, ok)
+	}
+	if logPath != "" {
+		args, err := os.ReadFile(logPath)
+		if err != nil || !strings.Contains(string(args), ":(exclude,literal)generated.c\n") {
+			t.Fatalf("Git did not skip generated.c: %s (%v)", args, err)
+		}
 	}
 }

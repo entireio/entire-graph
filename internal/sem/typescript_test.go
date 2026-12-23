@@ -3,6 +3,7 @@ package sem
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -55,8 +56,17 @@ class Child extends Base {
 	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Base._parseSync", "Base._parse") {
 		t.Fatalf("abstract declaration call target missing: %#v", relationsOfType(snapshot.Relations, "CALLS"))
 	}
-	if !hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Child._parse", "Base._parseSync", "name_only") {
-		t.Fatalf("polymorphic receiver call to inherited unique method missing: %#v", relationsOfType(snapshot.Relations, "CALLS"))
+	// Rust follows the lexical alias "const option = this" to Child and
+	// then to its base. Go keeps the original unique-name fallback.
+	wantResolution := "name_only"
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
+		wantResolution = "type_inferred"
+		if hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Child._parse", "Base._parseSync", "name_only") {
+			t.Fatal("unexpected name-only fallback for a typed alias of this")
+		}
+	}
+	if !hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Child._parse", "Base._parseSync", wantResolution) {
+		t.Fatalf("expected inherited call resolved via %s: %#v", wantResolution, relationsOfType(snapshot.Relations, "CALLS"))
 	}
 	for _, relation := range relationsOfType(snapshot.Relations, "CONSTRUCTS") {
 		if lastSegment(relation.FromID) == "_parseSync" && lastSegment(relation.ToID) == "input" {
@@ -1261,7 +1271,6 @@ func TestTypeScriptRelationScanParseTimeoutRecordsPartialFailure(t *testing.T) {
 	jsScanParseTimeout = 1 * time.Nanosecond
 	defer func() { jsScanParseTimeout = saved }()
 
-	repo := t.TempDir()
 	// The relation-phase scope parse must be big enough that tree-sitter
 	// observes the already-expired deadline mid-parse; the entity phase keeps
 	// the full parse budget and is unaffected.
@@ -1271,25 +1280,34 @@ func TestTypeScriptRelationScanParseTimeoutRecordsPartialFailure(t *testing.T) {
 	for i := 0; i < 2000; i++ {
 		fmt.Fprintf(&source, "export function generated%d(value: number) { return value; }\n", i)
 	}
-	writeFile(t, repo, "src/parser.ts", source.String())
-	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", ProviderSnapshotOptions{Worktree: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, failure := range snapshot.Header.PartialFailures {
-		if failure.FilePath != "src/parser.ts" {
-			continue
-		}
-		if failure.Code == "E_PARSE_TIMEOUT" && strings.Contains(failure.EffectOnCompleteness, "relation-phase") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("relation-phase scope parse timeout was not surfaced as a partial failure: %#v", snapshot.Header.PartialFailures)
-	}
-	if len(snapshot.Symbols) == 0 {
-		t.Fatalf("entity-phase parsing should be unaffected by the relation-phase timeout: %#v", snapshot.Symbols)
+	for _, path := range []string{"src/parser.ts", "src/Parser.vue"} {
+		t.Run(path, func(t *testing.T) {
+			repo := t.TempDir()
+			code := source.String()
+			if isVuePath(path) {
+				code = "<script lang='ts'>\n" + code + "</script>"
+			}
+			writeFile(t, repo, path, code)
+			snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", ProviderSnapshotOptions{Worktree: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, failure := range snapshot.Header.PartialFailures {
+				if failure.FilePath != path {
+					continue
+				}
+				if failure.Code == "E_PARSE_TIMEOUT" && strings.Contains(failure.EffectOnCompleteness, "relation-phase") {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("relation-phase scope parse timeout was not surfaced as a partial failure: %#v", snapshot.Header.PartialFailures)
+			}
+			if len(snapshot.Symbols) == 0 {
+				t.Fatalf("entity-phase parsing should be unaffected by the relation-phase timeout: %#v", snapshot.Symbols)
+			}
+		})
 	}
 }
 

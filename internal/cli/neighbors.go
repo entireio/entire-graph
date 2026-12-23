@@ -56,6 +56,14 @@ type neighborEndpoint struct {
 	EndLine  int    `json:"end_line,omitempty"`
 	Language string `json:"language,omitempty"`
 	External bool   `json:"external,omitempty"`
+	// Test marks test code: a conventional test path, or a symbol a test-scope
+	// TESTS relation marks (a Rust #[cfg(test)] module). Callers that are tests
+	// are listed apart from production callers and dropped by --exclude-tests.
+	Test bool `json:"test,omitempty"`
+	// TestSupport marks test code that is not itself a test, such as a helper
+	// in a Rust #[cfg(test)] module: listed with the tests, never recommended
+	// as one to run.
+	TestSupport bool `json:"test_support,omitempty"`
 }
 
 type neighborEdge struct {
@@ -103,11 +111,12 @@ type neighborResponse struct {
 	Relation      string `json:"relation"`
 	// Direction echoes which half of the adjacency was asked for. Without it a
 	// reader cannot tell an empty section from a section that was never queried.
-	Direction     string `json:"direction"`
-	Query         string `json:"query"`
-	File          string `json:"file,omitempty"`
-	Line          int    `json:"line,omitempty"`
-	IndexCacheHit bool   `json:"index_cache_hit"`
+	Direction     string            `json:"direction"`
+	Query         string            `json:"query"`
+	File          string            `json:"file,omitempty"`
+	Line          int               `json:"line,omitempty"`
+	Overlay       *sem.OverlayStats `json:"worktree_overlay,omitempty"`
+	IndexCacheHit bool              `json:"index_cache_hit"`
 	// IndexCacheDisabled records that this run had nowhere to store the index it
 	// built, so the next relation query pays the same cost again. Relation verbs
 	// index the WHOLE repository (search only parses its candidate files), which
@@ -169,13 +178,13 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	indexStarted := totalStarted
-	snapshot, cacheHit, err := sem.LoadOrBuildProviderSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
+	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
 		NoNetwork:    true,
 		Worktree:     flags.Worktree,
 		IgnoreFiles:  flags.IgnoreFile,
 		IncludeFiles: flags.IncludeFile,
 		Profile:      profile,
-	}, cacheDir, flags.DisableCache)
+	}, cacheDir, flags.DisableCache, neighborLookupFocus(flags, repo), opts.Env.TraceLoad, opts.Stderr)
 	if err != nil {
 		return err
 	}
@@ -184,7 +193,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// the query rather than to the index-cache telemetry. See runDef.
 	indexLatency := time.Since(indexStarted)
 	queryStarted := time.Now()
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, flags.Worktree, opts.Stderr)
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr)
 	if closeSource != nil {
 		defer closeSource()
 	}
@@ -194,6 +203,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
 	queryLatency := time.Since(queryStarted)
+	response.Overlay = snapshot.Overlay
 	response.IndexCacheHit = cacheHit
 	response.IndexCacheDisabled = cacheDir == "" || flags.DisableCache
 	response.IndexLatencyMS = indexLatency.Milliseconds()
@@ -364,6 +374,7 @@ func buildNeighborResponseFromReader(
 	for _, external := range snapshot.Externals {
 		endpoints[external.ID] = endpointForExternal(external)
 	}
+	markTestScopedEndpoints(endpoints, snapshot.Relations)
 	ref := parseSymbolRef(flags.Symbol, flags.File, flags.Line, flags.Kind, snapshot.Header.RepoRoot, snapshotFilePaths(snapshot))
 	// FIX B: an exact miss degrades to the fuzzy ladder rather than returning nothing. See
 	// resolveFocusSymbolsOrFuzzy for the measured cost of the empty answer.
@@ -511,8 +522,9 @@ func buildNeighborResponseFromReader(
 	// value reference could be the missing caller. See value_refs.go.
 	if len(focuses) == 1 && flags.Relation == "CALLS" && neighborDirectionQueried(flags.Direction, "in") {
 		response.Warnings = withValueReferenceDisclosure(response.Warnings, endpointForSymbol(focuses[0]))
+		response.Warnings = withInventoryMentionDisclosure(response.Warnings, snapshot, endpointForSymbol(focuses[0]), readSource)
 	}
-	finalizeNeighborEvidence(&response, focuses)
+	finalizeNeighborEvidence(&response, focuses, &snapshot.Header)
 	return response
 }
 
@@ -521,7 +533,7 @@ func buildNeighborResponseFromReader(
 // language the graph only inventories. It runs once, on the finished response, for the same
 // reason impact's twin does (see impact.go's "EVIDENCE STATE" note): text and JSON must never
 // disagree about how much this answer can be trusted.
-func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRecord) {
+func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRecord, header *sem.SnapshotHeader) {
 	states := make([]sem.EvidenceState, 0, len(response.Matches)*2)
 	for _, match := range response.Matches {
 		for _, edge := range match.Incoming {
@@ -533,7 +545,7 @@ func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRe
 	}
 	worst := sem.WorstEvidenceState(states...)
 	for _, focus := range focuses {
-		worst = sem.WorstEvidenceState(worst, sem.LanguageEvidenceState(focus.Language))
+		worst = sem.WorstEvidenceState(worst, header.LanguageEvidenceState(focus.Language))
 	}
 	response.EvidenceState = worst
 	if worst == sem.EvidenceRequiresVerification {
@@ -551,15 +563,46 @@ func endpointForSymbol(symbol sem.SymbolRecord) neighborEndpoint {
 	return neighborEndpoint{
 		ID: symbol.ID, Name: symbol.Name, QualifiedName: symbol.QualifiedName,
 		Kind: symbol.Kind, FilePath: symbol.FilePath, StartLine: symbol.StartLine,
-		EndLine: symbol.EndLine, Language: symbol.Language,
+		EndLine: symbol.EndLine, Language: symbol.Language, Test: isConventionalTestPath(symbol.FilePath),
 	}
 }
 
 func endpointForFile(file sem.FileRecord) neighborEndpoint {
 	return neighborEndpoint{
 		ID: file.ID, Name: filepath.Base(file.Path), Kind: "file", FilePath: file.Path,
-		Language: file.Language,
+		Language: file.Language, Test: isConventionalTestPath(file.Path),
 	}
+}
+
+// markTestScopedEndpoints flags symbols that are test code by scope, which a
+// path check cannot see, and which of them are test support rather than tests.
+// See sem.TestScopedSymbolIDs.
+func markTestScopedEndpoints(endpoints map[string]neighborEndpoint, relations []sem.RelationRecord) {
+	for id, test := range sem.TestScopedSymbolIDs(relations) {
+		if endpoint, ok := endpoints[id]; ok {
+			endpoint.Test = true
+			endpoint.TestSupport = !test
+			endpoints[id] = endpoint
+		}
+	}
+}
+
+// endpointIsTest is the one test classifier for relation answers.
+func endpointIsTest(endpoint neighborEndpoint) bool {
+	return endpoint.Test || isConventionalTestPath(endpoint.FilePath)
+}
+
+// splitTestEdges separates test callers from production callers, keeping order.
+func splitTestEdges(edges []neighborEdge) (production, tests []neighborEdge) {
+	production = make([]neighborEdge, 0, len(edges))
+	for _, edge := range edges {
+		if endpointIsTest(edge.Endpoint) {
+			tests = append(tests, edge)
+		} else {
+			production = append(production, edge)
+		}
+	}
+	return production, tests
 }
 
 // focusQueryLanguage is the language a relation answer is about: the language of
@@ -594,6 +637,13 @@ func annotateNeighborCallSites(response *neighborResponse, read lineReader) {
 		for edgeIndex := range response.Matches[matchIndex].Incoming {
 			edge := &response.Matches[matchIndex].Incoming[edgeIndex]
 			if !isCallRelation(edge.Relation) {
+				continue
+			}
+			if site := templateCallSite(edge.Evidence, edge.EvidenceDropped); site != nil {
+				if lines, ok := read(site.FilePath); ok && site.Line <= len(lines) {
+					site.Window, site.WindowStart, site.WindowEnd = callWindow(lines, site.Line, site.Line, site.Line)
+				}
+				edge.CallSite = site
 				continue
 			}
 			filePath, start, end, detail, ok := callEvidenceSpan(edge.Evidence)
@@ -631,40 +681,11 @@ func neighborEndpointAllowed(endpoint neighborEndpoint, flags neighborFlags) boo
 	if flags.InternalOnly && endpoint.External {
 		return false
 	}
-	return !flags.ExcludeTests || !isConventionalTestPath(endpoint.FilePath)
+	return !flags.ExcludeTests || !endpointIsTest(endpoint)
 }
 
 func isConventionalTestPath(path string) bool {
-	clean := strings.Trim(filepath.ToSlash(filepath.Clean(path)), "/")
-	if clean == "" || clean == "." {
-		return false
-	}
-	parts := strings.Split(clean, "/")
-	for _, part := range parts[:len(parts)-1] {
-		switch strings.ToLower(part) {
-		case "test", "tests", "__tests__", "spec", "specs", "testdata":
-			return true
-		}
-	}
-
-	base := parts[len(parts)-1]
-	lowerBase := strings.ToLower(base)
-	if strings.Contains(lowerBase, ".test.") || strings.Contains(lowerBase, ".spec.") {
-		return true
-	}
-	if strings.HasSuffix(lowerBase, "_test.go") ||
-		strings.HasSuffix(lowerBase, "_test.py") ||
-		strings.HasPrefix(lowerBase, "test_") && strings.HasSuffix(lowerBase, ".py") ||
-		strings.HasSuffix(lowerBase, "_spec.rb") ||
-		lowerBase == "test.rs" || lowerBase == "tests.rs" {
-		return true
-	}
-
-	extension := filepath.Ext(base)
-	stem := strings.TrimSuffix(base, extension)
-	return strings.HasSuffix(stem, "Test") ||
-		strings.HasSuffix(stem, "Tests") ||
-		strings.HasSuffix(stem, "TestCase")
+	return sem.IsConventionalTestPath(path)
 }
 
 func neighborRelationMatches(requested, actual string) bool {
@@ -767,7 +788,7 @@ func neighborEndpointTier(endpoint neighborEndpoint) int {
 	if endpoint.External {
 		return 2
 	}
-	if isConventionalTestPath(endpoint.FilePath) {
+	if endpointIsTest(endpoint) {
 		return 1
 	}
 	return 0
@@ -785,9 +806,11 @@ func neighborResolutionTier(resolution string) int {
 }
 
 func writeAgentNeighbors(out io.Writer, response neighborResponse) error {
-	return writeAgentNeighborsFull(out, response)
+	return writeAgentNeighborsBounded(out, response, 0)
 }
 
+// writeAgentNeighborsBounded prints the answer within budget (0 is unbounded), then this run's own
+// warnings outside it (writeRunWarningLines).
 func writeAgentNeighborsBounded(out io.Writer, response neighborResponse, budget int) error {
 	var full bytes.Buffer
 	if err := writeAgentNeighborsFull(&full, response); err != nil {
@@ -796,15 +819,16 @@ func writeAgentNeighborsBounded(out io.Writer, response neighborResponse, budget
 	// Charged at the header's reserved width, not its printed one: whether the full answer fits must
 	// not depend on how many digits the measured latencies have. See agent_latency.go.
 	header := relationLatencyHeader(response.IndexCacheHit, response.IndexLatencyMS, response.QueryLatencyMS, response.TotalLatencyMS)
-	if budget <= 0 || full.Len()+header.slack() <= budget {
-		_, err := out.Write(full.Bytes())
+	answer := full.Bytes()
+	if budget > 0 && full.Len()+header.slack() > budget {
+		// The compact payload is built independently of writeAgentNeighborsFull, so it
+		// does not inherit that function's wrapped writer and is escaped on its own.
+		answer = termsafe.Bytes(compactAgentNeighbors(response, budget))
+	}
+	if _, err := out.Write(answer); err != nil {
 		return err
 	}
-	// The compact payload is built independently of writeAgentNeighborsFull, so it
-	// does not inherit that function's wrapped writer and is escaped on its own.
-	payload := termsafe.Bytes(compactAgentNeighbors(response, budget))
-	_, err := out.Write(payload)
-	return err
+	return writeRunWarningLines(out, answer, response.Warnings)
 }
 
 func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
@@ -859,8 +883,15 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 		// result: "Callees: none" for a --direction in query is a false
 		// statement about the graph, and the reader has no way to tell.
 		if neighborDirectionQueried(response.Direction, "in") {
-			writeNeighborEdgeList(out, "Callers", match.Incoming, budget)
+			production, tests := splitTestEdges(match.Incoming)
+			writeNeighborEdgeList(out, "Callers", production, budget)
+			if len(tests) > 0 {
+				writeNeighborEdgeList(out, "Test callers", tests, budget)
+			}
 			if note := valueReferenceNote(response.Warnings, match.Symbol.Name); note != "" {
+				fmt.Fprintln(out, note)
+			}
+			if note := inventoryMentionNote(response.Warnings); note != "" {
 				fmt.Fprintln(out, note)
 			}
 		} else {
@@ -990,7 +1021,12 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 				"!value-refs-unmodelled\n",
 			)
 		}
-		for _, edge := range match.Incoming {
+		if note := inventoryMentionNote(response.Warnings); note != "" && neighborDirectionQueried(response.Direction, "in") {
+			appendVariant(note+"\n", "!unparsed-mentions\n")
+		}
+		// Production callers first, as in the full form's "Test callers" split.
+		production, tests := splitTestEdges(match.Incoming)
+		for _, edge := range append(production, tests...) {
 			appendVariant(compactNeighborEdge("<", edge))
 		}
 		for _, edge := range match.Outgoing {
@@ -1022,6 +1058,10 @@ func compactNeighborEdge(direction string, edge neighborEdge) string {
 	// human/test check earns a visible flag, even at this tightest byte budget.
 	if edge.EvidenceState == sem.EvidenceRequiresVerification {
 		annotation += " [requires_verification]"
+	}
+	// There is no "Test callers" header here, so each test caller is marked.
+	if direction == "<" && endpointIsTest(edge.Endpoint) {
+		annotation += " [test]"
 	}
 	// The call site is the location a reader needs; the definition line is
 	// still reported so the caller can be found as a symbol.

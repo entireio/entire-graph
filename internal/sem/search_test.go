@@ -267,7 +267,7 @@ func TestColdPreselectionKeepsLegacyOrderAndStatsWhenEligibleSetFitsBase(t *test
 		selection.preselectionFilesExamined != 8 || selection.filesContentRead != 8 {
 		t.Fatalf("legacy scan stats changed: %#v", selection)
 	}
-	if selection.preselectionConfidence != 0 || selection.preselectionCoverage != 0 ||
+	if selection.preselectionConfidence != nil || selection.preselectionCoverage != 0 ||
 		selection.preselectionDiversity != 0 || selection.preselectionWidened || selection.preselectionBounded {
 		t.Fatalf("small eligible set unexpectedly reported progressive metrics: %#v", selection)
 	}
@@ -298,7 +298,7 @@ func TestColdPreselectionExcludesConstraintOnlyDistractorWhenLegacySetFitsBase(t
 	if !reflect.DeepEqual(selection.files, []string{"src/target.go"}) {
 		t.Fatalf("selected files = %#v, want only the ordinary path/content match", selection.files)
 	}
-	if selection.preselectionPasses != 1 || selection.preselectionConfidence != 0 ||
+	if selection.preselectionPasses != 1 || selection.preselectionConfidence != nil ||
 		selection.preselectionCoverage != 0 || selection.preselectionDiversity != 0 ||
 		selection.preselectionWidened || selection.preselectionBounded {
 		t.Fatalf("constraint-only file incorrectly activated progressive selection: %#v", selection)
@@ -690,7 +690,7 @@ func TestSearchExpandsCompoundIdentifierConsumers(t *testing.T) {
 		t.Context(),
 		[]searchCandidate{{score: 30, result: SearchResult{SymbolID: definition.ID}}},
 		buildSearchQuery("cache refresh policy"),
-		map[string]SymbolRecord{definition.ID: definition},
+		testSearchSymbolIndex(map[string]SymbolRecord{definition.ID: definition}),
 		map[string][]SymbolRecord{filePath: {definition, consumer}},
 		func(path string) (string, bool) { return content, path == filePath },
 		map[string]string{filePath: "typescript"}, SearchOptions{ContextLines: 2, MaxSnippetLines: 20},
@@ -777,7 +777,7 @@ func TestSearchPrioritizesExecutableIdentifierConsumers(t *testing.T) {
 	got := expandIdentifierUsageCandidates(
 		t.Context(),
 		[]searchCandidate{{score: 30, result: SearchResult{SymbolID: definition.ID}}}, buildSearchQuery("legacy guard consumer"),
-		map[string]SymbolRecord{definition.ID: definition}, map[string][]SymbolRecord{consumerPath: {consumer}},
+		testSearchSymbolIndex(map[string]SymbolRecord{definition.ID: definition}), map[string][]SymbolRecord{consumerPath: {consumer}},
 		func(path string) (string, bool) { content, ok := contents[path]; return content, ok },
 		map[string]string{definitionPath: "typescript", consumerPath: "typescript", testPath: "typescript"},
 		SearchOptions{ContextLines: 2, MaxSnippetLines: 20},
@@ -817,7 +817,7 @@ func TestSearchExpandsAdjacentLifecycleStage(t *testing.T) {
 	got := expandSameContainerNeighborCandidates(
 		t.Context(),
 		[]searchCandidate{{score: 30, result: SearchResult{FilePath: filePath, StartLine: 2, EndLine: 4, SymbolID: tick.ID, Kind: tick.Kind}}},
-		buildSearchQuery("scheduled automation tick"), map[string]SymbolRecord{tick.ID: tick}, map[string][]SymbolRecord{filePath: {tick, dispatch}},
+		buildSearchQuery("scheduled automation tick"), testSearchSymbolIndex(map[string]SymbolRecord{tick.ID: tick}), map[string][]SymbolRecord{filePath: {tick, dispatch}},
 		func(path string) (string, bool) { return content, path == filePath }, map[string]string{filePath: "typescript"},
 		SearchOptions{TopK: 20, ContextLines: 2, MaxSnippetLines: 20},
 	)
@@ -1239,7 +1239,7 @@ func TestIdentifierUsagePostingsAvoidRepositoryWideReads(t *testing.T) {
 	}
 	got := expandIdentifierUsageCandidates(
 		t.Context(), []searchCandidate{{score: 30, result: SearchResult{SymbolID: definition.ID}}},
-		buildSearchQuery("cache refresh policy behavior"), map[string]SymbolRecord{definition.ID: definition}, nil,
+		buildSearchQuery("cache refresh policy behavior"), testSearchSymbolIndex(map[string]SymbolRecord{definition.ID: definition}), nil,
 		func(path string) (string, bool) { reads++; content, ok := contents[path]; return content, ok },
 		languages, SearchOptions{ContextLines: 2, MaxSnippetLines: 20}, selector,
 	)
@@ -1845,7 +1845,7 @@ func TestExpandGraphCandidatesSkipsOutOfRangeSymbolLines(t *testing.T) {
 	// Pre-fix, clampRegion returns (0,0) for the out-of-range target and the
 	// unguarded lines[snippetStart-1:snippetEnd] slice panics with
 	// "slice bounds out of range [-1:]".
-	out := expandGraphCandidates(seeds, searchQuery{}, relations, symbolsByID, nil, read, nil, options)
+	out := expandGraphCandidates(seeds, searchQuery{}, relations, testSearchSymbolIndex(symbolsByID), nil, read, nil, options)
 
 	for _, candidate := range out {
 		if candidate.result.SymbolID == "target" {
@@ -1877,7 +1877,7 @@ func TestExpandGraphCandidatesIncludesInRangeSymbol(t *testing.T) {
 	}
 	options := SearchOptions{MaxRegionLines: 40, MaxSnippetLines: 40}
 
-	out := expandGraphCandidates(seeds, searchQuery{}, relations, symbolsByID, nil, read, nil, options)
+	out := expandGraphCandidates(seeds, searchQuery{}, relations, testSearchSymbolIndex(symbolsByID), nil, read, nil, options)
 
 	found := false
 	for _, candidate := range out {
@@ -1920,7 +1920,7 @@ func TestExpandGraphCandidatesClampsNonPositiveRegionLines(t *testing.T) {
 		// (end = start+MaxRegionLines-1) and the snippet slice panics with
 		// "slice bounds out of range" (low > high).
 		options := SearchOptions{MaxRegionLines: maxRegionLines, MaxSnippetLines: -1}
-		out := expandGraphCandidates(seeds, searchQuery{}, relations, symbolsByID, nil, read, nil, options)
+		out := expandGraphCandidates(seeds, searchQuery{}, relations, testSearchSymbolIndex(symbolsByID), nil, read, nil, options)
 
 		found := false
 		for _, candidate := range out {
@@ -1972,7 +1972,7 @@ func TestSearchGraphCallerBoostsCountDistinctProductionCallers(t *testing.T) {
 		{FromID: "impl", ToID: "impl", Type: "CALLS", Confidence: 1.0},
 	}
 
-	boosts := searchGraphCallerBoosts(relations, symbolsByID)
+	boosts := searchGraphCallerBoosts(relations, testSearchSymbolIndex(symbolsByID))
 
 	want := searchCallerBoostUnit * math.Log2(3) // two distinct production callers
 	if got := boosts["impl"]; math.Abs(got-want) > 1e-9 {
@@ -2072,7 +2072,7 @@ func TestExpandGraphCandidatesDoesNotBoostZeroEvidenceHub(t *testing.T) {
 		seeds,
 		q,
 		relations,
-		symbolsByID,
+		testSearchSymbolIndex(symbolsByID),
 		map[string]float64{"hub": searchCallerBoostCap},
 		read,
 		map[string]string{"logging.go": "Go"},
@@ -2118,7 +2118,7 @@ func TestExpandGraphCandidatesHalvesBodyOnlyCallerBoost(t *testing.T) {
 		seeds,
 		q,
 		relations,
-		symbolsByID,
+		testSearchSymbolIndex(symbolsByID),
 		map[string]float64{"hub": searchCallerBoostCap},
 		read,
 		map[string]string{"logging.go": "Go"},
