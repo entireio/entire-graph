@@ -213,6 +213,23 @@ fn pattern(dir: &str, leaf: &str, s: &str) -> Option<String> {
         .then(|| "**/*".to_owned())
 }
 
+// Exact aliases win, otherwise use the longest matching prefix.
+fn targets<'c, 'a>(config: &'c Config, spec: &'a str) -> Option<(&'c str, &'c [String], &'a str)> {
+    let paths = &config.paths;
+    if let Some((pattern, targets)) = paths.get_key_value(spec) {
+        return Some((pattern, targets, ""));
+    }
+    paths
+        .iter()
+        .filter_map(|(pat, targets)| {
+            let (pre, suf) = pat.split_once('*')?;
+            let rest = spec.strip_prefix(pre)?.strip_suffix(suf)?;
+            Some((pre.len(), pat.as_str(), targets.as_slice(), rest))
+        })
+        .min_by_key(|(len, ..)| std::cmp::Reverse(*len))
+        .map(|(_, pattern, targets, rest)| (pattern, targets, rest))
+}
+
 struct Loader<'a> {
     sources: HashMap<&'a str, &'a [u8]>,
     parsed: HashMap<String, Option<Result<Value, String>>>,
@@ -235,49 +252,24 @@ impl Loader<'_> {
     fn config(&mut self, leaf: &str) -> Option<Config> {
         // Visit higher-precedence configs first: child, then parents from
         // right to left. Shared ancestors and cycles need only one visit.
-        let root = match self.value(leaf)? {
-            Ok(value) => value,
-            Err(_) => {
-                return Some(Config {
-                    unreadable: vec![leaf.to_owned()],
-                    ..Default::default()
-                })
-            }
-        };
+        if self.value(leaf)?.is_err() {
+            return Some(Config {
+                unreadable: vec![leaf.to_owned()],
+                ..Default::default()
+            });
+        }
         let leaf_dir = directory(leaf);
         let mut config = Config {
             jsconfig: file_name(leaf).starts_with("jsconfig"),
             ..Default::default()
         };
-        // A solution-style config lists no files of its own.
-        if root["files"].as_array().is_some_and(Vec::is_empty) && root.get("include").is_none() {
-            let references = root["references"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            config.references = Some(
-                references
-                    .iter()
-                    .filter_map(|r| r["path"].as_str())
-                    .filter_map(|r| {
-                        let path = clean(leaf_dir, r.trim());
-                        if path == ".." || path.starts_with("../") || r.trim().starts_with('/') {
-                            None
-                        } else if path.ends_with(".json") || self.exists(&path) {
-                            Some(path)
-                        } else {
-                            Some(clean(&path, "tsconfig.json"))
-                        }
-                    })
-                    .collect(),
-            );
-        }
         let mut stack = vec![leaf.to_owned()];
         let mut seen = HashSet::new();
         let mut aliases = BTreeMap::new();
         // files, include and exclude are each inherited whole, relative to
         // the config that sets them.
         let (mut files, mut include, mut exclude) = (None, None, None);
+        let mut no_files = false;
         while let Some(path) = stack.pop() {
             if !seen.insert(path.clone()) {
                 continue;
@@ -291,6 +283,9 @@ impl Loader<'_> {
                 None => continue,
             };
             let dir = directory(&path);
+            if files.is_none() {
+                no_files = cfg["files"].as_array().is_some_and(Vec::is_empty);
+            }
             for (key, list) in [
                 ("files", &mut files),
                 ("include", &mut include),
@@ -350,6 +345,31 @@ impl Loader<'_> {
                 }
                 stack.push(path);
             }
+        }
+        // A solution-style config lists no files of its own, counting the
+        // files and include it inherits; references are never inherited.
+        if no_files && include.is_none() {
+            let root = self.value(leaf).and_then(Result::ok).unwrap_or_default();
+            let references = root["references"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            config.references = Some(
+                references
+                    .iter()
+                    .filter_map(|r| r["path"].as_str())
+                    .filter_map(|r| {
+                        let path = clean(leaf_dir, r.trim());
+                        if path == ".." || path.starts_with("../") || r.trim().starts_with('/') {
+                            None
+                        } else if path.ends_with(".json") || self.exists(&path) {
+                            Some(path)
+                        } else {
+                            Some(clean(&path, "tsconfig.json"))
+                        }
+                    })
+                    .collect(),
+            );
         }
         // Without files or include, a config lists everything below it.
         if files.is_none() && include.is_none() {
@@ -556,25 +576,12 @@ impl Maps {
         self.chain(path).pop()
     }
 
-    // Exact aliases win, otherwise use the longest matching prefix.
     pub(super) fn ts_targets<'a>(
         &self,
         path: &str,
         spec: &'a str,
     ) -> Option<(&str, &[String], &'a str)> {
-        let paths = &self.config(path)?.paths;
-        if let Some((pattern, targets)) = paths.get_key_value(spec) {
-            return Some((pattern, targets, ""));
-        }
-        paths
-            .iter()
-            .filter_map(|(pat, targets)| {
-                let (pre, suf) = pat.split_once('*')?;
-                let rest = spec.strip_prefix(pre)?.strip_suffix(suf)?;
-                Some((pre.len(), pat.as_str(), targets.as_slice(), rest))
-            })
-            .min_by_key(|(len, ..)| std::cmp::Reverse(*len))
-            .map(|(_, pattern, targets, rest)| (pattern, targets, rest))
+        targets(self.config(path)?, spec)
     }
 
     pub fn resolve(
@@ -640,7 +647,7 @@ impl Maps {
             }
         };
         let config = self.config(path)?;
-        if let Some((_, targets, wildcard)) = self.ts_targets(path, spec) {
+        if let Some((_, targets, wildcard)) = targets(config, spec) {
             for target in targets {
                 if let Some(i) = lookup_ts(&target.replacen('*', wildcard, 1)) {
                     return Some((
@@ -1023,6 +1030,38 @@ mod tests {
             alias_target(&maps, "src/a.ts", "@/x").as_deref(),
             Some("src/x")
         );
+        // Inherited files and include count: a root with "files": [] whose
+        // base includes sources keeps them, while one inheriting "files": []
+        // and no include is a solution.
+        let lib = r#"{"include":["src/lib"],"compilerOptions":{"paths":{"@/*":["./other/*"]}}}"#;
+        for (base, root, expected) in [
+            (
+                r#"{"include":["src"]}"#,
+                r#"{"extends":"./tsconfig.base.json","files":[],"references":[{"path":"./tsconfig.lib.json"}],"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#,
+                "src/x",
+            ),
+            (
+                r#"{}"#,
+                r#"{"extends":"./tsconfig.base.json","files":[],"references":[{"path":"./tsconfig.lib.json"}],"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#,
+                "other/x",
+            ),
+            (
+                r#"{"files":[]}"#,
+                r#"{"extends":"./tsconfig.base.json","references":[{"path":"./tsconfig.lib.json"}],"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#,
+                "other/x",
+            ),
+        ] {
+            let maps = Maps::new(&inventory(&[
+                ("tsconfig.json", root),
+                ("tsconfig.base.json", base),
+                ("tsconfig.lib.json", lib),
+            ]));
+            assert_eq!(
+                alias_target(&maps, "src/lib/a.ts", "@/x").as_deref(),
+                Some(expected),
+                "{base}"
+            );
+        }
         // Sibling projects in one folder split sources by files, include and
         // exclude, whatever the order of the references.
         let maps = Maps::new(&inventory(&[
