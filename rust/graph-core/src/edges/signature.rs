@@ -164,20 +164,26 @@ fn qualified<'a, 'b>(
     result
 }
 // Whether `text` names `name` as a member of something, `x.name` or
-// `x::name`, such as a class in a same-file namespace. Such a path is never
-// the bare type parameter.
-fn member(text: &str, name: &str) -> bool {
+// `x::name`, such as a class in a same-file namespace, or the C++
+// root-qualified `::name`. Such a path is never the bare type parameter.
+fn member(text: &str, name: &str, cpp: bool) -> bool {
     let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
     let bytes = text.as_bytes();
     text.match_indices(name).any(|(i, _)| {
         let before = text[..i].trim_end();
+        // A TypeScript spread `...name` has no qualifier, and a Rust 2018
+        // `::name` is an external crate, but a C++ leading `::` is the global
+        // namespace.
         let qualifier = before
             .strip_suffix('.')
             .or_else(|| before.strip_suffix("::"))
             .map(str::trim_end);
+        let qualified = qualifier.is_some_and(|q| {
+            q.as_bytes().last().is_some_and(word) || (cpp && before.ends_with("::"))
+        });
         !bytes.get(i.wrapping_sub(1)).is_some_and(word)
             && !bytes.get(i + name.len()).is_some_and(word)
-            && qualifier.is_some_and(|q| q.as_bytes().last().is_some_and(word))
+            && qualified
     })
 }
 // Whether `text` holds the TypeScript type query `typeof name`.
@@ -487,7 +493,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             .collect();
                         if !bound.is_empty() {
                             qualified = Some(&bound);
-                        } else if !member(text, name)
+                        } else if !member(text, name, s.language == "C++")
                             && !(s.language == "TypeScript" && type_query(text, name))
                         {
                             return;

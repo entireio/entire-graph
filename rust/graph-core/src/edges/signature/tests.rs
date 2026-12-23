@@ -633,3 +633,41 @@ def outer():
     want.dedup();
     assert_eq!(edges, want);
 }
+
+#[test]
+fn root_qualified_types_named_like_a_parameter_keep_their_edges() {
+    // C++ `::T` names the global class even where `T` is a template parameter.
+    let edges = type_edges(
+        "C++",
+        &[(
+            "box.cpp",
+            "class T {};\ntemplate <class T> ::T concrete(::T x) { return x; }\ntemplate <class T> T bare(T x) { return x; }\n",
+        )],
+    );
+    let mut want = control("concrete", "T", "T");
+    want.dedup();
+    assert_eq!(edges, want);
+    // Rust `crate::T` names the crate-root struct; a 2018 `::T` names an
+    // external crate, so it stays unresolved like the bare parameter.
+    let edges = type_edges(
+        "Rust",
+        &[(
+            "lib.rs",
+            "pub struct T;\npub fn rooted<T>(x: ::T) -> ::T { x }\npub fn krate<T>(x: crate::T) -> crate::T { x }\npub fn bare<T>(x: T) -> T { x }\n",
+        )],
+    );
+    let mut want = control("krate", "T", "T");
+    want.dedup();
+    assert_eq!(edges, want);
+    // C# `global::T` names the global class.
+    let edges = type_edges(
+        "C#",
+        &[(
+            "Box.cs",
+            "public class T {}\npublic class Box<T> {\n  public global::T Get(global::T x) { return x; }\n  public T Bare(T x) { return x; }\n}\n",
+        )],
+    );
+    let mut want = control("Box.Get", "T", "T");
+    want.dedup();
+    assert_eq!(edges, want);
+}
