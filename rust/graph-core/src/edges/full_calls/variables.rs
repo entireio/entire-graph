@@ -92,6 +92,14 @@ pub(in crate::edges) fn parameter_types(signature: &str, types: &mut Types) {
     };
     for param in body.split(',') {
         let param = param.split('=').next().unwrap().trim();
+        if param.contains('\\') {
+            if let Some(c) =
+                re!(r"^\??(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s+&?\$(\w+)\b").captures(param)
+            {
+                types.insert(c[2].into(), (c[1].into(), Source::Parameter));
+                continue;
+            }
+        }
         for (i,pattern) in [
             re!(r"^\s*\$?([A-Za-z_][A-Za-z0-9_]*)\??\s*:\s*(?:&\s*)*(?:'[A-Za-z_]\w*\s+)?(?:mut\s+)?\??((?:[A-Za-z_]\w*\.)*[A-Z][A-Za-z0-9_]*)\b"),
             re!(r"^\s*(?:(?:final|out|ref|in|params|this|scoped|readonly)\s+)*(?:[*&]\s*)?((?:[A-Za-z_]\w*\.)*[A-Z][A-Za-z0-9_]*)\s*\??\s+\$?([A-Za-z_][A-Za-z0-9_]*)\b"),
@@ -127,11 +135,6 @@ impl Variables {
             }
         }
         if from.language == "PHP" {
-            for c in re!(r"\$([A-Za-z_]\w*)\s*=\s*new\s+\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s*[(;]")
-                .captures_iter(block)
-            {
-                methods.insert(c[1].into(), (c[2].into(), Source::Local));
-            }
             if let Some(returns) = index.returns.get(from.file_path.as_str()) {
                 for c in re!(r"\$([A-Za-z_]\w*)\s*=\s*\$this\s*->\s*([A-Za-z_]\w*)\s*\(")
                     .captures_iter(block)
@@ -207,9 +210,14 @@ pub(in crate::edges) fn field_types(
     let mut fields = Types::new();
     parameter_types(&from.signature, &mut fields);
     let mut local = HashMap::new();
-    for c in
-        re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*(?:\.[A-Z]\w*)*)").captures_iter(block)
-    {
+    // Keep PHP namespace paths intact until lookup in the declaring scope.
+    // Scanning a dotted-name pattern first would also bind a partial prefix.
+    let constructor = if from.language == "PHP" {
+        re!(r"\$([A-Za-z_]\w*)\s*=\s*(?i:new)\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s*[(;]")
+    } else {
+        re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*(?:\.[A-Z]\w*)*)")
+    };
+    for c in constructor.captures_iter(block) {
         local.insert(c[1].trim_start_matches('$').to_owned(), c[2].to_owned());
     }
     for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block) {

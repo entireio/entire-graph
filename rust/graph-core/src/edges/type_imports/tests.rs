@@ -1104,6 +1104,79 @@ fn php_non_type_imports_are_preserved_without_shadowing_types() {
 }
 
 #[test]
+fn php_inferred_receivers_keep_constructor_and_annotation_paths() {
+    for (caller, other) in [("a.php", "z.php"), ("z.php", "a.php")] {
+        let mut files = [
+            (
+                caller,
+                "PHP",
+                r"<?php
+                namespace Good;
+                class Item { function ping() {} }
+                namespace Client;
+                use Good as Tools;
+                function local() { $x = new \Good\Item(); $x->ping(); }
+                function alias() { $x = new Tools\Item; $x->ping(); }
+                function chain() { (new \Good\Item())->ping(); }
+                function parameter(\Good\Item $x) { $x->ping(); }
+                function unqualified() { $x = new Item(); $x->ping(); }
+                function absent() { $x = new \Missing\Item(); $x->ping(); }
+                class Service {
+                    private \Good\Item $item;
+                    function property() { $this->item->ping(); }
+                    function build(): \Good\Item { return new \Good\Item(); }
+                    function factory() { $x = $this->build(); $x->ping(); }
+                    /** @return \Good\Item */
+                    function make() { return new \Good\Item(); }
+                    function documented() { $x = $this->make(); $x->ping(); }
+                    /** @var \Good\Item */
+                    private $entry;
+                    function field() { $this->entry->ping(); }
+                }
+            ",
+            ),
+            (
+                other,
+                "PHP",
+                r"<?php namespace Client; class Item { function ping() {} }",
+            ),
+        ];
+        files.sort_by_key(|f| f.0);
+        for full in [false, true] {
+            let edges = fixture(full, &files);
+            for name in ["local", "chain"] {
+                targets(&edges, name, "CONSTRUCTS", caller);
+            }
+            targets(&edges, "unqualified", "CONSTRUCTS", other);
+            assert!(!edges.iter().any(|r| r.from_id.ends_with("absent")
+                && matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS")));
+            if full {
+                for name in [
+                    "local",
+                    "alias",
+                    "chain",
+                    "parameter",
+                    "Service.property",
+                    "Service.field",
+                ] {
+                    targets(&edges, name, "CALLS", caller);
+                }
+                for name in ["Service.factory", "Service.documented"] {
+                    targets(&edges, name, "CALLS", caller);
+                    assert!(
+                        edges
+                            .iter()
+                            .any(|r| r.from_id.ends_with(name) && r.to_id.ends_with("Item.ping")),
+                        "{name}"
+                    );
+                }
+                targets(&edges, "unqualified", "CALLS", other);
+            }
+        }
+    }
+}
+
+#[test]
 fn php_qualified_types_bypass_leaf_aliases() {
     for (good, other) in [("a.php", "z.php"), ("z.php", "a.php")] {
         for (caller, decl, spelling) in [

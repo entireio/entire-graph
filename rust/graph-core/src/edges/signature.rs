@@ -85,7 +85,7 @@ pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     (&rest[..end], result)
 }
 pub(super) fn returns(from: &Symbol) -> Vec<String> {
-    names(parts(from).1, true)
+    references(parts(from).1, true, false, from.language == "PHP")
         .into_iter()
         .map(str::to_owned)
         .collect()

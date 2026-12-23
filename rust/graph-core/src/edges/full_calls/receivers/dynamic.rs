@@ -63,10 +63,10 @@ fn package_file(path: &str, package: &str) -> bool {
 pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<String, String> {
     let code = php_mask(source);
     let mut props = HashMap::new();
-    for c in re!(r"\b(?:public|private|protected)(?:\s+(?:static|readonly))*\s+\??\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s+\$(\w+)").captures_iter(&code){
+    for c in re!(r"\b(?:public|private|protected)(?:\s+(?:static|readonly))*\s+\??(\\?(?:[A-Za-z_]\w*\\)*[A-Z]\w*)\s+\$(\w+)").captures_iter(&code){
         props.insert(c[2].into(),c[1].into());
     }
-    for c in re!(r"@var\s+\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s*\*/\s*(?:(?:public|protected|private|static|readonly)\s+)+\$(\w+)").captures_iter(source){
+    for c in re!(r"@var\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Z]\w*)\s*\*/\s*(?:(?:public|protected|private|static|readonly)\s+)+\$(\w+)").captures_iter(source){
         props.entry(c[2].into()).or_insert_with(||c[1].into());
     }
     for c in re!(r"\bfunction\s+__construct\s*\(([^)]*)\)\s*\{([^}]*)").captures_iter(&code) {
@@ -231,7 +231,8 @@ impl Calls<'_> {
             );
             emit(r);
         }
-        for c in re!(r"\bnew\s+\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s*\(").captures_iter(block) {
+        for c in re!(r"\b(?i:new)\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s*\(").captures_iter(block)
+        {
             let Some(next) = idioms::after_args(block, c.get(0).unwrap().end() - 1) else {
                 continue;
             };
