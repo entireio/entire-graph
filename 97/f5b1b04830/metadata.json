@@ -1,0 +1,53 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "97f5b1b04830",
+  "strategy": "manual-commit",
+  "branch": "codex/3438-apex",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/sem/apex_test.go",
+    "internal/sem/change_parser.go",
+    "internal/sem/change_parser_test.go",
+    "internal/sem/parser.go",
+    "internal/sem/provider.go",
+    "internal/sem/provider_parallel.go",
+    "internal/sem/rust_provider.go",
+    "rust/graph-core/src/edges/apex.rs",
+    "rust/graph-core/src/inventory.rs",
+    "rust/graph-core/src/provider.rs",
+    "rust/graph-core/src/raw.rs",
+    "rust/graph-core/src/syntax/apex.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/97/f5b1b04830/0/metadata.json",
+      "transcript": "/97/f5b1b04830/0/full.jsonl",
+      "compact_transcript": "/97/f5b1b04830/0/transcript.jsonl",
+      "content_hash": "/97/f5b1b04830/0/content_hash.txt",
+      "prompt": "/97/f5b1b04830/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 3245,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1015960,
+    "output_tokens": 664,
+    "api_call_count": 6,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 142,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 110,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
