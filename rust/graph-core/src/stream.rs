@@ -72,7 +72,7 @@ impl<W: Write> Stream<W> {
             schema_version: "1.6",
             provider: "entire-graph",
             provider_version: "dev",
-            identity_revision: "25",
+            identity_revision: "35",
             repo_root: &inv.root,
             repo_key: &inv.key,
             commit: &inv.commit,
@@ -421,7 +421,11 @@ fn tier(l: &str) -> &'static str {
             | "TypeScript"
             | "C"
             | "C++"
+            | "Verilog"
+            | "SystemVerilog"
             | "YAML"
+            | "COBOL"
+            | "Fortran"
             | "Markdown"
             | "Rust"
             | "Python"
@@ -434,8 +438,12 @@ fn tier(l: &str) -> &'static str {
             | "Java"
             | "Ruby"
             | "SQL"
+            | "Solidity"
             | "Zsh"
             | "C#"
+            | "Visual Basic .NET"
+            | "MSBuild Project"
+            | "XAML"
             | "Razor"
             | "Blade"
             | "Liquid"
@@ -452,11 +460,19 @@ fn tier(l: &str) -> &'static str {
             | "Julia"
             | "Kotlin"
             | "OCaml"
+            | "Pascal"
             | "PHP"
             | "R"
             | "Scala"
             | "Swift"
+            | "Svelte"
+            | "Astro"
+            | "Vue"
             | "Zig"
+            | "Common Lisp"
+            | "DreamMaker"
+            | "Robot Framework"
+            | "GDScript"
     ) {
         "semantic"
     } else {

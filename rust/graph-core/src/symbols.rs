@@ -94,6 +94,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     let mut open = Vec::<usize>::new();
     let mut out = Vec::<Symbol>::with_capacity(entities.len());
     let mut names = HashMap::<&str, usize>::new();
+    // Pascal folds only lookup keys. Public names, signatures and IDs
+    // retain the spelling used at the declaration or implementation.
+    let mut pascal_names = HashMap::<String, usize>::new();
     let mut ordinals = HashMap::<String, usize>::new();
     let file_path = SharedText::from(file.path.as_str());
     let language = SharedText::from(file.language.as_str());
@@ -129,8 +132,21 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             }
             id.shrink_to_fit();
         }
+        // HDL escaped identifiers can contain dots. Only declaration byte
+        // spans distinguish an opaque name from a nested declaration, even
+        // when the parent and child occupy a single line.
+        let hdl = matches!(lang.as_str(), "Verilog" | "SystemVerilog");
         let mut lexical = None;
-        if e.start_line > 0 && e.end_line >= e.start_line {
+        if hdl {
+            while open
+                .last()
+                .is_some_and(|&j| entities[j].source_end_byte < e.source_end_byte)
+            {
+                open.pop();
+            }
+            lexical = open.last().copied();
+            open.push(i);
+        } else if e.start_line > 0 && e.end_line >= e.start_line {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
                     || entities[j].end_line < e.end_line
@@ -166,12 +182,33 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             // including literal dots preceding the compound extension.
             let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
             (lexical, view)
-        } else if matches!(lang.as_str(), "Go Module" | "Markdown") {
-            // Dots are literal in module paths and headings. Markdown
-            // sections follow their lexical nesting.
+        } else if matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
+            || (lang == "Common Lisp" && matches!(e.kind.as_str(), "package" | "system"))
+        {
+            // Dots in these names are literal. Preserve lexical nesting.
             (lexical, e.name.as_str())
+        } else if hdl {
+            let owner = match parent(&e.name) {
+                // SystemVerilog permits definitions outside their class.
+                // Escaped identifiers may contain literal dots.
+                Some(p)
+                    if matches!(e.kind.as_str(), "function" | "task") && !e.name.contains('\\') =>
+                {
+                    names
+                        .get(p)
+                        .copied()
+                        .filter(|&j| entities[j].kind == "class")
+                        .or(lexical)
+                }
+                _ => lexical,
+            };
+            let name = owner
+                .and_then(|j| e.name.strip_prefix(&entities[j].name)?.strip_prefix('.'))
+                .unwrap_or(&e.name);
+            (owner, name)
         } else {
             let owner = match parent(&e.name) {
+                Some(p) if lang == "Pascal" => pascal_names.get(&p.to_lowercase()).copied(),
                 Some(p) => names.get(p).copied(),
                 None => lexical,
             };
@@ -197,7 +234,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 .map(|j| out[j].aliases.clone())
                 .unwrap_or_default()
         };
-        names.insert(&e.name, i);
+        if lang == "Pascal" {
+            pascal_names.insert(e.name.to_lowercase(), i);
+        } else {
+            names.insert(&e.name, i);
+        }
         out.push(Symbol {
             cpp: e.cpp.clone(),
             vue: e.vue.clone(),
@@ -349,11 +390,19 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
     // Resolve only after public symbol records are emitted. Keep per-file
     // references by index until we're ready to write back the container IDs.
     let mut types = HashMap::<&str, Vec<&Symbol>>::new();
+    let mut pascal_types = HashMap::<String, Vec<&Symbol>>::new();
     let mut partials = HashMap::new();
     let mut anchors = HashMap::new();
     for s in inv.files.iter().flat_map(|f| &f.symbols) {
         if type_like(&s.kind) {
-            types.entry(&s.name).or_default().push(s);
+            if s.language == "Pascal" {
+                pascal_types
+                    .entry(s.name.to_lowercase())
+                    .or_default()
+                    .push(s);
+            } else {
+                types.entry(&s.name).or_default().push(s);
+            }
             if inv.full
                 && matches!(s.language.as_str(), "C#" | "F#")
                 && s.signature
@@ -392,7 +441,14 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
                 }
             }
             if container.is_empty() && matches!(s.kind.as_str(), "method" | "field") {
-                if let Some(bucket) = parent(&s.qualified_name).and_then(|p| types.get(p)) {
+                let bucket = parent(&s.qualified_name).and_then(|p| {
+                    if s.language == "Pascal" {
+                        pascal_types.get(&p.to_lowercase())
+                    } else {
+                        types.get(p)
+                    }
+                });
+                if let Some(bucket) = bucket {
                     let chosen = if bucket.len() == 1 {
                         Some(bucket[0])
                     } else {
@@ -437,6 +493,7 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
         }
     }
     drop(types);
+    drop(pascal_types);
     drop(resolved);
     for (fi, si, id) in updates {
         inv.files[fi].symbols[si].container_id = id;

@@ -12799,12 +12799,12 @@ func TestCapabilitiesAdvertiseExpandedLanguageSet(t *testing.T) {
 			t.Fatalf("capabilities should classify %q as semantic, got semantic=%#v inventory=%#v", want, caps.SemanticLanguages, caps.InventoryOnlyLanguages)
 		}
 	}
-	for _, language := range []string{"Razor", "Blade"} {
+	for _, language := range []string{"Razor", "Blade", "Solidity"} {
 		if semanticSeen[language] != RustEngineEnabled() || inventorySeen[language] == RustEngineEnabled() {
 			t.Errorf("unexpected tier for %s", language)
 		}
 	}
-	for _, want := range []string{"Bicep", "Solidity", "Nix"} {
+	for _, want := range []string{"Bicep", "Nix"} {
 		if !inventorySeen[want] {
 			t.Fatalf("capabilities should classify %q as inventory-only, got semantic=%#v inventory=%#v", want, caps.SemanticLanguages, caps.InventoryOnlyLanguages)
 		}
@@ -13796,8 +13796,8 @@ func TestBuildProviderSnapshotMissingIncludeFileFailsClosed(t *testing.T) {
 func TestBuildProviderSnapshotIgnoredUnsupportedFilesDoNotProduceFailures(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, ".gitignore", "ignored/\n")
-	writeFile(t, repo, "ignored/Unsupported.f90", "subroutine ignored\nend subroutine ignored\n")
-	writeFile(t, repo, "Visible.f90", "subroutine visible\nend subroutine visible\n")
+	writeFile(t, repo, "ignored/Unsupported.for", "subroutine ignored\nend subroutine ignored\n")
+	writeFile(t, repo, "Visible.for", "subroutine visible\nend subroutine visible\n")
 
 	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", ProviderSnapshotOptions{
 		Worktree: true,
@@ -13808,10 +13808,10 @@ func TestBuildProviderSnapshotIgnoredUnsupportedFilesDoNotProduceFailures(t *tes
 
 	var sawVisibleFailure bool
 	for _, failure := range snapshot.Header.PartialFailures {
-		if failure.FilePath == "ignored/Unsupported.f90" {
+		if failure.FilePath == "ignored/Unsupported.for" {
 			t.Fatalf("ignored unsupported file produced a partial failure: %#v", snapshot.Header.PartialFailures)
 		}
-		if failure.FilePath == "Visible.f90" && failure.Code == "E_UNSUPPORTED_LANGUAGE" {
+		if failure.FilePath == "Visible.for" && failure.Code == "E_UNSUPPORTED_LANGUAGE" {
 			sawVisibleFailure = true
 		}
 	}
@@ -13926,7 +13926,7 @@ func TestBuildProviderSnapshotFallsBackWithoutSupportedRemote(t *testing.T) {
 func TestBuildProviderSnapshotReportsUnsupportedSourceFiles(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "Supported.py", "def validate_token(token):\n    return bool(token)\n")
-	writeFile(t, repo, "Unsupported.f90", "subroutine unsupported\nend subroutine unsupported\n")
+	writeFile(t, repo, "Unsupported.for", "subroutine unsupported\nend subroutine unsupported\n")
 
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
@@ -13935,7 +13935,7 @@ func TestBuildProviderSnapshotReportsUnsupportedSourceFiles(t *testing.T) {
 
 	var found bool
 	for _, failure := range snapshot.Header.PartialFailures {
-		if failure.Code == "E_UNSUPPORTED_LANGUAGE" && failure.FilePath == "Unsupported.f90" {
+		if failure.Code == "E_UNSUPPORTED_LANGUAGE" && failure.FilePath == "Unsupported.for" {
 			found = true
 		}
 	}
@@ -16974,7 +16974,6 @@ impl Builder {
 		}
 	}
 	for _, want := range []string{
-		"Builder.spawn_blocking_on->Spawner.spawn_blocking_inner",
 		"Spawner.spawn_blocking_inner->blocking_task",
 		"Spawner.spawn_blocking_inner->Id.as_u64",
 	} {
@@ -16982,7 +16981,15 @@ impl Builder {
 			t.Fatalf("missing Rust Tokio-style CALLS edge %s in %#v", want, calls)
 		}
 	}
-	if got := calls["Builder.spawn_blocking_on->Spawner.spawn_blocking_inner"].Reason; got != "Rust returned receiver call matched globally unique method name" {
+	// This fixture declares no blocking_spawner method on scheduler::Handle.
+	// Go retains its historical name-only fallback. Rust requires
+	// receiver evidence before adding an edge for a returned value.
+	const edge = "Builder.spawn_blocking_on->Spawner.spawn_blocking_inner"
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
+		if got, ok := calls[edge]; ok {
+			t.Fatalf("inferred an undeclared Rust receiver: %#v", got)
+		}
+	} else if got := calls[edge].Reason; got != "Rust returned receiver call matched globally unique method name" {
 		t.Fatalf("spawn_blocking_inner resolved for the wrong reason %q", got)
 	}
 }
@@ -21911,5 +21918,17 @@ let serialize (x: int) = x * 2
 				t.Errorf("`Json.serialize` under `%s` reached %v, want %v: %s, so nothing shadows the project module `Json`", declined.header, got, want, declined.why)
 			}
 		})
+	}
+}
+
+func TestLanguageTiersUseSnapshotEngine(t *testing.T) {
+	// The caller already selected Rust before the process setting changed.
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	languages := map[string]struct{}{"SystemVerilog": {}, "Solidity": {}, "Markdown": {}}
+	tiers := languageTiersForEngine(languages, true)
+	for language := range languages {
+		if tier := tiers[language]; tier != "semantic" {
+			t.Errorf("lost Rust tier for %s: %q", language, tier)
+		}
 	}
 }

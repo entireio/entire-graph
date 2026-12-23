@@ -35,20 +35,6 @@ fn project_prefixes(file: &File, prefixes: &mut HashSet<String>) {
     }
 }
 
-// The import registry uses the first declared namespace. Razor resolves
-// individual type declarations using the namespace active at their offset.
-fn namespace(source: &str) -> Option<&str> {
-    if !source.contains("namespace") {
-        return None;
-    }
-    let code = crate::fallback::templates::member_code(source);
-    let name = re!(r"(?m)(?:^|[;{}])\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\b")
-        .captures(&code)?
-        .get(1)?
-        .range();
-    source.get(name)
-}
-
 pub(crate) fn namespace_changes(source: &str) -> Vec<(usize, String)> {
     let mut changes = Vec::new();
     if !source.contains("namespace") {
@@ -83,7 +69,7 @@ pub(crate) fn namespace_changes(source: &str) -> Vec<(usize, String)> {
 }
 
 impl Registry {
-    pub fn new(inv: &Inventory) -> Self {
+    pub fn new(inv: &Inventory, scopes: &type_imports::Index<'_>) -> Self {
         let mut registry = Self::default();
         let mut prefixes = HashSet::new();
         for f in &inv.files {
@@ -104,22 +90,20 @@ impl Registry {
             if !extension(&f.path).eq_ignore_ascii_case("cs") {
                 continue;
             }
-            let source = String::from_utf8_lossy(&f.content);
-            let Some(name) = namespace(&source) else {
-                continue;
-            };
-            let name = normalize(name);
-            add(name.clone(), i, false);
-            for prefix in &prefixes {
-                if prefix.is_empty()
-                    || prefix == &name
-                    || name
-                        .strip_prefix(prefix)
-                        .is_some_and(|s| s.starts_with('.'))
-                {
-                    continue;
+            for ns in scopes.namespaces(&f.path) {
+                let name = normalize(ns);
+                add(name.clone(), i, false);
+                for prefix in &prefixes {
+                    if prefix.is_empty()
+                        || prefix == &name
+                        || name
+                            .strip_prefix(prefix)
+                            .is_some_and(|s| s.starts_with('.'))
+                    {
+                        continue;
+                    }
+                    add(format!("{prefix}.{name}"), i, true);
                 }
-                add(format!("{prefix}.{name}"), i, true);
             }
         }
         registry
@@ -167,7 +151,7 @@ mod tests {
             .collect(),
             ..Default::default()
         };
-        let registry = Registry::new(&inv);
+        let registry = Registry::new(&inv, &type_imports::Index::new(&inv));
         assert_eq!(registry.resolve("Core").unwrap().1, 0.86);
         assert_eq!(registry.resolve("Org.App.Core").unwrap().1, 0.87);
         assert_eq!(registry.resolve("Lib.Core").unwrap().0, 0);

@@ -174,7 +174,7 @@ func TestIndexReportsPartialFailuresAndCompleteness(t *testing.T) {
 	git(t, repo, "config", "user.name", "Entire Graph Test")
 	git(t, repo, "config", "user.email", "graph@example.com")
 	write(t, repo, "supported.py", "def validate_token(token):\n    return bool(token)\n")
-	write(t, repo, "unsupported.f90", "subroutine unsupported\nend subroutine unsupported\n")
+	write(t, repo, "unsupported.for", "subroutine unsupported\nend subroutine unsupported\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-m", "initial")
 
@@ -192,7 +192,7 @@ func TestIndexReportsPartialFailuresAndCompleteness(t *testing.T) {
 	}
 	if len(response.PartialFailures) != 1 ||
 		response.PartialFailures[0].Code != "E_UNSUPPORTED_LANGUAGE" ||
-		response.PartialFailures[0].FilePath != "unsupported.f90" {
+		response.PartialFailures[0].FilePath != "unsupported.for" {
 		t.Fatalf("partial failures = %#v", response.PartialFailures)
 	}
 	if response.Counts.PartialFailures != len(response.PartialFailures) || response.Counts.CompletenessLevel == "ok" {

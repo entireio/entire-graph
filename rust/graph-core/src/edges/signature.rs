@@ -86,7 +86,7 @@ pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     (&rest[..end], result)
 }
 pub(super) fn returns(from: &Symbol) -> Vec<String> {
-    names(parts(from).1, true)
+    references(parts(from).1, true, false, from.language == "PHP")
         .into_iter()
         .map(str::to_owned)
         .collect()
@@ -127,18 +127,21 @@ fn compatible(from: &Symbol, to: &Symbol) -> bool {
         )
 }
 // Each `module.Name` in `sig` whose module is an import binding, as
-// (`Name`, `module`).
+// (`Name`, spelling): the whole path for a module binding, else `module`.
 fn qualifiers<'a>(sig: &'a str, bindings: &imports::Bindings<'_>) -> Vec<(&'a str, &'a str)> {
     let any = !bindings.is_empty() && (sig.contains('.') || sig.contains("::"));
     re!(r"(?-u:\b)([A-Za-z_][A-Za-z0-9_]*)((?:[ \n\t\r\x0c]*(?:\.|::)[ \n\t\r\x0c]*[A-Za-z_][A-Za-z0-9_]*)+)")
         .captures_iter(if any { sig } else { "" })
         .filter_map(|caps| {
             let module = caps.get(1).unwrap().as_str();
-            if !bindings.contains_key(module) {
-                return None;
-            }
+            let binding = bindings.get(module)?;
             let name = caps.get(2).unwrap().as_str().rsplit(['.', ':']).next().unwrap().trim();
-            Some((name, module))
+            let spelling = if binding.module {
+                caps.get(0).unwrap().as_str()
+            } else {
+                module
+            };
+            Some((name, spelling))
         })
         .collect()
 }
@@ -147,7 +150,7 @@ fn qualified<'a, 'b>(
     bindings: &'b imports::Bindings<'_>,
 ) -> HashMap<&'a str, Vec<&'a str>> {
     let mut result = HashMap::<_, Vec<_>>::new();
-    for (name, module) in qualifiers(sig, bindings) {
+    for (name, spelling) in qualifiers(sig, bindings) {
         let word = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_';
         let bare = sig.match_indices(name).any(|(i, _)| {
             let prev = sig.as_bytes().get(i.wrapping_sub(1));
@@ -155,7 +158,7 @@ fn qualified<'a, 'b>(
                 && !sig.as_bytes().get(i + name.len()).is_some_and(word)
         });
         if !bare {
-            result.entry(name).or_default().push(module)
+            result.entry(name).or_default().push(spelling);
         }
     }
     result
@@ -173,15 +176,63 @@ fn type_query(text: &str, name: &str) -> bool {
             && !operand.as_bytes().get(name.len()).is_some_and(word)
     })
 }
+// A single signature can use several different types with the same leaf.
+// Keep each qualified spelling until its own relation pass.
+fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str> {
+    if php {
+        return text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '\\')))
+            .filter(|path| {
+                !path.is_empty() && (!types || likely_type(path.rsplit('\\').next().unwrap()))
+            })
+            .collect();
+    }
+    if !dotted || !(text.contains('.') || text.contains("::")) {
+        return names(text, types);
+    }
+    re!(r"(?:global::)?[A-Za-z_][A-Za-z_0-9]*(?:\s*\.\s*[A-Za-z_][A-Za-z_0-9]*)*")
+        .find_iter(text)
+        .map(|m| m.as_str())
+        .filter(|path| !types || likely_type(path.rsplit(['.', ':']).next().unwrap().trim()))
+        .collect()
+}
+
 fn select<'a>(
     s: &Symbol,
+    file: &File,
+    modules: &modules::Modules<'a>,
     name: &str,
     all: &ByName<'a>,
     bindings: &imports::Bindings<'_>,
-    qualified: Option<&Vec<&str>>,
+    annotation: Option<&crate::syntax::python_scopes::Annotation>,
+    qualified: Option<&[&str]>,
     test: bool,
 ) -> Option<(&'a Symbol, &'static str)> {
-    let choices = all.get(name)?;
+    use crate::syntax::python_scopes::Annotation;
+    let type_imports = &modules.type_imports;
+    let lookup = if test {
+        name
+    } else if let Some(annotation) = annotation {
+        match annotation {
+            Annotation::Imported { member, .. } => member.rsplit('.').next().unwrap(),
+            Annotation::Local(line) => {
+                let to = all.get(name)?.iter().copied().find(|ty| {
+                    is_type(ty) && ty.file_path == s.file_path && ty.relation_start() == *line
+                })?;
+                return Some((to, "exact"));
+            }
+            Annotation::Blocked => return None,
+        }
+    } else if file.language == "PHP" {
+        type_imports.lookup_name(file, Some(s), qualified.map_or(name, |q| q[0]))
+    } else {
+        type_imports.lookup_name(file, Some(s), name)
+    };
+    let choices = match all.get(lookup) {
+        Some(choices) => choices.as_slice(),
+        None if !test && matches!(annotation, Some(Annotation::Imported { .. })) => &[],
+        None => return None,
+    };
     let mut candidates = choices.iter().copied().filter(|to| {
         if test {
             subject(&to.name).is_none() && to.id != s.id
@@ -189,6 +240,25 @@ fn select<'a>(
             is_type(to) && compatible(s, to) && to.id != s.id
         }
     });
+    if !test {
+        let spelling = qualified.map_or(name, |q| q[0]);
+        let choice = if let Some(Annotation::Imported { module, member }) = annotation {
+            type_imports.python_type(modules, file, s, module, member, candidates.clone())
+        } else {
+            type_imports.choose(
+                file,
+                Some(s),
+                spelling,
+                bindings.get(spelling.split('.').next().unwrap()),
+                candidates.clone(),
+            )
+        };
+        match choice {
+            type_imports::Choice::Bound(to) => return Some((to, "import_resolved")),
+            type_imports::Choice::Blocked => return None,
+            type_imports::Choice::Unconstrained => {}
+        }
+    }
     let imported = |module: &str, to: &Symbol| {
         bindings
             .get(module)
@@ -216,7 +286,6 @@ fn select<'a>(
     let target = same.next()?;
     same.next().is_none().then_some((target, "package"))
 }
-
 // Type parameter scopes of one file, computed on first use. A missing
 // candidate set means any name may be bound.
 enum Generics<'a> {
@@ -271,6 +340,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut files: Vec<_> = inv
         .files
         .iter()
+        // Pascal uses a language-specific resolver. The generic signature
+        // pass guesses return types before the name and ignores unit scope.
+        .filter(|f| f.language != "Pascal")
         .filter(|f| {
             f.symbols.iter().any(|s| {
                 matches!(s.kind.as_str(), "function" | "method")
@@ -280,23 +352,45 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
     let apex_types = apex::Types::new(inv);
-    let mut apex_seen = HashSet::new();
     let modules = modules::Modules::new(inv);
     let all = index(inv.files.iter().flat_map(|f| modules.workspace_symbols(f)));
     let imports: Vec<_> = files
         .iter()
         .map(|f| {
-            imports::scan(
-                f,
-                &String::from_utf8_lossy(&f.content),
-                &modules,
-                &mut |_| {},
-            )
+            let text = String::from_utf8_lossy(&f.content);
+            let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
+            // Even one module-level import may be shadowed before a later
+            // annotation. Only walk files whose signatures mention a binding.
+            let annotations = if f.language == "Python"
+                && !bindings.is_empty()
+                && f.symbols.iter().any(|s| {
+                    matches!(s.kind.as_str(), "function" | "method")
+                        && (s.signature.contains(':') || s.signature.contains("->"))
+                        && s.signature
+                            .split(|c: char| !c.is_alphanumeric() && c != '_')
+                            .any(|word| bindings.contains_key(word))
+                }) {
+                crate::syntax::python_scopes::annotations(&text, &f.symbols, |name| {
+                    bindings.contains_key(name)
+                })
+            } else {
+                Default::default()
+            };
+            if f.language == "Python" {
+                bindings.retain(|_, binding| binding.python_top_level);
+            }
+            (bindings, annotations)
         })
         .collect();
+    let no_bindings = imports::Bindings::default();
     let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     for pass in 0..3 {
-        for ((f, bindings), scopes) in files.iter().zip(&imports).zip(&mut scopes) {
+        for ((f, (bindings, annotations)), scopes) in files.iter().zip(&imports).zip(&mut scopes) {
+            // VB annotations require the .NET resolver's compiled namespaces.
+            // Keep the independent TESTS convention pass.
+            if pass != 2 && f.language == "Visual Basic .NET" {
+                continue;
+            }
             for s in &f.symbols {
                 if !matches!(s.kind.as_str(), "function" | "method")
                     && !(pass == 1 && s.kind == "component" && s.signature_types.is_some())
@@ -306,27 +400,63 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 }
                 let test = pass == 2;
                 let apex = !test && s.language == "Apex";
-                if apex {
-                    apex_seen.clear();
-                }
-                let q = if test || apex {
+                // Nested types in different positions can share a leaf.
+                // Keep their spelling through each parameter and return pass.
+                let nested = !test
+                    && matches!(f.language.as_str(), "C#" | "Java" | "Swift")
+                    && (s.signature.contains('.') || s.signature.contains("::"));
+                let imports = annotations.get(&s.id);
+                let dotted =
+                    nested || !test && imports.is_some_and(|m| m.keys().any(|k| k.contains('.')));
+                let php = !test && f.language == "PHP" && s.signature.contains('\\');
+                let q = if test || apex || dotted || php {
                     HashMap::new()
                 } else {
                     qualified(&s.signature, bindings)
                 };
-                let mut visit = |text: &str, name: &str, kind: &'static str, reason: &str| {
-                    // A bound name is the parameter, but `module.Name` beside it
-                    // still names the imported type, and a TypeScript `typeof
-                    // Name` reads the value of that name.
-                    let mut bound = None;
-                    if !test && !apex && type_parameter(f, s, name, scopes) {
-                        let modules: Vec<_> = qualifiers(text, bindings)
+                let mut seen = HashSet::new();
+                let mut visit = |text: &str, raw: &str, kind: &'static str, reason: &str| {
+                    let compact;
+                    let spelling = if dotted && raw.contains(char::is_whitespace) {
+                        compact = raw.split_whitespace().collect::<String>();
+                        compact.as_str()
+                    } else {
+                        raw
+                    };
+                    let name = if php {
+                        spelling.rsplit('\\').next().unwrap()
+                    } else if dotted {
+                        spelling.rsplit(['.', ':']).next().unwrap()
+                    } else {
+                        raw
+                    };
+                    // Match the compact spelling first. An explicit import can
+                    // override the common-name filter (e.g. lib . Result).
+                    let annotation = imports.and_then(|m| m.get(spelling));
+                    if pass == 1 && imports.is_some() && annotation.is_none() && !likely_type(name)
+                    {
+                        return;
+                    }
+                    // Untracked Python paths still use leaf lookup. An import
+                    // of bare Inner must not capture Outer.Inner.
+                    let untracked = dotted && !nested && name != spelling && annotation.is_none();
+                    let mut qualified = if (dotted || php) && name != spelling && !untracked {
+                        Some(std::slice::from_ref(&spelling))
+                    } else {
+                        q.get(name).map(Vec::as_slice)
+                    };
+                    // A bare name a declaration binds is the type parameter, but
+                    // `module.Name` beside it still names the imported type, and
+                    // a TypeScript `typeof Name` reads the value of that name.
+                    let bound: Vec<_>;
+                    if !test && !apex && name == spelling && type_parameter(f, s, name, scopes) {
+                        bound = qualifiers(text, bindings)
                             .into_iter()
                             .filter(|(n, _)| *n == name)
                             .map(|(_, m)| m)
                             .collect();
-                        if !modules.is_empty() {
-                            bound = Some(modules);
+                        if !bound.is_empty() {
+                            qualified = Some(&bound);
                         } else if !(s.language == "TypeScript" && type_query(text, name)) {
                             return;
                         }
@@ -346,17 +476,21 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     } else {
                         select(
                             s,
+                            f,
+                            &modules,
                             name,
                             &all,
-                            bindings,
-                            bound.as_ref().or(q.get(name)),
+                            if untracked { &no_bindings } else { bindings },
+                            annotation,
+                            qualified,
                             test,
                         )
                     };
                     let Some((to, res)) = target else {
                         return;
                     };
-                    if apex && !apex_seen.insert((kind, to.id.as_str())) {
+                    // Both Item and B.Item can denote the same target.
+                    if (apex || dotted || php) && !seen.insert((kind, to.id.as_str())) {
                         return;
                     }
                     let confidence = if test {
@@ -409,7 +543,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 }
                 match pass {
                     0 => {
-                        for n in names(&s.signature, false) {
+                        for n in references(&s.signature, false, dotted, php) {
                             if n != s.name {
                                 visit(&s.signature, n, "USES_TYPE", "type referenced in signature")
                             }
@@ -417,21 +551,17 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                     1 => {
                         let (params, ret) = parts(s);
-                        for n in names(params, true) {
-                            visit(
+                        for (text, kind, reason) in [
+                            (
                                 params,
-                                n,
                                 "PARAM_TYPE",
                                 "parameter type referenced in signature",
-                            )
-                        }
-                        for n in names(ret, true) {
-                            visit(
-                                ret,
-                                n,
-                                "RETURNS_TYPE",
-                                "return type referenced in signature",
-                            )
+                            ),
+                            (ret, "RETURNS_TYPE", "return type referenced in signature"),
+                        ] {
+                            for n in references(text, imports.is_none(), dotted, php) {
+                                visit(text, n, kind, reason);
+                            }
                         }
                     }
                     _ => {
@@ -497,6 +627,3 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
         emit(r)
     }
 }
-
-#[cfg(test)]
-mod tests;

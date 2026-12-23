@@ -6,7 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strings"
+	"sync"
 )
 
 // Only release builds carry an embedded copy for single-file plugin installers.
@@ -56,6 +59,80 @@ func selectedGraphEngine() string {
 // Binary validation belongs to execution and cache identity checks.
 func RustEngineEnabled() bool {
 	return selectedGraphEngine() == "rust"
+}
+
+// Each scan reuses the selected engine for all routing decisions.
+type languageRouter func() bool
+
+func newLanguageRouter() languageRouter { return sync.OnceValue(RustEngineEnabled) }
+
+func (r languageRouter) supports(path string) bool {
+	_, ok := languageForPathWithEngine(path, r)
+	return ok
+}
+
+// The Rust companion may decline ambiguous extensions after inspecting the source.
+func rustMayDeclineSource(path, language string) bool {
+	return (language == "Apex" && strings.EqualFold(filepath.Ext(path), ".cls")) ||
+		pascalInclude(path, language) ||
+		sharedScriptExtension(path, language)
+}
+
+func pascalInclude(path, language string) bool {
+	return language == "Pascal" && strings.EqualFold(filepath.Ext(path), ".inc")
+}
+
+// Shared script suffixes also require markers on oversized or skipped inputs.
+func sharedScriptExtension(path, language string) bool {
+	if language != "Common Lisp" && language != "Robot Framework" {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	return (ext == ".cl" || ext == ".resource") && rustLanguageExtensions[ext].language == language
+}
+
+// Keep the shared-extension markers aligned with fallback::scripts::unclassified.
+// Snapshot workers also use these for files too large to send to the companion.
+var robotSection = regexp.MustCompile(`(?im)^[ \t]*\|?[ \t]*\*{3,}[ \t]*(settings?|variables?|keywords?|comments?|test cases?|tasks?)[ \t]*\*{3,}[ \t]*(\||#|\r?$)`)
+
+func scriptContentMatches(path, language, content string) bool {
+	if !sharedScriptExtension(path, language) {
+		return true
+	}
+	content = strings.TrimLeft(content, "\ufeff")
+	if language == "Robot Framework" {
+		return robotSection.MatchString(content)
+	}
+	for line := range strings.Lines(content) {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, ";") {
+			return strings.HasPrefix(line, "(") || strings.HasPrefix(line, "#|") || strings.HasPrefix(line, "#+") || strings.HasPrefix(line, "#-")
+		}
+	}
+	return false
+}
+
+// A bounded read ending in a comment may have stopped within a license
+// header. Keep the oversized-file diagnostic unless the available source
+// is sufficient to rule out the language.
+func scriptPrefixMatches(path, language, prefix string, size int64) bool {
+	if scriptContentMatches(path, language, prefix) {
+		return true
+	}
+	if int64(len(prefix)) >= size {
+		return false
+	}
+	comment := ";"
+	if language == "Robot Framework" {
+		comment = "#"
+	}
+	for line := range strings.Lines(strings.TrimLeft(prefix, "\ufeff")) {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, comment) {
+			return false
+		}
+	}
+	return true
 }
 
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.

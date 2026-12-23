@@ -73,8 +73,8 @@ func TestEngineDialectRouting(t *testing.T) {
 				t.Errorf("%s %s: routed to %q, expected %q and matching capabilities", engine, tc.ext, spec.language, want)
 			}
 		}
-		for lang, rustOnly := range map[string]bool{"Arduino": false, "Metal": false, "Verilog": true} {
-			if slices.Contains(caps.InventoryOnlyLanguages, lang) != (rustOnly == (engine != "go")) {
+		for _, lang := range []string{"Arduino", "Metal"} {
+			if slices.Contains(caps.InventoryOnlyLanguages, lang) != (engine == "go") {
 				t.Errorf("%s: unexpected inventory tier for %s", engine, lang)
 			}
 		}
@@ -128,6 +128,26 @@ func TestEngineSelection(t *testing.T) {
 			slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "CALLS") != wantRust ||
 			slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "IMPORTS") != wantRust {
 			t.Errorf("engine %q companion %q: expected PowerShell enabled=%t", test.engine, test.binary, wantRust)
+		}
+		if Supported("Main.DFM") != wantRust ||
+			slices.Contains(caps.SemanticLanguages, "Pascal") != wantRust ||
+			slices.Contains(caps.InventoryOnlyLanguages, "Pascal") == wantRust ||
+			InventoryOnlyLanguage("Pascal") == wantRust ||
+			slices.Contains(caps.RelationSupportByLanguage["Pascal"], "CALLS") != wantRust {
+			t.Errorf("engine %q companion %q: expected Pascal enabled=%t", test.engine, test.binary, wantRust)
+		}
+		for ext, lang := range map[string]string{
+			".cbl": "COBOL", ".cob": "COBOL", ".cobol": "COBOL", ".cpy": "COBOL",
+			".f": "Fortran", ".f90": "Fortran", ".f95": "Fortran", ".f03": "Fortran", ".f08": "Fortran",
+		} {
+			if Supported("source"+strings.ToUpper(ext)) != (wantRust || ext == ".cob") ||
+				slices.Contains(caps.SupportedFileExtensions, ext) != (wantRust || ext == ".cob") ||
+				slices.Contains(caps.SemanticLanguages, lang) != wantRust ||
+				slices.Contains(caps.InventoryOnlyLanguages, lang) != (!wantRust && lang == "COBOL") ||
+				slices.Contains(caps.RelationSupportByLanguage[lang], "CALLS") != wantRust ||
+				slices.Contains(caps.RelationSupportByLanguage[lang], "IMPORTS") != wantRust {
+				t.Errorf("engine %q companion %q: unexpected capabilities for %s", test.engine, test.binary, ext)
+			}
 		}
 		got, err := rustEnginePath()
 		if got != test.want || (err != nil) != test.invalid {

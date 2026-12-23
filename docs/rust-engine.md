@@ -65,6 +65,17 @@ The selected engine also forms part of the cache key.
 Rust accepts unnamed C bitfields, Kotlin one-line members and Dart extension
 types. The Go fallback can report syntax errors for these inputs.
 
+## Full-profile receiver calls
+
+Rust infers receiver types in the full profile. Calls through declared fields, constructors, parameters, imports and
+returned values can have different targets and evidence. Rust marks those
+edges `type_inferred` and omits a Rust method call when the returned receiver
+is unknown and the only evidence is a unique method name. The Go engine keeps
+its existing behavior. Inspect differences against the
+[receiver fixtures](../rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs)
+and the host tests `TestTypeScriptAbstractBaseMethodNeighborhood` and
+`TestRustTokioStyleBlockingSpawnEdges`. Worker-order tests compare complete Rust streams against the checked-in fixtures.
+
 ## Build and verify
 
 Use Go 1.27.5 or newer with CGO, stable Rust and Cargo, Python 3.9 or
@@ -115,6 +126,38 @@ ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
   -run '^TestRustMixedLanguageWorkerOrder$' -update
 git diff -- internal/sem/testdata
 ```
+
+## Component support
+
+Rust indexes Svelte scripts and Astro front matter by default. The Go
+fallback retains their inventory. Both engines parse Vue scripts.
+`TestComponentScriptEngines` checks both engines across analysis profiles.
+
+Rust preserves the Svelte component and Astro document IDs. It adds an
+Astro component symbol, script declarations and relations, including links
+from template tags to imported components. Script imports and direct calls
+in these two formats include line numbers in the full profile. Existing
+JavaScript, TypeScript and Vue import records retain file-level evidence
+for compatibility. Mixed default and named imports bind in all five formats.
+
+For JavaScript and TypeScript symbols, `neighbors` and `impact` also check
+component text for possible missing callers. This scan keeps nested browser
+scripts and non-JavaScript blocks visible. It skips recognized leading
+Svelte scripts and Astro front matter in successfully parsed files. A
+Svelte script after markup can still trigger a warning even if its calls
+appear in the graph.
+
+## Script language coverage
+
+The default Rust engine adds semantic support for Common Lisp, DreamMaker,
+Robot Framework and GDScript. The Go fallback keeps `.lisp`, `.dm` and
+`.gd` in inventory and labels `.dm` as DM. Rust uses DreamMaker for
+both `.dm` and `.dme`. See [language support](language-support.md) for
+shared extension handling and extraction details.
+
+Native release checks run `TestScriptLanguageEngines`,
+`TestScriptSharedExtensions` and `TestScriptNativePaths` to cover both
+engine profiles, shared file extensions, CRLF and platform paths.
 
 ## Rollback and caches
 
