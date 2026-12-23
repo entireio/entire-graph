@@ -77,6 +77,18 @@ fn object(n: Node, src: &[u8]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("."))
 }
 
+fn reference_timeout(path: &str) -> Diagnostic {
+    let mut failure = diagnostic(
+        path,
+        "E_PARSE_TIMEOUT",
+        "SQL table reference scan exceeded 5s".into(),
+    );
+    failure.language = "SQL".into();
+    failure.effect_on_semantic_completeness =
+        "SQL table dependencies are unavailable for this file".into();
+    failure
+}
+
 pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Diagnostic> {
     let mut src = without_copy_data(&f.content);
     for s in f.symbols.iter().filter(|s| s.kind == "function") {
@@ -86,15 +98,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
     }
     let mut parser = Parser::new(unsafe { tree_sitter_sql() });
     let Some(tree) = parser.parse(&src) else {
-        let mut failure = diagnostic(
-            &f.path,
-            "E_PARSE_TIMEOUT",
-            "SQL table reference scan exceeded 5s".into(),
-        );
-        failure.language = "SQL".into();
-        failure.effect_on_semantic_completeness =
-            "SQL table dependencies are unavailable for this file".into();
-        return Err(failure);
+        return Err(reference_timeout(&f.path));
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut todo = vec![(root, b"".as_slice(), None)];
@@ -172,4 +176,30 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reference_timeout_identifies_the_missing_dependencies() {
+        let d = reference_timeout("schema.sql");
+        assert_eq!(d.file_path, "schema.sql");
+        assert_eq!(d.language, "SQL");
+        assert_eq!(d.code, "E_PARSE_TIMEOUT");
+        assert_eq!(d.effect_scope, "file");
+        assert!(d.effect_on_semantic_completeness.contains("dependencies"));
+    }
+
+    #[test]
+    fn unfinished_body_is_hidden_and_plain_sql_is_preserved() {
+        let mut broken = b"CREATE FUNCTION f() RETURNS int AS $$ SELECT * FROM phantom;".to_vec();
+        project_routine(&mut broken);
+        assert!(broken.trim_ascii().is_empty());
+        let sql = b"BEGIN ATOMIC SELECT id FROM items; END";
+        let mut block = sql.to_vec();
+        project_routine(&mut block);
+        assert_eq!(&block, sql);
+    }
 }

@@ -308,7 +308,11 @@ Relation vocabulary:
 - `USES_TYPE` — a Go file references a type in a package variable initializer,
   or a function/method references a local type in its signature
   (resolved against known type symbols, so primitives and library types are
-  excluded). This is the broad signature edge.
+  excluded). In full-profile Rust snapshots, a SQL table, view or routine
+  also uses this edge for a referenced table. The file owns standalone
+  statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
+  reads (`sql_read`) and writes (`sql_write`). A unique schema definition
+  takes precedence over migration copies. Ambiguous targets are skipped.
 - `PARAM_TYPE` / `RETURNS_TYPE` — a function/method references a local type in
   parameter or return position. These positional edges are emitted only when the
   parser captured enough signature text to classify the reference.

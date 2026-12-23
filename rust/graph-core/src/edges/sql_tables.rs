@@ -3,6 +3,21 @@
 //! File endpoints own standalone statements, as for package initializers.
 use super::*;
 
+fn table_key(table: &Symbol) -> String {
+    table
+        .qualified_name
+        .split('.')
+        .map(|part| {
+            if table.signature.contains(&format!("\"{part}\"")) {
+                part.to_owned()
+            } else {
+                part.to_ascii_lowercase()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
 #[derive(Default)]
 pub(super) struct Tables<'a> {
     // None means ambiguous. Do not guess a search_path across schema files.
@@ -12,6 +27,9 @@ pub(super) struct Tables<'a> {
 impl<'a> Tables<'a> {
     pub(super) fn new(inv: &'a Inventory) -> Self {
         let mut index = Self::default();
+        // Prefer a unique canonical definition over copies in migrations.
+        // Short-name resolution still has to consider every distinct schema.
+        let mut definitions = HashMap::new();
         for table in inv
             .files
             .iter()
@@ -19,30 +37,33 @@ impl<'a> Tables<'a> {
             .flat_map(|f| &f.symbols)
             .filter(|s| s.kind == "table")
         {
-            let name = table
-                .qualified_name
-                .split('.')
-                .map(|part| {
-                    if table.signature.contains(&format!("\"{part}\"")) {
-                        part.to_owned()
-                    } else {
-                        part.to_ascii_lowercase()
+            let name = table_key(table);
+            let migration = full_calls::sql::derived(&table.file_path);
+            definitions
+                .entry(name)
+                .and_modify(|(derived, candidate)| {
+                    if *derived && !migration {
+                        *derived = false;
+                        *candidate = Some(table);
+                    } else if *derived == migration {
+                        *candidate = None;
                     }
                 })
-                .collect::<Vec<_>>()
-                .join(".");
+                .or_insert((migration, Some(table)));
+        }
+        for (name, (_, candidate)) in definitions {
             if let Some((_, short)) = name.rsplit_once('.') {
                 index
                     .names
                     .entry(short.into())
                     .and_modify(|s| *s = None)
-                    .or_insert(Some(table));
+                    .or_insert(candidate);
             }
             index
                 .names
                 .entry(name)
                 .and_modify(|s| *s = None)
-                .or_insert(Some(table));
+                .or_insert(candidate);
         }
         index
     }
@@ -67,21 +88,27 @@ impl<'a> Tables<'a> {
             let Some(&Some(target)) = self.names.get(&site.table) else {
                 return;
             };
-            let from = if let Some(alter) = site.alter {
+            let (from, path) = if let Some(alter) = site.alter {
                 let Some(&Some(owner)) = self.names.get(&alter) else {
                     return;
                 };
-                &owner.id
+                (&owner.id, owner.file_path.as_str())
             } else {
                 let i = owners.partition_point(|s| s.source_start_byte <= site.offset);
                 let owner = owners[..i]
                     .last()
                     .filter(|s| s.source_end_byte > site.offset);
-                if site.kind == "sql_foreign_key" && owner.is_none() {
+                // A migration may repeat a canonical table's self-reference.
+                if site.kind == "sql_foreign_key"
+                    && owner.is_none_or(|s| s.kind != "table" || table_key(s) == table_key(target))
+                {
                     return;
                 }
-                owner.map_or(&f.id, |s| &s.id)
+                (owner.map_or(&f.id, |s| &s.id), f.path.as_str())
             };
+            if from == &target.id {
+                return;
+            }
             let index = *seen.entry((from, &target.id)).or_insert_with(|| {
                 let qualified = site.table.contains('.');
                 edges.push(Relation {
@@ -91,10 +118,12 @@ impl<'a> Tables<'a> {
                     kind: "USES_TYPE".into(),
                     confidence: if qualified { 0.95 } else { 0.8 },
                     reason: "SQL table dependency".into(),
-                    relation_scope: if f.path == target.file_path {
+                    relation_scope: if path == target.file_path.as_str() {
                         "file"
-                    } else {
+                    } else if directory(path) == directory(&target.file_path) {
                         "module"
+                    } else {
+                        "workspace"
                     }
                     .into(),
                     resolution: if qualified { "exact" } else { "name_only" }.into(),
@@ -138,11 +167,17 @@ mod tests {
             inv.files.push(f);
         }
         let mut edges = vec![];
-        resolve(&inv, &mut |r| {
-            if r.kind == "USES_TYPE" {
-                edges.push(r)
-            }
-        });
+        let failures = resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "USES_TYPE" {
+                    edges.push(r)
+                }
+            },
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        assert!(failures.is_empty(), "{failures:?}");
         edges
     }
 
@@ -262,5 +297,42 @@ SELECT * FROM items;",
                 .collect::<Vec<_>>(),
             [2, 4]
         );
+    }
+
+    #[test]
+    fn canonical_schema_wins_over_migrations_in_any_order() {
+        let ddl = "CREATE TABLE app.node (id bigserial PRIMARY KEY, parent int REFERENCES app.node(id), updated timestamptz);";
+        let mut files = [
+            ("migrations/001.sql", ddl),
+            ("db/schema.sql", ddl),
+            ("migrations/002.sql", ddl),
+            ("db/tree.sql", "CREATE VIEW tree AS SELECT * FROM app.node;"),
+            ("reports/list.sql", "SELECT * FROM node;"),
+        ];
+        for _ in 0..2 {
+            let edges = dependencies(true, &files);
+            assert_eq!(edges.len(), 2, "{edges:?}");
+            assert!(edges.iter().all(|r| r.to_id.contains(":db/schema.sql:")));
+            assert!(edges.iter().any(|r| r.relation_scope == "module"));
+            assert!(edges.iter().any(|r| r.relation_scope == "workspace"));
+            files.reverse();
+        }
+        // Equally ranked copies are ambiguous, not a license to pick one.
+        files[1].0 = "migrations/003.sql";
+        assert!(dependencies(true, &files).is_empty());
+    }
+
+    #[test]
+    fn recursive_cte_and_non_sql_routines_do_not_reference_tables() {
+        let edges = dependencies(
+            true,
+            &[(
+                "body.sql",
+                r#"CREATE TABLE items (id int);
+WITH RECURSIVE items AS (SELECT 1 AS id UNION ALL SELECT id+1 FROM items WHERE id<3) SELECT * FROM items;
+CREATE FUNCTION f() RETURNS int AS $$ SELECT id FROM items; $$ LANGUAGE plpython3u;"#,
+            )],
+        );
+        assert!(edges.is_empty(), "{edges:?}");
     }
 }
