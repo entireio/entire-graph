@@ -26,9 +26,47 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
     let code = scan(masked, true);
     if code.contains(&b'[') {
         for m in BRACKET.find_iter(&code) {
-            // Leave array subscripts alone.
-            if m.start() > 0 && keyword_char(code[m.start() - 1]) {
-                continue;
+            // PostgreSQL permits whitespace before subscripts and after
+            // ARRAY. Only project a bracketed name in identifier position.
+            let prefix = &code[..m.start()];
+            let previous = prefix.trim_ascii_end();
+            if let Some(&last) = previous.last() {
+                if matches!(last, b')' | b']' | b'"') {
+                    continue;
+                }
+                if keyword_char(last) {
+                    let word = previous.rsplit(|&b| !keyword_char(b)).next().unwrap();
+                    if previous.len() == prefix.len()
+                        || !matches!(
+                            word.to_ascii_lowercase().as_slice(),
+                            b"proc"
+                                | b"procedure"
+                                | b"table"
+                                | b"view"
+                                | b"index"
+                                | b"function"
+                                | b"schema"
+                                | b"select"
+                                | b"distinct"
+                                | b"from"
+                                | b"join"
+                                | b"on"
+                                | b"where"
+                                | b"into"
+                                | b"update"
+                                | b"set"
+                                | b"as"
+                                | b"by"
+                                | b"references"
+                                | b"column"
+                                | b"constraint"
+                                | b"and"
+                                | b"or"
+                        )
+                    {
+                        continue;
+                    }
+                }
             }
             masked[m.start()] = b'"';
             masked[m.end() - 1] = b'"';

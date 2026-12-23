@@ -71,6 +71,10 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
         CASE,
         r"\bcase\s+(\w*\([\w.,: ]+\)|\[[\w.,: ]+\]|\w+\s+\w+)\s*:"
     );
+    pattern!(
+        PATTERN_FIELD,
+        r"^\s*(?:\w*:\s*)?(?:(?:var|final|int|double|num|String|bool|Object|[A-Z][\w.]*)\s+)?[\w$]+\s*$"
+    );
     let code = crate::c::strip(out);
     for c in EXTENSION.captures_iter(&code) {
         let span = &mut out[c.get(1).unwrap().range()];
@@ -78,13 +82,27 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
         span[..5].copy_from_slice(b"class");
         blank(&mut out[c.get(2).unwrap().range()]);
     }
-    for (pat, keep_name) in [
-        (&*RECORD_TYPE, true),
-        (&BIND, true),
-        (&IF_CASE, false),
-        (&CASE, true),
+    for (pat, keep_name, check_fields) in [
+        (&*RECORD_TYPE, true, false),
+        (&BIND, true, false),
+        (&IF_CASE, false, true),
+        (&CASE, true, true),
     ] {
         for c in pat.captures_iter(&code) {
+            if check_fields {
+                let value = &c[1];
+                if let Some(open) = value.iter().position(|&b| matches!(b, b'(' | b'[')) {
+                    let fields = value[open + 1..value.len() - 1].trim_ascii();
+                    if !fields
+                        .strip_suffix(b",")
+                        .unwrap_or(fields)
+                        .split(|&b| b == b',')
+                        .all(|field| PATTERN_FIELD.is_match(field))
+                    {
+                        continue;
+                    }
+                }
+            }
             let span = &mut out[c.get(1).unwrap().range()];
             blank(span);
             if keep_name {
