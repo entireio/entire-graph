@@ -15,6 +15,7 @@ pub(crate) struct AttributeCall {
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
+    imported_receivers: HashMap<String, HashSet<(String, String)>>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
@@ -43,9 +44,19 @@ impl Scopes {
             symbols,
             frames: vec![Frame::default()],
             calls: Vec::new(),
+            selectors: Vec::new(),
         };
         walker.collect(root);
         state.attribute_calls = walker.attribute_calls();
+        for &(frame, receiver, method, at) in &walker.selectors {
+            if walker.lookup(frame, receiver, at).0.is_some() {
+                state
+                    .imported_receivers
+                    .entry(walker.frames[frame].owner.to_owned())
+                    .or_default()
+                    .insert((receiver.to_owned(), method.to_owned()));
+            }
+        }
         for (frame, name, pos) in &walker.calls {
             let (binding, generic) = walker.lookup(*frame, name, *pos);
             let owner = walker.frames[*frame].owner;
@@ -82,6 +93,11 @@ impl Scopes {
                 || !self.targets(Some(s), name).is_empty())
     }
 
+    pub(crate) fn imported_receiver(&self, owner: &str, receiver: &str, method: &str) -> bool {
+        self.imported_receivers
+            .get(owner)
+            .is_some_and(|set| set.contains(&(receiver.to_owned(), method.to_owned())))
+    }
     pub(crate) fn generic_allowed(&self, from: Option<&Symbol>, local: &str) -> bool {
         self.generic
             .get(from.map_or("", |s| s.id.as_str()))
@@ -137,6 +153,7 @@ struct Walker<'a> {
     symbols: &'a [Symbol],
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
+    selectors: Vec<(usize, &'a str, &'a str, usize)>,
 }
 
 impl<'a> Walker<'a> {
@@ -537,6 +554,19 @@ impl<'a> Walker<'a> {
                     }
                     if let Some(f) = n.field(b"function").filter(|f| f.ty() == b"identifier") {
                         self.calls.push((scope, self.text(f), f.start()));
+                    } else if let Some(f) = n.field(b"function").filter(|f| f.ty() == b"attribute")
+                    {
+                        if let (Some(obj), Some(method)) = (
+                            f.field(b"object").filter(|o| o.ty() == b"identifier"),
+                            f.field(b"attribute"),
+                        ) {
+                            self.selectors.push((
+                                scope,
+                                self.text(obj),
+                                self.text(method),
+                                obj.start(),
+                            ));
+                        }
                     }
                 }
                 b"assignment" | b"augmented_assignment" => {

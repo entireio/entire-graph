@@ -395,6 +395,14 @@ impl<'a> Calls<'a> {
                 if vars.methods.contains_key(&c[1]) || shadowed.contains(&c[1]) {
                     continue;
                 }
+                if lang == "Python"
+                    && !self
+                        .py
+                        .as_ref()
+                        .is_some_and(|py| py.imported_receiver(&from.id, &c[1], &c[2]))
+                {
+                    continue;
+                }
                 let Some((ty, path)) = self.singleton(idx, &c[1]) else {
                     continue;
                 };

@@ -70,7 +70,7 @@ fn check_resolution(
     assert!(
         !edges
             .iter()
-            .any(|(f, t, _)| f.ends_with("unknown") && t.ends_with("hit")),
+            .any(|(f, t, _)| f.ends_with("unknown") && (t.ends_with("hit") || t.ends_with("call"))),
         "{edges:?}"
     );
 }
@@ -384,6 +384,14 @@ client = Client()
 from api import client
 def use():
     client.call()
+def local_unknown():
+    client = make()
+    client.call()
+def parameter_unknown(client):
+    client.call()
+def loop_unknown(items):
+    for client in items:
+        client.call()
 "#,
             ),
         ],
