@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "8eeea9763f74",
+  "strategy": "manual-commit",
+  "branch": "codex/3455-generic-type-params",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/signature.rs",
+    "rust/graph-core/src/edges/signature/tests.rs",
+    "rust/graph-core/src/syntax/generics.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/8e/eea9763f74/0/metadata.json",
+      "transcript": "/8e/eea9763f74/0/full.jsonl",
+      "compact_transcript": "/8e/eea9763f74/0/transcript.jsonl",
+      "content_hash": "/8e/eea9763f74/0/content_hash.txt",
+      "prompt": "/8e/eea9763f74/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 18,
+    "cache_creation_tokens": 10642,
+    "cache_read_tokens": 2555153,
+    "output_tokens": 5591,
+    "api_call_count": 9
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "8f310e8e5e28af13b4bfeafda23924a908aff258"
+  ]
+}
