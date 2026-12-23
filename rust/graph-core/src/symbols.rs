@@ -113,7 +113,14 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         let [defs, decls] = counts[&(e.kind.as_str(), e.name.as_str())];
         if defs > 1 || e.bodyless && (defs + decls > 1 || lang == "C++") {
             id.push_str("#sig:");
-            id.push_str(&hash(&e.signature));
+            // Rendered Markdown titles preserve multiple spaces for links.
+            // Compound IDs still use their normalized signature.
+            let digest = if lang == "Markdown" && e.kind == "section" {
+                hash(&normalize(&e.signature))
+            } else {
+                hash(&e.signature)
+            };
+            id.push_str(&digest);
             let ord = ordinals.entry(id.clone()).or_default();
             *ord += 1;
             if *ord > 1 {
@@ -153,6 +160,10 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 })
                 .unwrap_or(&e.name);
             (owner, name)
+        } else if matches!(lang.as_str(), "Go Module" | "Markdown") {
+            // Dots are literal in module paths and headings. Markdown
+            // sections follow their lexical nesting.
+            (lexical, e.name.as_str())
         } else {
             let owner = match parent(&e.name) {
                 Some(p) => names.get(p).copied(),
@@ -298,11 +309,12 @@ fn emit_structure(
         ..Default::default()
     });
     if !container.is_empty() {
-        let reason = if syntax_only || parent(&s.qualified_name).is_some() {
-            "symbol qualified name is nested in container"
-        } else {
-            "symbol is lexically nested in container"
-        };
+        let reason =
+            if f.language != "Markdown" && (syntax_only || parent(&s.qualified_name).is_some()) {
+                "symbol qualified name is nested in container"
+            } else {
+                "symbol is lexically nested in container"
+            };
         emit(Relation {
             from_id: container.into(),
             to_id: s.id.clone(),

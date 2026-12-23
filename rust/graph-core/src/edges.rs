@@ -15,6 +15,7 @@ macro_rules! re {
         &*RE
     }};
 }
+mod apex;
 mod call_forms;
 mod dart;
 mod erlang;
@@ -25,10 +26,12 @@ mod full_calls;
 mod full_go;
 mod haskell;
 mod julia;
+mod markdown;
 mod ocaml;
 mod powershell;
 pub(crate) mod services;
 pub(crate) mod signature;
+mod sql_tables;
 mod swift_exposure;
 mod vue;
 
@@ -97,7 +100,7 @@ fn stem(path: &str) -> &str {
 // Match the host's jsImporterExtension, including uppercase extensions.
 fn js_importer(path: &str) -> bool {
     let ext = extension(path);
-    ["js", "jsx", "ts", "tsx", "vue"]
+    ["js", "jsx", "ts", "tsx", "ets", "vue"]
         .iter()
         .any(|s| ext.eq_ignore_ascii_case(s))
 }
@@ -164,6 +167,9 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    if inv.full {
+        markdown::resolve(inv, emit);
+    }
     let modules = modules::Modules::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
@@ -175,6 +181,14 @@ pub fn resolve_masked(
     });
     let c = inv.full.then(|| full_c::Index::new(inv));
     let mut failures = Vec::new();
+    if inv.full {
+        let tables = sql_tables::Tables::new(inv);
+        for f in inv.files.iter().filter(|f| !f.skip && f.language == "SQL") {
+            if let Err(failure) = tables.resolve(f, emit) {
+                failures.push(failure);
+            }
+        }
+    }
     use crate::syntax::js_scopes::Scan;
     // Reopened namespaces need a workspace-wide index before the first
     // file emits calls. Keep their imports until that file's turn so its
@@ -244,6 +258,7 @@ pub fn resolve_masked(
     }
 
     let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
+    let apex = apex::Index::new(inv);
     let powershell = powershell::Index::new(inv);
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
@@ -278,6 +293,10 @@ pub fn resolve_masked(
             pending.flush(index_file - 1, emit);
         }
         if f.skip {
+            continue;
+        }
+        if f.language == "Apex" {
+            apex.resolve(f, emit);
             continue;
         }
         if f.language == "PowerShell" {

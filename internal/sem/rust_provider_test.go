@@ -148,6 +148,38 @@ func TestRustProviderStopsEarly(t *testing.T) {
 	}
 }
 
+// Pin the different Markdown section boundaries for Rust and the Go fallback.
+func TestMarkdownEngineSections(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Guide.md", "# First\n~~~~go\n# hidden\n~~~\n~~~~\n- ~~~js\n  # hidden\n# Visible\n~~~\n# Last\n")
+	for _, engine := range []string{"", "rust", "go"} {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			want := []string{"First:1-1", "Visible:8-8", "Last:10-10"}
+			tier := "inventory-only"
+			if engine != "go" {
+				want = []string{"First:1-7", "Visible:8-10"}
+				tier = "semantic"
+			}
+			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+				snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, symbol := range snap.Symbols {
+					if symbol.Kind == "section" {
+						got = append(got, fmt.Sprintf("%s:%d-%d", symbol.Name, symbol.StartLine, symbol.EndLine))
+					}
+				}
+				if !slices.Equal(got, want) || snap.Header.LanguageTiers["Markdown"] != tier {
+					t.Fatalf("%s: got sections %v tiers %v, want %v %s", profile, got, snap.Header.LanguageTiers, want, tier)
+				}
+			}
+		})
+	}
+}
+
 // Exercise the public wire stream including ordering, diagnostics, and
 // relation evidence. TestRustChangeParserGolden covers the raw diff parser.
 func TestRustMixedLanguageWorkerOrder(t *testing.T) {
