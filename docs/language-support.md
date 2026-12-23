@@ -115,6 +115,16 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Imported components used as opening tags produce `CALLS` edges. The full
 profile includes `render_site` evidence with the tag and source line.
 
+In the full profile, signature type edges (`USES_TYPE`, `PARAM_TYPE` and
+`RETURNS_TYPE`) skip names bound as type parameters of the declaration or of
+one enclosing it, in TypeScript, Java, C#, Go, Rust, Kotlin, Scala, C++, Swift
+and Python. This covers Go receiver type arguments such as `Queue[K, V]`,
+C++ `template` parameters and Python `TypeVar` names. Names hidden from a
+nested declaration still resolve: a Java static member, a type declared inside
+the declaration, a Python class's own member in its methods, a qualified
+`module.T` and a TypeScript `typeof T`. Go methods on generic types are named
+after the receiver type, such as `Queue.Push`.
+
 ## Astro and Svelte
 
 The [Rust engine](rust-engine.md) parses Astro's leading `---` front matter as TypeScript and
@@ -146,14 +156,6 @@ to packages. `CALLS` covers functions and tasks, including package-qualified
 calls. `EXTENDS` links a class to its base. Resolution skips ambiguous targets.
 The parser checks declaration boundaries and delimiters without expanding
 macros, evaluating parameters or elaborating generate blocks.
-
-In the full profile, signature type edges (`USES_TYPE`, `PARAM_TYPE` and
-`RETURNS_TYPE`) skip names bound as type parameters of the declaration or of
-one enclosing it, in TypeScript, Java, C#, Go, Rust, Kotlin, Scala, C++, Swift
-and Python. This covers Go receiver type arguments such as `Queue[K, V]`,
-C++ `template` parameters and Python `TypeVar` names. Names hidden from a
-nested declaration, such as a Java static member, still resolve. Go methods on
-generic types are named after the receiver type, such as `Queue.Push`.
 
 ## Apex
 
