@@ -417,15 +417,21 @@ class C:
 class D:
     V = TypeVar("V")
     def get(self, x: V) -> V: ...
+    def outer(self):
+        def inner(x: V) -> V: ...
+        def nested(x: T) -> T: ...
 def free(x: T) -> T: ...
 "#,
             ),
             ("v.py", "class V: pass\n"),
         ],
     );
-    // In C's body `T` is the nested class; elsewhere it is the TypeVar, and a
-    // TypeVar assigned in D's body binds V for D's methods.
+    // In C's methods `T` is the nested class; elsewhere it is the TypeVar. A
+    // TypeVar assigned in D's body binds V for D's methods only: a function
+    // nested in a method skips the class namespace and sees the module's V.
     let mut want = control("C.use", "T", "T");
+    want.extend(control("D.outer.inner", "V", "V"));
+    want.sort();
     want.dedup();
     assert_eq!(edges, want);
 }

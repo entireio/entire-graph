@@ -195,13 +195,12 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
         if depth >= LIMIT {
             continue;
         }
-        let mut names = bound(n, language, src);
+        let names = bound(n, language, src);
         let barrier = barrier(n, language, src);
-        let mut hides = Vec::new();
         if language == "Python" && n.ty() == b"class_definition" {
-            python_members(n, src, &mut names, &mut hides);
+            python_members(n, src, &mut out);
         }
-        if !names.is_empty() || barrier || !hides.is_empty() {
+        if !names.is_empty() || barrier {
             // `const id = <T,>(x: T) => x` names the function outside its node.
             let mut node = n;
             let parent = unsafe { ts_node_parent(n) };
@@ -225,7 +224,7 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
                 end: node.end(),
                 row: (start.row as usize, end.row as usize),
                 names,
-                hides,
+                hides: Vec::new(),
                 barrier,
             });
         }
@@ -417,24 +416,32 @@ fn receiver_arguments(list: Node, src: &[u8], names: &mut Vec<String>) {
 }
 
 // Names a Python class body defines directly, by a nested class or an
-// assignment, hide the module's names of that spelling from its methods. A
-// TypeVar assigned in the body binds instead.
-fn python_members(class: Node, src: &[u8], names: &mut Vec<String>, hides: &mut Vec<String>) {
+// assignment, hide the module's names of that spelling from the headers of
+// the class's own methods; a TypeVar assigned in the body binds there
+// instead. Functions nested deeper skip the class namespace, so each scope
+// spans one method header, from `def` to the colon before its body.
+fn python_members(class: Node, src: &[u8], out: &mut Vec<Scope>) {
     let Some(body) = class.field(b"body") else {
         return;
     };
+    let (mut names, mut hides, mut methods) = (Vec::new(), Vec::new(), Vec::new());
     for statement in body.children() {
         if let Some(n) = python_type_var(statement, src) {
             names.push(n);
             continue;
         }
-        let target = match statement.ty() {
-            b"class_definition" => statement.field(b"name"),
-            b"decorated_definition" => statement
-                .field(b"definition")
-                .filter(|d| d.ty() == b"class_definition")
-                .and_then(|d| d.field(b"name")),
-            b"expression_statement" => statement
+        let definition = if statement.ty() == b"decorated_definition" {
+            statement.field(b"definition")
+        } else {
+            Some(statement)
+        };
+        let target = match definition.map(|d| d.ty()) {
+            Some(b"function_definition") => {
+                methods.extend(definition);
+                None
+            }
+            Some(b"class_definition") => definition.and_then(|d| d.field(b"name")),
+            _ if statement.ty() == b"expression_statement" => statement
                 .children()
                 .into_iter()
                 .find(|c| c.ty() == b"assignment")
@@ -442,6 +449,31 @@ fn python_members(class: Node, src: &[u8], names: &mut Vec<String>, hides: &mut 
             _ => None,
         };
         hides.extend(target.filter(|t| identifier(*t)).and_then(|t| name(t, src)));
+    }
+    if names.is_empty() && hides.is_empty() {
+        return;
+    }
+    for method in methods {
+        let Some(block) = method.field(b"body") else {
+            continue;
+        };
+        let Some(header) = method
+            .children()
+            .into_iter()
+            .take_while(|c| c.end() <= block.start())
+            .last()
+        else {
+            continue;
+        };
+        let (start, end) = unsafe { (ts_node_start_point(method), ts_node_end_point(header)) };
+        out.push(Scope {
+            start: method.start(),
+            end: header.end(),
+            row: (start.row as usize, end.row as usize),
+            names: names.clone(),
+            hides: hides.clone(),
+            barrier: false,
+        });
     }
 }
 
