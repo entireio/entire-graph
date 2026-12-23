@@ -850,6 +850,9 @@ else { var text = @"<Ghost />"; }
     void Sibling() { { void Load() {} } { Load(); } }
     void Constructor() { var item = new Load() {}; Load(); }
     void Plain() { /* void Load() {} */ Load(); }
+    void Comment() { @* ; void Load() {} *@ ; if (true) {} Load(); }
+    void Markup() { RenderFragment f = @<p> ; void Load() {} </p>; if (true) {} Load(); }
+    void Real() { RenderFragment f = @<p>你好</p>; void Load() {} Load(); }
 }"#,
         )]);
         assert!(inv.failures.is_empty(), "{:?}", inv.failures);
@@ -867,7 +870,15 @@ else { var text = @"<Ghost />"; }
                 .collect();
             assert_eq!(
                 calls,
-                ["Explicit", "Restored", "Sibling", "Constructor", "Plain"]
+                [
+                    "Explicit",
+                    "Restored",
+                    "Sibling",
+                    "Constructor",
+                    "Plain",
+                    "Comment",
+                    "Markup"
+                ]
             );
         }
     }

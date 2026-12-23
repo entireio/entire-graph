@@ -640,7 +640,8 @@ fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed
 // member so the caller can match them to its byte-preserving masked text.
 pub(crate) fn razor_local_functions<'a>(member: &'a str, mut emit: impl FnMut(usize, &'a str)) {
     let mut parser = Parser::new(unsafe { tree_sitter_c_sharp() });
-    let Some(tree) = parser.parse(member.as_bytes()) else {
+    let source = crate::fallback::templates::member_syntax(member);
+    let Some(tree) = parser.parse(&source) else {
         return;
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
