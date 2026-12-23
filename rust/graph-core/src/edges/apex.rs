@@ -211,6 +211,7 @@ pub(super) struct Index<'a> {
     full: bool,
     types: Types<'a>,
     members: HashMap<String, Option<&'a Symbol>>,
+    parents: HashMap<&'a str, &'a str>,
     methods: HashMap<(String, usize), Option<&'a Symbol>>,
 }
 
@@ -248,8 +249,34 @@ impl<'a> Index<'a> {
                 .and_modify(|v| *v = None)
                 .or_insert(Some(s));
         }
+        // Resolve the direct parent after indexing all declarations, independent
+        // of file order. Calls need the hierarchy even in the fast profile.
+        let mut parents = HashMap::new();
+        for s in types.0.values().flatten().filter(|s| s.kind == "class") {
+            let Ok(header) = tokens(&s.signature) else {
+                continue;
+            };
+            let Some(i) = header.iter().position(|v| v.is("extends")) else {
+                continue;
+            };
+            let Some(name) = header.get(i + 1).filter(|v| v.ident()) else {
+                continue;
+            };
+            let mut qualified = name.text.to_owned();
+            let mut j = i + 2;
+            while j + 1 < header.len() && header[j].is(".") && header[j + 1].ident() {
+                qualified.push('.');
+                qualified.push_str(header[j + 1].text);
+                j += 2;
+            }
+            let owner = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+            if let Some(parent) = types.find(owner, &qualified) {
+                parents.insert(s.qualified_name.as_str(), parent.qualified_name.as_str());
+            }
+        }
         Self {
             methods,
+            parents,
             types,
             members,
             full: inv.full,
@@ -373,6 +400,21 @@ impl<'a> Index<'a> {
                 }
                 _ => {}
             }
+            if from.kind == "class" {
+                // Initializer blocks have no declaration of their own. Keep
+                // their calls on the class and skip bodies owned by members.
+                let mut i = body + 1;
+                while i < t[body].pair {
+                    let (open, _) = declaration_end(&t[..end], i);
+                    if open >= end {
+                        break;
+                    }
+                    if t[open].is("{") && (open == i || (open == i + 1 && t[i].is("static"))) {
+                        self.calls(from, &t, open, open, t[open].pair + 1, &mut add);
+                    }
+                    i = open.max(t[open].pair) + 1;
+                }
+            }
             edges.into_iter().for_each(&mut *emit);
         }
     }
@@ -386,7 +428,11 @@ impl<'a> Index<'a> {
         end: usize,
         mut add: impl FnMut(&str, Option<&'a Symbol>, Token<'src>),
     ) {
-        let owner = from.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+        let owner = if from.kind == "class" {
+            from.qualified_name.as_str()
+        } else {
+            from.qualified_name.rsplit_once('.').map_or("", |p| p.0)
+        };
         // Parameters and locals are scoped to their enclosing braces. Undo
         // bindings on exit instead of copying a scope per nested block.
         let mut bindings = HashMap::new();
@@ -498,6 +544,11 @@ impl<'a> Index<'a> {
                 } else if j > 0 && t[j - 1].is(".") {
                     // A field in a longer chain is not a standalone type.
                     continue;
+                } else if obj.is("super") {
+                    let Some(&parent) = self.parents.get(owner) else {
+                        continue;
+                    };
+                    receiver = parent;
                 } else if !obj.is("this") {
                     receiver = bindings
                         .get(&obj.text.to_ascii_lowercase())
@@ -506,12 +557,28 @@ impl<'a> Index<'a> {
                         .unwrap_or_else(|| self.type_at(owner, t, j));
                 }
             }
-            let key = (
-                format!("{receiver}.{}", v.text).to_ascii_lowercase(),
-                arity(t, i, false),
-            );
-            if let Some(Some(to)) = self.methods.get(&key) {
-                add("CALLS", Some(to), v);
+            let count = arity(t, i, false);
+            // Bound malformed inheritance cycles. A same-arity ambiguity in
+            // a derived class must never fall through to its base.
+            for _ in 0..=self.parents.len() {
+                let key = (format!("{receiver}.{}", v.text).to_ascii_lowercase(), count);
+                if let Some(target) = self.methods.get(&key) {
+                    if let Some(to) = target {
+                        if owner == receiver
+                            || !to
+                                .signature
+                                .split_ascii_whitespace()
+                                .any(|word| word.eq_ignore_ascii_case("private"))
+                        {
+                            add("CALLS", Some(to), v);
+                        }
+                    }
+                    break;
+                }
+                let Some(&parent) = self.parents.get(receiver) else {
+                    break;
+                };
+                receiver = parent;
             }
         }
     }
@@ -1421,6 +1488,60 @@ mod tests {
                 ("IMPLEMENTS".into(), "external:type:Missing.Contract".into())
             ]
         );
+    }
+
+    #[test]
+    fn initializer_blocks_and_inherited_calls_keep_their_owners() {
+        let source = b"class C extends Outer.Base {
+            class Worker { void work() {} }
+            static { new Worker().work(); }
+            { Worker first = new C.Worker(); first.work(); reset(); }
+            Worker item;
+            C item() { item.work(); return this; }
+            void reset(Integer n) {}
+            void run() { reset(); this.reset(); super.reset(); reset(1); hidden(); }
+        }
+        class Outer { virtual class Base extends Root {} }
+        virtual class Root { protected void reset() {} private void hidden() {} }";
+        let mut inv = Inventory::default();
+        inv.files.push(File {
+            path: "C.cls".into(),
+            language: "Apex".into(),
+            content: source.to_vec(),
+            ..Default::default()
+        });
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let file = &inv.files[0];
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(file, &mut |r| {
+                if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                    let name = |id: &str| {
+                        file.symbols
+                            .iter()
+                            .find(|s| s.id == id)
+                            .unwrap()
+                            .qualified_name
+                            .as_str()
+                    };
+                    calls.push((name(&r.from_id), name(&r.to_id), r.evidence.len()));
+                }
+            });
+            calls.sort_unstable();
+            assert_eq!(
+                calls,
+                [
+                    ("C", "C.Worker", 2),
+                    ("C", "C.Worker.work", 2),
+                    ("C", "Root.reset", 1),
+                    ("C.item", "C.Worker.work", 1),
+                    ("C.run", "C.reset", 1),
+                    ("C.run", "Root.reset", 3),
+                ]
+            );
+        }
     }
 
     #[test]
