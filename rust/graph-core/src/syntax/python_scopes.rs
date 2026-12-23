@@ -94,6 +94,12 @@ pub(crate) fn annotations(
 ) -> HashMap<String, HashMap<String, Annotation>> {
     walk(source, symbols, |walker| {
         let mut out = HashMap::<String, HashMap<String, Annotation>>::new();
+        let classes: HashMap<_, _> = walker
+            .frames
+            .iter()
+            .filter(|f| f.class_name.is_some())
+            .map(|f| (f.class_line, f))
+            .collect();
         for (from, definition, header) in walker.frames.iter().filter_map(|f| f.definition) {
             let params = definition
                 .field(b"parameters")
@@ -111,10 +117,12 @@ pub(crate) fn annotations(
                 }
                 let spelling = walker.text(ty).split_whitespace().collect::<String>();
                 let root = spelling.split('.').next().unwrap();
-                if !imported(root) {
+                let visible = walker.binding(header, root, ty.start(), None).0;
+                if !imported(root)
+                    && !(spelling.contains('.') && matches!(visible, Some(Binding::Class(_))))
+                {
                     continue;
                 }
-                let visible = walker.binding(header, root, ty.start(), None).0;
                 let annotation = match (visible, spelling.rsplit_once('.')) {
                     (Some(Binding::Import((member, module))), None) => Annotation::Imported {
                         member: member.to_owned(),
@@ -133,7 +141,18 @@ pub(crate) fn annotations(
                             module: format!("{module}{sep}{name}{}", &prefix[root.len()..]),
                         }
                     }
-                    (Some(Binding::Class(line)), None) => Annotation::Local(line),
+                    // Follow only members of the visible class. A sibling
+                    // scope may import an unrelated module under this name.
+                    (Some(Binding::Class(line)), _) => spelling
+                        .split('.')
+                        .skip(1)
+                        .try_fold(line, |owner, name| {
+                            match classes.get(&owner)?.bindings.get(name)?.last()?.1 {
+                                Binding::Class(line) => Some(line),
+                                _ => None,
+                            }
+                        })
+                        .map_or(Annotation::Blocked, Annotation::Local),
                     _ => Annotation::Blocked,
                 };
                 out.entry(from.id.clone())

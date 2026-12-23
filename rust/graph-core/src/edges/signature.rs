@@ -303,6 +303,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             (bindings, annotations)
         })
         .collect();
+    let no_bindings = imports::Bindings::default();
     for pass in 0..3 {
         for (f, (bindings, annotations)) in files.iter().zip(&imports) {
             for s in &f.symbols {
@@ -351,7 +352,17 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     } else {
                         raw
                     };
-                    let qualified = if (dotted || php) && name != spelling {
+                    // Match the compact spelling first. An explicit import can
+                    // override the common-name filter (e.g. lib . Result).
+                    let annotation = imports.and_then(|m| m.get(spelling));
+                    if pass == 1 && imports.is_some() && annotation.is_none() && !likely_type(name)
+                    {
+                        return;
+                    }
+                    // Untracked Python paths still use leaf lookup. An import
+                    // of bare Inner must not capture Outer.Inner.
+                    let untracked = dotted && !csharp && name != spelling && annotation.is_none();
+                    let qualified = if (dotted || php) && name != spelling && !untracked {
                         Some(std::slice::from_ref(&spelling))
                     } else {
                         q.get(name).map(Vec::as_slice)
@@ -362,8 +373,8 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                         type_imports,
                         name,
                         &all,
-                        bindings,
-                        imports.and_then(|m| m.get(spelling)),
+                        if untracked { &no_bindings } else { bindings },
+                        annotation,
                         qualified,
                         test,
                     ) else {
@@ -412,12 +423,8 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             ),
                             (ret, "RETURNS_TYPE", "return type referenced in signature"),
                         ] {
-                            // An explicit annotation import is stronger than
-                            // the common-name filter (e.g. an alias Result).
                             for n in references(text, imports.is_none(), dotted, php) {
-                                if imports.is_none_or(|m| m.contains_key(n) || likely_type(n)) {
-                                    visit(n, kind, reason);
-                                }
+                                visit(n, kind, reason);
                             }
                         }
                     }

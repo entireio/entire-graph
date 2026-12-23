@@ -502,6 +502,69 @@ def another():
 }
 
 #[test]
+fn python_dotted_imports_do_not_hide_local_annotations() {
+    for (first, second) in [("a", "z"), ("z", "a")] {
+        let code = format!(
+            r#"from {second} import Item as Inner
+class Outer:
+    class Inner: pass
+    class Item: pass
+def outer():
+    import {first} as lib
+    def mixed(x: lib . Item, y: Outer . Inner) -> Outer.Inner: pass
+    def fallback(x: lib.Item, y: unknown.Inner) -> unknown.Inner: pass
+    def both(x: lib.Item, y: Outer.Item) -> Outer.Item: pass
+    def bare(x: Inner) -> lib . Result: pass
+def unrelated():
+    import {second} as Outer
+"#
+        );
+        let types = "class Item: pass\nclass Result: pass";
+        let edges = fixture(
+            true,
+            &[
+                ("a.py", "Python", types),
+                ("client.py", "Python", &code),
+                ("z.py", "Python", types),
+            ],
+        );
+        for (function, leaf) in [("mixed", "Inner"), ("both", "Item"), ("fallback", "Inner")] {
+            for kind in ["PARAM_TYPE", "USES_TYPE"] {
+                let ids: Vec<_> = edges
+                    .iter()
+                    .filter(|r| r.from_id.ends_with(function) && r.kind == kind)
+                    .map(|r| &r.to_id)
+                    .collect();
+                assert_eq!(ids.len(), 2, "{function} {kind}: {ids:?}");
+                assert!(
+                    ids.iter()
+                        .any(|id| id.contains(&format!("{first}.py:class:Item"))),
+                    "{ids:?}"
+                );
+                assert!(
+                    ids.iter()
+                        .any(|id| id.contains("client.py:class:") && id.ends_with(leaf)),
+                    "{ids:?}"
+                );
+            }
+            targets(&edges, function, "RETURNS_TYPE", "client.py:class:");
+        }
+        targets(
+            &edges,
+            "bare",
+            "PARAM_TYPE",
+            &format!("{second}.py:class:Item"),
+        );
+        targets(
+            &edges,
+            "bare",
+            "RETURNS_TYPE",
+            &format!("{first}.py:class:Result"),
+        );
+    }
+}
+
+#[test]
 fn python_nested_annotations_respect_shadowing_and_source_order() {
     let source = r#"from a import Item
 def before():
