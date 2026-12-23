@@ -34,6 +34,27 @@ weights are always stored as `settings.json` and `historical-weights.json`.
 The JSON schema identifiers keep their historical `entire-graph.windows-ci.*`
 prefix for both targets; the target is carried by `targetEnvironment`.
 
+## What bounds the wall time
+
+These historical measurements used twelve shards per target. Use them as
+reference points when comparing runner types, shard counts and cache states.
+
+- On Depot Windows, runner startup took 80–175 seconds at each of two stages,
+  first for compile-and-plan and again for the shards. Together these waits
+  accounted for over a third of the elapsed time. Tests took 100–140 seconds.
+- On GitHub-hosted macOS, checkout, Go setup and bundle download typically
+  took 50–60 seconds before 70–130 seconds of tests. Runner speeds varied
+  by up to 40% between jobs.
+- In [run 42840857648](https://github.com/entireio/entire-graph/actions/runs/42840857648)
+  and [run 42843364246](https://github.com/entireio/entire-graph/actions/runs/42843364246),
+  all twelve macOS shards and the non-heavy job started 2–4 seconds after
+  planning finished. Those runs demonstrated capacity for at least thirteen
+  concurrent jobs. Measure queue delays again under concurrent PR load.
+- The macOS compile-and-plan step took 117 seconds cold and 22 seconds warm.
+  That difference is why the job keeps a dedicated Go build cache. PRs only
+  restore the newest entry. Pushes to main also save a fresh entry under the
+  commit. Go checks build inputs before reusing compiled packages.
+
 ## Measuring time to merge
 
 The Go inventory and Rust companion build in parallel on each target. Shards
@@ -41,10 +62,6 @@ and non-heavy packages wait for both. The aggregate then waits for all shards,
 non-heavy packages and native vet. Include runner queues and the aggregate's
 own verification time when comparing changes. Both test chains currently
 use GitHub-hosted runners. Other PRs can contend for the same capacity.
-
-The compile-and-plan jobs restore the newest Go build cache on PRs. Pushes
-to main also save a fresh entry under the commit. Separate cold builds from
-cache hits when investigating long runs.
 
 ### Compare a native subset with the full suite
 
@@ -76,11 +93,15 @@ python3 tools/ci-bench/windows-production/merge_time.py 51328294336 51329862098 
   Rust tests and all remaining required checks finished. It omits the full
   native aggregates. A future gate would still need final verification and
   packaging checks. This timing alone cannot establish merge readiness.
-- Compare `pairedRequired` and `pairedShadowInputs` on the same successful PR
-  runs. The report uses the median and nearest-rank p95. The baseline predates
-  shadow jobs, so it has zero pairs. Manual, cancelled and failed runs stay
-  visible outside the percentiles. Inspect failures individually for missed
-  regressions, including initial attempts that passed on retry.
+- The baseline includes every completed, uncancelled PR run where all required
+  checks passed. `nonRequiredFailureRuns` lists the run numbers where the
+  workflow still failed. `prOutcomes` counts overall PR workflow conclusions.
+- Compare `pairedRequired` and `pairedShadowInputs` on the same baseline runs
+  where all shadow inputs also passed. A failed shadow job excludes that pair
+  while preserving the required timing. An unrelated optional failure leaves
+  both samples intact. The report uses the median and nearest-rank p95. The
+  three baseline runs above predate shadow jobs, so they have zero pairs.
+  Inspect failures individually, including initial attempts that passed on retry.
 
 Sample concurrent PRs as well as quiet periods. The experiment itself adds
 one native job per target and can increase queueing. Keep full checks in

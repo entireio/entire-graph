@@ -575,6 +575,9 @@ jobs:
   #
   # Capacity: these jobs stay on GitHub-hosted macos-latest (see the Depot note
   # on the build matrix), where concurrent macOS jobs are capped per account.
+  # Runs 42840857648 and 42843364246 started all 12 shards and the non-heavy
+  # job within four seconds of planning. That establishes capacity for at
+  # least 13 concurrent jobs in those runs. Other PRs share the same pool.
   # The non-heavy job includes vet. The optional shadow job and the prompt
   # hook also share runner capacity. If changing the shard count, update
   # tools/ci-bench/windows-production/settings.darwin-arm64.json alongside

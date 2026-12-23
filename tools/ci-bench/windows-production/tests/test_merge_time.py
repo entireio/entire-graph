@@ -58,6 +58,23 @@ class MergeTimeTests(unittest.TestCase):
         self.assertEqual(summary["pairedRequired"]["count"], 1)
         self.assertEqual(summary["pairedShadowInputs"]["count"], 1)
 
+    def test_optional_failures_keep_required_times_and_only_exclude_failed_pairs(self):
+        def failed_run(number, failed_job, minute):
+            jobs = [job(name, minute, "failure" if name == failed_job else "success")
+                    for name in REQUIRED | timing.SHADOW | {"optional"}]
+            return timing.measure(dict(RUN, run_number=number, conclusion="failure"), jobs, REQUIRED)
+
+        report = timing.summary([
+            failed_run(1, "native shadow (windows)", 10),
+            failed_run(2, "optional", 4),
+            failed_run(3, "lint", 15),
+        ])
+        self.assertEqual(report["required"], {"count": 2, "medianSeconds": 420, "p95Seconds": 600})
+        self.assertEqual(report["nonRequiredFailureRuns"], [1, 2])
+        self.assertEqual(report["prOutcomes"], {"failure": 3})
+        for key in ("pairedRequired", "pairedShadowInputs"):
+            self.assertEqual(report[key], {"count": 1, "medianSeconds": 240, "p95Seconds": 240})
+
     def test_nearest_rank_and_even_median(self):
         rows = [timing.measure(RUN, [job(n, minute) for n in REQUIRED], REQUIRED) for minute in range(3, 23)]
         self.assertEqual(timing.summary(rows)["required"],

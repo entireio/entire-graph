@@ -82,8 +82,8 @@ def measure(run, attempts, required):
 def summary(rows):
     # Dispatch runs are useful for debugging but have different queue conditions.
     prs = [row for row in rows if row["event"] == "pull_request"]
-    ready = [row for row in prs if row["status"] == "success"
-             and row.get("required", {}).get("status") == "success"]
+    # An optional failure can turn the workflow red after the merge gate passed.
+    ready = [row for row in prs if row.get("required", {}).get("status") == "success"]
     paired = [row for row in ready if row["shadowInputs"]["status"] == "success"]
 
     def stats(sample, key):
@@ -94,6 +94,7 @@ def summary(rows):
                 "p95Seconds": values[math.ceil(0.95 * len(values)) - 1]}
 
     return {"prOutcomes": Counter(row["status"] for row in prs),
+            "nonRequiredFailureRuns": [row["run"] for row in ready if row["status"] == "failure"],
             "required": stats(ready, "required"),
             "pairedRequired": stats(paired, "required"),
             "pairedShadowInputs": stats(paired, "shadowInputs")}
