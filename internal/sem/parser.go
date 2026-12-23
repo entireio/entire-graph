@@ -417,9 +417,16 @@ func parseStoppedStatus(ctx context.Context, where string) ParseStatus {
 // rawParserLanguage resolves the content-sensitive language of a raw parse.
 // Both change-analysis engines use it, including on an absent side of a diff.
 func rawParserLanguage(path, content string) (languageSpec, bool) {
-	spec, ok := languageForContent(path, content)
+	return rawParserLanguageWithEngine(path, content, RustEngineEnabled)
+}
+
+func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, rustEnabled)
 	if !ok {
-		return languageSpec{}, false
+		spec, ok = languageForShebang(content)
+		if !ok {
+			return languageSpec{}, false
+		}
 	}
 	if spec.language == "Kustomize" && looksLikeFluxKustomizationManifest(content) {
 		spec = treeSitterLanguages[".yaml"]
@@ -3905,6 +3912,12 @@ func looksLikeCPlusPlusHeader(content string) bool {
 }
 
 func languageForPath(path string) (languageSpec, bool) {
+	return languageForPathWithEngine(path, RustEngineEnabled)
+}
+
+// Snapshot workers already have a verified engine. Standalone lookups need
+// that verification only for extensions specific to the Rust preview.
+func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
 	base := strings.ToLower(filepath.Base(path))
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
 		return languageSpec{language: "Dockerfile"}, true
@@ -3919,7 +3932,7 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	if lang, ok := rustScriptExtensions[ext]; ok && RustEngineEnabled() {
+	if lang, ok := rustScriptExtensions[ext]; ok && rustEnabled() {
 		return languageSpec{language: lang}, true
 	}
 	if spec, ok := treeSitterLanguages[ext]; ok {

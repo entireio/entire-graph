@@ -13,10 +13,21 @@ fn tokens(src: &str) -> Result<Vec<Token<'_>>, String> {
     let mut out: Vec<Token> = Vec::new();
     let mut stack = Vec::<usize>::new();
     let (mut line, mut comment) = (1, 0);
-    for m in
-        re!(r##"(?s);[^\n]*|#\||\|#|#\\.|"(?:\\.|[^"\\])*"|[()\x27`"]|\n|[^\s();\x27`"#|]+|[#|]"##)
-            .find_iter(src)
-    {
+    let mut offset = 0;
+    while offset < src.len() {
+        // Inside a block comment only nesting delimiters are meaningful.
+        // A semicolon or an unmatched quote must not hide a closing |#.
+        let pattern = if comment > 0 {
+            re!(r"#\||\|#|[^#|]+|[#|]")
+        } else {
+            re!(
+                r##"(?s);[^\n]*|#\||#\\.|"(?:\\.|[^"\\])*"|[()\x27\x60"]|\n|[^\s();\x27\x60"#|]+|[#|]"##
+            )
+        };
+        let Some(m) = pattern.find_at(src, offset) else {
+            break;
+        };
+        offset = m.end();
         let text = m.as_str();
         let start = line;
         line += text.matches('\n').count();
@@ -140,11 +151,18 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             out.error = Some(format!("missing {head} name at line {}", t[i].line));
             continue;
         }
-        let name = if !package.is_empty() && !matches!(kind, "package" | "system") {
-            format!("{package}.{raw}")
+        let mut name = if matches!(kind, "function" | "generic" | "method")
+            && t[i + 2].text == "("
+            && t[i + 2].next == i + 6
+            && raw.eq_ignore_ascii_case("setf")
+        {
+            format!("setf {}", t[n + 1].text)
         } else {
             raw.to_owned()
         };
+        if !package.is_empty() && !matches!(kind, "package" | "system") {
+            name = format!("{package}.{name}");
+        }
         let mut args = t[i + 2].next;
         if kind == "method" {
             while args < pos - 1 && t[args].text != "(" {
@@ -185,7 +203,10 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
                         j = t[j].next;
                         continue;
                     }
-                    if !matches!(callee, "(" | ")") && !callee.starts_with([':', '"']) {
+                    if !matches!(callee, "(" | ")")
+                        && !callee.starts_with([':', '"'])
+                        && !callee.eq_ignore_ascii_case("setf")
+                    {
                         out.call(caller, callee, t[j].line);
                     }
                 }

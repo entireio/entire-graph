@@ -314,6 +314,9 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         }
         return;
     };
+    if size <= LIMIT && crate::fallback::scripts::unclassified(path, language, &data) {
+        return;
+    }
     let language = classify_content(language, &data);
     if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
         return;

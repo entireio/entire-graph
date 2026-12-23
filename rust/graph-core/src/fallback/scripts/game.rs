@@ -99,6 +99,9 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
     let root = out.define("class", name, &format!("class {name}"), line);
     out.defs[root].end = code.len();
     let mut classes = vec![(0, root)];
+    let mut parameter_depth = 0i32;
+    let paren_delta =
+        |line: &str| line.matches('(').count() as i32 - line.matches(')').count() as i32;
     let mut function: Option<(usize, usize)> = None;
     for (i, (raw, masked)) in src.lines().zip(code.iter()).enumerate() {
         let line = i + 1;
@@ -107,6 +110,24 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             continue;
         }
         let indent = masked.len() - masked.trim_start().len();
+        if let Some((_, idx)) = function.filter(|_| parameter_depth > 0) {
+            // The closing delimiter may align with the declaration, even
+            // inside an inner class. Resume indentation tracking on the body.
+            parameter_depth += paren_delta(s);
+            let def = &mut out.defs[idx];
+            def.end = line;
+            def.signature.push(' ');
+            def.signature.push_str(&normalize(s));
+            for &(_, class) in classes.iter().skip(1) {
+                out.defs[class].end = line;
+            }
+            if parameter_depth == 0 {
+                if let Some((_, body)) = s.split_once("):") {
+                    calls(body, idx, line, out);
+                }
+            }
+            continue;
+        }
         while classes.len() > 1 && classes.last().unwrap().0 >= indent {
             classes.pop();
         }
@@ -155,6 +176,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             } else {
                 let idx = out.define("function", &qualified, s, line);
                 function = Some((indent, idx));
+                parameter_depth = paren_delta(s);
                 if let Some((_, body)) = s.split_once("):") {
                     calls(body, idx, line, out)
                 }

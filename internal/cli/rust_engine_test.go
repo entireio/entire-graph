@@ -62,7 +62,7 @@ func TestRustEngineRequiresCompanion(t *testing.T) {
 	if err != nil || !bytes.Contains(out, []byte("Callee")) {
 		t.Fatalf("Go rollback: %v, output = %q", err, out)
 	}
-	for _, args := range engineCommands() {
+	for _, args := range append(engineCommands(), []string{"capabilities", "--json"}) {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			for _, engine := range []string{"", "rust"} {
 				out, _, err := runEngineCommand(t, repo, engine, args)

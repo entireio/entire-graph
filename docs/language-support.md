@@ -95,11 +95,14 @@ do not count as calls.
 With the [Rust companion](rust-preview.md) selected, these four languages
 join the semantic list above. The preview promotes Common Lisp and GDScript
 from inventory, replaces the DM inventory label with DreamMaker and adds
-Robot Framework. Its totals are 186 supported, 41 semantic and 145 inventory-only.
+Robot Framework. Run `capabilities --json` with the selected engine for its
+current lists of languages and relations.
 
 Common Lisp (`.lisp`, `.cl`, `.lsp`, `.asd`) indexes functions, macros,
 generics, methods, classes, structs and packages. ASDF systems import their
 file components. The scanner reads forms without evaluating macros.
+Because OpenCL also uses `.cl`, the preview checks for an opening Lisp form,
+block comment or reader conditional after blank lines and line comments.
 
 DreamMaker (`.dm`, `.dme`) indexes type paths, procs and verbs and follows
 `#include`, parent paths and `parent_type`. Maps and interface files are
@@ -111,7 +114,8 @@ repository-root `res://` paths. Godot scene files are outside this parser's scop
 
 Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource
 and Library settings create imports. Calls can match keywords in imported
-resources, ignoring case, spaces and underscores.
+resources, ignoring case, spaces and underscores. For `.resource`, the
+preview requires a recognized Robot Framework section header.
 
 All four parsers resolve direct calls in fast and full profiles. Dynamic
 dispatch, generated names and runtime path expressions can remain unresolved.

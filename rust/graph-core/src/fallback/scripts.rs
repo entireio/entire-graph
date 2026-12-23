@@ -14,6 +14,29 @@ pub(crate) fn supports(lang: &str) -> bool {
     )
 }
 
+// These extensions have non-script uses. Require a source marker in the
+// content before passing the candidate to snapshots, diffs or resolution.
+pub(crate) fn unclassified(path: &str, lang: &str, data: &[u8]) -> bool {
+    let Some((_, ext)) = path.rsplit_once('.') else {
+        return false;
+    };
+    match lang {
+        "Common Lisp" if ext.eq_ignore_ascii_case("cl") => {
+            // An OpenCL kernel also has parentheses, but its first source
+            // line is a C declaration, directive or comment.
+            !String::from_utf8_lossy(data).trim_start_matches('\u{feff}').lines()
+                .map(str::trim).find(|line| !line.is_empty() && !line.starts_with(';'))
+                .is_some_and(|line| line.starts_with('(') || line.starts_with("#|")
+                  || line.starts_with("#+") || line.starts_with("#-"))
+        }
+        "Robot Framework" if ext.eq_ignore_ascii_case("resource") => {
+            !re!(r"(?im)^[ \t]*\|?[ \t]*\*{3,}[ \t]*(?:settings?|variables?|keywords?|comments?|test cases?|tasks?)[ \t]*\*{3,}[ \t]*(?:\||#|\r?$)")
+            .is_match(String::from_utf8_lossy(data).trim_start_matches('\u{feff}'))
+        }
+        _ => false
+    }
+}
+
 struct Declaration {
     kind: &'static str,
     name: String,
@@ -70,6 +93,7 @@ impl Scan {
 
 fn scan(path: &str, lang: &str, src: &str) -> Scan {
     let mut out = Scan::default();
+    let src = src.trim_start_matches('\u{feff}');
     match lang {
         "Common Lisp" => lisp::scan(src, &mut out),
         "Robot Framework" => robot::scan(src, &mut out),
@@ -225,13 +249,18 @@ impl<'a> Scope<'a> {
                 && key(lang, container) == key(lang, caller_owner)
             {
                 5
-            } else if same {
+            } else if same && (r.parent || lang != "GDScript") {
                 4
             } else if !r.parent
                 && parent.is_some_and(|base| {
                     base == container
                         || (base.ends_with(".gd")
-                            && local(base).is_some_and(|f| f.path == s.file_path))
+                            && local(base).is_some_and(|f| {
+                                f.path == s.file_path
+                                    && f.symbols
+                                        .first()
+                                        .is_some_and(|class| class.qualified_name == container)
+                            }))
                 })
             {
                 3
@@ -524,5 +553,74 @@ mod tests {
             assert_eq!(p.failures[0].code, "E_PARSE_ERROR");
             assert_eq!(p.failures[0].file_path, "sample");
         }
+    }
+
+    #[test]
+    fn lisp_comments_and_setf_accessors_preserve_declarations() {
+        let source = r#"#| ; ignored |#
+#| " #| ; nested |# ignored |#
+(defun (setf price) (value item) value)
+(defmethod (setf quantity) (value (item product)) value)
+(defun run () (setf n 1))
+"#;
+        let parsed = parse("sample.lisp", "Common Lisp", source.as_bytes());
+        assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+        let names: Vec<_> = parsed
+            .entities
+            .iter()
+            .map(|e| (e.name.as_str(), e.start_line))
+            .collect();
+        assert_eq!(names, [("setf price", 3), ("setf quantity", 4), ("run", 5)]);
+        assert!(edges("Common Lisp", &[("sample.lisp", source)]).is_empty());
+    }
+
+    #[test]
+    fn gdscript_multiline_function_prefers_parent_over_nested_class() {
+        let source = "class_name View\nextends Base\nclass Inner:\n    func helper():\n        pass\nfunc run(\n    x = str(1),\n):\n    helper()\n";
+        let parsed = parse("view.gd", "GDScript", source.as_bytes());
+        let run = parsed
+            .entities
+            .iter()
+            .find(|e| e.name == "View.run")
+            .unwrap();
+        assert_eq!((run.start_line, run.end_line), (6, 9));
+        assert!(run.signature.contains("x = str(1)"));
+        let result = edges(
+            "GDScript",
+            &[
+                ("view.gd", source),
+                ("base.gd", "class_name Base\nfunc helper():\n    pass\n"),
+            ],
+        );
+        let calls: Vec<_> = result
+            .iter()
+            .filter(|e| e.1 == "CALLS")
+            .map(|e| e.2.as_str())
+            .collect();
+        assert_eq!(calls, ["Base.helper"]);
+    }
+
+    #[test]
+    fn shared_extensions_require_source_markers() {
+        assert!(unclassified(
+            "add.CL",
+            "Common Lisp",
+            b"__kernel void add() { char c = ';'; }"
+        ));
+        assert!(unclassified(
+            "meta.resource",
+            "Robot Framework",
+            b"<resources/>"
+        ));
+        assert!(!unclassified(
+            "code.cl",
+            "Common Lisp",
+            b"; comment\r\n(defun f () nil)"
+        ));
+        assert!(!unclassified(
+            "a.resource",
+            "Robot Framework",
+            b"| *** Keywords *** |\r\n"
+        ));
     }
 }

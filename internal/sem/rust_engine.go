@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // Only release builds carry an embedded copy for single-file plugin installers.
@@ -59,15 +60,18 @@ var rustScriptExtensions = map[string]string{
 	".gd": "GDScript",
 }
 
-func rustScriptLanguage(spec languageSpec) bool {
-	if spec.inventoryOnly {
-		return false
-	}
-	switch spec.language {
-	case "Common Lisp", "DreamMaker", "Robot Framework", "GDScript":
-		return true
-	}
-	return false
+// The companion checks the contents of ambiguous paths. Only these paths
+// may be declined after the host sends the source.
+func sharedScriptExtension(path, language string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return (ext == ".cl" || ext == ".resource") && rustScriptExtensions[ext] == language
+}
+
+var rustScriptRelations = map[string][]string{
+	"Common Lisp":     {"CALLS", "IMPORTS"},
+	"DreamMaker":      {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+	"GDScript":        {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+	"Robot Framework": {"CALLS", "IMPORTS"},
 }
 
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.

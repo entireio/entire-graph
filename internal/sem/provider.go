@@ -862,7 +862,20 @@ func resolveProfile(p Profile) profileSpec {
 }
 
 func Capabilities() CapabilityReport {
-	specs := supportedLanguageSpecs()
+	return capabilitiesForSpecs(supportedLanguageSpecs())
+}
+
+// SelectedCapabilities reports an explicit engine selection error to the CLI
+// instead of advertising Go support for an unavailable Rust companion.
+func SelectedCapabilities() (CapabilityReport, error) {
+	engine, err := rustEnginePath()
+	if err != nil {
+		return CapabilityReport{}, err
+	}
+	return capabilitiesForSpecs(languageSpecsForEngine(engine != "")), nil
+}
+
+func capabilitiesForSpecs(specs map[string]languageSpec) CapabilityReport {
 	extensions := make([]string, 0, len(specs))
 	languageSet := map[string]struct{}{}
 	semanticLanguageSet := map[string]struct{}{}
@@ -903,7 +916,7 @@ func Capabilities() CapabilityReport {
 		UnsupportedButDetectedLanguages: []string{},
 		ParserVersions:                  parserVersions(),
 		SupportedRelationTypes:          append([]string(nil), relationTypes...),
-		RelationSupportByLanguage:       relationSupportByLanguage(),
+		RelationSupportByLanguage:       relationsForSpecs(specs),
 		RelationSupportByProfile:        relationSupportByProfile(),
 		HeuristicRelationTypes:          append([]string(nil), heuristicRelationTypes...),
 		OptionalLocalOnlyFeatures: map[string]bool{
@@ -949,7 +962,7 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	if spec.inventoryOnly {
 		return false
 	}
-	if spec.grammar != nil || rustScriptLanguage(spec) {
+	if spec.grammar != nil || rustScriptRelations[spec.language] != nil {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -991,14 +1004,18 @@ func languageTiers(languageSet map[string]struct{}) map[string]string {
 // they are detected by file-path and body patterns rather than per-language
 // grammar, so they are not attributed to individual languages here.
 func relationSupportByLanguage() map[string][]string {
+	return relationsForSpecs(supportedLanguageSpecs())
+}
+
+func relationsForSpecs(specs map[string]languageSpec) map[string][]string {
 	importCapable := map[string]bool{}
-	for ext, spec := range supportedLanguageSpecs() {
+	for ext, spec := range specs {
 		if importCapableExtension(ext) {
 			importCapable[spec.language] = true
 		}
 	}
 	support := map[string][]string{}
-	for _, spec := range supportedLanguageSpecs() {
+	for _, spec := range specs {
 		mergeLanguageSupport(support, spec.language, spec, importCapable[spec.language])
 	}
 	for _, spec := range inventoryLanguageFilenames {
@@ -1011,6 +1028,10 @@ func relationSupportByLanguage() map[string][]string {
 }
 
 func supportedLanguageSpecs() map[string]languageSpec {
+	return languageSpecsForEngine(RustEngineEnabled())
+}
+
+func languageSpecsForEngine(rust bool) map[string]languageSpec {
 	specs := make(map[string]languageSpec, len(treeSitterLanguages)+len(inventoryLanguageExtensions))
 	for ext, spec := range treeSitterLanguages {
 		specs[ext] = spec
@@ -1018,7 +1039,7 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
-	if RustEngineEnabled() {
+	if rust {
 		for ext, lang := range rustScriptExtensions {
 			specs[ext] = languageSpec{language: lang}
 		}
@@ -1043,12 +1064,9 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
 	}
-	if rustScriptLanguage(spec) {
-		set["CALLS"] = true
-		set["IMPORTS"] = true
-		if language == "DreamMaker" || language == "GDScript" {
-			set["EXTENDS"] = true
-			set["INHERITS"] = true
+	if !spec.inventoryOnly {
+		for _, relation := range rustScriptRelations[language] {
+			set[relation] = true
 		}
 	}
 	if importCapable {
