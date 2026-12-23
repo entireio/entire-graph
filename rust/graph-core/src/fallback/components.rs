@@ -118,14 +118,56 @@ fn void_element(name: &str) -> bool {
     )
 }
 
+#[derive(Default)]
+struct AstroSites<'a> {
+    tags: Vec<(usize, &'a str)>,
+    raw: Vec<Range<usize>>,
+}
+
+// Only tag boundaries matter in raw content. Braces, including unmatched
+// ones, are text. Consume quoted attributes and comments as whole spans so
+// a literal closing tag inside one cannot end the block early.
+fn astro_raw_end(src: &str, name: &str, mut pos: usize) -> Option<Range<usize>> {
+    let mut depth = 1;
+    while let Some(offset) = src[pos..].find('<') {
+        pos += offset;
+        let rest = &src[pos..];
+        if rest.starts_with("<!--") {
+            pos = vue::comment(src, pos);
+            continue;
+        }
+        let Some(tag) =
+            re!(r#"^<(/?)([A-Za-z_$][\w$.:\-]*)(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>"#)
+                .captures(rest)
+        else {
+            pos += 1;
+            continue;
+        };
+        let end = pos + tag[0].len();
+        if &tag[2] == name {
+            if &tag[1] == "/" {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(pos..end);
+                }
+            } else if !tag[0].ends_with("/>") {
+                depth += 1;
+            }
+        }
+        pos = end;
+    }
+    None
+}
+
 // A template expression may contain delimiters inside JS strings, comments or
 // regular expressions. Only opening tags in Astro expressions are render sites.
 // Never pass the surrounding expression to the script call scanner.
 fn template_end<'a>(
     src: &'a str,
     separator: u8,
-    mut astro: Option<&mut Vec<(usize, &'a str)>>,
-) -> Option<usize> {
+    mut astro: Option<&mut AstroSites<'a>>,
+) -> Option<(usize, bool)> {
+    let mut raw = false;
     // JSX text is not JS. Remember the delimiter depth for each open tag
     // so a child expression can temporarily re-enter JS and nest more tags.
     let mut children = Vec::new();
@@ -160,7 +202,7 @@ fn template_end<'a>(
         let js = separator == b'}' || depth > 0;
         let child = children.last() == Some(&depth);
         if b == b'<' && (child || operand) {
-            if let Some(tags) = astro.as_deref_mut() {
+            if let Some(sites) = astro.as_deref_mut() {
                 let rest = &src[i..];
                 if child && rest.starts_with("</") {
                     i += rest.find('>')? + 1;
@@ -182,16 +224,22 @@ fn template_end<'a>(
                     let attrs = &rest[1 + name.len()..];
                     // Attribute scanning collects no JSX tags, so this call
                     // cannot recurse further.
-                    let end = template_end(attrs, b'>', None)?;
+                    let (end, raw) = template_end(attrs, b'>', None)?;
                     if name.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
                         || name.contains('.')
                     {
-                        tags.push((i, name));
-                    }
-                    if !attrs[..end].trim_end().ends_with('/') && !void_element(name) {
-                        children.push(depth);
+                        sites.tags.push((i, name));
                     }
                     i += 2 + name.len() + end;
+                    if !attrs[..end].trim_end().ends_with('/') && !void_element(name) {
+                        if raw {
+                            let close = astro_raw_end(src, name, i)?;
+                            sites.raw.push(i..close.start);
+                            i = close.end;
+                        } else {
+                            children.push(depth);
+                        }
+                    }
                     operand = false;
                     continue;
                 }
@@ -202,7 +250,22 @@ fn template_end<'a>(
             continue;
         }
         if depth == 0 && b == separator {
-            return Some(i);
+            return Some((i, raw));
+        }
+        // Only a standalone attribute name can be an Astro directive.
+        // The scanner already skips quoted values and nested JS expressions.
+        if !js
+            && separator == b'>'
+            && b == b'i'
+            && bytes
+                .get(i.wrapping_sub(1))
+                .is_some_and(u8::is_ascii_whitespace)
+            && !bytes[..i].trim_ascii_end().ends_with(b"=")
+            && src[i..].strip_prefix("is:raw").is_some_and(|s| {
+                s.starts_with(['=', '/', '>']) || s.starts_with(char::is_whitespace)
+            })
+        {
+            raw = true;
         }
         match b {
             b'/' if js && bytes.get(i + 1) == Some(&b'/') => {
@@ -292,14 +355,21 @@ fn astro_expression(
     failure: &mut Option<&'static str>,
     mut add_tag: impl FnMut(usize, &str),
 ) -> Option<usize> {
-    let mut sites = Vec::new();
-    let end = template_end(src, b'}', Some(&mut sites))?;
-    if sites.is_empty() {
+    let mut sites = AstroSites::default();
+    let (end, _) = template_end(src, b'}', Some(&mut sites))?;
+    if sites.tags.is_empty() {
         return Some(end);
     }
-    match crate::syntax::js_scopes::InlineBindings::tsx(&src[..end]) {
+    // Raw text is not TSX. Keep byte offsets stable for the binding pass.
+    let mut expression = std::borrow::Cow::Borrowed(&src[..end]);
+    for range in sites.raw {
+        expression
+            .to_mut()
+            .replace_range(range.clone(), &" ".repeat(range.len()));
+    }
+    match crate::syntax::js_scopes::InlineBindings::tsx(&expression) {
         Ok(bindings) => {
-            for (offset, name) in sites {
+            for (offset, name) in sites.tags {
                 let root = name.split_once('.').map_or(name, |(root, _)| root);
                 if !bindings.shadows(root, offset) {
                     add_tag(offset, name);
@@ -356,7 +426,7 @@ impl TemplateLocals {
             ":then" | ":catch" => Some(body),
             // Skip defaults inside a destructuring pattern. Names in the
             // initializer refer to values, not new bindings.
-            "@const" => template_end(body, b'=', None).map(|eq| &body[..eq]),
+            "@const" => template_end(body, b'=', None).map(|(eq, _)| &body[..eq]),
             "#snippet" => body
                 .split_once('(')
                 .and_then(|(_, args)| args.trim_end().strip_suffix(')')),
@@ -396,7 +466,7 @@ impl TemplateLocals {
                 .filter(|v| v.as_str().starts_with('{'))
             {
                 let rest = &attrs[v.start()..];
-                let Some(end) = template_end(&rest[1..], b'}', None) else {
+                let Some((end, _)) = template_end(&rest[1..], b'}', None) else {
                     break;
                 };
                 pos = v.start() + end + 2;
@@ -509,7 +579,7 @@ pub(crate) fn view(file: &File) -> View {
                     re!(r"^(?:#(?:if|each|await|key)|:else\s+if|@(?:html|render|debug))\s+")
                         .find(&rest[1..])
                         .map_or(0, |m| m.end());
-                template_end(&rest[1 + prefix..], b'}', None).map(|end| prefix + end)
+                template_end(&rest[1 + prefix..], b'}', None).map(|(end, _)| prefix + end)
             } else {
                 astro_expression(&rest[1..], &mut v.expression_failure, |offset, name| {
                     add_tag(pos + 1 + offset, name)
@@ -553,7 +623,7 @@ pub(crate) fn view(file: &File) -> View {
             continue;
         };
         let attrs = &rest[name.end()..];
-        let Some(stop) = template_end(attrs, b'>', None) else {
+        let Some((stop, raw)) = template_end(attrs, b'>', None) else {
             v.unterminated = true;
             break;
         };
@@ -597,10 +667,19 @@ pub(crate) fn view(file: &File) -> View {
                 add_tag(pos, name);
             }
         }
-        if svelte && !attrs.trim_end().ends_with('/') && !void_element(name) {
-            parents.push(name);
-            // let: applies to the children, not the opening component.
-            locals.slots(attrs, parents.len());
+        if !attrs.trim_end().ends_with('/') && !void_element(name) {
+            if svelte {
+                parents.push(name);
+                // let: applies to the children, not the opening component.
+                locals.slots(attrs, parents.len());
+            } else if raw {
+                let Some(close) = astro_raw_end(&text, name, end) else {
+                    v.unterminated = true;
+                    break;
+                };
+                pos = close.end;
+                continue;
+            }
         }
         pos = end;
     }
@@ -972,6 +1051,74 @@ mod tests {
     }
 
     #[test]
+    fn astro_raw_children_do_not_render_or_disrupt_following_expressions() {
+        let src = concat!(
+            "---\nimport Card from './Card.astro'; import Ghost from './Ghost.astro'\n---\n",
+            "<div is:raw><Ghost /></div>\n",
+            "<div class='x' is:raw><div data-end='</div>'><Card/></div>\n",
+            "<!-- </div> --><div/><Card/> {</div>\n",
+            "<Card />\n",
+            "{show && <><pre is:raw>é { <Card/></pre><Card/></>}\n",
+            "{items.map(Card => <><code is:raw>{</code><Card/></>)}\n",
+            "<Card is:raw><Ghost /></Card>\n",
+            "<div is:raw/><Card />\n",
+            "<br is:raw><Card />"
+        );
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![
+                    file("Page.astro", "Astro", src),
+                    file("Card.astro", "Astro", "<div/>"),
+                    file("Ghost.astro", "Astro", "<div/>"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut calls = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    assert!(r.to_id.ends_with(":component:Card"));
+                    calls.push(r);
+                }
+            });
+            assert_eq!(calls.len(), 1, "{calls:?}");
+            if full {
+                let lines: Vec<_> = calls[0].evidence.iter().map(|e| e.start_line).collect();
+                assert_eq!(lines, [7, 8, 10, 11, 12]);
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_astro_directive_makes_children_raw() {
+        for attrs in [
+            r#"title="sample is:raw here""#,
+            "title='is:raw'",
+            "title= is:raw",
+            "data-is:raw is:rawish",
+            r#"title={test ? " is:raw " : other}"#,
+            "title={value /* is:raw */}",
+            "title=`sample is:raw here`",
+        ] {
+            let text = format!("<div {attrs}><Card/></div>");
+            let result = view(&file("Page.astro", "Astro", &text));
+            assert_eq!(
+                result.tags,
+                [(text.find("<Card").unwrap(), 1, "Card".into())],
+                "{attrs}"
+            );
+        }
+        let text = "<div is:raw><Card/></div>";
+        let result = view(&file("Page.svelte", "Svelte", text));
+        assert_eq!(
+            result.tags,
+            [(text.find("<Card").unwrap(), 1, "Card".into())]
+        );
+    }
+
+    #[test]
     fn astro_template_literal_text_is_not_a_render_site() {
         let src = r#"{`outer ${`<Fake/> { ${value // } `
         }`}`}
@@ -982,7 +1129,12 @@ mod tests {
 
     #[test]
     fn unterminated_astro_markup_reports_partial_coverage_and_keeps_front_matter() {
-        for tail in ["{visible && <Card />", "<Card value={visible}", "</Card"] {
+        for tail in [
+            "{visible && <Card />",
+            "<Card value={visible}",
+            "</Card",
+            "<div is:raw><Card/>",
+        ] {
             let src = format!("---\nfunction save() {{}}\n---\n<Other/>\n{tail}");
             let (parsed, view) = parse(&file("Page.astro", "Astro", &src));
             assert!(parsed.entities.iter().any(|s| s.name == "save"));
