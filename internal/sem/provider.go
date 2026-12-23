@@ -54,10 +54,7 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 34: shortened Pascal classes with modifiers no longer capture
-	// later declarations as members, changing their containers and IDs.
-	//
-	// Revision 31: Pascal declaration IDs include their enclosing types.
+	// Revision 34 adds symbols for Pascal and Delphi files.
 	//
 	// Revision 19: the Rust preview now uses the same quoted and unnamed
 	// SQL index IDs as Go. Rebuild snapshots with CockroachDB syntax support.
