@@ -229,6 +229,11 @@ impl<'a> Calls<'a> {
             for c in
                 re!(r"\b(\w+)\s*(?:\.|->)\s*(\w+)\s*(?:\.|->)\s*(\w+)\s*\(").captures_iter(block)
             {
+                // A suffix of a longer chain is not a bare receiver.
+                let prefix = block[..c.get(0).unwrap().start()].trim_end();
+                if prefix.ends_with('.') || prefix.ends_with("->") {
+                    continue;
+                }
                 let parent = if matches!(&c[1], "this" | "self") {
                     owner
                 } else {

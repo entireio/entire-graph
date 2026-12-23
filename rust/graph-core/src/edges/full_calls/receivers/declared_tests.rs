@@ -91,6 +91,7 @@ class Job {
  private final Worker worker = new Worker();
  void inside(){ worker.hit(); }
  void inside2(){ this.worker.hit(); }
+ void shadow(Wrong replacement){ Wrong worker = replacement; worker.hit(); }
  void run(Job job){ job.worker.hit(); }
  void unknown(Worker worker, Object x){ x.worker.hit(); Mode.MISSING.hit(); }
  void viaEnum(){ Mode.READY.hit(); }
@@ -102,6 +103,7 @@ class Job {
         &[
             ("Job.inside", "Worker.hit"),
             ("Job.inside2", "Worker.hit"),
+            ("Job.shadow", "Wrong.hit"),
             ("Job.run", "Worker.hit"),
             ("Job.viaEnum", "Mode.hit"),
             ("Job.viaReturn", "Worker.hit"),
@@ -132,6 +134,9 @@ impl Job {
  fn local(&self){ let x = Worker::new(); x.hit(); }
 }
 fn unknown(){ missing().hit(); }
+struct Outer { job: Leaf }
+struct Leaf { worker: Wrong }
+fn chain_unknown(obj: &Outer, job: &Job){ obj.job.worker.hit(); }
 "#,
         )],
         &[
@@ -390,7 +395,10 @@ fn unknown_rust_return_does_not_guess_a_unique_method() {
         "Rust",
         &[(
             "lib.rs",
-            "struct Decoy;\nimpl Decoy {fn hit(&self){}}\nfn unknown(){ missing().hit(); }",
+            "struct Decoy;\nimpl Decoy {fn hit(&self){}}\nfn unknown(){ missing().hit(); }
+struct Outer { job: Leaf }
+struct Leaf { worker: Wrong }
+fn chain_unknown(obj: &Outer, job: &Job){ obj.job.worker.hit(); }",
         )],
         &[],
     );

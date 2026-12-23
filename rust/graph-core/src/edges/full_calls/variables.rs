@@ -166,7 +166,7 @@ impl Variables {
         }
         if from.language == "Java" {
             let mut annotations = Annotations::default();
-            for c in re!(r"(?m)^\s*(?:final\s+)?([A-Z]\w*(?:\.[A-Z]\w*)*(?:<[^<>;={}]*>)?(?:\[\])?)\s+([a-z_$][\w$]*)\s*[=;]").captures_iter(block){
+            for c in re!(r"(?m)(?:^|[;{}])\s*(?:final\s+)?([A-Z]\w*(?:\.[A-Z]\w*)*(?:<[^<>;={}]*>)?(?:\[\])?)\s+([a-z_$][\w$]*)\s*[=;]").captures_iter(block){
                 annotations.record(&c[2], c[1].trim_end_matches("[]"));
             }
             for (name, ty) in annotations.finish() {
