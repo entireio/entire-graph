@@ -280,6 +280,9 @@ impl<'a> Scope<'a> {
                 5
             } else if !r.parent
                 && !container.is_empty()
+                // Unnamed GDScript classes use the file stem, which is not
+                // unique across directories.
+                && (lang != "GDScript" || same)
                 && key(lang, container) == key(lang, caller_owner)
             {
                 5
@@ -755,6 +758,24 @@ mod tests {
             .collect();
         assert_eq!(names, [("setf price", 3), ("setf quantity", 4), ("run", 5)]);
         assert!(edges("Common Lisp", &[("sample.lisp", source)]).is_empty());
+    }
+
+    #[test]
+    fn gdscript_same_stem_does_not_make_another_files_methods_local() {
+        let rows = edges(
+            "GDScript",
+            &[
+                (
+                    "a/state.gd",
+                    "func helper(): pass\nfunc run(): helper()\nfunc missing(): remote()",
+                ),
+                ("b/state.gd", "func helper(): pass\nfunc remote(): pass"),
+            ],
+        );
+        assert_eq!(
+            rows,
+            [("state.run".into(), "CALLS".into(), "state.helper".into())]
+        );
     }
 
     #[test]

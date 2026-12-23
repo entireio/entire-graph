@@ -140,6 +140,8 @@ func TestScriptSharedExtensions(t *testing.T) {
 	for _, tc := range []struct{ path, src, lang string }{
 		{"a.cl", "__kernel void add(int n) { for (int i = 0; i < n; i++) { char c = ';'; } }\n", ""},
 		{"b.resource", "<resources><item>Title</item></resources>\n", ""},
+		{"long.resource", "<resources>" + strings.Repeat("x", 6000) + "</resources>\n", ""},
+		{"long.cl", "__kernel void add() { /*" + strings.Repeat("x", 6000) + "*/ }\n", ""},
 		{"c.CL", "; package source\r\n(defun read-count () 2)\r\n", "Common Lisp"},
 		{"d.resource", "*** Keywords ***\r\nRead Count\r\n    No Operation\r\n", "Robot Framework"},
 	} {

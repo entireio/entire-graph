@@ -284,6 +284,10 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		result.source = content
 	}
 	if looksMinified(content) {
+		// Skipped files bypass content classification in the Rust companion.
+		if forRust && !scriptContentMatches(path, language, content) {
+			return providerFileResult{index: index, path: path}
+		}
 		result.language = language
 		result.file = &file
 		result.failures = append(result.failures, PartialFailure{
