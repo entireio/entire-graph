@@ -220,7 +220,7 @@ impl<'a> Declarations<'a> {
                 .into_iter()
                 .flatten()
             {
-                for c in re!(r"@(?:param|var)\s+\??\\?(?:\w+\\)*([A-Z]\w*)(?:\|null)?\s+\$(\w+)")
+                for c in re!(r"@(?:param|var)\s+\??(\\?(?:\w+\\)*[A-Z]\w*)(?:\|null)?\s+\$(\w+)")
                     .captures_iter(doc)
                 {
                     self.params

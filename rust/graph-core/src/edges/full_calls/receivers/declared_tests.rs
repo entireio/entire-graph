@@ -496,6 +496,64 @@ class Job : Parent {
 }
 
 #[test]
+fn php_docblock_receivers_keep_qualified_type_names() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "good.php",
+                r"<?php namespace Good; class Client { function hit(){} }",
+            ),
+            (
+                "relative.php",
+                r"<?php namespace Jobs\Nested; class Client { function hit(){} }",
+            ),
+            (
+                "bad.php",
+                r"<?php namespace Bad; class Client { function hit(){} }",
+            ),
+            (
+                "jobs.php",
+                r"<?php namespace Jobs;
+use Bad\Client;
+use Good as Vendor;
+use Good\Client as Alias;
+/** @param \Good\Client $item */
+function absolute($item) { $item->hit(); }
+/** @param ?Nested\Client $item */
+function relative($item) { $item->hit(); }
+/** @param Alias $item */
+function aliasType($item) { $item->hit(); }
+/** @param \Missing\Client $item */
+function missing($item) { $item->hit(); }
+function local() {
+    /** @var \Good\Client|null $item */
+    $item = make();
+    $item->hit();
+}
+function prefix() {
+    /** @var Vendor\Client $item */
+    $item = make();
+    $item->hit();
+}
+function unknown() {
+    /** @var Missing\Client $item */
+    $item = make();
+    $item->hit();
+}",
+            ),
+        ],
+        &[
+            ("absolute", "good.php"),
+            ("aliasType", "good.php"),
+            ("local", "good.php"),
+            ("prefix", "good.php"),
+            ("relative", "relative.php"),
+        ],
+    );
+}
+
+#[test]
 fn php_comments_attach_only_to_their_own_declarations() {
     check(
         "PHP",
