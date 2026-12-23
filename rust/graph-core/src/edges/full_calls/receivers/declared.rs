@@ -376,8 +376,23 @@ impl<'a> Calls<'a> {
             _ => {}
         }
         if (js(lang) || lang == "Python") && !self.bindings.is_empty() {
+            // Untyped parameters and local bindings have no inferred type,
+            // but still take precedence over an imported singleton.
+            let mut shadowed = HashSet::new();
+            if let Some((_, rest)) = from.signature.split_once('(') {
+                let args = rest.split_once(')').map_or(rest, |(args, _)| args);
+                for c in re!(r"(?:^|,)\s*(?:\.\.\.|\*{1,2})?([\w$]+)").captures_iter(args) {
+                    shadowed.insert(c.get(1).unwrap().as_str());
+                }
+            }
+            if js(lang) {
+                for c in re!(r"\b(?:const|let|var|class|function)\s+([\w$]+)").captures_iter(block)
+                {
+                    shadowed.insert(c.get(1).unwrap().as_str());
+                }
+            }
             for c in re!(r"\b([\w$]+)\s*\.\s*([\w$]+)\s*\(").captures_iter(block) {
-                if vars.methods.contains_key(&c[1]) {
+                if vars.methods.contains_key(&c[1]) || shadowed.contains(&c[1]) {
                     continue;
                 }
                 let Some((ty, path)) = self.singleton(idx, &c[1]) else {

@@ -350,6 +350,8 @@ export const singleton = new Worker();
                 r#"
 import {singleton} from './api';
 function run(){ singleton.hit(); }
+function unknown(singleton){ singleton.hit(); }
+function local_unknown(){ const singleton = something(); singleton.hit(); }
 class Job {
  hit(){}
  inside(){ const that = this; that.hit(); }
