@@ -225,28 +225,32 @@ fn component_tag<'a>(
 fn block_markup<'a>(
     text: &'a str,
     mut pos: usize,
-    end: usize,
     visit: &mut impl FnMut(usize, Site<'a>),
-) {
+) -> usize {
+    // Count braces and visit markup together. Searching for the closing
+    // brace in a separate C# pass would treat URLs in HTML as comments.
+    let mut saved = Vec::new();
     let mut markup = 0usize;
     let mut boundary = true;
-    while let Some(next) = text[pos..end].find(['<', '\'', '"', '/', '@', ';', '{', '}']) {
+    while let Some(next) = text[pos..].find(['<', '\'', '"', '/', '@', ';', '{', '}']) {
         let preceding = text[pos..pos + next].trim_end();
         if !preceding.is_empty() {
             boundary = preceding.ends_with(':');
         }
         pos += next;
-        let tail = &text[pos..end];
+        let tail = &text[pos..];
         if tail.starts_with("<!--") {
-            pos = vue::comment(&text[..end], pos);
+            pos = vue::comment(text, pos);
             continue;
         }
-        if let Some(n) = trivia(tail) {
-            if !tail.starts_with('/') && !tail.starts_with("@*") {
-                boundary = false;
+        if markup == 0 || tail.starts_with("@*") {
+            if let Some(n) = trivia(tail) {
+                if !tail.starts_with('/') && !tail.starts_with("@*") {
+                    boundary = false;
+                }
+                pos += n;
+                continue;
             }
-            pos += n;
-            continue;
         }
         if tail.starts_with("</") && markup > 0 {
             markup -= 1;
@@ -254,25 +258,58 @@ fn block_markup<'a>(
             boundary = true;
             continue;
         }
-        if tail.starts_with('@') && markup > 0 {
-            pos += implicit_expression(tail);
+        if tail.starts_with('<') && (markup > 0 || boundary) {
+            if let Some((next, opens)) = component_tag(text, pos, visit) {
+                if opens {
+                    markup += 1;
+                }
+                pos = next;
+                boundary = true;
+                continue;
+            }
+        }
+        if markup > 0 {
+            if tail.starts_with("@{") {
+                saved.push(markup);
+                markup = 0;
+                boundary = true;
+                pos += 2;
+            } else if tail.starts_with("@(") {
+                pos = (block_end(text, pos + 2) + 1).min(text.len());
+            } else if let Some(header) = control_header(tail) {
+                pos = (block_end(text, pos + header) + 1).min(text.len());
+                let rest = text[pos..].trim_start();
+                if rest.starts_with('{') {
+                    saved.push(markup);
+                    markup = 0;
+                    boundary = true;
+                    pos = text.len() - rest.len() + 1;
+                }
+            } else if tail.starts_with('@') {
+                pos += implicit_expression(tail);
+            } else {
+                pos += 1;
+            }
             continue;
         }
-        if tail.starts_with('<') {
-            if markup > 0 || boundary {
-                if let Some((next, opens)) = component_tag(&text[..end], pos, visit) {
-                    if opens {
-                        markup += 1;
-                    }
-                    pos = next;
-                    boundary = true;
-                    continue;
-                }
-            }
+        if tail.starts_with('{') {
+            saved.push(0);
+        } else if tail.starts_with('}') {
+            let Some(previous) = saved.pop() else {
+                return pos + 1;
+            };
+            markup = previous;
         }
         boundary = tail.starts_with([';', '{', '}']);
         pos += 1;
     }
+    text.len()
+}
+
+fn control_header(s: &str) -> Option<usize> {
+    re!(r"^@(?:if|for|foreach|while|switch|lock|using)\s*\(")
+        .find(s)
+        .map(|m| m.end())
 }
 
 // Foreach variables are visible in the body, not in the collection
@@ -304,9 +341,7 @@ fn control<'a>(text: &'a str, mut pos: usize, visit: &mut impl FnMut(usize, Site
             return pos;
         }
         let start = text.len() - rest.len() + 1;
-        let end = block_end(text, start);
-        block_markup(text, start, end, visit);
-        pos = (end + 1).min(text.len());
+        pos = block_markup(text, start, visit);
         let Some(next) = re!(r"^\s*else\b(?:\s+if\s*\()?").find(&text[pos..]) else {
             return pos;
         };
@@ -336,17 +371,13 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
             pos = component_tag(text, pos, &mut visit).map_or(pos + 1, |(next, _)| next);
         } else if let Some(rest) = s.strip_prefix("@*") {
             pos += 2 + after(rest, "*@");
-        } else if let Some(header) =
-            re!(r"^@(?:if|for|foreach|while|switch|lock|using)\s*\(").find(s)
-        {
-            let end = block_end(text, pos + header.end());
+        } else if let Some(header) = control_header(s) {
+            let end = block_end(text, pos + header);
             pos = control(text, (end + 1).min(text.len()), &mut visit);
-        } else if s.starts_with("@(") || s.starts_with("@{") {
-            let end = block_end(text, pos + 2);
-            if s.starts_with("@{") {
-                block_markup(text, pos + 2, end, &mut visit);
-            }
-            pos = (end + 1).min(text.len());
+        } else if s.starts_with("@{") {
+            pos = block_markup(text, pos + 2, &mut visit);
+        } else if s.starts_with("@(") {
+            pos = (block_end(text, pos + 2) + 1).min(text.len());
         } else if let Some(open) = re!(r"^@(?:code|functions)\s*\{").find(s) {
             let start = pos + open.end();
             let end = block_end(text, start);

@@ -478,6 +478,29 @@ mod tests {
     }
 
     #[test]
+    fn razor_markup_text_is_not_csharp_trivia() {
+        let (inv, edges) = snapshot(&[
+            (
+                "Page.razor",
+                "Razor",
+                r#"@if (show) { <p>See http://x.io</p> <Card /> }
+@{ <div>"unmatched quote /* } <Other /> @if (show) { var x="<Ghost />"; <Nested /> }</div> }
+<After />"#,
+            ),
+            ("Card.razor", "Razor", ""),
+            ("Other.razor", "Razor", ""),
+            ("Nested.razor", "Razor", ""),
+            ("After.razor", "Razor", ""),
+            ("Ghost.razor", "Razor", ""),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert_eq!(edges.len(), 4, "{edges:?}");
+        for (edge, file) in edges.iter().zip(&inv.files[1..]) {
+            assert_eq!(edge.to_id, file.symbols[0].id);
+        }
+    }
+
+    #[test]
     fn razor_controls_exclude_literals_and_end_loop_bindings() {
         let (inv, edges) = snapshot(&[
             (
