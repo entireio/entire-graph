@@ -106,3 +106,26 @@ func TestComponentCapabilitiesRequireRustCompanion(t *testing.T) {
 		}
 	}
 }
+
+// Extending component import resolution must not change ordinary scripts or Vue.
+func TestRustLegacyScriptImportParity(t *testing.T) {
+	if !slices.Contains(overlayEngines(), "rust") {
+		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to compare providers")
+	}
+	repo := t.TempDir()
+	writeFile(t, repo, "api.ts", "export default function Program() {}\nexport function execute() {}\n")
+	writeFile(t, repo, "more.ts", "export function additional() {}\n")
+	const script = "import Program, { execute as run } from './api'\n" +
+		"import './api'; import { additional as start } from './more'\n" +
+		"import * as tools from './api'\n" +
+		"import { execute as normal } from './api'\n" +
+		"function launch() { run(); start(); normal(); tools.execute() }\n"
+	writeFile(t, repo, "Plain.js", script)
+	writeFile(t, repo, "Typed.ts", script)
+	writeFile(t, repo, "View.vue", "<script setup lang='ts'>\n"+script+"</script>")
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			assertRustSnapshotParity(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		})
+	}
+}

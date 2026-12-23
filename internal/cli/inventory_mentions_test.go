@@ -189,3 +189,35 @@ func TestInventoryMentionUnsupportedVueScript(t *testing.T) {
 		t.Fatalf("unsupported script: %+v", warning)
 	}
 }
+
+func TestInventoryMentionSemanticComponentTemplates(t *testing.T) {
+	snapshot := sem.ProviderSnapshot{
+		Header: sem.SnapshotHeader{Commit: "committed", LanguageTiers: map[string]string{
+			"Svelte": "semantic", "Astro": "semantic", "HTML": "inventory-only",
+		}},
+		Files: []sem.FileRecord{
+			{Path: "Only.svelte", Language: "Svelte"},
+			{Path: "Only.astro", Language: "Astro"},
+			{Path: "Both.svelte", Language: "Svelte"},
+			{Path: "Both.astro", Language: "Astro"},
+			{Path: "Other.html", Language: "HTML"},
+		},
+	}
+	sources := map[string]string{
+		"Only.svelte": "<script module>render()</script><script lang='ts'>render()</script><p/>",
+		"Only.astro":  "---\r\nrender()\r\n---\r\n<p/>",
+		"Both.svelte": "<script>render()</script><p>{render()}</p>",
+		"Both.astro":  "---\nrender()\n---\n<div>{render()}</div>",
+		"Other.html":  "<div onclick='render()'/>",
+	}
+	read := func(path string) ([]string, bool) { return strings.Split(sources[path], "\n"), true }
+	focus := neighborEndpoint{Name: "render", Language: "TypeScript"}
+	warning, ok := inventoryMentionDisclosure(snapshot, focus, read)
+	if !ok || warning.Detail != "files: Both.astro, Both.svelte, Other.html" || !strings.Contains(warning.EffectOnCompleteness, "3 files (Astro template, HTML, Svelte template) mention render, but calls written there are not in the graph") {
+		t.Fatalf("mixed mentions: %+v", warning)
+	}
+	snapshot.Files = snapshot.Files[:2]
+	if warning, found := inventoryMentionDisclosure(snapshot, focus, read); found {
+		t.Fatalf("script-only mentions: %+v", warning)
+	}
+}

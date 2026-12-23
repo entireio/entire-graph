@@ -369,37 +369,43 @@ fn scan_with_options<'a>(
     };
     let mut import_lines = HashMap::new();
     if js(&f.language) {
-        // Bind default and named imports together, including mixed declarations.
-        // Track source lines in a single forward pass over the script mask.
+        // Keep the existing JS/TS/Vue contract: only line-leading plain
+        // default or named imports bind here, and the line scanner below
+        // still owns their file-level import edges. Svelte and Astro also
+        // support mixed imports and multiple statements on one line.
+        let component = matches!(f.language.as_str(), "Svelte" | "Astro");
         let mut line = 1;
         let mut offset = 0;
         let imports = re!(r#"(?mx)
-            (?:^|;)[\x20\t]*(import)\s+(?:type\s+)?
+            (?:(?P<after>;)[\x20\t]*|^\s*)(?P<keyword>import)\s+(?:type\s+)?
             (?:
-                (?:([A-Za-z_$][\w$]*)\s*,?\s*)?
-                (?:\{([^}]+)\}|\*\s+as\s+[\w$]+)?
+                (?:(?P<default>[A-Za-z_$][A-Za-z0-9_$]*)\s*(?P<comma>,)?\s*)?
+                (?:\{(?P<named>[^}]+)\}|\*\s+as\s+[\w$]+)?
                 \s*from\s+
             )?
-            ['"]([^'"]+)['"]
+            ['"](?P<module>[^'"]+)['"]
         "#);
         for c in imports.captures_iter(content) {
-            let start = c.get(1).unwrap().start();
-            line += content[offset..start]
-                .bytes()
-                .filter(|&b| b == b'\n')
-                .count();
-            offset = start;
-            let module = c.get(4).unwrap().as_str();
-            // JS, TS and Vue share the Go wire contract (file-only evidence).
-            // New Rust-only component languages can carry import line numbers.
-            if matches!(f.language.as_str(), "Svelte" | "Astro") {
+            let module = c.name("module").unwrap().as_str();
+            let default = c.name("default");
+            let named = c.name("named");
+            if component {
+                let start = c.name("keyword").unwrap().start();
+                line += content[offset..start]
+                    .bytes()
+                    .filter(|&b| b == b'\n')
+                    .count();
+                offset = start;
                 import_lines.entry(module).or_insert(line);
+                specs.insert(module.to_owned());
+            } else if c.name("after").is_some() || c.name("comma").is_some() {
+                continue;
             }
-            specs.insert(module.to_owned());
-            if let Some(default) = c.get(2) {
+            if let Some(default) = default {
                 bind_member(default.as_str(), module, Some("default"), false);
             }
-            if let Some(named) = c.get(3) {
+            if let Some(named) = named {
+                specs.insert(module.to_owned());
                 for item in named.as_str().split(',') {
                     let (member, local) = names(item);
                     bind_member(
@@ -687,7 +693,7 @@ fn scan_with_options<'a>(
 mod tests {
     use super::*;
     #[test]
-    fn mixed_imports_bind_the_same_names_across_script_languages() {
+    fn mixed_imports_preserve_the_existing_js_contract() {
         let inv = Inventory {
             files: vec![File {
                 path: "lib.ts".into(),
@@ -717,16 +723,26 @@ mod tests {
                 &mut |r| edges.push(r),
             );
             assert_eq!(edges.len(), 1);
+            let component = matches!(language, "Astro" | "Svelte");
+            let bindings = if component {
+                bindings
+            } else {
+                assert!(bindings.is_empty(), "mixed binding drift for {language}");
+                scan(
+                    &file,
+                    "import Panel from './lib'\nimport {run as execute} from './lib'",
+                    &modules,
+                    &mut |_| {},
+                )
+            };
             for (local, member) in [("Panel", "default"), ("execute", "run")] {
                 assert!(bindings[local].resolved.contains("lib.ts"));
                 assert_eq!(bindings[local].js_member.as_deref(), Some(member));
             }
-            let line = if matches!(language, "Svelte" | "Astro") {
-                2
-            } else {
-                0
-            };
-            assert_eq!(edges[0].evidence[0].start_line, line);
+            assert_eq!(
+                edges[0].evidence[0].start_line,
+                if component { 2 } else { 0 }
+            );
         }
     }
 

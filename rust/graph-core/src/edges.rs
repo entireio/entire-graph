@@ -162,8 +162,8 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     resolve_masked(inv, emit, &HashMap::new(), &HashSet::new());
 }
 
-pub fn resolve_masked(
-    inv: &Inventory,
+pub fn resolve_masked<'inv>(
+    inv: &'inv Inventory,
     emit: &mut dyn FnMut(Relation),
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
@@ -179,16 +179,22 @@ pub fn resolve_masked(
     });
     let c = inv.full.then(|| full_c::Index::new(inv));
     let mut failures = Vec::new();
-    use crate::syntax::js_scopes::Scan;
+    use crate::syntax::js_scopes::{ComponentScript, Scan};
     // Reopened namespaces need a workspace-wide index before the first
     // file emits calls. Keep their imports until that file's turn so its
     // namespace and store bindings share one scope walk, even on timeout.
     let mut prepare = |f: &File,
                        source: &str,
                        namespace: bool,
-                       refs: Option<&mut crate::syntax::js_scopes::VueScript>,
+                       outer: Option<imports::Bindings<'inv>>,
+                       script: Option<ComponentScript<'_>>,
                        output: &mut dyn FnMut(Relation)| {
-        let bindings = imports::scan(f, source, &modules, output);
+        let mut bindings = imports::scan(f, source, &modules, output);
+        if let Some(outer) = outer {
+            for (local, binding) in outer {
+                bindings.entry(local).or_insert(binding);
+            }
+        }
         let mut stores = vue.store_imports(f, &bindings);
         let mut tests = (inv.full
             && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
@@ -216,7 +222,7 @@ pub fn resolve_masked(
                 &mut failures,
                 track,
                 tests.as_mut(),
-                refs,
+                script,
             )
         } else {
             None
@@ -240,7 +246,10 @@ pub fn resolve_masked(
             f,
             &String::from_utf8_lossy(&f.content),
             true,
-            vue_scripts.get_mut(f.path.as_str()),
+            None,
+            vue_scripts
+                .get_mut(f.path.as_str())
+                .map(ComponentScript::Vue),
             &mut |r| imports.push(r),
         );
         if let Some(scan) = scan {
@@ -286,6 +295,8 @@ pub fn resolve_masked(
             .chain(split.then_some(false))
             .map(move |module| (i, file, module))
     });
+    let mut module_bindings = None;
+    let mut template_imports = Vec::new();
     for (index_file, original, module) in files {
         if index_file > 0 && (original.svelte_module.is_none() || module) {
             pending.flush(index_file - 1, emit);
@@ -299,21 +310,34 @@ pub fn resolve_masked(
             .map(|range| crate::fallback::components::scope(original, range, module));
         let f = scope.as_ref().unwrap_or(original);
         let source = String::from_utf8_lossy(&f.content);
-        let (bindings, mut stores, tests) = if let Some((bindings, stores, tests, imports)) =
-            prepared.remove(f.path.as_str())
-        {
-            imports.into_iter().for_each(&mut *emit);
-            (bindings, stores, tests)
-        } else {
-            if scope.is_some() {
-                js_scans.remove(original.path.as_str());
-            }
-            let (bindings, stores, tests, scan) = prepare(f, &source, scope.is_some(), None, emit);
-            if let Some(scan) = scan {
-                js_scans.insert(original.path.as_str(), scan);
-            }
-            (bindings, stores, tests)
-        };
+        let (bindings, mut stores, tests) =
+            if let Some((bindings, stores, tests, imports)) = prepared.remove(f.path.as_str()) {
+                imports.into_iter().for_each(&mut *emit);
+                (bindings, stores, tests)
+            } else {
+                if scope.is_some() {
+                    js_scans.remove(original.path.as_str());
+                }
+                let (bindings, stores, tests, scan) = prepare(
+                    f,
+                    &source,
+                    scope.is_some(),
+                    module_bindings.take(),
+                    scope.as_ref().map(|_| {
+                        if module {
+                            template_imports.clear();
+                            ComponentScript::SvelteModule(&mut template_imports)
+                        } else {
+                            ComponentScript::SvelteInstance(&template_imports)
+                        }
+                    }),
+                    emit,
+                );
+                if let Some(scan) = scan {
+                    js_scans.insert(original.path.as_str(), scan);
+                }
+                (bindings, stores, tests)
+            };
         let store = vue.bindings(f);
         if f.language == "F#" {
             fsharp.scan(f, &source, index_file, &mut pending, emit);
@@ -599,6 +623,11 @@ pub fn resolve_masked(
             signature::extensions(f, &global, emit);
         }
         renders.flush(downstream);
+        if module {
+            // The paired instance is next in the same file. Its own
+            // declarations and imports take precedence over this outer scope.
+            module_bindings = Some(bindings);
+        }
     }
     if let Some(last) = inv.files.len().checked_sub(1) {
         pending.flush(last, emit);

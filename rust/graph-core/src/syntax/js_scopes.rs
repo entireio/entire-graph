@@ -82,6 +82,14 @@ fn scope_truncated(file: &File) -> Option<bool> {
     Some(false)
 }
 
+type RuntimeImports = Vec<(String, String, String)>;
+
+pub(crate) enum ComponentScript<'a> {
+    Vue(&'a mut VueScript),
+    SvelteModule(&'a mut RuntimeImports),
+    SvelteInstance(&'a RuntimeImports),
+}
+
 #[derive(Default)]
 pub(crate) struct VueScript {
     pub refs: Vec<RefCall>,
@@ -1069,10 +1077,14 @@ impl Scan {
         failures: &mut Vec<crate::model::Diagnostic>,
         mut stores: Option<&mut stores::Stores>,
         mut specs: Option<&mut specs::Specs>,
-        mut vue: Option<&mut VueScript>,
+        script: Option<ComponentScript<'_>>,
     ) -> Option<Self> {
         let src = &file.content;
-        let jsx = Self::is_jsx(file) || !file.template_tags.is_empty();
+        let (mut vue, svelte) = match script {
+            Some(ComponentScript::Vue(vue)) => (Some(vue), None),
+            other => (None, other),
+        };
+        let jsx = Self::is_jsx(file) || !file.template_tags.is_empty() || svelte.is_some();
         let Some(tree) = Self::parse_tree(file, budget.map(|(micros, _)| *micros)) else {
             let duration = budget.map_or("5s", |(_, label)| label.as_str());
             let mut d = super::diagnostic(
@@ -1129,7 +1141,7 @@ impl Scan {
             template_refs,
             calls,
             bare,
-            imports,
+            mut imports,
             methods,
             signatures,
             mut renders,
@@ -1143,6 +1155,25 @@ impl Scan {
             jsx,
             collisions,
         );
+        // The instance owns the template. Only inherit unambiguous runtime
+        // imports from the module, behind instance declarations and imports.
+        match svelte {
+            Some(ComponentScript::SvelteModule(outer)) => {
+                for (&local, values) in &imports {
+                    if let &[(source, member)] = values.as_slice() {
+                        outer.push((local.to_owned(), source.to_owned(), member.to_owned()));
+                    }
+                }
+            }
+            Some(ComponentScript::SvelteInstance(outer)) => {
+                for (local, source, member) in outer {
+                    imports
+                        .entry(local.as_str())
+                        .or_insert_with(|| vec![(source.as_str(), member.as_str())]);
+                }
+            }
+            _ => {}
+        }
         renders.extend(
             file.template_tags
                 .iter()

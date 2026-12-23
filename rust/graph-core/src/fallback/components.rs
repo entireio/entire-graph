@@ -1,7 +1,6 @@
 //! Svelte and Astro separate executable scripts from markup. Keep every byte
 //! offset stable so the JS parser and relation pass share source locations.
 use super::{vue, *};
-use crate::edges::routes::delimiter;
 use std::ops::Range;
 
 #[derive(Default)]
@@ -118,6 +117,97 @@ fn void_element(name: &str) -> bool {
     )
 }
 
+// A template expression may contain delimiters inside JS strings, comments or
+// regular expressions. Only opening tags in Astro expressions are render sites.
+// Never pass the surrounding expression to the script call scanner.
+fn template_end(src: &str, separator: u8, mut tag: impl FnMut(usize, &str)) -> Option<usize> {
+    let bytes = src.as_bytes();
+    let (mut i, mut depth, mut operand) = (0, 0usize, true);
+    while i < bytes.len() {
+        let b = bytes[i];
+        let js = separator == b'}' || depth > 0;
+        if depth == 0 && b == separator {
+            return Some(i);
+        }
+        match b {
+            b'/' if js && bytes.get(i + 1) == Some(&b'/') => {
+                i += bytes[i..].iter().position(|&b| b == b'\n')?;
+                continue;
+            }
+            b'/' if js && bytes.get(i + 1) == Some(&b'*') => {
+                i += 4 + bytes[i + 2..].windows(2).position(|s| s == b"*/")?;
+                continue;
+            }
+            b'/' if js && operand && bytes.get(i.wrapping_sub(1)) != Some(&b'<') => {
+                let mut class = false;
+                i += 1;
+                loop {
+                    match *bytes.get(i)? {
+                        b'\\' => i += 1,
+                        b'[' => class = true,
+                        b']' => class = false,
+                        b'/' if !class => break,
+                        b'\r' | b'\n' => return None,
+                        _ => (),
+                    }
+                    i += 1;
+                }
+                operand = false;
+            }
+            b'\'' | b'"' | 96 => {
+                i += 1;
+                while *bytes.get(i)? != b {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                operand = false;
+            }
+            b'{' | b'(' | b'[' => {
+                depth += 1;
+                operand = true;
+            }
+            b'}' | b')' | b']' => {
+                depth = depth.saturating_sub(1);
+                operand = false;
+            }
+            b'<' if js && operand => {
+                if let Some(m) = re!(r"^<([A-Z][\w$.]*)(?:[\s/>])").captures(&src[i..]) {
+                    tag(i, &m[1]);
+                }
+                operand = true;
+            }
+            b if b.is_ascii_whitespace() => (),
+            _ => operand = !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'$' | b'.'),
+        }
+        i += 1;
+    }
+    None
+}
+
+// An omitted HTML end tag before a script must not leave the component
+// permanently nested. Keep explicit parents such as svelte:head on the stack.
+fn optional_end(name: &str) -> bool {
+    matches!(
+        name,
+        "p" | "li"
+            | "dt"
+            | "dd"
+            | "rt"
+            | "rp"
+            | "option"
+            | "optgroup"
+            | "thead"
+            | "tbody"
+            | "tfoot"
+            | "tr"
+            | "td"
+            | "th"
+            | "colgroup"
+    )
+}
+
 // A front matter fence occupies its own line. A later horizontal rule in
 // markup must never begin a script.
 fn front_matter(text: &str, view: &mut View) -> usize {
@@ -155,7 +245,15 @@ pub(crate) fn view(file: &File) -> View {
         front_matter(&text, &mut v)
     };
     let (mut line, mut counted) = (1, 0);
-    let mut depth = 0usize;
+    let mut parents = Vec::new();
+    let mut add_tag = |pos: usize, name: &str| {
+        line += text.as_bytes()[counted..pos]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count();
+        counted = pos;
+        v.tags.push((pos, line, name.into()));
+    };
     while let Some(i) = text[pos..].find(['<', '{']) {
         pos += i;
         let rest = &text[pos..];
@@ -164,15 +262,25 @@ pub(crate) fn view(file: &File) -> View {
             continue;
         }
         if rest.starts_with('{') {
-            let Some(end) = delimiter(&rest[1..], '}') else {
+            // A closing Svelte control block starts with a slash but is not a regex.
+            let closing = svelte && re!(r"^\{/(?:if|each|await|key|snippet)\s*\}").is_match(rest);
+            let end = if closing {
+                parents.pop();
+                rest[1..].find('}')
+            } else {
+                if svelte && rest.starts_with("{#") {
+                    parents.push("#");
+                }
+                template_end(&rest[1..], b'}', |offset, name| {
+                    if !svelte {
+                        add_tag(pos + 1 + offset, name);
+                    }
+                })
+            };
+            let Some(end) = end else {
                 v.unterminated = svelte;
                 break;
             };
-            if rest.starts_with("{#") {
-                depth += 1;
-            } else if rest.starts_with("{/") {
-                depth = depth.saturating_sub(1);
-            }
             pos += end + 2;
             continue;
         }
@@ -181,7 +289,16 @@ pub(crate) fn view(file: &File) -> View {
                 v.unterminated = svelte;
                 break;
             };
-            depth = depth.saturating_sub(1);
+            let closing = rest[2..end].trim();
+            while parents
+                .last()
+                .is_some_and(|&name| name != closing && optional_end(name))
+            {
+                parents.pop();
+            }
+            if parents.last() == Some(&closing) {
+                parents.pop();
+            }
             pos += end + 1;
             continue;
         }
@@ -190,7 +307,7 @@ pub(crate) fn view(file: &File) -> View {
             continue;
         };
         let attrs = &rest[name.end()..];
-        let Some(stop) = delimiter(attrs, '>') else {
+        let Some(stop) = template_end(attrs, b'>', |_, _| {}) else {
             v.unterminated = svelte;
             break;
         };
@@ -199,7 +316,12 @@ pub(crate) fn view(file: &File) -> View {
         let attrs = &attrs[..stop];
         if vue::raw_text(name) && !attrs.trim_end().ends_with('/') {
             // Inline scripts in Astro are browser code, outside front matter.
-            if svelte && depth == 0 && name == "script" {
+            if svelte && name == "script" {
+                while parents.last().is_some_and(|name| optional_end(name)) {
+                    parents.pop();
+                }
+            }
+            if svelte && parents.is_empty() && name == "script" {
                 let Some(close) = re!(r"</script\s*>").find_at(&text, end) else {
                     v.unterminated = true;
                     break;
@@ -222,16 +344,11 @@ pub(crate) fn view(file: &File) -> View {
             }
             continue;
         }
-        if !attrs.trim_end().ends_with('/') && !void_element(name) {
-            depth += 1;
+        if svelte && !attrs.trim_end().ends_with('/') && !void_element(name) {
+            parents.push(name);
         }
         if name.as_bytes()[0].is_ascii_uppercase() || name.contains('.') {
-            line += text.as_bytes()[counted..pos]
-                .iter()
-                .filter(|&&b| b == b'\n')
-                .count();
-            counted = pos;
-            v.tags.push((pos, line, name.into()));
+            add_tag(pos, name);
         }
         pos = end;
     }
@@ -473,6 +590,117 @@ mod tests {
                     assert_eq!(edge.evidence[0].start_line, line);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn regex_literals_and_optional_end_tags_do_not_hide_component_scripts() {
+        for markup in [
+            r#"<p>{/"/.test(value)}</p>"#,
+            r#"<div class:active={/["}/]/.test(value)}></div>"#,
+            r#"{#if ready}<p>content</p>{/if}"#,
+            "<p>text",
+            "<ul><li>one<li>two</ul>",
+            "<li>item",
+        ] {
+            let page = file(
+                "Page.svelte",
+                "Svelte",
+                &format!("{markup}\n<script>function alive() {{}}</script>"),
+            );
+            let (parsed, _) = parse(&page);
+            assert!(
+                parsed.failures.is_empty(),
+                "{markup}: {:?}",
+                parsed.failures
+            );
+            assert!(
+                parsed
+                    .entities
+                    .iter()
+                    .any(|e| e.name == "alive" && e.start_line == 2),
+                "{markup}"
+            );
+        }
+    }
+
+    #[test]
+    fn astro_expression_renders_exclude_strings_comments_and_expression_calls() {
+        let src = concat!(
+            "---\nimport Card from './Card.astro'\nimport { visible } from './api'\n---\n",
+            "{visible() && <Card />}\n",
+            "{true ? (<Card />) : null}\n",
+            "{\"<Card />\"}\n{/* <Card /> */}\n",
+            "{/\\<Card/.test(name)}"
+        );
+        let mut inv = Inventory {
+            full: true,
+            files: vec![
+                file("Page.astro", "Astro", src),
+                file("Card.astro", "Astro", "<div/>"),
+                file(
+                    "api.ts",
+                    "TypeScript",
+                    "export function visible() {return true}",
+                ),
+            ],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut calls = vec![];
+        crate::edges::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push(r)
+            }
+        });
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(calls[0].to_id.ends_with(":component:Card"));
+        assert_eq!(
+            calls[0]
+                .evidence
+                .iter()
+                .map(|e| e.start_line)
+                .collect::<Vec<_>>(),
+            [5, 6]
+        );
+    }
+
+    #[test]
+    fn instance_can_use_unshadowed_aliases_from_the_module() {
+        let src = concat!(
+            "<script context='module'>\nimport { execute as run } from './api'\nimport Alias from './Card.svelte'\n</script>\n",
+            "<script>\nrun()\nfunction handler() { run() }\n</script>\n<Alias/>"
+        );
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![
+                    file("Page.svelte", "Svelte", src),
+                    file("Card.svelte", "Svelte", "<span/>"),
+                    file("api.ts", "TypeScript", "export function execute() {}"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            let mut calls = vec![];
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r)
+                }
+            });
+            assert_eq!(calls.len(), 3, "{calls:?}");
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|edge| edge.to_id.ends_with(":component:Card"))
+                    .count(),
+                1
+            );
+            assert!(calls
+                .iter()
+                .all(|edge| edge.to_id.ends_with(":component:Card")
+                    || edge.to_id.ends_with("api.ts:function:execute")
+                        && edge.resolution == "import_resolved"));
         }
     }
 

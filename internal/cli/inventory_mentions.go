@@ -12,10 +12,8 @@ import (
 // UNPARSED FILES THAT MENTION THE SYMBOL
 // ======================================
 //
-// The Rust engine parses Svelte and Astro scripts but leaves template
-// expressions unmodelled. Keep those files in the existing bounded mention
-// scan. A text match alone cannot distinguish script from template or prove
-// that a caller is missing. Vue already exposes a template-only view.
+// Inventory-only files and component templates can call into JavaScript or
+// TypeScript. A mention is a bounded text match and cannot prove a call.
 
 // inventoryMentionDisclosureCode is the warning code. Like the value-reference
 // disclosure it is query-scoped, so the completeness banners do not count it.
@@ -42,6 +40,22 @@ const inventoryMentionShown = 5
 
 var jsIdentifierPattern = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 
+// This bounded disclosure searches text only. Exclude complete script ranges
+// from semantic components so resolved script calls do not count as possible
+// template callers. An incomplete or unsupported script stays visible.
+var (
+	svelteScript     = regexp.MustCompile(`(?is)<script(?:\s+(?:[^'"><]|'[^']*'|"[^"]*")*)?>.*?</script\s*>`)
+	astroFrontMatter = regexp.MustCompile(`(?ms)\A\x{FEFF}?---[ \t]*\r?\n.*?^---[ \t]*\r?$`)
+)
+
+func componentMentionText(language string, lines []string) string {
+	source := strings.Join(lines, "\n")
+	if language == "Svelte" {
+		return svelteScript.ReplaceAllString(source, "\n")
+	}
+	return astroFrontMatter.ReplaceAllString(source, "\n")
+}
+
 // inventoryMentionDisclosure returns the warning for focus, and false when no
 // file that could call it outside the graph mentions it.
 func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEndpoint, read lineReader) (sem.ProviderWarning, bool) {
@@ -49,7 +63,6 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 		return sem.ProviderWarning{}, false
 	}
 	var files []sem.FileRecord
-	partialComponent := false
 	for _, file := range snapshot.Files {
 		if file.Language == "Vue" || file.Language == "Svelte" || file.Language == "Astro" || inventoryMentionLanguages[file.Language] && snapshot.Header.LanguageTiers[file.Language] == "inventory-only" {
 			files = append(files, file)
@@ -122,6 +135,9 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 		if file.Language == "Vue" && !unsupportedScripts[file.Path] {
 			label = "Vue template"
 			found = mention.MatchString(sem.VueTemplateBody(strings.Join(lines, "\n")))
+		} else if (file.Language == "Svelte" || file.Language == "Astro") && snapshot.Header.LanguageTiers[file.Language] == "semantic" && !unsupportedScripts[file.Path] {
+			label += " template"
+			found = mention.MatchString(componentMentionText(file.Language, lines))
 		} else {
 			for _, line := range lines {
 				if mention.MatchString(line) {
@@ -131,9 +147,6 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 			}
 		}
 		if found {
-			if (file.Language == "Astro" || file.Language == "Svelte") && snapshot.Header.LanguageTiers[file.Language] == "semantic" {
-				partialComponent = true
-			}
 			hits = append(hits, file.Path)
 			labels[label] = true
 		}
@@ -164,9 +177,6 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 		}
 		effect = fmt.Sprintf("%d file%s (%s) %s %s, but calls written there are not in the graph, so they are missing from its callers and impact",
 			len(hits), pluralSuffix(len(hits)), strings.Join(names, ", "), verb, focus.Name)
-		if partialComponent {
-			effect = fmt.Sprintf("%d file%s (%s) %s %s. Calls in template expressions may be missing from callers and impact.", len(hits), pluralSuffix(len(hits)), strings.Join(names, ", "), verb, focus.Name)
-		}
 	}
 	if skipped > 0 {
 		details = append(details, fmt.Sprintf("skipped %d oversized or unreadable file%s", skipped, pluralSuffix(skipped)))
