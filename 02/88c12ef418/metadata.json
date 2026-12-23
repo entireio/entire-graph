@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "0288c12ef418",
+  "strategy": "manual-commit",
+  "branch": "codex/3457-tsconfig-resolution",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/rust_tsconfig_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/02/88c12ef418/0/metadata.json",
+      "transcript": "/02/88c12ef418/0/full.jsonl",
+      "compact_transcript": "/02/88c12ef418/0/transcript.jsonl",
+      "content_hash": "/02/88c12ef418/0/content_hash.txt",
+      "prompt": "/02/88c12ef418/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 161,
+    "cache_creation_tokens": 170237,
+    "cache_read_tokens": 8398076,
+    "output_tokens": 54702,
+    "api_call_count": 81
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "a033c17c4a56a2cb2c410295a87342211d2c392e"
+  ]
+}
