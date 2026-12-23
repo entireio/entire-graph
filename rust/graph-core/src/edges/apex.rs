@@ -2,29 +2,7 @@
 //! Resolve only explicit receivers and members of the current class. A unique
 //! method name elsewhere in the project is not evidence of a call.
 use super::*;
-use crate::syntax::apex::{declaration_end, tokens, Token};
-
-// Parentheses, array indexing and object literals have paired delimiters.
-// Skip nested commas, including type arguments in Map<Key, Value>.
-fn arity(t: &[Token<'_>], open: usize, declaration: bool) -> usize {
-    let end = t[open].pair;
-    let mut i = open + 1;
-    if i == end {
-        return 0;
-    }
-    let mut count = 1;
-    let mut angles = 0;
-    while i < end {
-        match t[i].text {
-            "<" if declaration || angles > 0 || i >= 2 && t[i - 2].is("new") => angles += 1,
-            ">" if angles > 0 => angles -= 1,
-            "," if angles == 0 => count += 1,
-            _ => {}
-        }
-        i = t[i].pair.max(i) + 1;
-    }
-    count
-}
+use crate::syntax::apex::{arity, declaration_end, tokens, type_start, Token};
 
 fn declaration_arity(s: &Symbol) -> Option<usize> {
     let t = tokens(&s.signature).ok()?;
@@ -64,7 +42,7 @@ fn binding<'a>(t: &[Token<'a>], name: usize, body: usize) -> Option<&'a str> {
     if !t[first].ident() {
         return None;
     }
-    first = Index::type_start(t, first);
+    first = type_start(t, first);
     // A bare assignment after else/do and a DML operand can also follow
     // a statement boundary. These introducers are never type names.
     if [
@@ -513,13 +491,6 @@ impl<'a> Index<'a> {
         }
     }
 
-    fn type_start(tokens: &[Token<'_>], mut start: usize) -> usize {
-        while start >= 2 && tokens[start - 1].is(".") && tokens[start - 2].ident() {
-            start -= 2;
-        }
-        start
-    }
-
     fn constructed_type<'s>(&self, owner: &str, t: &[Token<'s>], open: usize) -> Option<&'s str>
     where
         'a: 's,
@@ -528,7 +499,7 @@ impl<'a> Index<'a> {
         if !t[last].ident() {
             return None;
         }
-        let keyword = Self::type_start(t, last).checked_sub(1)?;
+        let keyword = type_start(t, last).checked_sub(1)?;
         t[keyword].is("new").then(|| self.type_at(owner, t, last))
     }
 
@@ -538,7 +509,7 @@ impl<'a> Index<'a> {
     where
         'a: 's,
     {
-        let start = Self::type_start(tokens, last);
+        let start = type_start(tokens, last);
         let target = if start == last {
             self.types.find(owner, tokens[last].text)
         } else {
@@ -1307,6 +1278,60 @@ mod tests {
                 ("IMPLEMENTS".into(), "external:type:Missing.Contract".into())
             ]
         );
+    }
+
+    #[test]
+    fn overloads_distinguish_type_arguments_from_comparisons() {
+        let source = b"class C {
+            void accept(Type t) {}
+            void accept(Type t, Integer n) {}
+            void check(Boolean a) {}
+            void check(Boolean a, Boolean b) {}
+            void collect(Map<String, Integer> values) {}
+            void run(Object item, Integer a, Integer b, Integer c, Integer d) {
+                accept(Map<String, Integer>.class);
+                accept(Map<String, List<Map<Id, Account>>>.CLASS, 1);
+                check(a < b, c > d);
+                check(item instanceof Map<String, List<Account>>);
+                check(a < b, item instanceof Map<String, List<Map<Id, Account>>>);
+                collect(new System.Map<String, Integer>());
+            }
+        }";
+        let mut inv = Inventory::default();
+        inv.files.push(File {
+            path: "C.cls".into(),
+            language: "Apex".into(),
+            content: source.to_vec(),
+            ..Default::default()
+        });
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let file = &inv.files[0];
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(file, &mut |r| {
+                if r.kind == "CALLS" {
+                    let target = file.symbols.iter().find(|s| s.id == r.to_id).unwrap();
+                    for site in r.evidence {
+                        calls.push((site.start_line, target.signature.as_str()));
+                    }
+                }
+            });
+            calls.sort_unstable();
+            assert_eq!(
+                calls,
+                [
+                    (8, "void accept(Type t)"),
+                    (9, "void accept(Type t, Integer n)"),
+                    (10, "void check(Boolean a, Boolean b)"),
+                    (11, "void check(Boolean a)"),
+                    (12, "void check(Boolean a, Boolean b)"),
+                    (13, "void collect(Map<String, Integer> values)"),
+                ],
+                "full={full}"
+            );
+        }
     }
 
     #[test]

@@ -108,27 +108,65 @@ pub(crate) fn tokens(src: &str) -> Result<Vec<Token<'_>>, &'static str> {
     Ok(out)
 }
 
-pub(crate) fn declaration_end(t: &[Token<'_>], mut i: usize) -> (usize, Vec<usize>) {
-    // Only top-level commas divide declarators. A collection literal
-    // after '=' belongs to its initializer, not a property body.
-    let mut assigned = false;
+pub(crate) fn type_start(tokens: &[Token<'_>], mut start: usize) -> usize {
+    while start >= 2 && tokens[start - 1].is(".") && tokens[start - 2].ident() {
+        start -= 2;
+    }
+    start
+}
+
+// A pair of comparison operators can straddle two arguments (a < b, c > d).
+// In expressions, require a type context before discounting enclosed commas.
+fn expression_type_arguments(t: &[Token<'_>], open: usize, close: usize) -> bool {
+    if open == 0 || !t[open - 1].ident() {
+        return false;
+    }
+    let start = type_start(t, open - 1);
+    if start > 0 && (t[start - 1].is("new") || t[start - 1].is("instanceof")) {
+        return true;
+    }
+    let mut after = close + 1;
+    while t
+        .get(after)
+        .is_some_and(|v| v.is("[") && v.pair == after + 1)
+    {
+        after += 2;
+    }
+    t.get(after).is_some_and(|v| v.is(".")) && t.get(after + 1).is_some_and(|v| v.is("class"))
+}
+
+pub(crate) fn arity(t: &[Token<'_>], open: usize, declaration: bool) -> usize {
+    let end = t[open].pair;
+    if open + 1 == end {
+        return 0;
+    }
+    let (_, commas) = comma_list(&t[..end], open + 1, !declaration);
+    commas.len() + 1
+}
+
+pub(crate) fn declaration_end(t: &[Token<'_>], i: usize) -> (usize, Vec<usize>) {
+    comma_list(t, i, false)
+}
+
+// Only top-level commas divide declarators or arguments. A collection
+// literal in an expression belongs to it, not a property body.
+fn comma_list(t: &[Token<'_>], mut i: usize, mut expression: bool) -> (usize, Vec<usize>) {
     let mut angles = Vec::new();
     let mut commas = Vec::new();
     while i < t.len() {
         match t[i].text {
             "}" | ")" | "]" | ";" => break,
-            "{" if !assigned => break,
-            // A '<' may also be a comparison. Keep commas until a
-            // matching '>' confirms a type argument list. An assignment
-            // starts a new initializer and cannot be inside that list.
+            "{" if !expression => break,
             "=" => {
                 angles.clear();
-                assigned = true;
+                expression = true;
             }
-            "<" => angles.push(commas.len()),
+            "<" => angles.push((i, commas.len())),
             ">" => {
-                if let Some(before) = angles.pop() {
-                    commas.truncate(before);
+                if let Some((open, before)) = angles.pop() {
+                    if !expression || expression_type_arguments(t, open, i) {
+                        commas.truncate(before);
+                    }
                 }
             }
             "," => commas.push(i),
