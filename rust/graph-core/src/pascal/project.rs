@@ -355,7 +355,7 @@ impl<'a> Project<'a> {
                     } else {
                         find(&name)
                     }
-                } else if local(&name).is_some() || globals.contains_key(&name) {
+                } else if local(&name).is_some() {
                     None
                 } else {
                     let mut current = scope.as_str();
@@ -364,6 +364,16 @@ impl<'a> Project<'a> {
                             break Some(child);
                         }
                         let Some((parent, _)) = current.rsplit_once('.') else {
+                            // Nested routines and methods take precedence over
+                            // outer bindings. A field or property read must
+                            // not fall through to a same-named unit function.
+                            if fields
+                                .get(owner)
+                                .is_some_and(|vars| vars.contains_key(&name))
+                                || globals.contains_key(&name)
+                            {
+                                break None;
+                            }
                             break find(&name);
                         };
                         current = parent;

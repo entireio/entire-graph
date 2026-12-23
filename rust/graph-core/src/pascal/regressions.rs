@@ -570,3 +570,56 @@ end.";
         ]
     );
 }
+
+#[test]
+fn fields_and_properties_shadow_unit_functions_but_not_nested_routines() {
+    let source = r"unit Counters;
+interface
+uses Metrics;
+function Count: Integer;
+function Total: Integer;
+type
+  TView = class
+    Count, Value: Integer;
+    property Total: Integer read Count;
+    procedure Display;
+    procedure Nested;
+    procedure Refresh;
+  end;
+  TOther = class procedure Display; end;
+var Refresh: Integer;
+implementation
+function Count: Integer; begin Result := 1; end;
+function Total: Integer; begin Result := 2; end;
+procedure TView.Display;
+  procedure Inner; begin WriteLn(Total); end;
+begin
+  WriteLn(cOuNt, Total, Self.Count, Value);
+  WriteLn(Metrics.Value);
+  Refresh;
+  Inner;
+end;
+procedure TView.Refresh; begin end;
+procedure TView.Nested;
+  function Count: Integer; begin Result := 3; end;
+begin WriteLn(Count); end;
+procedure TOther.Display;
+begin WriteLn(Count, Total, Value); end;
+end.";
+    let inv = workspace(&[
+        ("counters.pas", source),
+        ("metrics.pas", "unit Metrics; interface function Value: Integer; implementation function Value: Integer; begin Result := 4; end; end."),
+    ]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("TView.Display".into(), "Value".into()),
+            ("TView.Display".into(), "TView.Refresh".into()),
+            ("TView.Display".into(), "TView.Display.Inner".into()),
+            ("TView.Nested".into(), "TView.Nested.Count".into()),
+            ("TOther.Display".into(), "Count".into()),
+            ("TOther.Display".into(), "Total".into()),
+            ("TOther.Display".into(), "Value".into()),
+        ]
+    );
+}
