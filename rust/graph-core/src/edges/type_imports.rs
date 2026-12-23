@@ -57,6 +57,33 @@ impl Scope {
         self.add_import(raw, false, Some(&name.to_ascii_lowercase()));
     }
 
+    fn php_imports(&mut self, raw: &str) {
+        // A leading kind covers the entire list. Mixed groups may also
+        // qualify individual members with function or const.
+        let kind = re!(r"(?i)^(function|const)\s+");
+        let common = kind.find(raw);
+        let list = common.map_or(raw, |m| &raw[m.end()..]);
+        let (prefix, list) = list
+            .split_once('{')
+            .map_or(("", list), |(prefix, members)| {
+                (prefix.trim_end(), members.trim_end_matches('}'))
+            });
+        for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let member = kind.find(item);
+            let name = member.map_or(item, |m| &item[m.end()..]);
+            let path = format!("{prefix}{name}");
+            if let Some(marker) = common.or(member) {
+                self.specs.push(format!("{}{path}", marker.as_str()));
+            } else if let Some(alias) = re!(r"(?i)^([\w\\]+)\s+as\s+(\w+)$").captures(&path) {
+                self.add_php_import(&alias[1], Some(&alias[2]));
+            } else if !path.contains(char::is_whitespace) {
+                self.add_php_import(&path, None);
+            } else {
+                self.specs.push(path);
+            }
+        }
+    }
+
     // A using is relative to the namespace containing the directive, even
     // when its types are referenced from a more deeply nested scope.
     fn resolve_usings(&mut self, namespaces: &HashSet<String>) {
@@ -86,14 +113,21 @@ impl Scope {
             span: 0..file.content.len() + 1,
             ..Default::default()
         };
-        let text = resolver::masked(&String::from_utf8_lossy(&file.content));
         let php = file.language == "PHP";
+        let source = String::from_utf8_lossy(&file.content);
+        let text = if php {
+            full_calls::php_mask(&source)
+        } else {
+            resolver::masked(&source)
+        };
         if php || file.language == "C#" || extension(&file.path) == "cs" {
             let token = if php {
                 // A relative reference such as "extends namespace\\Item {"
                 // is not a new namespace block. Named declarations start
                 // with an identifier, anonymous blocks have an empty name.
-                re!(r"(?i)\bnamespace\b\s*((?:\w[\w\\]*)?)\s*[;{]|\buse\s+([^;{}()]+);|[{}]")
+                re!(
+                    r"(?i)\bnamespace\b\s*((?:\w[\w\\]*)?)\s*[;{]|\buse\s+([^;{}()]*\\\s*\{[^;{}()]+\}\s*|[^;{}()]+);|[{}]"
+                )
             } else {
                 re!(r"\bnamespace\s+([\w.]+)\s*[;{]|\busing\s+((?:global::)?[\w.]+)\s*;|[{}]")
             };
@@ -127,25 +161,7 @@ impl Scope {
                     if depth == level {
                         let raw = import.as_str().trim();
                         if php {
-                            // A leading function or const applies to every item.
-                            // Retain these dependencies without binding a type.
-                            let kind = re!(r"(?i)^(function|const)\s+").find(raw);
-                            let list = kind.map_or(raw, |m| &raw[m.end()..]);
-                            for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                                if let Some(prefix) = kind {
-                                    scopes[index]
-                                        .specs
-                                        .push(format!("{}{item}", prefix.as_str()));
-                                } else if let Some(alias) =
-                                    re!(r"(?i)^([\w\\]+)\s+as\s+(\w+)$").captures(item)
-                                {
-                                    scopes[index].add_php_import(&alias[1], Some(&alias[2]));
-                                } else if !item.contains(char::is_whitespace) {
-                                    scopes[index].add_php_import(item, None);
-                                } else {
-                                    scopes[index].specs.push(item.to_owned());
-                                }
-                            }
+                            scopes[index].php_imports(raw);
                         } else {
                             scopes[index].specs.push(raw.to_owned());
                         }
@@ -191,7 +207,10 @@ fn swift_target(path: &str) -> Option<&str> {
 }
 
 fn scope_at(scopes: &[Scope], offset: usize) -> &Scope {
-    scopes
+    // Scopes are in source order. Skip later namespaces in one lookup
+    // before checking the enclosing scopes of a nested declaration.
+    let end = scopes.partition_point(|s| s.span.start <= offset);
+    scopes[..end]
         .iter()
         .rev()
         .find(|s| s.span.contains(&offset))
@@ -210,7 +229,7 @@ impl<'a> Index<'a> {
         if file.language != "PHP" {
             return name;
         }
-        match self.php_type(file, from, name) {
+        match self.php_type(file, from.map_or(0, |s| s.source_start_byte), name) {
             Choice::Bound(ty) => &ty.name,
             _ => name.rsplit('\\').next().unwrap(),
         }
@@ -219,17 +238,12 @@ impl<'a> Index<'a> {
     // PHP type names, namespace segments and type aliases ignore ASCII
     // case. Resolve the full path before consulting case-sensitive leaf
     // indexes, so case variants compete even when one is an exact match.
-    pub(super) fn php_type(
-        &self,
-        file: &File,
-        from: Option<&Symbol>,
-        spelling: &str,
-    ) -> Choice<'a> {
+    pub(super) fn php_type(&self, file: &File, at: usize, spelling: &str) -> Choice<'a> {
         use Choice::*;
         let Some(scopes) = self.scopes.get(file.path.as_str()) else {
             return Unconstrained;
         };
-        let scope = scope_at(scopes, from.map_or(0, |s| s.source_start_byte));
+        let scope = scope_at(scopes, at);
         let mut full = spelling
             .trim_start_matches('\\')
             .replace('\\', ".")
@@ -437,7 +451,7 @@ impl<'a> Index<'a> {
                 }
             }
             if lang == "PHP" {
-                match self.php_type(file, from, spelling) {
+                match self.php_type(file, at, spelling) {
                     Bound(ty) => {
                         let mut candidates = candidates;
                         return candidates.find(|s| s.id == ty.id).map_or(Blocked, Bound);

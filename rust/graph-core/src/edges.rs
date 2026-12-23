@@ -360,7 +360,11 @@ pub fn resolve_masked(
         if f.language == "Vue" {
             vue_renders = vue.templates(inv, &modules, f, &bindings, &stores, &vue_scripts, emit);
         }
+        let offsets = std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+            .collect::<Vec<usize>>();
         let calls = Calls {
+            line_starts: &offsets,
             type_imports,
             stores: &stores,
             js: &js_scans,
@@ -387,9 +391,6 @@ pub fn resolve_masked(
             renders.merge(&mut relation);
             downstream(relation)
         };
-        let offsets = std::iter::once(0)
-            .chain(source.match_indices('\n').map(|(i, _)| i + 1))
-            .collect::<Vec<usize>>();
         let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
         let opens = (f.language == "OCaml").then(|| ocaml::opened(&source));
         let mut top = source.as_bytes().to_vec();
@@ -417,7 +418,7 @@ pub fn resolve_masked(
             {
                 continue;
             }
-            let range = if (js(&f.language) || f.language == "Julia")
+            let range = if (js(&f.language) || matches!(f.language.as_str(), "Julia" | "PHP"))
                 && from.source_start_byte < from.source_end_byte
                 && from.source_end_byte <= source.len()
             {
@@ -621,6 +622,7 @@ pub fn resolve_masked(
 }
 
 struct Calls<'a> {
+    line_starts: &'a [usize],
     type_imports: &'a type_imports::Index<'a>,
     stores: &'a crate::syntax::js_scopes::stores::Stores<'a>,
     js: &'a js_calls::Scans<'a>,

@@ -3,7 +3,8 @@ mod dynamic;
 mod extensions;
 mod idioms;
 mod swift;
-pub(super) use dynamic::{php_mask, php_properties};
+pub(in crate::edges) use dynamic::php_mask;
+pub(super) use dynamic::php_properties;
 pub(super) use swift::swift_annotations;
 use variables::{Source, Variables};
 

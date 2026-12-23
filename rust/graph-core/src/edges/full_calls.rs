@@ -9,7 +9,7 @@ pub(super) use hierarchy::has_bases;
 mod python_calls;
 mod receivers;
 mod sql;
-pub(in crate::edges) use receivers::rank;
+pub(in crate::edges) use receivers::{php_mask, rank};
 pub(super) mod variables;
 
 #[derive(Default)]
@@ -150,18 +150,25 @@ impl Calls<'_> {
         for cap in re!(r"(?i)\bnew\s+(\\?[A-Z_]\w*(?:\\[A-Z_]\w*)*)\s*(?:[;,)\]]|\?>|$)")
             .captures_iter(&masked)
         {
-            let spelling = &block[cap.get(1).unwrap().range()];
+            let site = cap.get(1).unwrap();
+            let spelling = &block[site.range()];
             if !spelling.eq_ignore_ascii_case("class") {
-                constructors.insert(spelling);
+                constructors.insert((spelling, site.start()));
             }
         }
-        for name in constructors {
-            let type_imports::Choice::Bound(to) =
-                self.type_imports.php_type(self.source, from, name)
+        // A top-level block covers the whole file. Resolve each occurrence
+        // before deduplicating names shared by multiple namespace blocks.
+        let mut seen = HashSet::new();
+        for (name, site) in constructors {
+            let at = from.map_or(site, |s| s.source_start_byte);
+            let type_imports::Choice::Bound(to) = self.type_imports.php_type(self.source, at, name)
             else {
                 continue;
             };
-            if self.skip_name(from, name, block) || from.is_some_and(|s| s.id == to.id) {
+            if !seen.insert((name, &to.id))
+                || self.skip_name(from, name, block)
+                || from.is_some_and(|s| s.id == to.id)
+            {
                 continue;
             }
             // An unqualified global class in this file needs no import
@@ -199,7 +206,18 @@ impl Calls<'_> {
                 ..Default::default()
             };
             if full {
-                self.call_site(&mut relation, from, name);
+                if let Some(from) = from {
+                    evidence(&mut relation, from, "call_site", name);
+                } else {
+                    let line = self.line_starts.partition_point(|&start| start <= site);
+                    relation.evidence.push(Evidence::new(
+                        "top_level_call_site",
+                        &self.source.path,
+                        line,
+                        line,
+                        name,
+                    ));
+                }
             }
             emit(relation);
         }

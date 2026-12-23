@@ -1,6 +1,6 @@
 use super::*;
 
-pub(in crate::edges::full_calls) fn php_mask(source: &str) -> String {
+pub(in crate::edges) fn php_mask(source: &str) -> String {
     let mut masked = String::with_capacity(source.len());
     let mut delim: Option<&str> = None;
     for line in source.split_inclusive('\n') {

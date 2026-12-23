@@ -1313,6 +1313,12 @@ function run({spelling} $x): {spelling} {{
 fn php_folded_names_do_not_choose_among_collisions() {
     for (namespace, directive, spelling) in [
         ("gOOD", r"use Good\Item;", "Item"),
+        ("gOOD", r"use Good\{Item};", "Item"),
+        (
+            "Other",
+            r"use Good\{Item as Entry, Different as entry};",
+            "Entry",
+        ),
         ("gOOD", "", r"\Good\Item"),
         (
             "Other",
@@ -1513,4 +1519,124 @@ TXT;
             }
         },
     );
+}
+
+#[test]
+fn php_grouped_imports_expand_types_and_preserve_non_type_dependencies() {
+    let caller = r"<?php namespace Client {
+use Good\{
+    Item, Tools\ParentType as Base, Extra as Entry,
+    function helper as LocalType, const Flag as LocalType,
+};
+use function Good\{load as Entry, other};
+use const Good\{FLAG_A, FLAG_B as Entry};
+class Child extends base {}
+function run(Item $x): iTem { return new Item(); }
+function alias() { return new entry; }
+function local(LocalType $x) { return new LocalType(); }
+}";
+    let files = [
+        (
+            "Chosen.php",
+            "PHP",
+            r"<?php namespace Good { class Item {} class Extra {} class helper {} class Flag {} } namespace Good\Tools { class ParentType {} }",
+        ),
+        (
+            "Local.php",
+            "PHP",
+            "<?php namespace Client; class Item {} class Entry {} class Base {} class LocalType {}",
+        ),
+        ("Caller.php", "PHP", caller),
+    ];
+    both_orders(&files, |files| {
+        for full in [false, true] {
+            let edges = fixture(full, files);
+            targets(&edges, "run", "CONSTRUCTS", "Chosen.php");
+            targets(&edges, "alias", "CONSTRUCTS", "Chosen.php");
+            targets(&edges, "local", "CONSTRUCTS", "Local.php");
+            if full {
+                targets(&edges, "Child", "EXTENDS", "Chosen.php");
+                targets(&edges, "run", "PARAM_TYPE", "Chosen.php");
+                targets(&edges, "run", "RETURNS_TYPE", "Chosen.php");
+                targets(&edges, "local", "PARAM_TYPE", "Local.php");
+            }
+            let imports: Vec<_> = edges.iter().filter(|r| r.kind == "IMPORTS").collect();
+            assert_eq!(imports.len(), 9, "{imports:?}");
+            for spec in [r"Good\Item", r"Good\Tools\ParentType", r"Good\Extra"] {
+                assert!(
+                    imports
+                        .iter()
+                        .any(|r| r.to_id.contains("Chosen.php") && r.evidence[0].detail == spec),
+                    "{imports:?}"
+                );
+            }
+            for spec in [
+                r"function Good\helper as LocalType",
+                r"const Good\Flag as LocalType",
+                r"function Good\load as Entry",
+                r"function Good\other",
+                r"const Good\FLAG_A",
+                r"const Good\FLAG_B as Entry",
+            ] {
+                assert!(
+                    imports
+                        .iter()
+                        .any(|r| r.target_kind == "external" && r.evidence[0].detail == spec),
+                    "{imports:?}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn php_top_level_constructors_resolve_each_site_in_its_namespace() {
+    for caller in [
+        r"<?php namespace Client; use Good\Item; new Item();
+# café: namespace Fake; use Missing\Item;
+namespace Other; use Bad\Item; new Item();",
+        r"<?php namespace Client { use Good\{Item}; function inner() {} new Item; }
+namespace Other { use Bad\{Item}; new Item; }",
+        r"<?php namespace Client { use Good\{Item}; new Item(); }
+namespace Client { use Bad\{Item}; new Item(); }",
+        r"<?php namespace Client { use Good\Item as Entry; new entry; }
+namespace Other { use Bad\Item as Entry; new entry(); }",
+    ] {
+        both_orders(
+            &[
+                ("Good.php", "PHP", "<?php namespace Good; class Item {}"),
+                ("Bad.php", "PHP", "<?php namespace Bad; class Item {}"),
+                ("Global.php", "PHP", "<?php class Item {} class Entry {}"),
+                ("Caller.php", "PHP", caller),
+            ],
+            |files| {
+                for full in [false, true] {
+                    let edges = fixture(full, files);
+                    let constructors: Vec<_> =
+                        edges.iter().filter(|r| r.kind == "CONSTRUCTS").collect();
+                    assert_eq!(constructors.len(), 2, "{caller}: {constructors:?}");
+                    let spelling = if caller.contains("as Entry") {
+                        "entry"
+                    } else {
+                        "Item"
+                    };
+                    for (path, line) in [("Good.php", 1), ("Bad.php", caller.lines().count())] {
+                        let edge = constructors
+                            .iter()
+                            .find(|r| r.to_id.contains(path))
+                            .unwrap_or_else(|| panic!("{caller}: {constructors:?}"));
+                        assert_eq!(edge.from_id, "file:Caller.php");
+                        assert_eq!(edge.confidence, 0.8);
+                        if full {
+                            let site = &edge.evidence[0];
+                            assert_eq!(site.kind, "top_level_call_site");
+                            assert_eq!(site.file_path, "Caller.php");
+                            assert_eq!(site.detail, spelling);
+                            assert_eq!((site.start_line, site.end_line), (line, line));
+                        }
+                    }
+                }
+            },
+        );
+    }
 }

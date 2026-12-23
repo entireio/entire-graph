@@ -358,3 +358,45 @@ fn r_chains_and_haskell_class_members() {
     tests::lookup(&p, "class", "Renderable");
     tests::lookup(&p, "method", "Renderable.render");
 }
+
+#[test]
+fn php_grouped_import_trailing_commas_preserve_spans_and_other_errors() {
+    let src = br"<?php
+use Good\{Item, /* comment */};
+use Good\{More, function load, const Flag as Enabled,};
+use function Good\Tools\{helper,};
+function run() { new Item(); }";
+    let parsed = parse("group.php", "PHP", src);
+    assert!(parsed.failures.is_empty(), "{parsed:?}");
+    let run = tests::lookup(&parsed, "function", "run");
+    assert_eq!(run.start_line, 5);
+    assert_eq!(
+        &src[run.source_start_byte..run.source_end_byte],
+        b"function run() { new Item(); }"
+    );
+
+    for input in [
+        r"<?php use Good\{Item,,};",
+        r"<?php use Good\{,};",
+        r"<?php use Good\{Item as ,};",
+    ] {
+        let invalid = parse("group.php", "PHP", input.as_bytes());
+        assert!(
+            invalid.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+            "{input}: {invalid:?}"
+        );
+    }
+    let unrelated = parse(
+        "group.php",
+        "PHP",
+        br"<?php use Good\{Item,};
+function broken( {}",
+    );
+    assert!(
+        unrelated
+            .failures
+            .iter()
+            .any(|d| d.code == "E_PARSE_ERROR" && d.detail.contains("line 2")),
+        "{unrelated:?}"
+    );
+}

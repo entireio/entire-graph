@@ -10,8 +10,9 @@ pub(super) struct Packages {
 }
 
 fn class_name(spec: &str) -> String {
-    let name = re!(r"(?i)^(?:function|const)\s+").replace(spec.trim(), "");
-    let name = re!(r"(?i)\s+as\s+").split(&name).next().unwrap();
+    // Keep function and const markers. Those imports cannot resolve to
+    // a same-named declaration in the type-only PHP package index.
+    let name = re!(r"(?i)\s+as\s+").split(spec.trim()).next().unwrap();
     re!(r"[./\\]+")
         .replace_all(name.trim(), "\\")
         .trim_matches('\\')

@@ -639,7 +639,7 @@ pub(crate) fn scan_php_names<'a>(
     masked: &str,
 ) -> (
     std::collections::BTreeMap<&'a str, bool>,
-    std::collections::BTreeSet<&'a str>,
+    std::collections::BTreeSet<(&'a str, usize)>,
 ) {
     let bytes = masked.as_bytes();
     let mut spans = Vec::new();
@@ -658,7 +658,7 @@ pub(crate) fn scan_php_names<'a>(
             && bytes[end - 3..end].eq_ignore_ascii_case(b"new")
             && (end == 3 || !word(bytes[end - 4]))
         {
-            constructors.insert(&content[start..token.start + token.size]);
+            constructors.insert((&content[start..token.start + token.size], start));
         } else {
             names.insert(&content[token.start..token.start + token.size], false);
         }
