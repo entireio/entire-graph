@@ -27,6 +27,22 @@ pub(super) enum Choice<'a> {
 }
 
 impl<'a> Choice<'a> {
+    // A blocked import consumes the call too. Only an unconstrained name
+    // can fall through to lexical and overload resolution.
+    pub(super) fn emit_constructor(self, add: impl FnOnce(&'a Symbol, f64, &str, &str)) -> bool {
+        match self {
+            Self::Bound(to) => add(
+                to,
+                0.86,
+                "direct call expression resolved through import path",
+                "import_resolved",
+            ),
+            Self::Blocked => {}
+            Self::Unconstrained => return false,
+        }
+        true
+    }
+
     pub(super) fn or_else(
         self,
         otherwise: impl FnOnce() -> Option<&'a Symbol>,
@@ -52,6 +68,8 @@ impl Scope {
     }
 
     fn add_php_import(&mut self, raw: &str, alias: Option<&str>) {
+        // A PHP type import binds the name after `as` in this namespace.
+        // Ignoring that spelling would misbind an unrelated local type.
         // Keep the original spelling for IMPORTS evidence.
         let name = alias.unwrap_or_else(|| raw.rsplit('\\').next().unwrap());
         self.add_import(raw, false, Some(&name.to_ascii_lowercase()));

@@ -174,13 +174,14 @@ impl<'a> Calls<'a> {
             .copied()
             .filter(|s| compatible(&self.source.language, &s.language))
     }
-    fn nearest(
-        &self,
-        idx: &Index<'_>,
+    fn receiver_types<'s>(
+        &'s self,
         from: &Symbol,
         name: &str,
-        method: Option<&str>,
-    ) -> Option<&'a Symbol> {
+    ) -> (
+        type_imports::Choice<'a>,
+        impl Iterator<Item = &'a Symbol> + Clone + 's,
+    ) {
         let candidates = self
             .named(hierarchy::last_segment(self.type_imports.lookup_name(
                 self.source,
@@ -188,23 +189,31 @@ impl<'a> Calls<'a> {
                 name,
             )))
             .filter(|s| is_type(s));
-        let owner = self
-            .type_imports
-            .choose(
-                self.source,
-                Some(from),
-                name,
-                self.bindings.get(name.split('.').next().unwrap()),
-                candidates.clone(),
-            )
-            .or_else(|| {
-                candidates.clone().min_by_key(|s| {
-                    (
-                        method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
-                        rank(&s.file_path, &self.source.path),
-                    )
-                })
-            })?;
+        let choice = self.type_imports.choose(
+            self.source,
+            Some(from),
+            name,
+            self.bindings.get(name.split('.').next().unwrap()),
+            candidates.clone(),
+        );
+        (choice, candidates)
+    }
+    fn nearest(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        name: &str,
+        method: Option<&str>,
+    ) -> Option<&'a Symbol> {
+        let (choice, candidates) = self.receiver_types(from, name);
+        let owner = choice.or_else(|| {
+            candidates.clone().min_by_key(|s| {
+                (
+                    method.is_some_and(|method| idx.lookup(&s.id, method).is_none()),
+                    rank(&s.file_path, &self.source.path),
+                )
+            })
+        })?;
         // Lookup chose a type. Its member may live in a different partial
         // declaration of that same type, even if another namespace has a
         // namesake with a matching method.
@@ -381,25 +390,8 @@ impl<'a> Calls<'a> {
         // Qualified calls take precedence over inferred types, including for
         // static methods whose receiver also names a type.
         for call in &mut calls {
-            let types = self
-                .named(hierarchy::last_segment(self.type_imports.lookup_name(
-                    self.source,
-                    Some(from),
-                    call.receiver,
-                )))
-                .filter(|s| is_type(s));
-            if types.clone().next().is_some()
-                && !matches!(
-                    self.type_imports.choose(
-                        self.source,
-                        Some(from),
-                        call.receiver,
-                        self.bindings.get(call.receiver.split('.').next().unwrap()),
-                        types
-                    ),
-                    type_imports::Choice::Unconstrained
-                )
-            {
+            let (choice, mut types) = self.receiver_types(from, call.receiver);
+            if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained) {
                 // The typed pass below must choose the owner before looking up a method.
                 continue;
             }
@@ -872,23 +864,7 @@ impl<'a> Calls<'a> {
             }
         }
         let method = |name: &str, member: &str| {
-            let candidates = self
-                .named(hierarchy::last_segment(self.type_imports.lookup_name(
-                    self.source,
-                    Some(from),
-                    name,
-                )))
-                .filter(|s| is_type(s));
-            let ty = self
-                .type_imports
-                .choose(
-                    self.source,
-                    Some(from),
-                    name,
-                    self.bindings.get(name.split('.').next().unwrap()),
-                    candidates.clone(),
-                )
-                .or_else(|| candidates.into_iter().next())?;
+            let ty = self.nearest(idx, from, name, Some(member))?;
             idx.methods.get(ty.id.as_str())?.get(member).copied()
         };
         let returns = |file: &str, name: &str| {

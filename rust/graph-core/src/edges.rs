@@ -804,18 +804,11 @@ impl Calls<'_> {
             if targets.is_none() {
                 let binding = self.bindings.get(name);
                 let member = binding.and_then(|b| b.js_member.as_deref()).unwrap_or(name);
-                match self.constructor(from, member, binding, eligible) {
-                    type_imports::Choice::Bound(to) => {
-                        add(
-                            to,
-                            0.86,
-                            "direct call expression resolved through import path",
-                            "import_resolved",
-                        );
-                        continue;
-                    }
-                    type_imports::Choice::Blocked => continue,
-                    type_imports::Choice::Unconstrained => {}
+                if self
+                    .constructor(from, member, binding, eligible)
+                    .emit_constructor(&mut add)
+                {
+                    continue;
                 }
             }
             let mut local = self
@@ -876,18 +869,11 @@ impl Calls<'_> {
                         bound
                     };
                     if targets.is_some() {
-                        match self.constructor(from, name, Some(bound), eligible) {
-                            type_imports::Choice::Bound(to) => {
-                                add(
-                                    to,
-                                    0.86,
-                                    "direct call expression resolved through import path",
-                                    "import_resolved",
-                                );
-                                continue;
-                            }
-                            type_imports::Choice::Blocked => continue,
-                            type_imports::Choice::Unconstrained => {}
+                        if self
+                            .constructor(from, name, Some(bound), eligible)
+                            .emit_constructor(&mut add)
+                        {
+                            continue;
                         }
                     }
                     let mut imported = candidates

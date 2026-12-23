@@ -158,18 +158,14 @@ impl Calls<'_> {
                 target_kind: "symbol".into(),
                 ..Default::default()
             };
-        match self.constructor(from, name, binding, eligible) {
-            type_imports::Choice::Bound(to) => {
-                return vec![build(
-                    to,
-                    0.86,
-                    "direct call expression resolved through import path",
-                    "module",
-                    "import_resolved",
-                )]
-            }
-            type_imports::Choice::Blocked => return vec![],
-            type_imports::Choice::Unconstrained => {}
+        let mut imported = Vec::new();
+        if self
+            .constructor(from, name, binding, eligible)
+            .emit_constructor(|to, confidence, reason, resolution| {
+                imported.push(build(to, confidence, reason, "module", resolution))
+            })
+        {
+            return imported;
         }
         let mut local = local_name
             .and_then(|local| self.file.get(local))
