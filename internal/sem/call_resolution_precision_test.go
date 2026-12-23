@@ -11,12 +11,16 @@ import (
 // given name.
 func runCallsFrom(snapshot ProviderSnapshot, from string) []RelationRecord {
 	var out []RelationRecord
-	names := make(map[string]string, len(snapshot.Symbols))
+	// Perl package qualifiers change only Perl IDs. In particular, keep
+	// compound names and overload suffixes intact in all other languages.
+	perl := make(map[string]bool)
 	for _, s := range snapshot.Symbols {
-		names[s.ID] = s.Name
+		if s.Language == "Perl" && s.Name == from {
+			perl[s.ID] = true
+		}
 	}
 	for _, r := range snapshot.Relations {
-		if r.Type == "CALLS" && names[r.FromID] == from {
+		if r.Type == "CALLS" && (lastSegment(r.FromID) == from || perl[r.FromID]) {
 			out = append(out, r)
 		}
 	}
