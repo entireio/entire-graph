@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "2cea4c34dec4",
+  "strategy": "manual-commit",
+  "branch": "codex/3440-rust-default",
+  "checkpoints_count": 3,
+  "files_touched": [
+    ".github/workflows/release.yml",
+    ".github/workflows/test.yml",
+    "docs/operations.md",
+    "docs/rust-engine.md",
+    "internal/sem/cache_key.go",
+    "internal/sem/companion_install.go",
+    "internal/sem/companion_install_test.go",
+    "internal/sem/head_indexed.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/rust_engine_release.go",
+    "internal/sem/rust_provider_test.go",
+    "internal/sem/search_cache_worktree_test.go",
+    "internal/sem/testdata/rust-streams.golden",
+    "scripts/graph-core.py",
+    "scripts/install-local.sh",
+    "scripts/release.sh"
+  ],
+  "sessions": [
+    {
+      "metadata": "/2c/ea4c34dec4/0/metadata.json",
+      "transcript": "/2c/ea4c34dec4/0/full.jsonl",
+      "compact_transcript": "/2c/ea4c34dec4/0/transcript.jsonl",
+      "content_hash": "/2c/ea4c34dec4/0/content_hash.txt",
+      "prompt": "/2c/ea4c34dec4/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 75349,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 14603149,
+    "output_tokens": 23718,
+    "api_call_count": 92
+  },
+  "redaction": {
+    "replacements": 440,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 438,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
