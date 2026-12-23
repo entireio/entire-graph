@@ -190,8 +190,8 @@ impl<'a> Index<'a> {
                 continue;
             };
             let masked = member_code(body);
-            // Walk lexical scopes in lockstep with calls. A shadowing local
-            // suppresses the injected receiver until its block closes.
+            // An unqualified method or receiver can be shadowed by a local
+            // until its block closes. Explicit this.Method() bypasses locals.
             let mut bindings =
                 re!(r"[{}]|(@?\b[\w.]+)(?:<[^;{}()<>]*>)?(?:\[\])?\??\s+@?(\w+)\s*(?:=|;|,)")
                     .captures_iter(&masked)
@@ -223,37 +223,38 @@ impl<'a> Index<'a> {
             for call in
                 re!(r"\b(?:([A-Za-z_]\w*)\s*\.\s*)?([A-Za-z_]\w*)\s*\(").captures_iter(&masked)
             {
-                if masked[..call.get(0).unwrap().start()]
-                    .trim_end()
-                    .ends_with(['.', '?'])
-                {
+                let pos = call.get(0).unwrap().start();
+                if masked[..pos].trim_end().ends_with(['.', '?']) {
                     continue;
                 }
                 let receiver = call.get(1).map(|m| m.as_str());
+                if receiver != Some("this") {
+                    let name = receiver.unwrap_or(&call[2]);
+                    while bindings
+                        .peek()
+                        .is_some_and(|binding| binding.get(0).unwrap().start() < pos)
+                    {
+                        let binding = bindings.next().unwrap();
+                        match &binding[0] {
+                            "{" => scopes.push(locals.len()),
+                            "}" => locals.truncate(scopes.pop().unwrap_or(0)),
+                            _ => locals.push(binding.get(2).unwrap().as_str()),
+                        }
+                    }
+                    if locals.contains(&name)
+                        || loops
+                            .iter()
+                            .any(|(var, range)| *var == name && range.contains(&pos))
+                        || from.parameter_names.as_deref().is_some_and(|args| {
+                            args.iter().any(|arg| arg.trim_start_matches('@') == name)
+                        })
+                    {
+                        continue;
+                    }
+                }
                 let owner = match receiver {
                     None | Some("this") => page,
                     Some(name) if full => {
-                        while bindings.peek().is_some_and(|binding| {
-                            binding.get(0).unwrap().start() < call.get(0).unwrap().start()
-                        }) {
-                            let binding = bindings.next().unwrap();
-                            match &binding[0] {
-                                "{" => scopes.push(locals.len()),
-                                "}" => locals.truncate(scopes.pop().unwrap_or(0)),
-                                _ => locals.push(binding.get(2).unwrap().as_str()),
-                            }
-                        }
-                        if locals.contains(&name)
-                            || loops.iter().any(|(var, range)| {
-                                *var == name && range.contains(&call.get(0).unwrap().start())
-                            })
-                            || from
-                                .parameter_names
-                                .as_deref()
-                                .is_some_and(|args| args.iter().any(|arg| arg == name))
-                        {
-                            continue;
-                        }
                         let Some(ty) = receivers
                             .get(name)
                             .copied()
@@ -531,6 +532,39 @@ else { var text = @"<Ghost />"; }
         assert_eq!(calls[1].to_id, inv.files[2].symbols[0].id);
         for call in &calls[2..] {
             assert!(call.to_id.ends_with(":Ledger.Add"));
+        }
+    }
+
+    #[test]
+    fn razor_bare_calls_respect_scoped_delegates_in_both_profiles() {
+        let (mut inv, full) = snapshot(&[(
+            "Page.razor",
+            "Razor",
+            r#"@code {
+    void Load() {}
+    void Run(System.Action Load) { Load(); }
+    void Escaped(System.Action @Load) => Load();
+    void Local() { System.Action Load = () => {}; Load(); }
+    void Loop(System.Action[] actions) { foreach (var Load in actions) Load(); }
+    void Explicit(System.Action Load) { this.Load(); }
+    void Nested() { { var Load = () => {}; Load(); } Load(); }
+    void Plain() { Load(); }
+}"#,
+        )]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv.full = false;
+        let mut fast = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| fast.push(r));
+        for edges in [full, fast] {
+            let calls: Vec<_> = edges
+                .iter()
+                .filter(|e| e.kind == "CALLS")
+                .map(|e| {
+                    assert!(e.to_id.ends_with(":Page.Load"), "{e:?}");
+                    e.from_id.rsplit('.').next().unwrap()
+                })
+                .collect();
+            assert_eq!(calls, ["Explicit", "Nested", "Plain"]);
         }
     }
 
