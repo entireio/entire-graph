@@ -3,10 +3,17 @@
 //! File endpoints own standalone statements, as for package initializers.
 use super::*;
 
-fn table_key(table: &Symbol) -> Vec<String> {
+fn table_key(table: &Symbol, file: &File) -> Vec<String> {
     // Keep identifier boundaries until we emit evidence. "Sales.Orders"
     // is one table name, distinct from a schema-qualified "Sales"."Orders".
-    let signature = crate::syntax::sql_tables::declaration_text(&table.signature);
+    // Signatures collapse whitespace even inside a quoted identifier.
+    let source = file
+        .content
+        .get(table.source_start_byte..table.source_end_byte)
+        .filter(|text| !text.is_empty())
+        .and_then(|text| std::str::from_utf8(text).ok())
+        .unwrap_or(&table.signature);
+    let signature = crate::syntax::sql_tables::declaration_text(source);
     let fallback = || {
         table
             .qualified_name
@@ -50,14 +57,18 @@ impl<'a> Tables<'a> {
         // Prefer a unique canonical definition over copies in migrations.
         // Short-name resolution still has to consider every distinct schema.
         let mut definitions = HashMap::new();
-        for table in inv
+        for (file, table) in inv
             .files
             .iter()
             .filter(|f| !f.skip && f.language == "SQL")
-            .flat_map(|f| &f.symbols)
-            .filter(|s| s.kind == "table")
+            .flat_map(|f| {
+                f.symbols
+                    .iter()
+                    .filter(|s| s.kind == "table")
+                    .map(move |s| (f, s))
+            })
         {
-            let name = table_key(table);
+            let name = table_key(table, file);
             let migration = full_calls::sql::derived(&table.file_path);
             definitions
                 .entry(name)
@@ -120,7 +131,13 @@ impl<'a> Tables<'a> {
                     .filter(|s| s.source_end_byte > site.offset);
                 // A migration may repeat a canonical table's self-reference.
                 if site.kind == "sql_foreign_key"
-                    && owner.is_none_or(|s| s.kind != "table" || table_key(s) == table_key(target))
+                    && owner.is_none_or(|s| {
+                        s.kind != "table"
+                            || self
+                                .names
+                                .get(&table_key(s, f))
+                                .is_some_and(|owner| owner.is_some_and(|t| t.id == target.id))
+                    })
                 {
                     return;
                 }
@@ -398,6 +415,21 @@ CREATE VIEW orders_view AS SELECT * FROM "Sales"."Orders";"#,
         assert!(edges
             .iter()
             .any(|e| e.from_id.ends_with(":orders_view") && e.to_id.ends_with(":Sales.Orders")));
+    }
+
+    #[test]
+    fn quoted_table_names_preserve_source_whitespace() {
+        let edges = dependencies(
+            true,
+            &[(
+                "spaces.sql",
+                r#"CREATE TABLE "Work  Queue" (id int);
+CREATE VIEW matched AS SELECT * FROM "Work  Queue";
+CREATE VIEW wrong AS SELECT * FROM "Work Queue";"#,
+            )],
+        );
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert!(edges[0].from_id.ends_with(":matched"));
     }
 
     #[test]
