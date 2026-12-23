@@ -13,6 +13,7 @@ extern "C" {
 /// barrier hides the names of enclosing scopes, as a Java static member does;
 /// `hides` lists names the declaration itself defines, as a Python class body
 /// does, so an enclosing parameter of that name is not in scope inside it.
+/// `module` marks the file-wide scope of Python module TypeVars.
 pub(crate) struct Scope {
     start: usize,
     end: usize,
@@ -20,6 +21,7 @@ pub(crate) struct Scope {
     names: Vec<String>,
     hides: Vec<String>,
     barrier: bool,
+    module: bool,
 }
 
 /// Where a declaration sits: a byte offset, or a zero-based row when the
@@ -40,8 +42,10 @@ impl Scope {
 }
 
 /// Whether `name` is a type parameter in scope at `at`: the innermost
-/// enclosing scope that binds or hides it decides.
-pub(crate) fn binds(scopes: &[Scope], at: At, name: &str) -> bool {
+/// enclosing scope that binds or hides it decides. Without `module`, the
+/// file-wide Python TypeVar scope is skipped, as when a nearer binding of
+/// the name, such as a function-local import, is known.
+pub(crate) fn binds(scopes: &[Scope], at: At, name: &str, module: bool) -> bool {
     let inner = scopes
         .iter()
         .filter(|s| s.barrier && s.contains(at))
@@ -51,7 +55,12 @@ pub(crate) fn binds(scopes: &[Scope], at: At, name: &str) -> bool {
     let has = |names: &[String]| names.iter().any(|n| n == name);
     scopes
         .iter()
-        .filter(|s| s.start >= inner && s.contains(at) && (has(&s.names) || has(&s.hides)))
+        .filter(|s| {
+            (module || !s.module)
+                && s.start >= inner
+                && s.contains(at)
+                && (has(&s.names) || has(&s.hides))
+        })
         .max_by_key(|s| (s.start, has(&s.names)))
         .is_some_and(|s| has(&s.names))
 }
@@ -230,6 +239,7 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
                 names,
                 hides: Vec::new(),
                 barrier,
+                module: false,
             });
         }
         stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
@@ -244,6 +254,7 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
                 names,
                 hides: Vec::new(),
                 barrier: false,
+                module: true,
             });
         }
     }
@@ -458,6 +469,7 @@ fn local_type(n: Node, src: &[u8]) -> Option<Scope> {
         names: Vec::new(),
         hides: vec![declared],
         barrier: false,
+        module: false,
     })
 }
 
@@ -519,6 +531,7 @@ fn python_members(class: Node, src: &[u8], out: &mut Vec<Scope>) {
             names: names.clone(),
             hides: hides.clone(),
             barrier: false,
+            module: false,
         });
     }
 }

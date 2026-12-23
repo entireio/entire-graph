@@ -545,3 +545,41 @@ def free(x: T) -> T: ...
     want.dedup();
     assert_eq!(edges, want);
 }
+
+#[test]
+fn local_namespace_types_named_like_a_parameter_keep_their_edges() {
+    let edges = type_edges(
+        "TypeScript",
+        &[(
+            "box.ts",
+            r#"namespace types { export class T {} }
+export class Box<T> {
+  get(x: types.T): types.T { return x }
+  bare(x: T): T { return x }
+}
+"#,
+        )],
+    );
+    // `types.T` names the namespace's class even without an import.
+    let mut want = control("Box.get", "T", "T");
+    want.dedup();
+    assert_eq!(edges, want);
+}
+
+#[test]
+fn python_pep695_parameters_beat_module_imports() {
+    let edges = type_edges(
+        "Python",
+        &[
+            ("models.py", "class T: pass\n"),
+            (
+                "box.py",
+                "from models import T\ndef f[T](x: T) -> T: ...\nclass Box[T]:\n    def get(self) -> T: ...\ndef control(x: T) -> T: ...\n",
+            ),
+        ],
+    );
+    // A module-level import is farther than a PEP 695 list; `control` sees the import.
+    let mut want = control("control", "T", "T");
+    want.dedup();
+    assert_eq!(edges, want);
+}

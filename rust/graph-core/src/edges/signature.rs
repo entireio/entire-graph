@@ -163,6 +163,23 @@ fn qualified<'a, 'b>(
     }
     result
 }
+// Whether `text` names `name` as a member of something, `x.name` or
+// `x::name`, such as a class in a same-file namespace. Such a path is never
+// the bare type parameter.
+fn member(text: &str, name: &str) -> bool {
+    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
+    let bytes = text.as_bytes();
+    text.match_indices(name).any(|(i, _)| {
+        let before = text[..i].trim_end();
+        let qualifier = before
+            .strip_suffix('.')
+            .or_else(|| before.strip_suffix("::"))
+            .map(str::trim_end);
+        !bytes.get(i.wrapping_sub(1)).is_some_and(word)
+            && !bytes.get(i + name.len()).is_some_and(word)
+            && qualifier.is_some_and(|q| q.as_bytes().last().is_some_and(word))
+    })
+}
 // Whether `text` holds the TypeScript type query `typeof name`.
 fn type_query(text: &str, name: &str) -> bool {
     let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
@@ -297,7 +314,13 @@ enum Generics<'a> {
 
 // A name the symbol's own declaration, or one enclosing it, binds as a type
 // parameter refers to that parameter, never to a repository type.
-fn type_parameter<'a>(f: &'a File, s: &Symbol, name: &str, state: &mut Generics<'a>) -> bool {
+fn type_parameter<'a>(
+    f: &'a File,
+    s: &Symbol,
+    name: &str,
+    module: bool,
+    state: &mut Generics<'a>,
+) -> bool {
     if s.language != f.language {
         return false;
     }
@@ -333,7 +356,7 @@ fn type_parameter<'a>(f: &'a File, s: &Symbol, name: &str, state: &mut Generics<
     } else {
         generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
     };
-    generics::binds(scopes, at, name)
+    generics::binds(scopes, at, name, module)
 }
 
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
@@ -448,14 +471,14 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     // A bare name a declaration binds is the type parameter, but
                     // `module.Name` beside it still names the imported type, and
                     // a TypeScript `typeof Name` reads the value of that name. A
-                    // nearer Python binding, such as a function-local import,
-                    // decides before a module TypeVar.
+                    // Python binding the scope walker found, such as a
+                    // function-local import, decides before a module TypeVar
+                    // but not before a PEP 695 parameter.
                     let bound: Vec<_>;
                     if !test
                         && !apex
                         && name == spelling
-                        && annotation.is_none()
-                        && type_parameter(f, s, name, scopes)
+                        && type_parameter(f, s, name, annotation.is_none(), scopes)
                     {
                         bound = qualifiers(text, bindings)
                             .into_iter()
@@ -464,7 +487,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             .collect();
                         if !bound.is_empty() {
                             qualified = Some(&bound);
-                        } else if !(s.language == "TypeScript" && type_query(text, name)) {
+                        } else if !member(text, name)
+                            && !(s.language == "TypeScript" && type_query(text, name))
+                        {
                             return;
                         }
                     }
