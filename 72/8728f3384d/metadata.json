@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "728728f3384d",
+  "strategy": "manual-commit",
+  "branch": "codex/3423-sql-tables",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/postgres_do_index_test.go",
+    "internal/sem/rust_provider_parity_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/72/8728f3384d/0/metadata.json",
+      "transcript": "/72/8728f3384d/0/full.jsonl",
+      "compact_transcript": "/72/8728f3384d/0/transcript.jsonl",
+      "content_hash": "/72/8728f3384d/0/content_hash.txt",
+      "prompt": "/72/8728f3384d/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 5120,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 539268,
+    "output_tokens": 709,
+    "api_call_count": 4
+  },
+  "redaction": {
+    "replacements": 48,
+    "layers": {
+      "betterleaks": 12,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 36,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
