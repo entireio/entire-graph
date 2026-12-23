@@ -710,6 +710,22 @@ pub(super) fn binding_names(src: &[u8], pattern: Option<Node>) -> Vec<&str> {
     names.into_iter().map(|(name, _, _)| name).collect()
 }
 
+// Destructured Svelte block aliases follow JS parameter binding rules. In
+// particular, {Card: Alias} binds Alias, not the property name Card.
+pub(crate) fn template_parameters(pattern: &str) -> Vec<String> {
+    let src = format!("function _({pattern}) {{}}");
+    let mut parser = Parser::new(unsafe { tree_sitter_typescript() });
+    let Some(tree) = parser.parse(src.as_bytes()) else {
+        return vec![];
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let params = root.children().first().and_then(|n| n.field(b"parameters"));
+    binding_names(src.as_bytes(), params)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
 fn text(src: &[u8], n: Node) -> &str {
     std::str::from_utf8(n.text(src)).unwrap_or("")
 }

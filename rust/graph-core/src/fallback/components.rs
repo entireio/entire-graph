@@ -230,6 +230,66 @@ fn template_end(
     None
 }
 
+// Only names introduced by the active branch hide an imported tag.
+// A nested block with the same alias must restore the outer binding on exit.
+#[derive(Default)]
+struct TemplateLocals {
+    scopes: Vec<Vec<String>>,
+    active: std::collections::HashMap<String, usize>,
+}
+
+impl TemplateLocals {
+    fn leave(&mut self) {
+        if let Some(names) = self.scopes.pop() {
+            for name in names {
+                let count = self.active.get_mut(&name).unwrap();
+                *count -= 1;
+                if *count == 0 {
+                    self.active.remove(&name);
+                }
+            }
+        }
+    }
+
+    fn enter(&mut self, directive: &str) {
+        if directive.starts_with(':') {
+            self.leave();
+        }
+        let (kind, body) = directive
+            .split_once(char::is_whitespace)
+            .unwrap_or((directive, ""));
+        let pattern = match kind {
+            // Only the binding and optional index introduce names. A
+            // trailing key expression can itself contain the word "as".
+            "#each" => {
+                re!(r"(?s)\s+as\s+((?:[\w$]+|\{.*\}|\[.*\])(?:\s*,\s*[\w$]+)?)\s*(?:\(.*\))?\s*$")
+                    .captures(body)
+                    .map(|m| m.get(1).unwrap().as_str())
+            }
+            "#await" => re!(r"\s+(?:then|catch)\s+")
+                .find_iter(body)
+                .last()
+                .map(|m| &body[m.end()..]),
+            ":then" | ":catch" => Some(body),
+            "#snippet" => body
+                .split_once('(')
+                .and_then(|(_, args)| args.trim_end().strip_suffix(')')),
+            _ => None,
+        };
+        let names = match pattern.map(str::trim) {
+            None | Some("") => Vec::new(),
+            Some(p) if re!(r"^[\w$]+(?:\s*,\s*[\w$]+)*$").is_match(p) => {
+                p.split(',').map(|n| n.trim().to_owned()).collect()
+            }
+            Some(p) => crate::syntax::js_scopes::template_parameters(p),
+        };
+        for name in &names {
+            *self.active.entry(name.clone()).or_default() += 1;
+        }
+        self.scopes.push(names);
+    }
+}
+
 // An omitted HTML end tag before a script must not leave the component
 // permanently nested. Keep explicit parents such as svelte:head on the stack.
 fn optional_end(name: &str) -> bool {
@@ -302,6 +362,7 @@ pub(crate) fn view(file: &File) -> View {
     };
     let (mut line, mut counted) = (1, 0);
     let mut parents = Vec::new();
+    let mut locals = TemplateLocals::default();
     let mut add_tag = |pos: usize, name: &str| {
         line += text.as_bytes()[counted..pos]
             .iter()
@@ -322,6 +383,7 @@ pub(crate) fn view(file: &File) -> View {
             let closing = svelte && re!(r"^\{/(?:if|each|await|key|snippet)\s*\}").is_match(rest);
             let end = if closing {
                 close_parent(&mut parents, "#");
+                locals.leave();
                 rest[1..].find('}')
             } else if svelte {
                 if rest.starts_with("{#") {
@@ -344,6 +406,9 @@ pub(crate) fn view(file: &File) -> View {
                 v.unterminated = svelte;
                 break;
             };
+            if svelte && rest[1..].starts_with(['#', ':']) {
+                locals.enter(&rest[1..1 + end]);
+            }
             pos += end + 2;
             continue;
         }
@@ -403,7 +468,10 @@ pub(crate) fn view(file: &File) -> View {
             parents.push(name);
         }
         if name.as_bytes()[0].is_ascii_uppercase() || name.contains('.') {
-            add_tag(pos, name);
+            let root = name.split_once('.').map_or(name, |(root, _)| root);
+            if !locals.active.contains_key(root) {
+                add_tag(pos, name);
+            }
         }
         pos = end;
     }
@@ -883,6 +951,86 @@ mod tests {
         });
         assert_eq!(calls.len(), 1);
         assert!(calls[0].to_id.ends_with(":component:Item"));
+    }
+
+    #[test]
+    fn nested_svelte_bindings_hide_only_the_active_roots() {
+        let src = concat!(
+            "{#each values as [UI, {component: Card}]}<UI.Card/><Card/><Other/>{/each}\n",
+            "{#each values as Card (Card.id + ' as ')}<Card/>{/each}\n",
+            "{#await promise then Card}<Card/>{:catch UI}<UI.Card/><Card/>{/await}\n",
+            "{#await promise}<Card/>{:then Card}<Card/>{/await}\n",
+            "{#snippet row(Card, UI)}<UI.Card/><Card/>{/snippet}\n",
+            "<UI.Card/><Card/>",
+        );
+        let result = view(&file("Page.svelte", "Svelte", src));
+        assert!(!result.unterminated);
+        let sites: Vec<_> = result
+            .tags
+            .iter()
+            .map(|(_, line, tag)| (*line, tag.as_str()))
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                (1, "Other"),
+                (3, "Card"),
+                (4, "Card"),
+                (6, "UI.Card"),
+                (6, "Card")
+            ]
+        );
+    }
+
+    #[test]
+    fn svelte_template_locals_shadow_imported_render_sites() {
+        let src = concat!(
+            "<script>\nimport Card from './Card.svelte'\n</script>\n",
+            "{#each cards as Card}<Card/>{/each}\n",
+        );
+        let nested = concat!(
+            "<Card/>\n",
+            "{#each cards as Card, i (Card.id)}\n",
+            "{#if ready}<Card/>{:else}<Card/>{/if}\n",
+            "{#each others as Card}<Card/>{:else}<Card/>{/each}\n",
+            "<p><Card/>\n",
+            "{:else}<Card/>{/each}\n",
+            "{#each cards as {Card: Alias}}<Card/>{/each}\n",
+            "{#each cards as {component: Card}}<Card/>{/each}\n",
+            "{#each cards as item, Card}<Card/>{/each}\n",
+            "<Card/>",
+        );
+        for full in [false, true] {
+            for body in ["", nested] {
+                let mut inv = Inventory {
+                    full,
+                    files: vec![
+                        file("Page.svelte", "Svelte", &format!("{src}{body}")),
+                        file("Card.svelte", "Svelte", "<span/>"),
+                    ],
+                    ..Default::default()
+                };
+                crate::populate(&mut inv);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let mut calls = Vec::new();
+                crate::edges::resolve(&inv, &mut |r| {
+                    if r.kind == "CALLS" {
+                        calls.push(r)
+                    }
+                });
+                if body.is_empty() {
+                    assert!(calls.is_empty(), "{calls:?}");
+                    continue;
+                }
+                assert_eq!(calls.len(), 1, "{calls:?}");
+                assert!(calls[0].to_id.ends_with(":component:Card"));
+                assert_eq!(calls[0].resolution, "import_resolved");
+                let lines: Vec<_> = calls[0].evidence.iter().map(|e| e.start_line).collect();
+                if full {
+                    assert_eq!(lines, [5, 10, 11, 14]);
+                }
+            }
+        }
     }
 
     #[test]
