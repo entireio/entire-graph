@@ -3915,18 +3915,26 @@ func looksLikeCPlusPlusHeader(content string) bool {
 // for Rust dialects without changing the Go engine's extension tables.
 var rustLanguageExtensions = map[string]languageSpec{
 	// Rust inspects .cls content before emitting a file or parsing a change.
-	".cls":     {language: "Apex"},
-	".trigger": {language: "Apex"},
-	".ps1":     {language: "PowerShell"},
-	".psm1":    {language: "PowerShell"},
-	".psd1":    {language: "PowerShell"},
-	".luau":    treeSitterLanguages[".lua"],
-	".ets":     treeSitterLanguages[".ts"],
-	".cu":      treeSitterLanguages[".cpp"],
-	".cuh":     treeSitterLanguages[".cpp"],
-	".ino":     treeSitterLanguages[".cpp"],
-	".metal":   treeSitterLanguages[".cpp"],
-	".vh":      {language: "Verilog", inventoryOnly: true},
+	".cls":       {language: "Apex"},
+	".trigger":   {language: "Apex"},
+	".ps1":       {language: "PowerShell"},
+	".psm1":      {language: "PowerShell"},
+	".psd1":      {language: "PowerShell"},
+	".razor":     {language: "Razor"},
+	".cshtml":    {language: "Razor"},
+	".blade.php": {language: "Blade"},
+	".liquid":    {language: "Liquid"},
+	".luau":      treeSitterLanguages[".lua"],
+	".ets":       treeSitterLanguages[".ts"],
+	".cu":        treeSitterLanguages[".cpp"],
+	".cuh":       treeSitterLanguages[".cpp"],
+	".ino":       treeSitterLanguages[".cpp"],
+	".metal":     treeSitterLanguages[".cpp"],
+	".vh":        {language: "Verilog", inventoryOnly: true},
+}
+
+func rustTemplateLanguage(language string) bool {
+	return language == "Razor" || language == "Blade" || language == "Liquid"
 }
 
 func languageForPath(path string) (languageSpec, bool) {
@@ -3950,9 +3958,12 @@ func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSp
 		return languageSpec{language: "Kustomize"}, true
 	}
 	if spec, ok := inventoryLanguageForSuffix(base); ok {
+		if rustTemplateLanguage(spec.language) && rustEnabled() {
+			spec.inventoryOnly = false
+		}
 		return spec, true
 	}
-	ext := strings.ToLower(filepath.Ext(path))
+	ext := filepath.Ext(base)
 	if spec, ok := rustLanguageExtensions[ext]; ok && rustEnabled() {
 		return spec, true
 	}

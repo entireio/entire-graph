@@ -3,6 +3,7 @@ use serde_json::Value;
 
 #[path = "csharp.rs"]
 mod csharp;
+pub(super) use csharp::namespace_changes as csharp_namespaces;
 #[path = "module_calls.rs"]
 mod module_calls;
 #[path = "packages.rs"]
@@ -351,6 +352,10 @@ impl<'a> Modules<'a> {
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<(usize, f64, &'static str)> {
+        let ext = extension(path);
+        if ext.eq_ignore_ascii_case("razor") || ext.eq_ignore_ascii_case("cshtml") {
+            return self.csharp.resolve(spec);
+        }
         if let Some(f) = self
             .local
             .file(path)
@@ -366,7 +371,7 @@ impl<'a> Modules<'a> {
             return Some((i, 0.95, "relative import resolved to local file"));
         }
         let different = |&i: &usize| self.inv.files[i].path != path;
-        match extension(path) {
+        match ext {
             "java" | "kt" | "kts" | "scala" | "sc" | "php" => self
                 .packages_by_name
                 .resolve(path, spec)

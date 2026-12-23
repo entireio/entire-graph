@@ -965,7 +965,7 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 		return false
 	}
 	if spec.grammar != nil || spec.language == "Apex" || spec.language == "PowerShell" ||
-		(spec.language == "Markdown" && RustEngineEnabled()) {
+		rustTemplateLanguage(spec.language) || (spec.language == "Markdown" && RustEngineEnabled()) {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -1086,6 +1086,15 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	// Templates have a dedicated resolver, independent of the generic Go
+	// call scanner and its constructor pass.
+	if !spec.inventoryOnly && rustTemplateLanguage(language) {
+		set["CALLS"] = true
+		if language == "Razor" {
+			set["USES_TYPE"] = true
+			set["IMPORTS"] = true
+		}
 	}
 	// PowerShell resolves command nodes in the Rust companion independently
 	// of the generic call and import scans. It emits no CONSTRUCTS.

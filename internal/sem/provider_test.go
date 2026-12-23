@@ -12799,7 +12799,12 @@ func TestCapabilitiesAdvertiseExpandedLanguageSet(t *testing.T) {
 			t.Fatalf("capabilities should classify %q as semantic, got semantic=%#v inventory=%#v", want, caps.SemanticLanguages, caps.InventoryOnlyLanguages)
 		}
 	}
-	for _, want := range []string{"Bicep", "Solidity", "Nix", "Blade"} {
+	for _, language := range []string{"Razor", "Blade"} {
+		if semanticSeen[language] != RustEngineEnabled() || inventorySeen[language] == RustEngineEnabled() {
+			t.Errorf("unexpected tier for %s", language)
+		}
+	}
+	for _, want := range []string{"Bicep", "Solidity", "Nix"} {
 		if !inventorySeen[want] {
 			t.Fatalf("capabilities should classify %q as inventory-only, got semantic=%#v inventory=%#v", want, caps.SemanticLanguages, caps.InventoryOnlyLanguages)
 		}
@@ -12842,6 +12847,10 @@ func TestInventoryOnlyLanguagesEmitDocumentSymbols(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bladeName := "blade"
+	if RustEngineEnabled() {
+		bladeName = "home"
+	}
 	for _, want := range []struct {
 		path     string
 		language string
@@ -12849,7 +12858,7 @@ func TestInventoryOnlyLanguagesEmitDocumentSymbols(t *testing.T) {
 	}{
 		{"infra/main.bicep", "Bicep", "main"},
 		{"schema/user.graphql", "GraphQL", "user"},
-		{"views/home.blade.php", "Blade", "blade"},
+		{"views/home.blade.php", "Blade", bladeName},
 	} {
 		var found bool
 		for _, symbol := range snapshot.Symbols {

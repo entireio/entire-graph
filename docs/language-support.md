@@ -14,16 +14,17 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 187 languages and filetypes, including
-40 semantic and 147 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Markdown moves to inventory-only coverage, Arduino and Metal are listed
-separately, and Apex, Go Module, PowerShell and Verilog are omitted. This leaves
-37 semantic and 148 inventory-only languages for the Go engine.
+The default Rust engine supports 188 languages and filetypes, including
+43 semantic and 145 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Blade, Markdown and Razor move to inventory-only coverage. Go lists Arduino
+and Metal separately and omits Apex, Go Module, Liquid, PowerShell and Verilog.
+This leaves 37 semantic and 148 inventory-only languages for the Go engine.
 
 ## Semantic Languages
 
 - Apex
 - Bash
+- Blade
 - C
 - C#
 - C++
@@ -42,6 +43,7 @@ separately, and Apex, Go Module, PowerShell and Verilog are omitted. This leaves
 - JavaScript
 - Julia
 - Kotlin
+- Liquid
 - Lua
 - Markdown
 - OCaml
@@ -52,6 +54,7 @@ separately, and Apex, Go Module, PowerShell and Verilog are omitted. This leaves
 - Protocol Buffers
 - Python
 - R
+- Razor
 - Ruby
 - Rust
 - SQL
@@ -163,6 +166,25 @@ case-insensitively. Graph skips external
 cmdlets, dynamic invocations and ambiguous targets. It never runs
 PowerShell or loads installed modules.
 
+## Templates
+
+With `ENTIRE_GRAPH_ENGINE=go`, Blade and `.razor` remain inventory-only.
+Go skips `.cshtml` and `.liquid`. Rust keeps the existing document IDs
+for Blade and Razor. The short name of a Blade view excludes `.blade.php`.
+
+Razor (`.razor`, `.cshtml`) parses `@code` and `@functions` declarations
+as C# with original source positions. The full profile resolves
+`@inject` and `@model` types, calls on those receivers, and uniquely named
+Razor component tags. Namespace imports from `@using` follow C# rules.
+
+Blade resolves literal `@extends`, `@include` and `@component` view names,
+including dot-separated directories. An `<x-name>` tag looks for a class
+under `View/Components` and then a view under `views/components`.
+
+Liquid (`.liquid`) resolves literal `render` and `include` tags to
+snippets and `section` tags to sections. Dynamic template
+names, ambiguous targets and expressions inside markup are outside this scope.
+
 ## Inventory-Only Languages
 
 The Rust engine records the module declaration in each `go.mod` file as
@@ -185,7 +207,6 @@ The Go engine uses these files only to resolve imports.
 - Ballerina
 - BibTeX
 - Bicep
-- Blade
 - Boo
 - Brainfuck
 - Bundler
@@ -272,7 +293,6 @@ The Go engine uses these files only to resolve imports.
 - Racket
 - Rake
 - Raku
-- Razor
 - ReScript
 - Reason
 - Rego

@@ -635,6 +635,20 @@ fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed
     parse_masked(path, src, (masked, None), lang, grammar, 0, mode)
 }
 
+// The synthetic class occupies exactly one line, so the same offset
+// correction as protobuf maps declarations and diagnostics back to Razor.
+pub(crate) fn razor_members(path: &str, src: &[u8]) -> Parsed {
+    parse_masked(
+        path,
+        src,
+        (mask::csharp(src).into(), None),
+        Language::CSharp,
+        unsafe { tree_sitter_c_sharp() },
+        1,
+        ParseMode::Source,
+    )
+}
+
 pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
     parse_masked(
         path,

@@ -405,6 +405,14 @@ fn scan_with_options<'a>(
     }
     let lines = content.lines().take_while(|line| line.len() < 65536);
     match ext.as_str() {
+        "razor" | "cshtml" => {
+            use crate::fallback::templates::{scan, Site};
+            scan("Razor", content, |_, site| {
+                if let Site::Using(namespace) = site {
+                    specs.insert(namespace.to_string());
+                }
+            });
+        }
         _ if f.module_sites.is_some() => {
             specs.extend(
                 f.module_sites

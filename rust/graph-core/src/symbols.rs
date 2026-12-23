@@ -161,6 +161,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 })
                 .unwrap_or(&e.name);
             (owner, name)
+        } else if lang == "Blade" && e.kind == "document" {
+            // Keep the inventory compound ID and display the view name,
+            // including literal dots preceding the compound extension.
+            let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
+            (lexical, view)
         } else if matches!(lang.as_str(), "Go Module" | "Markdown") {
             // Dots are literal in module paths and headings. Markdown
             // sections follow their lexical nesting.
