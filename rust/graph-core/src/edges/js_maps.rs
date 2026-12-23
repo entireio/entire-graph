@@ -193,11 +193,13 @@ impl Maps {
                 .trim_matches('/')
                 .strip_prefix("./")
                 .unwrap_or(target.trim_matches('/'));
-            find(if matches!(extension(item), "js" | "jsx" | "ts" | "tsx") {
-                stem(item)
-            } else {
-                item
-            })
+            find(
+                if matches!(extension(item), "js" | "jsx" | "ts" | "tsx" | "ets") {
+                    stem(item)
+                } else {
+                    item
+                },
+            )
         };
         if spec.starts_with('#') {
             if let Some(i) = mapped(&self.private, spec).and_then(|s| lookup(&s)) {
@@ -221,7 +223,7 @@ impl Maps {
         let lookup_ts = |target: &str| {
             if matches!(
                 extension(target).to_ascii_lowercase().as_str(),
-                "ts" | "tsx"
+                "ts" | "tsx" | "ets"
             ) {
                 find_file(target)
             } else {
@@ -260,6 +262,39 @@ impl Maps {
 mod tests {
     use super::*;
     use crate::model::File;
+
+    #[test]
+    fn ets_aliases_select_the_configured_file_and_import_map_stem() {
+        let inv = Inventory {
+            files: vec![
+                File {
+                    path: "tsconfig.json".into(),
+                    content: br#"{"compilerOptions":{"paths":{"@api":["src/api.ets"],"@lib/*":["src/*.ets"]}}}"#.to_vec(),
+                    ..Default::default()
+                },
+                File {
+                    path: "import-map.json".into(),
+                    content: br#"{"imports":{"feature":"./src/api.ets"}}"#.to_vec(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let maps = Maps::new(&inv);
+        for spec in ["@api", "@lib/api", "feature"] {
+            let result = maps.resolve(
+                "app.ets",
+                spec,
+                |key| (key == "src/api").then_some(0),
+                |file| (file == "src/api.ets").then_some(1),
+            );
+            assert_eq!(
+                result.map(|r| r.0),
+                Some(usize::from(spec != "feature")),
+                "{spec}"
+            );
+        }
+    }
 
     #[test]
     fn inherited_aliases_choose_exact_then_longest_prefix() {
