@@ -232,13 +232,19 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         .iter()
         .map(|f| {
             let text = String::from_utf8_lossy(&f.content);
-            let bindings = imports::scan(f, &text, &modules, &mut |_| {});
-            let annotations =
-                if f.language == "Python" && bindings.values().any(|b| b.raw.len() > 1) {
-                    crate::syntax::python_scopes::Scopes::new(&text, &f.symbols).annotations
-                } else {
-                    Default::default()
-                };
+            let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
+            let annotations = if f.language == "Python"
+                && bindings
+                    .values()
+                    .any(|b| b.raw.len() > 1 || !b.python_top_level)
+            {
+                crate::syntax::python_scopes::Scopes::new(&text, &f.symbols).annotations
+            } else {
+                Default::default()
+            };
+            if f.language == "Python" {
+                bindings.retain(|_, binding| binding.python_top_level);
+            }
             (bindings, annotations)
         })
         .collect();

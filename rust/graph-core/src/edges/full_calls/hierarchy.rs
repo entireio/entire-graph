@@ -263,7 +263,9 @@ impl<'a> Index<'a> {
                     file,
                     Some(from),
                     &spelling,
-                    bindings.and_then(|b| b.get(spelling.split('.').next().unwrap())),
+                    bindings
+                        .and_then(|b| b.get(spelling.split('.').next().unwrap()))
+                        .filter(|binding| file.language != "Python" || binding.python_top_level),
                     candidates.clone(),
                 );
                 if matches!(choice, type_imports::Choice::Blocked)

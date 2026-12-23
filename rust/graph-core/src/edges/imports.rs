@@ -15,6 +15,9 @@ pub struct Binding<'a> {
     js_forwarders: Vec<&'a str>,
     pub(super) js_non_default: bool,
     pub(super) js_client: bool,
+    // File-wide call resolution can see function-local imports, while a
+    // module-level base or annotation may use only a module binding.
+    pub(super) python_top_level: bool,
     pub(super) python_modules: Vec<String>,
     // Preserve renamed members for parse recovery, when the AST cannot
     // provide lexical import contexts. An empty member is a module object.
@@ -143,39 +146,41 @@ fn python<'a>(
     modules: &modules::Modules<'a>,
     bindings: &mut Bindings<'a>,
 ) {
-    let mut bind = |local: &str, spec: &str, target: Option<&str>, member: &str| {
-        if local.is_empty() {
-            return;
-        }
-        let entry = bindings.entry(local.into()).or_default();
-        entry.raw.push(spec.to_owned());
-        entry.module |= member.is_empty() || target.is_some();
-        if modules.full() && member != local {
-            entry
-                .python_aliases
-                .push((spec.to_owned(), member.to_owned()));
-        }
-        if let Some((i, ..)) = modules.resolve(&f.path, spec) {
-            entry.resolved.insert(modules.path(i));
-        }
-        if let Some(name) = target {
-            if name.starts_with('.') {
-                if let Some((i, ..)) = modules.resolve(&f.path, name) {
-                    let path = stem(modules.path(i));
-                    entry.python_modules.push(
-                        path.strip_suffix("/__init__")
-                            .unwrap_or(path)
-                            .replace('/', "."),
-                    );
-                }
-            } else {
-                entry.python_modules.push(name.to_owned());
+    let mut bind =
+        |local: &str, spec: &str, target: Option<&str>, member: &str, top_level: bool| {
+            if local.is_empty() {
+                return;
             }
-        }
-    };
+            let entry = bindings.entry(local.into()).or_default();
+            entry.python_top_level |= top_level;
+            entry.raw.push(spec.to_owned());
+            entry.module |= member.is_empty() || target.is_some();
+            if modules.full() && member != local {
+                entry
+                    .python_aliases
+                    .push((spec.to_owned(), member.to_owned()));
+            }
+            if let Some((i, ..)) = modules.resolve(&f.path, spec) {
+                entry.resolved.insert(modules.path(i));
+            }
+            if let Some(name) = target {
+                if name.starts_with('.') {
+                    if let Some((i, ..)) = modules.resolve(&f.path, name) {
+                        let path = stem(modules.path(i));
+                        entry.python_modules.push(
+                            path.strip_suffix("/__init__")
+                                .unwrap_or(path)
+                                .replace('/', "."),
+                        );
+                    }
+                } else {
+                    entry.python_modules.push(name.to_owned());
+                }
+            }
+        };
     let mut importlib = HashSet::from(["importlib".to_owned()]);
     let mut functions = HashSet::from(["__import__".to_owned()]);
-    for c in re!(r"(?m)^\s*import\s+([^\n#]+)").captures_iter(content) {
+    for c in re!(r"(?m)^[ \t]*import\s+([^\n#]+)").captures_iter(content) {
         for (i, item) in c[1].split(',').enumerate() {
             let item = item.trim();
             let Some(name) = re!(r"^[A-Za-z0-9_.]+").find(item).map(|s| s.as_str()) else {
@@ -199,6 +204,7 @@ fn python<'a>(
                 name,
                 Some(if alias.is_some() { name } else { first }),
                 "",
+                c[0].starts_with("import"),
             );
         }
     }
@@ -256,6 +262,7 @@ fn python<'a>(
                 if relative { &child } else { module },
                 submodule,
                 name,
+                c[0].starts_with("from"),
             );
         }
     }
@@ -511,7 +518,7 @@ pub(super) fn declarations<'a>(
                             if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
                                 for item in c.get(1).or_else(|| c.get(2)).unwrap().as_str().split(',') {
                                     let (member, local) = names(item);
-                                    bind_member(local, value.trim(), None, c.get(1).is_some() && member != "default", c.get(1).is_none());
+                                    bind_member(local, value.trim(), None, c.get(1).is_some() && member != "default", c.get(1).is_none() && call.as_str().starts_with("import"));
                                 }
                             }
                         }

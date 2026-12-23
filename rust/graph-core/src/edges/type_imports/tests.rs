@@ -574,3 +574,22 @@ fn commonjs_require_can_return_the_exported_class() {
         targets(&edges, "run", "CALLS", "Item.ts:method:Item.load");
     }
 }
+
+#[test]
+fn python_local_import_does_not_change_unrelated_headers() {
+    let edges=fixture(true,&[
+        ("backup.py","Python","class Base: pass"),
+        ("local.py","Python","class Base: pass\nclass Child(Base): pass\ndef use(arg: Base): pass\ndef unrelated():\n    from backup import Base\n"),
+    ]);
+    targets(&edges, "Child", "EXTENDS", "local.py:class:Base");
+    targets(&edges, "use", "PARAM_TYPE", "local.py:class:Base");
+}
+
+#[test]
+fn computed_commonjs_require_can_return_a_class() {
+    let edges=fixture(true,&[
+        ("Item.ts","TypeScript","class Item { static load() {} }\nmodule.exports = Item;"),
+        ("user.ts","TypeScript","const path = require('path');\nconst Item = require(path.join(__dirname, 'Item'));\nexport function run() { Item.load(); }"),
+    ]);
+    targets(&edges, "run", "CALLS", "Item.ts:method:Item.load");
+}
