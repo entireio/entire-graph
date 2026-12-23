@@ -88,7 +88,7 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'stati
                 .take_while(|l| indent(l) > indent(line))
             {
                 if let Some(name) = item.trim().strip_prefix("- ") {
-                    let name = clean(name).rsplit('/').next().unwrap();
+                    let name = clean(name);
                     if !name.eq_ignore_ascii_case("mesh") {
                         add("gateway", name, 0.78, "kubernetes_istio_gateway_ref");
                     }

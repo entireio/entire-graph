@@ -451,6 +451,7 @@ mod tests {
         for (path,lang,source,want) in [
             ("Task.cs","C#","[RouteAttribute(\"api/[controller]\")]\nclass TaskController {\n[HttpGetter(\"bad\")]\n[HttpGetAttribute(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task/{id}"]),
             ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet]\n[Route(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task/{id}"]),
+            ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet]\n[HttpPost(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task","/api/task/{id}"]),
             ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet]\npublic void read() {}\n}",vec!["/api/task"]),
             ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task/{id}"]),
             ("Task.java","Java","@RequestMapping(\"/api\")\nclass TaskController {\n@GetMapping({\n\"/v1\",\n\"/v2\"\n})\nvoid read() {}\n}",vec!["/api/v1","/api/v2"]),

@@ -407,8 +407,13 @@ fn references(content: &str) -> References {
     let mut refs = References::new();
     let mut add = |kind: &str, name: &str, confidence: f64, evidence: &'static str| {
         let name = clean(name);
+        let (namespace, name) = if evidence == "kubernetes_istio_gateway_ref" {
+            name.split_once('/').unwrap_or(("", name))
+        } else {
+            ("", name)
+        };
         if !name.is_empty() {
-            refs.entry((kind.to_lowercase(), name.into(), String::new()))
+            refs.entry((kind.to_lowercase(), name.into(), namespace.into()))
                 .or_insert((confidence, evidence));
         }
     };
@@ -927,6 +932,19 @@ mod tests {
             (0.82, "kubernetes_pvc_data_source_ref")
         );
     }
+    #[test]
+    fn explicit_istio_gateway_namespaces_survive_reference_collection() {
+        let deps = references("kind: VirtualService\nmetadata:\n  namespace: app\nspec:\n  gateways:\n    - infra/edge\n    - local\n    - mesh\n");
+        assert!(
+            deps.contains_key(&("gateway".into(), "edge".into(), "infra".into())),
+            "{deps:?}"
+        );
+        assert!(deps.contains_key(&("gateway".into(), "local".into(), "".into())));
+        assert!(!deps
+            .keys()
+            .any(|k| k.1 == "mesh" || (k.1 == "edge" && k.2.is_empty())));
+    }
+
     #[test]
     fn namespace_expansion_and_local_link() {
         let file = File {

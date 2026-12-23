@@ -83,8 +83,9 @@ pub(crate) fn direct(inv: &Inventory) -> Vec<Relation> {
 
 fn attributes(src: &str, offsets: &[usize], s: &Symbol, token: Option<&str>) -> BTreeSet<String> {
     let mut routes = BTreeSet::new();
-    // A bare verb constrains an accompanying template. Only use the
-    // controller prefix alone if the action supplies no route template.
+    // A shared Route supplies the template for bare verbs. A sibling
+    // HTTP verb with its own template exposes a separate endpoint.
+    let mut shared_route = false;
     let mut bare_verb = false;
     annotation_lines(src, offsets, s, '[', |line| {
         for c in re!(r#"\[(?i:(Route|HttpGet|HttpPost|HttpPut|HttpPatch|HttpDelete|HttpHead|HttpOptions)(?:Attribute)?)\b\s*(?:\(\s*(?:"([^"]*)"|'([^']*)'))?"#).captures_iter(line) {
@@ -92,6 +93,7 @@ fn attributes(src: &str, offsets: &[usize], s: &Symbol, token: Option<&str>) -> 
                 bare_verb |= !c[1].eq_ignore_ascii_case("Route");
                 continue;
             };
+            shared_route |= c[1].eq_ignore_ascii_case("Route");
             let mut route = format!("/{}",template.as_str().trim().trim_matches('/'));
             if let Some(token) = token {
                 route = route.replace("[controller]",token).replace("[Controller]",token).replace("[CONTROLLER]",token);
@@ -99,7 +101,7 @@ fn attributes(src: &str, offsets: &[usize], s: &Symbol, token: Option<&str>) -> 
             routes.insert(route);
         }
     });
-    if bare_verb && routes.is_empty() {
+    if bare_verb && !shared_route {
         routes.insert("/".into());
     }
     routes
