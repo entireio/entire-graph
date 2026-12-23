@@ -523,8 +523,15 @@ pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
         }
     };
     if lang == Language::Sql {
-        let (masked, mut ddl) = sql::prepare(src);
+        let (masked, mut ddl, invalid_hint) = sql::prepare(src);
         let mut parsed = parse_masked(path, src, masked.into(), lang, grammar, 0);
+        if let Some(at) = invalid_hint.filter(|_| parsed.failures.is_empty()) {
+            parsed.failures.push(diagnostic(
+                path,
+                "E_PARSE_ERROR",
+                format!("invalid index hint at byte {at}"),
+            ));
+        }
         parsed.entities.append(&mut ddl);
         parsed
             .entities

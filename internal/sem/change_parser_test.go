@@ -61,6 +61,7 @@ func TestRustChangeParserParity(t *testing.T) {
 		{"fences.md", "~~~ts\n# hidden\n~~~\n# Title\n"},
 		{"Panel.vue", "<template><div id='root' /></template>\n<script setup lang='ts'>\nfunction open() {}\n</script>\n"},
 		{"Unsupported.vue", "<script lang='coffee'>x = 1</script>"},
+		{"migration.sql", cockroachMigration},
 		{"query.sql", "SELECT * FROM things qualify LIMIT 1;\n"},
 		{"bad.go", "package p\nfunc Broken(\n"},
 		{"math.jl", "function sum_values(x,y)\n x + y\nend\n"},

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -183,6 +184,13 @@ func TestRustMainParity(t *testing.T) {
 		"malformed.py":    "def broken(:\n    return 1\n",
 	} {
 		writeFile(t, repo, path, source)
+	}
+	writeCockroachFixtures(t, repo)
+	for i, sql := range malformedCockroachStatements() {
+		writeFile(t, repo, fmt.Sprintf("malformed_%d.sql", i), sql)
+	}
+	for i, sql := range unrelatedCockroachStatements() {
+		writeFile(t, repo, fmt.Sprintf("unrelated_%d.sql", i), sql)
 	}
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {

@@ -185,6 +185,15 @@ auto-generated notes on
 
 ### Fixed
 
+- SQL migrations can use CockroachDB `table@index` references and table
+  locality clauses (`LOCALITY GLOBAL` and `LOCALITY REGIONAL BY TABLE IN
+  PRIMARY REGION`) without spurious parse errors. The Rust preview now
+  matches Go's IDs for quoted and unnamed SQL indexes. Parser identity
+  revision 19 refreshes cached snapshots. Both engines continue to accept
+  PostgreSQL comments on constraints, conversions, policies, rules,
+  statistics, event triggers, foreign data wrappers and tables, large
+  objects, procedural languages and routines while validating index comments.
+
 - A same-file rename now requires a unique best match in both directions.
   When multiple old or new symbols tie, Graph reports separate removals and
   additions instead of choosing a different rename across runs or claiming a

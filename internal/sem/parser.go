@@ -547,8 +547,11 @@ func parseWithSpec(ctx context.Context, path, content string, spec languageSpec,
 		entitySrc = []byte(original)
 		entityLineOffset = lineOffset
 	}
+	badIndexHint := -1
 	if spec.language == "SQL" {
-		parseSrc = []byte(maskPostgresUnsupportedSyntax(ctx, content))
+		var sql string
+		sql, badIndexHint = preparePostgresSource(ctx, content)
+		parseSrc = []byte(sql)
 	}
 	if spec.language == "C" {
 		parseSrc = []byte(maskCUnsupportedSyntax(content))
@@ -781,6 +784,8 @@ func parseWithSpec(ctx context.Context, path, content string, spec languageSpec,
 	})
 	status := ParseStatus{}
 	switch {
+	case badIndexHint >= 0 && !root.HasError() && !depthExceeded:
+		status = ParseStatus{ParseError: true, Code: "E_PARSE_ERROR", Detail: fmt.Sprintf("invalid index hint at byte %d", badIndexHint)}
 	case depthExceeded && root.HasError():
 		// BOTH too deep and malformed. Truncation alone is a partial result,
 		// but a malformed tree is not: the entities recovered from it may be
@@ -7641,9 +7646,13 @@ var postgresAlterOperatorPattern = regexp.MustCompile(`(?is)\balter\s+operator\s
 var postgresAlterOperatorGenericPattern = regexp.MustCompile(`(?is)\balter\s+operator\s+[^\s(]+\s*\([^)]*\)[^;]*;`)
 var postgresForeignAndTriggerDDLPattern = regexp.MustCompile(`(?is)\b(?:create|alter|drop)\s+(?:foreign\s+data\s+wrapper|server|user\s+mapping|event\s+trigger|publication|subscription)\b[^;]*;`)
 var postgresAlterTextSearchPattern = regexp.MustCompile(`(?is)\balter\s+text\s+search\s+(?:configuration|dictionary|parser|template)\b[^;]*;`)
-var postgresCommentOnObjectPattern = regexp.MustCompile(`(?is)\bcomment\s+on\s+(?:access\s+method|operator(?:\s+(?:family|class))?|aggregate|type|domain|collation|text\s+search\s+\w+|transform|extension|cast|function|procedure|language|server|publication|subscription)\b[^;]*;`)
+var postgresCommentOnObjectPattern = regexp.MustCompile(`(?is)\bcomment\s+on\s+(?:(?:access\s+method|operator(?:\s+(?:family|class))?|aggregate|type|domain|collation|text\s+search\s+\w+|transform|extension|cast|function|procedure|language|server|publication|subscription)\b[^;]*|(?:constraint|conversion|policy|rule|statistics|event\s+trigger|foreign\s+(?:data\s+wrapper|table)|large\s+object|procedural\s+language|routine)\s+[^;\s][^;]*?\s+is\s+(?:null|(?:e|u&)?'\s*'|\$[a-z_0-9]*\$\s*\$[a-z_0-9]*\$)\s*);`)
 
 func maskPostgresUnsupportedSyntax(ctx context.Context, content string) string {
+	masked, _ := preparePostgresSource(ctx, content)
+	return masked
+}
+func preparePostgresSource(ctx context.Context, content string) (string, int) {
 	// Use the SQL-aware comment stripper instead of raw comment regexes so `--`
 	// and `/* ... */` inside string or dollar-quoted literals remain ordinary
 	// literal content in the parse source.
@@ -7692,6 +7701,7 @@ func maskPostgresUnsupportedSyntax(ctx context.Context, content string) string {
 	// particular, CHECK text in defaults and parentheses in quoted values must
 	// not change the boundary of a real constraint.
 	clauseSearch := maskSQLLiteralContentsForSearch(search)
+	badIndexHint := maskCockroachSyntax(masked, clauseSearch)
 	maskPostgresIdentityColumns(masked, clauseSearch)
 	maskPostgresCheckConstraints(masked, clauseSearch)
 	for _, loc := range postgresCreateFunctionPattern.FindAllStringIndex(search, -1) {
@@ -7728,6 +7738,11 @@ func maskPostgresUnsupportedSyntax(ctx context.Context, content string) string {
 		maskBytesPreservingNewlines(masked, loc[0], loc[1])
 	}
 	for _, loc := range postgresExtschemaPlaceholderPattern.FindAllStringIndex(search, -1) {
+		// A placeholder starts a token. Replacing the middle of t@idx@other
+		// would silently turn a malformed index reference into a valid name.
+		if !postgresClauseKeywordStart(search, loc[0]) || (loc[0] > 0 && search[loc[0]-1] == '"') {
+			continue
+		}
 		replaceBytesPreservingWidth(masked, loc[0], loc[1], strings.Repeat("a", loc[1]-loc[0]))
 	}
 	for _, loc := range postgresCreateDomainCastPattern.FindAllStringIndex(search, -1) {
@@ -7815,7 +7830,7 @@ func maskPostgresUnsupportedSyntax(ctx context.Context, content string) string {
 		maskBytesPreservingNewlines(masked, start, end)
 		offset = end
 	}
-	return string(masked)
+	return string(masked), badIndexHint
 }
 
 // maskPostgresDoBlocks projects static DDL out of dollar-quoted anonymous
