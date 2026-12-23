@@ -1223,6 +1223,135 @@ end",
 }
 
 #[test]
+fn fortran_block_bindings_shadow_only_inside_their_lexical_scope() {
+    let (mut inv, _) = graph(&[
+        (
+            "Fortran",
+            "main.f90",
+            "program main
+print *, values(1)
+outer: BLOCK
+    real :: VALUES(width())
+    procedure(), pointer :: notify
+    print *, values(2)
+    call notify()
+    block
+        use helpers, only: values => lookup
+        print *, values(3)
+    endblock
+    print *, values(4)
+end block OUTER
+print *, values(5)
+call notify()
+block; real :: values(10); print *, values(6); end block; print *, values(7)
+end",
+        ),
+        (
+            "Fortran",
+            "extern.f90",
+            "function values(i)
+end
+integer function width()
+end
+subroutine notify()
+end",
+        ),
+        (
+            "Fortran",
+            "helpers.f90",
+            "module helpers
+contains
+function lookup(i)
+end
+end module",
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(inv.files[0].symbols.len(), 1);
+    for cached in [false, true] {
+        if cached {
+            for file in &mut inv.files {
+                file.legacy = Some(cached_references(file).unwrap());
+            }
+        }
+        for full in [false, true] {
+            let calls = profile_calls(&mut inv, full);
+            let expected = [
+                (2, 1, 0),
+                (4, 1, 1),
+                (10, 2, 1),
+                (14, 1, 0),
+                (15, 1, 2),
+                (16, 1, 0),
+            ];
+            assert_eq!(
+                calls.len(),
+                expected.len(),
+                "cached={cached} full={full}: {calls:?}"
+            );
+            for (call, (line, file, target)) in calls.iter().zip(expected) {
+                assert_eq!(call.from_id, inv.files[0].symbols[0].id);
+                assert_eq!(call.to_id, inv.files[file].symbols[target].id);
+                assert_eq!(call.evidence[0].start_line, line);
+            }
+        }
+    }
+}
+
+#[test]
+fn fortran_block_end_matches_the_active_construct() {
+    for (text, valid) in [
+        ("interface : block; endblock Interface", true),
+        ("data: block; end block data", true),
+        ("end block", false),
+        ("block", false),
+        ("one: block; end block two", false),
+    ] {
+        let source = format!("program main\n{text}\nend");
+        let (inv, _) = graph(&[("Fortran", "main.f90", &source)]);
+        assert_eq!(inv.failures.is_empty(), valid, "{text}: {:?}", inv.failures);
+        assert_eq!(inv.files[0].symbols.len(), 1, "{text}");
+    }
+}
+
+#[test]
+fn fortran_block_types_and_interfaces_do_not_hide_outer_procedures() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "main.f90",
+            "block
+type :: item
+integer :: n
+end type
+interface
+subroutine work()
+end subroutine
+end interface
+print *, item(1)
+call work()
+end block
+print *, item(2)
+call work()
+end",
+        ),
+        (
+            "Fortran",
+            "extern.f90",
+            "function item(i)
+end
+subroutine work()
+end",
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(edges.len(), 3, "{edges:?}");
+    assert_eq!(edges[0].to_id, inv.files[0].symbols[3].id);
+    assert_eq!(edges[1].to_id, inv.files[1].symbols[0].id);
+    assert_eq!(edges[2].to_id, inv.files[1].symbols[1].id);
+}
+
+#[test]
 fn fortran_common_block_array_declarators_are_not_calls() {
     for statement in [
         "common /store/ values(10), extra(10)",

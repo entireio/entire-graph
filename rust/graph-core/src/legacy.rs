@@ -22,10 +22,34 @@ pub struct References {
     uses: Vec<Use>,
     access: HashMap<usize, Access>,
     calls: Vec<Call>,
-    parents: Vec<Option<usize>>,
+    parents: Vec<Option<Scope>>,
+    block_parents: Vec<Scope>,
     // A separate submodule's host is named, not a same-file parent.
     hosts: HashMap<usize, String>,
-    bindings: HashMap<usize, HashMap<String, Binding>>,
+    names: HashMap<Scope, Names>,
+}
+
+// A Fortran BLOCK introduces lexical bindings without introducing a symbol.
+// Keep the enclosing symbol as the source of every call in the block.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct Scope {
+    symbol: usize,
+    block: Option<usize>,
+}
+
+impl Scope {
+    fn unit(symbol: usize) -> Self {
+        Self {
+            symbol,
+            block: None,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Names {
+    bindings: HashMap<String, Binding>,
+    uses: Vec<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -45,7 +69,6 @@ struct Access {
 
 #[derive(Debug)]
 struct Use {
-    owner: usize,
     line: usize,
     module: String,
     only: bool,
@@ -54,7 +77,7 @@ struct Use {
 
 #[derive(Debug)]
 struct Call {
-    owner: usize,
+    scope: Scope,
     line: usize,
     kind: &'static str,
     name: String,
@@ -65,14 +88,23 @@ struct Source {
     entities: Vec<Entity>,
     refs: References,
     stack: Vec<usize>,
+    blocks: Vec<(Scope, String)>,
     error: Option<usize>,
 }
 
 impl Source {
+    fn scope(&self) -> Option<Scope> {
+        let symbol = *self.stack.last()?;
+        match self.blocks.last() {
+            Some((scope, _)) if scope.symbol == symbol => Some(*scope),
+            _ => Some(Scope::unit(symbol)),
+        }
+    }
+
     fn open(&mut self, kind: &str, name: &str, signature: &str, line: usize) {
-        let parent = self.stack.last().copied();
+        let parent = self.scope();
         let qualified = match parent {
-            Some(i) => format!("{}.{}", self.entities[i].name, name),
+            Some(scope) => format!("{}.{}", self.entities[scope.symbol].name, name),
             None => name.to_owned(),
         };
         self.refs.parents.push(parent);
@@ -88,15 +120,24 @@ impl Source {
 
     fn close_to(&mut self, depth: usize, end: usize) {
         while self.stack.len() > depth {
-            let entity = &mut self.entities[self.stack.pop().unwrap()];
+            let symbol = self.stack.pop().unwrap();
+            while self
+                .blocks
+                .last()
+                .is_some_and(|(scope, _)| scope.symbol == symbol)
+            {
+                self.error.get_or_insert(end);
+                self.blocks.pop();
+            }
+            let entity = &mut self.entities[symbol];
             entity.end_line = end.max(entity.start_line);
         }
     }
 
     fn call(&mut self, kind: &'static str, name: &str, line: usize) {
-        if let Some(&owner) = self.stack.last() {
+        if let Some(scope) = self.scope() {
             self.refs.calls.push(Call {
-                owner,
+                scope,
                 line,
                 kind,
                 name: name.to_ascii_lowercase(),

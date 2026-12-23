@@ -8,7 +8,7 @@ fn add<T>(map: &mut Unique<T>, name: &str, target: T) {
         .and_modify(|v| *v = None)
         .or_insert(Some(target));
 }
-type Members<'a> = HashMap<&'a str, Unique<&'a Symbol>>;
+type Members<'a> = HashMap<(&'a str, Option<usize>), Unique<&'a Symbol>>;
 
 #[derive(Clone, Copy)]
 struct Module<'a> {
@@ -46,11 +46,11 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 ("COBOL", "program") => add(&mut programs, &s.name, s),
                 ("COBOL", "section" | "paragraph") => {
                     let root = ancestors(refs, i).last().unwrap();
-                    let scope = members.entry(&f.symbols[root].id).or_default();
+                    let scope = members.entry((&f.symbols[root].id, None)).or_default();
                     add(scope, &s.name, s);
                     // A paragraph name can be ambiguous at program level
                     // while unique within its section (PERFORM p OF s).
-                    if let Some(parent) = refs.parents[i].map(|j| &f.symbols[j]) {
+                    if let Some(parent) = refs.parents[i].map(|p| &f.symbols[p.symbol]) {
                         if parent.kind == "section" {
                             add(scope, &format!("{}.{}", parent.name, s.name), s);
                         }
@@ -78,16 +78,17 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     // An unnamed interface declares external procedures
                     // in the containing scope. An abstract interface only
                     // describes a signature and cannot be called.
-                    let parent = refs.parents[i].map(|j| &f.symbols[j]);
-                    let container = match parent {
-                        Some(p)
-                            if p.kind == "interface"
-                                && p.signature.trim().eq_ignore_ascii_case("interface") =>
+                    let mut parent = refs.parents[i];
+                    if let Some(scope) = parent {
+                        let p = &f.symbols[scope.symbol];
+                        if p.kind == "interface"
+                            && p.signature.trim().eq_ignore_ascii_case("interface")
                         {
-                            &p.container_id
+                            parent = refs.parents[scope.symbol];
                         }
-                        _ => &s.container_id,
-                    };
+                    }
+                    let container =
+                        parent.map_or(("", None), |p| (f.symbols[p.symbol].id.as_str(), p.block));
                     let scope = members.entry(container).or_default();
                     let name = s.name.to_ascii_lowercase();
                     if s.kind == "interface" {
@@ -127,12 +128,13 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             ));
         }
         for call in &refs.calls {
-            let from = &f.symbols[call.owner];
+            let owner = call.scope.symbol;
+            let from = &f.symbols[owner];
             let target = match call.kind {
                 "program" => programs.get(&call.name).copied().flatten(),
                 "perform" => {
-                    let root = ancestors(refs, call.owner).last().unwrap();
-                    let Some(scope) = members.get(f.symbols[root].id.as_str()) else {
+                    let root = ancestors(refs, owner).last().unwrap();
+                    let Some(scope) = members.get(&(f.symbols[root].id.as_str(), None)) else {
                         continue;
                     };
                     // Explicit OF/IN qualifiers are already part of the
@@ -141,7 +143,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     let local = if call.name.contains('.') {
                         None
                     } else {
-                        ancestors(refs, call.owner)
+                        ancestors(refs, owner)
                             .map(|i| &f.symbols[i])
                             .find(|s| s.kind == "section")
                             .and_then(|s| {
@@ -179,7 +181,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
 }
 
 fn ancestors(refs: &References, owner: usize) -> impl Iterator<Item = usize> + '_ {
-    std::iter::successors(Some(owner), |&i| refs.parents[i])
+    std::iter::successors(Some(owner), |&i| refs.parents[i].map(|p| p.symbol))
 }
 
 fn procedure<'a>(
@@ -190,21 +192,25 @@ fn procedure<'a>(
     members: &Members<'a>,
 ) -> Option<&'a Symbol> {
     let callable = |target: &&Symbol| target.kind == call.kind || target.kind == "interface";
-    let external = |name: &str| members.get("")?.get(name).copied().flatten();
+    let external = |name: &str| members.get(&("", None))?.get(name).copied().flatten();
     // An occupied slot without a target blocks fallback just like an
     // ambiguous member. Apply this to both lexical and imported names.
-    let binding = |refs: &References, owner, id: &str, name: &str| match refs
-        .bindings
-        .get(&owner)
-        .and_then(|scope| scope.get(name))
+    let binding = |refs: &References, scope: Scope, id: &str, name: &str| match refs
+        .names
+        .get(&scope)
+        .and_then(|names| names.bindings.get(name))
     {
         Some(Binding::Array | Binding::Intrinsic | Binding::Dummy | Binding::ProcedurePointer) => {
             Some(None)
         }
         Some(Binding::External) => Some(external(name)),
-        None => members.get(id)?.get(name).copied(),
+        None => members.get(&(id, scope.block))?.get(name).copied(),
     };
-    let mut lexical = ancestors(refs, call.owner).map(|i| (refs, i, f.symbols[i].id.as_str()));
+    let mut lexical = std::iter::successors(Some(call.scope), |s| match s.block {
+        Some(block) => Some(refs.block_parents[block]),
+        None => refs.parents[s.symbol],
+    })
+    .map(|s| (refs, s, f.symbols[s.symbol].id.as_str()));
     let mut scope = lexical.next()?;
     let mut hosts = HashSet::new();
     loop {
@@ -220,7 +226,11 @@ fn procedure<'a>(
         let mut found: Option<&Symbol> = None;
         let mut explicit = false;
         while let Some((scope, owner, local)) = pending.pop() {
-            for u in scope.uses.iter().filter(|u| u.owner == owner) {
+            let Some(names) = scope.names.get(&owner) else {
+                continue;
+            };
+            for &index in &names.uses {
+                let u = &scope.uses[index];
                 let name = match u.names.get(local) {
                     Some(remote) => {
                         explicit = true;
@@ -237,14 +247,14 @@ fn procedure<'a>(
                 if !module.exports(name) || !visited.insert((id, name)) {
                     continue;
                 }
-                if let Some(target) = binding(module.refs, module.owner, id, name) {
+                if let Some(target) = binding(module.refs, Scope::unit(module.owner), id, name) {
                     let target = target.filter(callable)?;
                     if found.is_some_and(|s| s.id != target.id) {
                         return None;
                     }
                     found = Some(target);
                 } else {
-                    pending.push((module.refs, module.owner, name));
+                    pending.push((module.refs, Scope::unit(module.owner), name));
                 }
             }
         }
@@ -253,14 +263,14 @@ fn procedure<'a>(
         }
         if let Some(parent) = lexical.next() {
             scope = parent;
-        } else if let Some(name) = refs.hosts.get(&i) {
+        } else if let Some(name) = refs.hosts.get(&i.symbol) {
             // Host association includes private names and the host's USE
             // bindings. Do not guess past ambiguous, missing or cyclic hosts.
             if !hosts.insert(name) {
                 return None;
             }
             let host = (*modules.get(name)?)?;
-            scope = (host.refs, host.owner, host.symbol.id.as_str());
+            scope = (host.refs, Scope::unit(host.owner), host.symbol.id.as_str());
         } else {
             break;
         }

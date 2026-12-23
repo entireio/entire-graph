@@ -1,4 +1,4 @@
-use super::{Binding, Source, Use};
+use super::{Binding, Scope, Source, Use};
 
 pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     let legacy = path.to_ascii_lowercase().ends_with(".f");
@@ -156,6 +156,21 @@ fn after_selector(rest: &str) -> &str {
 fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
     let text = re!(r"^\d+\s+").replace(text, "");
     let text = text.as_ref();
+    if let Some(c) = re!(r"(?i)^end\s*block(?:\s+([a-z]\w*))?$").captures(text) {
+        let name = c.get(1).map_or("", |m| m.as_str());
+        // END BLOCK DATA can also terminate a program unit.
+        if !name.eq_ignore_ascii_case("data") || !src.blocks.is_empty() {
+            if src.scope().is_some_and(|s| s.block.is_some()) {
+                let (_, opening) = src.blocks.pop().unwrap();
+                if !name.eq_ignore_ascii_case(&opening) {
+                    src.error.get_or_insert(line);
+                }
+            } else {
+                src.error.get_or_insert(line);
+            }
+            return;
+        }
+    }
     let ending = re!(
         r"(?i)^end\s*(?:(program|module|submodule|procedure|subroutine|function|type|interface)|(block\s*data))?(?:\s+[a-z]\w*(?:\s*\([^)]*\))?)?$"
     );
@@ -165,7 +180,7 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
             .map(|m| m.as_str())
             .or_else(|| c.get(2).map(|_| "block_data"));
         if kind.is_none() && !text.eq_ignore_ascii_case("end") {
-            return; // END IF, END DO, END BLOCK...
+            return; // END IF, END DO...
         }
         if src.stack.is_empty()
             && (text.eq_ignore_ascii_case("end") || text.eq_ignore_ascii_case("end program"))
@@ -186,8 +201,11 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         .is_some_and(|&i| matches!(src.entities[i].kind.as_str(), "module" | "submodule"));
     let submodule = re!(r"(?i)^submodule\s*\(\s*([a-z]\w*(?:\s*:\s*[a-z]\w*)?)\s*\)\s*([a-z]\w*)$")
         .captures(text);
+    // Construct names may themselves spell keywords such as INTERFACE.
+    let block = re!(r"(?i)^(?:([a-z]\w*)\s*:\s*)?block$").captures(text);
     let decl = match &submodule {
         Some(c) => Some(("submodule", &c[2])),
+        None if block.is_some() => None,
         None => declaration(text, module_scope),
     };
     // The PROGRAM statement is optional. A specification or executable
@@ -230,7 +248,12 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
             if let Some(args) =
                 re!(r"(?i)\b(?:function|subroutine)\s+[a-z]\w*\s*\(([^)]*)\)").captures(text)
             {
-                let scope = src.refs.bindings.entry(src.entities.len()).or_default();
+                let scope = &mut src
+                    .refs
+                    .names
+                    .entry(Scope::unit(src.entities.len()))
+                    .or_default()
+                    .bindings;
                 for arg in args[1].split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     scope.insert(arg.to_ascii_lowercase(), Binding::Dummy);
                 }
@@ -254,9 +277,19 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         }
         return;
     }
-    let Some(&owner) = src.stack.last() else {
+    let Some(scope) = src.scope() else {
         return;
     };
+    if let Some(c) = block {
+        let block = Some(src.refs.block_parents.len());
+        src.refs.block_parents.push(scope);
+        src.blocks.push((
+            Scope { block, ..scope },
+            c.get(1).map_or("", |m| m.as_str()).into(),
+        ));
+        return;
+    }
+    let owner = scope.symbol;
     let lower = text.to_ascii_lowercase();
     if src.entities[owner].kind == "module" {
         if let Some(access) = re!(r"^(public|private)\b\s*(?:::\s*)?(.*)$").captures(&lower) {
@@ -290,8 +323,13 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
                 (local.trim().into(), remote.trim().into())
             })
             .collect();
+        src.refs
+            .names
+            .entry(scope)
+            .or_default()
+            .uses
+            .push(src.refs.uses.len());
         src.refs.uses.push(Use {
-            owner,
             line,
             module: c[2].into(),
             only: c.get(3).is_some(),
@@ -320,7 +358,7 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
                 declare_objects(
                     names,
                     line,
-                    owner,
+                    scope,
                     Some(Binding::ProcedurePointer),
                     visibility,
                     src,
@@ -337,7 +375,7 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         } else {
             Binding::External
         };
-        let scope = src.refs.bindings.entry(owner).or_default();
+        let scope = &mut src.refs.names.entry(scope).or_default().bindings;
         for name in c[2].split(',') {
             scope.entry(name.trim().into()).or_insert(binding);
         }
@@ -347,7 +385,7 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         // COMMON may start with unnamed objects and contain several
         // /block/ groups, with or without a comma between groups.
         for objects in split_top_level(&lower["common".len()..], '/').step_by(2) {
-            declare_objects(objects, line, owner, None, None, src);
+            declare_objects(objects, line, scope, None, None, src);
         }
         return;
     }
@@ -358,7 +396,7 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
     if let Some(c) =
         re!(r"^(?:allocatable|pointer|target)(?:\s*::\s*|\s+)([a-z]\w*.*)$").captures(&lower)
     {
-        declare_objects(&c[1], line, owner, None, None, src);
+        declare_objects(&c[1], line, scope, None, None, src);
         return;
     }
     // An array reference has the same spelling as a function call.
@@ -404,7 +442,7 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
                 _ => {}
             }
         }
-        declare_objects(vars, line, owner, binding, visibility, src);
+        declare_objects(vars, line, scope, binding, visibility, src);
         return;
     }
     statement_calls(&lower, line, src);
@@ -413,7 +451,7 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
 fn declare_objects(
     vars: &str,
     line: usize,
-    owner: usize,
+    scope: Scope,
     binding: Option<Binding>,
     visibility: Option<bool>,
     src: &mut Source,
@@ -422,9 +460,10 @@ fn declare_objects(
         if let Some(name) = re!(r"^\s*([a-z]\w*)\s*(\()?").captures(field) {
             if let Some(binding) = binding.or(name.get(2).map(|_| Binding::Array)) {
                 src.refs
-                    .bindings
-                    .entry(owner)
+                    .names
+                    .entry(scope)
                     .or_default()
+                    .bindings
                     .entry(name[1].into())
                     .or_insert(binding);
             }
@@ -434,7 +473,7 @@ fn declare_objects(
             if let Some(public) = visibility {
                 src.refs
                     .access
-                    .entry(owner)
+                    .entry(scope.symbol)
                     .or_default()
                     .public_names
                     .insert(name[1].into(), public);
