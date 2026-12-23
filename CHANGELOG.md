@@ -234,6 +234,21 @@ auto-generated notes on
 
 ### Fixed
 
+- A file that ran out of parse time while other files were parsing is parsed
+  once more on its own before the timeout is reported. On macOS the parse
+  budget counts the CPU time of the whole process, so files parsed in
+  parallel spent each other's budget and lost their symbols.
+
+- A snapshot carrying `E_PARSE_TIMEOUT` is no longer stored in the search or
+  records cache. Previously the next `index` replayed the timeout as a cache
+  hit until `--force`. `index` reports such a snapshot with the run warning
+  `W_SNAPSHOT_NOT_CACHED`.
+
+- A cache entry that is present but cannot be read is still rebuilt, and the
+  result now carries the run warning `W_CACHE_ENTRY_REBUILT` saying why the
+  call was slow. `index` text output names run warnings below the warning
+  count.
+
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls
   to functions that share a method’s name and constructors captured by

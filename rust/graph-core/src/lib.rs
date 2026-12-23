@@ -55,17 +55,81 @@ fn populate(inv: &mut Inventory) {
     populate_with_options(inv, workers, false)
 }
 
+/// Parses one file's declarations without changing it, so a parse that ran
+/// out of time can be repeated on the same input. Only the C header
+/// classification writes to the file, and it is idempotent.
+fn parse_declarations(f: &mut File, full: bool) -> (Parsed, Option<fallback::components::View>) {
+    if matches!(f.language.as_str(), "Svelte" | "Astro") {
+        let (parsed, view) = fallback::components::parse(f);
+        (parsed, Some(view))
+    } else if full && matches!(f.language.as_str(), "C" | "C++") {
+        syntax::c_family::classify(f);
+        (syntax::c_family::parse(f), None)
+    } else {
+        (parse(f), None)
+    }
+}
+
+/// Stores a file's parse result and returns its warnings.
+fn apply_declarations(
+    key: &str,
+    syntax_only: bool,
+    f: &mut File,
+    (parsed, view): (Parsed, Option<fallback::components::View>),
+) -> Vec<Diagnostic> {
+    if let Some(view) = view {
+        if !syntax_only {
+            view.apply(f);
+        }
+    }
+    if f.language == "Vue" {
+        let view = fallback::vue::view(&f.content);
+        f.content = view.script;
+        f.script_sources = view.sources;
+        if !syntax_only && !view.blocks.is_empty() {
+            f.vue_blocks = view.blocks;
+            f.vue_setup = view.setup;
+            f.vue_template = view.markup;
+        }
+    }
+    f.call_exclusions = parsed.call_exclusions;
+    f.powershell = parsed.powershell;
+    f.solidity = parsed.solidity;
+    f.failures.extend(parsed.failures);
+    if !syntax_only {
+        f.module_sites = parsed.module_sites;
+        f.legacy = parsed.legacy;
+        syntax::js_scopes::check_truncation(f);
+    }
+    f.symbols = symbols::records(key, f, parsed.entities);
+    parsed.warnings
+}
+
+fn parse_timed_out(parsed: &Parsed) -> bool {
+    parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
+}
+
 pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_only: bool) {
     let key = &inv.key;
     let full = inv.full;
     inv.workers = workers.clamp(1, 8);
     let chunk = inv.files.len().div_ceil(inv.workers).max(1);
+    // The Tree-sitter parse budget is a clock, not a count of work. On macOS
+    // that clock is the CPU time of the whole process, so files parsed side
+    // by side spend each other's budget, and elsewhere a loaded machine does
+    // the same to wall time. A file that times out while other workers run is
+    // therefore set aside and parsed again alone once they have finished; only
+    // a timeout that survives that retry is reported.
+    let grouped = inv.files.len() > chunk;
+    let mut warnings: Vec<(usize, Vec<Diagnostic>)> = Vec::new();
+    let mut retry = Vec::new();
     std::thread::scope(|scope| {
         let mut tasks = Vec::new();
-        for files in inv.files.chunks_mut(chunk) {
+        for (n, files) in inv.files.chunks_mut(chunk).enumerate() {
             tasks.push(scope.spawn(move || {
                 let mut warnings = Vec::new();
-                for f in files.iter_mut().filter(|f| !f.skip) {
+                let mut retry = Vec::new();
+                for (i, f) in files.iter_mut().enumerate().filter(|(_, f)| !f.skip) {
                     if f.cached {
                         // Keep cached declarations. Recover only the call-site
                         // information that is absent from private symbol rows.
@@ -75,47 +139,38 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                         }
                         continue;
                     }
-                    let parsed = if matches!(f.language.as_str(), "Svelte" | "Astro") {
-                        let (parsed, view) = fallback::components::parse(f);
-                        if !syntax_only {
-                            view.apply(f);
-                        }
-                        parsed
-                    } else if full && matches!(f.language.as_str(), "C" | "C++") {
-                        syntax::c_family::classify(f);
-                        syntax::c_family::parse(f)
-                    } else {
-                        parse(f)
-                    };
-                    if f.language == "Vue" {
-                        let view = fallback::vue::view(&f.content);
-                        f.content = view.script;
-                        f.script_sources = view.sources;
-                        if !syntax_only && !view.blocks.is_empty() {
-                            f.vue_blocks = view.blocks;
-                            f.vue_setup = view.setup;
-                            f.vue_template = view.markup;
-                        }
+                    let parsed = parse_declarations(f, full);
+                    #[cfg(test)]
+                    let parsed = timeout_hook::apply(f, parsed, grouped);
+                    if grouped && parse_timed_out(&parsed.0) {
+                        retry.push(n * chunk + i);
+                        continue;
                     }
-                    f.call_exclusions = parsed.call_exclusions;
-                    f.powershell = parsed.powershell;
-                    f.solidity = parsed.solidity;
-                    f.failures.extend(parsed.failures);
-                    if !syntax_only {
-                        f.module_sites = parsed.module_sites;
-                        f.legacy = parsed.legacy;
-                        syntax::js_scopes::check_truncation(f);
-                    }
-                    warnings.extend(parsed.warnings);
-                    f.symbols = symbols::records(key, f, parsed.entities);
+                    warnings.push((
+                        n * chunk + i,
+                        apply_declarations(key, syntax_only, f, parsed),
+                    ));
                 }
-                warnings
+                (warnings, retry)
             }));
         }
         for t in tasks {
-            inv.warnings.extend(t.join().unwrap());
+            let (w, r) = t.join().unwrap();
+            warnings.extend(w);
+            retry.extend(r);
         }
     });
+    for i in retry {
+        let f = &mut inv.files[i];
+        let parsed = parse_declarations(f, full);
+        #[cfg(test)]
+        let parsed = timeout_hook::apply(f, parsed, false);
+        warnings.push((i, apply_declarations(key, syntax_only, f, parsed)));
+    }
+    // Keep warnings in file order whether or not a file was retried.
+    warnings.sort_by_key(|(i, _)| *i);
+    inv.warnings
+        .extend(warnings.into_iter().flat_map(|(_, w)| w));
     for f in &mut inv.files {
         inv.failures.append(&mut f.failures);
     }
@@ -358,5 +413,136 @@ fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
         } else {
             fallback::configs(f, &mut emit)
         }
+    }
+}
+
+/// Simulated parse timeouts, keyed by file path so parallel tests do not
+/// share state. A machine's clock cannot be loaded on demand, so the tests
+/// replace the parse result instead.
+#[cfg(test)]
+mod timeout_hook {
+    use super::{File, Parsed};
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    #[derive(Clone, Copy)]
+    pub(crate) enum Mode {
+        /// The file runs out of time only while other workers parse.
+        Grouped,
+        /// The file runs out of time however it is parsed.
+        Always,
+    }
+
+    static FILES: Mutex<Option<HashMap<String, Mode>>> = Mutex::new(None);
+
+    pub(crate) fn set(path: &str, mode: Mode) {
+        FILES
+            .lock()
+            .unwrap()
+            .get_or_insert_with(HashMap::new)
+            .insert(path.into(), mode);
+    }
+
+    pub(crate) fn apply<V>(
+        f: &File,
+        parsed: (Parsed, Option<V>),
+        grouped: bool,
+    ) -> (Parsed, Option<V>) {
+        let mode = FILES
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|m| m.get(&f.path).copied());
+        match mode {
+            Some(Mode::Always) => (timed_out(f), None),
+            Some(Mode::Grouped) if grouped => (timed_out(f), None),
+            _ => parsed,
+        }
+    }
+
+    fn timed_out(f: &File) -> Parsed {
+        Parsed {
+            failures: vec![crate::syntax::diagnostic(
+                &f.path,
+                "E_PARSE_TIMEOUT",
+                "tree-sitter parse exceeded 5s".into(),
+            )],
+            ..Default::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod timeout_retry_tests {
+    use super::timeout_hook::{set, Mode};
+    use super::*;
+
+    fn inventory(dir: &str) -> Inventory {
+        Inventory {
+            key: "repo".into(),
+            full: true,
+            files: ["a", "b", "c"]
+                .iter()
+                .map(|name| {
+                    let path = format!("{dir}/{name}.py");
+                    File {
+                        id: format!("repo:file:{path}"),
+                        path,
+                        language: "Python".into(),
+                        content: format!("def {name}_marker():\n    return 1\n").into_bytes(),
+                        ..Default::default()
+                    }
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn names(inv: &Inventory) -> Vec<&str> {
+        inv.files
+            .iter()
+            .flat_map(|f| f.symbols.iter().map(|s| s.name.as_str()))
+            .collect()
+    }
+
+    fn timeouts(inv: &Inventory) -> Vec<&str> {
+        inv.failures
+            .iter()
+            .filter(|d| d.code == "E_PARSE_TIMEOUT")
+            .map(|d| d.file_path.as_str())
+            .collect()
+    }
+
+    // A file that runs out of time beside others but parses alone keeps its
+    // symbols: the timeout is a property of the run, not of the bytes.
+    #[test]
+    fn grouped_timeout_is_retried_alone() {
+        set("grouped/b.py", Mode::Grouped);
+        let mut inv = inventory("grouped");
+        populate_with_options(&mut inv, 3, false);
+        assert_eq!(names(&inv), ["a_marker", "b_marker", "c_marker"]);
+        assert!(timeouts(&inv).is_empty(), "{:?}", inv.failures);
+    }
+
+    // Control: with the retry in place a file that runs out of time even
+    // alone is still reported, and keeps no symbols.
+    #[test]
+    fn timeout_that_survives_the_retry_is_reported() {
+        set("always/b.py", Mode::Always);
+        let mut inv = inventory("always");
+        populate_with_options(&mut inv, 3, false);
+        assert_eq!(names(&inv), ["a_marker", "c_marker"]);
+        assert_eq!(timeouts(&inv), ["always/b.py"]);
+    }
+
+    // A single worker already parses every file alone, so a timeout there is
+    // final: it is reported once and not parsed a second time.
+    #[test]
+    fn single_worker_reports_timeout_once() {
+        set("single/b.py", Mode::Always);
+        let mut inv = inventory("single");
+        populate_with_options(&mut inv, 1, false);
+        assert_eq!(names(&inv), ["a_marker", "c_marker"]);
+        assert_eq!(timeouts(&inv), ["single/b.py"]);
     }
 }

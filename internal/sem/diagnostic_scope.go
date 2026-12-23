@@ -46,6 +46,7 @@ var fileScopedDiagnosticCodes = map[string]bool{
 // one end of a move whose other end is in another file.
 var snapshotScopedDiagnosticCodes = map[string]bool{
 	AnalysisBudgetExceededCode:            true,
+	CacheEntryRebuiltCode:                 true,
 	"E_NO_GIT_HEAD":                       true,
 	repoIgnoreGitUnavailableCode:          true,
 	repoIgnoreIncompleteCode:              true,
@@ -65,6 +66,7 @@ var snapshotScopedDiagnosticCodes = map[string]bool{
 	"W_NEWER_SCHEMA_MINOR":                true,
 	repoIgnoreDisclosureCode:              true,
 	SearchStoreUnavailableCode:            true,
+	SnapshotNotCachedCode:                 true,
 	"W_VALUE_REFERENCES_UNMODELLED":       true,
 	"W_WALK_MOUNT_SKIPPED":                true,
 	"W_WALK_UNREADABLE_DIRECTORY":         true,

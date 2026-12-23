@@ -423,6 +423,11 @@ func (transaction *ProviderRecordsCacheTransaction) Store(spool *ProviderRecords
 		// caller already has the (correctly self-describing) records in hand.
 		return nil
 	}
+	if SnapshotRunDependent(summary) {
+		// A parse timeout belongs to this run, not to the tree: the next run
+		// may parse the same file cleanly, so it rebuilds rather than replays.
+		return nil
+	}
 	if observed.SchemaVersion != SchemaVersion ||
 		observed.Tree != transaction.tree ||
 		observed.Commit != transaction.commit ||
