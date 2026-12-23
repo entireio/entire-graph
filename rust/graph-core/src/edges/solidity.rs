@@ -18,11 +18,17 @@ enum Access {
     Qualified,
 }
 
+struct Extension<'a> {
+    target: &'a str,
+    library: &'a Symbol,
+    owner: Option<&'a Symbol>,
+}
+
 #[derive(Default)]
 struct Index<'a> {
     scopes: HashMap<&'a str, Scope<'a>>,
     bases: Bases<'a>,
-    extensions: HashMap<&'a str, Vec<(&'a str, &'a Symbol)>>,
+    extensions: HashMap<&'a str, Vec<Extension<'a>>>,
 }
 
 // Store single inheritance as one link rather than duplicating the entire
@@ -209,7 +215,11 @@ impl<'a> Scope<'a> {
                 };
                 matches_kind
                     && args.is_none_or(|arity| {
-                        self.facts.arity.get(&s.source_start_byte) == Some(&arity)
+                        self.facts
+                            .parameters
+                            .get(&s.source_start_byte)
+                            .map(Vec::len)
+                            == Some(arity)
                     })
             })
     }
@@ -288,6 +298,7 @@ impl<'a> Index<'a> {
         access: Access,
     ) -> (bool, Option<&'a Symbol>) {
         let mut declared = false;
+        let mut selected = None;
         for container in lineage(&self.bases, owner)
             .into_iter()
             .skip(usize::from(access == Access::Super))
@@ -298,21 +309,78 @@ impl<'a> Index<'a> {
             let visible = |symbol: &&Symbol| {
                 local || !scope.facts.private.contains(&symbol.source_start_byte)
             };
-            declared |= scope
-                .names
-                .get(qualified.as_str())
-                .is_some_and(|symbols| symbols.iter().any(visible));
-            // A same-arity overload set shadows ancestors even when we
-            // cannot choose a single target without argument type info.
+            // Bare names hide free functions regardless of arity. For a
+            // qualified receiver, only applicable members block extensions.
+            if access == Access::Local {
+                declared |= scope
+                    .names
+                    .get(qualified.as_str())
+                    .is_some_and(|symbols| symbols.iter().any(visible));
+            }
             let mut matches = scope
                 .candidates(&qualified, kind, args)
                 .filter(visible)
                 .peekable();
-            if matches.peek().is_some() {
-                return (true, unique(matches));
+            if matches.peek().is_none() {
+                continue;
+            }
+            let Some(candidate) = unique(matches) else {
+                return (true, None);
+            };
+            if kind != "method" {
+                return (true, Some(candidate));
+            }
+            // A derived method hides only the same signature. A distinct
+            // inherited overload of this arity leaves the call ambiguous.
+            if let Some(derived) = selected {
+                if !self.same_signature(derived, candidate) {
+                    return (true, None);
+                }
+            } else {
+                selected = Some(candidate);
             }
         }
-        (declared, None)
+        (declared || selected.is_some(), selected)
+    }
+
+    fn same_signature(&self, left: &Symbol, right: &Symbol) -> bool {
+        let parameters = |s: &Symbol| {
+            self.scopes[s.file_path.as_str()]
+                .facts
+                .parameters
+                .get(&s.source_start_byte)
+        };
+        let (Some(a), Some(b)) = (parameters(left), parameters(right)) else {
+            return false;
+        };
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(a, b)| {
+                let Some(ty) = self.type_key(&left.file_path, self.owner(left), a) else {
+                    return false;
+                };
+                self.type_key(&right.file_path, self.owner(right), b) == Some(ty)
+            })
+    }
+
+    // Compare elementary aliases by their canonical spelling and named
+    // types by declaration identity. Preserve the array dimensions.
+    fn type_key<'b>(
+        &'b self,
+        path: &str,
+        owner: Option<&'a Symbol>,
+        ty: &'b str,
+    ) -> Option<(&'b str, &'b str)> {
+        let (base, dimensions) = ty.split_at(ty.find('[').unwrap_or(ty.len()));
+        let base = canonical(base.trim());
+        if re!(
+            r"^(?:u?int[0-9]+|bytes[0-9]*|string|address(?: payable)?|bool|u?fixed[0-9]+x[0-9]+)$"
+        )
+        .is_match(base)
+        {
+            return Some((base, dimensions));
+        }
+        let symbol = self.type_in_scope(path, owner, base)?;
+        Some((&symbol.id, dimensions))
     }
 
     fn owner(&self, symbol: &Symbol) -> Option<&'a Symbol> {
@@ -321,13 +389,16 @@ impl<'a> Index<'a> {
     }
 
     fn receiver_type(&self, declared_at: &Symbol, ty: &str) -> Option<&'a Symbol> {
-        let path = declared_at.file_path.as_str();
+        self.type_in_scope(&declared_at.file_path, self.owner(declared_at), ty)
+    }
+
+    fn type_in_scope(&self, path: &str, owner: Option<&'a Symbol>, ty: &str) -> Option<&'a Symbol> {
         if let Some((prefix, name)) = ty.rsplit_once('.') {
             // A nested struct can be qualified by an imported contract alias.
             if let Some(container) = self.visible(path, prefix, "container", None) {
                 return self.member(container, name, "receiver_type", None, Access::Qualified);
             }
-        } else if let Some(owner) = self.owner(declared_at) {
+        } else if let Some(owner) = owner {
             let (declared, target) =
                 self.lookup_member(owner, ty, "receiver_type", None, Access::Local);
             if declared {
@@ -436,8 +507,10 @@ impl<'a> Index<'a> {
         }
         let source = declared_at.file_path.as_str();
         if let Some(container) = self.visible(source, ty, "container", None) {
-            if let Some(found) = self.member(container, name, kind, args, Access::Qualified) {
-                return Some(found);
+            let (matched, target) =
+                self.lookup_member(container, name, kind, args, Access::Qualified);
+            if matched {
+                return target;
             }
         }
         let arity = args? + 1;
@@ -448,11 +521,21 @@ impl<'a> Index<'a> {
                 .chain([self.scopes[path].file_id])
                 .filter_map(|id| self.extensions.get(id))
                 .flatten()
-                .filter_map(|(target, lib)| {
-                    if canonical(target) != canonical(ty) && *target != "*" {
-                        return None;
+                .filter_map(|extension| {
+                    if extension.target != "*" {
+                        let receiver = self.type_key(source, self.owner(declared_at), ty)?;
+                        let target = self.type_key(path, extension.owner, extension.target)?;
+                        if target != receiver {
+                            return None;
+                        }
                     }
-                    self.member(lib, name, "method", Some(arity), Access::Qualified)
+                    self.member(
+                        extension.library,
+                        name,
+                        "method",
+                        Some(arity),
+                        Access::Qualified,
+                    )
                 }),
         )
     }
@@ -506,11 +589,11 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             if container.kind != "library" {
                                 continue;
                             }
-                            index
-                                .extensions
-                                .entry(source)
-                                .or_default()
-                                .push((ty, container));
+                            index.extensions.entry(source).or_default().push(Extension {
+                                target: ty,
+                                library: container,
+                                owner: from,
+                            });
                             (container, "USES_TYPE", "Solidity using-for directive")
                         } else {
                             index.bases.entry(source).or_default().push(container);
@@ -1157,6 +1240,113 @@ mod tests {
             ),
         ]);
         assert_eq!(rows, ["Child INHERITS Base", "Child.run CALLS available"]);
+    }
+
+    #[test]
+    fn inherited_same_arity_overloads_require_a_unique_signature() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![source(
+                    "Types.sol",
+                    r#"
+                function f(uint x) pure {}
+                contract A {
+                    function f(uint x) public {}
+                    function g(uint x, string memory s) public virtual {}
+                }
+                contract B is A {
+                    function f(string memory x) public {}
+                    function g(uint256 renamed, string memory t) public override {}
+                    function run() public { f(1); this.f("x"); g(2, "x"); super.f(1); }
+                }
+                library Extra {
+                    function f(B b, uint x) internal {}
+                    function f(B b) internal {}
+                }
+                contract Child is B {
+                    using Extra for B;
+                    function runChild(B b) public { b.f(1); super.f("x"); super.g(1, "x"); }
+                    function extended(B b) public { b.f(); }
+                }
+            "#,
+                )],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "B.run CALLS B.g",
+                    "B.run CALLS A.f",
+                    "Child.runChild CALLS B.g",
+                    "Child.extended CALLS Extra.f",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn user_defined_types_compare_by_declaration_across_imports() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "Child.sol",
+                        r#"
+                    import {Token as Asset} from "./Token.sol";
+                    import {Token} from "./Other.sol";
+                    import {Base} from "./Base.sol";
+                    library Good { function save(Asset x) internal {} }
+                    library Many { function all(Asset[] storage xs) internal {} }
+                    using Many for Asset[];
+                    library Wrong { function save(Token x) internal {} }
+                    contract Child is Base {
+                        using Good for Asset;
+                        using Wrong for Token;
+                        function f(Asset t) internal override {}
+                        function g(Token t) internal {}
+                        function run() internal { token.save(); f(token); g(token); }
+                        function local(Token t) internal { t.save(); }
+                        function list() internal { tokens.all(); }
+                    }
+                "#,
+                    ),
+                    source(
+                        "Base.sol",
+                        r#"
+                    import {Token} from "./Token.sol";
+                    contract Base {
+                        Token token;
+                        Token[] tokens;
+                        function f(Token x) internal virtual {}
+                        function g(Token x) internal {}
+                    }
+                "#,
+                    ),
+                    source("Token.sol", "interface Token {}"),
+                    source("Other.sol", "interface Token {}"),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Child.run CALLS Good.save",
+                    "Child.run CALLS Child.f",
+                    "Child.local CALLS Wrong.save",
+                    "Child.list CALLS Many.all",
+                ]
+            );
+        }
     }
 
     #[test]

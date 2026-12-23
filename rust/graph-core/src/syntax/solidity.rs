@@ -11,7 +11,7 @@ pub(crate) struct Facts {
     // Per declaration offset, a duplicate member name has no unique type.
     pub structs: HashMap<usize, HashMap<String, Option<String>>>,
     pub private: HashSet<usize>,
-    pub arity: HashMap<usize, usize>,
+    pub parameters: HashMap<usize, Vec<String>>,
 }
 
 #[derive(Default, Debug)]
@@ -190,12 +190,13 @@ fn argument_count(children: &[Node]) -> usize {
 
 fn callable(node: Node, src: &[u8], facts: &mut Facts) {
     let children = node.children();
-    facts.arity.insert(
+    facts.parameters.insert(
         node.start(),
         children
             .iter()
             .filter(|n| matches!(n.ty(), b"parameter" | b"event_parameter"))
-            .count(),
+            .map(|n| n.field(b"type").map(|ty| text(ty, src)).unwrap_or_default())
+            .collect(),
     );
     collect_sites(node, node.start(), src, facts);
 }
