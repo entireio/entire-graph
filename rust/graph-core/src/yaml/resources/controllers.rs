@@ -68,19 +68,6 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'stati
         };
         let nested = |name: &str| children().find_map(|(k, v)| (k == name).then_some(v));
         let cluster = || nested("clusterScope") == Some("true");
-        let service = |v: &str| {
-            if v.contains('*') {
-                String::new()
-            } else {
-                v.rsplit('/')
-                    .next()
-                    .unwrap()
-                    .split('.')
-                    .next()
-                    .unwrap()
-                    .to_owned()
-            }
-        };
         if kind == "VirtualService" && key == "gateways" {
             for item in lines[i + 1..]
                 .iter()
@@ -97,16 +84,11 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'stati
         }
         if matches!(kind, "VirtualService" | "DestinationRule") && key == "destination" {
             if let Some(host) = nested("host") {
-                add(
-                    "service",
-                    &service(host),
-                    0.80,
-                    "kubernetes_istio_destination_host",
-                );
+                add("service", host, 0.80, "kubernetes_istio_destination_host");
             }
         }
         if kind == "DestinationRule" && key == "host" {
-            add("service", &service(value), 0.78, "kubernetes_istio_host");
+            add("service", value, 0.78, "kubernetes_istio_host");
         }
         let target = match (kind, key) {
             ("ScaledObject", "scaleTargetRef") if nested("kind").is_none() => (

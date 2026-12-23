@@ -409,6 +409,22 @@ fn references(content: &str) -> References {
         let name = clean(name);
         let (namespace, name) = if evidence == "kubernetes_istio_gateway_ref" {
             name.split_once('/').unwrap_or(("", name))
+        } else if matches!(
+            evidence,
+            "kubernetes_istio_host" | "kubernetes_istio_destination_host"
+        ) {
+            // Kubernetes service DNS names can use a custom cluster suffix.
+            // Never bind an arbitrary external host to its first label.
+            if name.contains('*') {
+                return;
+            }
+            let mut labels = name.trim_end_matches('.').split('.');
+            let service = labels.next().unwrap_or_default();
+            match (labels.next(), labels.next()) {
+                (None, None) => ("", service),
+                (Some(ns), Some("svc")) if !ns.is_empty() => (ns, service),
+                _ => return,
+            }
         } else {
             ("", name)
         };
@@ -932,6 +948,31 @@ mod tests {
             (0.82, "kubernetes_pvc_data_source_ref")
         );
     }
+    #[test]
+    fn istio_service_references_include_the_dns_namespace() {
+        for host in [
+            "api.backend.svc.cluster.local",
+            "api.backend.svc",
+            "api.backend.svc.custom.",
+        ] {
+            for body in [
+                format!("kind: DestinationRule\nspec:\n  host: {host}\n"),
+                format!("kind: VirtualService\nspec:\n  destination:\n    host: {host}\n"),
+            ] {
+                let refs = references(&body);
+                assert!(
+                    refs.contains_key(&("service".into(), "api".into(), "backend".into())),
+                    "{body}: {refs:?}"
+                );
+                assert!(!refs.keys().any(|k| k.1 == "api" && k.2.is_empty()));
+            }
+        }
+        for host in ["*.backend.svc.cluster.local", "api.example.org"] {
+            let refs = references(&format!("kind: DestinationRule\nspec:\n  host: {host}\n"));
+            assert!(!refs.keys().any(|k| k.0 == "service"));
+        }
+    }
+
     #[test]
     fn explicit_istio_gateway_namespaces_survive_reference_collection() {
         let deps = references("kind: VirtualService\nmetadata:\n  namespace: app\nspec:\n  gateways:\n    - infra/edge\n    - local\n    - mesh\n");
