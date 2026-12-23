@@ -241,6 +241,10 @@ fn graphql_registered_type_map_preserves_shorthand_registration() {
             "export const User = { id: user => user.id }; export const resolvers = { User };",
         ),
         (
+            "src/resolvers.ts",
+            "const Fields = { id: u => u.id }; export const User = { id: Fields.id }; export const resolvers = { User };",
+        ),
+        (
             "src/server.ts",
             "const User = { id: user => user.id }; const resolvers = { Query, User };",
         ),

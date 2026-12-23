@@ -437,7 +437,10 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
             } else {
                 REFERENCE.captures(value).is_some_and(|r| {
                     !matches!(&r[1], b"false" | b"null" | b"true" | b"undefined")
-                        && (!type_map || !r[1][0].is_ascii_uppercase())
+                        && (!type_map
+                            || !r[1][0].is_ascii_uppercase()
+                            || (registered_type
+                                && trim(&value[r.get(1).unwrap().end()..]).starts_with(b".")))
                 })
             };
             if !eligible {
