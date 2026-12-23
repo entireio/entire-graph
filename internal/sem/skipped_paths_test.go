@@ -3,6 +3,7 @@ package sem
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,6 +47,7 @@ func TestRetargetedSymlinkDeclinesWorktreeReuse(t *testing.T) {
 	if err := os.Symlink("include/real.h", filepath.Join(repo, "link.h")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
+	requireGitSymlinks(t, repo)
 	ancestorTestCommit(t, repo, "linked sources")
 	opts := ProviderSnapshotOptions{Profile: ProfileFull, Worktree: true}
 	if compareWorktree(t.Context(), repo, opts) == nil {
@@ -153,6 +155,7 @@ func TestPlainFileLinkCheckoutMatches(t *testing.T) {
 	if err := os.Symlink("real.h", filepath.Join(repo, "link.h")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
+	requireGitSymlinks(t, repo)
 	ancestorTestCommit(t, repo, "linked")
 	_, tree, err := resolveCommittedHEAD(t.Context(), repo)
 	if err != nil {
@@ -174,5 +177,15 @@ func TestPlainFileLinkCheckoutMatches(t *testing.T) {
 	write(t, repo, "link.h", "other.h")
 	if worktreeLinksMatch(t.Context(), repo, tree, root) {
 		t.Fatal("a changed plain-file link still matched")
+	}
+}
+
+// requireGitSymlinks skips unless Git in repo stores symlinks as links; with
+// core.symlinks=false (the Windows default) it commits them as plain files.
+func requireGitSymlinks(t *testing.T, repo string) {
+	t.Helper()
+	out, err := exec.Command("git", "-C", repo, "config", "--bool", "--default", "true", "core.symlinks").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "true" {
+		t.Skip("core.symlinks is false")
 	}
 }
