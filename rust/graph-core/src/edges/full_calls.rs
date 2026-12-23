@@ -50,13 +50,17 @@ fn external(
     if module.is_empty() || module.starts_with('.') || member.is_empty() {
         return;
     }
+    let target = format!(
+        "external:symbol:{}.{member}",
+        module.strip_suffix('/').unwrap_or(module)
+    );
+    external_call(from, target, detail, emit);
+}
+
+fn external_call(from: &Symbol, to_id: String, detail: &str, emit: &mut dyn FnMut(Relation)) {
     let mut r = Relation {
         from_id: from.id.clone(),
-        to_id: format!(
-            "external:symbol:{}.{}",
-            module.strip_suffix('/').unwrap_or(module),
-            member
-        ),
+        to_id,
         kind: "CALLS".into(),
         confidence: 0.78,
         reason: "call expression resolved to imported external symbol".into(),
@@ -67,6 +71,20 @@ fn external(
     };
     evidence(&mut r, from, "imported_call_site", detail);
     emit(r)
+}
+
+// A PHP function import applies only to bare calls. Use the masked source
+// so a comment between a receiver operator and the name cannot hide it.
+pub(super) fn php_bare_call(text: &str, site: usize) -> bool {
+    let prefix = text[..site].trim_end();
+    !prefix.ends_with(['\\', '$'])
+        && !prefix.ends_with("->")
+        && !prefix.ends_with("::")
+        && text.as_bytes().get(site) != Some(&b'$')
+        && !prefix
+            .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("new"))
 }
 
 fn compatible(source: &str, target: &str) -> bool {
@@ -179,24 +197,30 @@ impl Calls<'_> {
                 };
                 to
             } else {
-                let prefix = masked[..site].trim_end();
-                let spec = self
+                let Some(spec) = self
                     .type_imports
-                    .php_function_import(&self.source.path, at, name);
-                let Some(spec) = spec.filter(|_| {
-                    !prefix.ends_with(['\\', '$'])
-                        && !prefix.ends_with("->")
-                        && !prefix.ends_with("::")
-                }) else {
+                    .php_function_import(&self.source.path, at, name)
+                else {
                     names.insert(name, false);
                     continue;
                 };
-                if !imported.insert((name, spec)) || self.skip_name(from, name, block) {
+                // Do not send a qualified use back to direct name resolution:
+                // it would see the same import without the site's qualifier.
+                if !php_bare_call(&masked, site)
+                    || !imported.insert((name, spec))
+                    || self.skip_name(from, name, block)
+                {
                     continue;
                 }
                 let Some(to) = self.modules.php_function(spec) else {
-                    if let Some(from) = from.filter(|_| full) {
-                        external(from, spec, name, name, emit);
+                    if let (Some(from), Some(path)) =
+                        (from.filter(|_| full), imports::php_function_path(spec))
+                    {
+                        if let Some((namespace, member)) = path.rsplit_once('\\') {
+                            external(from, namespace, member, name, emit);
+                        } else {
+                            external_call(from, format!("external:symbol:{path}"), name, emit);
+                        }
                     }
                     continue;
                 };
@@ -385,7 +409,11 @@ pub(super) fn async_calls(
     {
         return;
     }
-    let stripped = resolver::masked(block);
+    let stripped = if from.language == "PHP" {
+        php_mask(block)
+    } else {
+        resolver::masked(block)
+    };
     let mut names = BTreeMap::<_, Vec<usize>>::new();
     for pattern in [
         re!(r"(?-u)\bawait\s+([A-Za-z_$][\w$]*)\s*\("),
@@ -396,6 +424,9 @@ pub(super) fn async_calls(
     ] {
         for c in pattern.captures_iter(&stripped) {
             let site = c.get(1).unwrap();
+            if from.language == "PHP" && !php_bare_call(&stripped, site.start()) {
+                continue;
+            }
             let n = site.as_str();
             names
                 .entry(n.strip_prefix('$').unwrap_or(n))

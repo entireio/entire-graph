@@ -201,7 +201,7 @@ impl Packages {
     }
 
     pub(super) fn php_function(&self, spec: &str) -> Option<(usize, usize)> {
-        let name = spec.split_whitespace().nth(1)?;
+        let name = imports::php_function_path(spec)?;
         *self.php_functions.get(&class_name(name))?
     }
 
