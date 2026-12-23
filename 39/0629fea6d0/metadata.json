@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "390629fea6d0",
+  "strategy": "manual-commit",
+  "branch": "codex/3436-cobol-fortran",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/sem/golden_test.go",
+    "internal/sem/parser.go",
+    "internal/sem/provider.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/rust_engine_test.go",
+    "internal/sem/rust_legacy_test.go",
+    "rust/graph-core/src/legacy.rs",
+    "rust/graph-core/src/legacy/cobol.rs",
+    "rust/graph-core/src/legacy/fortran.rs",
+    "rust/graph-core/src/legacy/resolve.rs",
+    "rust/graph-core/src/legacy/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/39/0629fea6d0/0/metadata.json",
+      "transcript": "/39/0629fea6d0/0/full.jsonl",
+      "compact_transcript": "/39/0629fea6d0/0/transcript.jsonl",
+      "content_hash": "/39/0629fea6d0/0/content_hash.txt",
+      "prompt": "/39/0629fea6d0/0/prompt.txt"
+    }
+  ],
+  "redaction": {
+    "replacements": 138,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 106,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
