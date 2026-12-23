@@ -394,6 +394,10 @@ pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
     result
 }
 pattern!(
+    CPP_TYPEDEF_MACRO_TYPE,
+    r#"^\s*typedef\s+[A-Za-z_]\w*\s*(\([^()\n;]*\))\s*[A-Za-z_]\w*\s*;\s*$"#
+);
+pattern!(
     CPP_ANNOTATION_MACRO,
     r#"\b(?:FMT_(?:API|FUNC|EXPORT|INLINE(?:_VARIABLE)?|CONSTEXPR(?:20|_STRING)?|CONSTEVAL|ALWAYS_INLINE|NODISCARD|NORETURN|DEPRECATED|MAYBE_UNUSED|NO_UNIQUE_ADDRESS|LIFETIMEBOUND|BUILTIN)|JSON_(?:HEDLEY_[A-Z0-9_]+|EXPLICIT|INLINE_VARIABLE)|DOCTEST_(?:INTERFACE(?:_DECL|_DEF)?|CONSTEXPR(?:_FUNC)?|NOEXCEPT|INLINE|NOINLINE|NORETURN|THREAD_LOCAL|ATTRIBUTE_[A-Z0-9_]+)|GTEST_API_|GMOCK_API_|GTEST_NO_INLINE_|GTEST_MUST_USE_RESULT_|GTEST_INTERNAL_EMPTY_BASE_CLASS|GTEST_ATTRIBUTE_NO_SANITIZE_[A-Z_]+|ATTRIBUTE_TARGET_[A-Z0-9_]+|ATTRIBUTE_NO_SANITIZE_[A-Z0-9_]+|NO_SANITIZE_[A-Z0-9_]+|__stdcall|CALLBACK|WINAPI)\b"#
 );
@@ -663,6 +667,17 @@ fn cpp_calls(line: &mut [u8]) {
     }
 }
 fn cpp_line(lines: &mut [&mut [u8]], i: usize) -> usize {
+    // `typedef Array(void) Array;` names a function-like macro in type
+    // position. Two identifiers around a parenthesised list is never a C++
+    // declarator, so blank the arguments and parse `typedef Array Array;`.
+    if let Some(args) = CPP_TYPEDEF_MACRO_TYPE
+        .captures(lines[i])
+        .and_then(|c| c.get(1))
+        .map(|m| m.range())
+    {
+        lines[i][args].fill(b' ');
+        return i;
+    }
     let t = lines[i].trim_ascii();
     let starts = |s: &[u8]| t.starts_with(s);
     let contains = |s: &[u8]| find(t, s).is_some();

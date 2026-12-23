@@ -143,7 +143,10 @@ the **profile metadata** — `profile`, `profile_limits`, `relation_set`, and
 `skipped_relation_families`. Its `languages`, `language_tiers`, `warnings`,
 `partial_failures`, `stats`, and `completeness` are empty/zero — those totals
 are not known until the whole repository has been processed, and the header
-is emitted before that so consumers can begin work immediately. The profile
+is emitted before that so consumers can begin work immediately. The header
+says so itself with `"totals_in_summary": true`; a header that a command
+merges with its summary, such as the one in a golden or cached snapshot, has
+the real totals and omits the field. The profile
 metadata is **header-only**: it is known up front and is therefore not
 repeated in the summary.
 
