@@ -28,6 +28,7 @@ mod julia;
 mod ocaml;
 pub(crate) mod services;
 pub(crate) mod signature;
+mod sql_tables;
 mod swift_exposure;
 mod vue;
 
@@ -174,6 +175,14 @@ pub fn resolve_masked(
     });
     let c = inv.full.then(|| full_c::Index::new(inv));
     let mut failures = Vec::new();
+    if inv.full {
+        let tables = sql_tables::Tables::new(inv);
+        for f in inv.files.iter().filter(|f| !f.skip && f.language == "SQL") {
+            if let Err(failure) = tables.resolve(f, emit) {
+                failures.push(failure);
+            }
+        }
+    }
     use crate::syntax::js_scopes::Scan;
     // Reopened namespaces need a workspace-wide index before the first
     // file emits calls. Keep their imports until that file's turn so its
