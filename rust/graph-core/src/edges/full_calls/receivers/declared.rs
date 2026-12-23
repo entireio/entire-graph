@@ -155,6 +155,17 @@ impl<'a> Declarations<'a> {
 }
 
 impl<'a> Calls<'a> {
+    // All exporting modules are scanned before call resolution, including
+    // those later in the inventory than the importer.
+    pub(super) fn js_namespace(&self, binding: &imports::Binding<'_>) -> bool {
+        binding.js_namespace
+            || binding.js_whole_require
+                && binding
+                    .resolved
+                    .iter()
+                    .any(|path| self.js.get(*path).is_some_and(|scan| scan.commonjs_object))
+    }
+
     // The declaration must be unique within the imported module. An alias
     // refers to the exported spelling, not to a same-named local.
     pub(super) fn singleton<'s>(
@@ -163,7 +174,7 @@ impl<'a> Calls<'a> {
         receiver: &str,
     ) -> Option<(&'s str, &'s str, &'s str)> {
         let binding = self.bindings.get(receiver)?;
-        if binding.js_namespace {
+        if binding.js_namespace || binding.js_whole_require {
             return None;
         }
         if self.source.language == "Python" {
@@ -558,7 +569,7 @@ impl<'a> Calls<'a> {
                         is_type(s)
                             && !s.local
                             && imported.map_or(s.file_path == path, |b| {
-                                !b.js_namespace && b.matches_call(path, &s.file_path)
+                                !self.js_namespace(b) && b.matches_call(path, &s.file_path)
                             })
                     });
                     if let (Some(target), None) = (targets.next(), targets.next()) {

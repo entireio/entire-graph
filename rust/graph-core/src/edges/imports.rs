@@ -14,6 +14,7 @@ pub struct Binding<'a> {
     js_forwarders: Vec<&'a str>,
     pub(super) js_non_default: bool,
     pub(super) js_namespace: bool,
+    pub(super) js_whole_require: bool,
     pub(super) js_client: bool,
     pub(super) python_modules: Vec<String>,
     // Preserve renamed members for parse recovery, when the AST cannot
@@ -470,7 +471,8 @@ fn scan_with_options<'a>(
             fn loader_member<'s>(
                 item: &'s str,
                 module_tail: Option<&'s str>,
-                namespaces: &mut Vec<&'s str>,
+                require: bool,
+                namespaces: &mut Vec<(&'s str, bool)>,
             ) -> (&'s str, Option<&'s str>, bool) {
                 let (member, local) = names(item);
                 if let Some(tail) = module_tail {
@@ -484,8 +486,8 @@ fn scan_with_options<'a>(
                             selected.as_str() != "default",
                         );
                     }
-                    namespaces.push(local);
-                    return (local, None, true);
+                    namespaces.push((local, require));
+                    return (local, None, !require);
                 }
                 (
                     local,
@@ -525,7 +527,7 @@ fn scan_with_options<'a>(
                             if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
                                 for item in c.get(1).or_else(|| c.get(2)).unwrap().as_str().split(',') {
                                     let tail = c.get(2).map(|_| &rest[end + 1..]);
-                                    let (local, selected, named) = loader_member(item, tail, &mut namespaces);
+                                    let (local, selected, named) = loader_member(item, tail, call.as_str().starts_with("require"), &mut namespaces);
                                     bind_member(local, value.trim(), selected, named);
                                 }
                             }
@@ -544,22 +546,24 @@ fn scan_with_options<'a>(
                     r#"\b(?:const|let|var)\s+(?P<namespace>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
                 re!(
-                    r#"\b(?:const|let|var)\s+(?P<namespace>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                    r#"\b(?:const|let|var)\s+(?P<require>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
             ] {
                 for c in re.captures_iter(content) {
-                    let tail = c
-                        .name("namespace")
-                        .map(|_| &content[c.get(0).unwrap().end()..]);
+                    let require = c.name("require").is_some();
+                    let tail = (require || c.name("namespace").is_some())
+                        .then(|| &content[c.get(0).unwrap().end()..]);
                     for item in c.get(1).unwrap().as_str().split(',') {
-                        let (local, selected, named) = loader_member(item, tail, &mut namespaces);
+                        let (local, selected, named) =
+                            loader_member(item, tail, require, &mut namespaces);
                         bind_member(local, &c[2], selected, named);
                     }
                 }
             }
-            for namespace in namespaces {
-                if let Some(binding) = bindings.get_mut(namespace) {
-                    binding.js_namespace = true;
+            for (local, require) in namespaces {
+                if let Some(binding) = bindings.get_mut(local) {
+                    binding.js_namespace |= !require;
+                    binding.js_whole_require |= require;
                 }
             }
         }

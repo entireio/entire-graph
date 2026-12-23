@@ -632,6 +632,7 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
+            let namespace = self.js_namespace(binding);
             let mut found = false;
             let mut single = None;
             let mut count = 0;
@@ -650,7 +651,7 @@ impl<'a> Calls<'a> {
                         .take_while(|s| s.name == call.method),
                 )
                 .copied()
-                .filter(|s| !binding.js_namespace || s.kind != "method")
+                .filter(|s| !namespace || s.kind != "method")
                 .filter(|s| s.id != from.id && binding.matches(&from.file_path, &s.file_path))
             {
                 count += 1;

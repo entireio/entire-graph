@@ -370,6 +370,7 @@ impl<'a> ScopeRequest<'a> {
 pub(crate) struct Scan {
     pub(crate) renders: Vec<Render>,
     pub(crate) instances: Vec<(String, String)>,
+    pub(crate) commonjs_object: bool,
     shadows: HashMap<String, Vec<Span>>,
     pub(crate) bare: HashMap<String, HashMap<String, ScopedUse>>,
     pub(crate) namespace: HashMap<String, String>,
@@ -1062,11 +1063,20 @@ impl Scan {
             std::sync::LazyLock::new(|| regex::bytes::Regex::new(r"(?-u:\bnew\b)").unwrap());
         static EXPORT: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
             regex::bytes::Regex::new(
-                r"(?-u:\bexport(?:\s*\{|\s+default\b|\s+const\b|\s*/)|\bmodule\.exports\b)",
+                r"(?-u:\bexport(?:\s*\{|\s+default\b|\s+const\b|\s*/)|\bmodule\s*\.\s*exports\b)",
             )
             .unwrap()
         });
-        NEW.is_match(&file.content) && EXPORT.is_match(&file.content)
+        // Even without a constructor, a CommonJS object literal exposes
+        // module members, not methods belonging to a private class.
+        static OBJECT: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+            regex::bytes::Regex::new(r"(?-u:\bmodule\s*\.\s*exports\s*=\s*(?:\{|/))").unwrap()
+        });
+        if NEW.is_match(&file.content) {
+            EXPORT.is_match(&file.content)
+        } else {
+            OBJECT.is_match(&file.content)
+        }
     }
 
     pub(crate) fn shadows_receiver(&self, name: &str, at: usize) -> bool {
@@ -1082,6 +1092,27 @@ impl Scan {
         let mut candidates = HashMap::new();
         let mut exported = HashMap::new();
         let mut common = HashMap::new();
+        let mut object_export = false;
+        let constructor = |value: Node| {
+            if value.ty() != b"new_expression" {
+                return None;
+            }
+            let ctor = value
+                .field(b"constructor")
+                .filter(|n| n.ty() == b"identifier")?;
+            let ty = text(src, ctor);
+            Some(if self.shadows_receiver(ty, ctor.start()) {
+                ""
+            } else {
+                ty
+            })
+        };
+        let module_exports = |n: Node| {
+            n.ty() == b"member_expression"
+                && n.field(b"object").is_some_and(|o| text(src, o) == "module")
+                && n.field(b"property")
+                    .is_some_and(|p| text(src, p) == "exports")
+        };
         for stmt in root.children() {
             let export = stmt.ty() == b"export_statement";
             let decl = if !export {
@@ -1124,62 +1155,96 @@ impl Scan {
                     let Some(id) = item.field(b"name").filter(|n| n.ty() == b"identifier") else {
                         continue;
                     };
-                    let Some(ctor) = item
-                        .field(b"value")
-                        .filter(|n| n.ty() == b"new_expression")
-                        .and_then(|n| n.field(b"constructor"))
-                        .filter(|n| n.ty() == b"identifier")
-                    else {
+                    let Some(ty) = item.field(b"value").and_then(constructor) else {
                         continue;
                     };
-                    let ty = text(src, ctor);
                     let name = text(src, id);
-                    candidates.insert(
-                        name,
-                        if self.shadows_receiver(ty, ctor.start()) {
-                            ""
-                        } else {
-                            ty
-                        },
-                    );
+                    candidates.insert(name, ty);
                     if export {
                         exported.insert(name, name);
                     }
                 }
             } else if stmt.ty() == b"expression_statement" {
                 for expr in stmt.children() {
-                    if expr.ty() != b"assignment_expression"
-                        || !expr
-                            .field(b"left")
-                            .is_some_and(|n| text(src, n) == "module.exports")
+                    let target = if expr.ty() == b"unary_expression"
+                        && text(src, expr).starts_with("delete")
+                    {
+                        expr.field(b"argument")
+                    } else {
+                        write_target(expr)
+                    };
+                    let Some(left) = target else { continue };
+                    let right = expr
+                        .field(b"right")
+                        .filter(|_| expr.ty() == b"assignment_expression");
+                    let whole = module_exports(left);
+                    if whole {
+                        common.clear();
+                        object_export = right.is_some_and(|n| n.ty() == b"object");
+                    }
+                    if !object_export
+                        || !whole && !left.field(b"object").is_some_and(module_exports)
                     {
                         continue;
                     }
-                    common.clear();
-                    let Some(object) = expr.field(b"right").filter(|n| n.ty() == b"object") else {
-                        continue;
-                    };
-                    for property in object.children() {
-                        if property.ty() == b"shorthand_property_identifier" {
-                            let name = text(src, property);
-                            common.insert(name, name);
-                        } else if property.ty() == b"spread_element" {
-                            common.clear();
-                        } else if let (Some(key), Some(value)) = (
-                            property.field(b"key"),
-                            property.field(b"value").filter(|n| n.ty() == b"identifier"),
-                        ) {
-                            common.insert(text(src, key), text(src, value));
+                    // Preserve the unknown marker when a later write makes a
+                    // previously known instance unsafe to resolve.
+                    let mut write = |key: Option<Node>, value: Option<Node>| {
+                        let key = key.and_then(|k| match k.ty() {
+                            b"property_identifier" | b"shorthand_property_identifier" => {
+                                Some(text(src, k))
+                            }
+                            b"string" => Some(text(src, k).trim_matches(['\'', '"'])),
+                            _ => None,
+                        });
+                        let Some(key) = key else {
+                            common.values_mut().for_each(|ty| *ty = "");
+                            return;
+                        };
+                        let ty = value.and_then(|v| match v.ty() {
+                            b"identifier" | b"shorthand_property_identifier" => {
+                                candidates.get(text(src, v)).copied()
+                            }
+                            _ => constructor(v),
+                        });
+                        if let Some(ty) = ty {
+                            common.insert(key, ty);
+                        } else if let Some(previous) = common.get_mut(key) {
+                            *previous = "";
                         }
+                    };
+                    if whole {
+                        for property in right.unwrap().children() {
+                            match property.ty() {
+                                b"shorthand_property_identifier" => {
+                                    write(Some(property), Some(property))
+                                }
+                                b"spread_element" => write(None, None),
+                                b"pair" => write(property.field(b"key"), property.field(b"value")),
+                                b"method_definition" => write(property.field(b"name"), None),
+                                _ => {}
+                            }
+                        }
+                    } else {
+                        write(
+                            left.field(b"property").or_else(|| left.field(b"index")),
+                            right,
+                        );
                     }
                 }
             }
         }
-        for (key, name) in exported.into_iter().chain(common) {
+        self.commonjs_object = object_export;
+        for (key, name) in exported {
             if let Some(ty) = candidates.get(name) {
                 self.instances.push((key.to_owned(), (*ty).to_owned()));
             }
         }
+        self.instances.extend(
+            common
+                .into_iter()
+                .map(|(key, ty)| (key.to_owned(), ty.to_owned())),
+        );
     }
 
     pub(crate) fn is_jsx(file: &File) -> bool {
@@ -1354,6 +1419,7 @@ impl Scan {
             && (!receivers || collisions.is_empty())
             && result.shadows.is_empty()
             && result.instances.is_empty()
+            && !result.commonjs_object
             && namespaces.is_empty()
             && renders.is_empty()
             && stores.is_none()

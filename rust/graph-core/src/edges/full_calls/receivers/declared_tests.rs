@@ -12,6 +12,16 @@ fn check_resolution(
     expected: &[(&str, &str)],
     resolution: &str,
 ) {
+    check_profile(language, sources, expected, resolution, true);
+}
+
+fn check_profile(
+    language: &str,
+    sources: &[(&str, &str)],
+    expected: &[(&str, &str)],
+    resolution: &str,
+    full: bool,
+) {
     let files = sources
         .iter()
         .map(|&(path, text)| File {
@@ -24,7 +34,7 @@ fn check_resolution(
         .collect();
     let mut inv = Inventory {
         files,
-        full: true,
+        full,
         ..Default::default()
     };
     crate::populate_with_options(&mut inv, 1, false);
@@ -922,6 +932,7 @@ class Client { call(){} }
 function call(){}
 const api = new Client();
 module.exports = {api, call};
+module.exports == other;
 "#,
         ),
         (
@@ -986,5 +997,150 @@ fn factory(){ let x = make_worker(); x.hit(); let x = Wrong {}; x.done(); }
             ("factory", "Worker.hit"),
             ("factory", "Wrong.done"),
         ],
+    );
+}
+
+#[test]
+fn commonjs_direct_exports_retain_instance_and_class_calls() {
+    check_resolution(
+        "JavaScript",
+        &[
+            (
+                "logger.js",
+                "class Logger { hit(){} }\nmodule.exports = new Logger();",
+            ),
+            (
+                "client.js",
+                r#"class Client { static hit(){} }
+module.exports = Client;
+function reset(){
+    module.exports = {};
+}"#,
+            ),
+            (
+                "use.js",
+                r#"
+const logger = require('./logger');
+const Service = require('./client');
+function instance(){ logger.hit(); }
+function klass(){ Service.hit(); }
+"#,
+            ),
+        ],
+        &[("instance", "Logger.hit"), ("klass", "Client.hit")],
+        "import_resolved",
+    );
+}
+
+#[test]
+fn commonjs_vue_component_is_a_default_binding() {
+    for full in [false, true] {
+        check_profile(
+            "Vue",
+            &[
+                ("Foo.vue", "<template><p>child</p></template>"),
+                (
+                    "App.vue",
+                    r#"<template><Foo /></template>
+<script>
+const Foo = require('./Foo.vue');
+export default { components: { Foo } };
+</script>"#,
+                ),
+            ],
+            &[("App", "Foo")],
+            "import_resolved",
+            full,
+        );
+    }
+}
+
+#[test]
+fn commonjs_export_properties_follow_the_last_write() {
+    check(
+        "JavaScript",
+        &[
+            (
+                "api.js",
+                r#"
+class Client { hit(){} }
+class Replacement { hit(){} }
+const client = new Client();
+const newer = new Replacement();
+module.exports = {client, alias: client, gone: client, removed: client, stable: client};
+module.exports.client = new Replacement();
+module.exports['alias'] = newer;
+module.exports.gone = unknown();
+delete module.exports.removed;
+"#,
+            ),
+            (
+                "use.js",
+                r#"
+const {client, alias, gone, removed, stable} = require('./api');
+function run(){ client.hit(); }
+function renamed(){ alias.hit(); }
+function changed_unknown(){ gone.hit(); }
+function deleted_unknown(){ removed.hit(); }
+function untouched(){ stable.hit(); }
+"#,
+            ),
+        ],
+        &[
+            ("run", "Replacement.hit"),
+            ("renamed", "Replacement.hit"),
+            ("untouched", "Client.hit"),
+        ],
+    );
+}
+
+#[test]
+fn commonjs_computed_overwrite_invalidates_only_earlier_values() {
+    check(
+        "JavaScript",
+        &[
+            (
+                "lib.js",
+                r#"
+class Client { hit(){} }
+const client = new Client();
+module.exports = {client};
+module.exports[key] = unknown();
+module.exports.restored = new Client();
+"#,
+            ),
+            (
+                "use.js",
+                r#"
+const {client, restored} = require('./lib');
+function changed_unknown(){ client.hit(); }
+function known(){ restored.hit(); }
+"#,
+            ),
+        ],
+        &[("known", "Client.hit")],
+    );
+}
+
+#[test]
+fn commonjs_object_without_constructors_still_excludes_class_methods() {
+    check_resolution(
+        "JavaScript",
+        &[
+            (
+                "use.js",
+                "const client = require('./api');\nfunction run(){ client.call(); }",
+            ),
+            (
+                "api.js",
+                r#"
+class Private { call(){} }
+function call(){}
+module.exports = { call };
+"#,
+            ),
+        ],
+        &[("run", "call")],
+        "import_resolved",
     );
 }
