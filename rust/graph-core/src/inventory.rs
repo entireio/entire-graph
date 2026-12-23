@@ -283,6 +283,7 @@ fn verilog_source(data: &[u8]) -> bool {
     let mut terminator: &[u8] = b"";
     let mut can_end = false;
     let mut line_start = true;
+    let mut in_define = false;
     let mut i = 0;
     let ident = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$');
     while i < data.len() {
@@ -290,7 +291,10 @@ fn verilog_source(data: &[u8]) -> bool {
         let byte = data[i];
         i += 1;
         if byte.is_ascii_whitespace() {
-            line_start |= byte == b'\n';
+            if byte == b'\n' {
+                line_start = true;
+                in_define &= data[..start].ends_with(b"\\") || data[..start].ends_with(b"\\\r");
+            }
             continue;
         }
         if byte == b'/' && data.get(i) == Some(&b'/') {
@@ -302,7 +306,10 @@ fn verilog_source(data: &[u8]) -> bool {
         if byte == b'/' && data.get(i) == Some(&b'*') {
             i += 1;
             while i < data.len() {
-                line_start |= data[i] == b'\n';
+                if data[i] == b'\n' {
+                    line_start = true;
+                    in_define = false;
+                }
                 if data[i] == b'*' && data.get(i + 1) == Some(&b'/') {
                     i += 2;
                     break;
@@ -314,11 +321,14 @@ fn verilog_source(data: &[u8]) -> bool {
 
         // A leading directive or in-module macro is a single token, not
         // the start of a quoted span ending at a later `endif.
-        let hdl = matches!(state, State::Body);
+        let hdl = in_define || matches!(state, State::Body);
         if byte == b'`' && (line_start || hdl) && data.get(i).is_some_and(ident) {
             while data.get(i).is_some_and(ident) {
                 i += 1;
             }
+            // Macro bodies can contain nested macros and apostrophes,
+            // but declarations there are not part of the source yet.
+            in_define |= &data[start + 1..i] == b"define";
             line_start = false;
             continue;
         }
@@ -348,7 +358,27 @@ fn verilog_source(data: &[u8]) -> bool {
                 i += 1;
             }
         }
+        if in_define {
+            continue;
+        }
         let token = &data[start..i];
+        // A sized literal in a preamble (e.g. parameter W = 8'shff)
+        // must not open a V string that hides a later module.
+        if byte.is_ascii_digit()
+            && data.get(i) == Some(&b'\'')
+            && token.iter().all(|c| c.is_ascii_digit() || *c == b'_')
+        {
+            let base = i + 1 + usize::from(matches!(data.get(i + 1), Some(b's' | b'S')));
+            if data
+                .get(base)
+                .is_some_and(|c| matches!(c.to_ascii_lowercase(), b'b' | b'o' | b'd' | b'h'))
+            {
+                i = base + 1;
+                while data.get(i).is_some_and(ident) {
+                    i += 1;
+                }
+            }
+        }
         match state {
             State::Search => {
                 terminator = match token {
@@ -763,6 +793,13 @@ mod tests {
                 "`ifdef FLAG module x; endmodule `endif",
                 "Verilog",
             ),
+            ("define.v", "`define RESET 8'h00\nmodule m; endmodule", "Verilog"),
+            ("alias.v", "`define W `DATA_W\nmodule m; endmodule", "Verilog"),
+            ("continued.v", "`define W \\\r\n  `DATA_W\r\nmodule m; endmodule", "Verilog"),
+            ("top.v", "parameter W = 4'd3; module m; endmodule", "Verilog"),
+            ("signed.v", "parameter W = 12'SHabc; module m; endmodule", "Verilog"),
+            ("only-macro.v", "`define BODY module fake; endmodule\nmodule main\nfn main() {}", "V"),
+            ("digit.v", "module main\nfn f() { println('1\\'b0 module fake; endmodule') }", "V"),
             ("macro.v", "`FEATURE module x; endmodule `NEXT", "Verilog"),
             (
                 "based.v",
