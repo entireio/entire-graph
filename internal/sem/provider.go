@@ -509,6 +509,7 @@ type SymbolRecord struct {
 	sourceStartByte int
 	sourceEndByte   int
 	jsBlock         jsBlockScope
+	jsObjectOwner   uint32
 	// nameLine is Entity.nameLine: the parser's line for the declaration's name token, 0 when
 	// unknown. Private for the same reason as the byte range; search carries it to results as
 	// SearchResult.SymbolNameLine. Where it travels: the search snapshot cache keeps it in a side
@@ -2439,6 +2440,7 @@ func entitySymbols(repoKey, path, language string, entities []Entity) []SymbolRe
 			sourceStartByte:         entity.sourceStartByte,
 			sourceEndByte:           entity.sourceEndByte,
 			jsBlock:                 entity.jsBlock,
+			jsObjectOwner:           entity.jsObjectOwner,
 			nameLine:                entityNameLineWithin(entity),
 			declarationLine:         entityDeclarationLineWithin(entity),
 			bodyless:                entity.bodyless,
@@ -6011,6 +6013,14 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			// on namespace-less files (the overwhelming majority) is free.
 			if len(jsScan.namespaces) > 0 {
 				jsSymbolNamespaces = jsNamespaceBySymbolID(content, currentFileSymbols, jsScan.namespaces)
+			}
+		}
+		if jsScan != nil && len(jsScan.renders) > 0 {
+			renders := jsScan.renderCalls(workerCtx, file.Path, currentFileSymbols, symbolsByShortName, manifestImports, knownFiles, readContent, spec.includeEvidence)
+			if len(renders.edges) > 0 {
+				original := emit
+				emit = func(r RelationRecord) { renders.merge(&r); original(r) }
+				defer renders.flush(original)
 			}
 		}
 		var swiftTypes swiftFileTypes
@@ -25091,12 +25101,32 @@ func resolvedJavaScriptStarReexportClosure(path string, manifestImports manifest
 
 var jsDefaultDeclaration = regexp.MustCompile(`(?m)(?:^|[;}])\s*(?:export\s+default\s+|(?:module\s*\.\s*exports(?:\s*\.\s*default)?|exports\s*\.\s*default)\s*=\s*)(?:async\s+)?(?:function\s*\*?|class)\s+([A-Za-z_$][\w$]*)`)
 var jsDefaultBinding = regexp.MustCompile(`(?m)(?:^|[;}])\s*(?:export\s+default\b\s*|(?:module\s*\.\s*exports(?:\s*\.\s*default)?|exports\s*\.\s*default)\s*=\s*)((?:\(\s*)*)([A-Za-z_$][\w$]*)((?:\s*\))*)[ \t\r]*(?:;|$)`)
-var jsLocalExportPattern = regexp.MustCompile(`(?m)(?:^|;)\s*export\s*\{([^}]+)\}`)
+
+// Leave the closing brace available as the next statement's boundary.
+var jsLocalExportPattern = regexp.MustCompile(`(?m)(?:^|[;}])\s*export\s*\{([^}]+)`)
+var jsExportFrom = regexp.MustCompile(`^\s*from\b`)
 var jsNamedReexportPattern = regexp.MustCompile(`(?ms)^\s*export\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]`)
 var jsStarReexportPattern = regexp.MustCompile(`(?m)^\s*export\s+(?:type\s+)?(\*)\s+from\s+['"]([^'"]+)['"]`)
 
+// Export lists can follow another statement on the same line. Scan masked
+// source so comments and literals cannot introduce exports. A following
+// "from" names a different module, not a local binding.
+func jsLocalExportLists(code string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, match := range jsLocalExportPattern.FindAllStringSubmatchIndex(code, -1) {
+			tail, closed := strings.CutPrefix(code[match[1]:], "}")
+			if !closed || jsExportFrom.MatchString(tail) {
+				continue
+			}
+			if !yield(code[match[2]:match[3]]) {
+				return
+			}
+		}
+	}
+}
+
 // Local exports include named declarations, default bindings and CommonJS
-// assignments. A following "from" belongs to a re-export instead.
+// assignments.
 func jsLocalExportAliases(path, source string) map[string]string {
 	if !strings.Contains(source, "export") {
 		return nil
@@ -25117,11 +25147,8 @@ func jsLocalExportAliases(path, source string) map[string]string {
 			out["default"] = match[2]
 		}
 	}
-	for _, match := range jsLocalExportPattern.FindAllStringSubmatchIndex(code, -1) {
-		if strings.HasPrefix(strings.TrimSpace(code[match[1]:]), "from") {
-			continue
-		}
-		for _, item := range strings.Split(code[match[2]:match[3]], ",") {
+	for list := range jsLocalExportLists(code) {
+		for _, item := range strings.Split(list, ",") {
 			fields := strings.Fields(item)
 			if len(fields) == 3 && fields[1] == "as" && fields[0] != "type" {
 				local, name := fields[0], fields[2]

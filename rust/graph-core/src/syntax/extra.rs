@@ -687,6 +687,16 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
         Language::JavaScript | Language::TypeScript if e.local && row.kind == Kind::Function => {
             e.js_block = enclosing_js_block(n);
         }
+        Language::JavaScript | Language::TypeScript if n.ty() == b"method_definition" => {
+            // Only a direct object method belongs to the variable binding.
+            let body = unsafe { ts_node_parent(n) };
+            if !body.id.is_null() && body.ty() == b"object" {
+                let decl = unsafe { ts_node_parent(body) };
+                if !decl.id.is_null() && decl.ty() == b"variable_declarator" {
+                    e.js_object_owner = decl.start() as u32;
+                }
+            }
+        }
         Language::Clojure => {
             let values = clojure_values(n);
             e.signature = header(

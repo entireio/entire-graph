@@ -272,10 +272,10 @@ func readRepoFileLines(repoRoot, relPath string) ([]string, bool) {
 
 // callEvidenceSpan extracts the caller-body span and the written call text from
 // a relation's evidence. The caller of a CALLS edge owns the evidence, so the
-// span is the caller's body and the detail is the callee as it appears there.
+// span is the caller's body or, for a render, the opening tag line.
 func callEvidenceSpan(evidence []sem.Evidence) (filePath string, start, end int, token string, ok bool) {
 	for _, item := range evidence {
-		if item.Kind != "call_site" || item.StartLine <= 0 {
+		if (item.Kind != "call_site" && item.Kind != "render_site") || item.StartLine <= 0 {
 			continue
 		}
 		return item.FilePath, item.StartLine, item.EndLine, item.Detail, true

@@ -32,13 +32,19 @@ import (
 //     receiver is a plain identifier chain, with its byte position, so
 //     namespace classification can use the call's own lexical context.
 type jsScanState struct {
-	namespaces   []jsNamespaceScope
-	namespaceSet map[string]bool
-	bindings     []jsBindingScope
-	calls        []jsDottedCall
-	lineStarts   []int
-	contentLen   int
-	parsed       bool
+	namespaces      []jsNamespaceScope
+	namespaceSet    map[string]bool
+	bindings        []jsBindingScope
+	calls           []jsDottedCall
+	renders         []jsDottedCall
+	jsxImports      map[string][]jsImportBinding
+	jsxMerged       []jsBindingScope
+	jsxMethodOwners map[int]int
+	jsxExports      map[string]int
+	jsxSignatures   map[int]bool
+	lineStarts      []int
+	contentLen      int
+	parsed          bool
 	// depthTruncated reports that a relation-phase walk stopped at
 	// maxParseWalkDepth (parser.go). The scope state stays usable — everything
 	// above the limit was collected — but it is incomplete, so the provider
@@ -77,9 +83,10 @@ func enclosingJSBlock(node *sitter.Node) jsBlockScope {
 }
 
 type jsBindingScope struct {
-	Name      string
-	startByte int
-	endByte   int
+	declarationStart int
+	Name             string
+	startByte        int
+	endByte          int
 }
 
 type jsDottedCall struct {
@@ -107,7 +114,7 @@ func newJSScanState(ctx context.Context, path, content string) (*jsScanState, er
 		return newJSScanStateForContent(ctx, content)
 	}
 	grammar, parseSrc := jsScanGrammar(path, content)
-	return buildJSScanState(ctx, grammar, parseSrc, content)
+	return buildJSScanState(ctx, grammar, parseSrc, content, path)
 }
 
 // newJSScanStateForContent serves content-only callers (no path available):
@@ -117,11 +124,11 @@ func newJSScanStateForContent(ctx context.Context, content string) (*jsScanState
 	if ctx.Err() != nil {
 		return emptyJSScanState(content), ctx.Err()
 	}
-	state, err := buildJSScanState(ctx, treesitterts.GetLanguage(), []byte(maskTypeScriptUnsupportedSyntax(content)), content)
+	state, err := buildJSScanState(ctx, treesitterts.GetLanguage(), []byte(maskTypeScriptUnsupportedSyntax(content)), content, "")
 	if state.parsed || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 		return state, err
 	}
-	return buildJSScanState(ctx, treesittertsx.GetLanguage(), []byte(content), content)
+	return buildJSScanState(ctx, treesittertsx.GetLanguage(), []byte(content), content, "")
 }
 
 // emptyJSScanState is the "nothing was scanned" state every failure path
@@ -162,8 +169,14 @@ var jsScanParseTimeout = treeSitterParseTimeout
 // context.Background: the relation-phase scan is per file, so a scan rooted at
 // Background let every remaining file spend up to jsScanParseTimeout after the
 // caller's context was already done.
-func buildJSScanState(ctx context.Context, grammar *sitter.Language, parseSrc []byte, content string) (*jsScanState, error) {
+func buildJSScanState(ctx context.Context, grammar *sitter.Language, parseSrc []byte, content, path string) (*jsScanState, error) {
 	state := emptyJSScanState(content)
+	if ext := strings.ToLower(filepath.Ext(path)); ext == ".jsx" || ext == ".tsx" {
+		state.jsxImports = map[string][]jsImportBinding{}
+		state.jsxMethodOwners = map[int]int{}
+		state.jsxExports = map[string]int{}
+		state.jsxSignatures = map[int]bool{}
+	}
 	if err := ctx.Err(); err != nil {
 		return state, fmt.Errorf("tree-sitter scope parse stopped by caller: %w", err)
 	}
@@ -234,14 +247,21 @@ func buildJSScanState(ctx context.Context, grammar *sitter.Language, parseSrc []
 		if (mergeIsSuperlinear || index%jsScanPollStride == 0) && ctx.Err() != nil {
 			return emptyJSScanState(content), fmt.Errorf("tree-sitter scope walk stopped by caller: %w", ctx.Err())
 		}
+		binding := jsBindingScope{
+			Name:             declaration.name,
+			declarationStart: declaration.declarationStart,
+			startByte:        declaration.scopeStart,
+			endByte:          declaration.scopeEnd,
+		}
 		if state.namespaceMergesDeclaration(declaration) {
+			// Merged declarations still supply runtime values for JSX,
+			// without shadowing ordinary namespace receivers.
+			if len(state.renders) > 0 {
+				state.jsxMerged = append(state.jsxMerged, binding)
+			}
 			continue
 		}
-		state.bindings = append(state.bindings, jsBindingScope{
-			Name:      declaration.name,
-			startByte: declaration.scopeStart,
-			endByte:   declaration.scopeEnd,
-		})
+		state.bindings = append(state.bindings, binding)
 	}
 	return state, nil
 }
@@ -456,10 +476,11 @@ type jsScopeContext struct {
 }
 
 type jsDeclarationBinding struct {
-	name       string
-	canonical  string
-	scopeStart int
-	scopeEnd   int
+	declarationStart int
+	name             string
+	canonical        string
+	scopeStart       int
+	scopeEnd         int
 }
 
 type jsScopeWalker struct {
@@ -552,6 +573,23 @@ func (w *jsScopeWalker) walk(node *sitter.Node, ctx jsScopeContext, depth int) {
 		if parameter := node.ChildByFieldName("parameter"); validNode(parameter) {
 			w.addPatternBindings(parameter, int(node.StartByte()), int(node.EndByte()))
 		}
+	case "jsx_opening_element", "jsx_self_closing_element":
+		if name := node.ChildByFieldName("name"); w.state.jsxImports != nil && validNode(name) {
+			parts := jsMemberChainParts(name, w.src)
+			if len(parts) == 3 || len(parts) == 2 || len(parts) == 1 && parts[0] != "" && !(parts[0][0] >= 'a' && parts[0][0] <= 'z') {
+				// The TSX grammar may include preceding JSX whitespace in the
+				// element node. Locate the opening delimiter before the name.
+				start := int(node.StartByte())
+				if offset := strings.IndexByte(string(w.src[start:name.StartByte()]), '<'); offset >= 0 {
+					start += offset
+					w.state.renders = append(w.state.renders, jsDottedCall{parts: parts, startByte: start, line: w.state.lineOf(start)})
+				}
+			}
+		}
+	case "import_statement":
+		if w.state.jsxImports != nil {
+			w.addJSXImports(node)
+		}
 	case "call_expression":
 		w.addDottedCall(node.ChildByFieldName("function"), node.ChildByFieldName("arguments"))
 	case "new_expression":
@@ -582,6 +620,9 @@ func (w *jsScopeWalker) enterNamespace(node *sitter.Node, ctx *jsScopeContext) {
 		declScopeStart: ctx.lexStart,
 		declScopeEnd:   ctx.lexEnd,
 	})
+	if w.state.jsxExports != nil {
+		w.addJSXNamespaceExports(full, body)
+	}
 	ctx.namespace = full
 }
 
@@ -632,11 +673,18 @@ func (w *jsScopeWalker) addDeclarationBinding(node *sitter.Node, ctx jsScopeCont
 	if ctx.namespace != "" {
 		canonical = ctx.namespace + "." + text
 	}
+	if node.Type() == "function_signature" && w.state.jsxSignatures != nil {
+		w.state.jsxSignatures[int(node.StartByte())] = true
+	}
+	if (node.Type() == "class_declaration" || node.Type() == "abstract_class_declaration") && w.state.jsxImports != nil {
+		w.addJSXMethods(node, node.ChildByFieldName("body"))
+	}
 	w.declarationBindings = append(w.declarationBindings, jsDeclarationBinding{
-		name:       text,
-		canonical:  canonical,
-		scopeStart: ctx.lexStart,
-		scopeEnd:   ctx.lexEnd,
+		name:             text,
+		declarationStart: int(node.StartByte()),
+		canonical:        canonical,
+		scopeStart:       ctx.lexStart,
+		scopeEnd:         ctx.lexEnd,
 	})
 }
 
@@ -656,10 +704,14 @@ func (w *jsScopeWalker) addExpressionSelfNameBinding(node *sitter.Node) {
 	if text == "" {
 		return
 	}
+	if node.Type() == "class" && w.state.jsxImports != nil {
+		w.addJSXMethods(node, node.ChildByFieldName("body"))
+	}
 	w.state.bindings = append(w.state.bindings, jsBindingScope{
-		Name:      text,
-		startByte: int(node.StartByte()),
-		endByte:   int(node.EndByte()),
+		Name:             text,
+		declarationStart: int(node.StartByte()),
+		startByte:        int(node.StartByte()),
+		endByte:          int(node.EndByte()),
 	})
 }
 
@@ -680,7 +732,18 @@ func (w *jsScopeWalker) addDeclaratorBindings(node *sitter.Node, scopeStart, sco
 		if declarator.Type() != "variable_declarator" {
 			continue
 		}
-		w.addPatternBindings(declarator.ChildByFieldName("name"), scopeStart, scopeEnd)
+		name := declarator.ChildByFieldName("name")
+		if validNode(name) && name.Type() == "identifier" {
+			if w.state.jsxImports != nil {
+				w.addJSXMethods(declarator, declarator.ChildByFieldName("value"))
+			}
+			w.state.bindings = append(w.state.bindings, jsBindingScope{
+				Name: name.Content(w.src), startByte: scopeStart, endByte: scopeEnd,
+				declarationStart: int(declarator.StartByte()),
+			})
+		} else {
+			w.addPatternBindings(name, scopeStart, scopeEnd)
+		}
 	}
 }
 
@@ -707,7 +770,7 @@ func (w *jsScopeWalker) addForHeadBindings(node *sitter.Node, ctx jsScopeContext
 
 func (w *jsScopeWalker) addPatternBindings(pattern *sitter.Node, scopeStart, scopeEnd int) {
 	for _, name := range jsPatternBindingNames(pattern, w.src) {
-		w.state.bindings = append(w.state.bindings, jsBindingScope{Name: name, startByte: scopeStart, endByte: scopeEnd})
+		w.state.bindings = append(w.state.bindings, jsBindingScope{Name: name, startByte: scopeStart, endByte: scopeEnd, declarationStart: -1})
 	}
 }
 

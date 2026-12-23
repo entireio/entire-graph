@@ -32,7 +32,7 @@ type dataFlowGroup struct {
 
 // The ordered reducer supplies one evidence item at a time. Keep the first
 // producer's position and metadata, and apply one cap across both endpoints.
-func appendFlowEvidence(edge *RelationRecord, item Evidence) {
+func appendRelationEvidence(edge *RelationRecord, item Evidence) {
 	if len(edge.Evidence) == dataFlowEvidenceLimit {
 		if edge.EvidenceDropped == 0 {
 			edge.WarningCodes = append(edge.WarningCodes, evidenceTruncatedWarning)
@@ -57,7 +57,7 @@ func (b *dataFlowBuffer) add(ctx context.Context, last int, flow RelationRecord)
 	}
 	item := flow.Evidence[0]
 	if edge != nil && len(edge.Evidence) == dataFlowEvidenceLimit {
-		appendFlowEvidence(edge, item)
+		appendRelationEvidence(edge, item)
 		return nil
 	}
 	cost := 512 + len(flow.FromID) + len(flow.ToID) + len(item.FilePath) + len(item.Detail)
@@ -79,7 +79,7 @@ func (b *dataFlowBuffer) add(ctx context.Context, last int, flow RelationRecord)
 	// A callee name can be a substring of the entire source buffer.
 	item.Detail = strings.Clone(item.Detail)
 	if edge != nil {
-		appendFlowEvidence(edge, item)
+		appendRelationEvidence(edge, item)
 	} else {
 		flow.Evidence[0] = item
 		group.positions[key] = len(group.edges)
@@ -171,7 +171,7 @@ func (b *dataFlowBuffer) addSpilled(ctx context.Context, last int, flow Relation
 	if err != nil {
 		return err
 	}
-	appendFlowEvidence(&edge, flow.Evidence[0])
+	appendRelationEvidence(&edge, flow.Evidence[0])
 	return b.put(ctx, last, edge)
 }
 

@@ -14,6 +14,13 @@ auto-generated notes on
 
 ### Added
 
+- In JSX and TSX, `neighbors` and `impact` now show the enclosing symbol
+  that renders a component. Resolved tags share a `CALLS` edge with any
+  ordinary call to the same declaration. Full snapshots keep ordinary call
+  evidence first, followed by `render_site` entries in source order with
+  the opening line and tag name. The eight-entry limit reports omitted
+  sites through `EVIDENCE_TRUNCATED` and `evidence_dropped`.
+
 - Go functions and methods now emit `HANDLES_GRAPHQL` edges for operations
   and root fields in direct `graphql.NewRequest` string arguments and in
   literals marked `#graphql` on the first line.
