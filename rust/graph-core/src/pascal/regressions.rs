@@ -1457,3 +1457,42 @@ begin end.";
         assert_eq!(calls, expected, "full={full}");
     }
 }
+
+#[test]
+fn nested_routines_and_variables_shadow_each_other_by_lexical_depth() {
+    let source = r"program App;
+type TWorker = class procedure Run; end;
+procedure Ping; begin end;
+procedure Outer;
+  var Ping: TWorker;
+  procedure Inner;
+    procedure Ping; begin end;
+    procedure Sibling; begin pING; end;
+    procedure Shadow(Ping: TWorker); begin Ping; Ping.Run; end;
+  begin Ping; Ping(); Ping.Run; end;
+  procedure Other; begin Ping; Ping.Run; end;
+begin Ping.Run; end;
+procedure Ambiguous;
+  procedure Ping(I: Integer); overload; begin end;
+  procedure Ping(S: String); overload; begin end;
+begin Ping(1); end;
+procedure Outside; begin Ping; end;
+begin end.";
+    let mut inv = workspace(&[("app.dpr", source)]);
+    for full in [false, true] {
+        inv.full = full;
+        assert_eq!(
+            links(&inv, "CALLS"),
+            [
+                ("Outer".into(), "TWorker.Run".into()),
+                ("Outer.Inner".into(), "Outer.Inner.Ping".into()),
+                ("Outer.Inner".into(), "Outer.Inner.Ping".into()),
+                ("Outer.Inner.Sibling".into(), "Outer.Inner.Ping".into()),
+                ("Outer.Inner.Shadow".into(), "TWorker.Run".into()),
+                ("Outer.Other".into(), "TWorker.Run".into()),
+                ("Outside".into(), "Ping".into()),
+            ],
+            "full={full}"
+        );
+    }
+}

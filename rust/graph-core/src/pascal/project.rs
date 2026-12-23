@@ -432,9 +432,13 @@ impl<'a> Project<'a> {
         }
         // Bodies are in source order. Keep outer bindings visible until
         // their enclosing routine ends, with the innermost scope first.
-        let mut scopes = Vec::<(usize, HashMap<String, String>)>::new();
+        enum Local<'v, 's> {
+            Variable(&'v str),
+            Declaration(Option<&'s Symbol>),
+        }
+        let mut scopes = Vec::<(usize, String, HashMap<String, String>)>::new();
         for (from, start, end) in bodies {
-            while scopes.last().is_some_and(|(limit, _)| *limit <= start) {
+            while scopes.last().is_some_and(|(limit, ..)| *limit <= start) {
                 scopes.pop();
             }
             // Only this routine's parameters are in scope. An abbreviated
@@ -463,10 +467,20 @@ impl<'a> Project<'a> {
                 continue;
             };
             locals.extend(bindings(&block[..begin]));
-            scopes.push((end, locals));
-            let local = |name: &str| scopes.iter().rev().find_map(|(_, vars)| vars.get(name));
-            let scope = from.qualified_name.to_lowercase();
-            let mut owner = scope.as_str();
+            scopes.push((end, from.qualified_name.to_lowercase(), locals));
+            // Look at each routine's variables and nested declarations together.
+            // Even an ambiguous overload hides bindings in outer scopes.
+            let local = |name: &str| {
+                scopes.iter().rev().find_map(|(_, scope, vars)| {
+                    if let Some(ty) = vars.get(name) {
+                        return Some(Local::Variable(ty));
+                    }
+                    self.names[f.path.as_str()]
+                        .get(&format!("{scope}.{name}"))
+                        .map(|s| Local::Declaration(*s))
+                })
+            };
+            let mut owner = scopes.last().unwrap().1.as_str();
             while !owner.is_empty() && !local_types.contains(owner) {
                 owner = owner.rsplit_once('.').map_or("", |p| p.0);
             }
@@ -509,11 +523,17 @@ impl<'a> Project<'a> {
                     Receiver::Declared(enclosing)
                 } else if let Some(hit) = self.with_member(&f.path, scopes, name) {
                     qualifier(hit)
+                } else if let Some(binding) = local(name) {
+                    match binding {
+                        Local::Variable(ty) => Receiver::Named(ty.to_owned()),
+                        Local::Declaration(s) => Receiver::Declared(s.filter(|s| {
+                            matches!(s.kind.as_str(), "class" | "interface" | "record")
+                        })),
+                    }
                 } else {
-                    local(name)
-                        .cloned()
-                        .map(Receiver::Named)
-                        .or_else(|| self.member(&f.path, enclosing?, name).map(qualifier))
+                    enclosing
+                        .and_then(|s| self.member(&f.path, s, name))
+                        .map(qualifier)
                         .or_else(|| globals.get(name).cloned().map(Receiver::Named))
                         .or_else(|| class(name).map(|s| Receiver::Declared(Some(s))))?
                 };
@@ -611,7 +631,9 @@ impl<'a> Project<'a> {
                 if address
                     || next.is(":=")
                     || next.is(":")
-                    || (pending_with.is_some() && !next.is("(") && local(&name).is_some())
+                    || (pending_with.is_some()
+                        && !next.is("(")
+                        && matches!(local(&name), Some(Local::Variable(_))))
                 {
                     continue;
                 }
@@ -630,16 +652,16 @@ impl<'a> Project<'a> {
                         Member::Method(s) => Some(s),
                         _ => None,
                     }
-                } else if local(&name).is_some() {
-                    None
+                } else if let Some(binding) = local(&name) {
+                    match binding {
+                        Local::Variable(_) => None,
+                        Local::Declaration(s) => s,
+                    }
                 } else {
-                    let mut current = scope.as_str();
+                    // All active routines were checked above. Continue
+                    // with the enclosing class and its containing types.
+                    let mut current = scopes[0].1.as_str();
                     loop {
-                        if let Some(child) =
-                            self.names[f.path.as_str()].get(&format!("{current}.{name}"))
-                        {
-                            break *child;
-                        }
                         let Some((parent, _)) = current.rsplit_once('.') else {
                             // Nested routines and methods take precedence over
                             // outer bindings. A field or property read must
@@ -658,6 +680,11 @@ impl<'a> Project<'a> {
                             break find(&name);
                         };
                         current = parent;
+                        if let Some(child) =
+                            self.names[f.path.as_str()].get(&format!("{current}.{name}"))
+                        {
+                            break *child;
+                        }
                     }
                 };
                 if let Some(to) =
