@@ -26,7 +26,9 @@ scripts/install-local.sh
 ```
 
 The script builds `./standalone-graph` and `./entire-graph`, installs the CLI with `entire plugin install
-./entire-graph --force`, and prints `entire graph version`. It fails before
+./entire-graph --force`, prints `entire graph version` and verifies a real parse through the
+installed command. The CLI embeds the worker so both linked and copied
+installations work. The script fails before
 writing anything if the parent `entire` CLI is not on `PATH`. The helper
 injects `git describe --tags --always --dirty` as the version. A raw `go build`
 without version linker flags reports `dev`.
@@ -326,8 +328,9 @@ on demand as described in the [engine guide](rust-engine.md). Run `scripts/gen-n
 verify attribution for the grammars and Go dependencies. The release build
 generates `NOTICES-RUST` from the locked Cargo dependency licenses.
 
-Build on the target host. If set, `ENTIRE_RELEASE_TARGETS` must name that
-single native `GOOS/GOARCH` pair. Release targets are Linux and macOS on
+Build on the target host. If set, `ENTIRE_RELEASE_TARGET` must name that
+single native `GOOS/GOARCH` pair. The older `ENTIRE_RELEASE_TARGETS`
+spelling remains a fallback. Release targets are Linux and macOS on
 amd64 and arm64, and Windows on amd64. Windows arm64 no longer has an
 archive because it lacks a supported Rust companion.
 

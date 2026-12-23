@@ -45,6 +45,9 @@ func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
 // Use the selected companion's bytes so replacing it in place invalidates
 // its caches even if its size and timestamps are unchanged.
 func cacheEngineDigest() ([]byte, error) {
+	if digest := pinnedCompanionDigest(); digest != nil {
+		return digest, nil
+	}
 	path, err := rustEnginePath()
 	if err != nil || path == "" {
 		return nil, err

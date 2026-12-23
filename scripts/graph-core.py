@@ -2,6 +2,7 @@
 """Build, test and stage the native graph companion for the Go host."""
 import argparse
 import filecmp
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -55,7 +56,7 @@ def notices(packages):
     return "\n\n".join(parts) + "\n"
 
 
-def smoke(pair):
+def smoke(pair, *, probe_core=True):
     # Exercise sibling discovery from another directory. A missing companion
     # must fail even after a successful default invocation.
     with tempfile.TemporaryDirectory() as tmp:
@@ -78,7 +79,7 @@ def smoke(pair):
         # Launch without toolchain DLLs on PATH, as the Go host does.
         # A missing runtime here reports the companion's own exit status
         # instead of an EOF from the host reading an empty pipe.
-        if os.name == "nt" and (pair / CORE).is_file():
+        if os.name == "nt" and probe_core and (pair / CORE).is_file():
             output(pair / CORE, "--provider-v2", cwd=repo,
                    env={"SYSTEMROOT": os.environ["SYSTEMROOT"]},
                    input=b'{"version":2,"key":"smoke","profile":"syntax-only","workers":1}\nnull\n')
@@ -123,10 +124,17 @@ def verify_release(pair):
             launcher = Path(tmp) / "bin"
             launcher.mkdir()
             (launcher / HOST).symlink_to(installed / HOST)
-        smoke(launcher)
+        smoke(launcher, probe_core=False)
         copies = list(installed.glob("standalone-graph-*"))
         if len(copies) != 1 or not filecmp.cmp(pair / CORE, copies[0], shallow=False):
             sys.exit("Installed companion does not match the archive")
+        # Simulate upgrading just the host over a stale full installation.
+        copies[0].unlink()
+        (installed / CORE).write_bytes(b"stale")
+        (installed / CORE).chmod(0o755)
+        smoke(launcher, probe_core=False)
+        if not filecmp.cmp(pair / CORE, copies[0], shallow=False):
+            sys.exit("Stale sibling displaced the bundled release")
 
 
 def main():
@@ -158,8 +166,17 @@ def main():
         shutil.copy2(Path(config["target_directory"]) / "release" / CORE, staged)
         staged.replace(dest / CORE)
     if args.action == "stage":
-        virtual = ROOT / "internal/sem/standalone-graph.bin"
-        overlay = {"Replace": {str(virtual): str(dest / CORE)}}
+        virtual = ROOT / "internal/sem"
+        digest = dest / "standalone-graph.sha256"
+        with (dest / CORE).open("rb") as binary:
+            h = hashlib.sha256()
+            for chunk in iter(lambda: binary.read(1024 * 1024), b""):
+                h.update(chunk)
+        digest.write_bytes(h.digest())
+        overlay = {"Replace": {
+            str(virtual / "standalone-graph.bin"): str(dest / CORE),
+            str(virtual / "standalone-graph.sha256"): str(digest),
+        }}
         (dest / "overlay.json").write_text(json.dumps(overlay), encoding="utf-8")
         (dest / "NOTICES-RUST").write_text(notices(config["packages"]), encoding="utf-8")
 

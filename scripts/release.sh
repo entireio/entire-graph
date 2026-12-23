@@ -8,7 +8,8 @@ version=${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || printf 
 asset_version=${version#v}
 out_dir=${OUT_DIR:-dist/release-$version}
 host="$(go env GOHOSTOS)/$(go env GOHOSTARCH)"
-target=${ENTIRE_RELEASE_TARGETS:-$host}
+# Accept the old plural spelling for existing native build jobs.
+target=${ENTIRE_RELEASE_TARGET:-${ENTIRE_RELEASE_TARGETS:-$host}}
 case "$target" in
 	linux/amd64|linux/arm64|darwin/amd64|darwin/arm64) python=python3 ;;
 	windows/amd64) python=python ;;
@@ -65,11 +66,6 @@ archive_windows() {
 build_target() {
 	goos=${1%/*}
 	goarch=${1#*/}
-	if [ "$goos" = "$goarch" ] || [ -z "$goos" ] || [ -z "$goarch" ]; then
-		printf 'invalid target %s; expected GOOS/GOARCH\n' "$1" >&2
-		return 1
-	fi
-
 	bin="entire-graph"
 	case "$goos" in
 		windows) bin="$bin.exe" ;;
@@ -101,7 +97,7 @@ build_target() {
 		go build -trimpath -tags graph_release -overlay "$work/overlay.json" -ldflags "-s -w -X main.version=$version" \
 		-o "$work/$bin" ./cmd/entire-graph
 
-	rm "$work/overlay.json"
+	rm "$work/overlay.json" "$work/standalone-graph.sha256"
 	cp README.md LICENSE NOTICES entire-plugin.yml "$work/"
 	if [ "$goos" = "windows" ]; then
 		archive_windows "$work" "$archive"

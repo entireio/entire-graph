@@ -247,6 +247,10 @@ func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
 // displayed index state stale. Actual snapshot, store and record keys always
 // use the content digest, computed once per transaction on the full path.
 func writeHeadEngineKey(hash io.Writer) bool {
+	if digest := pinnedCompanionDigest(); digest != nil {
+		writeCacheKeyField(hash, "rust-engine-sha256", digest)
+		return true
+	}
 	path, err := rustEnginePath()
 	if err != nil {
 		return false

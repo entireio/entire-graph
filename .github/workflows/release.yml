@@ -75,7 +75,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           OUT_DIR: dist
-          ENTIRE_RELEASE_TARGETS: ${{ matrix.goos }}/${{ matrix.goarch }}
+          ENTIRE_RELEASE_TARGET: ${{ matrix.goos }}/${{ matrix.goarch }}
         run: scripts/release.sh
       - name: Verify release archive
         shell: bash

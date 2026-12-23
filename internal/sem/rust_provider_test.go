@@ -3,11 +3,15 @@ package sem
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -15,6 +19,7 @@ import (
 // cache reads. Compare progress at the same boundaries as the record stream.
 // Wall clocks and host memory usage naturally differ between runs.
 func TestRustProviderWorkerOrder(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := writeProviderParallelFixture(t)
 	git(t, repo, "init", "-q")
 	git(t, repo, "config", "user.name", "Provider Test")
@@ -76,6 +81,7 @@ func TestRustProviderWorkerOrder(t *testing.T) {
 				opts := tc.opts
 				opts.Profile = profile
 				want, wp, wv := run(t, 1, opts)
+				checkRustStreamGolden(t, repo, want)
 				got, gp, gv := run(t, 4, opts)
 				if !bytes.Equal(want, got) {
 					i := 0
@@ -190,6 +196,7 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 
 func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotOptions) {
 	t.Helper()
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	export := func(workers int) []byte {
 		var b bytes.Buffer
 		if err := streamSnapshotWithWorkerCount(t.Context(), repo, "test", opts, workers, json.NewEncoder(&b).Encode); err != nil {
@@ -198,11 +205,60 @@ func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotO
 		return b.Bytes()
 	}
 	want, got := export(1), export(4)
+	checkRustStreamGolden(t, repo, want)
 	if !bytes.Equal(want, got) {
 		i := 0
 		for i < min(len(want), len(got)) && want[i] == got[i] {
 			i++
 		}
 		t.Errorf("snapshot byte %d differs\nserial: %s\nparallel: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
+	}
+}
+
+var rustGoldenMu sync.Mutex
+
+// Pin all records, including evidence, warnings and the summary. Keep the
+// streams compact by storing their line counts and SHA-256 digests.
+// Only the temporary checkout and Git object IDs vary between runs.
+func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
+	t.Helper()
+	header, _, _ := bytes.Cut(raw, []byte("\n"))
+	var h struct {
+		Key                   string `json:"repo_key"`
+		Commit, Tree, Profile string
+	}
+	if err := json.Unmarshal(header, &h); err != nil {
+		t.Fatal(err)
+	}
+	stream := normalizeSnapshotRoot(string(raw), repo)
+	if strings.HasPrefix(h.Key, "local/") {
+		stream = strings.ReplaceAll(stream, h.Key, "local/fixture")
+	}
+	for _, id := range []string{h.Commit, h.Tree} {
+		if id != "" {
+			stream = strings.ReplaceAll(stream, id, "<git-id>")
+		}
+	}
+	const path = "testdata/rust-streams.golden"
+	prefix := t.Name() + "\t" + h.Profile + "\t"
+	got := fmt.Sprintf("%s%d\t%x", prefix, strings.Count(stream, "\n"), sha256.Sum256([]byte(stream)))
+	rustGoldenMu.Lock()
+	defer rustGoldenMu.Unlock()
+	data, err := os.ReadFile(path)
+	if err != nil && !(*updateGolden && os.IsNotExist(err)) {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(normalizeSnapshotText(string(data))), "\n")
+	if *updateGolden {
+		lines = slices.DeleteFunc(lines, func(line string) bool { return line == "" || strings.HasPrefix(line, prefix) })
+		lines = append(lines, got)
+		slices.Sort(lines)
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if !slices.Contains(lines, got) {
+		t.Fatalf("Rust snapshot differs from %s, got %s\n%s", path, got, stream)
 	}
 }

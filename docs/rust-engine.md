@@ -11,13 +11,16 @@ not search PATH or the repository for a worker. The CLI supplies source
 through private local pipes. No runtime downloads are needed.
 
 The Entire index installer extracts only the CLI from the archive.
-Release builds also embed the matching companion. If the sibling is
-absent, the CLI writes a private `standalone-graph-<digest>` executable
-beside the installed CLI on first use. It verifies the digest before
-reusing that file. This requires a writable installation directory that
-supports hard links. For a read-only installation, unpack the full
-archive. After an upgrade, older digest-named copies can be removed
-when those versions are no longer running.
+Release builds and `scripts/install-local.sh` embed the matching companion
+and its build digest. The status line and cache lookups use that digest
+without extracting the worker. Before execution, the CLI verifies the
+worker against it. If a sibling is absent or stale, the CLI writes a
+private `standalone-graph-<digest>` executable beside the installed CLI.
+It repairs corrupt private copies and leaves unrelated siblings intact.
+First installation of the private copy requires a writable directory with
+hard link support. For a read-only installation, unpack the full archive.
+After an upgrade, older digest-named copies can be removed when those
+versions are no longer running.
 
 ## Build and verify
 
@@ -46,12 +49,18 @@ ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test -timeout 30m ./...
 
 The provider fixtures in `internal/sem/testdata/fixtures` and the change
 parser fixture in `internal/sem/testdata/rust-change-parser.golden` record
-Rust output. Inspect the differences before accepting an intentional
-behavior change. To regenerate these fixtures on Unix, run
+Rust output. The larger worker-order fixtures also pin the record count
+and SHA-256 of each normalized Rust stream in `rust-streams.golden`.
+These checks include diagnostics and relation evidence. A mismatch prints
+the actual stream. Review it before accepting a change. To update a single
+stream fixture on Unix, run its test with `-update`, as in the second
+command below.
 
 ```sh
 ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
   -run '^(TestProviderGoldenSnapshots|TestRustChangeParserGolden)$' -update
+ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
+  -run '^TestRustMixedLanguageWorkerOrder$' -update
 git diff -- internal/sem/testdata
 ```
 

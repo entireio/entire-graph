@@ -298,10 +298,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      # Build cache for this job only. setup-go's own cache is keyed on go.mod
-      # alone, is saved once by whichever job finishes first, and is never
-      # refreshed, so it drifts away from the code and may never have held
-      # compiled test packages. Instead: every push to main saves a fresh entry
+      # The shared setup-go cache may have been populated by a job that
+      # never compiled these test packages. Keep a dedicated cache for
+      # compile-and-plan. Every push to main saves a fresh entry
       # under its commit, and every run restores the newest one, falling back to
       # an older go.sum, then to any entry of this job, then to a setup-go entry
       # (same two directories, so the archive is compatible; that key format is
@@ -593,10 +592,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      # Build cache for this job only. setup-go's own cache is keyed on go.mod
-      # alone, is saved once by whichever job finishes first, and is never
-      # refreshed, so it drifts away from the code and may never have held
-      # compiled test packages. Instead: every push to main saves a fresh entry
+      # The shared setup-go cache may have been populated by a job that
+      # never compiled these test packages. Keep a dedicated cache for
+      # compile-and-plan. Every push to main saves a fresh entry
       # under its commit, and every run restores the newest one, falling back to
       # an older go.sum, then to any entry of this job, then to a setup-go entry
       # (same two directories, so the archive is compatible; that key format is
