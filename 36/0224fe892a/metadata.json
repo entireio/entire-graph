@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "360224fe892a",
+  "strategy": "manual-commit",
+  "branch": "codex/3452-diff-real-changes",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/commands.md",
+    "internal/cli/risk.go",
+    "internal/sem/analyze.go",
+    "internal/sem/analyze_real_changes_test.go",
+    "internal/sem/diagnostic_scope.go",
+    "internal/sem/generated.go",
+    "internal/sem/model.go",
+    "internal/sem/text.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/36/0224fe892a/0/metadata.json",
+      "transcript": "/36/0224fe892a/0/full.jsonl",
+      "compact_transcript": "/36/0224fe892a/0/transcript.jsonl",
+      "content_hash": "/36/0224fe892a/0/content_hash.txt",
+      "prompt": "/36/0224fe892a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 60,
+    "cache_creation_tokens": 37531,
+    "cache_read_tokens": 8731786,
+    "output_tokens": 13038,
+    "api_call_count": 30
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "db259fc0ca19a4495f72f6e711a0926a7a77b7ec"
+  ]
+}

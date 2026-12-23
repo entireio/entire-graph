@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>b5u40jzn0</task-id>
+<tool-use-id>toolu_015AKAP95sDoRHs83wVtxUqZ</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/b5u40jzn0.output</output-file>
+<status>completed</status>
+<summary>Background command "timeout_s=590; end=$((SECONDS+timeout_s)); while [ $SECONDS -lt $end ]; do out=$(gh pr checks 509 2&gt;&amp;1); if ! echo "$out" | grep -qE "pending|in_progress|queued"; then break; fi; sleep 60; done; echo "$out" | awk -F'\t' '{print $2}' | sort | uniq -c; echo "$out" | grep -vE "\tpass\t|\tskipping\t"" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bhkjb7q69</task-id>
+<tool-use-id>toolu_016ooZZnWqq1Xgy1q4L591rp</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/bhkjb7q69.output</output-file>
+<status>completed</status>
+<summary>Background command "end=$((SECONDS+1500)); while [ $SECONDS -lt $end ]; do out=$(gh pr checks 509 2&gt;&amp;1 | grep -v "Entire Gates"); if ! echo "$out" | grep -qE "pending|in_progress|queued"; then break; fi; sleep 60; done; echo "$out" | awk -F'\t' '{print $2}' | sort | uniq -c; echo "$out" | grep -vE "\tpass\t|\tskipping\t"" completed (exit code 0)</summary>
+</task-notification>
