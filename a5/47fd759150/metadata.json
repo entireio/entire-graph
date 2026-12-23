@@ -2,8 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "a547fd759150",
   "strategy": "manual-commit",
-  "branch": "codex/3455-generic-type-params",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "internal/sem/testdata/fixtures/multilang-relations.ndjson.golden"
   ],
@@ -14,14 +13,21 @@
       "compact_transcript": "/a5/47fd759150/0/transcript.jsonl",
       "content_hash": "/a5/47fd759150/0/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/a5/47fd759150/1/metadata.json",
+      "transcript": "/a5/47fd759150/1/full.jsonl",
+      "compact_transcript": "/a5/47fd759150/1/transcript.jsonl",
+      "content_hash": "/a5/47fd759150/1/content_hash.txt",
+      "prompt": "/a5/47fd759150/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 20,
-    "cache_creation_tokens": 6048,
-    "cache_read_tokens": 3338634,
-    "output_tokens": 1862,
-    "api_call_count": 10
+    "input_tokens": 88,
+    "cache_creation_tokens": 91933,
+    "cache_read_tokens": 5790443,
+    "output_tokens": 17868,
+    "api_call_count": 44
   },
   "redaction": {
     "replacements": 2,
@@ -39,5 +45,6 @@
   },
   "written_by_commits": [
     "3305d2ff4aad4a6d5c53ec5b681b57e83f406d10"
-  ]
+  ],
+  "has_review": true
 }
