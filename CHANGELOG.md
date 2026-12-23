@@ -241,7 +241,8 @@ auto-generated notes on
   trailing commas. A leading `${configDir}` in an extended config names the
   extending config's folder. A solution config with `"files": []` defers to
   the project under `references` whose `files`, `include` and `exclude` list
-  the file. Selective builds still read the configs their sources need. A
+  the file, through nested solution configs too. Selective builds and
+  working-tree reuse check the configs their sources need. A
   config a source depends on that cannot be parsed is reported as an
   `E_TSCONFIG_PARSE` partial failure naming it, and its aliases are not used,
   including a referenced project in or above the source's folder.
