@@ -46,7 +46,7 @@ var jsIdentifierPattern = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 const (
 	svelteLanguage  = `(?:js|javascript|ts|typescript)`
 	svelteMIME      = `(?:module|(?:text|application)/(?:javascript|ecmascript|typescript))`
-	svelteAttribute = `(?:module|context\s*=\s*(?:"module"|'module'|module)` +
+	svelteAttribute = `(?:module|generics\s*=\s*(?:"[^"]*"|'[^']*')|context\s*=\s*(?:"module"|'module'|module)` +
 		`|lang\s*=\s*(?:"` + svelteLanguage + `"|'` + svelteLanguage + `'|` + svelteLanguage + `)` +
 		`|type\s*=\s*(?:"` + svelteMIME + `"|'` + svelteMIME + `'|` + svelteMIME + `))`
 )

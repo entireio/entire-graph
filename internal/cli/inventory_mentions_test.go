@@ -204,7 +204,7 @@ func TestInventoryMentionSemanticComponentTemplates(t *testing.T) {
 		},
 	}
 	sources := map[string]string{
-		"Only.svelte": "<script module>render()</script><script lang='ts'>render()</script><p/>",
+		"Only.svelte": "<script module>render()</script><script lang='ts' generics='T extends Record<string, unknown>'>render()</script><p/>",
 		"Only.astro":  "---\r\nrender()\r\n---\r\n<p/>",
 		"Both.svelte": "<script>render()</script><p>{render()}</p>",
 		"Both.astro":  "---\nrender()\n---\n<div>{render()}</div>",
