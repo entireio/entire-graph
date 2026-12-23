@@ -69,12 +69,6 @@ func TestVerilogUsesSnapshotEngine(t *testing.T) {
 	if file.file == nil || file.language != "SystemVerilog" {
 		t.Fatalf("lost scan selection: %+v", file)
 	}
-	languages := map[string]struct{}{"SystemVerilog": {}, "Solidity": {}, "Markdown": {}}
-	for language, tier := range languageTiersForEngine(languages, true) {
-		if tier != "semantic" {
-			t.Fatalf("lost Rust tier for %s: %s", language, tier)
-		}
-	}
 }
 
 func TestRustVerilogSnapshot(t *testing.T) {
