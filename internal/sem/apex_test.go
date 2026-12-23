@@ -9,11 +9,11 @@ import (
 )
 
 func TestApexEngineRouting(t *testing.T) {
-	for _, engine := range overlayEngines() {
+	for _, engine := range []string{"", "rust", "go"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			caps := Capabilities()
-			want := engine == "rust"
+			want := engine != "go"
 			if slices.Contains(caps.SemanticLanguages, "Apex") != want || slices.Contains(caps.SupportedLanguages, "Apex") != want {
 				t.Fatalf("%s: unexpected Apex capability", engine)
 			}

@@ -13,14 +13,15 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Default Go engine counts:
+Default Rust engine counts:
 
-- Supported language/filetype names: 185
-- Semantic languages: 37
+- Supported language/filetype names: 186
+- Semantic languages: 38
 - Inventory-only languages: 148
 
 ## Semantic Languages
 
+- Apex
 - Bash
 - C
 - C#
@@ -85,23 +86,20 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
 
-## Additional Semantic Languages in the Rust Preview
+## Apex
 
-- Apex
+The default Rust engine recognizes Salesforce Apex in `.cls` and `.trigger`
+files. A `.cls` file must start with an Apex class, interface or enum
+declaration after comments, annotations and modifiers. This skips LaTeX and
+Visual Basic class files in mixed repositories. The legacy Go engine does
+not support Apex.
 
-With `ENTIRE_GRAPH_ENGINE=rust` and a valid companion, Graph recognizes
-Salesforce Apex in `.cls` and `.trigger` files. A `.cls` file must start with
-an Apex class, interface or enum declaration after comments, annotations
-and modifiers. This skips LaTeX and Visual Basic class files in mixed
-repositories.
-
-The structural parser indexes classes, interfaces, enums, methods,
-properties and triggers. The fast and full
-profiles follow direct calls, static class calls and calls on explicitly typed
-receivers across files. Full analysis also follows inheritance and interface
-implementation, including qualified nested types. Apex has no import
-declarations. The resolver narrows overloaded calls by argument count and
-leaves ambiguous calls unresolved.
+The structural parser indexes classes, interfaces, enums, methods, properties
+and triggers. The fast and full profiles follow direct calls, static class
+calls and calls on explicitly typed receivers across files. Full analysis
+also follows inheritance and interface implementation, including qualified
+nested types. Apex has no import declarations. The resolver narrows
+overloaded calls by argument count and leaves ambiguous calls unresolved.
 
 In the full profile, a trigger uses `USES_TYPE` to point to its Salesforce object
 (for example, `external:type:Account`) and `CALLS` for resolved handlers.

@@ -3911,7 +3911,7 @@ func looksLikeCPlusPlusHeader(content string) bool {
 		strings.Contains(content, "::")
 }
 
-// The preview overlay supplies candidates. The Rust companion checks .cls
+// The host supplies extension candidates. The Rust companion checks .cls
 // content before emitting a file or parsing a change.
 var rustLanguageExtensions = map[string]languageSpec{
 	".cls":     {language: "Apex"},
