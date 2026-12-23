@@ -328,6 +328,20 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		{"## Inventory-Only Languages", capabilities.InventoryOnlyLanguages},
 	} {
 		documented := documentedLanguages(t, tier.heading)
+		if selectedGraphEngine() == "rust" && tier.heading == "## Inventory-Only Languages" {
+			for language := range documentedLanguages(t, "## Inventory Languages Using a Host Grammar in the Rust Preview") {
+				if !documented[language] {
+					t.Fatalf("missing base inventory entry for %s", language)
+				}
+				delete(documented, language)
+			}
+			for language := range documentedLanguages(t, "## Additional Inventory Languages in the Rust Preview") {
+				if documented[language] {
+					t.Fatalf("%s already in base inventory", language)
+				}
+				documented[language] = true
+			}
+		}
 		if len(documented) == 0 {
 			t.Fatalf("docs/language-support.md has no %q list", tier.heading)
 		}

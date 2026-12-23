@@ -94,6 +94,10 @@ do not count as calls.
 
 ## Inventory-Only Languages
 
+The list below describes the Go engine. The Rust preview uses C++ for
+Arduino and Metal and adds Verilog to inventory coverage. The two lists
+at the end of this page record these differences.
+
 - ABAP
 - ANTLR
 - ActionScript
@@ -242,3 +246,12 @@ do not count as calls.
 - jq
 - reStructuredText
 - sed
+
+## Additional Inventory Languages in the Rust Preview
+
+- Verilog
+
+## Inventory Languages Using a Host Grammar in the Rust Preview
+
+- Arduino
+- Metal
