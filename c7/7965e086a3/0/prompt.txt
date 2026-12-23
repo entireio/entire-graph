@@ -1,0 +1,21 @@
+Start the work on trail 3440. Also investigate what made CI so slow and how to bring the total time back to about 5min.
+
+---
+
+Does your local testing use the same sharding?
+
+---
+
+Ok, so ETA for you to finish?
+
+---
+
+Trail has no changes?
+
+---
+
+Why?
+
+---
+
+Commit and push the changes, link the branch to trail 3440, and monitor CI to see how close we are to 5min.
