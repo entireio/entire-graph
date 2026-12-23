@@ -610,6 +610,11 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 	for _, name := range goldenFixtures {
 		t.Run(name, func(t *testing.T) {
 			got := buildFixtureNDJSON(t, name)
+			if engine, err := rustEnginePath(); err != nil {
+				t.Fatal(err)
+			} else if engine != "" && name == "multilang-relations" {
+				got = checkKotlinConstructorGolden(t, got)
+			}
 			goldenPath := filepath.Join("testdata", "fixtures", name+".ndjson.golden")
 			if *updateGolden {
 				if err := os.WriteFile(goldenPath, []byte(got), 0o644); err != nil {
@@ -621,11 +626,53 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read golden (run with -update to create): %v", err)
 			}
-			if got != normalizeSnapshotText(string(want)) {
+			if goldenSnapshotRecords(t, got, true) != goldenSnapshotRecords(t, string(want), false) {
 				t.Fatalf("snapshot for %s does not match golden; run:\n\tgo test ./internal/sem -run TestProviderGoldenSnapshots -update\n\n--- got ---\n%s", name, got)
 			}
 		})
 	}
+}
+
+// The Kotlin primary constructor adds one symbol and two structural
+// relations in Rust. Verify their complete wire records before comparing
+// the shared fixture, including its original counters and every old edge.
+func checkKotlinConstructorGolden(t *testing.T, snapshot string) string {
+	t.Helper()
+	rows, err := os.ReadFile("testdata/rust-kotlin-constructor.ndjson")
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, records, _ := strings.Cut(snapshot, "\n")
+	var h SnapshotHeader
+	if err := json.Unmarshal([]byte(header), &h); err != nil {
+		t.Fatal(err)
+	}
+	extras := strings.Split(strings.TrimSpace(normalizeSnapshotText(string(rows))), "\n")
+	if len(extras) != 3 {
+		t.Fatal("expected the Kotlin constructor, CONTAINS and DEFINES")
+	}
+	var shared strings.Builder
+	for _, row := range extras {
+		before, after, ok := strings.Cut(records, row+"\n")
+		if !ok {
+			t.Fatalf("missing or out of order Rust constructor record: %s", row)
+		}
+		shared.WriteString(before)
+		records = after
+	}
+	shared.WriteString(records)
+	h.Stats.Symbols--
+	h.Stats.Relations -= 2
+	lang := h.Completeness.Languages["Kotlin"]
+	lang.Symbols--
+	h.Completeness.Languages["Kotlin"] = lang
+	h.Completeness.Relations["DEFINES"]--
+	h.Completeness.Relations["CONTAINS"]--
+	b, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return normalizeSnapshotRoot(string(b), "<repo>") + "\n" + shared.String()
 }
 
 type goldenFixtureCoverage struct {
@@ -723,6 +770,30 @@ func normalizeSnapshotRoot(snapshot, dir string) string {
 	}
 	escaped := strings.Trim(string(encoded), `"`)
 	return strings.ReplaceAll(snapshot, escaped, "<repo>")
+}
+
+// Parser revisions apply to the whole repository, including languages
+// absent from a fixture. Check the live revision separately and compare
+// every other byte. -update still writes the full, current snapshot.
+func goldenSnapshotRecords(t *testing.T, snapshot string, live bool) string {
+	t.Helper()
+	text := normalizeSnapshotText(snapshot)
+	header, records, ok := strings.Cut(text, "\n")
+	var meta struct {
+		Revision string `json:"identity_revision"`
+	}
+	if !ok || json.Unmarshal([]byte(header), &meta) != nil || meta.Revision == "" {
+		t.Fatal("missing snapshot identity revision")
+	}
+	if live && meta.Revision != IdentityRevision {
+		t.Fatalf("snapshot identity %q, want %q", meta.Revision, IdentityRevision)
+	}
+	value, err := json.Marshal(meta.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := `"identity_revision":` + string(value)
+	return strings.Replace(header, field, `"identity_revision":"<revision>"`, 1) + "\n" + records
 }
 
 func normalizeSnapshotText(snapshot string) string {

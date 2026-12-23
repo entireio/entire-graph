@@ -15,6 +15,7 @@ pub(crate) struct AttributeCall {
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
+    pub(crate) class_bodies: HashMap<String, String>,
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
@@ -43,6 +44,7 @@ impl Scopes {
             symbols,
             frames: vec![Frame::default()],
             calls: Vec::new(),
+            class_bodies: &mut state.class_bodies,
         };
         walker.collect(root);
         state.attribute_calls = walker.attribute_calls();
@@ -120,6 +122,7 @@ enum Binding<'a> {
 struct Frame<'a> {
     method: Option<(&'a Symbol, Node, usize)>,
     attribute_owner: Option<usize>,
+    class_body: bool,
     attributes: Vec<(Node, usize)>,
     parent: Option<usize>,
     owner: &'a str,
@@ -132,14 +135,15 @@ struct Frame<'a> {
     class_name: Option<(&'a str, usize)>,
 }
 
-struct Walker<'a> {
+struct Walker<'a, 'b> {
+    class_bodies: &'b mut HashMap<String, String>,
     source: &'a str,
     symbols: &'a [Symbol],
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
 }
 
-impl<'a> Walker<'a> {
+impl<'a> Walker<'a, '_> {
     fn text(&self, n: Node) -> &'a str {
         &self.source[n.start()..n.end()]
     }
@@ -457,8 +461,46 @@ impl<'a> Walker<'a> {
                     }
                     continue;
                 }
+                b"decorated_definition"
+                    if children.iter().any(|c| c.ty() == b"class_definition") =>
+                {
+                    // Class decorators execute in the enclosing scope. Attribute
+                    // their calls to the decorated class, including imported names.
+                    let definition = n.child(b"class_definition").unwrap();
+                    if let Some(class) = self
+                        .symbols
+                        .iter()
+                        .find(|s| s.kind == "class" && s.source_start_byte == definition.start())
+                    {
+                        let header = self.child(scope, Kind::Header, &class.id);
+                        let mut code = String::new();
+                        for decorator in children.into_iter().filter(|c| c.ty() == b"decorator") {
+                            let Some(expr) = decorator.children().first().copied() else {
+                                continue;
+                            };
+                            code.push_str(self.text(expr));
+                            if matches!(expr.ty(), b"identifier" | b"attribute") {
+                                code.push_str("()");
+                                if expr.ty() == b"identifier" {
+                                    self.calls.push((header, self.text(expr), expr.start()));
+                                }
+                            } else {
+                                todo.push((expr, header));
+                            }
+                            code.push('\n');
+                        }
+                        self.class_bodies.insert(class.id.clone(), code);
+                    }
+                    todo.push((definition, scope));
+                    continue;
+                }
                 b"class_definition" => {
-                    let child = self.child(scope, Kind::Class, owner);
+                    let symbol = self
+                        .symbols
+                        .iter()
+                        .find(|s| s.kind == "class" && s.source_start_byte == n.start());
+                    let child = self.child(scope, Kind::Class, symbol.map_or(owner, |s| &s.id));
+                    self.frames[child].class_body = symbol.is_some();
                     if let Some(name) = n.field(b"name") {
                         self.bind(scope, self.text(name), n.start(), Binding::Class);
                         self.frames[child].class_name = Some((self.text(name), n.start()));
@@ -471,6 +513,7 @@ impl<'a> Walker<'a> {
                 | b"dictionary_comprehension"
                 | b"generator_expression" => {
                     let child = self.child(self.parent(scope), Kind::Comprehension, owner);
+                    self.frames[child].class_body = self.frames[scope].class_body;
                     self.frames[child].attribute_owner = self.frames[scope].attribute_owner;
                     let mut first = true;
                     for part in children {
@@ -487,6 +530,19 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 b"call" => {
+                    // Only collect callee expressions in the class scope. A
+                    // textual class-body scan would also pick up nested methods.
+                    if self.frames[scope].class_body {
+                        if let Some(callee) = n
+                            .field(b"function")
+                            .filter(|c| matches!(c.ty(), b"identifier" | b"attribute"))
+                        {
+                            let name = self.text(callee);
+                            let calls = self.class_bodies.entry(owner.to_owned()).or_default();
+                            calls.push_str(name);
+                            calls.push_str("()\n");
+                        }
+                    }
                     if self.frames[scope].method.is_some() {
                         self.frames[scope].attributes.push((n, scope));
                     }

@@ -398,13 +398,14 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     }
                 }
             }
-            b"class_specifier" | b"struct_specifier" | b"enum_specifier"
+            b"class_specifier" | b"struct_specifier" | b"enum_specifier" | b"union_specifier"
                 if n.ty() == b"class_specifier" || n.field(b"body").is_some() =>
             {
                 if n.field(b"name").is_some() {
                     let kind = match n.ty() {
                         b"class_specifier" => "class",
                         b"struct_specifier" => "struct",
+                        b"union_specifier" => "union",
                         _ => "enum",
                     };
                     // Specializations carry a template_type rather than a

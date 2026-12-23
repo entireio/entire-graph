@@ -56,7 +56,7 @@ fn language_matrix() {
         (
             "kotlin/Ledger.kt",
             "Kotlin",
-            4,
+            5,
             "method",
             "Ledger.add",
             4,
@@ -92,6 +92,9 @@ fn language_matrix() {
         assert!(supports(language));
         let parsed = parse(path, language, &src);
         assert!(parsed.failures.is_empty(), "{path}: {:?}", parsed.failures);
+        if language == "Kotlin" {
+            tests::lookup(&parsed, "method", "Ledger.constructor");
+        }
         assert_eq!(
             parsed.entities.len(),
             count,

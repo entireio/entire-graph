@@ -2,6 +2,7 @@
 //! grammars are external. The AST walk is shared with the overlay experiment.
 include!("shared/syntax.rs");
 use crate::model::*;
+mod bindings;
 pub(crate) mod c_family;
 mod extra;
 mod flow;

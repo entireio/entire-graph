@@ -1,0 +1,221 @@
+//! Exercise the production parser, IDs and resolver together.
+use super::*;
+
+fn fixture(language: &str, path: &str, source: &str) -> Inventory {
+    let mut inv = Inventory {
+        key: "repo".into(),
+        full: true,
+        files: vec![File {
+            id: format!("repo:file:{path}"),
+            path: path.into(),
+            language: language.into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    populate_with_options(&mut inv, 1, false);
+    assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+    inv
+}
+
+fn declarations(language: &str, path: &str, source: &str, expected: &str) {
+    let inv = fixture(language, path, source);
+    let symbols = &inv.files[0].symbols;
+    let ids: HashSet<_> = symbols.iter().map(|s| &s.id).collect();
+    assert_eq!(ids.len(), symbols.len(), "{path} duplicate ID");
+    let mut got = symbols
+        .iter()
+        .map(|s| {
+            if let Some((scope, _)) = s.qualified_name.rsplit_once('.') {
+                assert!(
+                    symbols
+                        .iter()
+                        .any(|p| p.qualified_name == scope && p.id == s.container_id),
+                    "{path} orphaned {}",
+                    s.qualified_name
+                );
+            }
+            format!("{}:{}", s.kind, s.qualified_name)
+        })
+        .collect::<Vec<_>>();
+    let mut want = expected.split_whitespace().collect::<Vec<_>>();
+    got.sort();
+    want.sort();
+    assert_eq!(got, want, "{path}");
+}
+
+#[test]
+fn constructors_enums_and_requirements() {
+    declarations("C#", "Decl.cs",
+        "public delegate int Compute(int input);\npartial class Worker { public Worker(int x) {} static Worker() {} }\npartial class Worker { public void Run() {} }\nenum Tone { Low, High = 2 }",
+        "type:Compute class:Worker class:Worker method:Worker.Worker method:Worker.Worker method:Worker.Run enum:Tone field:Tone.Low field:Tone.High");
+    declarations("Kotlin", "Decl.kt",
+        "class Worker(val x: Int) {\n init { print(x) }\n constructor() : this(0)\n companion object { fun create() = Worker() }\n}\nobject Registry {\n fun get() = Worker()\n}\nenum class Tone { LOW, HIGH }\n",
+        "class:Worker method:Worker.constructor method:Worker.constructor field:Worker.x method:Worker.init class:Worker.Companion method:Worker.Companion.create class:Registry method:Registry.get enum:Tone field:Tone.LOW field:Tone.HIGH");
+    declarations("PHP", "Decl.php",
+        "<?php\ntrait Shared { function log() {} }\nconst INIT = 1, OTHER = 2;\nclass Worker { use Shared; public const FIRST = 1, LAST = 2; public function __construct() {} }\nenum Tone: string { case Low = 'low'; case High = 'high'; }",
+        "trait:Shared method:Shared.log variable:INIT variable:OTHER class:Worker variable:Worker.FIRST variable:Worker.LAST method:Worker.__construct enum:Tone field:Tone.Low field:Tone.High");
+    declarations("Swift", "Decl.swift",
+        "typealias Name = String\nprotocol Face {\n var name: String { get }\n func run(_ value: Int) -> Bool\n init()\n associatedtype Item\n}\nclass Worker {\n init() {}\n deinit {}\n}\nenum Tone { case low, high(Int) }\n",
+        "type:Name protocol:Face field:Face.name method:Face.run method:Face.init type:Face.Item class:Worker method:Worker.init method:Worker.deinit enum:Tone field:Tone.low field:Tone.high");
+}
+
+#[test]
+fn values_unions_and_object_members() {
+    declarations("Go", "values.go",
+        "package demo\nconst (\n A, B = 1, 2\n _ = 3\n C = 4\n)\nvar (\n count, size int\n)\nfunc sample() { var local int; _ = local }\n",
+        "variable:A variable:B variable:C variable:count variable:size function:sample");
+    for (lang, path) in [("C", "value.c"), ("C++", "value.cpp")] {
+        declarations(
+            lang,
+            path,
+            "union Value { int i; double d; };\nunion Value *value;\n",
+            "union:Value field:Value.i field:Value.d",
+        );
+    }
+    declarations("JavaScript", "api.js",
+        "const registry = { size: 2, get() {}, set: x => x, name: function() {}, nested: { run() {} }, 'code': 1, value };\n",
+        "variable:registry field:registry.size method:registry.get method:registry.set method:registry.name field:registry.nested method:registry.nested.run field:registry.code field:registry.value");
+    declarations("TypeScript", "log.ts",
+        "function Log<T extends Constructor>(Base: T) { return class extends Base { log() {} }; }\nconst Named = <T extends Constructor>(Base: T) => class extends Base { name() {} };\n",
+        "function:Log class:Log method:Log.log function:Named class:Named method:Named.name");
+}
+
+fn relations(inv: &Inventory, kinds: &[&str]) -> Vec<String> {
+    let mut got = Vec::new();
+    let name = |id: &str| {
+        inv.files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .find(|s| s.id == id)
+            .map(|s| s.qualified_name.clone())
+            .unwrap_or_else(|| id.to_owned())
+    };
+    edges::resolve(inv, &mut |r| {
+        if kinds.contains(&r.kind.as_str()) {
+            got.push(format!(
+                "{}:{}:{}",
+                name(&r.from_id),
+                r.kind,
+                name(&r.to_id)
+            ));
+        }
+    });
+    got.sort();
+    got
+}
+
+#[test]
+fn nominal_bases_match_java_control() {
+    let cases = [
+        ("Java", "Types.java", "class Base {}\ninterface Face {}\nclass Worker extends Base implements Face {}"),
+        ("Kotlin", "Types.kt", "open class Base<T>\ninterface Face\nclass Worker(val x: Int): Base<Int>(), Face\n"),
+        ("Scala", "Types.scala", "class Base[A]\ntrait Face\nclass Worker(x: Int) extends Base[Int] with Face\n"),
+        ("Dart", "types.dart", "class Base {}\nabstract class Face {}\nclass Worker extends Base implements Face {}\n"),
+        ("Swift", "Types.swift", "class Base {}\nprotocol Face {}\nclass Worker: Base, Face {}\n"),
+        ("Objective-C", "Types.m", "@protocol Face\n@end\n@interface Base\n@end\n@interface Worker : Base <Face>\n@end\n"),
+        ("C++", "types.cpp", "class Base {};\nclass Worker : public virtual Base {};\n"),
+        ("Julia", "types.jl", "abstract type Base{T} end\nstruct Worker <: Base{Int}\n value::Int\nend\n"),
+        ("Go", "types.go", "package demo\ntype Base struct{}\ntype Other struct{}\ntype Worker struct{ *Base; Value Other }\n"),
+        ("Go", "types.go", "package demo\ntype Base interface{ Get() }\ntype Worker interface{ Base; Set() }\n"),
+        ("Go", "types.go", "package demo\ntype Base[T any] struct{}\ntype Worker[T any] struct{ Base[T] }\n"),
+    ];
+    for (lang, path, src) in cases {
+        let mut want = vec!["Worker:EXTENDS:Base", "Worker:INHERITS:Base"];
+        if src.contains("Face") {
+            want.insert(1, "Worker:IMPLEMENTS:Face");
+        }
+        assert_eq!(
+            relations(
+                &fixture(lang, path, src),
+                &["EXTENDS", "IMPLEMENTS", "INHERITS"]
+            ),
+            want,
+            "{lang}"
+        );
+    }
+}
+
+#[test]
+fn python_evaluated_class_expressions_exclude_method_bodies() {
+    let inv = fixture("Python", "worker.py", "from helpers import decorate\ndef register(cls): pass\ndef build(): pass\ndef meta(): pass\ndef inside(): pass\n@register\n@decorate()\nclass Worker:\n    x: meta() = build()\n    def run(self):\n        return inside()\n");
+    assert_eq!(
+        relations(&inv, &["CALLS"]),
+        [
+            "Worker.run:CALLS:inside",
+            "Worker:CALLS:build",
+            "Worker:CALLS:external:symbol:helpers.decorate",
+            "Worker:CALLS:meta",
+            "Worker:CALLS:register"
+        ]
+    );
+}
+
+#[test]
+fn mixin_factories_are_not_external_type_parameters() {
+    let inv = fixture(
+        "TypeScript",
+        "types.ts",
+        "class Root {}\nfunction Log<T extends Constructor>(Base: T) { return class extends Base { log() {} }; }\nclass Worker extends Log(Root) {}\n",
+    );
+    assert_eq!(
+        relations(&inv, &["EXTENDS", "INHERITS"]),
+        [
+            "Worker:EXTENDS:Log",
+            "Worker:EXTENDS:Root",
+            "Worker:INHERITS:Log",
+            "Worker:INHERITS:Root"
+        ]
+    );
+}
+
+#[test]
+fn constructor_types_and_go_constraints_are_not_bases() {
+    for (lang, path, src) in [
+        (
+            "Kotlin",
+            "Worker.kt",
+            "class Value\nclass Worker(val x: Value)\n",
+        ),
+        (
+            "Go",
+            "worker.go",
+            "package demo\ntype Value int\ntype Worker interface { Value | string }\n",
+        ),
+    ] {
+        assert!(relations(
+            &fixture(lang, path, src),
+            &["EXTENDS", "INHERITS", "IMPLEMENTS"]
+        )
+        .is_empty());
+    }
+}
+
+#[test]
+fn vue_groups_keep_existing_method_names() {
+    declarations(
+        "JavaScript",
+        "mixin.js",
+        "export const paging = { methods: { advance() {} } };",
+        "variable:paging method:advance",
+    );
+    declarations(
+        "JavaScript",
+        "store.js",
+        "const actions = { save() {} }; export default { namespaced: true, actions };",
+        "method:save",
+    );
+    declarations(
+        "JavaScript",
+        "ordinary.js",
+        "const actions = { save() {} };",
+        "variable:actions method:actions.save",
+    );
+}
+
+#[test]
+fn primary_constructor_does_not_call_itself() {
+    let inv = fixture("Kotlin", "Worker.kt", "class Worker(x: Int) {}\n");
+    assert!(relations(&inv, &["CALLS", "CONSTRUCTS"]).is_empty());
+}

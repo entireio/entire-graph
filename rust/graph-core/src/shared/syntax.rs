@@ -358,6 +358,11 @@ fn visit(root: Node, src: &[u8], lang: u32, limit: u32, cancelled: &AtomicU32) -
                 continue;
             }
         }
+        #[cfg(feature = "standalone")]
+        if bindings::binding(n, src, lang, ctx, &mut out, &mut next) {
+            stack.extend(children.into_iter().rev().map(|c| (c, next)));
+            continue;
+        }
         let mut flags = 0;
         let mut scope = None;
         let scoped = if ctx.scope.is_some() {
