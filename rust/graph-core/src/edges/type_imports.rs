@@ -39,13 +39,13 @@ impl<'a> Choice<'a> {
 }
 
 impl Scope {
-    fn add_import(&mut self, raw: &str, open: bool) {
+    fn add_import(&mut self, raw: &str, open: bool, alias: Option<&str>) {
         self.specs.push(raw.to_owned());
         let path = raw.trim_start_matches('\\').replace('\\', ".");
         if open || path.ends_with(".*") {
             self.opened.insert(path.trim_end_matches(".*").to_owned());
         } else {
-            let name = path.rsplit('.').next().unwrap();
+            let name = alias.unwrap_or_else(|| path.rsplit('.').next().unwrap());
             self.imports.entry(name.to_owned()).or_default().push(path);
         }
     }
@@ -117,19 +117,23 @@ impl Scope {
                     if depth == level {
                         let raw = import.as_str().trim();
                         if php {
-                            for item in raw.split(',').map(str::trim) {
-                                if let Some(alias) =
+                            // A leading function or const applies to every item.
+                            // Retain these dependencies without binding a type.
+                            let kind = re!(r"(?i)^(function|const)\s+").find(raw);
+                            let list = kind.map_or(raw, |m| &raw[m.end()..]);
+                            for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                                if let Some(prefix) = kind {
+                                    scopes[index]
+                                        .specs
+                                        .push(format!("{}{item}", prefix.as_str()));
+                                } else if let Some(alias) =
                                     re!(r"(?i)^([\w\\]+)\s+as\s+(\w+)$").captures(item)
                                 {
-                                    let path = alias[1].trim_start_matches('\\').replace('\\', ".");
-                                    scopes[index].specs.push(alias[1].to_owned());
-                                    scopes[index]
-                                        .imports
-                                        .entry(alias[2].to_owned())
-                                        .or_default()
-                                        .push(path);
+                                    scopes[index].add_import(&alias[1], false, Some(&alias[2]));
                                 } else if !item.contains(char::is_whitespace) {
-                                    scopes[index].add_import(item, false);
+                                    scopes[index].add_import(item, false, None);
+                                } else {
+                                    scopes[index].specs.push(item.to_owned());
                                 }
                             }
                         } else {
@@ -153,7 +157,7 @@ impl Scope {
                 root.namespace = target.to_owned();
             }
             for c in re!(r"(?m)^\s*(?:@testable\s+)?import\s+(\w+)").captures_iter(&text) {
-                root.add_import(&c[1], true);
+                root.add_import(&c[1], true, None);
             }
         } else {
             if let Some(c) = re!(r"\bpackage\s+([\w.]+)").captures(&text) {
@@ -162,7 +166,7 @@ impl Scope {
             if file.language == "Java" {
                 for c in re!(r"\bimport\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;").captures_iter(&text)
                 {
-                    root.add_import(&c[1], false);
+                    root.add_import(&c[1], false, None);
                 }
             }
         }
@@ -380,7 +384,15 @@ impl<'a> Index<'a> {
             }
             if lang == "PHP" && spelling.contains('\\') {
                 let full = spelling.trim_start_matches('\\').replace('\\', ".");
-                let full = if spelling.starts_with('\\') || scope.namespace.is_empty() {
+                let (prefix, tail) = full.split_once('.').unwrap_or((&full, ""));
+                let full = if spelling.starts_with('\\') {
+                    full
+                } else if let Some(paths) = scope.imports.get(prefix) {
+                    if paths.iter().any(|p| p != &paths[0]) {
+                        return Blocked;
+                    }
+                    format!("{}.{tail}", paths[0])
+                } else if scope.namespace.is_empty() {
                     full
                 } else {
                     format!("{}.{}", scope.namespace, full)

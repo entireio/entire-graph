@@ -997,13 +997,88 @@ fn renamed_constructor_uses_exported_member_before_name_lookup() {
 
 #[test]
 fn php_alias_wins_over_a_same_namespace_type() {
-    let edges = fixture(true, &[
-        ("Good.php","PHP","<?php namespace Good; class Item { function hit() {} }"),
-        ("Other.php","PHP","<?php namespace App; class Entity { function hit() {} }"),
-        ("Consumer.php","PHP","<?php namespace App; use Good\\Item as Entity; class Child extends Entity {} function run(Entity $x): Entity { $x->hit(); return new Entity(); }"),
-    ]);
-    for kind in ["PARAM_TYPE", "RETURNS_TYPE", "CONSTRUCTS", "CALLS"] {
-        targets(&edges, "run", kind, "Good.php");
+    for full in [false, true] {
+        for (good, other) in [("A.php", "Z.php"), ("Z.php", "A.php")] {
+            let mut files = [
+                (
+                    good,
+                    "PHP",
+                    "<?php namespace Good; class Item { function hit() {} } class Extra {}",
+                ),
+                (
+                    other,
+                    "PHP",
+                    "<?php namespace App; class Entity { function hit() {} } class Extra {}",
+                ),
+                (
+                    "Consumer.php",
+                    "PHP",
+                    r"<?php namespace App; use Good\Item as Entity, Good\Extra; class Child extends Entity {} function run(Entity $x): Entity { $x->hit(); return new Entity(); }
+function second(Extra $x) {}",
+                ),
+            ];
+            files.sort_by_key(|f| f.0);
+            let edges = fixture(full, &files);
+            targets(&edges, "Consumer.php", "IMPORTS", good);
+            targets(&edges, "run", "CONSTRUCTS", good);
+            if full {
+                for kind in ["PARAM_TYPE", "RETURNS_TYPE", "CALLS"] {
+                    targets(&edges, "run", kind, good);
+                }
+                targets(&edges, "second", "PARAM_TYPE", good);
+                targets(&edges, "Child", "INHERITS", good);
+            }
+        }
     }
-    targets(&edges, "Child", "INHERITS", "Good.php");
+}
+
+#[test]
+fn php_qualified_names_expand_namespace_imports() {
+    for import in [r"Good\Tools", r"Good\More as Tools"] {
+        let code = format!(
+            r"<?php namespace Client; use {import}; function run() {{ Tools\Item::ping(); }}"
+        );
+        let ns = import.split_whitespace().next().unwrap();
+        let definition =
+            format!("<?php namespace {ns}; class Item {{ static function ping() {{}} }}");
+        let edges = fixture(
+            true,
+            &[
+                ("Good.php", "PHP", &definition),
+                (
+                    "Other.php",
+                    "PHP",
+                    r"<?php namespace Client\Tools; class Item { static function ping() {} }",
+                ),
+                ("Client.php", "PHP", &code),
+            ],
+        );
+        targets(&edges, "run", "CALLS", "Good.php");
+    }
+}
+
+#[test]
+fn php_non_type_imports_are_preserved_without_shadowing_types() {
+    for full in [false, true] {
+        let edges = fixture(
+            full,
+            &[
+                (
+                    "Client.php",
+                    "PHP",
+                    r"<?php namespace Client; use function Good\helper as Entity, Good\other; use const Good\X; function run(Entity $x) {}",
+                ),
+                (
+                    "Entity.php",
+                    "PHP",
+                    "<?php namespace Client; class Entity {}",
+                ),
+            ],
+        );
+        let imports: Vec<_> = edges.iter().filter(|r| r.kind == "IMPORTS").collect();
+        assert_eq!(imports.len(), 3, "{imports:?}");
+        if full {
+            targets(&edges, "run", "PARAM_TYPE", "Entity.php");
+        }
+    }
 }
