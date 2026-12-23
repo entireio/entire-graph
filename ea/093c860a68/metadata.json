@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "ea093c860a68",
+  "strategy": "manual-commit",
+  "branch": "codex/3435-solidity",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/solidity.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ea/093c860a68/0/metadata.json",
+      "transcript": "/ea/093c860a68/0/full.jsonl",
+      "compact_transcript": "/ea/093c860a68/0/transcript.jsonl",
+      "content_hash": "/ea/093c860a68/0/content_hash.txt",
+      "prompt": "/ea/093c860a68/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10260,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 131530,
+    "output_tokens": 578,
+    "api_call_count": 4
+  },
+  "redaction": {
+    "replacements": 284,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 252,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
