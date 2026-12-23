@@ -36,36 +36,155 @@ fn module_source(dir: &str, source: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Top-level `name = value` attributes of a block body, in source order.
-fn attributes<'a>(body: &[&'a str]) -> Vec<(&'a str, &'a str)> {
-    static ATTR: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\s*([A-Za-z_][A-Za-z0-9_-]*)\s*=([^=].*)?$").unwrap());
-    let mut depth = 0usize;
+/// Top-level attributes of a block body, in source order, with the value
+/// when it is a plain string literal. Strings, comments and heredocs are
+/// skipped, so braces or `KEY=value` lines inside them are not attributes.
+fn attributes(body: &str) -> Vec<(String, Option<String>)> {
+    let b = body.as_bytes();
     let mut out = Vec::new();
-    for line in body {
-        if depth == 1 {
-            if let Some(c) = ATTR.captures(line) {
-                let value = c.get(2).map_or("", |m| m.as_str()).trim();
-                out.push((c.get(1).unwrap().as_str(), value));
+    let (mut i, mut depth, mut item) = (0, 0usize, false);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i = skip_string(b, i);
+                item = false;
+                continue;
             }
-        }
-        let mut quoted = false;
-        let mut escaped = false;
-        let mut chars = line.chars().peekable();
-        while let Some(ch) = chars.next() {
-            match ch {
-                _ if escaped => escaped = false,
-                '\\' if quoted => escaped = true,
-                '"' => quoted = !quoted,
-                '#' if !quoted => break,
-                '/' if !quoted && chars.peek() == Some(&'/') => break,
-                '{' | '[' | '(' if !quoted => depth += 1,
-                '}' | ']' | ')' if !quoted => depth = depth.saturating_sub(1),
-                _ => {}
+            b'#' => {
+                i = line_end(b, i);
+                continue;
             }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                i = line_end(b, i);
+                continue;
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i = body[i + 2..].find("*/").map_or(b.len(), |e| i + e + 4);
+                continue;
+            }
+            b'<' if b.get(i + 1) == Some(&b'<') => {
+                i = skip_heredoc(body, i);
+                item = false;
+                continue;
+            }
+            b'\n' => item = depth == 1,
+            b'{' | b'[' | b'(' => {
+                depth += 1;
+                item = depth == 1 && b[i] == b'{';
+            }
+            b'}' | b']' | b')' => {
+                depth = depth.saturating_sub(1);
+                item = false;
+            }
+            c if item && (c.is_ascii_alphabetic() || c == b'_') => {
+                let start = i;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'-')
+                {
+                    i += 1;
+                }
+                let mut j = i;
+                while matches!(b.get(j), Some(b' ' | b'\t')) {
+                    j += 1;
+                }
+                if b.get(j) == Some(&b'=') && b.get(j + 1) != Some(&b'=') {
+                    j += 1;
+                    while matches!(b.get(j), Some(b' ' | b'\t')) {
+                        j += 1;
+                    }
+                    let value = (b.get(j) == Some(&b'"'))
+                        .then(|| body.get(j + 1..skip_string(b, j).saturating_sub(1)))
+                        .flatten()
+                        .filter(|v| !v.contains(['\\', '"', '\n']) && !v.contains("{"))
+                        .map(str::to_string);
+                    out.push((body[start..i].to_string(), value));
+                }
+                item = false;
+                continue;
+            }
+            c if c.is_ascii_whitespace() => {}
+            _ => item = false,
         }
+        i += 1;
     }
     out
+}
+
+fn line_end(b: &[u8], i: usize) -> usize {
+    b[i..]
+        .iter()
+        .position(|&c| c == b'\n')
+        .map_or(b.len(), |e| i + e)
+}
+
+/// Index just past the string literal opening at `i`, following `${ }` and
+/// `%{ }` templates. An unterminated string ends at the line end.
+fn skip_string(b: &[u8], i: usize) -> usize {
+    let mut j = i + 1;
+    while j < b.len() {
+        match b[j] {
+            b'\\' => j += 2,
+            b'"' => return j + 1,
+            b'\n' => return j,
+            b'$' | b'%' if b.get(j + 1) == Some(&b'{') => j = skip_template(b, j + 2),
+            _ => j += 1,
+        }
+    }
+    b.len()
+}
+
+fn skip_template(b: &[u8], mut j: usize) -> usize {
+    let mut depth = 1;
+    while j < b.len() {
+        match b[j] {
+            b'"' => {
+                j = skip_string(b, j);
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return j + 1;
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    b.len()
+}
+
+/// Index of the line end that closes the `<<EOF` or `<<-EOF` heredoc at `i`.
+fn skip_heredoc(body: &str, i: usize) -> usize {
+    let rest = &body[i + 2..];
+    let rest = rest.strip_prefix('-').unwrap_or(rest);
+    let len = rest
+        .bytes()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        .count();
+    if len == 0 {
+        return i + 2;
+    }
+    let marker = &rest[..len];
+    let Some(first) = body[i..].find('\n').map(|e| i + e + 1) else {
+        return body.len();
+    };
+    let mut at = first;
+    for line in body[first..].split_inclusive('\n') {
+        let end = at + line.trim_end_matches(['\n', '\r']).len();
+        if line.trim() == marker {
+            return end;
+        }
+        at += line.len();
+    }
+    body.len()
+}
+
+/// Terraform merges `override.tf` and `*_override.tf` into the blocks they
+/// redeclare, so they declare nothing of their own.
+fn is_override(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name == "override.tf" || name.ends_with("_override.tf")
 }
 
 /// Arguments a `module` block passes that are not Terraform meta-arguments.
@@ -109,8 +228,12 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         .map(|f| String::from_utf8_lossy(&f.content).into_owned())
         .collect();
     let file_lines: Vec<Vec<&str>> = contents.iter().map(|c| c.split('\n').collect()).collect();
-    let body = |i: usize, s: &Symbol| -> Option<&[&str]> {
-        file_lines[i].get(s.start_line.saturating_sub(1)..s.end_line)
+    let body = |i: usize, s: &Symbol| -> Option<String> {
+        Some(
+            file_lines[i]
+                .get(s.start_line.saturating_sub(1)..s.end_line)?
+                .join("\n"),
+        )
     };
     // (module dir, reference) -> declaring block; None marks a duplicate.
     let mut targets: HashMap<(&str, String), Option<&Symbol>> = HashMap::new();
@@ -123,9 +246,12 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     // module block id -> child module dir
     let mut sources: HashMap<&str, String> = HashMap::new();
     for (i, f) in files.iter().enumerate() {
+        if is_override(&f.path) {
+            continue;
+        }
         let dir = module_dir(&f.path);
         for s in f.symbols.iter().filter(|s| s.kind == "block") {
-            let attrs = body(i, s).map(attributes).unwrap_or_default();
+            let attrs = body(i, s).map(|b| attributes(&b)).unwrap_or_default();
             if s.qualified_name == "locals" {
                 for (name, _) in attrs {
                     declare(dir, format!("local.{name}"), s);
@@ -135,9 +261,8 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             if s.qualified_name.starts_with("module.") {
                 let source = attrs
                     .iter()
-                    .find(|(name, _)| *name == "source")
-                    .and_then(|(_, v)| v.strip_prefix('"')?.strip_suffix('"'))
-                    .and_then(|v| module_source(dir, v));
+                    .find(|(name, _)| name == "source")
+                    .and_then(|(_, v)| module_source(dir, v.as_deref()?));
                 if let Some(child) = source {
                     sources.insert(&s.id, child);
                 }
@@ -152,14 +277,14 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     for (i, f) in files.iter().enumerate() {
         let dir = module_dir(&f.path);
         for from in f.symbols.iter().filter(|s| s.kind == "block") {
-            let Some(lines) = body(i, from) else {
+            let Some(text) = body(i, from) else {
                 continue;
             };
             let mut emitted = HashSet::new();
             let child = sources.get(from.id.as_str());
             if let Some(child) = child {
-                for (name, _) in attributes(lines) {
-                    if MODULE_META.contains(&name) {
+                for (name, _) in attributes(&text) {
+                    if MODULE_META.contains(&name.as_str()) {
                         continue;
                     }
                     if let Some(to) = lookup(child, &format!("var.{name}")) {
@@ -168,13 +293,13 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                                 from,
                                 to,
                                 "module argument sets a child module variable",
-                                name,
+                                &name,
                             ));
                         }
                     }
                 }
             }
-            for token in REF.find_iter(&lines.join("\n")) {
+            for token in REF.find_iter(&text) {
                 let mut key = token.as_str();
                 while let Some((parent, _)) = key.rsplit_once('.') {
                     if let Some(to) = lookup(dir, key) {
@@ -186,8 +311,9 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                                 token.as_str(),
                             ));
                         }
-                        if let Some(output) = module_output(&sources, to, key, token.as_str())
-                            .and_then(|(child, name)| lookup(child, &format!("output.{name}")))
+                        if let Some(output) =
+                            module_output(&sources, to, key, &text[token.start()..])
+                                .and_then(|(child, name)| lookup(child, &format!("output.{name}")))
                         {
                             if emitted.insert(&output.id) {
                                 emit(depends_on(
@@ -207,17 +333,20 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     }
 }
 
-/// For a `module.NAME` target reached from `module.NAME.OUT...`, the child
-/// module directory and output name.
+/// For a `module.NAME` target reached from `module.NAME.OUT` or an
+/// instance such as `module.NAME[0].OUT`, the child module directory and
+/// output name. `text` starts at the reference.
 fn module_output<'a>(
     sources: &'a HashMap<&str, String>,
     target: &Symbol,
     key: &str,
-    token: &'a str,
+    text: &'a str,
 ) -> Option<(&'a str, &'a str)> {
+    static OUTPUT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:\[[^\]\n]*\])*\.([A-Za-z_][A-Za-z0-9_-]*)").unwrap());
     let child = sources.get(target.id.as_str())?;
-    let rest = token.strip_prefix(key)?.strip_prefix('.')?;
-    Some((child, rest.split('.').next()?))
+    let rest = text.strip_prefix(key)?;
+    Some((child, OUTPUT.captures(rest)?.get(1)?.as_str()))
 }
 
 pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
@@ -445,5 +574,91 @@ mod tests {
             ),
         ]);
         assert!(got.is_empty(), "{got:?}");
+    }
+
+    #[test]
+    fn single_line_blocks_and_commented_sources_declare_attributes() {
+        let got = edges(vec![
+            fixture(
+                "main.tf",
+                "locals { name = \"x\" }\nmodule \"net\" {\n  source = \"./net\" # networking\n  cidr   = local.name\n}\nmodule \"db\" { source = \"./db\" }\nresource \"a\" \"b\" {\n  n = module.db.id\n}\n",
+            ),
+            fixture("net/main.tf", "variable \"cidr\" {}\n"),
+            fixture("db/main.tf", "output \"id\" {\n  value = 1\n}\n"),
+        ]);
+        let want = [
+            (
+                "main.tf:module.net",
+                "net/main.tf:variable.cidr",
+                "module argument sets a child module variable",
+            ),
+            (
+                "main.tf:module.net",
+                "main.tf:locals",
+                "block references another block",
+            ),
+            (
+                "main.tf:resource.a.b",
+                "main.tf:module.db",
+                "block references another block",
+            ),
+            (
+                "main.tf:resource.a.b",
+                "db/main.tf:output.id",
+                "module reference reads a child module output",
+            ),
+        ];
+        let want: Vec<_> = want
+            .iter()
+            .map(|(f, t, r)| (f.to_string(), t.to_string(), r.to_string()))
+            .collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn heredoc_and_string_lines_are_not_locals() {
+        let attrs = attributes(
+            "locals {\n  script = <<-EOT\n    PORT=80\n    }\n  EOT\n  msg = \"a { b\"\n  /* c = 1 { */\n  real = 1\n}",
+        );
+        let names: Vec<_> = attrs.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["script", "msg", "real"]);
+    }
+
+    #[test]
+    fn indexed_module_instances_reach_child_outputs() {
+        let got = pairs(vec![
+            fixture(
+                "main.tf",
+                "module \"net\" {\n  source = \"./net\"\n  count  = 2\n}\nresource \"a\" \"b\" {\n  x = module.net[0].subnet_id\n  y = module.net[\"prod\"].other\n}\n",
+            ),
+            fixture(
+                "net/main.tf",
+                "output \"subnet_id\" {\n  value = 1\n}\noutput \"other\" {\n  value = 2\n}\n",
+            ),
+        ]);
+        assert_eq!(
+            got,
+            own(&[
+                ("main.tf:resource.a.b", "main.tf:module.net"),
+                ("main.tf:resource.a.b", "net/main.tf:output.subnet_id"),
+                ("main.tf:resource.a.b", "net/main.tf:output.other"),
+            ])
+        );
+    }
+
+    #[test]
+    fn override_files_do_not_make_names_ambiguous() {
+        let got = pairs(vec![
+            fixture(
+                "main.tf",
+                "variable \"cidr\" {}\nresource \"r\" \"s\" {\n  x = var.cidr\n}\n",
+            ),
+            fixture("override.tf", "variable \"cidr\" {\n  default = \"a\"\n}\n"),
+            fixture("dev_override.tf", "resource \"r\" \"s\" {\n  y = 1\n}\n"),
+        ]);
+        assert_eq!(
+            got,
+            own(&[("main.tf:resource.r.s", "main.tf:variable.cidr")])
+        );
     }
 }

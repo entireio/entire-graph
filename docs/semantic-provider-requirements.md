@@ -378,7 +378,8 @@ Relation vocabulary:
   `locals` block declaring `NAME`. Modules connect only through a `module`
   block with a local (`./`, `../`) source: its arguments depend on the child's
   variables, and `module.NAME.OUT` depends on the child's output. Names declared
-  twice in one module, and remote module sources, get no edge.
+  twice in one module, and remote module sources, get no edge; `override.tf`
+  and `*_override.tf` files declare nothing of their own.
 - `CONFIGURES` — configuration artifacts point at stable external config nodes:
   HCL blocks, Dockerfile stages, Kubernetes-looking YAML sections, and GitHub
   Actions workflow jobs, Kustomize sections, common JSON/TOML/XML project

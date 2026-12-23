@@ -240,8 +240,9 @@ auto-generated notes on
   binds to a resource declared in another module. `local.NAME` now resolves to
   the `locals` block in the same module that declares `NAME`. A `module` block
   with a local `./` or `../` source links its arguments to the child module's
-  variables, and `module.NAME.OUT` links to the child module's output. A name
-  declared twice in one module gets no edge.
+  variables, and `module.NAME.OUT` (or `module.NAME[KEY].OUT`) links to the
+  child module's output. A name declared twice in one module gets no edge;
+  `override.tf` and `*_override.tf` files do not count as declarations.
 
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls
