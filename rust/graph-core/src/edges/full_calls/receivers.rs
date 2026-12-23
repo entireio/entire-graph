@@ -293,7 +293,7 @@ impl<'a> Calls<'a> {
         .unwrap_or(method)
     }
     fn commonjs_visible(&self, name: &str, pos: usize) -> bool {
-        self.source.language != "JavaScript"
+        !matches!(self.source.language.as_str(), "JavaScript" | "TypeScript")
             || self
                 .js
                 .get(self.source.path.as_str())
@@ -404,6 +404,7 @@ impl<'a> Calls<'a> {
         };
         let mut calls = Vec::new();
         let mut object_calls = Vec::new();
+        let commonjs = |name: &str| js(&from.language) && self.commonjs_object(idx, name).is_some();
         let javascript = from.language == "JavaScript";
         let python = from.language == "Python";
         let pattern = if javascript {
@@ -528,10 +529,9 @@ impl<'a> Calls<'a> {
             }
             // A require of an object literal cannot refer to a private class
             // just because the importing alias has that class's name.
-            if js(&from.language) && self.commonjs_object(idx, receiver).is_some() {
-                if self.commonjs_visible(receiver, offset + raw.start())
-                    && seen.insert((receiver, method, None))
-                {
+            let required = commonjs(receiver);
+            if required && self.commonjs_visible(receiver, offset + raw.start()) {
+                if seen.insert((receiver, method, None)) {
                     object_calls.push(Site {
                         receiver,
                         method,
@@ -541,8 +541,17 @@ impl<'a> Calls<'a> {
                 }
                 continue;
             }
+            // A hidden require leaves only local type evidence. Keep each
+            // site separate from the imported call, even for the same name.
+            if required
+                && vars.shadow_at(receiver, open).is_none()
+                && !vars.methods.contains_key(receiver)
+            {
+                continue;
+            }
             if !receiver.is_empty()
-                && (vars.shadows.contains_key(receiver)
+                && (required
+                    || vars.shadows.contains_key(receiver)
                     || seen.insert((receiver, method, capture(open))))
             {
                 calls.push(Site {
@@ -659,10 +668,11 @@ impl<'a> Calls<'a> {
         // Qualified calls take precedence over inferred types, including for
         // static methods whose receiver also names a type.
         for call in &mut calls {
-            if matches!(from.language.as_str(), "Java" | "C++")
-                && call
-                    .arg_open
-                    .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
+            if commonjs(call.receiver)
+                || matches!(from.language.as_str(), "Java" | "C++")
+                    && call
+                        .arg_open
+                        .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
             {
                 continue;
             }
@@ -992,6 +1002,7 @@ impl<'a> Calls<'a> {
             );
         for call in calls
             .iter()
+            .filter(|call| !commonjs(call.receiver))
             .chain(&object_calls)
             .filter(|_| imports_enabled)
         {

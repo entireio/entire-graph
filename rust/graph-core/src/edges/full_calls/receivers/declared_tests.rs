@@ -142,16 +142,20 @@ class Job {
 
 // The worker classes have identical qualified names in the symbol stream.
 // Check file paths as well, so linking a namesake cannot satisfy the test.
-fn check_field_owners(language: &str, sources: &[(&str, &str)], expected: &[(&str, &str)]) {
+fn check_field_owners<T: AsRef<[u8]>>(
+    language: &str,
+    sources: &[(&str, T)],
+    expected: &[(&str, &str)],
+) {
     for reverse in [false, true] {
         let mut inv = Inventory {
             files: sources
                 .iter()
-                .map(|&(path, text)| File {
+                .map(|(path, text)| File {
                     id: format!("file:{path}"),
-                    path: path.into(),
+                    path: (*path).into(),
                     language: language.into(),
-                    content: text.into(),
+                    content: text.as_ref().to_vec(),
                     ..Default::default()
                 })
                 .collect(),
@@ -1125,6 +1129,107 @@ fn range(items: Worker) { for _ in 0..items.len() {} }
 }
 
 #[test]
+fn php_property_types_keep_the_declaring_class_or_trait_scope() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "good.php",
+                r"<?php namespace Good; class Client { function hit(){} }",
+            ),
+            (
+                "other.php",
+                r"<?php namespace Other; class Client { function hit(){} }",
+            ),
+            (
+                "bad.php",
+                r"<?php namespace Bad; class Client { function hit(){} }",
+            ),
+            (
+                "base.php",
+                r"<?php namespace Jobs;
+use Good\Client;
+use Missing\Client as Missing;
+trait One { /** @var Client */ protected $shared; }
+class BaseJob {
+    use HasClient;
+    protected Client $worker;
+    protected ClientFactory $factory;
+    protected Missing $missing;
+}",
+            ),
+            (
+                "trait.php",
+                r"<?php namespace Jobs;
+use Other\Client;
+trait HasClient { /** @var Client */ protected $member; }
+trait Two { /** @var Client */ protected $shared; }",
+            ),
+            (
+                "job.php",
+                r"<?php namespace Jobs;
+use Bad\Client;
+use Bad\Client as Missing;
+class Job extends BaseJob {
+    protected Client $local;
+    function own(){ $this->local->hit(); }
+    function inherited(){ $this->worker->hit(); }
+    function viaTrait(){ $this->member?->hit(); }
+    function generated(){ $this->factory->create()->hit(); }
+    function unknown(){ $this->missing->hit(); }
+}
+class Conflicted {
+    use One, Two;
+    function ambiguous(){ $this->shared->hit(); }
+}
+namespace More;
+use Good\Client;
+class ParentJob { protected Client $worker; }
+namespace Last;
+use Bad\Client;
+class ChildJob extends \More\ParentJob {
+    function sameFile(){ $this->worker->hit(); }
+}",
+            ),
+        ],
+        &[
+            ("generated", "good.php"),
+            ("inherited", "good.php"),
+            ("own", "bad.php"),
+            ("sameFile", "good.php"),
+            ("viaTrait", "other.php"),
+        ],
+    );
+}
+
+#[test]
+fn php_property_offsets_survive_invalid_utf8_before_declaration() {
+    let legacy = [
+        "<?php // café ".as_bytes(),
+        &[0xe9, 0xff],
+        br"
+namespace Jobs;
+use Good\Client;
+class Job {
+    /** @var Client */ protected $worker;
+    function run(){ $this->worker->hit(); }
+}",
+    ]
+    .concat();
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "good.php",
+                br"<?php namespace Good; class Client { function hit(){} }".as_slice(),
+            ),
+            ("job.php", legacy.as_slice()),
+        ],
+        &[("run", "good.php")],
+    );
+}
+
+#[test]
 fn php_inherited_properties_and_concatenation() {
     check(
         "PHP",
@@ -1753,6 +1858,91 @@ function sibling(){ inner.hit(); }
                 assert_eq!(callers, ["collision", "local", "run", "use.js"]);
             } else {
                 assert!(callers.is_empty(), "{callers:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn commonjs_object_yields_to_the_local_constructor_at_each_call() {
+    let api = "class api { hit() {} work() {} } module.exports = { hit() {} };";
+    let user = r#"
+const api = require('./api');
+class Local { work() {} hit() {} }
+class Other { hit() {} }
+function run() { const api = new Local(); api.work(); api.hit(); }
+function before() { api.hit(); { const api = new Local(); api.hit(); } }
+function after() { { const api = new Local(); api.hit(); } api.hit(); }
+function blocks() {
+    { const api = new Local(); api.hit(); }
+    { const api = new Other(); api.hit(); }
+    { const api = unknown; api.work(); }
+}
+function parameter(api) { api.hit(); }
+function uninitialized() { api.hit(); const api = new Local(); }
+function plain() { api.hit(); }
+"#;
+    for (language, source, target) in [
+        ("JavaScript", "use.js", "api.js"),
+        ("TypeScript", "use.ts", "api.ts"),
+    ] {
+        let mut inv = Inventory {
+            files: [(source, user), (target, api)]
+                .into_iter()
+                .map(|(path, text)| File {
+                    id: format!("file:{path}"),
+                    path: path.into(),
+                    language: language.into(),
+                    content: text.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (s.id.as_str(), s.qualified_name.as_str()))
+            .collect::<HashMap<_, _>>();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" && (r.to_id.ends_with("hit") || r.to_id.ends_with("work")) {
+                    let to = symbols[r.to_id.as_str()];
+                    assert_eq!(
+                        r.resolution,
+                        if to == "hit" {
+                            "import_resolved"
+                        } else {
+                            "type_inferred"
+                        }
+                    );
+                    calls.push((symbols[r.from_id.as_str()], to));
+                }
+            });
+            calls.sort_unstable();
+            if full {
+                assert_eq!(
+                    calls,
+                    [
+                        ("after", "Local.hit"),
+                        ("after", "hit"),
+                        ("before", "Local.hit"),
+                        ("before", "hit"),
+                        ("blocks", "Local.hit"),
+                        ("blocks", "Other.hit"),
+                        ("plain", "hit"),
+                        ("run", "Local.hit"),
+                        ("run", "Local.work"),
+                    ],
+                    "{language}"
+                );
+            } else {
+                assert!(calls.is_empty(), "{calls:?}");
             }
         }
     }

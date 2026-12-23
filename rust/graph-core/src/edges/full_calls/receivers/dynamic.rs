@@ -164,31 +164,51 @@ impl Calls<'_> {
             evidence(&mut r, from, "call_site", &format!("{}::{}", &c[1], &c[2]));
             emit(r);
         }
-        // An empty subclass map says nothing about an inherited property.
-        // A file-wide fallback is only safe when no class was identified.
-        let property = |name: &str| {
+        // Resolve each spelling where the property was declared. Two
+        // traits can spell the type identically but import different classes.
+        let property = |name: &str, factory: bool| {
+            let resolve = |declaration: &Symbol, spelling: &str| {
+                let ty = if factory {
+                    spelling.strip_suffix("Factory")?
+                } else {
+                    spelling
+                };
+                self.nearest(idx, declaration, ty, None)
+            };
             let mut owner = from.container_id.as_str();
             if owner.is_empty() {
-                return idx.php_properties.get(from.file_path.as_str())?.get(name);
+                let ty = idx.php_properties.get(from.file_path.as_str())?.get(name)?;
+                return resolve(from, ty);
             }
+            let declared = |id: &str| {
+                let props = idx.declared.properties.get(id)?;
+                Some((props.owner, props.types.get(name)?))
+            };
             for _ in 0..32 {
-                if let Some(ty) = idx.declared.properties.get(owner).and_then(|m| m.get(name)) {
-                    return Some(ty);
+                if let Some((declaration, ty)) = declared(owner) {
+                    return resolve(declaration, ty);
                 }
-                let mut declared = self
+                let mut found = None;
+                for (declaration, ty) in self
                     .php_traits(idx, owner)
                     .into_iter()
-                    .filter_map(|t| idx.declared.properties.get(t.id.as_str())?.get(name));
-                if let Some(first) = declared.next() {
-                    return declared.all(|other| other == first).then_some(first);
+                    .filter_map(|t| declared(&t.id))
+                {
+                    let target = resolve(declaration, ty)?;
+                    if found.is_some_and(|other: &Symbol| other.id != target.id) {
+                        return None;
+                    }
+                    found = Some(target);
+                }
+                if found.is_some() {
+                    return found;
                 }
                 owner = idx.parent.get(owner)?;
             }
             None
         };
         for c in re!(r"\$this\s*\??->\s*(\w+)\s*\??->\s*(\w+)\s*\(").captures_iter(block) {
-            let Some(ty) = property(&c[1]).and_then(|name| self.nearest(idx, from, name, None))
-            else {
+            let Some(ty) = property(&c[1], false) else {
                 continue;
             };
             let Some((to, inherited)) = idx.lookup(&ty.id, &c[2]) else {
@@ -216,16 +236,13 @@ impl Calls<'_> {
         }
         // A generated FooFactory.create() is a constructor for Foo.
         for c in re!(r"\$this\s*->\s*(\w+)\s*->\s*create\s*\(").captures_iter(block) {
-            let Some(name) = property(&c[1]).and_then(|s| s.strip_suffix("Factory")) else {
+            let Some(owner) = property(&c[1], true) else {
                 continue;
             };
             let Some(end) = idioms::after_args(block, c.get(0).unwrap().end() - 1) else {
                 continue;
             };
             let Some(tail) = re!(r"^\s*->\s*(\w+)\s*\(").captures(&block[end..]) else {
-                continue;
-            };
-            let Some(owner) = self.nearest(idx, from, name, None) else {
                 continue;
             };
             let Some((to, inherited)) = idx.lookup(&owner.id, &tail[1]) else {
