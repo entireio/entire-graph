@@ -108,6 +108,78 @@ pub(crate) fn tokens(src: &str) -> Result<Vec<Token<'_>>, &'static str> {
     Ok(out)
 }
 
+pub(crate) fn declaration_end(t: &[Token<'_>], mut i: usize) -> (usize, Vec<usize>) {
+    // Only top-level commas divide declarators. A collection literal
+    // after '=' belongs to its initializer, not a property body.
+    let mut assigned = false;
+    let mut angles = Vec::new();
+    let mut commas = Vec::new();
+    while i < t.len() {
+        match t[i].text {
+            "}" | ")" | "]" | ";" => break,
+            "{" if !assigned => break,
+            // A '<' may also be a comparison. Keep commas until a
+            // matching '>' confirms a type argument list. An assignment
+            // starts a new initializer and cannot be inside that list.
+            "=" => {
+                angles.clear();
+                assigned = true;
+            }
+            "<" => angles.push(commas.len()),
+            ">" => {
+                if let Some(before) = angles.pop() {
+                    commas.truncate(before);
+                }
+            }
+            "," => commas.push(i),
+            _ => {}
+        }
+        i = i.max(t[i].pair) + 1;
+    }
+    (i, commas)
+}
+
+// Use the actual method parentheses and the header after annotations.
+// Retain the original annotated signature for display and symbol identity.
+fn method_types(t: &[Token<'_>], head: usize, open: usize) -> (String, String) {
+    let mut start = open + 1;
+    let (close, commas) = declaration_end(t, start);
+    let mut params = Vec::new();
+    for end in commas.into_iter().chain([close]) {
+        if end > start + 1 {
+            let ty = t[start..end - 1]
+                .iter()
+                .filter(|v| !v.is("final"))
+                .map(|v| v.text)
+                .collect::<String>();
+            params.push(ty);
+        }
+        start = end + 1;
+    }
+    let result = t[head..open - 1]
+        .iter()
+        .skip_while(|v| {
+            [
+                "public",
+                "private",
+                "protected",
+                "global",
+                "static",
+                "abstract",
+                "virtual",
+                "override",
+                "webservice",
+                "testmethod",
+                "final",
+            ]
+            .iter()
+            .any(|m| v.is(m))
+        })
+        .map(|v| v.text)
+        .collect();
+    (params.join(", "), result)
+}
+
 fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
     let t = tokens(src)?;
     let mut owners = Vec::<usize>::new();
@@ -128,33 +200,8 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
             }
         }
         let head = i;
-        // Only top-level commas divide declarators. A collection literal
-        // after '=' belongs to its initializer, not a property body.
-        let mut assigned = false;
-        let mut angles = Vec::new();
-        let mut commas = Vec::new();
-        while i < t.len() {
-            match t[i].text {
-                "}" | ";" => break,
-                "{" if !assigned => break,
-                // A '<' may also be a comparison. Keep commas until a
-                // matching '>' confirms a type argument list. An assignment
-                // starts a new initializer and cannot be inside that list.
-                "=" => {
-                    angles.clear();
-                    assigned = true;
-                }
-                "<" => angles.push(commas.len()),
-                ">" => {
-                    if let Some(before) = angles.pop() {
-                        commas.truncate(before);
-                    }
-                }
-                "," => commas.push(i),
-                _ => {}
-            }
-            i = i.max(t[i].pair) + 1;
-        }
+        let (boundary, mut commas) = declaration_end(&t, head);
+        i = boundary;
         if i >= t.len() || t[i].is("}") {
             return Err("incomplete declaration");
         }
@@ -163,6 +210,7 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
         let header = &t[head..i];
         let owner = owners.last().map(|&p| out[p].name.as_str());
         let mut nested = false;
+        let mut signature_types = None;
         let (kind, name) = if let Some(k) = header
             .iter()
             .position(|v| v.is("class") || v.is("interface") || v.is("enum") || v.is("trigger"))
@@ -194,6 +242,9 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
                 }
                 let name = t[args - 1];
                 let constructor = name.is(parent.rsplit('.').next().unwrap());
+                if !constructor {
+                    signature_types = Some(Box::new(method_types(&t, head, args)));
+                }
                 (
                     if constructor { "constructor" } else { "method" }.to_owned(),
                     name,
@@ -248,6 +299,7 @@ fn declarations(src: &str, out: &mut Vec<Entity>) -> Result<(), &'static str> {
                     |p| format!("{p}.{}", member.text),
                 ),
                 signature,
+                signature_types: signature_types.take(),
                 bodyless: !body && kind == "method",
                 kind: kind.clone(),
                 start_line: t[part].line,

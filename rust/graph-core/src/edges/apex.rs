@@ -2,7 +2,7 @@
 //! Resolve only explicit receivers and members of the current class. A unique
 //! method name elsewhere in the project is not evidence of a call.
 use super::*;
-use crate::syntax::apex::{tokens, Token};
+use crate::syntax::apex::{declaration_end, tokens, Token};
 
 // Parentheses, array indexing and object literals have paired delimiters.
 // Skip nested commas, including type arguments in Map<Key, Value>.
@@ -269,6 +269,8 @@ impl<'a> Index<'a> {
         let mut bindings = HashMap::new();
         let mut changes = Vec::new();
         let mut scopes = Vec::new();
+        let mut declarators = HashMap::new();
+        let mut local_end = 0;
         let mut i = start;
         while i < end {
             let v = t[i];
@@ -305,13 +307,31 @@ impl<'a> Index<'a> {
             if !v.ident() || i >= end {
                 continue;
             }
-            if let Some(ty) = binding(t, i - 1) {
-                let name = v.text.to_ascii_lowercase();
+            // Install each local at its own declaration. Earlier initializers
+            // still see outer bindings, and calls in every initializer are scanned.
+            let declared = declarators.remove(&(i - 1)).or_else(|| {
+                if i <= local_end {
+                    return None;
+                }
+                let ty = binding(t, i - 1)?;
                 let ty = if ty.is_empty() {
                     ty
                 } else {
                     self.type_at(owner, t, i - 2)
                 };
+                if i > body && from.kind != "field" && matches!(t[i].text, "=" | ",") {
+                    let (stop, commas) = declaration_end(&t[..end], i);
+                    if stop < end && t[stop].is(";") {
+                        local_end = stop;
+                        for comma in commas {
+                            declarators.insert(comma + 1, ty);
+                        }
+                    }
+                }
+                Some(ty)
+            });
+            if let Some(ty) = declared {
+                let name = v.text.to_ascii_lowercase();
                 let prev = bindings.insert(name.clone(), ty);
                 changes.push((name, prev));
             }
@@ -552,6 +572,138 @@ mod tests {
                 });
                 assert_eq!(calls, [(expected, 2)], "{member}");
             }
+        }
+    }
+
+    #[test]
+    fn annotated_method_types_exclude_annotation_arguments_and_parameter_names() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, text) in [
+            ("Ledger.cls", "class Ledger {}"),
+            ("Input.cls", "class Input {}"),
+            (
+                "C.cls",
+                r#"class C {
+                @AuraEnabled(cacheable=true) public static Ledger echo(Ledger Input) { return Input; }
+                @AuraEnabled(cacheable=true)
+                public static Map<Id, List<Ledger>> group(final Map<String, Ledger> entries, Id id) {return null;}
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = Vec::new();
+        crate::edges::signature::resolve(&inv, &mut |r| {
+            if matches!(r.kind.as_str(), "PARAM_TYPE" | "RETURNS_TYPE") {
+                let from = inv.files[2]
+                    .symbols
+                    .iter()
+                    .find(|s| s.id == r.from_id)
+                    .unwrap();
+                assert!(from.signature.starts_with("@AuraEnabled(cacheable=true)"));
+                assert_eq!(r.to_id, inv.files[0].symbols[0].id);
+                edges.push((from.name.as_str(), r.kind));
+            }
+        });
+        assert_eq!(
+            edges,
+            [
+                ("echo", "PARAM_TYPE".into()),
+                ("echo", "RETURNS_TYPE".into()),
+                ("group", "PARAM_TYPE".into()),
+                ("group", "RETURNS_TYPE".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn local_declarators_bind_in_order_and_restore_the_enclosing_scope() {
+        let mut inv = Inventory::default();
+        for (path, text) in [
+            (
+                "Worker.cls",
+                "class Worker { void work() {} Worker copy() { return this; } }",
+            ),
+            (
+                "Other.cls",
+                "class Other { void work() {} Worker copy() { return new Worker(); } }",
+            ),
+            (
+                "C.cls",
+                r#"class C {
+                Other second;
+                void run(Worker seed) {
+                    Worker first = new Worker(), helper = new Worker();
+                    helper.work();
+                    {
+                        Worker a = second.copy(), second = a.copy(), third;
+                        second.work();
+                        third = seed;
+                        third.work();
+                    }
+                    second.work();
+                    for (Worker x = seed, second = x.copy(); ready; ready = false) second.work();
+                    second.work();
+                    {
+                        Worker p, second;
+                        second = seed;
+                        second.work();
+                    }
+                    {
+                        Map<Id, List<Worker>> map = new Map<Id, List<Worker>>{}, second;
+                        second.work();
+                    }
+                    invoke(first, second);
+                    second.work();
+                }
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+                if r.kind == "CALLS" {
+                    let to = inv
+                        .files
+                        .iter()
+                        .flat_map(|f| &f.symbols)
+                        .find(|s| s.id == r.to_id)
+                        .unwrap();
+                    calls.push((
+                        to.qualified_name.as_str(),
+                        r.evidence.iter().map(|e| e.start_line).collect::<Vec<_>>(),
+                    ));
+                }
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("Worker.work", vec![5, 8, 10, 13, 18]),
+                    ("Other.copy", vec![7]),
+                    ("Worker.copy", vec![7, 13]),
+                    ("Other.work", vec![12, 14, 25]),
+                ]
+            );
         }
     }
 
