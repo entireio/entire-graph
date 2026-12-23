@@ -312,8 +312,11 @@ func TestLanguageMatrixCoversEverySemanticLanguage(t *testing.T) {
 }
 
 func TestGoModuleRoutingAndCapabilities(t *testing.T) {
-	for _, engine := range []string{"go", "rust"} {
+	for _, engine := range []string{"", "go", "rust"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		if engine == "" {
+			engine = "rust"
+		}
 		want := engine == "rust"
 		if spec, ok := languageForPath("sub/go.mod"); ok != want || ok && spec.language != "Go Module" {
 			t.Fatalf("%s go.mod routing = %q, %t", engine, spec.language, ok)
