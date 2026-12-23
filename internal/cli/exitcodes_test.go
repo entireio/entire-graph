@@ -98,6 +98,7 @@ func TestCommandExitCodeTable(t *testing.T) {
 		{name: "query miss text", args: r("query", "--query", "zzzqqq", "--format", "text"), code: ExitNoMatch, reason: `query: no results for "zzzqqq"`},
 		{name: "query miss json", args: r("query", "--query", "zzzqqq", "--format", "json"), code: ExitNoMatch, reason: "no results", json: true},
 		{name: "query miss agent", args: r("query", "--query", "zzzqqq", "--format", "agent"), code: ExitNoMatch, reason: "no results"},
+		{name: "query budget dropped every result", args: r("query", "--query", "Foo", "--format", "json", "--max-context-bytes", "20"), code: 0, json: true},
 		{name: "query positional first", args: []string{"query", "Foo", "--repo", repo, "--format", "text"}, code: 0, stdout: "a.go:3"},
 		{name: "query --json alias", args: r("query", "--json", "--query", "Foo"), code: 0, json: true},
 		{name: "query --flag=value", args: []string{"query", "--repo=" + repo, "--query=Foo", "--format=text"}, code: 0, stdout: "a.go:3"},

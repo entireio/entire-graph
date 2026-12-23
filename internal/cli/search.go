@@ -467,7 +467,9 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 			replayable,
 		)
 	}
-	if len(response.Results) == 0 {
+	// A miss is a query that found nothing. Results that a tight --max-context-bytes dropped were
+	// found, so they are not reported as one.
+	if len(response.Results) == 0 && response.Stats.ResultsDropped == 0 {
 		return noMatchError("query", "no results for %q", flags.Query)
 	}
 	return nil

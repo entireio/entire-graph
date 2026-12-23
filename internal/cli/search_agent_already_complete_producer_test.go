@@ -104,8 +104,8 @@ func TestAlreadyCompleteCertificationLeavesPublicNoHitResponseValid(t *testing.T
 	var out bytes.Buffer
 	if err := Run(t.Context(), Options{Version: "audit", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, []string{
 		"query", "--repo", repo, "--query", "ZzxxyyAbsentIdentifierNeverOccurs", "--format", "json", "--no-cache",
-	}); err != nil {
-		t.Fatal(err)
+	}); ExitCode(err) != ExitNoMatch {
+		t.Fatalf("a no-hit query must exit %d, got %v", ExitNoMatch, err)
 	}
 	var response sem.SearchResponse
 	if err := json.Unmarshal(out.Bytes(), &response); err != nil {
