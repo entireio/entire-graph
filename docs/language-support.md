@@ -13,7 +13,7 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-Current generated counts:
+Default engine counts:
 
 - Supported language/filetype names: 185
 - Semantic languages: 37
@@ -84,6 +84,22 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
+
+## Additional Semantic Languages in the Rust Preview
+
+- Pascal
+
+With a valid Rust companion, Pascal moves from inventory to semantic support.
+The preview extracts units, programs, packages, classes, records, interfaces,
+procedures, functions and methods from `.pas`, `.dpr`, `.dpk`, `.lpr` and
+`.inc`. It distinguishes Free Pascal `.pp` sources by their declarations
+and keeps Puppet manifests in inventory. It follows `uses` in both sections,
+including qualified unit names, and resolves calls by scope and receiver type.
+The full profile also links classes to bases and interfaces. Text Delphi
+and Lazarus forms (`.dfm`, `.lfm`) reference their class via `USES_TYPE`
+and name their event handlers via `CALLS`. Binary forms are reported as
+partial failures. The scanner assumes no conditional symbols are defined
+and does not expand include files or evaluate compiler expressions.
 
 ## Inventory-Only Languages
 

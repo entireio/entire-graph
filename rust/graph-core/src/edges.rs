@@ -244,6 +244,7 @@ pub fn resolve_masked(
 
     let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
     let fsharp = fsharp::Project::new(inv);
+    let pascal = crate::pascal::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
         .iter()
@@ -276,6 +277,10 @@ pub fn resolve_masked(
             pending.flush(index_file - 1, emit);
         }
         if f.skip {
+            continue;
+        }
+        if f.language == "Pascal" {
+            pascal.scan(f, emit);
             continue;
         }
         let source = String::from_utf8_lossy(&f.content);

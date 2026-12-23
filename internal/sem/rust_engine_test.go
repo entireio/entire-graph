@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -29,6 +30,15 @@ func TestEngineSelection(t *testing.T) {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", test.engine)
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", test.binary)
 		got, err := rustEnginePath()
+		caps := Capabilities()
+		enabled := test.want != ""
+		if RustEngineEnabled() != enabled || Supported("Main.DFM") != enabled ||
+			slices.Contains(caps.SemanticLanguages, "Pascal") != enabled ||
+			slices.Contains(caps.InventoryOnlyLanguages, "Pascal") == enabled ||
+			InventoryOnlyLanguage("Pascal") == enabled ||
+			slices.Contains(caps.RelationSupportByLanguage["Pascal"], "CALLS") != enabled {
+			t.Errorf("engine %q binary %q: expected Pascal enabled=%t", test.engine, test.binary, enabled)
+		}
 		if got != test.want || (err != nil) != test.invalid {
 			t.Errorf("engine %q companion %q resolved to %q, err=%v", test.engine, test.binary, got, err)
 		}

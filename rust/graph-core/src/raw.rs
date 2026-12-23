@@ -38,12 +38,15 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         let path = String::from_utf8_lossy(&field(&mut input, 4 << 20)?).into_owned();
         let language = String::from_utf8(field(&mut input, 64)?)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        let file = File {
+        let mut file = File {
             path,
             language,
             content: field(&mut input, 4 << 20)?, // maxDiffFileBytes
             ..Default::default()
         };
+        if file.language == "Puppet" && crate::pascal::is_source(&file.content) {
+            file.language = "Pascal".into();
+        }
         // Raw changes always need the full grammar, including C/C++.
         let parsed = match file.language.as_str() {
             "C" | "C++" => crate::syntax::c_family::parse(&file),

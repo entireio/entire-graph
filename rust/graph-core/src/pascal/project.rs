@@ -1,0 +1,325 @@
+//! Pascal names are visible in their own file and in explicitly used units.
+//! Never resolve an unknown receiver by globally matching a method name.
+use super::*;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub(crate) struct Project<'a> {
+    full: bool,
+    units: HashMap<String, Option<&'a File>>,
+    classes: HashMap<String, Vec<&'a File>>,
+    names: HashMap<&'a str, HashMap<String, Option<&'a Symbol>>>,
+}
+
+fn insert_unique<'a, T>(map: &mut HashMap<String, Option<&'a T>>, name: String, item: &'a T) {
+    map.entry(name)
+        .and_modify(|value| *value = None)
+        .or_insert(Some(item));
+}
+
+fn link(from: &Symbol, to: &Symbol, kind: &str, site: Token, reason: &str) -> Relation {
+    let local = from.file_path == to.file_path;
+    Relation {
+        record_type: "relation",
+        from_id: from.id.clone(),
+        to_id: to.id.clone(),
+        kind: kind.into(),
+        confidence: 0.92,
+        reason: reason.into(),
+        target_kind: "symbol".into(),
+        provenance: "EXTRACTED".into(),
+        relation_scope: if local { "file" } else { "module" }.into(),
+        resolution: if local { "exact" } else { "import_resolved" }.into(),
+        evidence: vec![Evidence::new(
+            "pascal_reference",
+            &from.file_path,
+            site.line,
+            site.line,
+            site.text,
+        )],
+        ..Default::default()
+    }
+}
+
+impl<'a> Project<'a> {
+    pub(crate) fn new(inv: &'a Inventory) -> Self {
+        let mut p = Self {
+            full: inv.full,
+            ..Default::default()
+        };
+        for f in inv
+            .files
+            .iter()
+            .filter(|f| f.language == "Pascal" && !f.skip)
+        {
+            let mut names = HashMap::new();
+            for s in &f.symbols {
+                let key = s.qualified_name.to_lowercase();
+                match s.kind.as_str() {
+                    "unit" => insert_unique(&mut p.units, key, f),
+                    "class" => {
+                        p.classes.entry(key.clone()).or_default().push(f);
+                        insert_unique(&mut names, key, s);
+                    }
+                    "record" | "interface" | "function" | "procedure" | "method" => {
+                        insert_unique(&mut names, key, s)
+                    }
+                    _ => {}
+                }
+            }
+            p.names.insert(&f.path, names);
+        }
+        p
+    }
+
+    fn lookup(&self, path: &str, name: &str) -> Option<&'a Symbol> {
+        self.names.get(path)?.get(name).copied().flatten()
+    }
+
+    fn form(&self, form: &Symbol, ts: &[Token], emit: &mut dyn FnMut(Relation)) {
+        let class = ts[3].text.to_lowercase();
+        let Some(files) = self.classes.get(&class) else {
+            return;
+        };
+        let file = match files.as_slice() {
+            [file] => file,
+            _ => {
+                let stem = |s: &str| {
+                    s.rsplit_once('.')
+                        .map_or(String::new(), |(base, _)| base.to_lowercase())
+                };
+                let mut matching = files
+                    .iter()
+                    .filter(|f| stem(&f.path) == stem(&form.file_path));
+                let Some(file) = matching.next() else { return };
+                if matching.next().is_some() {
+                    return;
+                }
+                file
+            }
+        };
+        let Some(target) = self.lookup(&file.path, &class) else {
+            return;
+        };
+        if self.full {
+            emit(link(form, target, "USES_TYPE", ts[3], "Pascal form class"));
+        }
+        for w in ts.windows(3) {
+            if w[0].text.to_ascii_lowercase().starts_with("on") && w[1].is("=") && w[2].ident() {
+                if let Some(to) =
+                    self.lookup(&file.path, &format!("{class}.{}", w[2].text.to_lowercase()))
+                {
+                    if to.kind == "method" {
+                        emit(link(form, to, "CALLS", w[0], "Pascal form event handler"));
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn scan(&self, f: &File, emit: &mut dyn FnMut(Relation)) {
+        // Rebuild lexical context from the immutable source even when the
+        // provider restored the file's symbols from an overlay.
+        let text = String::from_utf8_lossy(&f.content);
+        let ts: Vec<_> = tokens(&text).collect();
+        if let Some(form) = f
+            .symbols
+            .first()
+            .filter(|s| s.kind == "form" && ts.len() >= 4)
+        {
+            return self.form(form, &ts, emit);
+        }
+        let mut imports = vec![];
+        for (i, t) in ts.iter().enumerate().filter(|(_, t)| t.is("uses")) {
+            let mut j = i + 1;
+            while j < ts.len() && ts[j].ident() {
+                let name = dotted(&ts, &mut j);
+                let key = name.to_lowercase();
+                let unit = self.units.get(&key).copied().flatten();
+                let mut r = Relation {
+                    record_type: "relation",
+                    kind: "IMPORTS".into(),
+                    from_id: f.id.clone(),
+                    reason: "Pascal uses clause".into(),
+                    provenance: "EXTRACTED".into(),
+                    evidence: vec![Evidence::new("import", &f.path, t.line, t.line, &name)],
+                    ..Default::default()
+                };
+                if let Some(unit) = unit {
+                    r.to_id = unit.id.clone();
+                    r.confidence = 1.;
+                    r.relation_scope = "module".into();
+                    r.resolution = "import_resolved".into();
+                    r.target_kind = "file".into();
+                    imports.push((key, unit));
+                } else {
+                    r.to_id = format!("external:import:{name}");
+                    r.confidence = 0.8;
+                    r.relation_scope = "external".into();
+                    r.resolution = "name_only".into();
+                    r.target_kind = "external".into();
+                }
+                emit(r);
+                if ts.get(j).is_some_and(|t| t.is("in")) {
+                    j += 2;
+                }
+                if !ts.get(j).is_some_and(|t| t.is(",")) {
+                    break;
+                }
+                j += 1;
+            }
+        }
+        let find = |name: &str| {
+            if let Some(s) = self.names.get(f.path.as_str())?.get(name) {
+                return *s;
+            }
+            let mut found = None;
+            for (unit, file) in &imports {
+                let key = name
+                    .strip_prefix(unit)
+                    .and_then(|k| k.strip_prefix('.'))
+                    .unwrap_or(name);
+                if let Some(candidate) = self.names.get(file.path.as_str())?.get(key) {
+                    let candidate = (*candidate)?;
+                    if found.is_some_and(|s: &Symbol| s.id != candidate.id) {
+                        return None;
+                    }
+                    found = Some(candidate);
+                }
+            }
+            found
+        };
+        // A class field belongs only to that class. Parameter and local
+        // declarations shadow fields and file globals in their own routine.
+        let mut fields = HashMap::new();
+        let mut globals = HashMap::new();
+        let mut bodies = vec![];
+        let mut root = None;
+        let mut last = 0;
+        for s in &f.symbols {
+            let start = ts.partition_point(|t| t.offset < s.source_start_byte);
+            let end = ts.partition_point(|t| t.offset < s.source_end_byte);
+            if start >= end || end > ts.len() {
+                continue;
+            }
+            let block = &ts[start..end];
+            match s.kind.as_str() {
+                "unit" | "program" | "library" | "package" => {
+                    root = Some(s);
+                    continue;
+                }
+                "class" | "interface" | "record" => {
+                    fields.insert(s.name.to_lowercase(), bindings(block));
+                    if self.full && block.get(3).is_some_and(|t| t.is("(")) {
+                        let mut j = 4;
+                        while j < block.len() && block[j].ident() {
+                            let site = block[j];
+                            let name = dotted(block, &mut j).to_lowercase();
+                            if let Some(to) = find(&name)
+                                .filter(|to| matches!(to.kind.as_str(), "class" | "interface"))
+                            {
+                                if s.kind == "class" && to.kind == "interface" {
+                                    emit(link(s, to, "IMPLEMENTS", site, "Pascal class interface"));
+                                } else {
+                                    for kind in ["EXTENDS", "INHERITS"] {
+                                        emit(link(s, to, kind, site, "Pascal base type"));
+                                    }
+                                }
+                            }
+                            if !block.get(j).is_some_and(|t| t.is(",")) {
+                                break;
+                            }
+                            j += 1;
+                        }
+                    }
+                }
+                "method" | "function" | "procedure" if !s.bodyless => bodies.push((s, block)),
+                _ => {}
+            }
+            if start > last {
+                globals.extend(bindings(&ts[last..start]));
+            }
+            last = last.max(end);
+        }
+        if let Some(root) = root {
+            bodies.push((root, &ts[last..]));
+        }
+        for (from, block) in bodies {
+            let Some(begin) = block
+                .iter()
+                .position(|t| t.is("begin") || t.is("initialization"))
+            else {
+                continue;
+            };
+            let locals = bindings(&block[..begin]);
+            let owner = from
+                .qualified_name
+                .rsplit_once('.')
+                .map_or(String::new(), |(name, _)| name.to_lowercase());
+            let mut i = begin + 1;
+            while i < block.len() {
+                let site = block[i];
+                let address = block[i - 1].is("@");
+                if !site.ident() {
+                    i += 1;
+                    continue;
+                }
+                // Pascal allows parameterless invocation without parentheses.
+                // Taking an address or assigning to the name is not a call.
+                let name = dotted(block, &mut i).to_lowercase();
+                let next = block.get(i).copied().unwrap_or_default();
+                if address || next.is(":=") || next.is(":") {
+                    continue;
+                }
+                let to = if let Some((receiver, method)) = name.rsplit_once('.') {
+                    let recv = receiver.strip_prefix("self.").unwrap_or(receiver);
+                    let ty = locals
+                        .get(recv)
+                        .or_else(|| fields.get(&owner)?.get(recv))
+                        .or_else(|| globals.get(recv));
+                    if receiver == "self" {
+                        find(&format!("{owner}.{method}"))
+                    } else if let Some(ty) = ty {
+                        find(&format!("{ty}.{method}"))
+                    } else {
+                        find(&name)
+                    }
+                } else if locals.contains_key(&name) || globals.contains_key(&name) {
+                    None
+                } else {
+                    let own = if owner.is_empty() {
+                        None
+                    } else {
+                        find(&format!("{owner}.{name}"))
+                    };
+                    own.or_else(|| find(&name))
+                };
+                if let Some(to) =
+                    to.filter(|s| matches!(s.kind.as_str(), "method" | "procedure" | "function"))
+                {
+                    if to.id != from.id || next.is("(") {
+                        emit(link(from, to, "CALLS", site, "Pascal routine invocation"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn bindings(ts: &[Token]) -> HashMap<String, String> {
+    let mut vars = HashMap::new();
+    for i in 1..ts.len().saturating_sub(1) {
+        if ts[i].is(":") && ts[i + 1].ident() && !(i >= 2 && ts[i - 2].is("function")) {
+            let ty = dotted(ts, &mut (i + 1)).to_lowercase();
+            let mut j = i - 1;
+            while ts[j].ident() {
+                vars.insert(ts[j].text.to_lowercase(), ty.clone());
+                if j < 2 || !ts[j - 1].is(",") {
+                    break;
+                }
+                j -= 2;
+            }
+        }
+    }
+    vars
+}

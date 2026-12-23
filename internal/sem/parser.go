@@ -3904,6 +3904,13 @@ func looksLikeCPlusPlusHeader(content string) bool {
 		strings.Contains(content, "::")
 }
 
+// .pp is shared with Puppet. The companion checks its contents before
+// classifying it as Pascal, including for change analysis.
+var rustPascalExtensions = map[string]bool{
+	".pas": true, ".dpr": true, ".dpk": true, ".lpr": true, ".inc": true,
+	".dfm": true, ".lfm": true,
+}
+
 func languageForPath(path string) (languageSpec, bool) {
 	base := strings.ToLower(filepath.Base(path))
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
@@ -3919,6 +3926,9 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
+	if rustPascalExtensions[ext] && RustEngineEnabled() {
+		return languageSpec{language: "Pascal"}, true
+	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true
 	}

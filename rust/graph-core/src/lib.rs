@@ -7,6 +7,7 @@ mod fallback;
 mod hcl;
 mod inventory;
 mod model;
+mod pascal;
 mod provider;
 mod raw;
 mod similarity;
@@ -34,6 +35,7 @@ fn parse(file: &File) -> Parsed {
         | "Ruby" | "Perl" => syntax::parse(p, l, s),
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
+        "Pascal" => pascal::parse(p, s),
         l if syntax::supports(l) => syntax::parse(p, l, s),
         _ => fallback::parse(p, l, s),
     }

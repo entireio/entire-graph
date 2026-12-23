@@ -1,0 +1,461 @@
+//! Pascal and Object Pascal share a case-insensitive, semicolon-delimited
+//! declaration syntax. Preserve spelling and byte ranges in public symbols.
+use crate::model::*;
+use regex::Regex;
+use std::{collections::HashSet, sync::LazyLock};
+mod project;
+pub(crate) use project::Project;
+
+#[derive(Clone, Copy, Default)]
+struct Token<'a> {
+    text: &'a str,
+    offset: usize,
+    line: usize,
+}
+
+impl Token<'_> {
+    fn is(self, word: &str) -> bool {
+        self.text.eq_ignore_ascii_case(word)
+    }
+    fn ident(self) -> bool {
+        self.text
+            .starts_with(|c: char| c == '_' || c.is_alphabetic())
+    }
+    fn end(self) -> usize {
+        self.offset + self.text.len()
+    }
+}
+
+// Strings and comments cannot contribute declarations or call sites. Assume
+// no defined compiler symbols. Nested directives in inactive arms still count.
+fn tokens(source: &str) -> impl Iterator<Item = Token<'_>> {
+    static LEX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?s)//[^\n]*|\{[^}]*(?:\}|$)|\(\*.*?(?:\*\)|$)|",
+            r"'(?:''|[^'\r\n])*'?|[\pL_]\w*|:=|[^\s\x{feff}]"
+        ))
+        .unwrap()
+    });
+    let mut conditions = vec![];
+    let mut enabled = true;
+    let mut line = 1;
+    let mut prev = 0;
+    LEX.find_iter(source).filter_map(move |m| {
+        line += source[prev..m.start()]
+            .bytes()
+            .filter(|b| *b == b'\n')
+            .count();
+        prev = m.start();
+        let text = m.as_str();
+        if let Some(comment) = text.strip_prefix('{').or_else(|| text.strip_prefix("(*")) {
+            let directive = comment
+                .split(|c: char| c != '$' && !c.is_ascii_alphabetic())
+                .next()
+                .unwrap();
+            match directive.to_ascii_lowercase().as_str() {
+                "$ifndef" | "$ifdef" | "$if" | "$ifopt" => {
+                    conditions.push(enabled);
+                    enabled &= directive.eq_ignore_ascii_case("$ifndef");
+                }
+                "$else" => {
+                    if let Some(parent) = conditions.last() {
+                        enabled = *parent && !enabled
+                    }
+                }
+                "$endif" | "$ifend" => {
+                    if let Some(parent) = conditions.pop() {
+                        enabled = parent
+                    }
+                }
+                _ => {}
+            }
+            return None;
+        }
+        (enabled && !text.starts_with("//")).then_some(Token {
+            text,
+            offset: m.start(),
+            line,
+        })
+    })
+}
+
+// .pp is also Puppet. A Puppet function has a parameter list followed by a
+// body in braces, whereas a Pascal declaration ends its header with ';'.
+pub(crate) fn is_source(data: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(data);
+    let mut it = tokens(&text);
+    let Some(head) = it.next() else { return false };
+    match head.text.to_ascii_lowercase().as_str() {
+        "program" | "unit" | "library" | "package" | "procedure" | "function" | "type" | "uses"
+        | "var" | "const" => it.next().is_some_and(Token::ident) && it.any(|t| t.is(";")),
+        "begin" => true,
+        _ => false,
+    }
+}
+
+fn dotted(ts: &[Token], i: &mut usize) -> String {
+    let mut name = String::new();
+    while ts.get(*i).is_some_and(|t| t.ident()) {
+        if !name.is_empty() {
+            name.push('.');
+        }
+        name.push_str(ts[*i].text);
+        *i += 1;
+        if !ts.get(*i).is_some_and(|t| t.is(".")) || !ts.get(*i + 1).is_some_and(|t| t.ident()) {
+            break;
+        }
+        *i += 1;
+    }
+    name
+}
+
+fn header_end(ts: &[Token], start: usize) -> Option<usize> {
+    let mut depth = 0;
+    for (i, t) in ts.iter().enumerate().skip(start) {
+        match t.text {
+            "(" => depth += 1,
+            ")" => depth -= 1,
+            ";" if depth == 0 => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn block_end(ts: &[Token], start: usize) -> Option<usize> {
+    let mut depth = 1;
+    for (i, t) in ts.iter().enumerate().skip(start + 1) {
+        if t.is("begin") || t.is("case") || t.is("try") || t.is("asm") || t.is("record") {
+            depth += 1;
+        }
+        if t.is("end") {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+    }
+    None
+}
+
+struct Parser<'a> {
+    text: &'a str,
+    ts: Vec<Token<'a>>,
+    out: Vec<Entity>,
+}
+
+impl Parser<'_> {
+    fn token(&self, i: usize) -> Token<'_> {
+        self.ts.get(i).copied().unwrap_or_default()
+    }
+    fn push(
+        &mut self,
+        kind: &str,
+        name: String,
+        start: usize,
+        header: usize,
+        end: usize,
+        bodyless: bool,
+    ) {
+        let first = self.ts[start];
+        let last = self.ts[end];
+        let body = &self.text[first.offset..last.end()];
+        let mut entity = Entity {
+            kind: kind.into(),
+            name,
+            bodyless,
+            signature: normalize(&self.text[first.offset..self.ts[header].end()]),
+            start_line: first.line,
+            end_line: last.line,
+            source_start_byte: first.offset,
+            source_end_byte: last.end(),
+            body_hash: hash(&normalize(body)),
+            ..Default::default()
+        };
+        entity.fingerprint = crate::syntax::fingerprint(&entity, body);
+        self.out.push(entity);
+    }
+
+    fn declarations(&mut self, form: bool) -> Option<()> {
+        let ts = &self.ts;
+        if form {
+            if !(self.token(0).is("object")
+                || self.token(0).is("inherited")
+                || self.token(0).is("inline"))
+                || !self.token(1).ident()
+                || !self.token(2).is(":")
+                || !self.token(3).ident()
+                || !ts.last()?.is("end")
+            {
+                return None;
+            }
+            self.push("form", ts[1].text.into(), 0, 3, ts.len() - 1, false);
+            return Some(());
+        }
+        let mut interface = false;
+        let mut owner = None;
+        let mut i = 0;
+        while i < self.ts.len() {
+            let ts = &self.ts;
+            let t = ts[i];
+            if owner.as_ref().is_some_and(|(_, end)| i >= *end) {
+                owner = None;
+            }
+            let keyword = t.text.to_ascii_lowercase();
+            match keyword.as_str() {
+                "unit" | "program" | "library" | "package" if i == 0 => {
+                    let name = dotted(ts, &mut 1);
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let header = header_end(ts, i)?;
+                    self.push(&keyword, name, i, header, ts.len() - 1, false);
+                    i = header + 1;
+                    continue;
+                }
+                "class" | "record" | "interface"
+                    if i >= 2
+                        && (ts[i - 1].is("=")
+                            || (i >= 3 && ts[i - 1].is("packed") && ts[i - 2].is("="))) =>
+                {
+                    let start = if ts[i - 1].is("packed") { i - 3 } else { i - 2 };
+                    let name = ts[start].text.to_owned();
+                    if self.token(i + 1).is("of") || self.token(i + 1).is(";") {
+                        i += 1;
+                        continue;
+                    }
+                    let mut h = i;
+                    if self.token(i + 1).is("(") {
+                        h = (i + 2..ts.len()).find(|&j| ts[j].is(")"))?;
+                    }
+                    let end = if self.token(h + 1).is(";") {
+                        h + 1
+                    } else {
+                        block_end(ts, h)?
+                    };
+                    self.push(&keyword, name.clone(), start, h, end, false);
+                    owner = Some((name, end));
+                    i = h + 1;
+                    continue;
+                }
+                "interface" => interface = true,
+                "implementation" => interface = false,
+                "procedure" | "function" | "constructor" | "destructor"
+                    if self.token(i + 1).ident() =>
+                {
+                    let mut name = dotted(ts, &mut (i + 1));
+                    if let Some((parent, _)) = &owner {
+                        name = format!("{parent}.{name}");
+                    }
+                    let kind = if name.contains('.') {
+                        "method"
+                    } else {
+                        &keyword
+                    };
+                    let h = header_end(ts, i)?;
+                    let mut body = None;
+                    if !interface && owner.is_none() {
+                        for (j, t) in ts.iter().enumerate().skip(h + 1) {
+                            if t.is("begin") || t.is("asm") {
+                                body = Some(block_end(ts, j)?);
+                                break;
+                            }
+                            if [
+                                "external",
+                                "forward",
+                                "procedure",
+                                "function",
+                                "constructor",
+                                "destructor",
+                                "end",
+                                "implementation",
+                            ]
+                            .iter()
+                            .any(|word| t.is(word))
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    let end = body.unwrap_or(h);
+                    self.push(kind, name, i, h, end, body.is_none());
+                    i = end + 1;
+                    continue;
+                }
+                "begin" => {
+                    i = block_end(ts, i)?;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        // Prefer implementations over duplicate interface/class prototypes.
+        // Retain pure interface methods and external declarations.
+        let defs: HashSet<_> = self
+            .out
+            .iter()
+            .filter(|e| !e.bodyless)
+            .map(|e| e.name.to_lowercase())
+            .collect();
+        self.out
+            .retain(|e| !e.bodyless || !defs.contains(&e.name.to_lowercase()));
+        Some(())
+    }
+}
+
+pub(crate) fn parse(path: &str, data: &[u8]) -> Parsed {
+    let text = String::from_utf8_lossy(data);
+    let form = path
+        .rsplit_once('.')
+        .is_some_and(|(_, e)| e.eq_ignore_ascii_case("dfm") || e.eq_ignore_ascii_case("lfm"));
+    let mut parser = Parser {
+        text: &text,
+        ts: if form && data.starts_with(b"TPF0") {
+            vec![]
+        } else {
+            tokens(&text).collect()
+        },
+        out: vec![],
+    };
+    let mut result = Parsed::default();
+    if parser.declarations(form).is_none()
+        || (parser.out.is_empty()
+            && !path.to_ascii_lowercase().ends_with(".inc")
+            && !parser.ts.is_empty()
+            && !parser.token(0).is("begin"))
+    {
+        result.failures.push(Diagnostic {
+            file_path: path.into(),
+            language: "Pascal".into(),
+            severity: "warning".into(),
+            effect_scope: "file".into(),
+            code: "E_PARSE_ERROR".into(),
+            effect_on_semantic_completeness: "Pascal declarations or form bindings may be missing"
+                .into(),
+            detail: if form {
+                "expected a text Delphi or Lazarus form"
+            } else {
+                "incomplete Pascal declaration or block"
+            }
+            .into(),
+            ..Default::default()
+        });
+    }
+    result.entities = parser.out;
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pp_preserves_puppet_and_filters_default_branch() {
+        for text in [
+            "class apache { package { 'httpd': ensure => installed } }",
+            "function echo(String $message) { notice($message) }",
+        ] {
+            assert_eq!(
+                crate::inventory::classify_content("Puppet", text.as_bytes()),
+                "Puppet"
+            );
+        }
+        let source = br"(* file *)
+unit Example;
+interface
+{$ifdef DEBUG}
+procedure Hidden;
+{$else}
+procedure Visible;
+{$endif}
+implementation
+procedure Visible;
+begin
+  if Ready then begin WriteLn('It''s end'); end; // end
+end;
+end.";
+        assert_eq!(
+            crate::inventory::classify_content("Puppet", source),
+            "Pascal"
+        );
+        let result = parse("Example.pp", source);
+        assert!(result.failures.is_empty(), "{:?}", result.failures);
+        assert_eq!(result.entities.len(), 2);
+        let s = &result.entities[1];
+        assert_eq!(s.name, "Visible");
+        assert_eq!((s.start_line, s.end_line), (10, 13));
+    }
+
+    #[test]
+    fn malformed_files_are_diagnostic() {
+        for (path, src) in [
+            ("bad.dfm", "TPF0\0binary"),
+            ("bad.lfm", "object Missing: TForm"),
+            ("bad.pas", "program Broken; begin"),
+        ] {
+            let result = parse(path, src.as_bytes());
+            assert_eq!(result.failures[0].code, "E_PARSE_ERROR");
+            assert_eq!(result.failures[0].file_path, path);
+        }
+    }
+
+    #[test]
+    fn only_visible_unambiguous_calls_are_linked() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        let app = r"program App;
+            uses A, B;
+            procedure Start(worker: TWorker);
+            begin
+              worker.Run;
+              Unknown.Run;
+              WriteLn('A.Act()');
+              (* A.Act(); *)
+              Act;
+              A.Act;
+              Hidden;
+              Callback := @A.Act;
+            end;
+            begin Start(nil); end.";
+        let a = "unit A; interface type TWorker = class procedure Run; end; procedure Act; implementation end.";
+        for (path, src) in [
+            ("A.pas", a),
+            (
+                "B.pas",
+                "unit B; interface procedure Act; implementation end.",
+            ),
+            (
+                "C.pas",
+                "unit C; interface procedure Hidden; implementation end.",
+            ),
+            ("App.dpr", app),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                id: path.into(),
+                language: "Pascal".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let project = Project::new(&inv);
+        let mut calls = vec![];
+        project.scan(&inv.files[3], &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push((r.evidence[0].start_line, r.to_id));
+            }
+        });
+        assert_eq!(
+            calls,
+            [
+                (5, ":Pascal:A.pas:method:TWorker.Run".into()),
+                (10, ":Pascal:A.pas:procedure:Act".into()),
+                (14, ":Pascal:App.dpr:procedure:Start".into())
+            ]
+        );
+    }
+}

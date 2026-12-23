@@ -54,6 +54,8 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 25: Rust Pascal declarations replace generic inventory symbols.
+	//
 	// Revision 19: the Rust preview now uses the same quoted and unnamed
 	// SQL index IDs as Go. Rebuild snapshots with CockroachDB syntax support.
 	//
@@ -138,7 +140,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "19"
+	IdentityRevision     = "25"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -954,7 +956,7 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 	// dedicated parsers (pgsql grammar and the structural Groovy scanner). Vue
 	// single-file components parse their script blocks under the script's own
 	// JavaScript or TypeScript grammar (vue.go).
-	return spec.language == "SQL" || spec.language == "Groovy" || spec.language == "Vue"
+	return spec.language == "Pascal" || spec.language == "SQL" || spec.language == "Groovy" || spec.language == "Vue"
 }
 
 // languageTiers classifies the languages present in a snapshot as "semantic"
@@ -1016,6 +1018,11 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
+	if RustEngineEnabled() {
+		for ext := range rustPascalExtensions {
+			specs[ext] = languageSpec{language: "Pascal"}
+		}
+	}
 	return specs
 }
 
@@ -1035,6 +1042,11 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	if language == "Pascal" && !spec.inventoryOnly {
+		for _, kind := range []string{"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "TESTS"} {
+			set[kind] = true
+		}
 	}
 	if importCapable {
 		set["IMPORTS"] = true

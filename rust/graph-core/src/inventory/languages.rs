@@ -125,7 +125,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".mm" => Some("Objective-C++"),
         ".scad" => Some("OpenSCAD"),
         ".php" => Some("PHP"),
-        ".pas" => Some("Pascal"),
+        ".pas" | ".dpr" | ".dpk" | ".lpr" | ".inc" | ".dfm" | ".lfm" => Some("Pascal"),
         ".patch" => Some("Patch"),
         ".pl" | ".pm" => Some("Perl"),
         ".p8" => Some("Pico-8"),
