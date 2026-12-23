@@ -401,7 +401,15 @@ pub fn resolve_masked(
             {
                 from.source_start_byte..from.source_end_byte
             } else {
-                let first = if f.language == "Python" && from.kind == "class" {
+                // Leave decorators visible to the file scan if syntax recovery
+                // could not build a separate class-body scan.
+                let first = if f.language == "Python"
+                    && from.kind == "class"
+                    && calls
+                        .py
+                        .as_ref()
+                        .is_some_and(|s| s.class_bodies.contains_key(&from.id))
+                {
                     from.start_line
                 } else {
                     from.relation_start()

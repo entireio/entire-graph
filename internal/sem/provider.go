@@ -1007,6 +1007,25 @@ func relationSupportByLanguage() map[string][]string {
 	for _, language := range specialFilenameLanguages() {
 		mergeLanguageSupport(support, language, languageSpec{language: language}, false)
 	}
+	// Rust recognizes additional nominal bases and embedded Go types.
+	// Advertise them only for the active engine. The shared support table
+	// also drives the Go resolver and must stay independent of this choice.
+	if engine, err := rustEnginePath(); err == nil && engine != "" {
+		for language, extra := range map[string][]string{
+			"Go":          {"EXTENDS", "INHERITS"},
+			"Julia":       {"EXTENDS", "INHERITS"},
+			"C++":         {"EXTENDS", "INHERITS", "OVERRIDES"},
+			"Objective-C": {"EXTENDS", "INHERITS", "IMPLEMENTS"},
+			"Dart":        {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			"Scala":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			"Swift":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+		} {
+			relations := append(support[language], extra...)
+			sort.Strings(relations)
+			support[language] = slices.Compact(relations)
+		}
+	}
 	return support
 }
 

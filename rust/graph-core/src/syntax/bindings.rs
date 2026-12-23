@@ -33,7 +33,11 @@ pub(super) fn binding(
         b"variable_declarator"
             if lang == Language::JavaScript as u32
                 && !ctx.local
-                && n.field(b"value").is_some_and(|v| v.ty() == b"object") =>
+                && (ctx.export_decl || n.parent().and_then(Node::parent).is_some_and(|p| p.ty() == b"program"))
+                && n.field(b"value").is_some_and(|v| v.ty() == b"object"
+                    // Shorthand methods already have stable names. Only create
+                    // a binding for otherwise unnamed callable properties.
+                    && v.children().iter().any(|p| p.ty() == b"pair" && p.function_value().is_some())) =>
         {
             let Some(name) = n.field(b"name").filter(|n| n.ty() == b"identifier") else {
                 return false;
@@ -46,8 +50,9 @@ pub(super) fn binding(
         b"pair" | b"shorthand_property_identifier"
             if lang == Language::JavaScript as u32
                 && !ctx.local
-                && ctx.scope.is_some()
-                && ctx.parent == b"object" =>
+                && ctx.scope.is_some_and(|owner| out.rows[owner].kind == Kind::Variable)
+                && ctx.parent == b"object"
+                && n.parent().and_then(Node::parent).is_some_and(|p| p.ty() == b"variable_declarator") =>
         {
             let key = n.field(b"key").unwrap_or(n);
             let name = match key.ty() {
@@ -62,12 +67,20 @@ pub(super) fn binding(
                 return false;
             }
             let callable = n.function_value().is_some();
+            // Bound field noise from mixed code/data tables. Always keep
+            // callable declarations, including those after the field budget.
+            const MEMBER_BUDGET: usize = 64;
+            if !callable && out.rows.len() - ctx.scope.unwrap() > MEMBER_BUDGET {
+                next.scope = None;
+                return true;
+            }
             let (kind, flag) = if callable {
                 (Kind::Method, METHOD_FIELD)
             } else {
                 (Kind::Field, 0)
             };
-            next.scope = Some(out.emit(n, kind, ctx.scope, name, flag));
+            let id = out.emit(n, kind, ctx.scope, name, flag);
+            next.scope = (callable || n.field(b"value").is_some_and(|v| v.ty() == b"object")).then_some(id);
             next.callable = callable;
             next.local = callable;
         }

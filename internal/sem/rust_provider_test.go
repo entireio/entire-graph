@@ -205,8 +205,8 @@ func snapshotParityStream(t *testing.T, repo string, opts ProviderSnapshotOption
 	return b.Bytes()
 }
 
-// The Rust engine adds nine package variables, their DEFINES edges, and
-// (full profile only) both inheritance edges for six embedded types. Check
+// The Rust engine adds package variables, their DEFINES edges, and
+// (full profile only) inheritance edges for embedded types. Check
 // every new record in order and leave all previously shared records intact.
 func assertRustMainDeclarations(t *testing.T, repo string, profile Profile) {
 	t.Helper()
@@ -225,10 +225,41 @@ func assertRustMainDeclarations(t *testing.T, repo string, profile Profile) {
 	}
 	extra = bytes.ReplaceAll(extra, []byte("<repo>:"), []byte(header.Key+":"))
 	extra = bytes.ReplaceAll(extra, []byte("\r\n"), []byte("\n"))
-	n, prev := 0, 0
+	pos := bytes.LastIndexByte(want[:len(want)-1], '\n') + 1
+	var summary SnapshotSummary
+	if err := json.Unmarshal(want[pos:], &summary); err != nil {
+		t.Fatal(err)
+	}
+	prev := 0
 	for line := range bytes.Lines(extra) {
-		if n >= 18 && profile != ProfileFull {
-			break
+		var record struct {
+			RecordType string `json:"record_type"`
+			Language   string `json:"language"`
+			Type       string `json:"type"`
+		}
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		switch record.RecordType {
+		case "symbol":
+			summary.Stats.Symbols++
+			lang := summary.Completeness.Languages[record.Language]
+			lang.Symbols++
+			summary.Completeness.Languages[record.Language] = lang
+		case "relation":
+			switch record.Type {
+			case "EXTENDS", "INHERITS":
+				if profile != ProfileFull {
+					continue
+				}
+			case "DEFINES":
+			default:
+				t.Fatalf("unexpected Rust declaration relation: %s", line)
+			}
+			summary.Stats.Relations++
+			summary.Completeness.Relations[record.Type]++
+		default:
+			t.Fatalf("unexpected Rust declaration record: %s", line)
 		}
 		offset := bytes.Index(got[prev:], line)
 		if offset < 0 {
@@ -236,25 +267,6 @@ func assertRustMainDeclarations(t *testing.T, repo string, profile Profile) {
 		}
 		prev += offset
 		got = append(got[:prev], got[prev+len(line):]...)
-		n++
-	}
-	if n != 18 && profile != ProfileFull || n != 30 && profile == ProfileFull {
-		t.Fatalf("unexpected declaration fixture size: %d", n)
-	}
-	pos := bytes.LastIndexByte(want[:len(want)-1], '\n') + 1
-	var summary SnapshotSummary
-	if err := json.Unmarshal(want[pos:], &summary); err != nil {
-		t.Fatal(err)
-	}
-	summary.Stats.Symbols += 9
-	summary.Stats.Relations += n - 9
-	lang := summary.Completeness.Languages["Go"]
-	lang.Symbols += 9
-	summary.Completeness.Languages["Go"] = lang
-	summary.Completeness.Relations["DEFINES"] += 9
-	if profile == ProfileFull {
-		summary.Completeness.Relations["EXTENDS"] += 6
-		summary.Completeness.Relations["INHERITS"] += 6
 	}
 	line, err := json.Marshal(summary)
 	if err != nil {

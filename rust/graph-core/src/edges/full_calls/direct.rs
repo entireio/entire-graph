@@ -141,6 +141,10 @@ impl Calls<'_> {
             );
         let eligible = |s: &&Symbol| {
             s.kind != "macro"
+                // C# constructor declarations share the type's name. A new
+                // expression targets the type even when it has overloads.
+                && !(s.language == "C#" && s.kind == "method"
+                    && s.qualified_name.rsplit_once('.').is_some_and(|(owner, name)| owner.rsplit('.').next() == Some(name)))
                 && (methods || s.kind != "method")
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))

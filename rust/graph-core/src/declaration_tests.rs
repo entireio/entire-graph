@@ -2,6 +2,12 @@
 use super::*;
 
 fn fixture(language: &str, path: &str, source: &str) -> Inventory {
+    let inv = parse_fixture(language, path, source);
+    assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+    inv
+}
+
+fn parse_fixture(language: &str, path: &str, source: &str) -> Inventory {
     let mut inv = Inventory {
         key: "repo".into(),
         full: true,
@@ -15,7 +21,6 @@ fn fixture(language: &str, path: &str, source: &str) -> Inventory {
         ..Default::default()
     };
     populate_with_options(&mut inv, 1, false);
-    assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
     inv
 }
 
@@ -210,6 +215,12 @@ fn vue_groups_keep_existing_method_names() {
         "JavaScript",
         "ordinary.js",
         "const actions = { save() {} };",
+        "method:save",
+    );
+    declarations(
+        "JavaScript",
+        "arrow.js",
+        "const actions = { save: () => {} };",
         "variable:actions method:actions.save",
     );
 }
@@ -218,4 +229,109 @@ fn vue_groups_keep_existing_method_names() {
 fn primary_constructor_does_not_call_itself() {
     let inv = fixture("Kotlin", "Worker.kt", "class Worker(x: Int) {}\n");
     assert!(relations(&inv, &["CALLS", "CONSTRUCTS"]).is_empty());
+}
+
+#[test]
+fn object_binding_is_limited_to_top_level_callable_tables() {
+    declarations("JavaScript", "buttons.jsx",
+        "const Menu = { Choice() {}, child: { Nested() {} } }; export const actions = { save() {} };",
+        "method:Choice method:Nested variable:actions method:save");
+    declarations("JavaScript", "locals.js",
+        "{ const local = { save: () => {} }; }\nconst labels = { locale: { text: 'hello' }, rows: [{ x: 1 }] };", "");
+    declarations("JavaScript", "registry.js",
+        "export const registry = { save: () => {}, data: { labels: { x: 1 }, arr: [{ z: 2 }] }, rows: [{ k: 0 }] };",
+        "variable:registry method:registry.save field:registry.data field:registry.rows");
+}
+
+#[test]
+fn large_config_does_not_expand_data_or_hide_late_methods() {
+    let data = (0..2000)
+        .map(|i| format!("k{i}: {{ rows: [{{x: 1}}] }},"))
+        .collect::<String>();
+    declarations(
+        "JavaScript",
+        "data.js",
+        &format!("const data = {{ {data} }};"),
+        "",
+    );
+    let inv = fixture(
+        "JavaScript",
+        "config.js",
+        &format!("const config = {{ {data} save: () => {{}} }};"),
+    );
+    let symbols = &inv.files[0].symbols;
+    assert_eq!(symbols.len(), 66);
+    assert!(symbols
+        .iter()
+        .any(|s| s.qualified_name == "config.save" && s.kind == "method"));
+    assert!(symbols
+        .iter()
+        .all(|s| s.qualified_name.matches('.').count() <= 1));
+}
+
+#[test]
+fn external_kotlin_and_swift_bases_use_declaration_syntax() {
+    let kinds = ["EXTENDS", "INHERITS", "IMPLEMENTS"];
+    let kotlin = fixture("Kotlin", "Types.kt",
+        "class Job : Runnable\nclass Task(val x: Int) : Base<Int>(x, x), Runnable\ninterface Composite : Runnable\n");
+    assert_eq!(
+        relations(&kotlin, &kinds),
+        [
+            "Composite:EXTENDS:external:type:Runnable",
+            "Composite:INHERITS:external:type:Runnable",
+            "Job:IMPLEMENTS:external:type:Runnable",
+            "Task:EXTENDS:external:type:Base",
+            "Task:IMPLEMENTS:external:type:Runnable",
+            "Task:INHERITS:external:type:Base",
+        ]
+    );
+    let swift = fixture("Swift", "Types.swift",
+        "struct Point: Equatable {}\nenum Tone: String, Codable { case high }\nclass Worker: NSObject, Runnable {}\n");
+    assert_eq!(
+        relations(&swift, &kinds),
+        [
+            "Point:IMPLEMENTS:external:type:Equatable",
+            "Tone:IMPLEMENTS:external:type:Codable",
+            "Tone:IMPLEMENTS:external:type:String",
+            "Worker:EXTENDS:external:type:NSObject",
+            "Worker:IMPLEMENTS:external:type:Runnable",
+            "Worker:INHERITS:external:type:NSObject",
+        ]
+    );
+}
+
+#[test]
+fn python_decorator_survives_unrecoverable_parse_error() {
+    let inv = parse_fixture("Python", "worker.py", "def register(): pass\n@register()\nclass Worker:\n    pass\n\ndef broken(:\n    return 1\n");
+    assert!(!inv.failures.is_empty());
+    assert!(inv.files[0].symbols.iter().any(|s| s.name == "Worker"));
+    assert_eq!(
+        relations(&inv, &["CALLS"]),
+        ["repo:file:worker.py:CALLS:register"]
+    );
+}
+
+#[test]
+fn new_call_targets_class_despite_constructor_overloads() {
+    let inv = fixture("C#", "Pool.cs", "class Pool {\n public Pool() {}\n public Pool(int size) {}\n}\nclass Worker {\n public Pool Start() { return new Pool(1); }\n}\n");
+    assert_eq!(
+        relations(&inv, &["CONSTRUCTS"]),
+        ["Worker.Start:CONSTRUCTS:Pool"]
+    );
+}
+
+#[test]
+fn swift_requirement_is_not_a_concrete_implementation() {
+    let source = "protocol Handler {\n    func run()\n}\nclass A: Handler {\n    func run() {}\n}\nclass Worker {\n    private var handler: Handler?\n    func start() { handler?.run() }\n}\n";
+    let inv = fixture("Swift", "Worker.swift", source);
+    assert_eq!(relations(&inv, &["CALLS"]), ["Worker.start:CALLS:A.run"]);
+    let inv = fixture(
+        "Swift",
+        "Worker.swift",
+        &format!("{source}class B: Handler {{\n    func run() {{}}\n}}\n"),
+    );
+    assert_eq!(
+        relations(&inv, &["CALLS"]),
+        ["Worker.start:CALLS:Handler.run"]
+    );
 }

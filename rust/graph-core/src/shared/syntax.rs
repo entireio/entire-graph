@@ -278,7 +278,14 @@ struct Context {
     top_export: bool,
 }
 
-fn visit(root: Node, src: &[u8], lang: u32, limit: u32, cancelled: &AtomicU32) -> Declarations {
+fn visit(
+    root: Node,
+    src: &[u8],
+    lang: u32,
+    _inline_vue: bool,
+    limit: u32,
+    cancelled: &AtomicU32,
+) -> Declarations {
     let mut out = Declarations::default();
     let mut stack = vec![(root, Context::default())];
     let js = lang != 0;
@@ -359,7 +366,8 @@ fn visit(root: Node, src: &[u8], lang: u32, limit: u32, cancelled: &AtomicU32) -
             }
         }
         #[cfg(feature = "standalone")]
-        if bindings::binding(n, src, lang, ctx, &mut out, &mut next) {
+        // The Vue pass supplies its own names and component ownership.
+        if !_inline_vue && bindings::binding(n, src, lang, ctx, &mut out, &mut next) {
             stack.extend(children.into_iter().rev().map(|c| (c, next)));
             continue;
         }
@@ -505,7 +513,7 @@ unsafe extern "C" fn rust_syntax_walk(
     } else {
         unsafe { std::slice::from_raw_parts(source, len) }
     };
-    let result = Box::new(visit(node, src, lang, limit, unsafe { &*cancelled }));
+    let result = Box::new(visit(node, src, lang, false, limit, unsafe { &*cancelled }));
     Output {
         rows: result.rows.as_ptr(),
         count: result.rows.len(),

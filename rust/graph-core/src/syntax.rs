@@ -621,7 +621,7 @@ fn parse_masked(
         }
         let out = match lang {
             Language::Go | Language::TypeScript | Language::JavaScript => {
-                visit(root, src, lang as u32, LIMIT, &AtomicU32::new(0))
+                visit(root, src, lang as u32, inline, LIMIT, &AtomicU32::new(0))
             }
             Language::Proto => proto::walk(root, src),
             Language::Hcl => hcl::walk(root, src),

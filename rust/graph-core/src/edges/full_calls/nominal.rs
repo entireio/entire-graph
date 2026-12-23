@@ -3,7 +3,7 @@
 //! arguments may themselves contain commas and colons.
 use super::*;
 
-fn header(text: &str) -> String {
+fn header(text: &str, preserve_calls: bool) -> String {
     let text = resolver::masked(text);
     let mut closers = Vec::new();
     let mut out = String::new();
@@ -11,6 +11,9 @@ fn header(text: &str) -> String {
         if closers.last() == Some(&ch) {
             closers.pop();
         } else if matches!(ch, '(' | '[' | '<') {
+            if preserve_calls && ch == '(' && closers.is_empty() {
+                out.push_str("()");
+            }
             closers.push(match ch {
                 '(' => ')',
                 '[' => ']',
@@ -41,7 +44,8 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
                 "class" | "struct" | "enum" | "protocol" | "interface"
             ) =>
         {
-            let sig = header(sig);
+            let kotlin = symbol.language == "Kotlin";
+            let sig = header(sig, kotlin);
             let decl = sig
                 .split(" where ")
                 .next()
@@ -51,16 +55,27 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
                 .unwrap();
             if let Some((_, tail)) = decl.split_once(':') {
                 for (pos, item) in tail.split(',').enumerate() {
-                    let name = item.split(" by ").next().unwrap();
-                    add(
-                        name,
-                        pos == 0 || matches!(symbol.kind.as_str(), "interface" | "protocol"),
-                    );
+                    let name = item.split(" by ").next().unwrap().trim();
+                    // External interfaces cannot be disambiguated by local lookup.
+                    // Kotlin calls a superclass constructor, while Swift only
+                    // allows classes to inherit from another class.
+                    if kotlin {
+                        let base = name.strip_suffix("()");
+                        add(
+                            base.unwrap_or(name),
+                            base.is_some() || symbol.kind == "interface",
+                        );
+                    } else {
+                        add(
+                            name,
+                            symbol.kind == "protocol" || (pos == 0 && symbol.kind == "class"),
+                        );
+                    }
                 }
             }
         }
         "Scala" => {
-            let sig = header(sig);
+            let sig = header(sig, false);
             if let Some((_, tail)) = sig.split_once(" extends ") {
                 for (pos, item) in tail.split(" with ").enumerate() {
                     add(item, pos == 0 || symbol.kind == "trait");
@@ -68,7 +83,7 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
             }
         }
         "Dart" => {
-            let sig = header(sig);
+            let sig = header(sig, false);
             for c in
                 re!(r"\b(extends|implements|with)\s+([\w.]+(?:\s*,\s*[\w.]+)*)").captures_iter(&sig)
             {
@@ -76,7 +91,7 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
             }
         }
         "C++" if matches!(symbol.kind.as_str(), "class" | "struct") => {
-            let sig = header(sig);
+            let sig = header(sig, false);
             if let Some(c) = re!(r"[^:]:([^:].*)$").captures(&sig) {
                 for item in c[1].split(',') {
                     if let Some(name) = item.split_whitespace().last() {
