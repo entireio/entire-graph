@@ -42,10 +42,9 @@ impl Scopes {
             super::Language::Python,
         );
         let root = unsafe { ts_tree_root_node(tree.0) };
-        if root.has_error() {
-            state.malformed = true;
-            return state;
-        }
+        // Retain receiver information from complete nodes in a partial
+        // tree. Import resolution still uses the malformed-file fallback.
+        state.malformed = root.has_error();
         let mut walker = Walker {
             source,
             symbols,
@@ -56,8 +55,6 @@ impl Scopes {
             nested_bodies: HashMap::new(),
         };
         walker.collect(root);
-        state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
-        state.attribute_calls = walker.attribute_calls();
         for &(frame, receiver, pos) in &walker.receivers {
             if let Some(ty) = walker.captured_type(frame, receiver, pos) {
                 state
@@ -67,6 +64,11 @@ impl Scopes {
                     .insert(receiver.to_owned(), ty.to_owned());
             }
         }
+        if state.malformed {
+            return state;
+        }
+        state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
+        state.attribute_calls = walker.attribute_calls();
         state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
         for (frame, name, pos) in &walker.calls {
             let (binding, generic) = walker.lookup(*frame, name, *pos);
@@ -206,21 +208,39 @@ impl<'a> Walker<'a> {
             };
         }
     }
-    // A closure can use an enclosing receiver only if a single constructor
-    // assignment is visible and no closer parameter or binding hides it.
+    // Parameters can be reassigned. Preserve a unique constructor type
+    // across repeated writes, but never guess between conflicting types.
     fn captured_type(&self, mut frame: usize, name: &str, pos: usize) -> Option<&'a str> {
+        let owner = self.frames[frame].owner;
         loop {
             let scope = &self.frames[frame];
             if scope.globals.contains(name) || scope.nonlocals.contains(name) {
                 return None;
             }
             if let Some(bindings) = scope.bindings.get(name) {
-                return match bindings.as_slice() {
-                    [(at, Binding::Instance(ty))] if *at <= pos && scope.kind == Kind::Function => {
-                        Some(ty)
+                if scope.kind != Kind::Function {
+                    return None;
+                }
+                let mut instance = None;
+                for &(at, binding) in bindings {
+                    if at == 0 || at == usize::MAX {
+                        continue;
                     }
-                    _ => None,
-                };
+                    if scope.owner == owner && at > pos {
+                        continue;
+                    }
+                    match binding {
+                        Binding::Instance(ty)
+                            if instance.is_none_or(|previous| previous == ty) && at <= pos =>
+                        {
+                            instance = Some(ty)
+                        }
+                        Binding::Instance(_) => return None,
+                        _ if instance.is_some() => return None,
+                        _ => {}
+                    }
+                }
+                return instance;
             }
             frame = scope.parent?;
         }
@@ -484,7 +504,7 @@ impl<'a> Walker<'a> {
 
     fn constructor(&self, value: Option<Node>) -> Option<Node> {
         value
-            .filter(|r| r.ty() == b"call")
+            .filter(|r| r.ty() == b"call" && !r.has_error())
             .and_then(|r| r.field(b"function"))
             .filter(|t| {
                 t.ty() == b"identifier"

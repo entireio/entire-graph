@@ -1,6 +1,15 @@
 use super::*;
 
 fn edges(full: bool, lang: &str, files: &[(&str, &str)]) -> Vec<(String, String)> {
+    edges_with_diagnostics(full, lang, files, &[])
+}
+
+fn edges_with_diagnostics(
+    full: bool,
+    lang: &str,
+    files: &[(&str, &str)],
+    expected: &[&str],
+) -> Vec<(String, String)> {
     let mut inv = Inventory {
         full,
         key: "local/unit".into(),
@@ -17,7 +26,15 @@ fn edges(full: bool, lang: &str, files: &[(&str, &str)]) -> Vec<(String, String)
         ..Default::default()
     };
     crate::populate_with_options(&mut inv, 1, false);
-    assert!(inv.failures.is_empty(), "{lang} {:?}", inv.failures);
+    assert_eq!(
+        inv.failures
+            .iter()
+            .map(|d| d.code.as_str())
+            .collect::<Vec<_>>(),
+        expected,
+        "{lang} {:?}",
+        inv.failures
+    );
     let relation = if lang == "TypeScript" {
         "IMPORTS"
     } else {
@@ -387,4 +404,49 @@ def normal():
             .any(|(from, to)| from.ends_with(":other") && to.ends_with(":Client.send")),
         "{rows:?}"
     );
+}
+
+#[test]
+fn python_complete_assignments_survive_partial_and_repeated_bindings() {
+    for suffix in ["", "broken = (\n"] {
+        let code = format!(
+            r#"class Client:
+    def send(self): pass
+def changed(client):
+    client = Client()
+    client.send()
+def repeated(flag):
+    if flag: client = Client(1)
+    else: client = Client(2)
+    client.send()
+def overwritten():
+    client = Client()
+    client = None
+    client.send()
+{suffix}"#
+        );
+        let rows = edges_with_diagnostics(
+            true,
+            "Python",
+            &[("client.py", &code)],
+            if suffix.is_empty() {
+                &[]
+            } else {
+                &["E_PARSE_ERROR"]
+            },
+        );
+        for name in [":changed", ":repeated"] {
+            assert!(
+                rows.iter()
+                    .any(|(from, to)| from.ends_with(name) && to.ends_with(":Client.send")),
+                "{suffix}: {rows:?}"
+            );
+        }
+        assert!(
+            !rows
+                .iter()
+                .any(|(from, to)| from.ends_with(":overwritten") && to.ends_with(":Client.send")),
+            "{rows:?}"
+        );
+    }
 }
