@@ -158,7 +158,12 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         .stack
         .last()
         .is_some_and(|&i| matches!(src.entities[i].kind.as_str(), "module" | "submodule"));
-    let decl = declaration(text, module_scope);
+    let submodule = re!(r"(?i)^submodule\s*\(\s*([a-z]\w*(?:\s*:\s*[a-z]\w*)?)\s*\)\s*([a-z]\w*)$")
+        .captures(text);
+    let decl = match &submodule {
+        Some(c) => Some(("submodule", &c[2])),
+        None => declaration(text, module_scope),
+    };
     // The PROGRAM statement is optional. A specification or executable
     // statement outside any unit begins an unnamed main program.
     if src.stack.is_empty() && matches!(decl, None | Some(("type" | "interface", _))) {
@@ -169,6 +174,13 @@ fn parse_statement(text: &str, line: usize, end: usize, src: &mut Source) {
         if src.stack.len() >= 16 {
             src.error.get_or_insert(line);
             return;
+        }
+        if let Some(c) = &submodule {
+            let host = c[1]
+                .split_whitespace()
+                .collect::<String>()
+                .to_ascii_lowercase();
+            src.refs.hosts.insert(src.entities.len(), host);
         }
         if kind == "interface" && name.contains('(') {
             // A dot in operator(.plus.) would split the qualified name.
@@ -326,11 +338,6 @@ fn section_selectors(text: &str) -> std::collections::HashSet<usize> {
 }
 
 fn declaration(text: &str, module_scope: bool) -> Option<(&'static str, &str)> {
-    if let Some(c) =
-        re!(r"(?i)^submodule\s*\(\s*[a-z]\w*(?:\s*:\s*[a-z]\w*)?\s*\)\s*([a-z]\w*)$").captures(text)
-    {
-        return Some(("submodule", c.get(1)?.as_str()));
-    }
     if let Some(c) = re!(r"(?i)^block\s*data(?:\s+([a-z]\w*))?$").captures(text) {
         return Some(("block_data", c.get(1).map_or("anonymous", |m| m.as_str())));
     }

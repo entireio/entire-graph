@@ -729,3 +729,100 @@ end",
         assert_eq!(call.to_id, inv.files[1].symbols[target].id);
     }
 }
+
+#[test]
+fn fortran_submodules_inherit_private_members_arrays_and_imports() {
+    let (inv, edges) = graph(&[
+        (
+            "Fortran",
+            "parent.f08",
+            "module ledger
+use api, only: send => transmit
+private
+integer :: amounts(4)
+interface
+    module subroutine post()
+    end subroutine
+end interface
+contains
+subroutine helper()
+end
+end module",
+        ),
+        (
+            "Fortran",
+            "child.f08",
+            "submodule (LEDGER) implementation
+contains
+module procedure post
+    call helper()
+end procedure
+subroutine audit()
+end
+end submodule",
+        ),
+        (
+            "Fortran",
+            "grandchild.f08",
+            "submodule (ledger : IMPLEMENTATION) nested
+contains
+subroutine report()
+    call audit()
+    call helper()
+    call send()
+    print *, amounts(1)
+    call outside()
+end
+end submodule",
+        ),
+        (
+            "Fortran",
+            "api.f08",
+            "module api
+contains
+subroutine transmit()
+end
+end module",
+        ),
+        (
+            "Fortran",
+            "others.f08",
+            "submodule (other) implementation
+contains
+subroutine audit()
+end
+end submodule
+subroutine helper()
+end
+function amounts(i)
+end
+subroutine outside()
+end",
+        ),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let calls: Vec<_> = edges.iter().filter(|e| e.kind == "CALLS").collect();
+    assert_eq!(calls.len(), 5, "{calls:?}");
+    for (edge, (file, symbol)) in calls.iter().zip([(0, 3), (1, 2), (0, 3), (3, 1), (4, 4)]) {
+        assert_eq!(edge.to_id, inv.files[file].symbols[symbol].id);
+    }
+}
+
+#[test]
+fn fortran_cyclic_submodule_hosts_do_not_resolve_an_external() {
+    let (_, edges) = graph(&[(
+        "Fortran",
+        "cycle.f08",
+        "submodule (root:y) x
+contains
+subroutine caller()
+    call helper()
+end
+end submodule
+submodule (root:x) y
+end submodule
+subroutine helper()
+end",
+    )]);
+    assert!(edges.is_empty(), "{edges:?}");
+}

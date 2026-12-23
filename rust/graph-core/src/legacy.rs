@@ -23,6 +23,8 @@ pub struct References {
     access: HashMap<usize, Access>,
     calls: Vec<Call>,
     parents: Vec<Option<usize>>,
+    // A separate submodule's host is named, not a same-file parent.
+    hosts: HashMap<usize, String>,
     arrays: HashMap<usize, HashSet<String>>,
 }
 

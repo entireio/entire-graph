@@ -56,15 +56,21 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                         }
                     }
                 }
-                ("Fortran", "module") => add(
-                    &mut modules,
-                    &s.name,
-                    Module {
+                ("Fortran", "module" | "submodule") => {
+                    let module = Module {
                         symbol: s,
                         refs,
                         owner: i,
-                    },
-                ),
+                    };
+                    if let Some(host) = refs.hosts.get(&i) {
+                        // A descendant names its parent as ancestor:parent.
+                        // Never expose a submodule as a standalone USE target.
+                        let ancestor = host.split_once(':').map_or(host.as_str(), |(a, _)| a);
+                        add(&mut modules, &format!("{ancestor}:{}", s.name), module);
+                    } else {
+                        add(&mut modules, &s.name, module);
+                    }
+                }
                 ("Fortran", "subroutine" | "function" | "interface") => {
                     // A generic interface may have the same name as one
                     // of its specifics. Bind calls to the generic. Continue
@@ -172,14 +178,15 @@ fn procedure<'a>(
     members: &Members<'a>,
 ) -> Option<&'a Symbol> {
     let callable = |target: &&Symbol| target.kind == call.kind || target.kind == "interface";
-    for i in ancestors(refs, call.owner) {
+    let mut lexical = ancestors(refs, call.owner).map(|i| (refs, i, f.symbols[i].id.as_str()));
+    let mut scope = lexical.next()?;
+    let mut hosts = HashSet::new();
+    loop {
+        let (refs, i, id) = scope;
         if refs.has_array(i, &call.name) {
             return None;
         }
-        if let Some(local) = members
-            .get(f.symbols[i].id.as_str())
-            .and_then(|m| m.get(&call.name))
-        {
+        if let Some(local) = members.get(id).and_then(|m| m.get(&call.name)) {
             return local.filter(callable);
         }
         // Follow USE-associated public names through any number of modules.
@@ -225,6 +232,19 @@ fn procedure<'a>(
         }
         if found.is_some() || explicit {
             return found;
+        }
+        if let Some(parent) = lexical.next() {
+            scope = parent;
+        } else if let Some(name) = refs.hosts.get(&i) {
+            // Host association includes private names and the host's USE
+            // bindings. Do not guess past ambiguous, missing or cyclic hosts.
+            if !hosts.insert(name) {
+                return None;
+            }
+            let host = (*modules.get(name)?)?;
+            scope = (host.refs, host.owner, host.symbol.id.as_str());
+        } else {
+            break;
         }
     }
     members.get("")?.get(&call.name)?.filter(callable)
