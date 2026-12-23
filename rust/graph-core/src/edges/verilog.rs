@@ -331,8 +331,32 @@ impl<'a> Index<'a> {
                 && (identifier(prev)
                     || prev.starts_with(|c: char| c.is_ascii_digit())
                     || prev == "*");
+            let named_block = before == ":" && matches!(word(i.wrapping_sub(4)), "begin" | "fork");
             let bare = next == ";"
-                && (timed || matches!(prev, ";" | "begin" | "initial" | "else" | ")" | "::" | "."));
+                && (timed
+                    || named_block
+                    || matches!(
+                        prev,
+                        ";" | "begin"
+                            | "initial"
+                            | "else"
+                            | ")"
+                            | "::"
+                            | "."
+                            | "always"
+                            | "always_comb"
+                            | "always_ff"
+                            | "always_latch"
+                            | "forever"
+                            | "fork"
+                            | "final"
+                            | "do"
+                            | "end"
+                            | "endcase"
+                            | "join"
+                            | "join_any"
+                            | "join_none"
+                    ));
             if !extends && next != "(" && !bare {
                 continue;
             }
@@ -368,7 +392,7 @@ impl<'a> Index<'a> {
             } else {
                 self.visible(matches(), file, &scopes, &owners, extends)
             };
-            if let Some(target) = target.filter(|s| s.id != owner.id) {
+            if let Some(target) = target.filter(|s| !extends || s.id != owner.id) {
                 if extends {
                     edge(
                         "EXTENDS",
@@ -417,9 +441,24 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
 mod tests {
     use super::*;
     #[test]
-    fn bare_task_after_timing_control() {
-        for control in ["#5", "#(5)", "#DELAY", "@changed", "@(posedge clock)", "@*"] {
-            let src = format!("module board; task tick; endtask initial {control} tick; endmodule");
+    fn bare_task_after_statement_or_timing_control() {
+        for control in [
+            "initial #5",
+            "initial #(5)",
+            "initial #DELAY",
+            "initial @changed",
+            "initial @(posedge clock)",
+            "initial @*",
+            "always",
+            "always_comb",
+            "always_latch",
+            "final",
+            "initial forever",
+            "initial fork",
+            "initial fork : group",
+        ] {
+            let close = if control.contains("fork") { "join" } else { "" };
+            let src = format!("module board; task tick; endtask {control} tick; {close} endmodule");
             let mut inv = Inventory {
                 key: "fixture".into(),
                 full: true,
@@ -447,6 +486,39 @@ mod tests {
                 "{control}"
             );
         }
+    }
+
+    #[test]
+    fn recursive_calls_are_not_declaration_headers() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: "defs.sv".into(),
+                id: "defs.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"module m;
+                    function automatic int fact(int n);
+                        return n > 1 ? n * fact(n-1) : 1;
+                    endfunction
+                    task automatic visit; if (more) visit; endtask
+                    task automatic other(); other(); endtask
+                    task idle(); endtask
+                endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                assert_eq!(r.from_id, r.to_id);
+                calls.push(r.evidence[0].start_line);
+            }
+        });
+        assert_eq!(calls, [3, 5, 6]);
     }
 
     #[test]
