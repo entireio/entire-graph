@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "8a2d2f1ae0f0",
+  "strategy": "manual-commit",
+  "branch": "codex/3451-diff-positional-revs",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/diff_positional_test.go",
+    "internal/cli/root.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/8a/2d2f1ae0f0/0/metadata.json",
+      "transcript": "/8a/2d2f1ae0f0/0/full.jsonl",
+      "compact_transcript": "/8a/2d2f1ae0f0/0/transcript.jsonl",
+      "content_hash": "/8a/2d2f1ae0f0/0/content_hash.txt",
+      "prompt": "/8a/2d2f1ae0f0/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 31418,
+    "cache_read_tokens": 3805033,
+    "output_tokens": 9952,
+    "api_call_count": 28
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 6,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "d7e6fa0b5ad1e5dc6583cd62cfcd5550981c0266"
+  ]
+}
