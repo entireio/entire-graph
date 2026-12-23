@@ -182,7 +182,11 @@ impl<'a> Calls<'a> {
                 _ => None,
             };
         }
-        let name = binding.js_member.as_deref().unwrap_or(receiver);
+        let name = binding
+            .js_export_key
+            .as_deref()
+            .or(binding.js_member.as_deref())
+            .unwrap_or(receiver);
         let mut declarations = idx
             .declared
             .js_instances
@@ -214,16 +218,102 @@ impl<'a> Calls<'a> {
         }
     }
 
-    // Rust allows an associated function called new to return any type.
-    // Resolve the signature on the actual impl, not every new in the file.
-    fn rust_new(&self, idx: &Index<'_>, owner: &'a Symbol) -> Option<&'a Symbol> {
-        let (ctor, _) = idx.lookup(&owner.id, "new")?;
+    // An associated function, including new, can return any type.
+    // Look up its signature on the actual impl.
+    fn rust_factory(&self, idx: &Index<'_>, owner: &'a Symbol, method: &str) -> Option<&'a Symbol> {
+        let (ctor, _) = idx.lookup(&owner.id, method)?;
         let result = ctor.signature.split_once("->")?.1.trim();
         let ty = re!(r"^(?:\w+::)*(\w+)(?:<.*>)?(?:\s+where\s+.*)?$").captures(result)?;
         if &ty[1] == "Self" {
             Some(owner)
         } else {
             self.nearest(idx, &ty[1], None)
+        }
+    }
+
+    // A let binding becomes visible only after its initializer. Delimiters
+    // inside a struct literal or a call must not end the surrounding scope.
+    fn rust_locals(&self, idx: &Index<'_>, from: &Symbol, block: &str, vars: &mut Variables) {
+        if !block.contains("let") {
+            return;
+        }
+        #[derive(Default)]
+        struct Scope<'s> {
+            pending: Option<(&'s str, String, Source)>,
+            active: Vec<(&'s str, usize)>,
+        }
+        let mut scopes = vec![Scope::default()];
+        let mut tracked = HashSet::new();
+        let ctor =
+            re!(r"^((?:\w+\s*::\s*)*)([A-Z]\w*)\s*(?:::\s*(\w+)(?:\s*::\s*<[^>\n]*>)?\s*\(|\{)");
+        let returns = idx.returns.get(from.file_path.as_str());
+        for c in
+            re!(r"\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;{}]+)?=\s*|[;{}()\[\]]").captures_iter(block)
+        {
+            let token = c.get(0).unwrap();
+            if let Some(name) = c.get(1) {
+                let name = name.as_str();
+                let mut ty = String::new();
+                let mut source = Source::Local;
+                let value = &block[token.end()..];
+                if let Some(init) = ctor.captures(value) {
+                    tracked.insert(name);
+                    if let Some(method) = init.get(3) {
+                        if let Some(ret) = self
+                            .nearest(idx, &init[2], None)
+                            .and_then(|t| self.rust_factory(idx, t, method.as_str()))
+                        {
+                            ty = ret.name.clone();
+                            source = Source::Factory;
+                        } else {
+                            // Preserve the existing owner fallback when
+                            // the factory signature is unavailable.
+                            ty = init[2].to_owned();
+                        }
+                    } else if !rust_variant_prefix(&init[1]) {
+                        ty = init[2].to_owned();
+                    }
+                } else if let Some(ret) = returns.and_then(|types| {
+                    let factory = re!(r"^([a-z_]\w*)\s*\(").captures(value)?;
+                    types.get(&factory[1])?.first()
+                }) {
+                    tracked.insert(name);
+                    ty = ret.clone();
+                    source = Source::Factory;
+                }
+                scopes.last_mut().unwrap().pending = Some((name, ty, source));
+            } else if matches!(token.as_str(), "{" | "(" | "[") {
+                scopes.push(Scope::default());
+            } else if token.as_str() == ";" {
+                let scope = scopes.last_mut().unwrap();
+                if let Some((name, ty, source)) = scope.pending.take() {
+                    let entries = vars.shadows.entry(name.to_owned()).or_default();
+                    scope.active.push((name, entries.len()));
+                    entries.push(variables::Shadow {
+                        range: token.end()..block.len(),
+                        ty,
+                        source,
+                    });
+                }
+            } else if scopes.len() > 1 {
+                for (name, index) in scopes.pop().unwrap().active {
+                    vars.shadows.get_mut(name).unwrap()[index].range.end = token.start();
+                }
+            }
+        }
+        // Other kinds of assignments keep their existing inference. Restore
+        // parameters hidden by the file-wide assignment scan outside a let.
+        vars.shadows
+            .retain(|name, _| tracked.contains(name.as_str()));
+        if !tracked.is_empty() {
+            let mut parameters = variables::Types::new();
+            variables::parameter_types(&from.signature, &mut parameters);
+            for name in tracked {
+                vars.methods.remove(name);
+                if let Some(param) = parameters.remove(name) {
+                    vars.methods.insert(name.to_owned(), param);
+                }
+            }
         }
     }
 
@@ -266,28 +356,7 @@ impl<'a> Calls<'a> {
         };
         if matches!(lang, "Java" | "C++" | "Rust") {
             if lang == "Rust" {
-                // Process struct literals and factories together so a
-                // later shadowing declaration wins in either order.
-                for c in re!(
-                    r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*((?:\w+\s*::\s*)*)([A-Z]\w*)\s*(?:(::new)\s*\(|\{)"
-                )
-                .captures_iter(block)
-                {
-                    if c.get(4).is_none() {
-                        if rust_variant_prefix(&c[2]) {
-                            vars.methods.remove(&c[1]);
-                            continue;
-                        }
-                        vars.methods
-                            .insert(c[1].into(), (c[3].into(), Source::Local));
-                    } else if let Some(ty) = self
-                        .nearest(idx, &c[3], None)
-                        .and_then(|t| self.rust_new(idx, t))
-                    {
-                        vars.methods
-                            .insert(c[1].into(), (ty.name.clone(), Source::Factory));
-                    }
-                }
+                self.rust_locals(idx, from, block, vars);
             } else {
                 for field in idx.fields.get(owner).into_iter().flat_map(|f| f.values()) {
                     if let Some(ty) = extensions::field_type(field) {
@@ -310,6 +379,7 @@ impl<'a> Calls<'a> {
                 } else {
                     let ty = vars
                         .shadow_at(&c[1], c.get(1).unwrap().start())
+                        .map(|p| p.0)
                         .or_else(|| vars.methods.get(&c[1]).map(|p| p.0.as_str()))
                         .unwrap_or(&c[1]);
                     let Some(parent) = self.nearest(idx, ty, None) else {
@@ -353,7 +423,7 @@ impl<'a> Calls<'a> {
                         continue;
                     };
                     let ty = if lang == "Rust" && !literal {
-                        let Some(ret) = self.rust_new(idx, ty) else {
+                        let Some(ret) = self.rust_factory(idx, ty, "new") else {
                             continue;
                         };
                         ret

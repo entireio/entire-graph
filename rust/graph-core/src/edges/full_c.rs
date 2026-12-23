@@ -1,5 +1,6 @@
 //! Full-profile C and C++ call and construction resolution. Preserve declaration
 //! order in overload sets, and do not allocate a Vec for every global name.
+use super::full_calls::variables::{Shadow, Shadows};
 use super::{is_type, resolved_call, resolver};
 use crate::model::*;
 use std::collections::{HashMap, HashSet};
@@ -335,8 +336,6 @@ impl<'a> Index<'a> {
 // C++ default construction, direct initializers and pointer declarations put
 // the useful type on the left. The generic assignment scanner sees only the
 // right-hand side. Work on already-masked text so comments cannot add types.
-pub(super) type Shadows = HashMap<String, Vec<(std::ops::Range<usize>, String)>>;
-
 pub(super) fn cpp_locals(
     block: &str,
     methods: &mut super::full_calls::variables::Types,
@@ -358,7 +357,7 @@ pub(super) fn cpp_locals(
                 b'{' => scopes.push(Vec::new()),
                 b'}' => {
                     for (name, index) in scopes.pop().unwrap_or_default() {
-                        shadows.get_mut(name).unwrap()[index].0.end = cursor + i;
+                        shadows.get_mut(name).unwrap()[index].range.end = cursor + i;
                     }
                 }
                 _ => {}
@@ -381,7 +380,11 @@ pub(super) fn cpp_locals(
             if let Some(scope) = scopes.last_mut() {
                 scope.push((name, entries.len()));
             }
-            entries.push((pos..block.len(), ty.to_owned()));
+            entries.push(Shadow {
+                range: pos..block.len(),
+                ty: ty.to_owned(),
+                source: Source::Local,
+            });
             continue;
         }
         let value = declared.entry(name).or_insert(Some(ty));

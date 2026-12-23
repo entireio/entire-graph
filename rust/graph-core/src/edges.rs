@@ -174,13 +174,14 @@ pub fn resolve_masked(
     });
     let c = inv.full.then(|| full_c::Index::new(inv));
     let mut failures = Vec::new();
-    use crate::syntax::js_scopes::Scan;
+    use crate::syntax::js_scopes::{Scan, ScopeRequest};
     // Reopened namespaces need a workspace-wide index before the first
     // file emits calls. Keep their imports until that file's turn so its
     // namespace and store bindings share one scope walk, even on timeout.
     let mut prepare = |f: &File,
                        source: &str,
                        namespace: bool,
+                       instances: bool,
                        refs: Option<&mut crate::syntax::js_scopes::VueScript>,
                        output: &mut dyn FnMut(Relation)| {
         let bindings = imports::scan(f, source, &modules, output);
@@ -206,7 +207,12 @@ pub fn resolve_masked(
             let track = (!stores.factories.is_empty()).then_some(&mut stores);
             Scan::new(
                 f,
-                &collisions,
+                ScopeRequest {
+                    collisions: &collisions,
+                    receivers: instances
+                        || (inv.full && f.language == "JavaScript" && !collisions.is_empty()),
+                    instances,
+                },
                 inv.scope_timeout.as_ref(),
                 &mut failures,
                 track,
@@ -221,11 +227,14 @@ pub fn resolve_masked(
     let mut js_scans = js_calls::Scans::new();
     let mut prepared = HashMap::new();
     for f in &inv.files {
-        if f.skip
-            || !(inv.full && Scan::needs_instances(f)
-                || Scan::needs_namespace(f)
-                || Scan::is_jsx(f)
-                || vue_scripts.contains_key(f.path.as_str()))
+        if f.skip {
+            continue;
+        }
+        let instances = inv.full && Scan::needs_instances(f);
+        if !(instances
+            || Scan::needs_namespace(f)
+            || Scan::is_jsx(f)
+            || vue_scripts.contains_key(f.path.as_str()))
         {
             continue;
         }
@@ -234,6 +243,7 @@ pub fn resolve_masked(
             f,
             &String::from_utf8_lossy(&f.content),
             true,
+            instances,
             vue_scripts.get_mut(f.path.as_str()),
             &mut |r| imports.push(r),
         );
@@ -302,7 +312,7 @@ pub fn resolve_masked(
                 imports.into_iter().for_each(&mut *emit);
                 (bindings, stores, tests)
             } else {
-                let (bindings, stores, tests, scan) = prepare(f, &source, false, None, emit);
+                let (bindings, stores, tests, scan) = prepare(f, &source, false, false, None, emit);
                 if let Some(scan) = scan {
                     js_scans.insert(f.path.as_str(), scan);
                 }

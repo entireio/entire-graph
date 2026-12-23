@@ -874,3 +874,117 @@ void second(Job* job) { job->worker.hit(); { Other job; job.worker.done(); } }
         ],
     );
 }
+
+#[test]
+fn javascript_exports_instances_through_local_clauses() {
+    check(
+        "JavaScript",
+        &[
+            ("worker.js", "export class Worker { hit(){} }"),
+            (
+                "api.js",
+                r#"import {Worker} from './worker';
+const client = new Worker();
+const renamed = new Worker();
+const privateOnly = new Worker();
+export { client };
+export { renamed as api };
+export { privateOnly as ignored } from './missing';
+"#,
+            ),
+            ("bridge.js", "export { api as forwarded } from './api';"),
+            (
+                "use.js",
+                r#"import {client, api as selected, ignored} from './api';
+import {forwarded} from './bridge';
+function plain(){client.hit();}
+function alias(){selected.hit();}
+function viaBridge(){forwarded.hit();}
+function unrelated_unknown(){ignored.hit();}
+"#,
+            ),
+        ],
+        &[
+            ("plain", "Worker.hit"),
+            ("alias", "Worker.hit"),
+            ("viaBridge", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn commonjs_namespace_does_not_use_the_same_named_instance() {
+    let files = [
+        (
+            "api.js",
+            r#"
+class Client { call(){} }
+function call(){}
+const api = new Client();
+module.exports = {api, call};
+"#,
+        ),
+        (
+            "use.js",
+            r#"
+const api = require('./api');
+const {api: selected} = require('./api');
+const direct = require('./api').api;
+function run(){ api.call(); }
+function alias(){ selected.call(); }
+function member(){ direct.call(); }
+"#,
+        ),
+    ];
+    check_resolution("JavaScript", &files, &[("run", "call")], "import_resolved");
+    check(
+        "JavaScript",
+        &files,
+        &[("alias", "Client.call"), ("member", "Client.call")],
+    );
+}
+
+#[test]
+fn rust_receiver_binding_is_selected_at_the_call_site() {
+    check(
+        "Rust",
+        &[(
+            "example.rs",
+            r#"
+struct Worker {}
+impl Worker { fn hit(&self){} fn done(&self){} fn new() -> Self { Self {} } }
+struct Wrong {}
+impl Wrong { fn hit(&self){} fn done(&self){} }
+fn run(){ let x = Worker {}; x.hit(); let x = Wrong {}; x.done(); }
+fn nested(){ let x = Worker::new(); { let x = Wrong {}; x.hit(); } x.done(); }
+fn method(){ let x = Wrong {}; { let x = Worker::new(); x.done(); } x.hit(); }
+fn parameter(x: Worker){ { let x = Wrong {}; x.hit(); } x.done(); }
+struct Embedded {value: ()}
+impl Embedded { fn done(&self){} }
+fn initializer(){ let x = Worker {}; let x = Embedded { value: x.hit() }; x.done(); }
+fn blocked_unknown(){ let x = Worker {}; { let x = unresolved(); x.hit(); } x.done(); }
+impl Worker { fn make() -> Self { Self {} } }
+fn make_worker() -> Worker { Worker {} }
+fn associated(){ let x = Worker::make(); x.hit(); let x = Wrong {}; x.done(); }
+fn factory(){ let x = make_worker(); x.hit(); let x = Wrong {}; x.done(); }
+"#,
+        )],
+        &[
+            ("run", "Worker.hit"),
+            ("run", "Wrong.done"),
+            ("nested", "Wrong.hit"),
+            ("nested", "Worker.done"),
+            ("method", "Worker.done"),
+            ("method", "Wrong.hit"),
+            ("parameter", "Wrong.hit"),
+            ("parameter", "Worker.done"),
+            ("initializer", "Worker.hit"),
+            ("initializer", "Embedded.done"),
+            ("blocked_unknown", "Worker.done"),
+            ("associated", "Worker.hit"),
+            ("associated", "Wrong.done"),
+            ("factory", "Worker.hit"),
+            ("factory", "Wrong.done"),
+        ],
+    );
+}

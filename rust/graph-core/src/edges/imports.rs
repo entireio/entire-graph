@@ -7,6 +7,8 @@ pub struct Binding<'a> {
     pub(super) raw: Vec<String>,
     pub(super) js_member: Option<String>,
     pub(super) js_authored_member: Option<String>,
+    // Public key in the final module before resolving its local alias.
+    pub(super) js_export_key: Option<String>,
     // A named re-export forwards this binding. Its private declarations
     // cannot supply the final member name, even when the spelling is unchanged.
     js_forwarders: Vec<&'a str>,
@@ -273,12 +275,15 @@ pub(super) fn follow_js_member<'a>(
     member: &mut Option<String>,
     resolved: &mut HashSet<&'a str>,
     forwarders: &mut Vec<&'a str>,
-) -> usize {
+) -> (usize, Option<String>) {
     for _ in 0..8 {
         let current = member.as_deref().unwrap_or(local);
         let Some((next, original)) = modules.named_export(target, current) else {
             if let Some(origin) = modules.local_export(target, current) {
-                *member = Some(origin.to_owned());
+                let exported = member
+                    .replace(origin.to_owned())
+                    .unwrap_or_else(|| local.to_owned());
+                return (target, Some(exported));
             }
             break;
         };
@@ -290,7 +295,7 @@ pub(super) fn follow_js_member<'a>(
         resolved.insert(modules.path(target));
         target = next;
     }
-    target
+    (target, None)
 }
 
 pub fn scan<'a>(
@@ -330,14 +335,16 @@ fn scan_with_options<'a>(
             binding.js_non_default |= non_default;
             if let Some((i, ..)) = modules.resolve(&f.path, spec) {
                 let target = if js(&f.language) {
-                    follow_js_member(
+                    let (target, key) = follow_js_member(
                         modules,
                         i,
                         local,
                         &mut binding.js_member,
                         &mut binding.resolved,
                         &mut binding.js_forwarders,
-                    )
+                    );
+                    binding.js_export_key = key;
+                    target
                 } else {
                     i
                 };
@@ -458,6 +465,34 @@ fn scan_with_options<'a>(
                     }
                 }
             }
+            // An immediate property selects a named export. Chained calls
+            // or accesses no longer bind the exported value itself.
+            fn loader_member<'s>(
+                item: &'s str,
+                module_tail: Option<&'s str>,
+                namespaces: &mut Vec<&'s str>,
+            ) -> (&'s str, Option<&'s str>, bool) {
+                let (member, local) = names(item);
+                if let Some(tail) = module_tail {
+                    if let Some(selected) = re!(r"^\s*\.\s*([A-Za-z_$][\w$]*)[ \t]*(?:[;,\r\n]|$)")
+                        .captures(tail)
+                        .and_then(|c| c.get(1))
+                    {
+                        return (
+                            local,
+                            Some(selected.as_str()),
+                            selected.as_str() != "default",
+                        );
+                    }
+                    namespaces.push(local);
+                    return (local, None, true);
+                }
+                (
+                    local,
+                    (local != member).then_some(member),
+                    member != "default",
+                )
+            }
             let mut namespaces = Vec::new();
             // Dynamic imports may use multiline strings, constants, templates
             // and concatenation. Ignore methods named "import" or "require".
@@ -489,11 +524,9 @@ fn scan_with_options<'a>(
                             let line = prefix.rsplit([';', '\n']).next().unwrap();
                             if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
                                 for item in c.get(1).or_else(|| c.get(2)).unwrap().as_str().split(',') {
-                                    let (member, local) = names(item);
-                                    if c.get(2).is_some() && call.as_str().starts_with("import") {
-                                        namespaces.push(local);
-                                    }
-                                    bind_member(local, value.trim(), None, c.get(1).is_some() && member != "default");
+                                    let tail = c.get(2).map(|_| &rest[end + 1..]);
+                                    let (local, selected, named) = loader_member(item, tail, &mut namespaces);
+                                    bind_member(local, value.trim(), selected, named);
                                 }
                             }
                         }
@@ -511,22 +544,16 @@ fn scan_with_options<'a>(
                     r#"\b(?:const|let|var)\s+(?P<namespace>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
                 re!(
-                    r#"\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                    r#"\b(?:const|let|var)\s+(?P<namespace>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
             ] {
                 for c in re.captures_iter(content) {
-                    if let Some(namespace) = c.name("namespace") {
-                        namespaces.push(namespace.as_str());
-                    }
-                    for item in c[1].split(',') {
-                        let (member, local) = names(item);
-                        bind_member(
-                            local,
-                            &c[2],
-                            None,
-                            c.name("namespace").is_some()
-                                || c.name("members").is_some() && member != "default",
-                        );
+                    let tail = c
+                        .name("namespace")
+                        .map(|_| &content[c.get(0).unwrap().end()..]);
+                    for item in c.get(1).unwrap().as_str().split(',') {
+                        let (local, selected, named) = loader_member(item, tail, &mut namespaces);
+                        bind_member(local, &c[2], selected, named);
                     }
                 }
             }

@@ -105,19 +105,26 @@ pub(in crate::edges) fn parameter_types(signature: &str, types: &mut Types) {
     }
 }
 
+pub(in crate::edges) struct Shadow {
+    pub range: std::ops::Range<usize>,
+    pub ty: String,
+    pub source: Source,
+}
+pub(in crate::edges) type Shadows = HashMap<String, Vec<Shadow>>;
+
 pub(super) struct Variables {
     pub fields: Types,
     pub methods: Types,
-    pub shadows: super::super::full_c::Shadows,
+    pub shadows: Shadows,
 }
 impl Variables {
-    pub(super) fn shadow_at(&self, name: &str, pos: usize) -> Option<&str> {
+    pub(super) fn shadow_at(&self, name: &str, pos: usize) -> Option<(&str, Source)> {
         self.shadows
             .get(name)?
             .iter()
             .rev()
-            .find(|(range, _)| range.contains(&pos))
-            .map(|(_, ty)| ty.as_str())
+            .find(|s| s.range.contains(&pos))
+            .map(|s| (s.ty.as_str(), s.source))
     }
 
     pub(super) fn infer(index: &Index<'_>, from: &Symbol, block: &str) -> Self {

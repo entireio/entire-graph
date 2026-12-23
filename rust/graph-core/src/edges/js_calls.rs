@@ -277,7 +277,11 @@ mod tests {
         let scan = |bindings: &imports::Bindings| {
             Scan::new(
                 &file,
-                &collisions(&file, bindings),
+                crate::syntax::js_scopes::ScopeRequest {
+                    collisions: &collisions(&file, bindings),
+                    receivers: false,
+                    instances: false,
+                },
                 None,
                 &mut Vec::new(),
                 None,

@@ -441,7 +441,6 @@ impl<'a> Calls<'a> {
             } else if let Some((ty, source)) = call
                 .arg_open
                 .and_then(|pos| vars.shadow_at(name, pos))
-                .map(|ty| (ty, Source::Local))
                 .or_else(|| variable(name))
             {
                 let Some(owner) = self.nearest(idx, ty, Some(call.method)) else {

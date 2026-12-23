@@ -348,6 +348,24 @@ impl ScopedUse {
     }
 }
 
+// Fast scans still resolve bare import collisions, but only the full
+// receiver pass consumes writes, nested shadows and exported instances.
+#[derive(Clone, Copy)]
+pub(crate) struct ScopeRequest<'a> {
+    pub collisions: &'a HashSet<&'a str>,
+    pub receivers: bool,
+    pub instances: bool,
+}
+impl<'a> ScopeRequest<'a> {
+    fn bare(collisions: &'a HashSet<&'a str>) -> Self {
+        Self {
+            collisions,
+            receivers: false,
+            instances: false,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Scan {
     pub(crate) renders: Vec<Render>,
@@ -770,8 +788,15 @@ impl<'a> InlineBindings<'a> {
         let mut parser = Parser::new(unsafe { tree_sitter_typescript() });
         let tree = parser.parse(&super::mask::typescript(src, false))?;
         let root = unsafe { ts_tree_root_node(tree.0) };
-        let mut scopes =
-            LexicalScopes::collect::<INLINE>(root, src, None, None, None, false, &HashSet::new());
+        let mut scopes = LexicalScopes::collect::<INLINE>(
+            root,
+            src,
+            None,
+            None,
+            None,
+            false,
+            ScopeRequest::bare(&HashSet::new()),
+        );
         if scopes.truncated {
             return None;
         }
@@ -829,8 +854,9 @@ impl<'a> LexicalScopes<'a> {
         ref_scope: Option<Span>,
         mut specs: Option<&mut specs::Specs>,
         jsx: bool,
-        collisions: &HashSet<&str>,
+        request: ScopeRequest<'_>,
     ) -> Self {
+        let collisions = request.collisions;
         let scope = Span(-1, src.len());
         let mut stack = vec![(
             root,
@@ -860,8 +886,10 @@ impl<'a> LexicalScopes<'a> {
                 truncated = true;
                 continue;
             }
-            if let Some(target) = write_target(n) {
-                bindings(src, Some(target), Span::new(target), &mut writes);
+            if request.receivers {
+                if let Some(target) = write_target(n) {
+                    bindings(src, Some(target), Span::new(target), &mut writes);
+                }
             }
             if let Some(stores) = stores.as_deref_mut() {
                 stores.visit(n, parent, src);
@@ -1025,13 +1053,20 @@ impl<'a> LexicalScopes<'a> {
 
 impl Scan {
     pub(crate) fn needs_instances(file: &File) -> bool {
-        matches!(file.language.as_str(), "JavaScript" | "TypeScript")
-            && (file.symbols.iter().any(|s| {
-                s.kind == "variable" && s.container_id.is_empty() && s.signature.contains("new")
-            }) || {
-                let source = String::from_utf8_lossy(&file.content);
-                source.contains("module.exports") && source.contains("new")
-            })
+        if !matches!(file.language.as_str(), "JavaScript" | "TypeScript") {
+            return false;
+        }
+        // Local export clauses and CommonJS objects may have no exported
+        // variable symbol. Test the raw bytes without decoding the file.
+        static NEW: std::sync::LazyLock<regex::bytes::Regex> =
+            std::sync::LazyLock::new(|| regex::bytes::Regex::new(r"(?-u:\bnew\b)").unwrap());
+        static EXPORT: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+            regex::bytes::Regex::new(
+                r"(?-u:\bexport(?:\s*\{|\s+default\b|\s+const\b|\s*/)|\bmodule\.exports\b)",
+            )
+            .unwrap()
+        });
+        NEW.is_match(&file.content) && EXPORT.is_match(&file.content)
     }
 
     pub(crate) fn shadows_receiver(&self, name: &str, at: usize) -> bool {
@@ -1049,10 +1084,41 @@ impl Scan {
         let mut common = HashMap::new();
         for stmt in root.children() {
             let export = stmt.ty() == b"export_statement";
-            let decl = stmt
-                .field(b"declaration")
-                .filter(|_| export)
-                .unwrap_or(stmt);
+            let decl = if !export {
+                stmt
+            } else if let Some(decl) = stmt.field(b"declaration") {
+                decl
+            } else {
+                // A re-export with a source refers to a different module,
+                // even when this file defines the same local spelling.
+                if stmt.field(b"source").is_some() || text(src, stmt).starts_with("export type ") {
+                    continue;
+                }
+                if let Some(id) = stmt.field(b"value").filter(|n| n.ty() == b"identifier") {
+                    exported.insert("default", text(src, id));
+                }
+                for clause in stmt
+                    .children()
+                    .into_iter()
+                    .filter(|n| n.ty() == b"export_clause")
+                {
+                    for item in clause.children() {
+                        let Some(local) = item.field(b"name").filter(|n| n.ty() == b"identifier")
+                        else {
+                            continue;
+                        };
+                        if src[item.start()..local.start()]
+                            .trim_ascii()
+                            .starts_with(b"type")
+                        {
+                            continue;
+                        }
+                        let public = item.field(b"alias").unwrap_or(local);
+                        exported.insert(text(src, public), text(src, local));
+                    }
+                }
+                continue;
+            };
             if decl.ty() == b"lexical_declaration" && text(src, decl).starts_with("const") {
                 for item in decl.children() {
                     let Some(id) = item.field(b"name").filter(|n| n.ty() == b"identifier") else {
@@ -1166,7 +1232,7 @@ impl Scan {
 
     pub(crate) fn new(
         file: &File,
-        collisions: &HashSet<&str>,
+        request: ScopeRequest<'_>,
         budget: Option<&(u64, String)>,
         failures: &mut Vec<crate::model::Diagnostic>,
         mut stores: Option<&mut stores::Stores>,
@@ -1244,11 +1310,15 @@ impl Scan {
             ref_scope,
             specs.as_deref_mut(),
             jsx,
-            collisions,
+            request,
         );
         let mut result = Self::default();
-        let instances = Self::needs_instances(file);
-        if file.language == "JavaScript" || instances {
+        let ScopeRequest {
+            receivers,
+            instances,
+            collisions,
+        } = request;
+        if receivers {
             // A module-level require itself binds the import. Only inner
             // declarations hide it. Record writes after collecting shadows.
             let locals = hidden.iter().map(|&(name, scope, _)| (name, scope)).chain(
@@ -1281,7 +1351,7 @@ impl Scan {
             }
         }
         if bare.is_empty()
-            && (file.language != "JavaScript" || collisions.is_empty())
+            && (!receivers || collisions.is_empty())
             && result.shadows.is_empty()
             && result.instances.is_empty()
             && namespaces.is_empty()
@@ -1601,6 +1671,31 @@ impl Scan {
 mod tests {
     use super::*;
     #[test]
+    fn non_full_scans_skip_instances_and_receiver_shadows() {
+        let file = File {
+            path: "api.js".into(),
+            id: "api".into(),
+            language: "JavaScript".into(),
+            content: b"export const client = new Worker(); function f(){ let Worker; Worker(); }"
+                .to_vec(),
+            ..Default::default()
+        };
+        assert!(Scan::needs_instances(&file));
+        let collisions = HashSet::from(["Worker"]);
+        let run =
+            |request| Scan::new(&file, request, None, &mut Vec::new(), None, None, None).unwrap();
+        let fast = run(ScopeRequest::bare(&collisions));
+        assert!(fast.instances.is_empty() && fast.shadows.is_empty());
+        let full = run(ScopeRequest {
+            collisions: &collisions,
+            receivers: true,
+            instances: true,
+        });
+        assert_eq!(full.instances, [("client".to_owned(), "Worker".to_owned())]);
+        assert!(full.shadows.contains_key("Worker"));
+    }
+
+    #[test]
     fn lexical_receivers_beat_outer_bindings_and_respect_parameters() {
         let file = File {
             path: "src/example.ts".into(),
@@ -1622,7 +1717,7 @@ mod tests {
         };
         let scan = Scan::new(
             &file,
-            &HashSet::new(),
+            ScopeRequest::bare(&HashSet::new()),
             None,
             &mut Vec::new(),
             None,
