@@ -1,4 +1,11 @@
 use super::Source;
+use std::borrow::Cow;
+
+struct LogicalLine<'a> {
+    start: usize,
+    end: usize,
+    text: Cow<'a, str>,
+}
 
 // Indentation alone is not evidence of fixed form. Use sequence numbers
 // as a hint and honor explicit source-format directives as the file changes.
@@ -27,12 +34,8 @@ fn code<'a>(line: &'a str, fixed: &mut bool) -> &'a str {
 // Fixed-form '-' joins a word or literal across physical lines. A
 // continued literal repeats its delimiter at the start of the next line.
 // Keep the line of the original statement for evidence.
-fn logical_lines<'a>(
-    lines: &[&'a str],
-    mut fixed: bool,
-) -> Vec<(usize, std::borrow::Cow<'a, str>)> {
-    use std::borrow::Cow;
-    let mut result: Vec<(usize, Cow<'a, str>)> = Vec::new();
+fn logical_lines<'a>(lines: &[&'a str], mut fixed: bool) -> Vec<LogicalLine<'a>> {
+    let mut result = Vec::<LogicalLine>::new();
     let mut quote = None;
     for (i, line) in lines.iter().enumerate() {
         let continuation = fixed
@@ -47,9 +50,15 @@ fn logical_lines<'a>(
             if let Some(delimiter) = quote {
                 text = text.strip_prefix(delimiter).unwrap_or(text);
             }
-            result.last_mut().unwrap().1.to_mut().push_str(text);
+            let current = result.last_mut().unwrap();
+            current.text.to_mut().push_str(text);
+            current.end = i + 1;
         } else {
-            result.push((i + 1, Cow::Borrowed(text)));
+            result.push(LogicalLine {
+                start: i + 1,
+                end: i + 1,
+                text: Cow::Borrowed(text),
+            });
             quote = None;
         }
         if fixed {
@@ -94,11 +103,22 @@ fn label(word: &str) -> bool {
 }
 
 pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
+    let mut previous = "";
     let fixed = lines.iter().any(|line| {
-        if line.as_bytes().get(6) == Some(&b'-')
-            && line[..6].bytes().all(|b| b == b' ' || b.is_ascii_digit())
-        {
-            return true;
+        // Free-form subtraction may also place '-' in column seven.
+        // For blank sequence areas, look for a split identifier or
+        // unterminated literal on the preceding source line.
+        if line.starts_with("      -") && previous.starts_with("       ") {
+            let prior = previous.trim_end();
+            if prior.ends_with('-')
+                || re!(r#"(?i)\b(?:program-id\.?|end\s+program|call|copy|perform)\s+(?:[\w-]+|'[^']*|"[^"]*)$"#)
+                    .is_match(prior)
+            {
+                return true;
+            }
+        }
+        if !line.trim().is_empty() && !line.starts_with("      *") && !line.starts_with("      /") {
+            previous = line;
         }
         // A blank sequence area with a separated identification
         // field in columns 73–80 is another fixed-format convention.
@@ -116,7 +136,7 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
         }
         // Allow space-padded sequence numbers. A short data level such
         // as "    01" on a free-form line is not a sequence number.
-        matches!(line.as_bytes().get(6), Some(b' ' | b'*' | b'/'))
+        matches!(line.as_bytes().get(6), Some(b' ' | b'*' | b'/' | b'-'))
             && line.get(..6).is_some_and(|s| {
                 let digits = s.trim_matches(' ');
                 digits.len() >= 3 && digits.bytes().all(|b| b.is_ascii_digit())
@@ -135,22 +155,24 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     let logical = logical_lines(lines, fixed);
     let mut tokens = logical
         .iter()
+        .enumerate()
         .flat_map(|(i, line)| {
             re!(r#"\*>.*|'(?:''|[^'])*'|"(?:""|[^"])*"|[0-9]*\.[0-9]+|[A-Za-z0-9_-]+|\."#)
-                .find_iter(line)
+                .find_iter(&line.text)
                 .map(|m| m.as_str())
                 .take_while(|s| !s.starts_with("*>"))
-                .map(move |text| (text, *i))
+                .map(move |text| (text, i))
         })
         .peekable();
     let mut sentence = Vec::new();
-    while let Some((head, start)) = tokens.next() {
+    while let Some((head, first_line)) = tokens.next() {
+        let start = logical[first_line].start;
         if head == "." {
             continue;
         }
         first.get_or_insert(start);
         sentence.clear();
-        sentence.push((head, start));
+        sentence.push((head, first_line));
         if head.eq_ignore_ascii_case("program-id") {
             tokens.next_if(|t| t.0 == ".");
         }
@@ -161,8 +183,19 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
             }
         }
         let word = |i: usize| sentence.get(i).map_or("", |t| t.0);
-        let end = sentence.last().unwrap().1;
-        let signature = || lines[start - 1..end].join(" ");
+        let last_line = sentence.last().unwrap().1;
+        let end = logical[last_line].end;
+        let signature = || {
+            let parts = &logical[first_line..=last_line];
+            if parts.iter().all(|line| line.start == line.end) {
+                return lines[start - 1..end].join(" ");
+            }
+            parts
+                .iter()
+                .map(|line| line.text.as_ref())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
         if head.eq_ignore_ascii_case("program-id") {
             // A missing program name must not consume the next paragraph
             // or division heading as a declaration.
@@ -219,7 +252,8 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
             }
         }
         for (j, pair) in sentence.windows(2).enumerate() {
-            let (verb, line) = pair[0];
+            let (verb, index) = pair[0];
+            let line = logical[index].start;
             let name = pair[1].0.trim_matches(['\'', '"']);
             match verb.to_ascii_lowercase().as_str() {
                 "copy" if !name.is_empty() && name != "." => {

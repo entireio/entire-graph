@@ -1266,12 +1266,15 @@ fn missing_program_id_name_never_adopts_a_heading() {
 #[test]
 fn fixed_form_continuation_joins_names_and_literals() {
     let (inv, edges) = graph(&[
-        ("COBOL", "app.cob", "       PROGRAM-ID. AP\n      -    P.\n       PROCEDURE DIVISION.\n       PERFORM FIRST-\n      -    PARA.\n       FIRST-PARA.\n       CALL 'CHE\n      * comment\n      -    'CKER'."),
+        ("COBOL", "app.cob", "       PROGRAM-ID. AP\n      -    P.\n       PROCEDURE DIVISION.\n       PERFORM FIRST-\n      -    PARA.\n       FIRST-PARA.\n       CALL 'CHE\n      * comment\n      -    'CKER'.\n       END PROGRAM AP\n      -    P."),
         ("COBOL", "worker.cob", "000100 PROGRAM-\n000200-ID. CHECKER."),
     ]);
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     let app = &inv.files[0].symbols;
     assert_eq!(app[0].name, "APP");
+    assert_eq!(app[0].signature, "PROGRAM-ID. APP.");
+    assert_eq!(app[0].end_line, 11);
+    assert_eq!(inv.files[1].symbols[0].signature, "PROGRAM-ID. CHECKER.");
     assert_eq!(app[1].name, "FIRST-PARA");
     assert_eq!(edges.len(), 2, "{edges:?}");
     assert_eq!(edges[0].to_id, app[1].id);
@@ -1292,4 +1295,26 @@ fn slash_initializers_keep_the_array_name() {
     ]);
     assert!(inv.failures.is_empty());
     assert!(edges.is_empty(), "{edges:?}");
+}
+
+#[test]
+fn free_form_subtraction_in_column_seven_does_not_truncate_following_calls() {
+    for expression in [
+        "COMPUTE X = A",
+        "       COMPUTE X = A",
+        "       COMPUTE X = NUMVAL('3')",
+    ] {
+        let source = format!(
+            "PROGRAM-ID. APP.\nPROCEDURE DIVISION.\n{expression}\n      - B.\n{}CALL 'CHECKER'.",
+            " ".repeat(74)
+        );
+        let (inv, edges) = graph(&[
+            ("COBOL", "app.cob", &source),
+            ("COBOL", "sub.cob", "PROGRAM-ID. CHECKER."),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].evidence[0].start_line, 5);
+        assert_eq!(edges[0].to_id, inv.files[1].symbols[0].id);
+    }
 }
