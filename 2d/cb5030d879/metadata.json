@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "2dcb5030d879",
+  "strategy": "manual-commit",
+  "branch": "codex/3422-valid-syntax",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/syntax/sql/dialects.rs",
+    "rust/graph-core/src/syntax/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/2d/cb5030d879/0/metadata.json",
+      "transcript": "/2d/cb5030d879/0/full.jsonl",
+      "compact_transcript": "/2d/cb5030d879/0/transcript.jsonl",
+      "content_hash": "/2d/cb5030d879/0/content_hash.txt",
+      "prompt": "/2d/cb5030d879/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 6076,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1043683,
+    "output_tokens": 858,
+    "api_call_count": 8
+  },
+  "redaction": {
+    "replacements": 157,
+    "layers": {
+      "betterleaks": 32,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 125,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
