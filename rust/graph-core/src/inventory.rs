@@ -12,6 +12,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 const LIMIT: usize = 4 * 1024 * 1024;
+// Keep the inventory bounds aligned with internal/sem/ignore.go.
+const MAX_NESTED_IGNORE_FILES: usize = 512;
+const MAX_IGNORE_FILE_BYTES: usize = 1 << 20;
 
 fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
@@ -461,13 +464,13 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
             b.path.rsplit('/').next() == Some(".gitignore") || b.path.ends_with("/.graphignore")
         })
         .collect();
-    if policies.iter().filter(|b| b.path.contains('/')).count() > 512 {
+    if policies.iter().filter(|b| b.path.contains('/')).count() > MAX_NESTED_IGNORE_FILES {
         return Err(io::Error::other("too many nested ignore files"));
     }
     let mut graph_ignore = vendor::GraphIgnore::load(&root)?;
     let mut rules = vendor::Rules::default();
     batch(&root, &policies, |file, blob| {
-        if blob.size > 1 << 20 {
+        if blob.size > MAX_IGNORE_FILE_BYTES {
             return Err(io::Error::other(format!("oversize ignore file {file}")));
         }
         let content = String::from_utf8_lossy(&blob.data);
@@ -492,6 +495,120 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, path::PathBuf};
+
+    struct TestRepo(PathBuf);
+
+    impl TestRepo {
+        fn new() -> Self {
+            let id = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root =
+                std::env::temp_dir().join(format!("graph-ignore-{}-{id}", std::process::id()));
+            fs::create_dir(&root).unwrap();
+            let repo = Self(root);
+            read_git(&repo.0, &["init", "-q"]).unwrap();
+            repo
+        }
+
+        fn write(&self, name: &str, content: &str) {
+            let file = self.0.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, content).unwrap();
+        }
+
+        fn commit(&self) {
+            read_git(&self.0, &["add", "-f", "."]).unwrap();
+            read_git(
+                &self.0,
+                &[
+                    "-c",
+                    "user.name=Graph Test",
+                    "-c",
+                    "user.email=test@example.org",
+                    "commit",
+                    "-qm",
+                    "fixture",
+                ],
+            )
+            .unwrap();
+        }
+    }
+
+    impl Drop for TestRepo {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn committed_ignore_modes_match_host() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            policies: std::collections::BTreeMap<String, String>,
+            files: Vec<String>,
+            want: Vec<String>,
+        }
+        // Also exercised by TestIgnoreModes across the Go host's three views.
+        let cases: Vec<Case> = serde_json::from_str(include_str!(
+            "../../../internal/sem/testdata/ignore_modes.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let repo = TestRepo::new();
+            for (path, content) in &case.policies {
+                repo.write(path, content);
+            }
+            for path in &case.files {
+                repo.write(path, "package p\n");
+            }
+            repo.commit();
+            // Nested policy comes from the pinned tree, even after a local edit.
+            for path in case
+                .policies
+                .keys()
+                .filter(|p| p.ends_with("/.graphignore"))
+            {
+                repo.write(path, "*.go\n");
+            }
+            let actual: Vec<_> = load(&repo.0)
+                .unwrap()
+                .files
+                .into_iter()
+                .map(|file| file.path)
+                .filter(|path| path.ends_with(".go"))
+                .collect();
+            assert_eq!(actual, case.want, "{}", case.name);
+        }
+    }
+
+    #[test]
+    fn committed_ignore_limits() {
+        let repo = TestRepo::new();
+        repo.write("pkg/.gitignore", &"#".repeat(MAX_IGNORE_FILE_BYTES + 1));
+        repo.commit();
+        assert!(
+            matches!(load(&repo.0),Err(e) if e.to_string().contains("oversize ignore file pkg/.gitignore"))
+        );
+
+        // Both filenames draw from one limit, excluding the root policy.
+        repo.write("pkg/.gitignore", "# policy\n");
+        repo.write(".gitignore", "# root\n");
+        for i in 1..MAX_NESTED_IGNORE_FILES {
+            repo.write(&format!("dir{i}/.graphignore"), "# policy\n");
+        }
+        repo.commit();
+        load(&repo.0).unwrap();
+        repo.write("pkg/.graphignore", "# extra\n");
+        repo.commit();
+        assert!(
+            matches!(load(&repo.0),Err(e) if e.to_string().contains("too many nested ignore files"))
+        );
+    }
+
     #[test]
     fn git_disables_repository_helpers() {
         for key in [

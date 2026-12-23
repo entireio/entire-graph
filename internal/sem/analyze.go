@@ -1408,7 +1408,7 @@ func (p diffIndexPolicy) resolvedForTree(ctx context.Context, repo, tree string)
 		return diffIndexPolicy{}, err
 	}
 	p.vendorRules = rules
-	p.ignores.nested = rules.levels
+	p.ignores.nested = rules.byDir
 	p.vendorRulesLoaded = true
 	return p, nil
 }
@@ -1608,7 +1608,7 @@ func newDiffIndexPolicies(
 	if err != nil {
 		return diffIndexPolicy{}, diffIndexPolicy{}, err
 	}
-	base.ignores.nested = baseRules.levels
+	base.ignores.nested = baseRules.byDir
 	base.vendorRules = baseRules
 	base.vendorRulesLoaded = true
 	if overBudget() {
@@ -1617,7 +1617,7 @@ func newDiffIndexPolicies(
 		return diffIndexPolicy{}, diffIndexPolicy{}, nil
 	}
 	if headTree == baseTree {
-		head.ignores.nested = baseRules.levels
+		head.ignores.nested = baseRules.byDir
 		head.vendorRules = baseRules
 		head.vendorRulesLoaded = true
 		return base, head, nil
@@ -1626,7 +1626,7 @@ func newDiffIndexPolicies(
 	if err != nil {
 		return diffIndexPolicy{}, diffIndexPolicy{}, err
 	}
-	head.ignores.nested = headRules.levels
+	head.ignores.nested = headRules.byDir
 	head.vendorRules = headRules
 	head.vendorRulesLoaded = true
 	return base, head, nil

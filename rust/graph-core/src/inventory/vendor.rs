@@ -206,7 +206,7 @@ impl GraphIgnore {
             fs,
             io::{self, Read},
         };
-        const MAX_BYTES: u64 = 1 << 20;
+        const MAX_BYTES: u64 = super::MAX_IGNORE_FILE_BYTES as u64;
         let path = root.join(".graphignore");
         let before = match fs::symlink_metadata(&path) {
             Ok(m) => m,

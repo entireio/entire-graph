@@ -1,6 +1,8 @@
 package sem
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -23,28 +25,36 @@ func listedGoFiles(t *testing.T, repo, revision string, options sourceOptions) [
 }
 
 func TestIgnoreModes(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		policies    map[string]string
-		files, want []string
-	}{
-		{"glob", map[string]string{".graphignore": "gen[0-3].go\nfile[!x].go\n\\!literal.go\n\\#hash.go\nfoo\\[bar\\].go\n"},
-			[]string{"gen2.go", "gen4.go", "dir/filea.go", "dir/filex.go", "!literal.go", "#hash.go", "foo[bar].go"}, []string{"dir/filex.go", "gen4.go"}},
-		{"nested git negation", map[string]string{".gitignore": "*.go\n", "pkg/.gitignore": "!kept.go\n"}, []string{"pkg/kept.go"}, []string{"pkg/kept.go"}},
-		{"nested graph", map[string]string{".graphignore": "*.gen.go\n", "pkg/.graphignore": "/drop.go\n!keep.gen.go\n", "pkg/lib/.graphignore": "keep.gen.go\n"}, []string{"drop.go", "pkg/drop.go", "pkg/lib/drop.go", "keep.gen.go", "pkg/keep.gen.go", "pkg/lib/keep.gen.go"}, []string{"drop.go", "pkg/keep.gen.go", "pkg/lib/drop.go"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	// The standalone Rust inventory consumes the same cases.
+	data, err := os.ReadFile("testdata/ignore_modes.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name        string
+		Policies    map[string]string
+		Files, Want []string
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
 			repo := t.TempDir()
-			for name, value := range tc.policies {
+			for name, value := range tc.Policies {
 				writeFile(t, repo, name, value)
 			}
-			for _, name := range tc.files {
+			for _, name := range tc.Files {
 				writeFile(t, repo, name, "package p\n")
+			}
+			// Before git init, only the filesystem walk can discover this tree.
+			if got := listedGoFiles(t, repo, "", sourceOptions{}); !slices.Equal(got, tc.Want) {
+				t.Errorf("filesystem walk listed %v, want %v", got, tc.Want)
 			}
 			head := initializeIgnorePolicyRepo(t, repo)
 			for _, revision := range []string{"", head} {
-				if got := listedGoFiles(t, repo, revision, sourceOptions{}); !slices.Equal(got, tc.want) {
-					t.Errorf("revision %q listed %v, want %v", revision, got, tc.want)
+				if got := listedGoFiles(t, repo, revision, sourceOptions{}); !slices.Equal(got, tc.Want) {
+					t.Errorf("revision %q listed %v, want %v", revision, got, tc.Want)
 				}
 			}
 		})
@@ -136,6 +146,44 @@ func TestIgnoreEscapedDescendant(t *testing.T) {
 		}
 		if got, ok := negationPathScope(rule, "pkg"); !ok || got != "pkg/"+dir+"/keep.go" {
 			t.Errorf("scope %q, %v", got, ok)
+		}
+	}
+}
+
+func TestSearchReplayAncestorPolicies(t *testing.T) {
+	dirs, ok := searchReplayAncestorDirs([]string{"pkg/lib/a.go", "pkg/lib/b.go", "top.go"})
+	if !ok || len(dirs) != 2 {
+		t.Fatalf("ancestor directories = %v, ok = %v", dirs, ok)
+	}
+	selected := []string{"pkg/.gitignore", "pkg/.graphignore", "pkg/lib/.graphignore", "pkg/lib2/.graphignore", "other/.gitignore"}
+	if got := selectedSearchReplayAncestorIgnores(dirs, selected); !slices.Equal(got, selected[:3]) {
+		t.Fatalf("ancestor policies = %v", got)
+	}
+}
+
+func TestIgnoreIndexedAncestorPrecedence(t *testing.T) {
+	matcher := ignoreMatcher{}
+	if err := matcher.loadContent("*.go\n", false, repoIgnoreOrigin(".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	rules := newNestedIgnoreRules(matcher)
+	for _, policy := range []struct{ path, body string }{
+		{"pkg/lib/.graphignore", "!keep.go\n"},
+		{"pkg/.graphignore", "lib/\n"},
+		{"pkg/.gitignore", "!*.go\n"},
+		{"pkg2/.graphignore", "keep.go\n"},
+	} {
+		if err := rules.addFile(policy.path, policy.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	matcher.nested = rules.byDir
+	for name, ignored := range map[string]bool{
+		"pkg/lib/keep.go": false, "pkg/lib/drop.go": true,
+		"pkg/keep.go": false, "pkg2/keep.go": true, "pkg3/keep.go": true,
+	} {
+		if got := matcher.Ignored(name, false); got != ignored {
+			t.Errorf("Ignored(%q) = %v, want %v", name, got, ignored)
 		}
 	}
 }

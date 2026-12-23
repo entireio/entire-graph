@@ -76,7 +76,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 	if err != nil {
 		return nil
 	}
-	ignores.nested = vendor.levels
+	ignores.nested = vendor.byDir
 	headLedger := &repoIgnoreLedger{listingLimit: options.MaxFiles}
 	paths = filterIgnoredPaths(filterVendoredPaths(paths, vendor), ignores, headLedger)
 	if _, warnings := capSourceFiles(paths, options.MaxFiles); len(warnings) != 0 {

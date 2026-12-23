@@ -1,0 +1,34 @@
+[
+  {
+    "name": "glob",
+    "policies": {".graphignore": "gen[0-3].go\nfile[!x].go\n\\!literal.go\n\\#hash.go\nfoo\\[bar\\].go\n"},
+    "files": ["gen2.go", "gen4.go", "dir/filea.go", "dir/filex.go", "!literal.go", "#hash.go", "foo[bar].go"],
+    "want": ["dir/filex.go", "gen4.go"]
+  },
+  {
+    "name": "nested git negation",
+    "policies": {".gitignore": "*.go\n", "pkg/.gitignore": "!kept.go\n"},
+    "files": ["pkg/kept.go"],
+    "want": ["pkg/kept.go"]
+  },
+  {
+    "name": "nested graph",
+    "policies": {
+      ".graphignore": "*.gen.go\n",
+      "pkg/.graphignore": "/drop.go\n!keep.gen.go\n",
+      "pkg/lib/.graphignore": "keep.gen.go\n"
+    },
+    "files": ["drop.go", "pkg/drop.go", "pkg/lib/drop.go", "keep.gen.go", "pkg/keep.gen.go", "pkg/lib/keep.gen.go"],
+    "want": ["drop.go", "pkg/keep.gen.go", "pkg/lib/drop.go"]
+  },
+  {
+    "name": "reopen ignored children",
+    "policies": {
+      ".graphignore": "rootdir/\n!rootdir/keep.go\nown/\n",
+      "own/.graphignore": "!keep.go\n",
+      "pkg/.graphignore": "gen/\n!gen/keep.go\n!gen/deep/also.go\n"
+    },
+    "files": ["rootdir/drop.go", "rootdir/keep.go", "own/drop.go", "own/keep.go", "pkg/gen/drop.go", "pkg/gen/keep.go", "pkg/gen/deep/also.go", "pkg/gen/deep/drop.go"],
+    "want": ["own/keep.go", "pkg/gen/deep/also.go", "pkg/gen/keep.go", "rootdir/keep.go"]
+  }
+]

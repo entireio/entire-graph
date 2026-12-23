@@ -22,7 +22,7 @@ import (
 )
 
 type ignoreMatcher struct {
-	nested          []nestedIgnoreLevel
+	nested          map[string][]nestedIgnoreLevel
 	rules           []ignoreRule
 	parsedRuleCount int
 }
@@ -1728,7 +1728,7 @@ func (m ignoreMatcher) decide(rel string, isDir bool) (bool, bool) {
 // the verdict cannot drift apart. Attributing an exclusion to the wrong file
 // would be worse than not attributing it, so the two share one traversal.
 func (m ignoreMatcher) decideRule(rel string, isDir bool) (ignoreRule, bool) {
-	return m.scopedRule(rel, isDir, m.nested, false, false)
+	return m.scopedRule(rel, isDir, nil, false, false)
 }
 
 // Nested policy is relative to its directory. Git's listing already applied
@@ -1739,27 +1739,43 @@ func (m ignoreMatcher) decideRule(rel string, isDir bool) (ignoreRule, bool) {
 func (m ignoreMatcher) scopedRule(rel string, isDir bool, levels []nestedIgnoreLevel, walk, gitOnly bool) (ignoreRule, bool) {
 	rel = cleanIgnorePath(rel)
 	winner, matched := m.localRule(rel, isDir)
-	if len(levels) == 0 || (matched && winner.origin.callerControlled && !winner.origin.localExclude) {
+	if (len(levels) == 0 && len(m.nested) == 0) || (matched && winner.origin.callerControlled && !winner.origin.localExclude) {
 		return winner, matched
 	}
 	var git, graph ignoreRule
 	var gitDepth, graphDepth int
-	for _, level := range levels {
+	consider := func(level nestedIgnoreLevel) {
 		if (level.graph && gitOnly) || (!level.graph && !walk && (!matched || winner.origin.gitInvisible)) {
-			continue
+			return
 		}
 		sub, ok := pathUnder(level.dir, rel)
 		if !ok {
-			continue
+			return
 		}
 		rule, ok := level.matcher.localRule(sub, isDir)
 		if !ok {
-			continue
+			return
 		}
 		if level.graph && len(level.dir) > graphDepth {
 			graph, graphDepth = rule, len(level.dir)
 		} else if !level.graph && len(level.dir) > gitDepth {
 			git, gitDepth = rule, len(level.dir)
+		}
+	}
+	if walk {
+		// The active stack contains only ancestors of the current directory.
+		for _, level := range levels {
+			consider(level)
+		}
+	} else {
+		// Flat listings retain policies for the entire repository. Probe only
+		// path components, so unrelated subtrees never enter the hot filter.
+		for i := range rel {
+			if rel[i] == '/' {
+				for _, level := range m.nested[rel[:i]] {
+					consider(level)
+				}
+			}
 		}
 	}
 	if graphDepth > 0 {
@@ -1895,8 +1911,8 @@ type nestedIgnoreStack struct {
 	root *os.Root
 	base ignoreMatcher
 	// gitBase is base minus the rules Git does not apply, kept alongside it so the
-	// walk can ask what Git alone would have done with a path. Every nested level
-	// is a .gitignore, so the levels need no such twin.
+	// walk can ask what Git alone would have done with a path. The nested
+	// levels carry their policy type, so the Git-only check can skip graph rules.
 	gitBase   ignoreMatcher
 	budget    *ignoreRuleBudget
 	filesSeen int
@@ -2677,13 +2693,30 @@ func (s *nestedIgnoreStack) MayIncludeDescendant(rel string) bool {
 	if winner.origin.callerControlled || !winner.origin.gitInvisible {
 		return false
 	}
+	if s.base.graphMayReopen(rel) {
+		return true
+	}
 	for _, level := range s.levels {
-		if level.graph && level.dir == rel {
-			for _, rule := range level.matcher.rules {
-				if !rule.ignore {
-					return true
-				}
-			}
+		if !level.graph {
+			continue
+		}
+		sub, under := pathUnder(level.dir, rel)
+		if (under || level.dir == rel) && level.matcher.graphMayReopen(sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// rel is relative to this policy file. An empty rel denotes the directory
+// containing the policy, so any negation there can name a descendant.
+func (m ignoreMatcher) graphMayReopen(rel string) bool {
+	for _, rule := range m.rules {
+		if rule.ignore || !rule.origin.gitInvisible || rule.origin.callerControlled {
+			continue
+		}
+		if rel == "" || rule.mayMatchDescendant(rel) {
+			return true
 		}
 	}
 	return false
@@ -2741,6 +2774,8 @@ type nestedIgnoreRules struct {
 	base   ignoreMatcher
 	budget *ignoreRuleBudget
 	levels []nestedIgnoreLevel
+	// Built once alongside levels for membership checks on flat listings.
+	byDir map[string][]nestedIgnoreLevel
 	// baseUnreadable is set when the root .gitignore could not be read at the
 	// committed revision (a real I/O error, not simply "no such file") — for
 	// example a promised blob a partial clone cannot lazily fetch because
@@ -2784,6 +2819,10 @@ func (r *nestedIgnoreRules) addFile(file, content string) error {
 		return fmt.Errorf("read nested ignore file %q: %w", file, err)
 	}
 	r.levels = append(r.levels, level)
+	if r.byDir == nil {
+		r.byDir = make(map[string][]nestedIgnoreLevel)
+	}
+	r.byDir[dir] = append(r.byDir[dir], level)
 	return nil
 }
 
@@ -3067,7 +3106,8 @@ func (r ignoreRule) mayMatchDescendant(rel string) bool {
 		return true
 	}
 	prefix := literalPatternPrefix(r.pattern)
-	if prefix == "" {
+	// A wildcard may start in the middle of a component, as in gen[12]/x.
+	if prefix == "" || (strings.ContainsAny(r.pattern, "*?[") && strings.HasPrefix(rel, prefix)) {
 		return true
 	}
 	return prefix == rel || strings.HasPrefix(prefix, rel+"/") || strings.HasPrefix(rel, prefix+"/")
