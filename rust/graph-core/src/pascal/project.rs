@@ -436,9 +436,15 @@ impl<'a> Project<'a> {
             Variable(&'v str),
             Declaration(Option<&'s Symbol>),
         }
-        let mut scopes = Vec::<(usize, String, HashMap<String, String>)>::new();
+        struct Scope {
+            end: usize,
+            name: String,
+            vars: HashMap<String, String>,
+            result: Option<String>,
+        }
+        let mut scopes = Vec::<Scope>::new();
         for (from, start, end) in bodies {
-            while scopes.last().is_some_and(|(limit, ..)| *limit <= start) {
+            while scopes.last().is_some_and(|scope| scope.end <= start) {
                 scopes.pop();
             }
             // Only this routine's parameters are in scope. An abbreviated
@@ -467,20 +473,37 @@ impl<'a> Project<'a> {
                 continue;
             };
             locals.extend(bindings(&block[..begin]));
-            scopes.push((end, from.qualified_name.to_lowercase(), locals));
+            scopes.push(Scope {
+                end,
+                name: from.qualified_name.to_lowercase(),
+                vars: locals,
+                result: ts[start]
+                    .is("function")
+                    .then(|| function_result_type(&from.signature)),
+            });
             // Look at each routine's variables and nested declarations together.
             // Even an ambiguous overload hides bindings in outer scopes.
-            let local = |name: &str| {
-                scopes.iter().rev().find_map(|(_, scope, vars)| {
-                    if let Some(ty) = vars.get(name) {
+            let local = |name: &str, invoked: bool| {
+                scopes.iter().rev().find_map(|scope| {
+                    if let Some(ty) = scope.vars.get(name) {
                         return Some(Local::Variable(ty));
                     }
-                    self.names[f.path.as_str()]
-                        .get(&format!("{scope}.{name}"))
-                        .map(|s| Local::Declaration(*s))
+                    if let Some(s) =
+                        self.names[f.path.as_str()].get(&format!("{}.{name}", scope.name))
+                    {
+                        return Some(Local::Declaration(*s));
+                    }
+                    // Nested procedures capture both spellings of a function
+                    // result. An explicit call still looks up the routine.
+                    let ty = scope.result.as_deref()?;
+                    let own_name = scope.name.rsplit('.').next() == Some(name);
+                    if (own_name && !invoked) || (!own_name && name == "result") {
+                        return Some(Local::Variable(ty));
+                    }
+                    None
                 })
             };
-            let mut owner = scopes.last().unwrap().1.as_str();
+            let mut owner = scopes.last().unwrap().name.as_str();
             while !owner.is_empty() && !local_types.contains(owner) {
                 owner = owner.rsplit_once('.').map_or("", |p| p.0);
             }
@@ -523,7 +546,7 @@ impl<'a> Project<'a> {
                     Receiver::Declared(enclosing)
                 } else if let Some(hit) = self.with_member(&f.path, scopes, name) {
                     qualifier(hit)
-                } else if let Some(binding) = local(name) {
+                } else if let Some(binding) = local(name, false) {
                     match binding {
                         Local::Variable(ty) => Receiver::Named(ty.to_owned()),
                         Local::Declaration(s) => Receiver::Declared(s.filter(|s| {
@@ -633,7 +656,7 @@ impl<'a> Project<'a> {
                     || next.is(":")
                     || (pending_with.is_some()
                         && !next.is("(")
-                        && matches!(local(&name), Some(Local::Variable(_))))
+                        && matches!(local(&name, false), Some(Local::Variable(_))))
                 {
                     continue;
                 }
@@ -652,7 +675,7 @@ impl<'a> Project<'a> {
                         Member::Method(s) => Some(s),
                         _ => None,
                     }
-                } else if let Some(binding) = local(&name) {
+                } else if let Some(binding) = local(&name, next.is("(")) {
                     match binding {
                         Local::Variable(_) => None,
                         Local::Declaration(s) => s,
@@ -660,7 +683,7 @@ impl<'a> Project<'a> {
                 } else {
                     // All active routines were checked above. Continue
                     // with the enclosing class and its containing types.
-                    let mut current = scopes[0].1.as_str();
+                    let mut current = scopes[0].name.as_str();
                     loop {
                         let Some((parent, _)) = current.rsplit_once('.') else {
                             // Nested routines and methods take precedence over
@@ -690,15 +713,7 @@ impl<'a> Project<'a> {
                 if let Some(to) =
                     to.filter(|s| matches!(s.kind.as_str(), "method" | "procedure" | "function"))
                 {
-                    // A bare function name can read its result. Procedures
-                    // have no result and can recurse without parentheses.
-                    if to.id != from.id
-                        || next.is("(")
-                        || !ts[start].is("function")
-                        || name.contains('.')
-                    {
-                        emit(link(from, to, "CALLS", site, "Pascal routine invocation"));
-                    }
+                    emit(link(from, to, "CALLS", site, "Pascal routine invocation"));
                 }
             }
         }
@@ -796,6 +811,25 @@ fn uses<'s>(ts: &[Token<'s>]) -> Vec<(Token<'s>, String)> {
         }
     }
     names
+}
+
+// Use the reconciled signature for abbreviated implementations. An unknown
+// return type still binds a result variable and blocks outer names.
+fn function_result_type(signature: &str) -> String {
+    let ts: Vec<_> = tokens(signature).collect();
+    let mut i = 1;
+    declared_name(&ts, &mut i);
+    if ts.get(i).is_some_and(|t| t.is("(")) {
+        let Some(end) = balanced(&ts, i, "(", ")") else {
+            return String::new();
+        };
+        i = end + 1;
+    }
+    if ts.get(i).is_some_and(|t| t.is(":")) {
+        declared_name(&ts, &mut (i + 1)).to_lowercase()
+    } else {
+        String::new()
+    }
 }
 
 fn parameter_bindings(ts: &[Token]) -> Option<HashMap<String, String>> {

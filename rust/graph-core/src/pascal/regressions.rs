@@ -1496,3 +1496,72 @@ begin end.";
         );
     }
 }
+
+#[test]
+fn nested_procedures_capture_result_variables_but_can_call_enclosing_functions() {
+    let source = r"program App;
+type TJob = class
+  function Total: Integer;
+  procedure Report;
+end;
+function Result: Integer; begin Result := 0; end;
+function Total: Integer;
+  procedure Add;
+    procedure Deep; begin Total := tOTal + 1; Result := RESULT + 1; end;
+  begin Total := Total + 1; Deep; end;
+  procedure Recur; begin Result := Total(); end;
+  procedure Shadow;
+    procedure Total; begin end;
+  begin Total; end;
+begin Add; end;
+function TJob.Total: Integer;
+  procedure Add; begin Total := Total + Result; end;
+  procedure Recur; begin Result := Total(); Self.Total; end;
+begin Add; end;
+procedure TJob.Report; begin WriteLn(Total); WriteLn(Result); end;
+begin end.";
+    let mut inv = workspace(&[("app.dpr", source)]);
+    for full in [false, true] {
+        inv.full = full;
+        assert_eq!(
+            links(&inv, "CALLS"),
+            [
+                ("Total".into(), "Total.Add".into()),
+                ("Total.Add".into(), "Total.Add.Deep".into()),
+                ("Total.Recur".into(), "Total".into()),
+                ("Total.Shadow".into(), "Total.Shadow.Total".into()),
+                ("TJob.Total".into(), "TJob.Total.Add".into()),
+                ("TJob.Total.Recur".into(), "TJob.Total".into()),
+                ("TJob.Total.Recur".into(), "TJob.Total".into()),
+                ("TJob.Report".into(), "TJob.Total".into()),
+                ("TJob.Report".into(), "Result".into()),
+            ],
+            "full={full}"
+        );
+    }
+}
+
+#[test]
+fn typed_function_results_and_aliases_bind_to_the_nearest_function() {
+    let source = r"program App;
+type TWorker = class procedure Run; end;
+  TOther = class procedure Run; end;
+function Make(I: Integer): TWorker;
+  function Inner: TOther;
+    procedure Apply; begin Result.Run; Make.Run; end;
+  begin end;
+  procedure Apply; begin Result.Run; Make.Run; end;
+begin Result.Run; end;
+begin end.";
+    let inv = workspace(&[("app.dpr", source)]);
+    assert_eq!(
+        links(&inv, "CALLS"),
+        [
+            ("Make".into(), "TWorker.Run".into()),
+            ("Make.Inner.Apply".into(), "TOther.Run".into()),
+            ("Make.Inner.Apply".into(), "TWorker.Run".into()),
+            ("Make.Apply".into(), "TWorker.Run".into()),
+            ("Make.Apply".into(), "TWorker.Run".into()),
+        ]
+    );
+}
