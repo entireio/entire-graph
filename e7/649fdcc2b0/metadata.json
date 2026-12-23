@@ -2,8 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "e7649fdcc2b0",
   "strategy": "manual-commit",
-  "branch": "codex/3454-risk-not-assessed",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "docs/language-support.md",
     "docs/rust-engine.md",
@@ -130,14 +129,21 @@
       "compact_transcript": "/e7/649fdcc2b0/0/transcript.jsonl",
       "content_hash": "/e7/649fdcc2b0/0/content_hash.txt",
       "prompt": "/e7/649fdcc2b0/0/prompt.txt"
+    },
+    {
+      "metadata": "/e7/649fdcc2b0/1/metadata.json",
+      "transcript": "/e7/649fdcc2b0/1/full.jsonl",
+      "compact_transcript": "/e7/649fdcc2b0/1/transcript.jsonl",
+      "content_hash": "/e7/649fdcc2b0/1/content_hash.txt",
+      "prompt": "/e7/649fdcc2b0/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 40,
-    "cache_creation_tokens": 56204,
-    "cache_read_tokens": 1010207,
-    "output_tokens": 6192,
-    "api_call_count": 20
+    "input_tokens": 100,
+    "cache_creation_tokens": 142434,
+    "cache_read_tokens": 3186356,
+    "output_tokens": 19875,
+    "api_call_count": 50
   },
   "redaction": {
     "replacements": 0,
@@ -155,5 +161,6 @@
   },
   "written_by_commits": [
     "d83d476748137b81b5d53164f8d030422a2afbb7"
-  ]
+  ],
+  "has_review": true
 }
