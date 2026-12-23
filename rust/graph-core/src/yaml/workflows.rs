@@ -15,7 +15,8 @@ pub(super) fn resolve(files: &[&File], emit: &mut dyn FnMut(Relation)) {
         })
         .collect();
     for file in files {
-        let Some((dir, "action.yml" | "action.yaml")) = file.path.rsplit_once('/') else {
+        let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
+        if !matches!(name, "action.yml" | "action.yaml") {
             continue;
         };
         if let Some(runs) = file

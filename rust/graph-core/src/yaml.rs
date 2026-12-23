@@ -493,6 +493,33 @@ mod tests {
     }
 
     #[test]
+    fn workflow_can_use_repository_root_action() {
+        for path in ["action.yml", "action.yaml"] {
+            let action = fixture(path, "name: Root\nruns:\n  using: composite\n");
+            let runs = action
+                .symbols
+                .iter()
+                .find(|s| s.name == "runs")
+                .unwrap()
+                .id
+                .clone();
+            let inv = Inventory {
+                files: vec![
+                    fixture(
+                        ".github/workflows/main.yml",
+                        "jobs:\n  test:\n    steps:\n      - uses: ./\n",
+                    ),
+                    action,
+                ],
+                ..Default::default()
+            };
+            let mut targets = Vec::new();
+            resolve(&inv, &mut |e| targets.push(e.to_id));
+            assert_eq!(targets, [runs]);
+        }
+    }
+
+    #[test]
     fn job_edges_use_only_direct_dependencies_and_action_keys() {
         let file = fixture(
             ".github/workflows/main.yml",
