@@ -504,7 +504,7 @@ impl<'a> Walker<'a> {
         out
     }
 
-    fn constructor(&self, value: Option<Node>) -> Option<Node> {
+    fn constructor(&self, scope: usize, value: Option<Node>) -> Option<Node> {
         value
             .filter(|r| r.ty() == b"call" && !r.has_error())
             .and_then(|r| r.field(b"function"))
@@ -514,6 +514,9 @@ impl<'a> Walker<'a> {
                         .first()
                         .is_some_and(u8::is_ascii_uppercase)
             })
+            // A capitalized parameter or rebound name is not evidence
+            // for constructing the same-named class.
+            .filter(|t| self.lookup(scope, self.text(*t), t.start()).1)
     }
 
     fn collect(&mut self, root: Node) {
@@ -661,7 +664,7 @@ impl<'a> Walker<'a> {
                     {
                         self.frames[scope].attributes.push((n, scope));
                     } else {
-                        let instance = self.constructor(n.field(b"right"));
+                        let instance = self.constructor(scope, n.field(b"right"));
                         if let (Some(left), Some(ty)) = (
                             n.field(b"left")
                                 .filter(|l| l.ty() == b"identifier" && n.ty() == b"assignment"),
@@ -681,7 +684,7 @@ impl<'a> Walker<'a> {
                     let target = n.field(b"name").or_else(|| children.first().copied());
                     if let (Some(left), Some(ty)) = (
                         target.filter(|l| l.ty() == b"identifier"),
-                        self.constructor(n.field(b"value")),
+                        self.constructor(scope, n.field(b"value")),
                     ) {
                         self.bind(
                             ambient,

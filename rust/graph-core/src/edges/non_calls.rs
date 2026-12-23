@@ -284,6 +284,11 @@ def outer():
     def shadow(client):
         client.send()
     return inner
+def factory(Client):
+    client = Client()
+    def captured():
+        client.send()
+    return captured
 "#;
     let rows = edges(true, "Python", &[("client.py", code)]);
     assert!(
