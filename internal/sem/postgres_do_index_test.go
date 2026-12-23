@@ -198,7 +198,7 @@ func TestPostgresRiverMigrationCorpus(t *testing.T) {
 		t.Errorf("missing declarations: %v", want)
 	}
 	wantCount := 33
-	if os.Getenv("ENTIRE_GRAPH_ENGINE") == "rust" {
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
 		// Both migrations update river_job, declared in migration 002.
 		for _, source := range []string{"003_river_job_tags_non_null.up.sql", "004_pending_and_more.up.sql"} {
 			found := false
