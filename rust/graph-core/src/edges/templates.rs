@@ -47,6 +47,75 @@ fn invocation_code(code: String) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
+// C# local functions bind throughout their enclosing block, even before
+// the declaration. Record them by block start so the call walk can activate
+// them on entry and discard them with the other locals on exit. The input
+// already has comments, strings and invocation type arguments masked.
+fn local_functions(code: &str) -> HashMap<usize, Vec<&str>> {
+    let mut names = HashMap::<usize, Vec<&str>>::new();
+    let mut blocks = vec![0];
+    let mut parens = Vec::new();
+    for (pos, token) in code.match_indices(['{', '}', '(', ')']) {
+        match token {
+            "{" => blocks.push(pos + 1),
+            "}" => {
+                blocks.pop();
+            }
+            "(" => parens.push(pos),
+            _ => {
+                let Some(open) = parens.pop() else { continue };
+                let tail = code[pos + 1..].trim_start();
+                // A generic declaration has a constraint (where T : ...).
+                // A LINQ source call can also be followed by the word where.
+                if !tail.starts_with('{')
+                    && !tail.starts_with("=>")
+                    && !re!(r"^where\s+@?\w+\s*:").is_match(tail)
+                {
+                    continue;
+                }
+                // Only scan back to the previous delimiter. A type may end
+                // with a tuple, generic, array, pointer or nullable suffix.
+                let prefix = &code[..open];
+                let start = prefix.rfind(['{', '}', '(', ')', ';']).unwrap_or(0);
+                let Some(header) =
+                    re!(r"(?:(@?\b[\w.]+)\s+|[>)\]?*]\s*)@?(\w+)\s*$").captures(&prefix[start..])
+                else {
+                    continue;
+                };
+                // The arrow can follow a switch guard or a typed lambda.
+                // In "static Ledger () => ..." Ledger is a return type,
+                // while "static Ledger Make() => ..." declares Make.
+                if matches!(
+                    header.get(1).map(|m| m.as_str()),
+                    Some(
+                        "new"
+                            | "else"
+                            | "await"
+                            | "in"
+                            | "when"
+                            | "case"
+                            | "static"
+                            | "async"
+                            | "ref"
+                            | "readonly"
+                            | "return"
+                            | "throw"
+                    )
+                ) {
+                    continue;
+                }
+                if let Some(&scope) = blocks.last() {
+                    names
+                        .entry(scope)
+                        .or_default()
+                        .push(header.get(2).unwrap().as_str());
+                }
+            }
+        }
+    }
+    names
+}
+
 impl<'a> Index<'a> {
     pub(super) fn new(inv: &'a Inventory) -> Self {
         let mut index = Self::default();
@@ -291,7 +360,8 @@ impl<'a> Index<'a> {
                     })
                     .peekable();
             let loops: Vec<_> = foreach_scopes(&masked).collect();
-            let mut locals = Vec::new();
+            let mut functions = local_functions(&masked);
+            let mut locals = functions.remove(&0).unwrap_or_default();
             let mut scopes = Vec::new();
             for call in re!(
                 r"\b(?:(this)\s*\??\.\s*@?)?(?:([A-Za-z_]\w*)\s*\??\.\s*@?)?([A-Za-z_]\w*)\s*\("
@@ -315,7 +385,14 @@ impl<'a> Index<'a> {
                     {
                         let binding = bindings.next().unwrap();
                         match &binding[0] {
-                            "{" => scopes.push(locals.len()),
+                            "{" => {
+                                scopes.push(locals.len());
+                                if let Some(names) =
+                                    functions.remove(&binding.get(0).unwrap().end())
+                                {
+                                    locals.extend(names);
+                                }
+                            }
                             "}" => locals.truncate(scopes.pop().unwrap_or(0)),
                             _ => locals.push(binding.get(2).unwrap().as_str()),
                         }
@@ -707,6 +784,122 @@ else { var text = @"<Ghost />"; }
                 })
                 .collect();
             assert_eq!(calls, ["Explicit", "Nested", "Plain"]);
+        }
+    }
+
+    #[test]
+    fn razor_typed_lambda_return_types_do_not_shadow_static_receivers() {
+        let (inv, edges) = snapshot(&[
+            (
+                "Ledger.cs",
+                "C#",
+                "class Ledger { public static void Add() {} }",
+            ),
+            (
+                "Page.razor",
+                "Razor",
+                r#"@code {
+    void Run() {
+        var factory = static Ledger () => new Ledger();
+        Ledger.Add();
+    }
+}"#,
+            ),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(
+            edges.iter().any(|edge| edge.kind == "CALLS"
+                && edge.from_id.ends_with(":Page.Run")
+                && edge.to_id.ends_with("Ledger.Add")),
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn razor_query_sources_and_switch_guards_are_calls() {
+        let (mut inv, full) = snapshot(&[(
+            "Page.razor",
+            "Razor",
+            r#"@code {
+    int[] Items(int a) => new int[] { a };
+    bool Check(int n) => n > 0;
+    void Query() {
+        Items(0);
+        var q = from x in Items(1) where x > 0 select x;
+        Items(2);
+    }
+    int Guard(object value) => value switch {
+        int n when Check(n) => 1,
+        _ => 0
+    };
+}"#,
+        )]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv.full = false;
+        let mut fast = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| fast.push(r));
+        for edges in [full, fast] {
+            let calls: Vec<_> = edges
+                .iter()
+                .filter(|e| e.kind == "CALLS")
+                .map(|e| {
+                    (
+                        e.from_id.rsplit('.').next().unwrap(),
+                        e.to_id.rsplit('.').next().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    ("Query", "Items"),
+                    ("Query", "Items"),
+                    ("Query", "Items"),
+                    ("Guard", "Check")
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn razor_local_functions_shadow_page_members_for_their_entire_block() {
+        let (mut inv, full) = snapshot(&[(
+            "Page.razor",
+            "Razor",
+            r#"@code {
+    void Load() {}
+    void Header() { void Load() {} }
+    void Run() { void Load() {} Load(); }
+    void Before() { Load(); void Load() {} }
+    void Nested() { { Load(); void Load() {} Load(); } }
+    void Expression() { static int Load(int x = default(int)) => x; Load(1); }
+    void Generic() { Load<int>(); void Load<T>() where T : struct {} }
+    void Tuple() { (int, int) Load() => (1, 2); Load(); }
+    void Escaped() { void @Load() {} @Load(); }
+    void Explicit() { void Load() {} this.Load(); }
+    void Restored() { { void Load() {} } Load(); }
+    void Sibling() { { void Load() {} } { Load(); } }
+    void Constructor() { var item = new Load() {}; Load(); }
+    void Plain() { /* void Load() {} */ Load(); }
+}"#,
+        )]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv.full = false;
+        let mut fast = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| fast.push(r));
+        for edges in [full, fast] {
+            let calls: Vec<_> = edges
+                .iter()
+                .filter(|e| e.kind == "CALLS")
+                .map(|e| {
+                    assert!(e.to_id.ends_with(":Page.Load"), "{e:?}");
+                    e.from_id.rsplit('.').next().unwrap()
+                })
+                .collect();
+            assert_eq!(
+                calls,
+                ["Explicit", "Restored", "Sibling", "Constructor", "Plain"]
+            );
         }
     }
 
