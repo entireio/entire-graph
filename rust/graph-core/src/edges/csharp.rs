@@ -35,13 +35,21 @@ fn project_prefixes(file: &File, prefixes: &mut HashSet<String>) {
     }
 }
 
-pub(crate) fn namespace(source: &str) -> Option<&str> {
-    Some(
-        re!(r"(?m)^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\s*(?:[;{]|$)")
-            .captures(source)?
-            .get(1)?
-            .as_str(),
-    )
+// The import registry needs the first declared namespace. Razor can
+// qualify all types in a file only when that namespace is unambiguous.
+// Masking preserves byte offsets and hides comments and string contents.
+pub(crate) fn namespace(source: &str, require_unique: bool) -> Option<&str> {
+    if !source.contains("namespace") {
+        return None;
+    }
+    let code = crate::fallback::templates::member_code(source);
+    let mut declarations =
+        re!(r"(?m)(?:^|[;{}])\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\b").captures_iter(&code);
+    let name = declarations.next()?.get(1)?.range();
+    if require_unique && declarations.next().is_some() {
+        return None;
+    }
+    source.get(name)
 }
 
 impl Registry {
@@ -67,7 +75,7 @@ impl Registry {
                 continue;
             }
             let source = String::from_utf8_lossy(&f.content);
-            let Some(name) = namespace(&source) else {
+            let Some(name) = namespace(&source, false) else {
                 continue;
             };
             let name = normalize(name);

@@ -52,6 +52,9 @@ fn fragment(text: &str) -> Option<usize> {
 
 // Braces inside C# strings and comments are not block boundaries.
 fn trivia(text: &str) -> Option<usize> {
+    if let Some(rest) = text.strip_prefix("@*") {
+        return Some(2 + after(rest, "*@"));
+    }
     if text.starts_with("@<") {
         return fragment(text);
     }
@@ -97,9 +100,9 @@ fn trivia(text: &str) -> Option<usize> {
     Some(text.len())
 }
 
-// Keep line and byte positions. For the C# parser, only replace Razor
-// fragments with a placeholder expression. For resolution, hide literals
-// and comments as well, including verbatim and raw multiline strings.
+// Preserve offsets while removing Razor comments and replacing inline
+// markup with a placeholder expression. For resolution, also hide C#
+// comments and literals, including verbatim and raw multiline strings.
 fn mask_csharp(text: &str, calls: bool) -> Vec<u8> {
     let mut bytes = text.as_bytes().to_vec();
     let mut i = 0;
@@ -110,7 +113,7 @@ fn mask_csharp(text: &str, calls: bool) -> Vec<u8> {
             continue;
         };
         let markup = text[i..].starts_with("@<");
-        if calls || markup {
+        if calls || markup || text[i..].starts_with("@*") {
             for b in &mut bytes[i..i + n] {
                 if *b != b'\n' {
                     *b = b' ';
@@ -182,12 +185,18 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
         return liquid(text, visit);
     }
     let razor = lang == "Razor";
+    // HTML comments and raw text suppress component tags. Blade still
+    // evaluates server-side directives in those regions.
+    let mut suppress_tags_until = 0;
     let mut pos = 0;
     while let Some(next) = text[pos..].find(['<', '@', '{']) {
         pos += next;
         let s = &text[pos..];
-        if s.starts_with("<!--") {
-            pos = vue::comment(text, pos);
+        if pos < suppress_tags_until && s.starts_with('<') {
+            pos += 1;
+        } else if s.starts_with("<!--") {
+            suppress_tags_until = vue::comment(text, pos);
+            pos = if razor { suppress_tags_until } else { pos + 4 };
         } else if s.starts_with("@@") {
             pos += 2;
         } else if s.starts_with('<') {
@@ -206,11 +215,13 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
                     visit(pos, Site::Component(name));
                 }
             }
-            pos = if vue::raw_text(name) && !text[pos..end].ends_with("/>") {
-                vue::raw_text_end(text, name, end)
-            } else {
-                end
-            };
+            pos = end;
+            if vue::raw_text(name) && !tag[0].ends_with("/>") {
+                suppress_tags_until = vue::raw_text_end(text, name, end);
+                if razor {
+                    pos = suppress_tags_until;
+                }
+            }
         } else if razor {
             if let Some(rest) = s.strip_prefix("@*") {
                 pos += 2 + after(rest, "*@");
@@ -306,7 +317,7 @@ pub(super) fn razor(path: &str, text: &str, document: Entity) -> Parsed {
         for range in blocks {
             let block = &text[range.clone()];
             let dest = &mut source[prefix.len()..][range.clone()];
-            if block.contains("@<") {
+            if block.contains("@<") || block.contains("@*") {
                 dest.copy_from_slice(&mask_csharp(block, false));
             } else {
                 dest.copy_from_slice(block.as_bytes());

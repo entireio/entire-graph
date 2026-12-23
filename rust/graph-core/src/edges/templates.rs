@@ -26,11 +26,8 @@ impl<'a> Index<'a> {
                 "Razor" | "C#" if razor => {
                     let source = String::from_utf8_lossy(&file.content);
                     let namespace = (file.language == "C#")
-                        .then(|| modules::csharp_namespace(&source))
-                        .flatten()
-                        // The C# import registry supplies only the first declaration.
-                        // Never reuse it as the owner for a multi-namespace file.
-                        .filter(|_| re!(r"\bnamespace\b").find_iter(&source).nth(1).is_none());
+                        .then(|| modules::csharp_namespace(&source, true))
+                        .flatten();
                     for s in &file.symbols {
                         if s.kind == "document"
                             && extension(&file.path).eq_ignore_ascii_case("razor")
@@ -195,10 +192,32 @@ impl<'a> Index<'a> {
             let masked = member_code(body);
             // Walk lexical scopes in lockstep with calls. A shadowing local
             // suppresses the injected receiver until its block closes.
-            let mut bindings =
-                re!(r"[{}]|\b[\w.]+(?:<[^;{}()<>]*>)?(?:\[\])?\??\s+@?(\w+)\s*(?:=|;|,|\bin\b)")
-                    .captures_iter(&masked)
-                    .peekable();
+            let mut bindings = re!(
+                r"[{}]|(@?\b[\w.]+)(?:<[^;{}()<>]*>)?(?:\[\])?\??\s+@?(\w+)\s*(?:=|;|,|\bin\b)"
+            )
+            .captures_iter(&masked)
+            // 'return Store;' uses the receiver. Only declarations
+            // can shadow an injected binding.
+            .filter(|m| {
+                !matches!(
+                    m.get(1).map(|t| t.as_str()),
+                    Some(
+                        "return"
+                            | "throw"
+                            | "await"
+                            | "else"
+                            | "yield"
+                            | "case"
+                            | "goto"
+                            | "ref"
+                            | "out"
+                            | "in"
+                            | "as"
+                            | "new"
+                    )
+                )
+            })
+            .peekable();
             let mut locals = Vec::new();
             let mut scopes = Vec::new();
             for call in
@@ -221,7 +240,7 @@ impl<'a> Index<'a> {
                             match &binding[0] {
                                 "{" => scopes.push(locals.len()),
                                 "}" => locals.truncate(scopes.pop().unwrap_or(0)),
-                                _ => locals.push(binding.get(1).unwrap().as_str()),
+                                _ => locals.push(binding.get(2).unwrap().as_str()),
                             }
                         }
                         if locals.contains(&name)
@@ -499,6 +518,118 @@ mod tests {
         ]);
         assert!(inv.failures.is_empty());
         assert!(edges.is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn razor_comments_do_not_end_blocks_or_add_calls() {
+        let (inv, edges) = snapshot(&[(
+            "Home.razor",
+            "Razor",
+            r#"@code { @* } *@ void Load() {} }
+@functions {
+    @* { void Fake() {} *@
+    void Run() {
+        @* }
+            Ignored(); *@
+        var literal = "@*"; Load();
+    }
+    void Ignored() { }
+}"#,
+        )]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let methods: Vec<_> = inv.files[0]
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "method")
+            .map(|s| (s.name.as_str(), s.start_line))
+            .collect();
+        assert_eq!(methods, [("Load", 1), ("Run", 4), ("Ignored", 9)]);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert!(edges[0].from_id.ends_with(":Home.Run"));
+        assert!(edges[0].to_id.ends_with(":Home.Load"));
+    }
+
+    #[test]
+    fn blade_directives_still_execute_in_html_comments_and_scripts() {
+        let (inv, edges) = snapshot(&[
+            (
+                "views/home.blade.php",
+                "Blade",
+                r#"<script>@include('scripts') const x = "<x-no />";</script>
+<!-- @include('part') <x-no/> -->
+<style>@@include('no') {{-- @include('no') --}} @verbatim @include('no') @endverbatim </style>
+<x-real />"#,
+            ),
+            ("views/scripts.blade.php", "Blade", ""),
+            ("views/part.blade.php", "Blade", ""),
+            ("views/components/real.blade.php", "Blade", ""),
+            ("views/components/no.blade.php", "Blade", ""),
+            ("views/no.blade.php", "Blade", ""),
+        ]);
+        assert!(inv.failures.is_empty());
+        assert_eq!(edges.len(), 3, "{edges:?}");
+        for (r, (to, line)) in edges.iter().zip([(1, 1), (2, 2), (3, 4)]) {
+            assert_eq!(r.kind, "CALLS");
+            assert_eq!(r.to_id, inv.files[to].symbols[0].id);
+            assert_eq!(r.evidence[0].start_line, line);
+        }
+    }
+
+    #[test]
+    fn namespace_mentions_are_not_namespace_declarations() {
+        let (inv, edges) = snapshot(&[
+            (
+                "App.cs",
+                "C#",
+                r#"/*
+namespace Pretend {
+*/
+namespace App {
+    /// The namespace of the store.
+    class Cart {
+        string @namespace = "namespace Fake {";
+    }
+    class Ledger { }
+}"#,
+            ),
+            (
+                "Page.cshtml",
+                "Razor",
+                "@using App\n@model App.Cart\n@inject App.Ledger Store\n",
+            ),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(edges.len(), 3, "{edges:?}");
+        assert_eq!(edges[0].kind, "IMPORTS");
+        assert_eq!(edges[0].to_id, inv.files[0].id);
+        assert!(edges[1].to_id.ends_with(":class:Cart"));
+        assert!(edges[2].to_id.ends_with(":class:Ledger"));
+    }
+
+    #[test]
+    fn statement_keywords_do_not_shadow_injected_receivers() {
+        let (inv, edges) = snapshot(&[
+            (
+                "Page.razor",
+                "Razor",
+                r#"@inject Ledger Store
+@code {
+    Ledger Read(bool ready) { if (ready) return Store; Store.Add(); return Store; }
+    void Check(bool ready) { if (!ready) throw Store; Store.Add(); }
+    async Task Fetch() { await Store; Store.Add(); }
+    IEnumerable<Ledger> All() { yield return Store; Store.Add(); }
+    void Assign(bool active) { if (active) Start(); else Store = Get(); Store.Add(); }
+}"#,
+            ),
+            ("Ledger.cs", "C#", "class Ledger { public void Add() {} }"),
+        ]);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|e| e.kind == "CALLS")
+            .map(|e| e.from_id.rsplit('.').next().unwrap())
+            .collect();
+        assert_eq!(calls, ["Read", "Check", "Fetch", "All", "Assign"]);
     }
 
     #[test]
