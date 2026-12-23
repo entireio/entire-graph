@@ -70,10 +70,10 @@ func TestTemplateEngineContracts(t *testing.T) {
 	} {
 		writeFile(t, repo, path, src)
 	}
-	for _, engine := range overlayEngines() {
+	for _, engine := range []string{"", "rust", "go"} {
 		t.Run(engine, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			rust := engine == "rust"
+			rust := engine != "go"
 			caps := Capabilities()
 			for _, language := range []string{"Razor", "Blade", "Liquid"} {
 				if slices.Contains(caps.SemanticLanguages, language) != rust ||

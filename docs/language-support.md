@@ -13,15 +13,14 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The Go engine reports the following counts.
-
-- Supported language/filetype names: 185
-- Semantic languages: 37
-- Inventory-only languages: 148
+The default Rust engine supports 186 languages and filetypes, including
+40 semantic and 146 inventory-only languages. The Go fallback supports
+185, with 37 semantic and 148 inventory-only languages.
 
 ## Semantic Languages
 
 - Bash
+- Blade
 - C
 - C#
 - C++
@@ -40,6 +39,7 @@ The Go engine reports the following counts.
 - JavaScript
 - Julia
 - Kotlin
+- Liquid
 - Lua
 - OCaml
 - Objective-C
@@ -48,6 +48,7 @@ The Go engine reports the following counts.
 - Protocol Buffers
 - Python
 - R
+- Razor
 - Ruby
 - Rust
 - SQL
@@ -85,21 +86,11 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
 
-## Additional Semantic Languages in the Rust Preview
+## Templates
 
-- Blade
-- Liquid
-- Razor
-
-These three languages require `ENTIRE_GRAPH_ENGINE=rust` and an executable
-`standalone-graph` companion next to the host or at the absolute path in
-`ENTIRE_GRAPH_RUST_BINARY`. The host checks the companion before advertising
-template support and reuses the selection for file classification. With Go,
-Blade and `.razor` remain inventory-only. Go skips `.cshtml` and `.liquid`.
-
-With the Rust companion selected, Graph supports 186 languages and filetypes.
-Of these, 40 have semantic extraction and 146 have inventory coverage.
-The inventory list below reflects Go. Rust keeps the existing document IDs
+The host checks the Rust companion before advertising template support.
+With `ENTIRE_GRAPH_ENGINE=go`, Blade and `.razor` remain inventory-only.
+Go skips `.cshtml` and `.liquid`. Rust keeps the existing document IDs
 for Blade and Razor. The short name of a Blade view excludes `.blade.php`.
 
 Razor (`.razor`, `.cshtml`) parses `@code` and `@functions` declarations
@@ -134,7 +125,6 @@ names, ambiguous targets and expressions inside markup are outside this scope.
 - Ballerina
 - BibTeX
 - Bicep
-- Blade
 - Boo
 - Brainfuck
 - Bundler
@@ -222,7 +212,6 @@ names, ambiguous targets and expressions inside markup are outside this scope.
 - Racket
 - Rake
 - Raku
-- Razor
 - ReScript
 - Reason
 - Rego
