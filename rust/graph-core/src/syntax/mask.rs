@@ -48,10 +48,22 @@ pub(super) fn dart_patterns(out: &mut [u8]) {
         EXTENSION,
         r"\b(extension\s+type)\s+\w+(?:<[^;{}()]+>)?(\s*(?:\.\w+)?\(\s*[\w.<>?, ]+\s+\w+\s*\))\s*(?:implements\s+[\w.<>?, ]+)?\{"
     );
-    pattern!(
-        RECORD_TYPE,
-        r"(\(\s*(?:[\w.<>? ]+,\s*[\w.<>?, ]*|\{[\w.<>?, ]+\})\s*\))\s+\w+\s*[(,)=]"
-    );
+    // Match complete fields before erasing a record type. A comma inside
+    // generic type arguments is not a separator between record fields.
+    static RECORD_TYPE: LazyLock<Regex> = LazyLock::new(|| {
+        let ident = r"[A-Za-z_$][\w$]*";
+        let ty = format!(r"{ident}(?:\.{ident})*");
+        let arg = format!(r"{ty}\??");
+        let field = format!(r"{ty}(?:<\s*{arg}(?:\s*,\s*{arg})*\s*>)?\??");
+        let named = format!(r"{field}\s+{ident}");
+        let pos = format!(r"{field}(?:\s+{ident})?");
+        let positional = format!(r"{pos}\s*,\s*(?:{pos}(?:\s*,\s*{pos})*\s*,?)?");
+        let names = format!(r"\{{\s*{named}(?:\s*,\s*{named})*\s*,?\s*\}}");
+        Regex::new(&format!(
+            r"(?-u)(\(\s*(?:{positional}|{names})\s*\))\s+{ident}\s*[(,)=]"
+        ))
+        .unwrap()
+    });
     pattern!(
         BIND,
         r"\b(?:var|final)\s+(\(\s*:?\s*[A-Za-z_$][\w$]*\s*(?:,\s*:?\s*[A-Za-z_$][\w$]*\s*)+,?\s*\)|\[\s*[A-Za-z_$][\w$]*\s*(?:,\s*[A-Za-z_$][\w$]*\s*)*,?\s*\])\s*="

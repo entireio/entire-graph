@@ -382,6 +382,7 @@ fn valid_syntax_keeps_declarations() {
         ("Swift", "func run() async { if let x = await load() { print(x) } }", &["run"]),
         ("Dart", "extension type Id(int value) { int get next => value + 1; }", &["Id", "Id.next"]),
         ("Dart", "({int x, int y}) make() => (x: 1, y: 2);", &["make"]),
+        ("Dart", "(int x, Map<String, int> y) values() => (1, data);", &["values"]),
         ("Dart", "(int, int) pair(int x) => (x, x);", &["pair"]),
         ("Dart", "void f() { final (a,b) = pair(1); print(a); }", &["f"]),
         ("Dart", "void f(Object x) { if (x case [int a, int b]) { print(a); } }", &["f"]),
@@ -436,6 +437,9 @@ fn valid_syntax_does_not_hide_invalid_neighbors() {
         ),
         ("Dart", "extension type Id(int value) { int get next => ; }"),
         ("Dart", "(int,int) pair() => (1, 2 +);"),
+        ("Dart", "(int x int y, int z) pair() => (1, 2);"),
+        ("Dart", "({int x int y}) pair() => (x: 1, y: 2);"),
+        ("Dart", "(int,,int) pair() => (1, 2);"),
         ("Dart", "void f() { final (a b, c) = pair(); }"),
         (
             "Dart",
