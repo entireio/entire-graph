@@ -91,17 +91,8 @@ fn local_class_line(
     spelling: &str,
 ) -> Option<usize> {
     spelling.split('.').skip(1).try_fold(line, |owner, member| {
-        let bindings = classes.get(&owner)?.bindings.get(member)?;
-        let (_, Binding::Class(line)) = bindings.iter().rev().find(|(at, _)| *at != usize::MAX)?
-        else {
-            return None;
-        };
-        // A later unconditional definition wins, but the last syntactic
-        // branch of a conditional is not evidence for one particular base.
-        if classes.get(line)?.conditional_class {
-            return None;
-        }
-        Some(*line)
+        let (line, competing) = classes.get(&owner)?.last_class(member)?;
+        (!competing || !classes.get(&line)?.conditional_class).then_some(line)
     })
 }
 
@@ -123,23 +114,19 @@ impl<'a> Binding<'a> {
 // Class frames follow their parents, so adding only final bindings below
 // an exported owner excludes function locals and rebound classes.
 pub(crate) fn exported_classes(source: &str, symbols: &[Symbol]) -> HashMap<String, usize> {
-    walk(source, symbols, |walker, malformed| {
-        if malformed {
-            return HashMap::new();
-        }
+    // A syntax error elsewhere in the module need not invalidate recovered
+    // classes. Each segment still needs a matching declaration and owner.
+    walk(source, symbols, |walker, _| {
         let mut paths = HashMap::new();
         let mut exports = HashMap::new();
         for (i, frame) in walker.frames.iter().enumerate() {
             let (Some((name, _)), Some(parent)) = (frame.class_name, frame.parent) else {
                 continue;
             };
-            let latest = walker.frames[parent]
-                .bindings
-                .get(name)
-                .and_then(|sites| sites.iter().rev().find(|(at, _)| *at != usize::MAX));
-            if frame.conditional_class
-                || !matches!(latest, Some((_, Binding::Class(line))) if *line == frame.class_line)
-            {
+            let Some((line, competing)) = walker.frames[parent].last_class(name) else {
+                continue;
+            };
+            if line != frame.class_line || (competing && frame.conditional_class) {
                 continue;
             }
             let path = if parent == 0 {
@@ -413,6 +400,21 @@ struct Frame<'a> {
 }
 
 impl<'a> Frame<'a> {
+    // A single guarded definition is still unambiguous. When a previous
+    // binding competes with it, only an unconditional definition wins.
+    fn last_class(&self, name: &str) -> Option<(usize, bool)> {
+        let mut sites = self
+            .bindings
+            .get(name)?
+            .iter()
+            .rev()
+            .filter(|(at, _)| *at != usize::MAX);
+        let (_, Binding::Class(line)) = sites.next()? else {
+            return None;
+        };
+        Some((*line, sites.next().is_some()))
+    }
+
     fn method(&self) -> Option<(&'a Symbol, Node, usize)> {
         self.definition.filter(|(s, _, _)| s.kind == "method")
     }

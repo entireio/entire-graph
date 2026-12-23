@@ -884,6 +884,117 @@ class Outside(Base): pass
 }
 
 #[test]
+fn python_imports_keep_single_guarded_or_recovered_classes() {
+    let base = "class Base:\n    def run(self): pass";
+    let guarded = "    class Base:\n        def run(self): pass";
+    for module in [
+        format!("if flag:\n{guarded}"),
+        format!("try:\n{guarded}\nexcept ImportError:\n    pass"),
+        format!("for item in items:\n{guarded}"),
+        format!("while flag:\n{guarded}"),
+        "match mode:\n    case 1:\n        class Base:\n            def run(self): pass".into(),
+        format!("{base}\nbroken ="),
+    ] {
+        let module = format!("class Outer:\n    class Item: pass\n{module}");
+        let source = r#"from pkg.a import Base, Outer
+from pkg.a import Base as Parent
+import pkg.a
+class Child(Base):
+    def run(self): pass
+class Qualified(pkg.a.Base):
+    def run(self): pass
+class Nested(Outer.Item): pass
+def use(x: Parent) -> pkg.a.Base: pass
+def nested(x: Outer.Item) -> Outer.Item: pass
+"#;
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, content) in [
+            ("pkg/a.py", module.as_str()),
+            ("app.py", source),
+            ("other.py", base),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "Python".into(),
+                content: content.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        if module.ends_with("broken =") {
+            assert!(inv
+                .failures
+                .iter()
+                .any(|d| d.file_path == "pkg/a.py" && d.code == "E_PARSE_ERROR"));
+        } else {
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        }
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        signature::resolve(&inv, &mut |r| edges.push(r));
+        targets(&edges, "Nested", "EXTENDS", "pkg/a.py:class:Item");
+        for kind in ["PARAM_TYPE", "RETURNS_TYPE"] {
+            targets(&edges, "nested", kind, "pkg/a.py:class:Item");
+        }
+        for child in ["Child", "Qualified"] {
+            for kind in ["EXTENDS", "INHERITS"] {
+                targets(&edges, child, kind, "pkg/a.py:class:Base");
+            }
+            targets(
+                &edges,
+                &format!("{child}.run"),
+                "OVERRIDES",
+                "pkg/a.py:method:Base.run",
+            );
+        }
+        for kind in ["PARAM_TYPE", "RETURNS_TYPE", "USES_TYPE"] {
+            targets(&edges, "use", kind, "pkg/a.py:class:Base");
+        }
+    }
+}
+
+#[test]
+fn python_single_guarded_nested_class_is_visible_locally_and_through_imports() {
+    let module = r#"if enabled:
+    class Outer:
+        if available:
+            class Base:
+                def run(self): pass
+class Local(Outer.Base):
+    def run(self): pass
+"#;
+    let client = r#"from a import Outer
+class Child(Outer.Base):
+    def run(self): pass
+def use(x: Outer.Base) -> Outer.Base: pass
+"#;
+    let edges = fixture(
+        true,
+        &[
+            ("a.py", "Python", module),
+            ("client.py", "Python", client),
+            ("other.py", "Python", "class Base: pass"),
+        ],
+    );
+    for child in ["Local", "Child"] {
+        targets(&edges, child, "EXTENDS", "a.py:class:Base");
+        targets(
+            &edges,
+            &format!("{child}.run"),
+            "OVERRIDES",
+            "a.py:method:Base.run",
+        );
+    }
+    for kind in ["PARAM_TYPE", "RETURNS_TYPE"] {
+        targets(&edges, "use", kind, "a.py:class:Base");
+    }
+}
+
+#[test]
 fn python_imported_nested_types_keep_the_module_and_class_path() {
     let classes = r#"class Base:
     def run(self): pass
