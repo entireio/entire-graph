@@ -153,7 +153,12 @@ fn python_nested_owner() {
 
 #[test]
 fn python_parameter_shadows_module() {
-    only_real_calls_target("Python",&[("lib.py","def target(): pass\n"), ("use.py","import lib as mod\ndef real(mod=mod.target()): pass\ndef fake(mod=None): mod.target()\n")]);
+    let defaults =
+        "import lib as mod\ndef real(mod=mod.target()): pass\ndef fake(mod=None): mod.target()\n";
+    only_real_calls_target(
+        "Python",
+        &[("lib.py", "def target(): pass\n"), ("use.py", defaults)],
+    );
     let code = r#"import lib
 import lib as mod
 def fake(lib, mod):
@@ -301,5 +306,16 @@ def fake(lib):
             ),
             ("use.py", source),
         ],
+    );
+}
+
+#[test]
+fn nested_default_types_are_available_in_the_body() {
+    let code = "class Client:\n    def send(self): pass\ndef outer():\n    def inner(client=Client()): client.send()\n    return inner\n";
+    let rows = edges(true, "Python", &[("use.py", code)]);
+    assert!(
+        rows.iter()
+            .any(|(from, to)| from.ends_with(":inner") && to.ends_with(":Client.send")),
+        "{rows:?}"
     );
 }

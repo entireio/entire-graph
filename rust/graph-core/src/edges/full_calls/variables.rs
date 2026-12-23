@@ -224,6 +224,16 @@ pub(in crate::edges) fn field_types(
                 .or_insert_with(|| c[1].to_owned());
         }
     }
+    // Nested definition headers execute in the enclosing function.
+    // The body still inherits the types of its own parameter defaults.
+    if from.language == "Python" {
+        for c in re!(r"[(,]\s*([A-Za-z_]\w*)\s*=\s*([A-Z]\w*)\s*\(").captures_iter(&from.signature)
+        {
+            local
+                .entry(c[1].to_owned())
+                .or_insert_with(|| c[2].to_owned());
+        }
+    }
     fields.extend(
         local
             .iter()
