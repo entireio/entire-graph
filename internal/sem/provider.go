@@ -1032,7 +1032,7 @@ func supportedLanguageSpecs() map[string]languageSpec {
 
 func specialFilenameLanguages() []string {
 	languages := []string{"Dockerfile", "Kustomize", "Make"}
-	if selectedGraphEngine() == "rust" {
+	if RustEngineEnabled() {
 		languages = append(languages, "Go Module")
 	}
 	return languages

@@ -1,7 +1,23 @@
 //! Additional controller references, and the expression form of a label selector.
 use super::*;
 
-pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'static str)) {
+// Kubernetes service DNS names may use a custom cluster suffix. Never
+// bind an arbitrary external host to its first label.
+fn istio_service(host: &str) -> Option<(&str, &str)> {
+    let host = clean(host);
+    if host.contains('*') {
+        return None;
+    }
+    let mut labels = host.trim_end_matches('.').split('.');
+    let service = labels.next()?;
+    match (labels.next(), labels.next()) {
+        (None, None) => Some((service, "")),
+        (Some(ns), Some("svc")) if !ns.is_empty() => Some((service, ns)),
+        _ => None,
+    }
+}
+
+pub(super) fn references(src: &str, add: &mut AddReference<'_>) {
     let lines = src.lines().collect::<Vec<_>>();
     let top = map_at(src, &[]);
     let kind = top.get("kind").copied().unwrap_or("");
@@ -28,6 +44,7 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'stati
                 add(
                     target,
                     name,
+                    "",
                     0.82,
                     if target == "configmap" {
                         "kubernetes_reloader_configmap_ref"
@@ -45,6 +62,7 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'stati
             add(
                 "secret",
                 name,
+                "",
                 0.84,
                 if template.contains_key("name") {
                     "kubernetes_sealed_secret_template"
@@ -77,18 +95,33 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'stati
                 if let Some(name) = item.trim().strip_prefix("- ") {
                     let name = clean(name);
                     if !name.eq_ignore_ascii_case("mesh") {
-                        add("gateway", name, 0.78, "kubernetes_istio_gateway_ref");
+                        let (namespace, gateway) = name.split_once('/').unwrap_or(("", name));
+                        add(
+                            "gateway",
+                            gateway,
+                            namespace,
+                            0.78,
+                            "kubernetes_istio_gateway_ref",
+                        );
                     }
                 }
             }
         }
         if matches!(kind, "VirtualService" | "DestinationRule") && key == "destination" {
-            if let Some(host) = nested("host") {
-                add("service", host, 0.80, "kubernetes_istio_destination_host");
+            if let Some((service, namespace)) = nested("host").and_then(istio_service) {
+                add(
+                    "service",
+                    service,
+                    namespace,
+                    0.80,
+                    "kubernetes_istio_destination_host",
+                );
             }
         }
         if kind == "DestinationRule" && key == "host" {
-            add("service", value, 0.78, "kubernetes_istio_host");
+            if let Some((service, namespace)) = istio_service(value) {
+                add("service", service, namespace, 0.78, "kubernetes_istio_host");
+            }
         }
         let target = match (kind, key) {
             ("ScaledObject", "scaleTargetRef") if nested("kind").is_none() => (
@@ -186,7 +219,7 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'stati
             ),
             _ => continue,
         };
-        add(target.0, target.1, target.2, target.3);
+        add(target.0, target.1, "", target.2, target.3);
     }
 }
 
@@ -316,7 +349,7 @@ mod tests {
     #[test]
     fn reloader_annotations_and_secret_names_survive_quotes() {
         let mut refs = vec![];
-        references("metadata:\n  annotations:\n    secret.reloader.stakater.com/reload: 'api; token,other'\n", &mut |k,v,_,_|refs.push((k.to_owned(),clean(v).to_owned())));
+        references("metadata:\n  annotations:\n    secret.reloader.stakater.com/reload: 'api; token,other'\n", &mut |k,v,_,_,_|refs.push((k.to_owned(),clean(v).to_owned())));
         assert_eq!(
             refs,
             [

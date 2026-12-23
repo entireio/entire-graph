@@ -31,17 +31,19 @@ func TestEngineSelection(t *testing.T) {
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", test.binary)
 		// Routing and reporting require no subprocess. Exercise both engines
 		// and invalid companions on every host, even without a Rust build.
-		wantMarkdown := test.want != ""
+		wantRust := test.engine == "" || test.engine == "rust"
 		caps := Capabilities()
-		if RustEngineEnabled() != wantMarkdown ||
-			Supported("guide.MDX") != wantMarkdown ||
+		if RustEngineEnabled() != wantRust ||
+			Supported("go.mod") != wantRust ||
+			slices.Contains(caps.InventoryOnlyLanguages, "Go Module") != wantRust ||
+			Supported("guide.MDX") != wantRust ||
 			!Supported("guide.md") ||
-			slices.Contains(caps.SupportedFileExtensions, ".mdx") != wantMarkdown ||
-			slices.Contains(caps.SemanticLanguages, "Markdown") != wantMarkdown ||
-			slices.Contains(caps.InventoryOnlyLanguages, "Markdown") == wantMarkdown ||
-			slices.Contains(caps.RelationSupportByLanguage["Markdown"], "X-ENTIRE:REFERENCES") != wantMarkdown ||
-			caps.OptionalLocalOnlyFeatures["rust_markdown_section_identities"] != wantMarkdown {
-			t.Errorf("engine %q companion %q: expected Rust Markdown enabled=%t", test.engine, test.binary, wantMarkdown)
+			slices.Contains(caps.SupportedFileExtensions, ".mdx") != wantRust ||
+			slices.Contains(caps.SemanticLanguages, "Markdown") != wantRust ||
+			slices.Contains(caps.InventoryOnlyLanguages, "Markdown") == wantRust ||
+			slices.Contains(caps.RelationSupportByLanguage["Markdown"], "X-ENTIRE:REFERENCES") != wantRust ||
+			caps.OptionalLocalOnlyFeatures["rust_markdown_section_identities"] != wantRust {
+			t.Errorf("engine %q companion %q: expected Rust routing enabled=%t", test.engine, test.binary, wantRust)
 		}
 		got, err := rustEnginePath()
 		if got != test.want || (err != nil) != test.invalid {

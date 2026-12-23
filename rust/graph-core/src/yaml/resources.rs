@@ -234,7 +234,7 @@ fn compile<const N: usize>(
 
 // A list entry begins a new reference. As in the provider, only indented
 // children belong to a named block and explicit kinds take precedence.
-fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, &str, f64, &'static str)) {
+fn named_refs(content: &str, emit: &mut AddReference<'_>) {
     let lines = content.lines().collect::<Vec<_>>();
     let kinds = lines
         .iter()
@@ -403,37 +403,21 @@ fn named_refs(content: &str, mut emit: impl FnMut(&str, &str, &str, f64, &'stati
     }
 }
 type References = BTreeMap<(String, String, String), (f64, &'static str)>;
+type AddReference<'a> = dyn FnMut(&str, &str, &str, f64, &'static str) + 'a;
+
 fn references(content: &str) -> References {
     let mut refs = References::new();
-    let mut add = |kind: &str, name: &str, confidence: f64, evidence: &'static str| {
-        let name = clean(name);
-        let (namespace, name) = if evidence == "kubernetes_istio_gateway_ref" {
-            name.split_once('/').unwrap_or(("", name))
-        } else if matches!(
-            evidence,
-            "kubernetes_istio_host" | "kubernetes_istio_destination_host"
-        ) {
-            // Kubernetes service DNS names can use a custom cluster suffix.
-            // Never bind an arbitrary external host to its first label.
-            if name.contains('*') {
-                return;
+    let mut add =
+        |kind: &str, name: &str, namespace: &str, confidence: f64, evidence: &'static str| {
+            let name = clean(name);
+            if !name.is_empty() {
+                let kind = kind.to_lowercase();
+                let scope = if namespaced(&kind) { namespace } else { "" };
+                refs.entry((kind, name.into(), scope.into()))
+                    .or_insert((confidence, evidence));
             }
-            let mut labels = name.trim_end_matches('.').split('.');
-            let service = labels.next().unwrap_or_default();
-            match (labels.next(), labels.next()) {
-                (None, None) => ("", service),
-                (Some(ns), Some("svc")) if !ns.is_empty() => (ns, service),
-                _ => return,
-            }
-        } else {
-            ("", name)
         };
-        if !name.is_empty() {
-            refs.entry((kind.to_lowercase(), name.into(), namespace.into()))
-                .or_insert((confidence, evidence));
-        }
-    };
-    let scan = |rules: &[Rule], add: &mut dyn FnMut(&str, &str, f64, &'static str)| {
+    let scan = |rules: &[Rule], add: &mut AddReference<'_>| {
         for rule in rules {
             if !rule.guard.is_empty()
                 && !content.lines().any(|l| {
@@ -446,27 +430,17 @@ fn references(content: &str) -> References {
             }
             for m in rule.expr.captures_iter(content) {
                 if rule.kind.is_empty() {
-                    add(&m[1], &m[2], rule.confidence, rule.evidence)
+                    add(&m[1], &m[2], "", rule.confidence, rule.evidence)
                 } else {
-                    add(rule.kind, &m[1], rule.confidence, rule.evidence)
+                    add(rule.kind, &m[1], "", rule.confidence, rule.evidence)
                 }
             }
         }
     };
     scan(&RULES, &mut add);
-    let mut scoped = References::new();
-    named_refs(content, |kind, name, namespace, confidence, evidence| {
-        if namespace.is_empty() || !namespaced(&kind.to_lowercase()) {
-            add(kind, name, confidence, evidence);
-        } else {
-            scoped
-                .entry((kind.to_lowercase(), name.into(), namespace.into()))
-                .or_insert((confidence, evidence));
-        }
-    });
+    named_refs(content, &mut add);
     controllers::references(content, &mut add);
     scan(&OWNER_AND_SERVICE_RULES, &mut add);
-    refs.append(&mut scoped);
     refs
 }
 fn first<'a>(symbols: &'a [Symbol], names: &[&str]) -> Option<&'a Symbol> {
@@ -982,6 +956,22 @@ mod tests {
             let refs = references(&format!("kind: DestinationRule\nspec:\n  host: {host}\n"));
             assert!(!refs.keys().any(|k| k.0 == "service"));
         }
+    }
+
+    #[test]
+    fn scoped_references_keep_first_evidence_per_namespace() {
+        let refs = references(
+            "kind: VirtualService\nspec:\n  backendRefs:\n    - name: api\n      namespace: blue\n  route:\n    - destination:\n        host: api.blue.svc\n    - destination:\n        host: api.red.svc\n",
+        );
+        assert_eq!(refs.len(), 2);
+        assert_eq!(
+            refs[&("service".into(), "api".into(), "blue".into())],
+            (0.82, "kubernetes_gateway_backend_ref")
+        );
+        assert_eq!(
+            refs[&("service".into(), "api".into(), "red".into())],
+            (0.80, "kubernetes_istio_destination_host")
+        );
     }
 
     #[test]

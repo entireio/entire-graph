@@ -3906,7 +3906,7 @@ func looksLikeCPlusPlusHeader(content string) bool {
 
 func languageForPath(path string) (languageSpec, bool) {
 	base := filepath.Base(path)
-	if base == "go.mod" && selectedGraphEngine() == "rust" {
+	if base == "go.mod" && RustEngineEnabled() {
 		return languageSpec{language: "Go Module"}, true
 	}
 	base = strings.ToLower(base)
