@@ -4,7 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -90,6 +95,7 @@ func TestCommandExitCodeTable(t *testing.T) {
 	broken := brokenFixture(t)
 	empty := t.TempDir()
 	git(t, empty, "init")
+	notRepo := t.TempDir()
 	env := EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir()}
 	r := func(args ...string) []string { return append(args, "--repo", repo) }
 	for _, tc := range []exitCodeCase{
@@ -126,7 +132,8 @@ func TestCommandExitCodeTable(t *testing.T) {
 		{name: "impact narrowed", args: r("impact", "--symbol", "Run", "--file", "a.go", "--line", "9"), code: 0},
 		{name: "impact --flag=value", args: []string{"impact", "--repo=" + repo, "--symbol=Foo"}, code: 0, stdout: "Foo — function"},
 		{name: "impact repeated --symbol", args: r("impact", "--symbol", "Nope", "--symbol", "Foo"), code: ExitError, reason: "--symbol was given more than once"},
-		{name: "impact boolean with value", args: r("impact", "--symbol", "Foo", "--head=true"), code: ExitError, reason: "--head does not take a value"},
+		{name: "impact boolean with value", args: r("impact", "--symbol", "Foo", "--head=true"), code: ExitError, reason: "--head is not a flag that takes a value"},
+		{name: "diff not a repository", args: []string{"diff", "--repo", notRepo, "--base", "HEAD", "--head", "HEAD"}, code: ExitError, reason: notRepo + " is not a Git repository"},
 		// index and health
 		{name: "index ok", args: r("index", "--format", "json"), code: 0, json: true},
 		{name: "index strict ok", args: r("index", "--strict", "--format", "json"), code: 0, json: true},
@@ -135,12 +142,12 @@ func TestCommandExitCodeTable(t *testing.T) {
 		{name: "health broken", args: []string{"health", "--repo", broken}, code: 0, stdout: "Graph health: unsafe"},
 		{name: "health strict broken", args: []string{"health", "--repo", broken, "--strict"}, code: ExitIncomplete, reason: "health --strict", stdout: "Graph health: unsafe"},
 		{name: "health strict json", args: []string{"health", "--repo", broken, "--strict", "--json"}, code: ExitIncomplete, json: true},
-		{name: "index no commits", args: []string{"index", "--repo", empty}, code: ExitError, reason: "no commits yet"},
+		{name: "index no commits", args: []string{"index", "--repo", empty}, code: ExitError, reason: "HEAD has no commit yet"},
 		{name: "health no commits", args: []string{"health", "--repo", empty}, code: ExitError, reason: "--repo <path>"},
 		// JSON spelling on --json commands
 		{name: "diff --format json", args: r("diff", "--format", "json", "--base", "HEAD", "--head", "HEAD"), code: 0, json: true},
 		{name: "diff --json", args: r("diff", "--json", "--base", "HEAD", "--head", "HEAD"), code: 0, json: true},
-		{name: "diff no commits", args: []string{"diff", "--repo", empty, "--base", "HEAD", "--head", "HEAD"}, code: ExitError, reason: "no commits yet"},
+		{name: "diff no commits", args: []string{"diff", "--repo", empty, "--base", "HEAD", "--head", "HEAD"}, code: ExitError, reason: "HEAD has no commit yet"},
 		{name: "capabilities --format json", args: []string{"capabilities", "--format", "json"}, code: 0, json: true},
 		{name: "version --format json", args: []string{"version", "--format", "json"}, code: 0, json: true},
 	} {
@@ -191,13 +198,18 @@ func TestNormalizeCommandArgs(t *testing.T) {
 		{"diff", []string{"--format=text"}, []string{}, ""},
 		{"diff", []string{"--format", "yaml"}, nil, "--format must be json or text"},
 		{"diff", []string{"--json", "--", "--format=json"}, []string{"--json", "--", "--format=json"}, ""},
+		{"diff", []string{"--repo", "--", "--json", "--base", "HEAD"}, []string{"--repo", "--", "--base", "HEAD", "--json"}, ""},
+		{"diff", []string{"--format", "json", "--", "a.go"}, []string{"--json", "--", "a.go"}, ""},
+		{"query", []string{"--reference-blocks", "container-map", "--reference-blocks=type-card"}, []string{"--reference-blocks", "container-map", "--reference-blocks", "type-card"}, ""},
+		{"query", []string{"--type-card=true"}, nil, "--type-card is not a flag that takes a value"},
+		{"impact", []string{"--json=1"}, nil, "--json is not a flag that takes a value"},
 		{"diff", []string{"--head", "HEAD"}, []string{"--head", "HEAD"}, ""},
 		{"health", []string{"--json"}, []string{"--json"}, ""},
 		{"health", []string{"--json", "--format", "text"}, nil, "--json conflicts"},
 		{"context", []string{"--task", "x", "--json"}, []string{"--task", "x"}, ""},
 		{"context", []string{"--format", "text"}, nil, "only writes JSON"},
-		{"impact", []string{"--head=true"}, nil, "--head does not take a value"},
-		{"impact", []string{"--unknown=1"}, []string{"--unknown", "1"}, ""},
+		{"impact", []string{"--head=true"}, nil, "--head is not a flag that takes a value"},
+		{"impact", []string{"--unknown=1"}, nil, "--unknown is not a flag that takes a value"},
 		{"impact", []string{"--symbol"}, []string{"--symbol"}, ""},
 		{"hook", []string{"--x=y"}, []string{"--x=y"}, ""},
 		{"search", []string{"--top-k=3"}, []string{"--top-k", "3"}, ""},
@@ -263,6 +275,81 @@ func TestCommandArgSpecsMatchParsers(t *testing.T) {
 			t.Errorf("argument spec for %q names no command", command)
 		}
 	}
+	// The reverse direction: every flag a parser switches on must be either in the table's values
+	// or a switch the parser accepts bare. A value flag missing from the table would skip the
+	// duplicate check and let the normalizer read its value as a positional.
+	parserFuncs := map[string]string{
+		"query": "parseSearchFlags", "index": "parseIndexFlags", "def": "parseDefFlags",
+		"neighbors": "parseNeighborFlags", "impact": "parseImpactFlags", "explain": "parseExplainFlags",
+		"snapshot": "parseProviderFlags", "snapshot-query": "parseSnapshotQueryFlags",
+		"risk": "parseRiskFlags", "stats": "parseStatsFlags",
+	}
+	cases := parserCaseFlags(t)
+	for command, function := range parserFuncs {
+		spec, _ := commandArgSpecFor(command)
+		parser := parsers[command]
+		flags := cases[function]
+		if len(flags) == 0 {
+			t.Fatalf("found no flag cases in %s", function)
+		}
+		for _, flag := range flags {
+			if containsFlag(spec.values, flag) {
+				continue
+			}
+			// index refuses --worktree on purpose: it is HEAD-only.
+			if command == "index" && flag == "--worktree" {
+				continue
+			}
+			if err := parser.parse(append(append([]string{}, parser.base...), flag)); err != nil {
+				t.Errorf("%s %s: the parser refuses it bare (%v), so it takes a value the table does not list", command, flag, err)
+			}
+		}
+	}
+}
+
+// parserCaseFlags maps each parse function in this package to the "--flag"
+// literals its switch statements match.
+func parserCaseFlags(t *testing.T) map[string][]string {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := make(map[string][]string)
+	fileSet := token.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fileSet, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			function, ok := decl.(*ast.FuncDecl)
+			if !ok || !strings.HasPrefix(function.Name.Name, "parse") || function.Body == nil {
+				continue
+			}
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				clause, ok := node.(*ast.CaseClause)
+				if !ok {
+					return true
+				}
+				for _, expr := range clause.List {
+					literal, ok := expr.(*ast.BasicLit)
+					if !ok || literal.Kind != token.STRING {
+						continue
+					}
+					value, err := strconv.Unquote(literal.Value)
+					if err == nil && strings.HasPrefix(value, "--") && len(value) > 2 {
+						found[function.Name.Name] = append(found[function.Name.Name], value)
+					}
+				}
+				return true
+			})
+		}
+	}
+	return found
 }
 
 func TestExitCodeMapping(t *testing.T) {
@@ -273,7 +360,45 @@ func TestExitCodeMapping(t *testing.T) {
 	if ExitCode(wrapped) != ExitAmbiguous {
 		t.Fatal("wrapped result error lost its code")
 	}
-	if explainRepositoryError(&ResultError{Code: ExitNoMatch, Reason: "not a git repository"}).Error() != "not a git repository" {
-		t.Fatal("a result reason was rewritten")
+	// Only a discovery failure that says "not a git repository" is rewritten, with the path named.
+	gitErr := errors.New("git rev-parse --show-prefix: fatal: not a git repository (or any of the parent directories): .git")
+	if got := explainNotARepository("/tmp/x", gitErr).Error(); got != "/tmp/x is not a Git repository: "+repoHint || !errors.Is(explainNotARepository("/tmp/x", gitErr), gitErr) {
+		t.Fatalf("discovery error rewritten as %q", got)
+	}
+	other := errors.New("fatal: bad object HEAD")
+	if explainNotARepository("/tmp/x", other) != other {
+		t.Fatal("an unrelated Git error was rewritten")
+	}
+}
+
+// TestSessionReplayKeepsMissExitStatus repeats a no-hit query in one search
+// session: the replay path writes stored bytes and exits 0, so a miss must not
+// become the replayed payload, and the repeat still exits 2.
+func TestSessionReplayKeepsMissExitStatus(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Tests")
+	git(t, repo, "config", "user.email", "tests@entire.local")
+	write(t, repo, "present.py", "def present_name():\n    return True\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "fixture")
+	session := filepath.Join(t.TempDir(), "session.json")
+	for attempt := 0; attempt < 2; attempt++ {
+		var out bytes.Buffer
+		err := Run(t.Context(), Options{
+			Version: "0.1.0",
+			Env:     EntireEnv{RepoRoot: repo, SearchSession: session},
+			Stdout:  &out,
+		}, []string{"query", "--repo", repo, "--query", "zzqqxxAbsentNeverDeclared", "--format", "agent", "--profile", "syntax-only", "--head"})
+		if ExitCode(err) != ExitNoMatch {
+			t.Fatalf("attempt %d: exit %d (err %v), want %d\n%s", attempt, ExitCode(err), err, ExitNoMatch, &out)
+		}
+	}
+	state, err := (&searchSession{path: session, limit: 1}).load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Payload != "" {
+		t.Fatalf("a miss was stored for replay: %q", state.Payload)
 	}
 }

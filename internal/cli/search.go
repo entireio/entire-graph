@@ -452,7 +452,9 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 				// the named definitions and omits the rest of the ranking, so replaying it for a later,
 				// different question would answer every one of them with names only. It still counts
 				// as a search; the slot stays empty and the task's next search runs and fills it.
-				replayable = !exactAnswer && searchResponseCanReplay(flags.Format, response) &&
+				// A miss is never the replayed payload either: the replay path writes stored bytes
+				// and exits 0, so replaying a miss would hide its exit status.
+				replayable = !exactAnswer && !searchResponseIsMiss(response) && searchResponseCanReplay(flags.Format, response) &&
 					currentPolicy.Fingerprint() == replayPolicy.Fingerprint() &&
 					currentPolicy.MatchesTree(response.Tree) &&
 					currentPolicy.AllowsReplayPaths(payloadPaths)
@@ -467,12 +469,16 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 			replayable,
 		)
 	}
-	// A miss is a query that found nothing. Results that a tight --max-context-bytes dropped were
-	// found, so they are not reported as one.
-	if len(response.Results) == 0 && response.Stats.ResultsDropped == 0 {
+	if searchResponseIsMiss(response) {
 		return noMatchError("query", "no results for %q", flags.Query)
 	}
 	return nil
+}
+
+// searchResponseIsMiss reports a query that found nothing, which exits ExitNoMatch. Results that a
+// tight --max-context-bytes dropped were found, so they are not a miss.
+func searchResponseIsMiss(response sem.SearchResponse) bool {
+	return len(response.Results) == 0 && response.Stats.ResultsDropped == 0
 }
 
 // searchSessionScopeForFlags is searchSessionScopeFor plus the render choices that shape the opaque

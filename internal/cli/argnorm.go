@@ -60,7 +60,8 @@ var commandArgSpecs = map[string]commandArgSpec{
 			"--verify-block", "--max-regions-per-file", "--ignore-file", "--include-file", "--cache-dir",
 			"--max-indexed-files", "--reference-blocks", "--verify-explain", "--max-context-bytes",
 		},
-		repeatable: policyFlags,
+		// --reference-blocks only ever turns blocks on, so repeating it combines them.
+		repeatable: append([]string{"--reference-blocks"}, policyFlags...),
 		json:       jsonViaFormat,
 	},
 	"index": {
@@ -158,13 +159,15 @@ func normalizeCommandArgs(command string, args []string) ([]string, error) {
 		return args, nil
 	}
 	out := make([]string, 0, len(args)+2)
+	// tail is the "--" terminator and everything after it, kept verbatim.
+	var tail []string
 	seen := make(map[string]bool)
 	jsonAlias := false
 	format, formatGiven := "", false
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
 		if arg == "--" {
-			out = append(out, args[index:]...)
+			tail = args[index:]
 			break
 		}
 		if !strings.HasPrefix(arg, "--") {
@@ -174,8 +177,10 @@ func normalizeCommandArgs(command string, args []string) ([]string, error) {
 		name, value, hasValue := strings.Cut(arg, "=")
 		// --format is the translated spelling for commands whose parser has no --format of its own.
 		takesValue := containsFlag(spec.values, name) || (name == "--format" && (spec.json == jsonViaBool || spec.json == jsonAlways))
-		if hasValue && !takesValue && spec.isKnownBoolean(name) {
-			return nil, fmt.Errorf("%s %s does not take a value (got %q)", command, name, arg)
+		if hasValue && !takesValue {
+			// Splitting would turn the value into a stray positional, which query would then
+			// read as its search text.
+			return nil, fmt.Errorf("%s %s: %s is not a flag that takes a value", command, arg, name)
 		}
 		if takesValue {
 			if seen[name] && !containsFlag(spec.repeatable, name) {
@@ -214,17 +219,11 @@ func normalizeCommandArgs(command string, args []string) ([]string, error) {
 			out = append(out, name, value)
 			continue
 		}
-		if name == "--json" && !hasValue && spec.json != jsonNone {
+		if name == "--json" && spec.json != jsonNone {
 			jsonAlias = true
 			if spec.json == jsonViaBoth {
 				out = append(out, arg)
 			}
-			continue
-		}
-		if hasValue {
-			// Not a flag this table knows. Split it anyway so the command's own
-			// parser reports the flag name, not the whole --name=value token.
-			out = append(out, name, value)
 			continue
 		}
 		out = append(out, arg)
@@ -236,39 +235,12 @@ func normalizeCommandArgs(command string, args []string) ([]string, error) {
 		switch spec.json {
 		case jsonViaFormat:
 			if !formatGiven {
-				out = insertBeforeTerminator(out, "--format", "json")
+				out = append(out, "--format", "json")
 			}
 		case jsonViaBool:
-			out = insertBeforeTerminator(out, "--json")
+			out = append(out, "--json")
 		}
 	}
-	return out, nil
-}
-
-// isKnownBoolean reports flags this binary knows to be switches, so
-// --head=true can be refused with a reason rather than split into a stray
-// positional. Only flags that are never value-taking for this command count.
-func (spec commandArgSpec) isKnownBoolean(name string) bool {
-	switch name {
-	case "--head", "--worktree", "--no-cache", "--no-network", "--json", "--progress", "--force",
-		"--refresh", "--strict", "--internal-only", "--exclude-tests", "--index-all-files", "--deep",
-		"--callee-hop", "--single-resolution", "--document-resolution", "--omit-verify", "--no-echo",
-		"--verbose", "--normal", "--statusline", "--no-statusline", "--no-claude-hook":
-		return true
-	}
-	return false
-}
-
-// insertBeforeTerminator adds flags ahead of a "--" terminator, so they are
-// still read as flags.
-func insertBeforeTerminator(args []string, flags ...string) []string {
-	for index, arg := range args {
-		if arg == "--" {
-			out := make([]string, 0, len(args)+len(flags))
-			out = append(out, args[:index]...)
-			out = append(out, flags...)
-			return append(out, args[index:]...)
-		}
-	}
-	return append(args, flags...)
+	// Added flags go before the terminator, so they are still read as flags.
+	return append(out, tail...), nil
 }

@@ -27,7 +27,7 @@ auto-generated notes on
   command with JSON output, and `--json` is accepted as its alias, including
   on `query` and `neighbors`.
 
-- Outside a Git repository, or in one with no commits, commands say so and
+- Outside a Git repository, or where HEAD has no commit yet, commands say so and
   name `--repo` instead of printing a raw Git command line.
 
 - `impact --depth N` for N above two and `impact --depth all` trace incoming

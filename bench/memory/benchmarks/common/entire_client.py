@@ -398,7 +398,9 @@ class EntireMemoryClient:
                 "--cache-dir", str(cache),
             ] + (["--deep"] if os.getenv("EG_DEEP") == "1" else []),
         )
-        if proc.returncode != 0:
+        # Exit 2 is entire-graph's "no match": a real empty retrieval with a
+        # valid JSON payload, not an infrastructure failure.
+        if proc.returncode not in (0, 2):
             # The harness truncates exception text at 200 chars; log the whole
             # thing here so a drop is diagnosable after the fact.
             logger.error(

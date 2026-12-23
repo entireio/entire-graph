@@ -356,7 +356,7 @@ func Run(ctx context.Context, opts Options, args []string) error {
 		return err
 	}
 	args = append([]string{args[0]}, normalized...)
-	return explainRepositoryError(dispatch(ctx, opts, args))
+	return dispatch(ctx, opts, args)
 }
 
 // dispatch runs one command with arguments already normalized by Run.
@@ -1472,13 +1472,9 @@ func runDiff(ctx context.Context, opts Options, args []string) error {
 	if err := resolveDiffPositionals(ctx, repo, &parsed); err != nil {
 		return err
 	}
-	err = analyzeAndPrint(ctx, opts, repo, parsed.base, parsed.head, parsed.paths, parsed.common)
-	if err != nil && strings.HasPrefix(err.Error(), "resolve diff ") {
-		// A revision that does not resolve in a repository with no commits at all
-		// is that, not a typo in the revision.
-		return explainMissingHead(ctx, repo, err)
-	}
-	return err
+	// A revision that does not resolve in a repository with no commits at all is that, not a
+	// typo in the revision. explainMissingHead leaves every error alone while HEAD resolves.
+	return explainMissingHead(ctx, repo, analyzeAndPrint(ctx, opts, repo, parsed.base, parsed.head, parsed.paths, parsed.common))
 }
 
 // resolveDiffPositionals decides what the arguments before `--` mean.
@@ -1564,7 +1560,7 @@ func requireRangeRepoRoot(ctx context.Context, repo, command string) error {
 	}
 	prefix, err := gitutil.RepoPrefix(ctx, repo)
 	if err != nil {
-		return err
+		return explainNotARepository(repo, err)
 	}
 	if prefix != "" {
 		return fmt.Errorf("%s requires --repo to name the checkout root; subdirectories are not supported", command)
@@ -1600,7 +1596,7 @@ func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, e
 	}
 	root, err := gitutil.RepoRoot(ctx, ".")
 	if err != nil {
-		return "", explainRepositoryError(err)
+		return "", explainNotARepository("", err)
 	}
 	return root, nil
 }

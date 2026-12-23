@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
@@ -81,22 +82,21 @@ func symbolLookupOutcome(command, query string, total int, fuzzy bool) error {
 // repoHint is the advice every repository-discovery failure ends with.
 const repoHint = "run inside a Git checkout or pass --repo <path>"
 
-// explainRepositoryError rewrites a raw Git failure that means "this is not a
-// repository" into a sentence that says so and names --repo. Other errors pass
-// through unchanged.
-func explainRepositoryError(err error) error {
-	if err == nil {
-		return nil
-	}
-	var result *ResultError
-	if errors.As(err, &result) {
+// explainNotARepository rewrites the failure of a repository-discovery Git call
+// (rev-parse --show-toplevel or --show-prefix) that means "this is not a
+// repository" into a sentence that says so, names the directory when the caller
+// gave one, and names --repo. It is applied only at those discovery calls, so a
+// later Git failure inside a real repository keeps its own message. Other
+// errors pass through unchanged.
+func explainNotARepository(repo string, err error) error {
+	if err == nil || !strings.Contains(err.Error(), "not a git repository") {
 		return err
 	}
-	message := err.Error()
-	if strings.Contains(message, "not a git repository") && !strings.Contains(message, repoHint) {
-		return &repositoryError{message: "not a Git repository: " + repoHint, err: err}
+	subject := "not a Git repository"
+	if repo != "" && repo != "." {
+		subject = repo + " is not a Git repository"
 	}
-	return err
+	return &repositoryError{message: subject + ": " + repoHint, err: err}
 }
 
 // repositoryError keeps the underlying Git failure reachable for errors.Is and
@@ -113,18 +113,24 @@ func (e *repositoryError) Unwrap() error { return e.err }
 // when the cause is that there is no HEAD to read: the directory is not a
 // repository, or the repository has no commits yet. Any other failure, or a
 // HEAD that does resolve, passes the original error through.
+//
+// It runs Git only where the provider itself would: repository metadata the
+// provider refuses to hand to a Git subprocess keeps the original error.
 func explainMissingHead(ctx context.Context, repo string, err error) error {
 	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	if sem.EnsureGitMetadataSafeForSubprocess(repo) != nil {
 		return err
 	}
 	if _, headErr := gitutil.RevParse(ctx, repo, "HEAD^{commit}"); headErr == nil {
 		return err
 	}
 	if _, rootErr := gitutil.RepoRoot(ctx, repo); rootErr != nil {
-		return &repositoryError{message: "not a Git repository: " + repoHint, err: err}
+		return explainNotARepository(repo, rootErr)
 	}
 	return &repositoryError{
-		message: "the repository has no commits yet, and this command reads committed HEAD: commit first, or pass --repo <path> to a repository with commits",
+		message: "HEAD has no commit yet (an empty repository or an unborn branch), and this command reads committed HEAD: commit first, or pass --repo <path> to a repository with commits",
 		err:     err,
 	}
 }
