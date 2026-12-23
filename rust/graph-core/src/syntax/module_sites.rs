@@ -21,6 +21,7 @@ pub(crate) struct Local {
 #[derive(Debug)]
 pub(crate) struct Import {
     pub spec: String,
+    pub filters: Vec<(bool, Vec<String>)>,
     pub alias: String,
     pub scope: Range<usize>,
 }
@@ -32,6 +33,7 @@ pub(crate) struct Call {
     pub line: usize,
     pub script: bool,
     pub arity: Option<usize>,
+    pub awaited: bool,
 }
 
 fn literal(s: &str) -> Option<&str> {
@@ -122,6 +124,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
         let mut import = |spec: &str, alias: &str| {
             sites.imports.push(Import {
                 spec: spec.to_owned(),
+                filters: Vec::new(),
                 alias: alias.to_owned(),
                 scope: if lang == Lua && parent.ty() == b"variable_declaration" {
                     parent.end()
@@ -136,7 +139,15 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 span,
                 line: unsafe { ts_node_start_point(n).row as usize + 1 },
                 script,
-                arity: (lang == Elixir).then(|| elixir_arity(n)),
+                awaited: lang == Dart && parent.ty() == b"await_expression",
+                arity: (lang == Elixir).then(|| {
+                    let piped = parent.ty() == b"binary_operator"
+                        && parent.field(b"operator").is_some_and(|op| text(op) == "|>")
+                        && parent
+                            .field(b"right")
+                            .is_some_and(|rhs| rhs.start() == n.start());
+                    elixir_arity(n) + usize::from(piped)
+                }),
             });
         };
         match (lang, n.ty()) {
@@ -169,6 +180,17 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             (Dart, b"import_specification") => {
                 if let Some(spec) = n.find(&[b"string_literal"]).map(text).and_then(literal) {
                     import(spec, n.child(b"identifier").map_or("", text));
+                    let binding = sites.imports.last_mut().unwrap();
+                    for combinator in n.children().into_iter().filter(|c| c.ty() == b"combinator") {
+                        let show = text(combinator).starts_with("show");
+                        let names = combinator
+                            .children()
+                            .into_iter()
+                            .filter(|c| c.ty() == b"identifier")
+                            .map(|c| text(c).to_owned())
+                            .collect();
+                        binding.filters.push((show, names));
+                    }
                 }
             }
             (Dart, b"new_expression" | b"const_object_expression") => {
@@ -222,6 +244,13 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         .child(b"arguments")
                         .and_then(|args| args.children().first().copied())
                     {
+                        let head = if head.ty() == b"binary_operator"
+                            && head.field(b"operator").is_some_and(|op| text(op) == "when")
+                        {
+                            head.field(b"left").unwrap_or(head)
+                        } else {
+                            head
+                        };
                         sites.clauses.insert(n.start(), elixir_arity(head));
                     }
                 } else if matches!(text(target), "alias" | "import" | "require" | "use") {

@@ -116,6 +116,7 @@ impl Modules<'_> {
             let (first, rest) = name.split_once('.').unwrap_or((name, ""));
             let alias = visible.clone().rev().find(|i| i.alias == first);
             let mut selected = vec![];
+            let mut excluded = false;
             let shadow = sites
                 .locals
                 .get(first)
@@ -217,6 +218,15 @@ impl Modules<'_> {
                         for import in
                             visible.filter(|i| i.alias == alias.map_or("", |i| i.alias.as_str()))
                         {
+                            let root = expected.split('.').next().unwrap_or(expected);
+                            if import
+                                .filters
+                                .iter()
+                                .any(|(show, names)| *show != names.iter().any(|n| n == root))
+                            {
+                                excluded = true;
+                                continue;
+                            }
                             if let Some(target) = self.module_file(f, &import.spec) {
                                 selected.extend(
                                     candidates
@@ -233,7 +243,7 @@ impl Modules<'_> {
             // Unresolved or ambiguous calls remain available to the
             // generic and receiver passes. Local values intentionally
             // block their fallback to a same-named imported function.
-            if selected.len() != 1 && shadow.is_none() {
+            if selected.len() != 1 && shadow.is_none() && !excluded {
                 continue;
             }
             // Consume only the callee spelling. The generic scan must still
@@ -259,6 +269,14 @@ impl Modules<'_> {
                     edge.resolution = "exact".into();
                 }
                 edge.to_id = to.id.clone();
+                if self.full() && call.awaited && edge.kind == "CALLS" {
+                    let mut awaited = edge.clone();
+                    awaited.kind = "ASYNC_CALLS".into();
+                    awaited.confidence = 0.85;
+                    awaited.reason = "async call site resolved to symbol".into();
+                    awaited.evidence[0].kind = "async_call_site".into();
+                    emit(awaited);
+                }
                 emit(edge);
             }
         }
@@ -428,6 +446,32 @@ mod tests {
     }
 
     #[test]
+    fn dart_combinators_and_awaited_calls() {
+        for filter in ["show pong", "hide ping"] {
+            let source=format!("import 'a.dart' {filter};\nimport 'b.dart';\nFuture<void> run() async {{ await ping(); }}");
+            let (_, rows) = fixture(
+                "Dart",
+                true,
+                &[
+                    ("main.dart", &source),
+                    ("a.dart", "void ping() {} void pong() {}"),
+                    ("b.dart", "void ping() {}"),
+                ],
+            );
+            for kind in ["CALLS", "ASYNC_CALLS"] {
+                let targets = rows
+                    .iter()
+                    .filter(|r| r.kind == kind && r.from_id.ends_with(":run"))
+                    .collect::<Vec<_>>();
+                assert!(
+                    targets.len() == 1 && targets[0].to_id.contains("b.dart:"),
+                    "{rows:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn dart_self_package_imports_and_local_precedence() {
         for full in [false, true] {
             let (_, rows) = fixture(
@@ -587,14 +631,19 @@ function ok() tools.ping() end
   def nested(), do: Helper.go()
   def run(), do: Util.ping(:a)
   def zero(), do: Util.ping()
+  def piped(x), do: x |> Util.ping()
 end
 "#),
-            ("lib.ex","defmodule Org.Lib do\n def ping(), do: 0\n def ping(:a), do: 1\n def ping(:b), do: 2\nend\n"),
+            ("lib.ex","defmodule Org.Lib do\n def ping(), do: 0\n def ping(x) when is_atom(x), do: 1\n def ping(:b), do: 2\nend\n"),
         ]);
         assert!(rows.iter().any(|r| r.kind == "CALLS"
             && r.from_id.ends_with(":Client.nested")
             && r.to_id.ends_with("Helper.go")));
-        for (name, line) in [(":Client.run", 3), (":Client.zero", 2)] {
+        for (name, line) in [
+            (":Client.run", 3),
+            (":Client.piped", 3),
+            (":Client.zero", 2),
+        ] {
             let to = inv.files[1]
                 .symbols
                 .iter()

@@ -431,6 +431,15 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
             b"defmodule" => return Some((Module, n.find(&[b"alias"])?.text(src))),
             b"def" | b"defp" => {
                 let head = *n.child(b"arguments")?.children().first()?;
+                let head = if head.ty() == b"binary_operator"
+                    && head
+                        .field(b"operator")
+                        .is_some_and(|op| op.text(src) == b"when")
+                {
+                    head.field(b"left")?
+                } else {
+                    head
+                };
                 let name = match head.ty() {
                     b"call" => head.child(b"identifier")?,
                     b"identifier" => head,
