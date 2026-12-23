@@ -249,7 +249,18 @@ impl<'a> Index<'a> {
             {
                 continue;
             }
-            add(binding_name(&s.name, prefix), s);
+            let name = binding_name(&s.name, prefix);
+            if matches!(kind, Invocation::Module(_)) {
+                // Qualification selects one imported module even if two
+                // modules export the same name. Use the manifest's stem.
+                let module = stem(&target.path)
+                    .rsplit('/')
+                    .next()
+                    .unwrap()
+                    .to_lowercase();
+                add(format!("{module}\\{name}"), s);
+            }
+            add(name, s);
         }
     }
 
@@ -474,6 +485,40 @@ mod tests {
         let mut edges = Vec::new();
         crate::edges::resolve(&inv, &mut |r| edges.push(r));
         edges
+    }
+
+    #[test]
+    fn qualified_commands_select_the_exporting_module() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                r#"Import-Module ./Tools.psm1
+Import-Module ./Other.psm1
+Tools\Get-Thing
+OTHER\get-thing
+Tools\Get-Hidden
+Unrelated\Get-Thing
+Get-Thing"#,
+            ),
+            (
+                "Tools.psm1",
+                "function Get-Thing {}\nfunction Get-Hidden {}\nExport-ModuleMember Get-Thing",
+            ),
+            ("Other.psm1", "function Get-Thing {}"),
+            ("Unrelated.psm1", "function Get-Thing {}"),
+        ]);
+        let targets: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                ":PowerShell:Tools.psm1:function:Get-Thing",
+                ":PowerShell:Other.psm1:function:Get-Thing"
+            ]
+        );
     }
 
     #[test]
