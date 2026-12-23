@@ -122,6 +122,20 @@ A nearer lexical binding shadows the outer one. Dynamic keys and helpers
 absent from the returned object stay unresolved. Template uses are scored
 separately from script uses even when both refer to the same member.
 
+## Template calls and events
+
+A resolved component tag emits `CALLS` from the enclosing component. Full
+snapshots attach `render_site` evidence with the tag spelling and opening
+line. The first eight evidence items survive, starting with any ordinary
+call. The shared fixture in `../vue-template` checks nested slots, aliases,
+async imports, repeated tags, native elements and conflicting registrations.
+
+The component also owns calls to template handlers, including handlers
+defined by an external script, and inline `EMITS`. Listening for a custom
+event on a child emits `LISTENS_ON` from the parent. The Pug example
+in Helpdesk uses a multiline attribute list. Taskboard's BoardView invokes
+methods through a static template ref and TaskForm's `defineExpose` list.
+
 ## Baseline before Vue script support
 
 These observations describe the original baseline. The current provider parses

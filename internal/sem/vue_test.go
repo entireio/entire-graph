@@ -354,7 +354,8 @@ func TestBuildVuexStoreNeedsComponentsAndAVuexRoot(t *testing.T) {
 			content, ok := contents[path]
 			return content, ok
 		}
-		return buildVuexStore(files, records, read, known, manifestImportResolver{}, nil)
+		templates := vueTemplates{records: records, read: read, files: known}
+		return templates.buildRegistries(t.Context(), files, nil)
 	}
 	withComponent := []FileRecord{{Path: "src/App.vue", Language: "Vue"}, {Path: "src/store/index.js", Language: "JavaScript"}, {Path: "src/store/modules/items.js", Language: "JavaScript"}}
 	withoutComponent := withComponent[1:]
@@ -510,7 +511,7 @@ function refresh() { emit('nested') }
 			got[r.Type+" "+r.Evidence[0].Detail] = true
 		}
 	}
-	if len(got) != 2 || !got["EMITS ready"] || !got["LISTENS_ON change"] {
+	if len(got) != 3 || !got["EMITS template"] || !got["EMITS ready"] || !got["LISTENS_ON change"] {
 		t.Fatalf("setup events %v", got)
 	}
 }
@@ -522,6 +523,10 @@ func TestVueTemplateLiteralsDoNotHideScript(t *testing.T) {
 		`{{ text === '<template>' ? '</other>' : '' }}`,
 		`{{ '</template>' }}`,
 		`<span>{{ unfinished</span>`,
+		`<textarea><!-- <template></textarea>`,
+		`<title></template></title>`,
+		`<script>const s = "</template>"</script>`,
+		`<style>/* <template> */</style>`,
 		strings.Repeat("{{", 1000),
 	} {
 		source := "<template>" + body + "</template><script setup>run()</script>"

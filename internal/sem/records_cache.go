@@ -68,7 +68,8 @@ import (
 // v46 includes JSX and TSX component render calls.
 // v47 retires incomplete Vue script ownership, symbols and calls.
 // v48 retires incomplete Vue store declarations and member targets.
-const providerRecordsCacheVersion = "provider-records-v48-" + IdentityRevision
+// v49 adds Vue template calls and events.
+const providerRecordsCacheVersion = "provider-records-v49-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+

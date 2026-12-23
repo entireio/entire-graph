@@ -9,6 +9,7 @@ pub struct Binding<'a> {
     // A named re-export forwards this binding. Its private declarations
     // cannot supply the final member name, even when the spelling is unchanged.
     js_forwarders: Vec<&'a str>,
+    pub(super) js_non_default: bool,
     pub(super) js_client: bool,
     pub(super) python_modules: Vec<String>,
     // Preserve renamed members for parse recovery, when the AST cannot
@@ -296,15 +297,34 @@ pub fn scan<'a>(
     modules: &modules::Modules<'a>,
     emit: &mut dyn FnMut(Relation),
 ) -> Bindings<'a> {
+    scan_with_options(f, content, modules, emit, true)
+}
+
+pub(super) fn template_bindings<'a>(
+    f: &File,
+    content: &str,
+    modules: &modules::Modules<'a>,
+) -> Bindings<'a> {
+    scan_with_options(f, content, modules, &mut |_| {}, false)
+}
+
+fn scan_with_options<'a>(
+    f: &File,
+    content: &str,
+    modules: &modules::Modules<'a>,
+    emit: &mut dyn FnMut(Relation),
+    include_options: bool,
+) -> Bindings<'a> {
     let mut specs = BTreeSet::<String>::new();
     let mut bindings = Bindings::new();
-    let mut bind_member = |local: &str, spec: &str, member: Option<&str>| {
+    let mut bind_member = |local: &str, spec: &str, member: Option<&str>, non_default: bool| {
         let local = local.trim();
         let spec = spec.trim();
         if !local.is_empty() && !spec.is_empty() {
             let binding = bindings.entry(local.into()).or_default();
             binding.raw.push(spec.into());
             binding.js_member = member.map(str::to_owned);
+            binding.js_non_default |= non_default;
             if let Some((i, ..)) = modules.resolve(&f.path, spec) {
                 let target = if js(&f.language) {
                     follow_js_member(
@@ -318,6 +338,7 @@ pub fn scan<'a>(
                 } else {
                     i
                 };
+
                 modules.follow(
                     target,
                     binding.js_member.as_deref().unwrap_or(local),
@@ -352,7 +373,7 @@ pub fn scan<'a>(
         )
         .captures_iter(content)
         {
-            bind_member(&c[1], &c[2], Some("default"));
+            bind_member(&c[1], &c[2], Some("default"), false);
         }
         for c in re!(r#"(?m)^\s*import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]"#)
             .captures_iter(content)
@@ -360,11 +381,16 @@ pub fn scan<'a>(
             specs.insert(c[2].to_owned());
             for item in c[1].split(',') {
                 let (member, local) = names(item);
-                bind_member(local, &c[2], (local != member).then_some(member));
+                bind_member(
+                    local,
+                    &c[2],
+                    (local != member).then_some(member),
+                    member != "default",
+                );
             }
         }
     }
-    let mut bind = |local: &str, spec: &str| bind_member(local, spec, None);
+    let mut bind = |local: &str, spec: &str| bind_member(local, spec, None, false);
     let ext = extension(&f.path).to_ascii_lowercase();
     if ext == "rs" {
         modules::rust_bindings(content, &mut bind);
@@ -422,9 +448,11 @@ pub fn scan<'a>(
             for c in re!(r#"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*defineAsyncComponent\s*\(\s*\(\s*\)\s*=>\s*import\s*\((?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))*\s*['"]([^'"]+)['"]\s*\)"#).captures_iter(content) {
                 bind(&c[1], &c[2]);
             }
-            for option in re!(r"\bcomponents\s*:\s*\{([^{}]*)\}").captures_iter(content) {
-                for c in re!(r#"\b([A-Za-z_$][\w$]*)\s*:\s*\(\s*\)\s*=>\s*import\s*\((?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))*\s*['"]([^'"]+)['"]\s*\)"#).captures_iter(&option[1]) {
-                    bind(&c[1], &c[2]);
+            if include_options {
+                for option in re!(r"\bcomponents\s*:\s*\{([^{}]*)\}").captures_iter(content) {
+                    for c in re!(r#"\b([A-Za-z_$][\w$]*)\s*:\s*\(\s*\)\s*=>\s*import\s*\((?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))*\s*['"]([^'"]+)['"]\s*\)"#).captures_iter(&option[1]) {
+                        bind(&c[1], &c[2]);
+                    }
                 }
             }
             // Dynamic imports may use multiline strings, constants, templates
@@ -457,7 +485,8 @@ pub fn scan<'a>(
                             let line = prefix.rsplit([';', '\n']).next().unwrap();
                             if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
                                 for item in c.get(1).or_else(|| c.get(2)).unwrap().as_str().split(',') {
-                                    bind(names(item).1, value.trim());
+                                    let (member, local) = names(item);
+                                    bind_member(local, value.trim(), None, c.get(1).is_some() && member != "default");
                                 }
                             }
                         }
@@ -466,10 +495,10 @@ pub fn scan<'a>(
             }
             for re in [
                 re!(
-                    r#"(?m)^\s*import\s+\*\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]"#
+                    r#"(?m)^\s*import\s+\*\s+as\s+(?P<namespace>[A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]"#
                 ),
                 re!(
-                    r#"\b(?:const|let|var)\s+\{([^}]+)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                    r#"\b(?:const|let|var)\s+\{(?P<members>[^}]+)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
                 re!(
                     r#"\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)"#
@@ -477,7 +506,14 @@ pub fn scan<'a>(
             ] {
                 for c in re.captures_iter(content) {
                     for item in c[1].split(',') {
-                        bind(names(item).1, &c[2]);
+                        let (member, local) = names(item);
+                        bind_member(
+                            local,
+                            &c[2],
+                            None,
+                            c.name("namespace").is_some()
+                                || c.name("members").is_some() && member != "default",
+                        );
                     }
                 }
             }

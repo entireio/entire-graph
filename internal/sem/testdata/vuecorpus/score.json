@@ -1,6 +1,6 @@
 {
   "helpdesk": {
-    "found": 269,
+    "found": 307,
     "total": 316,
     "tags": {
       "baseline": {
@@ -12,7 +12,7 @@
         "total": 5
       },
       "event-bus": {
-        "found": 14,
+        "found": 21,
         "total": 21
       },
       "false-elements": {
@@ -24,7 +24,7 @@
         "total": 6
       },
       "global-registration": {
-        "found": 0,
+        "found": 7,
         "total": 7
       },
       "js-resolution": {
@@ -56,7 +56,7 @@
         "total": 8
       },
       "script-src": {
-        "found": 6,
+        "found": 7,
         "total": 7
       },
       "store-members": {
@@ -64,7 +64,7 @@
         "total": 22
       },
       "template-edges": {
-        "found": 0,
+        "found": 23,
         "total": 23
       },
       "tests": {
@@ -123,11 +123,42 @@
       "relation CALLS src/views/TicketDetail.vue#onTicketUpdated -\u003e src/views/TicketDetail.vue#loadTicket",
       "relation CALLS src/views/TicketDetail.vue#ticket -\u003e src/utils/date.js#formatDate",
       "relation CALLS src/views/Tickets.vue#syncQuery -\u003e src/store/modules/tickets.js#SET_FILTERS",
+      "relation CALLS|ACCESSES src/App.vue#App:component -\u003e src/App.vue#toggleSidebar",
+      "relation CALLS|ACCESSES src/App.vue#App:component -\u003e src/components/layout/AppHeader.vue#AppHeader:component",
+      "relation CALLS|ACCESSES src/components/base/BaseButton.vue#BaseButton:component -\u003e src/components/base/BaseSpinner.vue#BaseSpinner:component",
       "relation CALLS|ACCESSES src/components/layout/AppSidebar.vue#visibleLinks -\u003e src/store/modules/auth.js#isSupervisor",
+      "relation CALLS|ACCESSES src/components/reports/ReportChart.vue#ReportChart:component -\u003e src/components/reports/ReportChart.js#onHover",
+      "relation CALLS|ACCESSES src/components/tickets/CannedResponsePicker.vue#CannedResponsePicker:component -\u003e src/components/base/BaseButton.vue#BaseButton:component",
+      "relation CALLS|ACCESSES src/components/tickets/CannedResponsePicker.vue#CannedResponsePicker:component -\u003e src/components/tickets/CannedResponsePicker.vue#insert",
+      "relation CALLS|ACCESSES src/components/tickets/PriorityBadge.vue#PriorityBadge:component -\u003e src/components/tickets/PriorityBadge.vue#colorClass",
       "relation CALLS|ACCESSES src/components/tickets/ReplyThread.vue#hiddenCount -\u003e src/components/tickets/ReplyThread.vue#visibleReplies",
+      "relation CALLS|ACCESSES src/components/tickets/TicketFilters.vue#TicketFilters:component -\u003e src/components/tickets/TicketFilters.vue#apply",
+      "relation CALLS|ACCESSES src/components/tickets/TicketList.vue#TicketList:component -\u003e src/components/agents/AgentSelect.vue#AgentSelect:component",
+      "relation CALLS|ACCESSES src/components/tickets/TicketList.vue#TicketList:component -\u003e src/components/base/BaseButton.vue#BaseButton:component",
+      "relation CALLS|ACCESSES src/components/tickets/TicketList.vue#TicketList:component -\u003e src/components/base/BaseModal.vue#BaseModal:component",
+      "relation CALLS|ACCESSES src/components/tickets/TicketList.vue#TicketList:component -\u003e src/components/tickets/TicketList.vue#handleKeydown",
+      "relation CALLS|ACCESSES src/components/tickets/TicketList.vue#TicketList:component -\u003e src/components/tickets/TicketList.vue#onFiltersChanged",
+      "relation CALLS|ACCESSES src/components/tickets/TicketList.vue#TicketList:component -\u003e src/components/tickets/TicketRow.vue#TicketRow:component",
+      "relation CALLS|ACCESSES src/components/tickets/TicketReplyForm.vue#TicketReplyForm:component -\u003e src/components/tickets/CannedResponsePicker.vue#CannedResponsePicker:component",
+      "relation CALLS|ACCESSES src/components/tickets/TicketReplyForm.vue#TicketReplyForm:component -\u003e src/components/tickets/TicketReplyForm.vue#submitReply",
+      "relation CALLS|ACCESSES src/components/tickets/TicketRow.vue#TicketRow:component -\u003e src/components/tickets/PriorityBadge.vue#PriorityBadge:component",
+      "relation CALLS|ACCESSES src/components/tickets/TicketRow.vue#TicketRow:component -\u003e src/components/tickets/TicketRow.vue#select",
+      "relation CALLS|ACCESSES src/components/tickets/TicketRow.vue#TicketRow:component -\u003e src/components/tickets/TicketTimer.vue#TicketTimer:component",
       "relation CALLS|ACCESSES src/router/index.js#authGuard -\u003e src/store/modules/auth.js#isAuthenticated",
       "relation CALLS|ACCESSES src/store/modules/tickets.js#sortedTickets -\u003e src/store/modules/tickets.js#openTickets",
+      "relation CALLS|ACCESSES src/views/CustomerDetail.vue#CustomerDetail:component -\u003e src/components/tickets/TicketRow.vue#TicketRow:component",
+      "relation CALLS|ACCESSES src/views/Customers.vue#Customers:component -\u003e src/components/base/BaseSpinner.vue#BaseSpinner:component",
+      "relation CALLS|ACCESSES src/views/Dashboard.vue#Dashboard:component -\u003e src/components/tickets/TicketList.vue#TicketList:component",
+      "relation CALLS|ACCESSES src/views/Dashboard.vue#Dashboard:component -\u003e src/views/Dashboard.vue#claimNext",
       "relation CALLS|ACCESSES src/views/Dashboard.vue#atRiskCount -\u003e src/store/modules/tickets.js#openTickets",
+      "relation CALLS|ACCESSES src/views/Login.vue#Login:component -\u003e src/components/base/BaseButton.vue#BaseButton:component",
+      "relation CALLS|ACCESSES src/views/Login.vue#Login:component -\u003e src/views/Login.vue#signIn",
+      "relation CALLS|ACCESSES src/views/Reports.vue#Reports:component -\u003e src/components/reports/ReportChart.vue#ReportChart:component",
+      "relation CALLS|ACCESSES src/views/TicketDetail.vue#TicketDetail:component -\u003e src/components/base/BaseModal.vue#BaseModal:component",
+      "relation CALLS|ACCESSES src/views/TicketDetail.vue#TicketDetail:component -\u003e src/components/tickets/ReplyThread.vue#ReplyThread:component",
+      "relation CALLS|ACCESSES src/views/TicketDetail.vue#TicketDetail:component -\u003e src/components/tickets/TicketReplyForm.vue#TicketReplyForm:component",
+      "relation CALLS|ACCESSES src/views/TicketDetail.vue#TicketDetail:component -\u003e src/views/TicketDetail.vue#onAssigned",
+      "relation CALLS|ACCESSES src/views/TicketDetail.vue#TicketDetail:component -\u003e src/views/TicketDetail.vue#onReplySent",
       "relation CALLS|ASYNC_CALLS src/components/agents/AgentSelect.vue#assign -\u003e src/store/modules/tickets.js#assignTicket",
       "relation CALLS|ASYNC_CALLS src/components/layout/AppHeader.vue#logout -\u003e src/store/modules/auth.js#logout",
       "relation CALLS|ASYNC_CALLS src/components/tickets/NewTicketForm.vue#submit -\u003e src/api/tickets.js#createTicket",
@@ -151,6 +182,7 @@
       "relation CONTAINS src/views/TicketDetail.vue#TicketDetail:component -\u003e src/views/TicketDetail.vue#loadTicket",
       "relation EMITS src/components/agents/AgentSelect.vue#assign -\u003e ext:assigned",
       "relation EMITS src/components/agents/AgentSelect.vue#assign -\u003e ext:ticket:assigned",
+      "relation EMITS src/components/layout/AppHeader.vue#AppHeader:component -\u003e ext:toggle-sidebar",
       "relation EMITS src/components/reports/ReportChart.js#onHover -\u003e ext:hover",
       "relation EMITS src/components/tickets/CannedResponsePicker.vue#insert -\u003e ext:insert",
       "relation EMITS src/components/tickets/TicketReplyForm.vue#submitReply -\u003e ext:reply-sent",
@@ -199,8 +231,14 @@
       "relation INHERITS|EXTENDS src/views/Customers.vue#Customers:component -\u003e src/components/base/BaseListView.vue#BaseListView:component",
       "relation INHERITS|EXTENDS src/views/Login.vue#Login:component -\u003e src/mixins/formValidationMixin.js#formValidationMixin",
       "relation INHERITS|EXTENDS src/views/TicketDetail.vue#TicketDetail:component -\u003e src/mixins/slaTimerMixin.js#slaTimerMixin",
+      "relation LISTENS_ON src/App.vue#App:component -\u003e ext:toggle-sidebar",
       "relation LISTENS_ON src/components/notifications/NotificationTray.vue#created -\u003e ext:sla:breached",
       "relation LISTENS_ON src/components/notifications/NotificationTray.vue#created -\u003e ext:ticket:assigned",
+      "relation LISTENS_ON src/components/tickets/TicketList.vue#TicketList:component -\u003e ext:select",
+      "relation LISTENS_ON src/components/tickets/TicketReplyForm.vue#TicketReplyForm:component -\u003e ext:insert",
+      "relation LISTENS_ON src/views/Reports.vue#Reports:component -\u003e ext:hover",
+      "relation LISTENS_ON src/views/TicketDetail.vue#TicketDetail:component -\u003e ext:assigned",
+      "relation LISTENS_ON src/views/TicketDetail.vue#TicketDetail:component -\u003e ext:reply-sent",
       "relation LISTENS_ON src/views/TicketDetail.vue#created -\u003e ext:ticket:updated",
       "relation OVERRIDES src/views/Customers.vue#fetchPage -\u003e src/components/base/BaseListView.vue#fetchPage",
       "symbol src/App.vue#App:component",
@@ -345,7 +383,7 @@
     ]
   },
   "taskboard": {
-    "found": 248,
+    "found": 298,
     "total": 306,
     "tags": {
       "baseline": {
@@ -357,7 +395,7 @@
         "total": 16
       },
       "event-bus": {
-        "found": 4,
+        "found": 15,
         "total": 15
       },
       "false-elements": {
@@ -365,7 +403,7 @@
         "total": 10
       },
       "global-registration": {
-        "found": 0,
+        "found": 7,
         "total": 7
       },
       "js-resolution": {
@@ -373,7 +411,7 @@
         "total": 4
       },
       "lazy-imports": {
-        "found": 6,
+        "found": 7,
         "total": 7
       },
       "path-alias": {
@@ -393,11 +431,11 @@
         "total": 40
       },
       "store-members": {
-        "found": 14,
+        "found": 19,
         "total": 19
       },
       "template-edges": {
-        "found": 0,
+        "found": 26,
         "total": 26
       },
       "tests": {
@@ -447,10 +485,48 @@
       "relation CALLS src/stores/tasks.ts#moveTask -\u003e src/stores/tasks.ts#findTask",
       "relation CALLS src/views/BoardView.vue#BoardView:component -\u003e src/composables/useFilters.ts#setQuery",
       "relation CALLS src/views/BoardView.vue#BoardView:component -\u003e src/composables/useFilters.ts#useFilters",
+      "relation CALLS src/views/BoardView.vue#createFromDraft -\u003e src/components/TaskForm.vue#reset",
       "relation CALLS src/views/LoginView.vue#handleLogin -\u003e src/views/LoginView.vue#redirectTarget",
       "relation CALLS src/views/ProjectsView.vue#ProjectsView:component -\u003e src/composables/usePagination.ts#usePagination",
       "relation CALLS src/views/SettingsView.vue#onDensityChange -\u003e src/stores/settings.ts#setDensity",
       "relation CALLS src/views/TaskView.vue#TaskView:component -\u003e src/views/TaskView.vue#ensureLoaded",
+      "relation CALLS|ACCESSES src/App.vue#App:component -\u003e src/components/AppHeader.vue#AppHeader:component",
+      "relation CALLS|ACCESSES src/components/AppHeader.vue#AppHeader:component -\u003e src/components/AppHeader.vue#signOut",
+      "relation CALLS|ACCESSES src/components/AppHeader.vue#AppHeader:component -\u003e src/components/ProjectSwitcher.vue#ProjectSwitcher:component",
+      "relation CALLS|ACCESSES src/components/AppHeader.vue#AppHeader:component -\u003e src/components/base/BaseButton.vue#BaseButton:component",
+      "relation CALLS|ACCESSES src/components/AppHeader.vue#AppHeader:component -\u003e src/stores/settings.ts#toggleTheme",
+      "relation CALLS|ACCESSES src/components/AssigneePicker.vue#AssigneePicker:component -\u003e src/components/AssigneePicker.vue#choose",
+      "relation CALLS|ACCESSES src/components/BoardColumn.vue#BoardColumn:component -\u003e src/components/BoardColumn.vue#onDragStart",
+      "relation CALLS|ACCESSES src/components/BoardColumn.vue#BoardColumn:component -\u003e src/components/TaskCard.vue#TaskCard:component",
+      "relation CALLS|ACCESSES src/components/BoardColumn.vue#BoardColumn:component -\u003e src/composables/useDragDrop.ts#dragOver",
+      "relation CALLS|ACCESSES src/components/CommentList.vue#CommentList:component -\u003e src/components/CommentItem.vue#CommentItem:component",
+      "relation CALLS|ACCESSES src/components/CommentList.vue#CommentList:component -\u003e src/components/CommentList.vue#startReply",
+      "relation CALLS|ACCESSES src/components/NotificationStack.vue#NotificationStack:component -\u003e src/composables/useNotifications.ts#dismiss",
+      "relation CALLS|ACCESSES src/components/ProjectSwitcher.vue#ProjectSwitcher:component -\u003e src/components/ProjectSwitcher.vue#onChange",
+      "relation CALLS|ACCESSES src/components/TaskCard.vue#TaskCard:component -\u003e src/components/AssigneeAvatar.vue#AssigneeAvatar:component",
+      "relation CALLS|ACCESSES src/components/TaskCard.vue#TaskCard:component -\u003e src/components/LabelBadge.vue#LabelBadge:component",
+      "relation CALLS|ACCESSES src/components/TaskCard.vue#TaskCard:component -\u003e src/components/TaskCard.vue#select",
+      "relation CALLS|ACCESSES src/components/TaskDetailPanel.vue#TaskDetailPanel:component -\u003e src/components/CommentList.vue#CommentList:component",
+      "relation CALLS|ACCESSES src/components/TaskDetailPanel.vue#TaskDetailPanel:component -\u003e src/components/TaskDetailPanel.vue#deleteCurrent",
+      "relation CALLS|ACCESSES src/components/TaskFilters.vue#TaskFilters:component -\u003e src/components/base/BaseButton.vue#BaseButton:component",
+      "relation CALLS|ACCESSES src/components/TaskForm.vue#TaskForm:component -\u003e src/components/AssigneePicker.vue#AssigneePicker:component",
+      "relation CALLS|ACCESSES src/components/TaskForm.vue#TaskForm:component -\u003e src/components/TaskForm.vue#onSubmit",
+      "relation CALLS|ACCESSES src/components/TaskForm.vue#TaskForm:component -\u003e src/components/base/BaseButton.vue#BaseButton:component",
+      "relation CALLS|ACCESSES src/components/base/BaseButton.vue#BaseButton:component -\u003e src/components/base/BaseButton.vue#handleClick",
+      "relation CALLS|ACCESSES src/views/BoardView.vue#BoardView:component -\u003e src/components/BoardColumn.vue#BoardColumn:component",
+      "relation CALLS|ACCESSES src/views/BoardView.vue#BoardView:component -\u003e src/components/TaskDetailPanel.vue#TaskDetailPanel:component",
+      "relation CALLS|ACCESSES src/views/BoardView.vue#BoardView:component -\u003e src/components/base/BaseModal.vue#BaseModal:component",
+      "relation CALLS|ACCESSES src/views/BoardView.vue#BoardView:component -\u003e src/composables/useFilters.ts#togglePriority",
+      "relation CALLS|ACCESSES src/views/BoardView.vue#BoardView:component -\u003e src/views/BoardView.vue#onTaskMoved",
+      "relation CALLS|ACCESSES src/views/BoardView.vue#BoardView:component -\u003e src/views/BoardView.vue#openNewTask",
+      "relation CALLS|ACCESSES src/views/LoginView.vue#LoginView:component -\u003e src/components/base/BaseButton.vue#BaseButton:component",
+      "relation CALLS|ACCESSES src/views/LoginView.vue#LoginView:component -\u003e src/views/LoginView.vue#handleLogin",
+      "relation CALLS|ACCESSES src/views/NotFoundView.vue#NotFoundView:component -\u003e src/components/base/BaseButton.vue#BaseButton:component",
+      "relation CALLS|ACCESSES src/views/NotFoundView.vue#NotFoundView:component -\u003e src/views/NotFoundView.vue#goHome",
+      "relation CALLS|ACCESSES src/views/ProjectsView.vue#ProjectsView:component -\u003e src/components/PaginationBar.vue#PaginationBar:component",
+      "relation CALLS|ACCESSES src/views/ProjectsView.vue#ProjectsView:component -\u003e src/views/ProjectsView.vue#openProject",
+      "relation CALLS|ACCESSES src/views/SettingsView.vue#SettingsView:component -\u003e src/components/base/BaseButton.vue#BaseButton:component",
+      "relation CALLS|ACCESSES src/views/SettingsView.vue#SettingsView:component -\u003e src/stores/settings.ts#toggleTheme",
       "relation CALLS|ACCESSES|READS_FIELD src/router/index.ts#authGuard -\u003e src/stores/auth.ts#isAuthenticated",
       "relation CALLS|ASYNC_CALLS src/components/AppHeader.vue#signOut -\u003e src/stores/auth.ts#logout",
       "relation CALLS|ASYNC_CALLS src/components/CommentList.vue#load -\u003e src/api/comments.ts#fetchComments",
@@ -460,6 +536,7 @@
       "relation CALLS|ASYNC_CALLS src/stores/tasks.ts#addTask -\u003e src/api/tasks.ts#createTask",
       "relation CALLS|ASYNC_CALLS src/views/BoardView.vue#createFromDraft -\u003e src/stores/tasks.ts#addTask",
       "relation CALLS|ASYNC_CALLS src/views/BoardView.vue#onTaskMoved -\u003e src/stores/tasks.ts#moveTask",
+      "relation CALLS|ASYNC_CALLS src/views/BoardView.vue#openNewTask -\u003e src/components/TaskForm.vue#focusTitle",
       "relation CALLS|ASYNC_CALLS src/views/LoginView.vue#handleLogin -\u003e src/stores/auth.ts#login",
       "relation CALLS|ASYNC_CALLS src/views/TaskView.vue#ensureLoaded -\u003e src/stores/tasks.ts#loadTasks",
       "relation CONTAINS src/components/LabelBadge.vue#LabelBadge:component -\u003e src/components/LabelBadge.vue#contrastColor",
@@ -470,7 +547,10 @@
       "relation CONTAINS src/stores/tasks.ts#useTaskStore -\u003e src/stores/tasks.ts#addTask",
       "relation EMITS src/components/BoardColumn.vue#BoardColumn:component -\u003e ext:task-moved",
       "relation EMITS src/components/CommentItem.vue#reply -\u003e ext:reply",
+      "relation EMITS src/components/PaginationBar.vue#PaginationBar:component -\u003e ext:next",
       "relation EMITS src/components/TaskCard.vue#select -\u003e ext:select",
+      "relation EMITS src/components/TaskDetailPanel.vue#TaskDetailPanel:component -\u003e ext:close",
+      "relation EMITS src/components/TaskFilters.vue#TaskFilters:component -\u003e ext:toggle-priority",
       "relation EMITS src/components/TaskForm.vue#onSubmit -\u003e ext:submit",
       "relation EMITS src/stores/tasks.ts#addTask -\u003e ext:task:created",
       "relation IMPORTS src/App.vue -\u003e src/components/AppHeader.vue",
@@ -508,7 +588,15 @@
       "relation IMPORTS src/views/SettingsView.vue -\u003e src/stores/settings.ts",
       "relation IMPORTS src/views/TaskView.vue -\u003e src/components/TaskDetailPanel.vue",
       "relation IMPORTS tests/components/TaskCard.spec.ts -\u003e src/components/TaskCard.vue",
+      "relation LISTENS_ON src/components/BoardColumn.vue#BoardColumn:component -\u003e ext:select",
+      "relation LISTENS_ON src/components/CommentList.vue#CommentList:component -\u003e ext:reply",
+      "relation LISTENS_ON src/components/TaskDetailPanel.vue#TaskDetailPanel:component -\u003e ext:remove",
       "relation LISTENS_ON src/composables/useNotifications.ts#useNotifications -\u003e ext:task:created",
+      "relation LISTENS_ON src/views/BoardView.vue#BoardView:component -\u003e ext:submit",
+      "relation LISTENS_ON src/views/BoardView.vue#BoardView:component -\u003e ext:task-moved",
+      "relation LISTENS_ON src/views/BoardView.vue#BoardView:component -\u003e ext:toggle-priority",
+      "relation LISTENS_ON src/views/ProjectsView.vue#ProjectsView:component -\u003e ext:next",
+      "relation LISTENS_ON src/views/TaskView.vue#TaskView:component -\u003e ext:close",
       "relation USES_TYPE|PARAM_TYPE src/components/AssigneeAvatar.vue#AssigneeAvatar:component -\u003e src/types/user.ts#User",
       "relation USES_TYPE|PARAM_TYPE src/components/AssigneePicker.vue#choose -\u003e src/types/user.ts#User",
       "relation USES_TYPE|PARAM_TYPE src/components/BoardColumn.vue#BoardColumn:component -\u003e src/types/project.ts#Column",

@@ -2,6 +2,8 @@
 // The ordinary JS passes handle all other calls in the script view.
 use super::*;
 
+pub(super) mod templates;
+
 type Bindings = HashMap<String, (&'static str, String)>;
 type Methods<'a> = HashMap<&'a str, HashMap<&'a str, &'a Symbol>>;
 struct Parent<'a> {
@@ -12,6 +14,8 @@ struct Parent<'a> {
 }
 #[derive(Default)]
 pub(super) struct Vue<'a> {
+    globals: templates::Registry<'a>,
+    pub(super) scripts: HashMap<&'a str, crate::syntax::js_scopes::VueScript>,
     parents: HashMap<&'a str, Vec<Parent<'a>>>,
     owners: HashMap<&'a str, Vec<&'a Symbol>>,
     external: HashMap<&'a str, Vec<&'a Symbol>>,
@@ -103,6 +107,7 @@ impl<'a> Vue<'a> {
             if f.skip || !js(&f.language) {
                 continue;
             }
+            v.register(inv, modules, f);
             if f.language == "Vue" {
                 let Some(owner) = component(f) else { continue };
                 let file = if source(f).trim().is_empty() {
@@ -115,11 +120,23 @@ impl<'a> Vue<'a> {
                 } else {
                     f
                 };
+                if file.vue_setup.is_some()
+                    || source(file).contains("setup")
+                    || source(file).contains("components")
+                    || source(file).contains("value")
+                        && f.vue_template.windows(3).any(|w| w == b"ref")
+                {
+                    v.scripts.entry(&file.path).or_default();
+                }
                 if file.language == "JavaScript" || file.language == "TypeScript" {
                     for s in &file.symbols {
                         if matches!(
                             s.vue.as_deref(),
-                            Some(VueDeclaration::Method | VueDeclaration::Computed)
+                            Some(
+                                VueDeclaration::Method { .. }
+                                    | VueDeclaration::Option
+                                    | VueDeclaration::Computed
+                            )
                         ) {
                             v.external.entry(&owner.id).or_default().push(s);
                             v.owners.entry(&s.id).or_default().push(owner);
@@ -602,22 +619,25 @@ pub fn channels(s: &Symbol, block: &str, emit: &mut dyn FnMut(Relation)) {
     ] {
         for c in pattern.captures_iter(block) {
             if literal(block, &code, &c) && seen.insert((kind, c.get(1).unwrap().as_str())) {
-                let mut r = services::endpoint(
-                    s,
-                    kind,
-                    "channel",
-                    &c[1],
-                    0.6,
-                    "event/channel name detected by emit/listen pattern",
-                    "channel_call_site",
-                );
-                r.warning_codes.push("WEAK_PATTERN".into());
-                emit(r);
+                channel(s, kind, &c[1], emit);
             }
         }
     }
 }
 
+fn channel(s: &Symbol, kind: &str, name: &str, emit: &mut dyn FnMut(Relation)) {
+    let mut r = services::endpoint(
+        s,
+        kind,
+        "channel",
+        name,
+        0.6,
+        "event/channel name detected by emit/listen pattern",
+        "channel_call_site",
+    );
+    r.warning_codes.push("WEAK_PATTERN".into());
+    emit(r);
+}
 fn script_relation(
     from: &Symbol,
     to: &Symbol,
@@ -666,7 +686,8 @@ pub(super) fn option_relations(
             }
             return;
         }
-        Some(VueDeclaration::Method | VueDeclaration::Computed) => {}
+        Some(VueDeclaration::Method { .. } | VueDeclaration::Option | VueDeclaration::Computed) => {
+        }
         _ => return,
     }
     let code = resolver::masked(block);

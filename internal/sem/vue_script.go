@@ -1,6 +1,8 @@
 package sem
 
 import (
+	"maps"
+	"regexp"
 	"strings"
 
 	sitter "github.com/smacker/go-tree-sitter"
@@ -9,10 +11,17 @@ import (
 // Option membership is independent of lexical containment. In particular a
 // default export in a JS file may supply the options of several components.
 type vueDeclaration struct {
-	computed bool
-	handler  string
-	store    bool
-	members  map[string]int // public name to declaration byte offset in this factory
+	option        bool
+	method        bool
+	templateNames []string // public aliases of a function, not an Options API declaration
+	computed      bool
+	handler       string
+	store         bool
+	members       map[string]int // public name to declaration byte offset in this factory
+}
+
+func (d *vueDeclaration) componentMember() bool {
+	return d != nil && d.members == nil && d.templateNames == nil
 }
 
 // vueScriptDeclarations reuses the dialect parser's tree. Inspect only
@@ -102,10 +111,28 @@ func vueScriptDeclarations(root *sitter.Node, src []byte, inline bool, entities 
 		if !validNode(obj) || obj.Type() != "object" {
 			continue
 		}
+		// An ordinary script only exposes helpers registered in methods or
+		// returned by setup. A data() return object is unrelated.
+		module := map[string]int{}
+		for _, e := range entities {
+			if e.Kind == "function" && !e.Local {
+				module[e.Name] = e.sourceStartByte
+			}
+		}
+		public := map[string]int{}
+		setup := map[string]int{}
+		ignoreArrow := func(*sitter.Node, *sitter.Node) {}
 		for j := 0; j < int(obj.NamedChildCount()); j++ {
 			option := obj.NamedChild(j)
+			name, fn := option.ChildByFieldName("name"), option
+			if option.Type() == "pair" {
+				name, fn = option.ChildByFieldName("key"), option.ChildByFieldName("value")
+			}
+			if validNode(name) && name.Content(src) == "setup" && validNode(fn) {
+				setup = vueSetupMembers(fn, src, maps.Clone(module))
+			}
 			if option.Type() == "method_definition" {
-				mark(option, vueDeclaration{})
+				mark(option, vueDeclaration{option: true})
 				continue
 			}
 			key, group := option.ChildByFieldName("key"), option.ChildByFieldName("value")
@@ -115,6 +142,9 @@ func vueScriptDeclarations(root *sitter.Node, src []byte, inline bool, entities 
 			section := key.Content(src)
 			if section != "computed" && section != "methods" && section != "watch" {
 				continue
+			}
+			if section == "methods" {
+				vueObjectMembers(group, src, public, module, ignoreArrow, false)
 			}
 			for k := 0; k < int(group.NamedChildCount()); k++ {
 				item := group.NamedChild(k)
@@ -129,8 +159,39 @@ func vueScriptDeclarations(root *sitter.Node, src []byte, inline bool, entities 
 				}
 			}
 		}
+		// The setup result shadows methods regardless of option order. Only
+		// expose a method to templates if it survives this merge.
+		maps.Copy(public, setup)
+		for name, pos := range public {
+			index, ok := byStart[pos]
+			if !ok || (entities[index].Kind != "function" && entities[index].Kind != "method") {
+				continue
+			}
+			if entities[index].vue == nil {
+				entities[index].vue = &vueDeclaration{templateNames: []string{name}}
+			} else if info := entities[index].vue; info.templateNames != nil {
+				info.templateNames = append(info.templateNames, name)
+			} else if entities[index].Kind == "method" {
+				info.method = true
+			}
+		}
 	}
 	return entities
+}
+
+// Match setup's public keys to the original declarations, including aliases.
+// Parameters and local declarations shadow like-named module bindings.
+func vueSetupMembers(fn *sitter.Node, src []byte, locals map[string]int) map[string]int {
+	params := fn.ChildByFieldName("parameters")
+	if !validNode(params) {
+		params = fn.ChildByFieldName("parameter")
+	}
+	for _, arg := range jsPatternBindingNames(params, src) {
+		delete(locals, arg)
+	}
+	setup := map[string]int{}
+	vueReturnedMembers(fn, src, setup, locals, func(*sitter.Node, *sitter.Node) {}, true)
+	return setup
 }
 
 func vueWatchHandler(value *sitter.Node, src []byte) string {
@@ -186,4 +247,234 @@ func vueOptionRelations(from SymbolRecord, block string, methods map[string]Symb
 		seen[name] = true
 		emit(vueScriptRelation(from, to, "ACCESSES", "Vue instance reads a computed property", "computed_property", name))
 	}
+}
+
+type vueLocalComponent struct {
+	tag, local, loader string
+	macro              bool
+	pos                int
+}
+
+type vueSetupBinding struct {
+	name string
+	pos  int
+}
+
+// Keep the declaration position to identify setup overrides in a
+// mixed component. Only runtime declarations at the top level are exposed.
+func vueSetupBindings(root *sitter.Node, src []byte) []vueSetupBinding {
+	var out []vueSetupBinding
+	for i := 0; i < int(root.NamedChildCount()); i++ {
+		stmt := root.NamedChild(i)
+		pos := int(stmt.StartByte())
+		switch stmt.Type() {
+		case "lexical_declaration", "variable_declaration":
+			for j := 0; j < int(stmt.NamedChildCount()); j++ {
+				for _, name := range jsPatternBindingNames(stmt.NamedChild(j).ChildByFieldName("name"), src) {
+					out = append(out, vueSetupBinding{name, pos})
+				}
+			}
+		case "class_declaration", "abstract_class_declaration", "enum_declaration":
+			if name := stmt.ChildByFieldName("name"); validNode(name) {
+				out = append(out, vueSetupBinding{name.Content(src), pos})
+			}
+		}
+	}
+	return out
+}
+
+var vueLocalLoader = regexp.MustCompile("^" + jsAsyncLoader + "$")
+
+// Only a default export, module.exports or a top-level defineOptions macro can own the
+// template's options. Follow simple const references, never nested objects
+// or independent defineComponent calls elsewhere in the module.
+func vueScriptOptions(root *sitter.Node, src []byte) ([]vueLocalComponent, *sitter.Node) {
+	var setup *sitter.Node
+	constants := map[string]*sitter.Node{}
+	for i := 0; i < int(root.NamedChildCount()); i++ {
+		stmt := root.NamedChild(i)
+		if stmt.Type() == "class_declaration" {
+			if name := stmt.ChildByFieldName("name"); validNode(name) {
+				constants[name.Content(src)] = stmt
+			}
+			continue
+		}
+		if stmt.Type() != "lexical_declaration" || !validNode(stmt.Child(0)) || stmt.Child(0).Type() != "const" {
+			continue
+		}
+		for j := 0; j < int(stmt.NamedChildCount()); j++ {
+			d := stmt.NamedChild(j)
+			if name := d.ChildByFieldName("name"); validNode(name) && name.Type() == "identifier" {
+				constants[name.Content(src)] = d.ChildByFieldName("value")
+			}
+		}
+	}
+	first := func(n *sitter.Node) *sitter.Node {
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			if child := n.NamedChild(i); validNode(child) && child.Type() != "comment" {
+				return child
+			}
+		}
+		return nil
+	}
+	resolve := func(n *sitter.Node) *sitter.Node {
+		for depth := 0; validNode(n) && depth < 16; depth++ {
+			switch n.Type() {
+			case "identifier", "shorthand_property_identifier":
+				n = constants[n.Content(src)]
+			case "parenthesized_expression", "as_expression", "satisfies_expression":
+				n = first(n)
+			default:
+				return n
+			}
+		}
+		return nil
+	}
+	// A class decorator can appear before export or on the class itself.
+	// Never use a named sibling export's registration for this template.
+	classOptions := func(stmt, class *sitter.Node) *sitter.Node {
+		for _, owner := range []*sitter.Node{stmt, class} {
+			for j := 0; j < int(owner.NamedChildCount()); j++ {
+				dec := owner.NamedChild(j)
+				if dec.Type() != "decorator" {
+					continue
+				}
+				call := first(dec)
+				if !validNode(call) || call.Type() != "call_expression" {
+					continue
+				}
+				fn, args := call.ChildByFieldName("function"), call.ChildByFieldName("arguments")
+				if validNode(fn) && validNode(args) && (fn.Content(src) == "Component" || fn.Content(src) == "Options") {
+					return resolve(first(args))
+				}
+			}
+		}
+		return nil
+	}
+	var out []vueLocalComponent
+	for i := 0; i < int(root.NamedChildCount()); i++ {
+		stmt := root.NamedChild(i)
+		macro := stmt.Type() == "expression_statement"
+		var obj *sitter.Node
+		if macro {
+			obj = first(stmt)
+			if validNode(obj) && obj.Type() == "assignment_expression" {
+				left := obj.ChildByFieldName("left")
+				if !validNode(left) || left.Content(src) != "module.exports" {
+					continue
+				}
+				obj = resolve(obj.ChildByFieldName("right"))
+				macro = false
+			}
+		} else if stmt.Type() == "export_statement" {
+			obj = resolve(stmt.ChildByFieldName("value"))
+			if !validNode(obj) {
+				for j := 0; j < int(stmt.ChildCount()); j++ {
+					if child := stmt.Child(j); validNode(child) && child.Type() == "default" {
+						obj = stmt.ChildByFieldName("declaration")
+						break
+					}
+				}
+			}
+			if validNode(obj) && (obj.Type() == "class_declaration" || obj.Type() == "class") {
+				obj = classOptions(stmt, obj)
+			}
+		}
+		if !validNode(obj) {
+			continue
+		}
+		if obj.Type() == "call_expression" {
+			fn, args := obj.ChildByFieldName("function"), obj.ChildByFieldName("arguments")
+			if !validNode(fn) || !validNode(args) {
+				continue
+			}
+			name := fn.Content(src)
+			if macro && name != "defineOptions" || !macro && name != "defineComponent" && name != "Vue.defineComponent" && name != "Vue.extend" {
+				continue
+			}
+			obj = resolve(first(args))
+		} else if macro {
+			continue
+		}
+		if !validNode(obj) || obj.Type() != "object" {
+			continue
+		}
+		for j := 0; j < int(obj.NamedChildCount()); j++ {
+			pair := obj.NamedChild(j)
+			key, value := pair.ChildByFieldName("key"), pair.ChildByFieldName("value")
+			if pair.Type() == "shorthand_property_identifier" {
+				key, value = pair, pair
+			}
+			if pair.Type() == "method_definition" {
+				key, value = pair.ChildByFieldName("name"), pair
+			}
+			if !macro && validNode(key) && strings.Trim(key.Content(src), "'\"") == "setup" {
+				setup = resolve(value)
+				continue
+			}
+			if !validNode(key) || strings.Trim(key.Content(src), "'\"") != "components" {
+				continue
+			}
+			group := resolve(value)
+			if !validNode(group) || group.Type() != "object" {
+				continue
+			}
+			// Object properties are last-write-wins. Walk backwards so a
+			// repeated or cyclic spread needs only one visit per object.
+			seen := map[uint32]bool{}
+			keys := map[string]bool{}
+			unknown := false
+			var pending []*sitter.Node
+			push := func(object *sitter.Node) {
+				if seen[object.StartByte()] {
+					return
+				}
+				seen[object.StartByte()] = true
+				for i := 0; i < int(object.NamedChildCount()); i++ {
+					pending = append(pending, object.NamedChild(i))
+				}
+			}
+			push(group)
+			for len(pending) > 0 {
+				entry := pending[len(pending)-1]
+				pending = pending[:len(pending)-1]
+				if entry.Type() == "spread_element" {
+					if nested := resolve(first(entry)); validNode(nested) && nested.Type() == "object" {
+						push(nested)
+					} else {
+						// Preserve earlier keys as blockers, without guessing a target.
+						unknown = true
+					}
+					continue
+				}
+				key, val := entry.ChildByFieldName("key"), entry.ChildByFieldName("value")
+				switch entry.Type() {
+				case "shorthand_property_identifier":
+					key, val = entry, entry
+				case "method_definition":
+					key = entry.ChildByFieldName("name")
+				}
+				if !validNode(key) || key.Type() != "property_identifier" && key.Type() != "shorthand_property_identifier" && key.Type() != "string" {
+					continue
+				}
+				item := vueLocalComponent{tag: strings.Trim(key.Content(src), "'\""), macro: macro, pos: int(stmt.StartByte())}
+				if keys[item.tag] {
+					continue
+				}
+				keys[item.tag] = true
+				if !unknown && validNode(val) {
+					switch val.Type() {
+					case "identifier", "shorthand_property_identifier":
+						item.local = val.Content(src)
+					case "arrow_function":
+						if m := vueLocalLoader.FindStringSubmatch(val.Content(src)); m != nil {
+							item.loader = m[1]
+						}
+					}
+				}
+				out = append(out, item)
+			}
+		}
+	}
+	return out, setup
 }
