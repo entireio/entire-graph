@@ -420,11 +420,8 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         .captures_iter(src)
         .filter_map(|m| m.get(1).or_else(|| m.get(2)).map(|v| v.as_bytes()))
         .collect();
-    // Resolver modules often re-export imported callbacks. Retain the
-    // local binding, excluding type-only imports.
-    // A shorthand import alone does not establish that a field is
-    // callable. Require a matching type path, a field/resolver module,
-    // or an imported getter, unless explicitly registered.
+    // Track local names of value imports. Unregistered shorthand fields
+    // need a matching type path, a field or resolver module, or a getter.
     pattern!(
         IMPORT,
         r#"\bimport\s+(?:\{([^{}]+)\}|([\w$]+))\s+from\s*["']([^"']+)["']"#
@@ -468,14 +465,13 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         let type_map = m.as_bytes().contains(&b'=')
             && !matches!(&root[1], b"Query" | b"Mutation" | b"Subscription");
         let registered_type = registered.contains(&root[1]);
+        let matching_type = base
+            .split('.')
+            .next()
+            .is_some_and(|stem| stem.as_bytes().eq_ignore_ascii_case(&root[1]));
         if type_map
             && !registered_type
-            && !(resolver_path
-                && (m.as_bytes().starts_with(b"export")
-                    || base
-                        .split('.')
-                        .next()
-                        .is_some_and(|stem| stem.as_bytes().eq_ignore_ascii_case(&root[1]))))
+            && !(resolver_path && (m.as_bytes().starts_with(b"export") || matching_type))
         {
             continue;
         }
@@ -490,10 +486,6 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         {
             continue;
         }
-        let matching_type = base
-            .split('.')
-            .next()
-            .is_some_and(|stem| stem.as_bytes().eq_ignore_ascii_case(&root[1]));
         let imported_fields = resolver_path && !DATA_FIELD.is_match(&src[m.end()..end]);
         for (offset, raw) in object_properties(src, m.end(), end) {
             let Some(cap) = KEY.captures(raw) else {
