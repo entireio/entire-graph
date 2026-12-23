@@ -251,6 +251,7 @@ func (matcher *ignoreMatcher) loadCaptured(input capturedIgnoreFile, includeMode
 // writeCacheKey binds the ordered explicit files and the optional
 // .graphignore to a cache key without consulting the filesystem.
 func (policy *capturedIgnorePolicy) writeCacheKey(writer io.Writer) {
+	writeCacheKeyString(writer, "ignore-semantics", "nested-graphignore-v1")
 	for groupIndex, group := range [][]capturedIgnoreFile{policy.ignoreFiles, policy.includeFiles} {
 		writeCacheKeyString(writer, "path-group", fmt.Sprintf("%d", groupIndex))
 		for _, input := range group {

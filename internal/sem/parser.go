@@ -3917,7 +3917,11 @@ var rustLanguageExtensions = map[string]languageSpec{
 }
 
 func languageForPath(path string) (languageSpec, bool) {
-	base := strings.ToLower(filepath.Base(path))
+	base := filepath.Base(path)
+	if base == "go.mod" && RustEngineEnabled() {
+		return languageSpec{language: "Go Module"}, true
+	}
+	base = strings.ToLower(base)
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
 		return languageSpec{language: "Dockerfile"}, true
 	}
@@ -3931,8 +3935,11 @@ func languageForPath(path string) (languageSpec, bool) {
 		return spec, true
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	if spec, ok := rustLanguageExtensions[ext]; ok && selectedGraphEngine() == "rust" {
+	if spec, ok := rustLanguageExtensions[ext]; ok && RustEngineEnabled() {
 		return spec, true
+	}
+	if ext == ".mdx" && RustEngineEnabled() {
+		return treeSitterLanguages[".md"], true
 	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true

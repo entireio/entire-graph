@@ -52,6 +52,12 @@ func selectedGraphEngine() string {
 	return "rust"
 }
 
+// RustEngineEnabled reports the selected engine for routing and capabilities.
+// Binary validation belongs to execution and cache identity checks.
+func RustEngineEnabled() bool {
+	return selectedGraphEngine() == "rust"
+}
+
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {

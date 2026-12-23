@@ -2,7 +2,11 @@
 //! binary has no dependency on either file at build time or runtime.
 
 pub(super) fn for_path(path: &str) -> Option<&'static str> {
-    let base = path.rsplit('/').next()?.to_ascii_lowercase();
+    let base = path.rsplit('/').next()?;
+    if base == "go.mod" {
+        return Some("Go Module");
+    }
+    let base = base.to_ascii_lowercase();
     if base == "dockerfile" || base.starts_with("dockerfile.") {
         return Some("Dockerfile");
     }
@@ -111,7 +115,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".mcfunction" => Some("MCFunction"),
         ".csproj" => Some("MSBuild Project"),
         ".mk" => Some("Make"),
-        ".markdown" | ".md" => Some("Markdown"),
+        ".markdown" | ".md" | ".mdx" => Some("Markdown"),
         ".mermaid" => Some("Mermaid"),
         ".mint" => Some("Mint"),
         ".moon" => Some("MoonScript"),

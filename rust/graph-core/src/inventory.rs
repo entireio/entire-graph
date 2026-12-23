@@ -12,6 +12,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 const LIMIT: usize = 4 * 1024 * 1024;
+// Keep the inventory bounds aligned with internal/sem/ignore.go.
+const MAX_NESTED_IGNORE_FILES: usize = 512;
+const MAX_IGNORE_FILE_BYTES: usize = 1 << 20;
 
 fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
@@ -453,6 +456,33 @@ pub(crate) fn classify_content<'a>(language: &'a str, data: &[u8]) -> &'a str {
     }
 }
 
+// Both Go import indexes and the module symbol use the same path and
+// one-based declaration line. In a directive block the path is on its own line.
+pub(crate) fn go_module(content: &[u8]) -> Option<(usize, &str)> {
+    let mut block = false;
+    for (i, line) in std::str::from_utf8(content).ok()?.lines().enumerate() {
+        let mut fields = line.split("//").next()?.split_whitespace();
+        let Some(first) = fields.next() else {
+            continue;
+        };
+        let token = if block {
+            first
+        } else if first == "module" {
+            let next = fields.next()?;
+            if next == "(" {
+                block = true;
+                continue;
+            }
+            next
+        } else {
+            continue;
+        };
+        let name = token.trim_matches(['"', '`']);
+        return (!matches!(name, "" | "(" | ")")).then_some((i + 1, name));
+    }
+    None
+}
+
 fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     let Contents {
         mut data,
@@ -472,7 +502,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         if size <= LIMIT
             && matches!(
                 path.rsplit('/').next(),
-                Some("go.mod" | "go.work" | "Cargo.toml" | "go.sum" | "setup.cfg")
+                Some("go.work" | "Cargo.toml" | "go.sum" | "setup.cfg")
             )
         {
             inv.manifests.insert(path.to_owned(), data);
@@ -480,6 +510,10 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         return;
     };
     let language = classify_content(language, &data);
+    if language == "Go Module" && size <= LIMIT {
+        // Full Go import resolution reads the manifests independently of symbols.
+        inv.manifests.insert(path.to_owned(), data.clone());
+    }
     if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
         return;
     }
@@ -622,17 +656,26 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
     }
     let policies: Vec<_> = paths
         .iter()
-        .filter(|b| b.path.rsplit('/').next() == Some(".gitignore"))
+        .filter(|b| {
+            b.path.rsplit('/').next() == Some(".gitignore") || b.path.ends_with("/.graphignore")
+        })
         .collect();
+    if policies.iter().filter(|b| b.path.contains('/')).count() > MAX_NESTED_IGNORE_FILES {
+        return Err(io::Error::other("too many nested ignore files"));
+    }
+    let mut graph_ignore = vendor::GraphIgnore::load(&root)?;
     let mut rules = vendor::Rules::default();
     batch(&root, &policies, |file, blob| {
-        if blob.size > LIMIT {
-            return Err(io::Error::other("oversize .gitignore"));
+        if blob.size > MAX_IGNORE_FILE_BYTES {
+            return Err(io::Error::other(format!("oversize ignore file {file}")));
         }
-        rules.add(file, &String::from_utf8_lossy(&blob.data));
+        let content = String::from_utf8_lossy(&blob.data);
+        if let Some(dir) = file.strip_suffix("/.graphignore") {
+            graph_ignore.add(dir, &content)?;
+        }
+        rules.add(file, content.trim_start_matches('\u{feff}'));
         Ok(())
     })?;
-    let graph_ignore = vendor::GraphIgnore::load(&root)?;
     let selected: Vec<_> = paths
         .iter()
         .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path))
@@ -647,6 +690,160 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, path::PathBuf};
+
+    struct TestRepo(PathBuf);
+
+    impl TestRepo {
+        fn new() -> Self {
+            let id = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root =
+                std::env::temp_dir().join(format!("graph-ignore-{}-{id}", std::process::id()));
+            fs::create_dir(&root).unwrap();
+            let repo = Self(root);
+            read_git(&repo.0, &["init", "-q"]).unwrap();
+            repo
+        }
+
+        fn write(&self, name: &str, content: &str) {
+            let file = self.0.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, content).unwrap();
+        }
+
+        fn commit(&self) {
+            read_git(&self.0, &["add", "-f", "."]).unwrap();
+            read_git(
+                &self.0,
+                &[
+                    "-c",
+                    "user.name=Graph Test",
+                    "-c",
+                    "user.email=test@example.org",
+                    "commit",
+                    "-qm",
+                    "fixture",
+                ],
+            )
+            .unwrap();
+        }
+    }
+
+    impl Drop for TestRepo {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn committed_ignore_modes_match_host() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            policies: std::collections::BTreeMap<String, String>,
+            files: Vec<String>,
+            want: Vec<String>,
+        }
+        // Also exercised by TestIgnoreModes across the Go host's three views.
+        let cases: Vec<Case> = serde_json::from_str(include_str!(
+            "../../../internal/sem/testdata/ignore_modes.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let repo = TestRepo::new();
+            for (path, content) in &case.policies {
+                repo.write(path, content);
+            }
+            for path in &case.files {
+                repo.write(path, "package p\n");
+            }
+            repo.commit();
+            // Nested policy comes from the pinned tree, even after a local edit.
+            for path in case
+                .policies
+                .keys()
+                .filter(|p| p.ends_with("/.graphignore"))
+            {
+                repo.write(path, "*.go\n");
+            }
+            let actual: Vec<_> = load(&repo.0)
+                .unwrap()
+                .files
+                .into_iter()
+                .map(|file| file.path)
+                .filter(|path| path.ends_with(".go"))
+                .collect();
+            assert_eq!(actual, case.want, "{}", case.name);
+        }
+    }
+
+    #[test]
+    fn committed_ignore_limits() {
+        let repo = TestRepo::new();
+        repo.write("pkg/.gitignore", &"#".repeat(MAX_IGNORE_FILE_BYTES + 1));
+        repo.commit();
+        assert!(
+            matches!(load(&repo.0),Err(e) if e.to_string().contains("oversize ignore file pkg/.gitignore"))
+        );
+
+        // Both filenames draw from one limit, excluding the root policy.
+        repo.write("pkg/.gitignore", "# policy\n");
+        repo.write(".gitignore", "# root\n");
+        for i in 1..MAX_NESTED_IGNORE_FILES {
+            repo.write(&format!("dir{i}/.graphignore"), "# policy\n");
+        }
+        repo.commit();
+        load(&repo.0).unwrap();
+        repo.write("pkg/.graphignore", "# extra\n");
+        repo.commit();
+        assert!(
+            matches!(load(&repo.0),Err(e) if e.to_string().contains("too many nested ignore files"))
+        );
+    }
+
+    #[test]
+    fn go_module_is_both_a_symbol_and_import_context() {
+        let mut inv = Inventory::default();
+        let data =
+            b"// example\nmodule \"example.org/~user/a.b\"\nrequire example.org/dep v1.0.0\n";
+        let path = "sub/go.mod";
+        include(
+            &mut inv,
+            path,
+            Contents {
+                data: data.to_vec(),
+                size: data.len(),
+                digest: None,
+            },
+        );
+        assert_eq!(inv.manifests[path], data);
+        assert!(languages::for_path("other.mod").is_none());
+        let file = &inv.files[0];
+        let symbols = crate::symbols::records("test", file, crate::parse(file).entities);
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0].kind, "module");
+        assert_eq!(symbols[0].name, "example.org/~user/a.b");
+        assert_eq!(symbols[0].start_line, 2);
+    }
+
+    #[test]
+    fn go_module_block_skips_comments_and_empty_lines() {
+        let src = b"module (\n  // comment\n\n  \"example.org/a.b\" // module\n)\n";
+        let parsed = crate::fallback::parse("go.mod", "Go Module", src);
+        assert_eq!(go_module(src), Some((4, "example.org/a.b")));
+        assert_eq!(parsed.entities.len(), 1);
+        assert_eq!(parsed.entities[0].name, "example.org/a.b");
+        assert_eq!(parsed.entities[0].start_line, 4);
+        assert_eq!(go_module(b"module (\n)"), None);
+        assert_eq!(
+            go_module(b"module\texample.org/test // comment"),
+            Some((1, "example.org/test"))
+        );
+    }
+
     fn fixture(path: &str, code: &str) -> Inventory {
         let mut inv = Inventory {
             full: true,

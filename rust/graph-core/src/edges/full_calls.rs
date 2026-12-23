@@ -7,7 +7,7 @@ mod direct;
 mod hierarchy;
 mod python_calls;
 mod receivers;
-mod sql;
+pub(super) mod sql;
 pub(in crate::edges) use receivers::rank;
 pub(super) mod variables;
 

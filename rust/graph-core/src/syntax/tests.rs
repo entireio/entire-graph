@@ -195,6 +195,97 @@ fn graphql_resolvers_include_refs_and_ignore_constants() {
 }
 
 #[test]
+fn graphql_constants_do_not_become_resolver_maps() {
+    let parsed = parse(
+        "user.resolvers.ts",
+        "TypeScript",
+        b"import { apiUrl } from './config'; import urlBase from './urls';
+          export const Settings = { apiUrl, urlBase, url: API_URL, now: Date.now };
+          export const User = { id: userResolvers.id };
+          const resolvers = { Post: { author: getAuthor } };",
+    );
+    let names = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "graphql_resolver")
+        .map(|e| e.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["User.id", "Post.author"]);
+}
+
+#[test]
+fn graphql_type_maps_in_shared_resolver_modules() {
+    for path in [
+        "resolvers.ts",
+        "UserResolver.ts",
+        "userResolvers.ts",
+        "resolvers/user/index.ts",
+        "resolvers/types.ts",
+    ] {
+        let parsed = parse(path, "TypeScript",
+            b"const posts = async () => [];\nexport const Settings = { url: API_URL, now: Date.now };\nexport const User = { posts, id: getId, name: user.name };");
+        let names = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "graphql_resolver")
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["User.id", "User.name", "User.posts"], "{path}");
+    }
+}
+
+#[test]
+fn graphql_shorthand_imports_use_resolver_context() {
+    let unrelated=parse("user.resolvers.ts","TypeScript",b"import { apiUrl, timeout } from './urls'; import { locale } from './api'; export const Settings = { apiUrl, timeout }; export const Defaults = { apiUrl, locale };");
+    assert!(!unrelated
+        .entities
+        .iter()
+        .any(|e| e.kind == "graphql_resolver"));
+    let parsed = parse("src/resolvers.ts","TypeScript",b"import { author, posts } from './fields'; import { apiUrl, isEnabled } from './config'; export const User = { author, posts }; export const Settings = { apiUrl, isEnabled };");
+    let names: Vec<_> = parsed
+        .entities
+        .iter()
+        .filter(|e| e.kind == "graphql_resolver")
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(names, ["User.author", "User.posts"]);
+}
+
+#[test]
+fn graphql_registered_type_map_preserves_shorthand_registration() {
+    for (path, source) in [
+        ("src/schema.ts","const User = { id: u => u.id }; export const resolvers: Resolvers = { User };"),
+        ("src/server.ts","const User: UserResolvers<Ctx> = { id: u => u.id }; const resolvers: GQL.Resolvers<Ctx> = { User };"),
+        ("src/schema.ts","const User = { id: u => u.id }; const resolvers = { Query: { user: getUser, users: listUsers }, User };"),
+        ("src/server.ts","const User = { id: u => u.id }; const resolvers = { User: User };"),
+        ("src/resolvers.ts","const id = async (p: User): Promise<Post[]> => p.id; export const User = { id };"),
+        ("src/resolvers.ts","const id: Resolver = (p: User) => p.id; export const User = { id };"),
+        ("src/resolvers.ts","import { getId as id } from './users'; export const User = { id };"),
+        (
+            "src/resolvers.ts",
+            "export const User = { id: user => user.id }; export const resolvers = { User };",
+        ),
+        (
+            "src/resolvers.ts",
+            "const Fields = { id: u => u.id }; export const User = { id: Fields.id }; export const resolvers = { User };",
+        ),
+        (
+            "src/server.ts",
+            "const User = { id: user => user.id }; const resolvers = { Query, User };",
+        ),
+    ] {
+        let parsed = parse(path, "TypeScript", source.as_bytes());
+        assert!(
+            parsed
+                .entities
+                .iter()
+                .any(|e| e.kind == "graphql_resolver" && e.name == "User.id"),
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn sql_ddl_between_policies_and_copy_rows() {
     let parsed=parse("schema.sql","SQL",b"CREATE POLICY read ON x USING (v = 'a;b');\nCOPY data FROM stdin;\n1\t'unterminated\n\\.\nCREATE TABLE tail (id integer);\n");
     assert!(parsed.failures.is_empty(), "{parsed:?}");

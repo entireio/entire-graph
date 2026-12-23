@@ -575,13 +575,13 @@ jobs:
   #
   # Capacity: these jobs stay on GitHub-hosted macos-latest (see the Depot note
   # on the build matrix), where concurrent macOS jobs are capped per account.
-  # Once the plan exists the workflow runs the shards plus one job for the
-  # non-heavy packages and vet, and nothing else on macOS. Change the shard
-  # count in tools/ci-bench/windows-production/settings.darwin-arm64.json
-  # together with max-parallel below, and check each shard job's queued-to-
-  # started gap afterwards: a shard that queues costs more than it saves. With
-  # twelve shards, thirteen macOS jobs started within two seconds of the plan
-  # (runs 42840857648 and 42843364246), so the cap is above that.
+  # Runs 42840857648 and 42843364246 started all 12 shards and the non-heavy
+  # job within four seconds of planning. That establishes capacity for at
+  # least 13 concurrent jobs in those runs. Other PRs share the same pool.
+  # The non-heavy job includes vet. The optional shadow job and the prompt
+  # hook also share runner capacity. If changing the shard count, update
+  # tools/ci-bench/windows-production/settings.darwin-arm64.json alongside
+  # max-parallel below and compare queue times under concurrent PR load.
   macos-test-prepare:
     name: test (macos-latest) / compile and plan
     runs-on: macos-latest
@@ -954,3 +954,73 @@ jobs:
       - run: python3 scripts/graph-evidence_test.py
       - run: python3 scripts/entire-graph-prompt-context_test.py
       - run: ENTIRE_GRAPH_TEST_BIN=./entire-graph python3 scripts/entire-graph-prompt-context_integration_test.py
+
+  # Sample PRs explicitly so the experiment does not compete for native
+  # runners on every push. Neither required aggregate consumes shadow evidence.
+  windows-shadow:
+    name: native shadow (windows)
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'native-shadow'))
+    needs: [windows-test-prepare, windows-test-core]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-test-bundle
+          path: ${{ runner.temp }}/bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-core
+          path: ${{ runner.temp }}/core
+      - run: python -B tools/ci-bench/windows-production/native_shadow.py --target windows/amd64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-shadow
+          path: ${{ runner.temp }}/shadow
+          if-no-files-found: error
+          retention-days: 3
+
+  macos-shadow:
+    name: native shadow (macos)
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'native-shadow'))
+    needs: [macos-test-prepare, macos-test-core]
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-test-bundle
+          path: ${{ runner.temp }}/bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-core
+          path: ${{ runner.temp }}/core
+      - run: python -B tools/ci-bench/windows-production/native_shadow.py --target darwin/arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: macos-shadow
+          path: ${{ runner.temp }}/shadow
+          if-no-files-found: error
+          retention-days: 3

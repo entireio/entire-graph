@@ -130,13 +130,7 @@ impl<'a> Index<'a> {
             .iter()
             .filter(|(p, _)| p.as_str() == "go.mod" || p.ends_with("/go.mod"))
             .filter_map(|(p, b)| {
-                let name = std::str::from_utf8(b)
-                    .ok()?
-                    .lines()
-                    .find_map(|s| s.trim().strip_prefix("module "))?
-                    .split_whitespace()
-                    .next()?
-                    .trim_matches('"');
+                let (_, name) = crate::inventory::go_module(b)?;
                 Some((directory(p), name))
             })
             .collect();
