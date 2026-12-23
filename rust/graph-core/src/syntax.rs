@@ -5,6 +5,7 @@ use crate::model::*;
 pub(crate) mod apex;
 mod bindings;
 pub(crate) mod c_family;
+pub(crate) mod call_sites;
 mod extra;
 mod flow;
 pub(crate) mod go_dispatch;
@@ -503,6 +504,26 @@ pub fn supports(language: &str) -> bool {
 pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
     parse_source(path, language, src, false)
 }
+pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: bool) -> Parsed {
+    parse_mode(
+        path,
+        language,
+        src,
+        if inline_vue {
+            ParseMode::InlineVue
+        } else {
+            ParseMode::Source
+        },
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ParseMode {
+    Source,
+    InlineVue,
+    Exclusions,
+}
+
 fn grammar_for(
     language: &str,
     path: &str,
@@ -560,7 +581,7 @@ fn grammar_for(
     }
 }
 
-pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: bool) -> Parsed {
+fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed {
     if language == "Apex" {
         return apex::parse(path, src);
     }
@@ -571,6 +592,9 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
     let tsx = path.to_ascii_lowercase().ends_with(".tsx");
     let (lang, grammar) = grammar_for(language, path, flow, tsx)
         .unwrap_or_else(|| unreachable!("unexpected language {language}"));
+    if mode == ParseMode::Exclusions && !call_sites::needed(lang, src) {
+        return Parsed::default();
+    }
     if lang == Language::Sql {
         let sql::Prepared {
             masked,
@@ -578,15 +602,7 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
             invalid_hint,
             tree,
         } = sql::prepare(src);
-        let mut parsed = parse_masked(
-            path,
-            src,
-            (masked.into(), tree),
-            lang,
-            grammar,
-            0,
-            inline_vue,
-        );
+        let mut parsed = parse_masked(path, src, (masked.into(), tree), lang, grammar, 0, mode);
         if let Some(at) = invalid_hint.filter(|_| parsed.failures.is_empty()) {
             parsed.failures.push(diagnostic(
                 path,
@@ -616,7 +632,7 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
         Language::ObjectiveC => std::borrow::Cow::Owned(mask::objc(src)),
         _ => module_sites::masked(lang, src),
     };
-    parse_masked(path, src, (masked, None), lang, grammar, 0, inline_vue)
+    parse_masked(path, src, (masked, None), lang, grammar, 0, mode)
 }
 
 pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
@@ -627,7 +643,7 @@ pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
         Language::Yaml,
         unsafe { tree_sitter_yaml() },
         0,
-        false,
+        ParseMode::Source,
     )
 }
 
@@ -639,7 +655,7 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
         Language::Proto,
         unsafe { tree_sitter_proto() },
         line_offset,
-        false,
+        ParseMode::Source,
     )
 }
 
@@ -650,8 +666,9 @@ fn parse_masked(
     lang: Language,
     grammar: *const c_void,
     line_offset: usize,
-    inline: bool,
+    mode: ParseMode,
 ) -> Parsed {
+    let inline = mode == ParseMode::InlineVue;
     let mut parser = Parser::new(grammar);
     let mut parsed = Parsed::default();
     let js = matches!(lang, Language::TypeScript | Language::JavaScript);
@@ -670,6 +687,10 @@ fn parse_masked(
         let root = unsafe { ts_tree_root_node(tree.0) };
         if pass < 4 && js && root.has_error() && mask::jsx(root, masked.to_mut()) {
             continue;
+        }
+        parsed.call_exclusions = call_sites::collect(root, src, lang);
+        if mode == ParseMode::Exclusions {
+            return parsed;
         }
         let out = match lang {
             Language::Go | Language::TypeScript | Language::JavaScript => {

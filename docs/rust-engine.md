@@ -22,17 +22,37 @@ hard link support. For a read-only installation, unpack the full archive.
 After an upgrade, older digest-named copies can be removed when those
 versions are no longer running.
 
+## Intentional call and import differences
+
+Rust filters call-like text in SQL comments and literals, C
+prototypes and unreachable statements, Clojure quoted and discarded forms,
+and PHP first-class callable references. TypeScript dynamic imports in text
+or comments produce no import edge. Rust also separates C# declarations on
+one line and respects Kotlin lambda parameters and Python import rebinding.
+
+In the multilang-relations fixture, the Kotlin declaration
+`class Session(val token: String)` does not instantiate `Session`.
+The Rust fixture includes the constructor declaration and omits the
+`CONSTRUCTS` edge from `Session.token` to `Session`. The separate Go
+reference retains that edge. The fixture quality report counts the
+reference files under `internal/sem/testdata/fixtures/`.
+
+In Python, Rust assigns nested calls to the function that executes them.
+Decorators and default arguments execute in the enclosing scope.
+`TestRustMixedLanguageWorkerOrder` checks the Rust output for those cases
+against pinned snapshots in all three profiles.
+
 ## Rust declaration coverage
 
 Rust indexes Go package variables, Swift protocol requirements, Kotlin
 constructors and TypeScript mixin classes. The Go fallback retains its
 previous extraction. `TestRustMixedLanguageWorkerOrder` verifies these
-records in the Rust stream. The Kotlin
-fixture pins each engine’s complete output.
+records in the Rust stream.
 
 The provider uses one identity revision for both engines. Revision 23
-invalidates existing snapshots and search caches so the Rust parser
-cannot reuse outdated symbol IDs. Revision numbers can skip values.
+changed method ownership. Revision 24 also qualifies Perl subroutines
+by package and Dart methods by owner. Each change invalidates existing
+snapshots and search caches.
 The selected engine also forms part of the cache key.
 
 ## Syntax recovery

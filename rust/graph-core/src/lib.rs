@@ -64,6 +64,7 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                         // information that is absent from private symbol rows.
                         if !syntax_only {
                             f.module_sites = syntax::module_sites::rebuild(f);
+                            syntax::call_sites::restore(f, full);
                         }
                         continue;
                     }
@@ -83,6 +84,7 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                             f.vue_template = view.markup;
                         }
                     }
+                    f.call_exclusions = parsed.call_exclusions;
                     f.powershell = parsed.powershell;
                     f.failures.extend(parsed.failures);
                     if !syntax_only {

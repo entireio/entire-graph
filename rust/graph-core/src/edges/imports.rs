@@ -316,6 +316,12 @@ fn scan_with_options<'a>(
     emit: &mut dyn FnMut(Relation),
     include_options: bool,
 ) -> Bindings<'a> {
+    // The line scanner, async components and expression-based imports
+    // must all ignore the same non-executable TypeScript text.
+    let code = (f.language == "TypeScript")
+        .then(|| crate::syntax::call_sites::filtered(f, content))
+        .flatten();
+    let content = code.as_deref().unwrap_or(content);
     let mut specs = BTreeSet::<String>::new();
     let mut bindings = Bindings::new();
     let mut bind_member = |local: &str, spec: &str, member: Option<&str>, non_default: bool| {

@@ -369,7 +369,10 @@ pub fn resolve_masked(
                     || source.contains("import")
                     || f.symbols
                         .iter()
-                        .any(|s| matches!(s.kind.as_str(), "method" | "class"))))
+                        .any(|s| matches!(s.kind.as_str(), "method" | "class"))
+                    || f.symbols
+                        .windows(2)
+                        .any(|s| s[0].end_line >= s[1].relation_start())))
             .then(|| crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)),
         };
         let mut renders = js_scans
@@ -402,12 +405,18 @@ pub fn resolve_masked(
             }
             String::from_utf8_lossy(&masked).into_owned()
         });
+        // All call producers must see the same exclusions, including the
+        // file-level scan. Routes and services still need unmodified strings.
+        let filtered = crate::syntax::call_sites::filtered(f, &source);
+        if let Some(code) = &filtered {
+            top.copy_from_slice(code.as_bytes());
+        }
         let constants = std::cell::OnceCell::new();
         let component = f
             .symbols
             .iter()
             .find(|s| f.language == "Vue" && s.kind == "component");
-        for from in &f.symbols {
+        for (index, from) in f.symbols.iter().enumerate() {
             if f.language == "Vue"
                 && matches!(from.kind.as_str(), "document" | "component" | "element")
             {
@@ -418,10 +427,19 @@ pub fn resolve_masked(
             if f.language == "Go" && from.kind == "variable" {
                 continue;
             }
-            let range = if (js(&f.language) || matches!(f.language.as_str(), "Julia" | "Dart")
-                // The Kotlin class header starts with the class name followed
-                // by '('. Do not read it as a call by its primary constructor.
-                || (f.language == "Kotlin" && from.kind == "method" && from.name == "constructor"))
+            let range = if (js(&f.language)
+                || matches!(
+                    f.language.as_str(),
+                    "Julia"
+                        | "Dart"
+                        | "C#"
+                        | "C"
+                        | "Clojure"
+                        | "ClojureScript"
+                        | "Kotlin"
+                        | "PHP"
+                        | "SQL"
+                ))
                 && from.source_start_byte < from.source_end_byte
                 && from.source_end_byte <= source.len()
             {
@@ -454,6 +472,16 @@ pub fn resolve_masked(
                     *c = b' '
                 }
             }
+            let owner = calls.py.as_ref().and_then(|py| {
+                python::owner_block(block, range.start, from, &f.symbols[index + 1..], py)
+            });
+            // Keep Python nested headers visible to parameter-flow analysis,
+            // while limiting both direct and receiver calls to their owner.
+            let executable = filtered
+                .as_deref()
+                .and_then(|s| s.get(range.clone()))
+                .unwrap_or(block);
+            let call_block = owner.as_deref().unwrap_or(executable);
             if f.language == "Erlang" {
                 erlang::scan(from, block, &global, &erlang_modules, emit);
             } else if let Some(imports) = &haskell_imports {
@@ -468,22 +496,23 @@ pub fn resolve_masked(
                 if let Some(go) = go {
                     go.scan(f, Some(from), block, range.start, emit);
                 } else if let Some(c) = c {
-                    c.scan(f, Some(from), block, &calls.children, emit);
+                    c.scan(f, Some(from), call_block, &calls.children, emit);
                 } else if scans(&f.language) {
-                    calls.scan_profile(
-                        extra.as_ref(),
-                        Some(from),
-                        &direct[range.clone()],
-                        range.start,
-                        emit,
-                    );
+                    // Module resolution masks consumed callees. Other languages
+                    // use their syntax exclusions and Python owner ranges.
+                    let direct_block = if f.module_sites.is_some() {
+                        &direct[range.clone()]
+                    } else {
+                        call_block
+                    };
+                    calls.scan_profile(extra.as_ref(), Some(from), direct_block, range.start, emit);
                 }
             }
             if inv.full {
                 if !is_type(from) && from.kind != "module" {
                     flows::scan(
                         from,
-                        block,
+                        executable,
                         |name| calls.scoped_use(Some(from), name).is_some(),
                         |name, offsets| {
                             if let Some(go) = go {
@@ -560,7 +589,7 @@ pub fn resolve_masked(
                     let block = if f.language == "Elixir" {
                         &direct[range.clone()]
                     } else {
-                        block
+                        call_block
                     };
                     let owners = vue.owners(from);
                     if owners.is_empty() {
@@ -739,14 +768,6 @@ impl Calls<'_> {
             .as_deref()
             .filter(|_| !names.is_empty())
             .and_then(|masked| julia::Scope::new(from, block, masked, &self.source.symbols));
-        let owner = from
-            .filter(|_| {
-                python.is_some() && names.keys().any(|name| self.bindings.contains_key(*name))
-            })
-            .and_then(|owner| python::owner_block(block, owner, &self.source.symbols));
-        let owned_calls = owner
-            .as_deref()
-            .map(|s| resolver::scan_names(s, false, false, true));
         let rust;
         if lang == "Rust" && block.contains("::") {
             rust = resolver::masked(block);
@@ -819,14 +840,7 @@ impl Calls<'_> {
                 .as_ref()
                 .filter(|_| self.bindings.contains_key(name))
                 .map(|scopes| scopes.targets(from, name));
-            // A shadowed Python binding must not fall through to an
-            // unrelated same-file class. Calls made only in a nested
-            // callable still follow the ordinary block-local name scan.
-            if targets.is_some_and(|targets| targets.is_empty())
-                && !owned_calls
-                    .as_ref()
-                    .is_some_and(|calls| !calls.contains_key(name))
-            {
+            if targets.is_some_and(|targets| targets.is_empty()) {
                 continue;
             }
             let sites = self.scoped_use(from, name);
@@ -887,12 +901,6 @@ impl Calls<'_> {
                     .filter(eligible)
                     .filter(|s| s.language == lang || (js(lang) && js(&s.language)));
                 if let Some(bound) = self.bindings.get(local_name) {
-                    if owned_calls
-                        .as_ref()
-                        .is_some_and(|calls| !calls.contains_key(local_name))
-                    {
-                        continue;
-                    }
                     let scoped;
                     let bound = if let Some(module) = module.filter(|_| bound.raw.len() > 1) {
                         scoped = imports::Binding::python(module, name);
@@ -1222,3 +1230,6 @@ import(unbound);
         assert_eq!(out, ["app.py:child"]);
     }
 }
+
+#[cfg(test)]
+mod non_calls;

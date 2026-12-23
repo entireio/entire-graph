@@ -168,10 +168,13 @@ impl Calls<'_> {
         for c in re!(r"\b([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)+)\s*\(").captures_iter(block) {
             let mut pieces = c.get(1).unwrap().as_str().split('.').map(str::trim);
             let alias = pieces.next().unwrap();
+            let name = pieces.next_back().unwrap();
+            if self.shadows_module(from, alias, name) {
+                continue;
+            }
             let Some(bound) = self.bindings.get(alias) else {
                 continue;
             };
-            let name = pieces.next_back().unwrap();
             if name == from.name
                 || self.bindings.contains_key(name)
                 || self.nested_declaration(from, name)
