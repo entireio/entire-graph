@@ -1,6 +1,5 @@
 . ./lib.ps1
-. "$PSScriptRoot/settings.psd1"
-Import-Module -Name "$PSScriptRoot\Jobs.psm1"
+Import-Module -Name "$PSScriptRoot\Jobs.psd1"
 filter Select-Ready { Get-State }
 function Invoke-Deploy {
     select-ready | Send-Job

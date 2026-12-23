@@ -28,6 +28,11 @@ Use Go 1.27.5 or newer with CGO, stable Rust and Cargo, Python 3.9 or
 newer, Git, and native C and C++ compilers. On Windows amd64 install
 MinGW and the `stable-x86_64-pc-windows-gnu` Rust toolchain. The build
 uses vendored grammars and the Tree-sitter module pinned in `go.mod`.
+Cargo also compiles the PowerShell parser and scanner from
+`tree-sitter-powershell` 0.25.9 (ABI 14). The release includes its
+[upstream license](../rust/graph-core/licenses/tree-sitter-powershell-0.25.9.LICENSE).
+`TestPowerShellEngineProfiles` checks PowerShell extraction in Rust and
+the Go fallback's exclusion of these files.
 
 ```sh
 mise run build

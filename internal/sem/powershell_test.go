@@ -49,9 +49,8 @@ func TestPowerShellEngineProfiles(t *testing.T) {
 						"CALLS Runner.Run Invoke-Deploy exact",
 						"CALLS Select-Ready Get-State import_resolved",
 						"CALLS deploy.ps1 Invoke-Deploy exact",
-						"IMPORTS deploy.ps1 Jobs.psm1 import_resolved",
+						"IMPORTS deploy.ps1 Jobs.psd1 import_resolved",
 						"IMPORTS deploy.ps1 lib.ps1 import_resolved",
-						"IMPORTS deploy.ps1 settings.psd1 import_resolved",
 					}
 				}
 				slices.Sort(got)
@@ -71,11 +70,49 @@ func TestPowerShellCachedCaller(t *testing.T) {
 	repo, cache := cacheTestRepo(t), t.TempDir()
 	write(t, repo, "lib.ps1", "function Get-State { return 1 }\n")
 	write(t, repo, "run.ps1", ". ./lib.ps1\nfunction Run { Get-State }\n")
+	write(t, repo, "broken.ps1", "function Bad {\n")
 	ancestorTestCommit(t, repo, "powershell")
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
 	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
 		t.Fatal(err)
 	}
 	write(t, repo, "lib.ps1", "function Get-State { return 2 }\n")
-	overlayCompare(t, repo, cache, opts, 1)
+	snap, _ := overlayCompare(t, repo, cache, opts, 1)
+	if failures := snap.Header.PartialFailures; len(failures) != 1 || failures[0].FilePath != "broken.ps1" || failures[0].Code != "E_PARSE_ERROR" {
+		t.Fatalf("expected a single cached diagnostic, got %v", failures)
+	}
+}
+
+func TestPowerShellChangedScript(t *testing.T) {
+	repo := cacheTestRepo(t)
+	write(t, repo, "deploy.ps1", "function Send-Job { return 1 }\n")
+	ancestorTestCommit(t, repo, "before")
+	base := rev(t, repo, "HEAD")
+	write(t, repo, "deploy.ps1", "function Send-Job { return 2 }\n")
+	ancestorTestCommit(t, repo, "after")
+	head := rev(t, repo, "HEAD")
+	for _, engine := range overlayEngines() {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			result, err := AnalyzeGitRange(t.Context(), repo, base, head, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unsupported := slices.ContainsFunc(result.Warnings, func(w ProviderWarning) bool {
+				return w.Code == "W_UNSUPPORTED_FILE" && w.FilePath == "deploy.ps1"
+			})
+			if engine == "go" {
+				if !unsupported || len(result.Files) != 0 {
+					t.Fatalf("Go must report unsupported script: %+v", result)
+				}
+				return
+			}
+			if unsupported || len(result.Files) != 1 || result.Files[0].Language != "PowerShell" ||
+				!slices.ContainsFunc(result.Files[0].Changes, func(c EntityChange) bool {
+					return c.Type == "body_changed" && c.Kind == "function" && c.Name == "Send-Job"
+				}) {
+				t.Fatalf("Rust must report the changed function: %+v", result)
+			}
+		})
+	}
 }

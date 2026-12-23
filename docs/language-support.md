@@ -89,13 +89,22 @@ do not count as calls.
 
 - PowerShell
 
-With the Rust engine selected, Graph also recognizes `.ps1`, `.psm1` and
-`.psd1` files. It indexes functions (including filters), classes, methods
-and enums. Fast and full profiles follow static dot-sourcing and
-`Import-Module` paths within the repository, including paths relative to
-`$PSScriptRoot`. Calls resolve case-insensitively to a unique local or
-imported function. Graph skips external cmdlets, dynamic invocations and
-ambiguous targets. It never runs PowerShell or loads installed modules.
+The default Go engine skips `.ps1`, `.psm1` and `.psd1` files. With the
+[Rust preview](rust-preview.md) installed, run
+`ENTIRE_GRAPH_ENGINE=rust entire graph capabilities --json` to check
+that the selected companion is executable and advertises PowerShell.
+
+The Rust engine indexes functions (including filters), classes, methods
+and enums. Fast and full profiles resolve static dot-sourcing and
+`Import-Module` within the repository, including `$PSScriptRoot` paths.
+For a manifest import, the import edge targets the `.psd1` file and calls
+target functions in its literal `RootModule` or a sibling `.psm1` of the
+same name when the key is absent. Static `Export-ModuleMember -Function`
+and `FunctionsToExport` lists restrict module imports. Dot-sourced scripts
+share their caller's scope. Lookup walks enclosing functions before file
+scope and compares command names case-insensitively. Graph skips external
+cmdlets, dynamic invocations and ambiguous targets. It never runs
+PowerShell or loads installed modules.
 
 ## Inventory-Only Languages
 

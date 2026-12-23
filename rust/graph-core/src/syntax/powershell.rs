@@ -2,6 +2,14 @@
 //! A filter is a pipeline function. Keep its keyword in the signature.
 use super::*;
 
+#[derive(Debug, Default)]
+pub(crate) struct Script {
+    pub commands: Vec<Command>,
+    pub root_module: Option<String>,
+    // None means default exports. An explicit empty list exports nothing.
+    pub exports: Option<regex::RegexSet>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Command {
     pub owner: Option<usize>,
@@ -16,7 +24,52 @@ pub(crate) enum Invocation {
     Call(String),
 }
 
-fn invocation(node: Node, src: &[u8]) -> Option<Invocation> {
+// Export-ModuleMember commands are additive. Keep only static names and
+// PowerShell wildcard patterns. Never interpret an expression as an export.
+fn add_exports(value: &str, patterns: &mut Vec<String>) {
+    let value = value.trim();
+    let value = value
+        .strip_prefix("@(")
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(value);
+    for item in value.split([',', '\n', ';']) {
+        let name = item.trim().trim_matches(['\'', '"']);
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_alphanumeric() || "_-.?*".contains(c))
+        {
+            continue;
+        }
+        let pattern = regex::escape(name).replace(r"\*", ".*").replace(r"\?", ".");
+        patterns.push(format!("(?i)^{pattern}$"));
+    }
+}
+
+fn manifest(body: Node, src: &[u8], script: &mut Script, exports: &mut Option<Vec<String>>) {
+    for entry in body
+        .children()
+        .into_iter()
+        .filter(|n| n.ty() == b"hash_entry")
+    {
+        let mut fields = entry
+            .children()
+            .into_iter()
+            .filter(|n| n.ty() != b"comment");
+        let (Some(key), Some(value)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        let key = String::from_utf8_lossy(key.text(src));
+        let value = String::from_utf8_lossy(value.text(src));
+        match key.trim_matches(['\'', '"']).to_ascii_lowercase().as_str() {
+            "rootmodule" | "moduletoprocess" => script.root_module = Some(value.into_owned()),
+            "functionstoexport" => add_exports(&value, exports.get_or_insert_with(Vec::new)),
+            _ => {}
+        }
+    }
+}
+
+fn invocation(node: Node, src: &[u8], exports: &mut Option<Vec<String>>) -> Option<Invocation> {
     let name = node.field(b"command_name")?;
     let text = std::str::from_utf8(name.text(src)).ok()?;
     if name.ty() == b"command_name_expr" {
@@ -26,34 +79,38 @@ fn invocation(node: Node, src: &[u8]) -> Option<Invocation> {
             .starts_with(b".")
             .then(|| Invocation::Source(text.into()));
     }
-    if !text.eq_ignore_ascii_case("Import-Module") {
+    let export = text.eq_ignore_ascii_case("Export-ModuleMember");
+    if !export && !text.eq_ignore_ascii_case("Import-Module") {
         return Some(Invocation::Call(text.to_lowercase()));
     }
-    let args = node.field(b"command_elements")?.children();
-    let mut args = args
+    if export {
+        exports.get_or_insert_with(Vec::new);
+    }
+    let mut args = node
+        .field(b"command_elements")?
+        .children()
         .into_iter()
-        .filter(|arg| arg.ty() != b"command_argument_sep");
-    while let Some(arg) = args.next() {
-        let token = std::str::from_utf8(arg.text(src)).ok()?;
-        if arg.ty() != b"command_parameter" {
-            return Some(Invocation::Module(token.into()));
+        .filter(|arg| !matches!(arg.ty(), b"command_argument_sep" | b"comment"))
+        .filter_map(|arg| std::str::from_utf8(arg.text(src)).ok());
+    let mut functions = true;
+    while let Some(token) = args.next() {
+        if export {
+            if token.starts_with('-') {
+                functions = token.eq_ignore_ascii_case("-Function");
+            } else if functions {
+                add_exports(token, exports.as_mut()?);
+            }
+            continue;
         }
-        if token.eq_ignore_ascii_case("-Name") {
-            return Some(Invocation::Module(
-                std::str::from_utf8(args.next()?.text(src)).ok()?.into(),
-            ));
-        }
-        if ![
-            "-Force",
-            "-Verbose",
-            "-Global",
-            "-PassThru",
-            "-DisableNameChecking",
-        ]
-        .iter()
-        .any(|flag| token.eq_ignore_ascii_case(flag))
-        {
-            return None;
+        match token.to_ascii_lowercase().as_str() {
+            "-name" => return Some(Invocation::Module(args.next()?.into())),
+            "-scope" | "-erroraction" | "-warningaction" | "-informationaction"
+            | "-minimumversion" | "-maximumversion" | "-requiredversion" => {
+                args.next()?;
+            }
+            "-force" | "-verbose" | "-global" | "-passthru" | "-disablenamechecking" => {}
+            other if other.starts_with('-') => return None,
+            _ => return Some(Invocation::Module(token.into())),
         }
     }
     None
@@ -62,6 +119,8 @@ fn invocation(node: Node, src: &[u8]) -> Option<Invocation> {
 pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     let mut parsed = Parsed::default();
     // 0.25.9 targets ABI 14, matching the shared, pinned native runtime.
+    // SAFETY: LANGUAGE wraps the statically linked grammar entry point.
+    // Parser::new checks its ABI through ts_parser_set_language.
     let grammar = unsafe { tree_sitter_powershell::LANGUAGE.into_raw()() };
     let mut parser = Parser::new(grammar.cast());
     // The grammar can split unquoted $PSScriptRoot paths into a variable
@@ -69,13 +128,26 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     // bare words without changing byte offsets. Extract text from src.
     static ROOT_PATH: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
         regex::bytes::Regex::new(concat!(
-            r"(?im)(?:^|[;{|])[ \t]*(?:\.|import-module(?:[ \t]+-[a-z]+)*)[ \t]+",
+            r"(?im)(?:^|[;{|])[ \t]*(?:\.|import-module(?:[ \t]+-?[a-z]+)*)[ \t]+",
             r"(\$(?:psscriptroot|\{psscriptroot\}))[/\\]"
         ))
         .unwrap()
     });
     let mut masked = std::borrow::Cow::Borrowed(src);
     for captures in ROOT_PATH.captures_iter(src) {
+        masked.to_mut()[captures.get(1).unwrap().range()].fill(b'_');
+    }
+    // The grammar also rejects comma-separated bare export names.
+    // Treat the list as one argument and split the original text above.
+    static BARE_EXPORTS: std::sync::LazyLock<regex::bytes::Regex> =
+        std::sync::LazyLock::new(|| {
+            regex::bytes::Regex::new(concat!(
+                r"(?im)(?:^|[;{|])[ \t]*export-modulemember[ \t]+(?:-function[ \t]+)?",
+                r"([a-z0-9_.?*-]+(?:[ \t]*,[ \t]*[a-z0-9_.?*-]+)+)"
+            ))
+            .unwrap()
+        });
+    for captures in BARE_EXPORTS.captures_iter(src) {
         masked.to_mut()[captures.get(1).unwrap().range()].fill(b'_');
     }
     let Some(tree) = parser.parse(&masked) else {
@@ -95,6 +167,9 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         ));
     }
     let mut declarations = Declarations::default();
+    let mut script = Script::default();
+    let mut exports = None;
+    let mut read_manifest = path.to_ascii_lowercase().ends_with(".psd1");
     let mut stack = vec![(root, 0, None)];
     while let Some((node, depth, mut owner)) = stack.pop() {
         if depth >= LIMIT {
@@ -121,9 +196,18 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 };
                 owner = Some(declarations.emit(node, kind, owner, name.text(src), flags));
             }
+        } else if read_manifest && node.ty() == b"hash_literal_body" && owner.is_none() {
+            // Nested metadata tables (e.g. PrivateData) are not module keys.
+            read_manifest = false;
+            manifest(node, src, &mut script, &mut exports);
         } else if node.ty() == b"command" {
-            if let Some(kind) = invocation(node, src) {
-                parsed.powershell.push(Command {
+            let kind = if owner.is_none() {
+                invocation(node, src, &mut exports)
+            } else {
+                invocation(node, src, &mut None)
+            };
+            if let Some(kind) = kind {
+                script.commands.push(Command {
                     owner,
                     line: unsafe { ts_node_start_point(node).row as usize + 1 },
                     kind,
@@ -132,6 +216,17 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         }
         stack.extend(children.into_iter().rev().map(|n| (n, depth + 1, owner)));
     }
+    script.exports = exports.map(|patterns| {
+        regex::RegexSet::new(patterns).unwrap_or_else(|error| {
+            parsed.failures.push(diagnostic(
+                path,
+                "E_PARSE_ERROR",
+                format!("PowerShell export patterns: {error}"),
+            ));
+            regex::RegexSet::empty()
+        })
+    });
+    parsed.powershell = Some(Box::new(script));
     if declarations.exceeded {
         parsed.failures.push(diagnostic(
             path,

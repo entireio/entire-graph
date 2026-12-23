@@ -159,9 +159,7 @@ pub(crate) fn run() -> io::Result<()> {
         f.skip = false;
         // The host caches declarations, but command nodes belong to the source view.
         if !syntax_only && f.language == "PowerShell" {
-            let parsed = crate::parse(f);
-            f.powershell = parsed.powershell.into_boxed_slice();
-            inv.failures.extend(parsed.failures);
+            f.powershell = crate::parse(f).powershell;
         }
         if f.language == "Vue" {
             let view = crate::fallback::vue::view(&f.content);

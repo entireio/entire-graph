@@ -65,11 +65,19 @@ impl<'a> Index<'a> {
         };
         let path = modules::clean(&directory(&from.path).to_lowercase(), &spec);
         if let Some(target) = self.paths.get(&path) {
+            if !module && path.ends_with(".psd1") {
+                return None;
+            }
             return *target;
         }
         if module {
             let name = spec.rsplit('/').next()?;
-            for candidate in [format!("{path}.psm1"), format!("{path}/{name}.psm1")] {
+            for candidate in [
+                format!("{path}.psd1"),
+                format!("{path}.psm1"),
+                format!("{path}/{name}.psd1"),
+                format!("{path}/{name}.psm1"),
+            ] {
                 if let Some(target) = self.paths.get(&candidate) {
                     return *target;
                 }
@@ -85,14 +93,32 @@ impl<'a> Index<'a> {
         None
     }
 
+    // Keep the IMPORTS endpoint on the specified manifest, but look for
+    // callable declarations in its implementation, relative to the manifest.
+    fn implementation(&self, target: &'a File) -> Option<&'a File> {
+        let path = target.path.to_lowercase();
+        if !path.ends_with(".psd1") {
+            return Some(target);
+        }
+        let root = match &target.powershell.as_ref()?.root_module {
+            Some(root) => modules::clean(directory(&path), &literal(root)?),
+            None => format!("{}.psm1", stem(&path)),
+        };
+        self.paths.get(&root).copied().flatten()
+    }
+
     pub(super) fn resolve(&self, file: &File, emit: &mut dyn FnMut(Relation)) {
+        let Some(script) = file.powershell.as_ref() else {
+            return;
+        };
         let mut imported = HashSet::new();
         let mut bindings = HashMap::<(Option<usize>, String), Option<&Symbol>>::new();
-        for cmd in &file.powershell {
+        for cmd in &script.commands {
             let Some(target) = self.target(file, &cmd.kind) else {
                 continue;
             };
-            if target.id == file.id || !imported.insert((cmd.owner, &target.path)) {
+            let module = matches!(cmd.kind, Invocation::Module(_));
+            if target.id == file.id || !imported.insert((cmd.owner, &target.path, module)) {
                 continue;
             }
             emit(Relation {
@@ -115,14 +141,31 @@ impl<'a> Index<'a> {
                 provenance: "EXTRACTED".into(),
                 ..Default::default()
             });
-            for s in target
+            let Some(source) = self.implementation(target) else {
+                continue;
+            };
+            for s in source
                 .symbols
                 .iter()
                 .filter(|s| s.kind == "function" && !s.local)
             {
+                // Dot-sourcing runs in the current scope. A module import
+                // must pass both script and manifest export restrictions.
+                if module
+                    && [target, source]
+                        .iter()
+                        .filter_map(|f| f.powershell.as_ref()?.exports.as_ref())
+                        .any(|exports| !exports.is_match(&s.name))
+                {
+                    continue;
+                }
                 bindings
                     .entry((cmd.owner, s.name.to_lowercase()))
-                    .and_modify(|v| *v = None)
+                    .and_modify(|v| {
+                        if v.is_some_and(|bound| bound.id != s.id) {
+                            *v = None
+                        }
+                    })
                     .or_insert(Some(s));
             }
         }
@@ -140,19 +183,37 @@ impl<'a> Index<'a> {
                 .and_modify(|v| *v = None)
                 .or_insert(Some(s));
         }
-        for cmd in &file.powershell {
+        for cmd in &script.commands {
             let Invocation::Call(name) = &cmd.kind else {
                 continue;
             };
-            let lookup = |owner| {
-                let key = (owner, name.clone());
-                locals.get(&key).or_else(|| bindings.get(&key))
+            // Stop at the nearest binding, even if ambiguous. A child
+            // inherits imports and functions from every enclosing scope.
+            let mut key = (cmd.owner, name.clone());
+            let target = loop {
+                if let Some(found) = locals.get(&key).or_else(|| bindings.get(&key)) {
+                    break *found;
+                }
+                let Some(i) = key.0 else { break None };
+                let Some(owner) = file.symbols.get(i) else {
+                    break None;
+                };
+                key.0 = ids
+                    .get(owner.container_id.as_str())
+                    .copied()
+                    .filter(|parent| *parent < i);
             };
-            let Some(Some(target)) = lookup(cmd.owner).or_else(|| lookup(None)) else {
-                continue;
-            };
+            let Some(target) = target else { continue };
             let local = target.file_path == file.path;
-            let from = cmd.owner.map_or(&file.id, |i| &file.symbols[i].id);
+            let from = match cmd.owner {
+                Some(i) => {
+                    let Some(symbol) = file.symbols.get(i) else {
+                        continue;
+                    };
+                    &symbol.id
+                }
+                None => &file.id,
+            };
             emit(Relation {
                 record_type: "relation",
                 from_id: from.clone(),
@@ -279,5 +340,140 @@ Start-Work
         let parsed = crate::syntax::powershell::parse("bad.ps1", b"function Bad {");
         assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
         assert_eq!(parsed.failures[0].file_path, "bad.ps1");
+    }
+
+    #[test]
+    fn enclosing_scopes_shadow_file_and_include_parent_imports() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                r#"
+function Helper {}
+function Outer {
+    function Helper {}
+    . ./lib.ps1
+    Import-Module -Scope Local ./Tools
+    function Inner { Helper; Invoke-Dot; Invoke-Module }
+    Inner
+}
+Invoke-Dot
+Invoke-Module
+"#,
+            ),
+            ("lib.ps1", "function Invoke-Dot {}"),
+            ("Tools/Tools.psm1", "function Invoke-Module {}"),
+        ]);
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| {
+                (
+                    r.from_id.rsplit(':').next().unwrap(),
+                    r.to_id.rsplit(':').next().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("Outer.Inner", "Outer.Helper"),
+                ("Outer.Inner", "Invoke-Dot"),
+                ("Outer.Inner", "Invoke-Module"),
+                ("Outer", "Outer.Inner"),
+            ]
+        );
+        assert!(edges
+            .iter()
+            .any(|r| r.kind == "IMPORTS" && r.to_id == "Tools/Tools.psm1"));
+    }
+
+    #[test]
+    fn imported_functions_must_be_exported_but_dot_sources_share_scope() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                "Import-Module -ErrorAction Stop ./tools.psm1\nHidden\nPublic\nGet-Item\n",
+            ),
+            ("dot.ps1", ". ./tools.psm1\nHidden\n"),
+            (
+                "tools.psm1",
+                r#"
+function Hidden {}; function Public {}; Export-ModuleMember -Function Public
+function Get-Item {}
+Export-ModuleMember -Function 'Get-*'
+"#,
+            ),
+        ]);
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| (r.from_id.as_str(), r.to_id.rsplit(':').next().unwrap()))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("main.ps1", "Public"),
+                ("main.ps1", "Get-Item"),
+                ("dot.ps1", "Hidden")
+            ]
+        );
+    }
+
+    #[test]
+    fn manifest_resolves_relative_root_and_intersects_exports() {
+        let edges = run(&[
+            ("main.ps1", r#"Import-Module ./Mod/Mod.psd1
+Public
+Hidden
+Internal
+"#),
+            ("Mod/Mod.psd1", r#"@{
+    RootModule = 'src/Commands.psm1'
+    FunctionsToExport = @('Public', 'Hidden')
+    PrivateData = @{ RootModule = 'Wrong.psm1' }
+}"#),
+            ("Mod/src/Commands.psm1", "function Hidden {}; function Public {}; function Internal {}\nExport-ModuleMember -Function 'Public', 'Internal'"),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        assert_eq!(edges[0].kind, "IMPORTS");
+        assert_eq!(edges[0].to_id, "Mod/Mod.psd1");
+        assert_eq!(edges[1].kind, "CALLS");
+        assert_eq!(
+            edges[1].to_id,
+            ":PowerShell:Mod/src/Commands.psm1:function:Public"
+        );
+    }
+
+    #[test]
+    fn manifest_data_is_never_dot_sourced_or_evaluated() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                ". ./Mod.psd1\nImport-Module ./Data.psd1\nHidden\n",
+            ),
+            ("Mod.psd1", "@{ RootModule = 'Data.psm1' }"),
+            ("Data.psd1", "@{ RootModule = $dynamic }"),
+            ("Data.psm1", "function Hidden {}"),
+        ]);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert_eq!(edges[0].to_id, "Data.psd1");
+    }
+
+    #[test]
+    fn sibling_implementation_and_static_export_list() {
+        let edges = run(&[
+            ("scripts/main.ps1", "Import-Module -Scope Local -ErrorAction Stop $PSScriptRoot/Tools.psd1\nFirst\nSecond\nHidden\n"),
+            ("scripts/Tools.psd1", "@{ ModuleVersion = '1.0' }"),
+            ("scripts/Tools.psm1", "function First {}; function Second {}; function Hidden {}\nExport-ModuleMember -Function First, Second\n"),
+        ]);
+        let targets: Vec<_> = edges.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(
+            targets,
+            [
+                "scripts/Tools.psd1",
+                ":PowerShell:scripts/Tools.psm1:function:First",
+                ":PowerShell:scripts/Tools.psm1:function:Second"
+            ]
+        );
     }
 }
