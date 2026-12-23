@@ -149,13 +149,19 @@ var languageMatrixLanguages = map[string]string{
 	"perl": "Perl", "php": "PHP", "powershell": "PowerShell", "protobuf": "Protocol Buffers", "python": "Python",
 	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "solidity": "Solidity", "sql": "SQL",
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
-	"zsh":   "Zsh",
+	"zsh": "Zsh", "verilog": "Verilog", "systemverilog": "SystemVerilog",
 	"blade": "Blade", "liquid": "Liquid", "razor": "Razor",
 }
 
 func engineLanguageMatrix() []languageFixture {
 	if RustEngineEnabled() {
 		return append(languageMatrix, languageFixture{
+			dir: "verilog", symbols: []string{"module:core", "module:top", "function:increment"},
+			relations: []string{"DEFINES", "CALLS", "CONSTRUCTS", "IMPORTS"},
+		}, languageFixture{
+			dir: "systemverilog", symbols: []string{"package:protocol", "task:send", "interface:bus", "class:Base", "class:Client", "function:encode", "task:drive"},
+			relations: []string{"DEFINES", "CONTAINS", "CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS"},
+		}, languageFixture{
 			dir: "blade", symbols: []string{"document:home", "document:card"}, relations: []string{"DEFINES", "CALLS"},
 		}, languageFixture{
 			dir: "liquid", symbols: []string{"document:home", "document:card"}, relations: []string{"DEFINES", "CALLS"},
@@ -383,7 +389,6 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 	} {
 		documented := documentedLanguages(t, tier.heading)
 		if capabilities.Engine != "rust" && tier.heading == "## Inventory-Only Languages" {
-			delete(documented, "Verilog")
 			documented["Arduino"] = true
 			documented["Metal"] = true
 			delete(documented, "Go Module") // Rust-only filename support.
@@ -391,6 +396,8 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		if !RustEngineEnabled() {
 			if tier.heading == "## Semantic Languages" {
 				delete(documented, "Markdown")
+				delete(documented, "Verilog")
+				delete(documented, "SystemVerilog")
 				delete(documented, "Apex")
 				delete(documented, "PowerShell")
 				delete(documented, "Razor")

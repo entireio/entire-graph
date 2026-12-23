@@ -3935,7 +3935,10 @@ var rustLanguageExtensions = map[string]languageSpec{
 	".cuh":       treeSitterLanguages[".cpp"],
 	".ino":       treeSitterLanguages[".cpp"],
 	".metal":     treeSitterLanguages[".cpp"],
-	".vh":        {language: "Verilog", inventoryOnly: true},
+	// .v starts as V. The Rust companion checks the source for HDL.
+	".vh":  {language: "Verilog"},
+	".sv":  {language: "SystemVerilog"},
+	".svh": {language: "SystemVerilog"},
 }
 
 func rustTemplateLanguage(language string) bool {

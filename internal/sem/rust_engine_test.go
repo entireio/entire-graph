@@ -73,8 +73,8 @@ func TestEngineDialectRouting(t *testing.T) {
 				t.Errorf("%s %s: routed to %q, expected %q and matching capabilities", engine, tc.ext, spec.language, want)
 			}
 		}
-		for lang, rustOnly := range map[string]bool{"Arduino": false, "Metal": false, "Verilog": true} {
-			if slices.Contains(caps.InventoryOnlyLanguages, lang) != (rustOnly == (engine != "go")) {
+		for _, lang := range []string{"Arduino", "Metal"} {
+			if slices.Contains(caps.InventoryOnlyLanguages, lang) != (engine == "go") {
 				t.Errorf("%s: unexpected inventory tier for %s", engine, lang)
 			}
 		}

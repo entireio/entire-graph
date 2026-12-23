@@ -14,12 +14,12 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 188 languages and filetypes, including
-44 semantic and 144 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+The default Rust engine supports 189 languages and filetypes, including
+46 semantic and 143 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
 Blade, Markdown, Razor and Solidity move to inventory-only coverage. Go lists
-Arduino and Metal separately and omits Apex, Go Module, Liquid, PowerShell
-and Verilog. This leaves 37 semantic and 148 inventory-only languages for
-the Go engine.
+Arduino and Metal separately and omits Apex, Go Module, Liquid, PowerShell,
+SystemVerilog and Verilog. This leaves 37 semantic and 148 inventory-only
+languages for the Go engine.
 
 ## Semantic Languages
 
@@ -62,7 +62,9 @@ the Go engine.
 - Scala
 - Solidity
 - Swift
+- SystemVerilog
 - TypeScript
+- Verilog
 - Vue
 - YAML
 - Zig
@@ -85,9 +87,7 @@ landing without the audited gap being retired.
 By default, Luau (`.luau`) uses the Lua grammar, ArkTS
 (`.ets`) uses TypeScript, and CUDA (`.cu`, `.cuh`), Arduino (`.ino`) and Metal
 (`.metal`) use C++. The full profile reports syntax the host grammar rejects
-as a partial failure and keeps recovered symbols. Rust inventories Verilog
-headers (`.vh`) and recognizes paired Verilog module or primitive declarations
-in `.v` files. Other `.v` files retain the V classification.
+as a partial failure and keeps recovered symbols.
 
 Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and
@@ -100,6 +100,25 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Template mentions can trigger a warning in `impact` and `neighbors`. They
 do not count as calls.
+
+## Verilog and SystemVerilog
+
+The default Rust engine advertises `optional_local_only_features.rust_verilog`
+in `capabilities --json` and includes both languages in its semantic tier and
+relation matrix. The legacy Go engine omits this flag and both languages.
+
+Files ending in `.sv` or `.svh` select SystemVerilog and `.vh` selects Verilog.
+The shared `.v` extension retains the V inventory unless the source contains
+HDL syntax such as a module header with a port list or semicolon. The legacy
+Go engine inventories `.v` files as V.
+
+The structural parser recognizes modules, interfaces, packages, classes,
+functions and tasks. `CONSTRUCTS` links a module to its instantiated module
+or interface. `IMPORTS` links includes to repository files and package imports
+to packages. `CALLS` covers functions and tasks, including package-qualified
+calls. `EXTENDS` links a class to its base. Resolution skips ambiguous targets.
+The parser checks declaration boundaries and delimiters without expanding
+macros, evaluating parameters or elaborating generate blocks.
 
 ## Apex
 
@@ -333,7 +352,6 @@ The Go engine uses these files only to resolve imports.
 - Thrift
 - Twig
 - V
-- Verilog
 - VCL
 - VHDL
 - Vala

@@ -72,7 +72,7 @@ impl<W: Write> Stream<W> {
             schema_version: "1.6",
             provider: "entire-graph",
             provider_version: "dev",
-            identity_revision: "26",
+            identity_revision: "28",
             repo_root: &inv.root,
             repo_key: &inv.key,
             commit: &inv.commit,
@@ -421,6 +421,8 @@ fn tier(l: &str) -> &'static str {
             | "TypeScript"
             | "C"
             | "C++"
+            | "Verilog"
+            | "SystemVerilog"
             | "YAML"
             | "Markdown"
             | "Rust"

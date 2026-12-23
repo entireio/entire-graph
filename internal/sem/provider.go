@@ -54,6 +54,11 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 28: Rust hardware declarations replace Verilog inventory
+	// records. The shared cache epoch matches the standalone writer.
+	// Values 20–27 identify other independently distributed parser changes,
+	// so reusing one would permit stale snapshots across builds.
+	//
 	// Revision 26: Rust Solidity declarations replace generic inventory symbols.
 	//
 	// Revision 24: Qualify Rust Perl subs by their package and Dart methods by their owner.
@@ -152,7 +157,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "26"
+	IdentityRevision     = "28"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -906,7 +911,7 @@ func Capabilities() CapabilityReport {
 	semanticLanguages := sortedSetKeys(semanticLanguageSet)
 	inventoryOnlyLanguages := sortedSetKeys(inventoryOnlyLanguageSet)
 
-	return CapabilityReport{
+	report := CapabilityReport{
 		Engine:                          selectedGraphEngine(),
 		SchemaVersion:                   SchemaVersion,
 		Provider:                        ProviderName,
@@ -951,6 +956,10 @@ func Capabilities() CapabilityReport {
 			"network_discovery": false,
 		},
 	}
+	if RustEngineEnabled() {
+		report.OptionalLocalOnlyFeatures["rust_verilog"] = true
+	}
+	return report
 }
 
 func sortedSetKeys(set map[string]struct{}) []string {
@@ -965,18 +974,24 @@ func sortedSetKeys(set map[string]struct{}) []string {
 // rustSemanticSupport lists languages that gain semantic extraction and
 // additional relations when the Rust engine is selected.
 var rustSemanticSupport = map[string][]string{
-	"Solidity": {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
+	"Verilog":       {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
+	"SystemVerilog": {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
+	"Solidity":      {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
 }
 
 func supportsSemanticExtraction(spec languageSpec) bool {
-	if _, ok := rustSemanticSupport[spec.language]; ok && RustEngineEnabled() {
+	return supportsSemanticExtractionForEngine(spec, RustEngineEnabled())
+}
+
+func supportsSemanticExtractionForEngine(spec languageSpec, rust bool) bool {
+	if _, ok := rustSemanticSupport[spec.language]; ok && rust {
 		return true
 	}
 	if spec.inventoryOnly {
 		return false
 	}
 	if spec.grammar != nil || spec.language == "Apex" || spec.language == "PowerShell" ||
-		rustTemplateLanguage(spec.language) || (spec.language == "Markdown" && RustEngineEnabled()) {
+		rustTemplateLanguage(spec.language) || (spec.language == "Markdown" && rust) {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -992,12 +1007,18 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 // tier reported per-repo matches `capabilities --json`, without duplicating
 // the semantic/inventory split.
 func languageTiers(languageSet map[string]struct{}) map[string]string {
+	return languageTiersForEngine(languageSet, RustEngineEnabled())
+}
+
+func languageTiersForEngine(languageSet map[string]struct{}, rust bool) map[string]string {
 	if len(languageSet) == 0 {
 		return nil
 	}
 	semantic := make(map[string]struct{})
-	for _, language := range Capabilities().SemanticLanguages {
-		semantic[language] = struct{}{}
+	for _, spec := range languageSpecsForEngine(rust) {
+		if supportsSemanticExtractionForEngine(spec, rust) {
+			semantic[spec.language] = struct{}{}
+		}
 	}
 	tiers := make(map[string]string, len(languageSet))
 	for language := range languageSet {
@@ -1061,6 +1082,10 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 }
 
 func supportedLanguageSpecs() map[string]languageSpec {
+	return languageSpecsForEngine(RustEngineEnabled())
+}
+
+func languageSpecsForEngine(rust bool) map[string]languageSpec {
 	specs := make(map[string]languageSpec, len(treeSitterLanguages)+len(inventoryLanguageExtensions))
 	for ext, spec := range treeSitterLanguages {
 		specs[ext] = spec
@@ -1068,7 +1093,7 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
-	if RustEngineEnabled() {
+	if rust {
 		for ext, spec := range rustLanguageExtensions {
 			specs[ext] = spec
 		}
@@ -2068,7 +2093,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	summary := SnapshotSummary{
 		RecordType:      "summary",
 		Languages:       sortedKeys(languageSet),
-		LanguageTiers:   languageTiers(languageSet),
+		LanguageTiers:   languageTiersForEngine(languageSet, engine != ""),
 		Warnings:        withWarningEffectScopes(warnings),
 		PartialFailures: withFailureEffectScopes(failures),
 		Stats: ProviderStats{

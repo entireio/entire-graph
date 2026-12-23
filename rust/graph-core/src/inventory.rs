@@ -271,14 +271,32 @@ fn failure(path: &str, code: &str, detail: String) -> Diagnostic {
 }
 
 // V and Verilog share .v and both can start with "module name". Look for
-// paired HDL declarations outside comments and literals before changing V.
-fn verilog_source(data: &[u8]) -> bool {
+// HDL headers and paired declarations outside comments and literals.
+pub(crate) fn verilog_source(data: &[u8]) -> bool {
     enum State {
         Search,
         Name,
         Header,
+        Import,
+        Package,
+        Colon,
+        Standalone,
+        PossibleVFunction(usize),
         Body,
     }
+
+    // Only plain "module name;" can introduce declarations in either
+    // language. Track V declaration shapes without looking through comments,
+    // strings or macro bodies for a matching delimiter.
+    enum VDecl {
+        Hdl,
+        Start,
+        Name(u8),
+        Delimiter(u8),
+        Generics(u8),
+        Found,
+    }
+    let mut v_decl = VDecl::Hdl;
 
     // Advance through each byte once. A quote inside an escaped run can
     // never restart a second scan of the remainder of that run.
@@ -324,10 +342,18 @@ fn verilog_source(data: &[u8]) -> bool {
 
         // A leading directive or in-module macro is a single token, not
         // the start of a quoted span ending at a later `endif.
-        let hdl = in_define || matches!(state, State::Body);
+        let hdl = in_define
+            || (!matches!(v_decl, VDecl::Found)
+                && matches!(
+                    state,
+                    State::Body | State::Standalone | State::PossibleVFunction(_)
+                ));
         if byte == b'`' && (line_start || hdl) && data.get(i).is_some_and(ident) {
             while data.get(i).is_some_and(ident) {
                 i += 1;
+            }
+            if !in_define && matches!(&data[start + 1..i], b"timescale" | b"include") {
+                return true;
             }
             // Macro bodies can contain nested macros and apostrophes,
             // but declarations there are not part of the source yet.
@@ -335,6 +361,7 @@ fn verilog_source(data: &[u8]) -> bool {
             line_start = false;
             continue;
         }
+        let declaration_start = can_end || (line_start && !matches!(v_decl, VDecl::Hdl));
         line_start = false;
         // Apostrophes in HDL denote numbers such as 1'b0 and 'hff.
         // Quoted V text is skipped before it can start a declaration.
@@ -384,15 +411,31 @@ fn verilog_source(data: &[u8]) -> bool {
         }
         match state {
             State::Search => {
+                v_decl = if token == b"module" {
+                    VDecl::Start
+                } else {
+                    VDecl::Hdl
+                };
                 terminator = match token {
-                    b"module" => b"endmodule",
+                    b"module" | b"macromodule" => b"endmodule",
+                    b"package" => b"endpackage",
+                    b"function" => b"endfunction",
+                    b"task" => b"endtask",
+                    b"class" => b"endclass",
+                    b"interface" => b"endinterface",
+                    b"fn" => return false,
                     b"primitive" => b"endprimitive",
                     _ => continue,
                 };
-                state = State::Name;
+                state = if matches!(terminator, b"endmodule" | b"endprimitive") {
+                    State::Name
+                } else {
+                    State::Standalone
+                };
             }
             State::Name => {
                 if matches!(token, b"automatic" | b"static") {
+                    v_decl = VDecl::Hdl;
                     continue;
                 }
                 state = if byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'\\') {
@@ -404,14 +447,76 @@ fn verilog_source(data: &[u8]) -> bool {
             State::Header => {
                 // V follows the module name with declarations like
                 // "fn endmodule()". HDL requires a header delimiter.
-                state = if matches!(token, b";" | b"(" | b"#") {
+                state = if token == b"import" {
+                    State::Import
+                } else if matches!(token, b";" | b"(" | b"#") {
                     State::Body
                 } else {
                     State::Search
                 };
                 can_end = token == b";";
+                if !can_end {
+                    v_decl = VDecl::Hdl;
+                }
             }
+            // SystemVerilog permits package imports before a module's
+            // port list. V imports have no double colon.
+            State::Import => state = State::Package,
+            State::Package if token == b":" => state = State::Colon,
+            State::Colon if token == b":" => return true,
+            State::Package | State::Colon => state = State::Search,
+            State::Standalone => {
+                if token == terminator {
+                    return true;
+                }
+            }
+            // After "module name;" both a V function and an HDL
+            // instantiation can start with "fn name(...)". Braces in
+            // port expressions are concatenations, not a function body.
+            State::PossibleVFunction(depth) => match token {
+                b"(" => state = State::PossibleVFunction(depth + 1),
+                b")" => state = State::PossibleVFunction(depth.saturating_sub(1)),
+                b"{" if depth == 0 => return false,
+                b";" | b"=" if depth == 0 => {
+                    state = State::Body;
+                    can_end = token == b";";
+                }
+                _ => {}
+            },
             State::Body => {
+                if declaration_start && token == b"pub" {
+                    can_end = true;
+                    continue;
+                }
+                if declaration_start && token == b"fn" {
+                    state = State::PossibleVFunction(0);
+                    continue;
+                }
+                // V types have capitalized names. Requiring a name and the
+                // right delimiter excludes HDL forms such as "struct packed
+                // {...}", "enum logic {...}", and "const int N = ...".
+                v_decl = match v_decl {
+                    VDecl::Hdl | VDecl::Found => v_decl,
+                    VDecl::Name(end)
+                        if byte.is_ascii_uppercase()
+                            || (end == b'=' && byte.is_ascii_lowercase()) =>
+                    {
+                        VDecl::Delimiter(end)
+                    }
+                    VDecl::Delimiter(end) if byte == end => VDecl::Found,
+                    VDecl::Delimiter(end) if byte == b'[' => VDecl::Generics(end),
+                    VDecl::Generics(end) if byte == b']' => VDecl::Delimiter(end),
+                    VDecl::Generics(_) if ident(&byte) || byte == b',' => v_decl,
+                    _ if declaration_start => match token {
+                        b"struct" | b"union" | b"interface" | b"enum" => VDecl::Name(b'{'),
+                        b"type" | b"const" => VDecl::Name(b'='),
+                        _ => VDecl::Start,
+                    },
+                    _ => VDecl::Start,
+                };
+                if matches!(token, b"endmodule" | b"endprimitive") && token != terminator {
+                    return false;
+                }
                 if can_end && token == terminator && !data[i..].trim_ascii_start().starts_with(b"(")
                 {
                     return true;
@@ -430,7 +535,9 @@ fn verilog_source(data: &[u8]) -> bool {
             }
         }
     }
-    false
+    // Keep unterminated modules for HDL diagnostics unless an ambiguous
+    // header was followed by a V declaration. A paired terminator wins above.
+    matches!(state, State::Body) && !matches!(v_decl, VDecl::Found)
 }
 
 pub(crate) fn classify_content<'a>(language: &'a str, data: &[u8]) -> &'a str {
@@ -981,6 +1088,46 @@ mod tests {
     }
 
     #[test]
+    fn verilog_ambiguous_module_preserves_v_declarations() {
+        for source in [
+            "module main;\nstruct User { name string }",
+            "module main;\npub struct /* comment */ Box[T] { value T }",
+            "module main;\nimport os\npub interface Reader { read() string }",
+            "module main;\n@[flag]\npub enum Color { red green }",
+            "module main; union Value { i int }",
+            "module main;\ntype UserId = int",
+            "module main;\npub const answer = 42",
+            "module main;\nconst text = '; endmodule'",
+            "module main;\nimport os\nfn main() { println(os.args) }",
+        ] {
+            let inv = fixture("example.v", source);
+            assert_eq!(inv.files[0].language, "V", "{source}");
+            assert!(inv.failures.is_empty(), "{source}: {:?}", inv.failures);
+            assert_eq!(inv.files[0].symbols[0].kind, "document", "{source}");
+        }
+
+        for source in [
+            "module chip;",
+            "module chip;\nwire w; // struct User { name string }",
+            r#"module chip; initial $display("struct User { name string }");"#,
+            "module chip; struct packed {logic a;} bus;",
+            "module chip; enum logic [1:0] {IDLE, RUN} state;",
+            "module chip; const int WIDTH = 4;",
+            "module chip; interface Link;",
+            "module chip; struct Child({a, b});",
+            "module chip; import types::*;",
+            "module chip;\n`define BODY struct User { name string }\n",
+        ] {
+            let inv = fixture("chip.v", source);
+            assert_eq!(inv.files[0].language, "Verilog", "{source}");
+            assert!(
+                inv.failures.iter().any(|f| f.code == "E_PARSE_ERROR"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn verilog_shares_extension_with_v() {
         for (path, source, expected) in [
             (
@@ -1049,6 +1196,17 @@ fn main() { println(`hello \` endmodule`) }"#,
             ),
             ("ident.v", "module main\nfn endmodule() {}", "V"),
             ("func.v", "module main;\nfn endmodule() {}", "V"),
+            ("simple-fn.v", "module main;\nfn main() { println('; endmodule') }", "V"),
+            ("public-fn.v", "module main;\npub fn run[T](x T) T { return x }", "V"),
+            ("method.v", "module main;\nfn (r Reader) read() string { return 'ok' }", "V"),
+            ("fn-child.v", "module Board; fn child(); endmodule module fn; endmodule", "Verilog"),
+            ("fn-ports.v", "module Board; fn /* gap */ #(.N(1)) child(.x({a,b})), peer(); endmodule", "Verilog"),
+            ("fn-concat.v", "module Board; fn child({a, b}); endmodule", "Verilog"),
+            ("enum.v", "module chip; enum State {Idle, Run} current; endmodule", "Verilog"),
+            ("fn-broken.v", "module Board; fn child();", "Verilog"),
+            ("identifier.v", "module main\nconst endtask = 1", "V"),
+            ("reserved.v", "module chip; wire fn; endmodule", "Verilog"),
+            ("broken.v", "module chip(input logic clk);", "Verilog"),
             ("variable.v", "module main\nconst endmodule = 1", "V"),
             ("literal.v", "module main\nfn f(){ println(`module fake; endmodule`) }", "V"),
             ("string.v", "module main\nfn f(){ println('primitive fake; endprimitive') }", "V"),

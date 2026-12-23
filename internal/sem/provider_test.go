@@ -21920,3 +21920,15 @@ let serialize (x: int) = x * 2
 		})
 	}
 }
+
+func TestLanguageTiersUseSnapshotEngine(t *testing.T) {
+	// The caller already selected Rust before the process setting changed.
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	languages := map[string]struct{}{"SystemVerilog": {}, "Solidity": {}, "Markdown": {}}
+	tiers := languageTiersForEngine(languages, true)
+	for language := range languages {
+		if tier := tiers[language]; tier != "semantic" {
+			t.Errorf("lost Rust tier for %s: %q", language, tier)
+		}
+	}
+}

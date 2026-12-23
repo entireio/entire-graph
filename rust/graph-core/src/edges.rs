@@ -36,6 +36,7 @@ mod sql_tables;
 mod swift_exposure;
 mod templates;
 mod type_imports;
+mod verilog;
 mod vue;
 
 fn resolved_call(
@@ -190,6 +191,7 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
     if inv.full {
         markdown::resolve(inv, emit);
@@ -393,7 +395,7 @@ pub fn resolve_masked(
         if index_file > 0 {
             pending.flush(index_file - 1, emit);
         }
-        if f.skip {
+        if f.skip || matches!(f.language.as_str(), "Verilog" | "SystemVerilog") {
             continue;
         }
         if f.language == "Apex" {

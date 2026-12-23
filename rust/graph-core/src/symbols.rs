@@ -129,8 +129,21 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             }
             id.shrink_to_fit();
         }
+        // HDL escaped identifiers can contain dots. Only declaration byte
+        // spans distinguish an opaque name from a nested declaration, even
+        // when the parent and child occupy a single line.
+        let hdl = matches!(lang.as_str(), "Verilog" | "SystemVerilog");
         let mut lexical = None;
-        if e.start_line > 0 && e.end_line >= e.start_line {
+        if hdl {
+            while open
+                .last()
+                .is_some_and(|&j| entities[j].source_end_byte < e.source_end_byte)
+            {
+                open.pop();
+            }
+            lexical = open.last().copied();
+            open.push(i);
+        } else if e.start_line > 0 && e.end_line >= e.start_line {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
                     || entities[j].end_line < e.end_line
@@ -170,6 +183,25 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             // Dots are literal in module paths and headings. Markdown
             // sections follow their lexical nesting.
             (lexical, e.name.as_str())
+        } else if hdl {
+            let owner = match parent(&e.name) {
+                // SystemVerilog permits definitions outside their class.
+                // Escaped identifiers may contain literal dots.
+                Some(p)
+                    if matches!(e.kind.as_str(), "function" | "task") && !e.name.contains('\\') =>
+                {
+                    names
+                        .get(p)
+                        .copied()
+                        .filter(|&j| entities[j].kind == "class")
+                        .or(lexical)
+                }
+                _ => lexical,
+            };
+            let name = owner
+                .and_then(|j| e.name.strip_prefix(&entities[j].name)?.strip_prefix('.'))
+                .unwrap_or(&e.name);
+            (owner, name)
         } else {
             let owner = match parent(&e.name) {
                 Some(p) => names.get(p).copied(),

@@ -16,6 +16,7 @@ mod hcl;
 mod js_parameters;
 mod parameters;
 mod reparse;
+pub(crate) mod verilog;
 mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};

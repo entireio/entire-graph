@@ -98,10 +98,9 @@ func TestReleaseIdentityDoesNotInstallCompanion(t *testing.T) {
 		t.Fatal("cache or status lookup tried to install the worker")
 		return "", nil
 	}
-	if !RustEngineEnabled() {
+	if !RustEngineEnabled() || len(Capabilities().RelationSupportByLanguage["Verilog"]) == 0 {
 		t.Fatal("bundled engine unavailable for file routing")
 	}
-	_ = Capabilities()
 	if got, err := cacheEngineDigest(); err != nil || !bytes.Equal(got, digest[:]) {
 		t.Fatalf("cache identity %x, %v", got, err)
 	}
