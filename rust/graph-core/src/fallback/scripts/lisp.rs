@@ -127,6 +127,25 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             .next()
             .unwrap()
             .to_ascii_lowercase();
+        // Descend into executable top-level wrappers in source order.
+        // The scan ignores closing tokens, so this needs no recursion.
+        // Never visit the situation list, test, bindings or quoted data.
+        match head.as_str() {
+            "progn" | "locally" => {
+                pos = i + 2;
+                continue;
+            }
+            "eval-when" | "when" | "unless" | "if" | "let" | "let*" | "macrolet"
+            | "symbol-macrolet" => {
+                let mut arg = i + 2;
+                while arg < pos - 1 && matches!(t[arg].text, "'" | "`" | "#") {
+                    arg += 1;
+                }
+                pos = t[arg].next;
+                continue;
+            }
+            _ => {}
+        }
         let mut n = i + 2;
         if t[n].text == "#" || t[n].text == "(" {
             n += 1

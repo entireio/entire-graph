@@ -17,9 +17,10 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
                 .map(str::trim)
                 .collect()
         };
-        let Some(&first) = cells.iter().find(|s| !s.is_empty()) else {
+        let Some(first_cell) = cells.iter().position(|s| !s.is_empty()) else {
             continue;
         };
+        let first = cells[first_cell];
         if first.starts_with('#') || first == "..." {
             continue;
         }
@@ -35,7 +36,7 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         }
         if section == "settings" {
             if first.eq_ignore_ascii_case("Resource") || first.eq_ignore_ascii_case("Library") {
-                if let Some(target) = cells.get(1).filter(|s| !s.is_empty()) {
+                if let Some(target) = cells.get(first_cell + 1).filter(|s| !s.is_empty()) {
                     let expanded = target.replace("${/}", "/");
                     let path = expanded.trim_start_matches("${CURDIR}/").to_owned();
                     if first.eq_ignore_ascii_case("Resource") {

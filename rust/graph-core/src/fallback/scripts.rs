@@ -549,6 +549,97 @@ mod tests {
     }
 
     #[test]
+    fn executable_lisp_wrappers_keep_package_and_setter_names() {
+        let source = "(in-package :home)
+            (eval-when (:load-toplevel :execute)
+                (progn (defun other:foo () nil)
+                    (when '(defun ignored () nil)
+                        (defclass c () ())
+                        (defmethod (setf other::size) (v x) (other:foo))
+                        (defun run () (other::foo)))
+                    '(defun fake () nil)))
+            (defun next () (run))";
+        let names = scan("a.lisp", "Common Lisp", source)
+            .defs
+            .into_iter()
+            .map(|d| d.name)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                "other.foo",
+                "home.c",
+                "other.setf size",
+                "home.run",
+                "home.next"
+            ]
+        );
+        assert_eq!(
+            edges("Common Lisp", &[("a.lisp", source)]),
+            [
+                ("other.setf size".into(), "CALLS".into(), "other.foo".into()),
+                ("home.run".into(), "CALLS".into(), "other.foo".into()),
+                ("home.next".into(), "CALLS".into(), "home.run".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn indented_robot_settings_use_the_cell_after_the_setting() {
+        let result = edges("Robot Framework", &[
+            ("suite.robot","*** Settings ***\n    Resource    a.resource\n\tLibrary\tTools\n| | Resource | b.resource |\n*** Test Cases ***\nRun\n    Check"),
+            ("a.resource","*** Keywords ***\nCheck\n    No Operation"),
+            ("b.resource","*** Keywords ***\nOther\n    No Operation"),
+        ]);
+        assert_eq!(
+            result,
+            [
+                ("suite.robot".into(), "IMPORTS".into(), "a.resource".into()),
+                (
+                    "suite.robot".into(),
+                    "IMPORTS".into(),
+                    "external:import:Tools".into()
+                ),
+                ("suite.robot".into(), "IMPORTS".into(), "b.resource".into()),
+                ("Run".into(), "CALLS".into(), "Check".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn angle_includes_and_annotated_inline_calls() {
+        let result = edges(
+            "DreamMaker",
+            &[
+                (
+                    "game/main.dm",
+                    "#include <code.dm>\n/mob/var/hp\n/proc/run()\n    helper()",
+                ),
+                ("game/code.dm", "/proc/helper()"),
+                ("game/unused.dm", "/proc/helper()"),
+            ],
+        );
+        assert_eq!(
+            result,
+            [
+                (
+                    "game/main.dm".into(),
+                    "IMPORTS".into(),
+                    "game/code.dm".into()
+                ),
+                ("run".into(), "CALLS".into(), "helper".into()),
+            ]
+        );
+        assert_eq!(
+            edges(
+                "GDScript",
+                &[("a.gd", "func f() -> int: return g()\nfunc g(): return 1")]
+            ),
+            [("a.f".into(), "CALLS".into(), "a.g".into())]
+        );
+    }
+
+    #[test]
     fn lisp_balances_lists_and_ignores_quoted_data() {
         let result=edges("Common Lisp",&[
             ("main.lisp","(defun run () '(helper) (quote (helper)) ; (helper)\n  \"(helper)\" #| (helper) |# (p::CALL 2))\n(defun helper () nil)"),
