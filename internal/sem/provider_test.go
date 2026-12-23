@@ -14597,7 +14597,11 @@ abstract mixin class BaseClient implements Client {
 	// Request must not be dropped by the JS-builtin ignore list in Dart, and the
 	// decoy Request in other_pkg/ must lose to the same-directory class.
 	r, ok := edges["CONSTRUCTS BaseClient._sendUnstreamed->Request"]
-	if !ok || r.Resolution != "package" {
+	wantResolution := "package"
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
+		wantResolution = "import_resolved"
+	}
+	if !ok || r.Resolution != wantResolution {
 		t.Fatalf("missing/weak _sendUnstreamed->Request construction: %#v", edges)
 	}
 	if !strings.Contains(r.ToID, "lib/src/request.dart") {
@@ -15596,7 +15600,7 @@ sub protocol {
 	calls := map[string]RelationRecord{}
 	for _, r := range snapshot.Relations {
 		if r.Type == "CALLS" {
-			calls[lastSegment(r.FromID)+"->"+lastSegment(r.ToID)] = r
+			calls[symbolsByID[r.FromID].Name+"->"+symbolsByID[r.ToID].Name] = r
 		}
 	}
 	for _, want := range []string{"url_for->stash", "url_for->to_route", "url_for->protocol"} {
@@ -18316,7 +18320,7 @@ sub send { return 2 }
 		symbolsByID[s.ID] = s
 	}
 	for _, r := range snapshot.Relations {
-		if r.Type != "CALLS" || lastSegment(r.FromID) != "run" {
+		if r.Type != "CALLS" || symbolsByID[r.FromID].Name != "run" {
 			continue
 		}
 		if to, ok := symbolsByID[r.ToID]; ok && to.Name == "send" {
@@ -18363,7 +18367,7 @@ sub build_widget { return Widget->new }
 		symbolsByID[s.ID] = s
 	}
 	for _, r := range snapshot.Relations {
-		if r.Type != "CALLS" || lastSegment(r.FromID) != "run" {
+		if r.Type != "CALLS" || symbolsByID[r.FromID].Name != "run" {
 			continue
 		}
 		if to, ok := symbolsByID[r.ToID]; ok && to.Name == "go" {
@@ -18410,7 +18414,7 @@ sub greet { return 2 }
 		symbolsByID[s.ID] = s
 	}
 	for _, r := range snapshot.Relations {
-		if r.Type != "CALLS" || lastSegment(r.FromID) != "run" {
+		if r.Type != "CALLS" || symbolsByID[r.FromID].Name != "run" {
 			continue
 		}
 		if to, ok := symbolsByID[r.ToID]; ok && to.Name == "greet" {
@@ -18466,7 +18470,7 @@ sub to_string { return 'path' }
 	}
 	sawClone := false
 	for _, r := range snapshot.Relations {
-		if r.Type != "CALLS" || lastSegment(r.FromID) != "build" {
+		if r.Type != "CALLS" || symbolsByID[r.FromID].Name != "build" {
 			continue
 		}
 		to, ok := symbolsByID[r.ToID]
@@ -18523,7 +18527,7 @@ sub name { return 'container' }
 		symbolsByID[s.ID] = s
 	}
 	for _, r := range snapshot.Relations {
-		if r.Type != "CALLS" || lastSegment(r.FromID) != "run" {
+		if r.Type != "CALLS" || symbolsByID[r.FromID].Name != "run" {
 			continue
 		}
 		if to, ok := symbolsByID[r.ToID]; ok && to.Name == "name" {
@@ -18585,7 +18589,7 @@ sub render {
 		symbolsByID[s.ID] = s
 	}
 	for _, r := range snapshot.Relations {
-		if r.Type != "CALLS" || lastSegment(r.FromID) != "run" {
+		if r.Type != "CALLS" || symbolsByID[r.FromID].Name != "run" {
 			continue
 		}
 		if to, ok := symbolsByID[r.ToID]; ok && to.Name == "render" {
@@ -18641,7 +18645,7 @@ sub path {
 		symbolsByID[s.ID] = s
 	}
 	for _, r := range snapshot.Relations {
-		if r.Type != "CALLS" || lastSegment(r.FromID) != "run" {
+		if r.Type != "CALLS" || symbolsByID[r.FromID].Name != "run" {
 			continue
 		}
 		if to, ok := symbolsByID[r.ToID]; ok && to.Name == "path" {

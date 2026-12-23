@@ -72,7 +72,7 @@ impl<W: Write> Stream<W> {
             schema_version: "1.6",
             provider: "entire-graph",
             provider_version: "dev",
-            identity_revision: "23",
+            identity_revision: "24",
             repo_root: &inv.root,
             repo_key: &inv.key,
             commit: &inv.commit,

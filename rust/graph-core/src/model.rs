@@ -72,6 +72,7 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     pub entities: Vec<Entity>,
     pub failures: Vec<Diagnostic>,
@@ -79,6 +80,8 @@ pub struct Parsed {
 }
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    #[serde(skip)]
+    pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub record_type: &'static str,
     pub id: String,
     pub path: String,
@@ -99,6 +102,8 @@ pub struct File {
     pub vue_setup: Option<std::ops::Range<usize>>,
     #[serde(skip)]
     pub skip: bool,
+    #[serde(skip)]
+    pub cached: bool,
     #[serde(skip)]
     pub symbols: Vec<Symbol>,
     #[serde(skip)]

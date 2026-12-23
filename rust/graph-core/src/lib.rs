@@ -59,6 +59,14 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
             tasks.push(scope.spawn(move || {
                 let mut warnings = Vec::new();
                 for f in files.iter_mut().filter(|f| !f.skip) {
+                    if f.cached {
+                        // Keep cached declarations. Recover only the call-site
+                        // information that is absent from private symbol rows.
+                        if !syntax_only {
+                            f.module_sites = syntax::module_sites::rebuild(f);
+                        }
+                        continue;
+                    }
                     let parsed = if full && matches!(f.language.as_str(), "C" | "C++") {
                         syntax::c_family::classify(f);
                         syntax::c_family::parse(f)
@@ -78,6 +86,7 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                     f.powershell = parsed.powershell;
                     f.failures.extend(parsed.failures);
                     if !syntax_only {
+                        f.module_sites = parsed.module_sites;
                         syntax::js_scopes::check_truncation(f);
                     }
                     warnings.extend(parsed.warnings);

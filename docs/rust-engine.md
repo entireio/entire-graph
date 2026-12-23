@@ -106,6 +106,11 @@ the companion with different bytes can cause a cold lookup. Rebuild the
 selected engine's committed index before using `store` or `context`.
 Switching back requires no deletion or migration.
 
+Record the selected engine alongside the identity revision when comparing
+snapshots from different builds. The revision is shared by both engines.
+For example, Rust qualifies a Perl subroutine as `Org::Tools.ping`, while
+the Go fallback retains `ping`. Rebuild references when switching engines.
+
 ## Release targets
 
 Native release archives contain both executables for Linux and macOS

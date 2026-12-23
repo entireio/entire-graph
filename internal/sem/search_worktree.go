@@ -105,7 +105,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 
 	check := blobComparison{ctx: ctx, root: root, blobs: blobs, remaining: maxVerificationBytes,
 		seen: make(map[string]os.FileInfo), buf: make([]byte, 64<<10), edited: make(map[string]string)}
-	var goFiles, rustFiles, cargoFiles []string
+	var goFiles, rustFiles, cargoFiles, dartFiles []string
 	for _, path := range paths {
 		if jsImporterExtension(filepath.Ext(path)) {
 			var source bytes.Buffer
@@ -126,6 +126,8 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 			goFiles = append(goFiles, path)
 		case ".rs":
 			rustFiles = append(rustFiles, path)
+		case ".dart":
+			dartFiles = append(dartFiles, path)
 		}
 	}
 	// A relative import or re-export can reach an excluded file. All listed
@@ -147,7 +149,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 		}
 	}
 	if !check.optional(".gitignore") || !check.optional(graphIgnoreFileName) ||
-		!check.manifests(goFiles, rustFiles, cargoFiles) {
+		!check.manifests(goFiles, rustFiles, cargoFiles, dartFiles) {
 		return nil
 	}
 
@@ -309,7 +311,7 @@ func (c *blobComparison) scriptInputs(path, source string) bool {
 	return true
 }
 
-func (c *blobComparison) manifests(goFiles, rustFiles, cargoFiles []string) bool {
+func (c *blobComparison) manifests(goFiles, rustFiles, cargoFiles, dartFiles []string) bool {
 	valid := true
 	read := func(path string) (string, bool) {
 		if !valid || c.ctx.Err() != nil {
@@ -328,7 +330,7 @@ func (c *blobComparison) manifests(goFiles, rustFiles, cargoFiles []string) bool
 	// The Rust import resolver probes crate roots even when excluded from
 	// the source list. Their pub use aliases can redirect an included call.
 	// Decline tracked exclusions and check missing paths again in stable.
-	err := visitManifestInputs(c.ctx, goFiles, rustFiles, cargoFiles, nil, read, func(path, data string) error {
+	err := visitManifestInputs(c.ctx, goFiles, rustFiles, cargoFiles, dartFiles, nil, read, func(path, data string) error {
 		if !valid || filepath.Base(path) != "Cargo.toml" || parseCargoPackageName(data) == "" {
 			return nil
 		}

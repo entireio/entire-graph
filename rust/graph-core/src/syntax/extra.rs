@@ -16,7 +16,7 @@ impl Node {
     pub(super) fn child(self, ty: &[u8]) -> Option<Node> {
         self.children().into_iter().find(|c| c.ty() == ty)
     }
-    fn sibling(self, next: bool) -> Option<Node> {
+    pub(super) fn sibling(self, next: bool) -> Option<Node> {
         let n = unsafe {
             if next {
                 ts_node_next_named_sibling(self)
@@ -26,7 +26,7 @@ impl Node {
         };
         (!n.id.is_null()).then_some(n)
     }
-    fn find(self, types: &[&[u8]]) -> Option<Node> {
+    pub(super) fn find(self, types: &[&[u8]]) -> Option<Node> {
         let mut stack = vec![(self, 0)];
         while let Some((n, depth)) = stack.pop() {
             if depth >= LIMIT {
@@ -363,16 +363,42 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
             Method
         }
         b"enum_constant" if lang == Language::Java && n.field(b"body").is_some() => Class,
-        b"method_signature" if lang == Language::Dart => {
-            if n.children().iter().any(|c| {
-                matches!(
-                    c.ty(),
-                    b"function_signature" | b"getter_signature" | b"setter_signature"
-                )
-            }) {
-                return None;
-            }
+        b"method_signature"
+            if lang == Language::Dart && n.child(b"operator_signature").is_some() =>
+        {
             Method
+        }
+        b"type_alias" if lang == Language::Dart => {
+            // Old-style typedefs put the return type before the alias.
+            let mut names = n
+                .children()
+                .into_iter()
+                .filter(|c| c.ty() == b"type_identifier");
+            let name = if n.child(b"formal_parameter_list").is_some() {
+                names.next_back()?
+            } else {
+                names.next()?
+            };
+            return Some((Type, name.text(src)));
+        }
+        b"extension_declaration" if lang == Language::Dart => {
+            return Some((Type, n.field(b"name")?.text(src)));
+        }
+        b"constructor_signature"
+        | b"constant_constructor_signature"
+        | b"factory_constructor_signature"
+        | b"redirecting_factory_constructor_signature"
+            if lang == Language::Dart =>
+        {
+            // Named constructors have a second identifier. A const
+            // constructor wraps both identifiers in a qualified node.
+            let head = n.child(b"qualified").unwrap_or(n);
+            let name = head
+                .children()
+                .into_iter()
+                .rev()
+                .find(|c| c.ty() == b"identifier")?;
+            return Some((Method, name.text(src)));
         }
         b"getter_signature" | b"setter_signature" if lang == Language::Dart => Method,
         b"function_signature" if lang == Language::Dart => Function,
@@ -434,15 +460,7 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         b"call" if lang == Language::Elixir => match n.child(b"identifier")?.text(src) {
             b"defmodule" => return Some((Module, n.find(&[b"alias"])?.text(src))),
             b"def" | b"defp" => {
-                let args = n.child(b"arguments")?;
-                let mut head = args
-                    .children()
-                    .into_iter()
-                    .find(|child| child.ty() != b"comment")?;
-                if head.ty() == b"binary_operator" && head.field(b"operator")?.text(src) == b"when"
-                {
-                    head = head.field(b"left")?;
-                }
+                let head = module_sites::elixir_head(n, src)?;
                 let name = match head.ty() {
                     b"identifier" => head,
                     b"call" => head.child(b"identifier")?,

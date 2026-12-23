@@ -315,6 +315,7 @@ pub fn resolve_masked(
                 }
                 (bindings, stores, tests)
             };
+        let direct = modules.module_calls(f, &global, &source, emit);
         let store = vue.bindings(f);
         if f.language == "F#" {
             fsharp.scan(f, &source, index_file, &mut pending, emit);
@@ -387,7 +388,7 @@ pub fn resolve_masked(
             .collect::<Vec<usize>>();
         let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
         let opens = (f.language == "OCaml").then(|| ocaml::opened(&source));
-        let mut top = source.as_bytes().to_vec();
+        let mut top = direct.as_bytes().to_vec();
         let route_source = masks.get(&f.path).map(|ranges| {
             let mut masked = top.clone();
             for &(a, b) in ranges {
@@ -417,7 +418,7 @@ pub fn resolve_masked(
             if f.language == "Go" && from.kind == "variable" {
                 continue;
             }
-            let range = if (js(&f.language) || f.language == "Julia"
+            let range = if (js(&f.language) || matches!(f.language.as_str(), "Julia" | "Dart")
                 // The Kotlin class header starts with the class name followed
                 // by '('. Do not read it as a call by its primary constructor.
                 || (f.language == "Kotlin" && from.kind == "method" && from.name == "constructor"))
@@ -469,7 +470,13 @@ pub fn resolve_masked(
                 } else if let Some(c) = c {
                     c.scan(f, Some(from), block, &calls.children, emit);
                 } else if scans(&f.language) {
-                    calls.scan_profile(extra.as_ref(), Some(from), block, range.start, emit);
+                    calls.scan_profile(
+                        extra.as_ref(),
+                        Some(from),
+                        &direct[range.clone()],
+                        range.start,
+                        emit,
+                    );
                 }
             }
             if inv.full {
@@ -548,6 +555,13 @@ pub fn resolve_masked(
                 if let Some(go) = go {
                     go.receivers(f, from, block, range.start, &bindings, emit);
                 } else if f.language == "C++" || c.is_none() && scans(&f.language) {
+                    // A scoped Elixir alias can also name an unrelated
+                    // module. Do not re-resolve a consumed call by spelling.
+                    let block = if f.language == "Elixir" {
+                        &direct[range.clone()]
+                    } else {
+                        block
+                    };
                     let owners = vue.owners(from);
                     if owners.is_empty() {
                         if f.language == "Vue" {

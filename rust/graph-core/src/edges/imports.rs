@@ -399,6 +399,14 @@ fn scan_with_options<'a>(
     }
     let lines = content.lines().take_while(|line| line.len() < 65536);
     match ext.as_str() {
+        _ if f.module_sites.is_some() => {
+            specs.extend(
+                f.module_sites
+                    .iter()
+                    .flat_map(|s| s.imports.iter())
+                    .map(|i| i.spec.clone()),
+            );
+        }
         "go" => {
             let mut in_block = false;
             for line in lines.map(str::trim) {
