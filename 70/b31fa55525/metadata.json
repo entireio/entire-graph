@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "70b31fa55525",
+  "strategy": "manual-commit",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/70/b31fa55525/0/metadata.json",
+      "transcript": "/70/b31fa55525/0/full.jsonl",
+      "compact_transcript": "/70/b31fa55525/0/transcript.jsonl",
+      "content_hash": "/70/b31fa55525/0/content_hash.txt",
+      "prompt": "/70/b31fa55525/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 64,
+    "cache_creation_tokens": 70364,
+    "cache_read_tokens": 1934149,
+    "output_tokens": 14519,
+    "api_call_count": 32
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "linked_commits": [
+    {
+      "sha": "5d247d952b5fec3cac063b71f0d7f60e4181386a",
+      "repo": "gh/entireio/entire-graph"
+    }
+  ],
+  "has_review": true
+}
