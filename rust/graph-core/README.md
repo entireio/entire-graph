@@ -33,5 +33,5 @@ The `parity` feature adds a test-only parser command.
 
 The private transports are versioned separately from the public NDJSON
 schema. Their implementations live in [provider.rs](src/provider.rs) and
-[raw.rs](src/raw.rs). The [benchmark](../../bench/rust-standalone/README.md)
-builds this same library and executable.
+[raw.rs](src/raw.rs). See the [Rust preview guide](../../docs/rust-preview.md)
+for building the CLI and checking both protocols against Go.

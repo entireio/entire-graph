@@ -17,14 +17,31 @@ On Windows amd64, use MinGW with the Rust
 `RUSTFLAGS=-C link-arg=-static` as in the preview workflow.
 
 ```sh
-mise run build:rust
-graph="$PWD/dist/rust-preview/bin/entire-graph"
-ENTIRE_GRAPH_ENGINE=rust "$graph" snapshot --repo . --profile full --format ndjson > /tmp/graph-rust.ndjson
-ENTIRE_GRAPH_ENGINE=go "$graph" snapshot --repo . --profile full --format ndjson > /tmp/graph-go.ndjson
-cmp /tmp/graph-go.ndjson /tmp/graph-rust.ndjson
+(
+  set -eu
+  unset ENTIRE_GRAPH_ENGINE ENTIRE_GRAPH_RUST_BINARY
+  mise run build:rust
+  graph="$PWD/dist/rust-preview/bin/entire-graph"
+  out=$(mktemp -d)
+  echo "Comparing snapshots in $out"
+  for profile in syntax-only fast full; do
+    for engine in go rust; do
+      ENTIRE_GRAPH_ENGINE="$engine" "$graph" snapshot --repo . --no-cache \
+        --no-network --profile "$profile" --format ndjson > "$out/$engine.ndjson"
+    done
+    cmp "$out/go.ndjson" "$out/rust.ndjson"
+  done
+  rm "$out/go.ndjson" "$out/rust.ndjson"
+  rmdir "$out"
+)
 ```
 
-The Python equivalent is `python3 scripts/rust-preview.py build`. The two
+The loop compares uncached snapshots of the committed tree byte for byte.
+Use the same checkout, file policies and profile for both engines. Compare
+working-tree changes separately with `--worktree`. Add a regression fixture
+for any difference in identifiers, record order, evidence or diagnostics.
+
+The Python build command is `python3 scripts/rust-preview.py build`. The two
 executables must stay together, named `entire-graph` and `standalone-graph`
 (with `.exe` on Windows). Run the pair directly and keep the normal plugin
 installed. A test harness can set `ENTIRE_GRAPH_RUST_BINARY` to an absolute
@@ -36,9 +53,12 @@ not search the current directory or PATH for this executable.
 Unset `ENTIRE_GRAPH_ENGINE` or set it to `go`. The normal engine works
 without the companion. An explicit Rust request fails on a missing or
 incompatible companion when analysis runs. Each engine has separate
-cache keys, including SQLite stores. Rebuild the selected engine's
-committed-tree index before using `store` or `context`. No cache deletion
-or migration is needed to switch back.
+cache keys, including SQLite stores. Rust keys include a digest of the
+companion executable, so replacing it with different bytes selects a new
+cache. Rebuild the selected engine's committed-tree index before using
+`store` or `context`. To check rollback, use one cache directory for Go,
+then Rust, then Go again. Verify cold indexing, warm queries and missing
+store repair. Switching back requires no cache deletion or migration.
 
 ## Validation and packaging
 
@@ -53,11 +73,13 @@ or migration is needed to switch back.
   release workflow only packages the Go executable.
 
 The Rust preview workflow runs the full integration suite on Linux amd64.
-It builds and smoke-tests native archives on Linux and macOS (amd64 and
-arm64) and Windows amd64 (GNU toolchain). Windows arm64 remains Go-only
-pending a compatible Rust and native grammar toolchain and native parity
-checks. CI failures block promotion. Before any default change, verify
-all release targets, compare complete outputs on representative large
+Every archive target also runs the provider and change parser parity
+tests against its native companion before packaging. These targets cover
+Linux and macOS (amd64 and arm64) and Windows amd64 (GNU toolchain).
+Windows arm64 remains Go-only pending a compatible Rust and native
+grammar toolchain and native parity checks. CI failures block promotion.
+Before any default change, verify all release targets, compare complete
+outputs on representative large
 repositories, review wall time, CPU and peak memory of **both processes**,
 and rehearse rollback with warm caches. Keep Go available until those
 checks pass and a default change is reviewed.
