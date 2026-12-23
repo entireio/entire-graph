@@ -395,6 +395,7 @@ fn valid_syntax_keeps_declarations() {
         ("SQL", "CREATE PROCEDURE [dbo].[GetOne] @Id INT AS BEGIN SET NOCOUNT ON; SELECT * FROM [dbo].[Foo] WHERE id = @Id; END;\nGO\n", &["dbo.GetOne"]),
         ("SQL", "CREATE PROC [dbo].[Rank] AS BEGIN SELECT 1; END\nGO", &["dbo.Rank"]),
         ("SQL", "CREATE PROC [dbo].[Read] AS SELECT 1\nGO\n", &["dbo.Read"]),
+        ("SQL", "CREATE PACKAGE BODY p AS FUNCTION f RETURN NUMBER IS BEGIN RETURN 1 + 2; END f; END p;", &["p","p.f"]),
         ("SQL", "CREATE OR REPLACE PACKAGE BODY util AS FUNCTION id(x VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN x; END id; END util;\n/", &["util","util.id"]),
         ("SQL", "CREATE VIEW v AS SELECT cardinality(ARRAY [foo]) FROM t;", &["v"]),
         ("SQL", "CREATE TABLE varchar2 (id INT);", &["varchar2"]),
@@ -454,6 +455,10 @@ fn valid_syntax_does_not_hide_invalid_neighbors() {
         (
             "SQL",
             "MERGE INTO dst USING src ON WHEN MATCHED THEN DELETE;",
+        ),
+        (
+            "SQL",
+            "CREATE PACKAGE BODY p AS FUNCTION f RETURN NUMBER IS BEGIN RETURN 1 +; END f; END p;",
         ),
         (
             "SQL",

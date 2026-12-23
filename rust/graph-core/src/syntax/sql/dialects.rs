@@ -157,6 +157,34 @@ fn procedure_end(
     None
 }
 
+// Validate each supported statement as an expression, without projecting
+// the package first. Literal contents and comments are already blanked so
+// embedded semicolons are not statement boundaries.
+fn valid_statements(body: &[u8]) -> bool {
+    let mut query = Vec::new();
+    for statement in body.split(|&b| b == b';').map(<[u8]>::trim_ascii) {
+        if statement.is_empty() || statement.eq_ignore_ascii_case(b"null") {
+            continue;
+        }
+        let expr = if statement
+            .get(..6)
+            .is_some_and(|keyword| keyword.eq_ignore_ascii_case(b"return"))
+            && statement.get(6).is_some_and(u8::is_ascii_whitespace)
+        {
+            statement[6..].trim_ascii()
+        } else {
+            statement
+        };
+        if expr.is_empty() {
+            return false;
+        }
+        query.extend_from_slice(b"SELECT (");
+        query.extend_from_slice(expr);
+        query.extend_from_slice(b");\n");
+    }
+    query.is_empty() || clean_tree(&query).is_some()
+}
+
 // The Oracle package grammar has no corresponding tree-sitter node. Only
 // project a complete package of named routine declarations or definitions.
 // Unrecognized statements keep the original parser diagnostic.
@@ -173,7 +201,7 @@ fn packages(src: &[u8], masked: &mut [u8], code: &[u8], result: &mut Vec<Entity>
             ^\s*((procedure|function)\s+(\w+)\s*
                 (?:\([\w\s,.$%]*\))?\s*(return\s+[\w.%]+)?\s*
                 (?:(?:is|as)\s+begin\s+
-                    (?:(?:return\s+[^;]+|null|[\w.]+\s*\([^;]*\))\s*;\s*)+
+                    ((?:(?:return\s+[^;]+|null|[\w.]+\s*\([^;]*\))\s*;\s*)+)
                     end(?:\s+(\w+))?\s*)?;)
         ",
         )
@@ -190,8 +218,10 @@ fn packages(src: &[u8], masked: &mut [u8], code: &[u8], result: &mut Vec<Entity>
         let mut routines = Vec::new();
         while let Some(r) = ROUTINE.captures(&code[pos..]) {
             if r[2].eq_ignore_ascii_case(b"function") != r.get(4).is_some()
-                || r.get(5)
+                || r.get(6)
                     .is_some_and(|m| !m.as_bytes().eq_ignore_ascii_case(&r[3]))
+                || r.get(5)
+                    .is_some_and(|body| !valid_statements(body.as_bytes()))
             {
                 break;
             }
