@@ -78,6 +78,20 @@ pub(crate) fn rebuild(f: &mut File) -> Option<Box<Sites>> {
     collect(unsafe { ts_tree_root_node(tree.0) }, &f.content, lang)
 }
 
+// Declaration names and callable arities must use the same function head.
+pub(super) fn elixir_head(call: Node, src: &[u8]) -> Option<Node> {
+    let head = call
+        .child(b"arguments")?
+        .children()
+        .into_iter()
+        .find(|child| child.ty() != b"comment")?;
+    if head.ty() == b"binary_operator" && head.field(b"operator")?.text(src) == b"when" {
+        head.field(b"left")
+    } else {
+        Some(head)
+    }
+}
+
 fn elixir_arity(call: Node) -> usize {
     call.child(b"arguments").map_or(0, |args| {
         args.children()
@@ -263,18 +277,9 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                             false,
                         );
                     }
-                } else if matches!(text(target), "def" | "defp") {
-                    if let Some(head) = n
-                        .child(b"arguments")
-                        .and_then(|args| args.children().first().copied())
-                    {
-                        let head = if head.ty() == b"binary_operator"
-                            && head.field(b"operator").is_some_and(|op| text(op) == "when")
-                        {
-                            head.field(b"left").unwrap_or(head)
-                        } else {
-                            head
-                        };
+                } else if text(target) == "def" {
+                    // Only public definitions can be called through the module.
+                    if let Some(head) = elixir_head(n, src.as_bytes()) {
                         let arity = elixir_arity(head);
                         // Only top-level default operators introduce extra callable
                         // arities. Nested expressions and guards are not parameters.

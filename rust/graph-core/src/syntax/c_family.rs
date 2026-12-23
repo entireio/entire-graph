@@ -398,13 +398,14 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     }
                 }
             }
-            b"class_specifier" | b"struct_specifier" | b"enum_specifier"
+            b"class_specifier" | b"struct_specifier" | b"enum_specifier" | b"union_specifier"
                 if n.ty() == b"class_specifier" || n.field(b"body").is_some() =>
             {
                 if n.field(b"name").is_some() {
                     let kind = match n.ty() {
                         b"class_specifier" => "class",
                         b"struct_specifier" => "struct",
+                        b"union_specifier" => "union",
                         _ => "enum",
                     };
                     // Specializations carry a template_type rather than a
@@ -553,6 +554,63 @@ fn supplement(src: &[u8], cpp: bool, out: &mut Vec<Entity>) {
         }
     }
 }
+
+// The grammar inserts a missing identifier for C padding and a missing
+// semicolon for standalone C++ macro invocations. Only accept those exact
+// leaves. A malformed width, argument list or unrelated error still fails.
+fn only_implicit_tokens(root: Node, src: &[u8], cpp: bool) -> bool {
+    let mut stack = vec![(root, 0)];
+    while let Some((node, depth)) = stack.pop() {
+        if depth >= LIMIT || node.ty() == b"ERROR" || unsafe { ts_node_is_missing(node) } {
+            return false;
+        }
+        let children = node.all_children();
+        let mut errors = children
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.has_error())
+            .peekable();
+        if errors.peek().is_none() {
+            return false;
+        }
+        for (i, &child) in errors {
+            if !unsafe { ts_node_is_missing(child) } {
+                stack.push((child, depth + 1));
+                continue;
+            }
+            if !cpp
+                && node.ty() == b"field_declaration"
+                && child.ty() == b"field_identifier"
+                && children[i + 1..]
+                    .iter()
+                    .find(|c| c.ty() != b"comment")
+                    .is_some_and(|c| c.ty() == b"bitfield_clause" && !c.has_error())
+            {
+                continue;
+            }
+            if cpp && depth == 1 && node.ty() == b"expression_statement" && child.ty() == b";" {
+                if let Some(id) = children
+                    .iter()
+                    .find(|c| c.ty() == b"call_expression")
+                    .and_then(|c| c.field(b"function"))
+                {
+                    let name = id.text(src);
+                    if id.ty() == b"identifier"
+                        && name.iter().any(u8::is_ascii_uppercase)
+                        && name
+                            .iter()
+                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_')
+                    {
+                        continue;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+    true
+}
+
 pub(crate) fn parse(file: &File) -> Parsed {
     let path = &file.path;
     let src = &file.content;
@@ -582,7 +640,7 @@ pub(crate) fn parse(file: &File) -> Parsed {
     let exceeded = walk(root, src, cpp, &mut parsed.entities);
     supplement(src, cpp, &mut parsed.entities);
     order::sort(&mut parsed.entities);
-    if root.has_error() {
+    if root.has_error() && !only_implicit_tokens(root, src, cpp) {
         let mut detail = syntax_errors(root, src, 0);
         if exceeded {
             detail.push_str(&format!("; AST nesting also exceeded the {LIMIT}-level walk limit, so declarations nested deeper than that were not extracted"));

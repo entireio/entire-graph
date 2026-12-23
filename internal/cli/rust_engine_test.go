@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
 )
 
 func engineFixtureRepo(t *testing.T) string {
@@ -71,6 +73,37 @@ func TestRustEngineRequiresCompanion(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRustEngineCLIDialects(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "typed.luau", "function keep() end\nlocal x: number = 42\n")
+	write(t, repo, "lib.metal", "void target() {}\nvoid caller() { target(); }\n")
+	write(t, repo, "chip.v", "module chip(input a); endmodule\n")
+	out, stderr, err := runEngineCommand(t, repo, "", []string{"snapshot", "--worktree", "--no-cache", "--profile", "full"})
+	if err != nil {
+		t.Fatalf("snapshot: %v, stderr = %s", err, stderr)
+	}
+	var summary sem.SnapshotSummary
+	var kept, verilog, call bool
+	for _, record := range decodeNativeSnapshotRecords(t, out) {
+		switch r := record.(type) {
+		case sem.FileRecord:
+			verilog = verilog || r.Path == "chip.v" && r.Language == "Verilog"
+		case sem.SymbolRecord:
+			kept = kept || r.FilePath == "typed.luau" && r.Name == "keep" && r.Language == "Lua"
+		case sem.RelationRecord:
+			call = call || r.Type == "CALLS" && r.Resolution == "exact" && strings.HasSuffix(r.ToID, ":C++:lib.metal:function:target")
+		case sem.SnapshotSummary:
+			summary = r
+		}
+	}
+	if !kept || !verilog || !call {
+		t.Fatalf("missing recovered Luau function, Verilog classification or Metal call in %s", out)
+	}
+	if f := summary.PartialFailures; len(f) != 1 || f[0].FilePath != "typed.luau" || f[0].Code != "E_PARSE_ERROR" {
+		t.Fatalf("unexpected dialect failures: %+v", f)
 	}
 }
 

@@ -48,6 +48,12 @@ def notices(packages):
         label = f"{package['name']} {package['version']} ({package['license']})"
         files = sorted(p for p in manifest.parent.iterdir()
                        if p.is_file() and p.name.lower().startswith(("license", "copying", "notice")))
+        # Some grammar crates omit their upstream license. Match a
+        # reviewed local copy by exact crate and version, never by SPDX alone.
+        if not files and package["license"] == "MIT":
+            license_path = MANIFEST.parent / "licenses" / f"{package['name']}-{package['version']}.LICENSE"
+            if license_path.is_file():
+                files = [license_path]
         if not files or not package["license"]:
             sys.exit(f"Review missing license information for {label}")
         parts.append(label)

@@ -38,6 +38,15 @@ impl Modules<'_> {
             }
             "Dart" if !spec.contains(':') => relative(spec),
             "Bash" => relative(spec).or_else(|| local(&clean("", spec))),
+            // Path literals keep their dots. Luau's file resolver also
+            // handles its extension precedence and directory initializers.
+            "Lua" if spec.starts_with("./") || spec.starts_with("../") => self
+                .local
+                .import(&f.path, spec)
+                .filter(|&i| self.inv.files[i].language == lang)
+                .or_else(|| relative(spec))
+                .or_else(|| relative(&format!("{spec}.lua")))
+                .or_else(|| relative(&format!("{spec}/init.lua"))),
             "Lua" => {
                 let path = spec.replace('.', "/");
                 for raw in [format!("{path}.lua"), format!("{path}/init.lua")] {
@@ -155,10 +164,8 @@ impl Modules<'_> {
                     } else {
                         name.to_owned()
                     };
-                    selected.extend(candidates.filter(|s| {
-                        s.qualified_name == expected && !s.signature.starts_with("defp ")
-                    }));
-                    if lang == "Elixir" && selected.len() > 1 {
+                    selected.extend(candidates.filter(|s| s.qualified_name == expected));
+                    if lang == "Elixir" && !selected.is_empty() {
                         let first = selected[0];
                         // Multiple clauses of one module/function/arity form
                         // a single callable. Use its first source declaration.
@@ -177,6 +184,7 @@ impl Modules<'_> {
                                         .zip(call.arity.as_ref())
                                         .is_some_and(|(range, arity)| range.contains(arity))
                                 });
+                                excluded = selected.is_empty();
                                 selected.sort_by_key(|s| s.source_start_byte);
                                 selected.truncate(1);
                             }
@@ -632,6 +640,43 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_relative_imports_and_calls_share_dialect_resolution() {
+        let lib = "function M.ping() end\nreturn M";
+        for full in [false, true] {
+            for (path, spec, target) in [
+                ("app/main.luau", "./api", "app/api.luau"),
+                ("app/main.luau", "../pkg", "pkg/init.luau"),
+                ("app/main.luau", "./api.lua", "app/api.lua"),
+                ("app/main.lua", "./api", "app/api.lua"),
+            ] {
+                let src = format!("local m = require('{spec}')\nfunction run() m.ping() end");
+                let (_, rows) = fixture(
+                    "Lua",
+                    full,
+                    &[
+                        (path, &src),
+                        ("api.lua", lib),
+                        ("app/api.lua", lib),
+                        ("app/api.luau", lib),
+                        ("pkg/init.luau", lib),
+                    ],
+                );
+                for (kind, expected) in [
+                    ("IMPORTS", format!("file:{target}")),
+                    ("CALLS", format!("local/test:Lua:{target}:function:M.ping")),
+                ] {
+                    let got = rows
+                        .iter()
+                        .filter(|e| e.kind == kind)
+                        .map(|e| &e.to_id)
+                        .collect::<Vec<_>>();
+                    assert_eq!(got, [&expected], "{path}: {spec}: {rows:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn lua_parenthesized_require_binds_a_literal_module() {
         for full in [false, true] {
             for (arg, resolves) in [
@@ -818,6 +863,49 @@ function ok() tools.ping() end
             panic!("no unique module should win")
         });
         assert_eq!(direct, source);
+    }
+
+    #[test]
+    fn elixir_commented_heads_preserve_visibility_and_arity() {
+        let client = r#"defmodule Client do
+  def run(), do: Lib.ping(1)
+  def zero(), do: Lib.ping()
+  def hidden(), do: Lib.secret(1)
+end
+"#;
+        let lib = r#"defmodule Lib do
+  def ping(), do: 0
+  def(
+    # Public guarded overload
+    ping(x) when is_integer(x),
+    do: x
+  )
+  defp(
+    # Private, despite the parenthesis
+    secret(x),
+    do: x
+  )
+end
+"#;
+        for full in [false, true] {
+            let (inv, rows) = fixture("Elixir", full, &[("client.ex", client), ("lib.ex", lib)]);
+            let targets = |name: &str| {
+                rows.iter()
+                    .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(name))
+                    .map(|r| &r.to_id)
+                    .collect::<Vec<_>>()
+            };
+            for (from, line) in [(":Client.run", 3), (":Client.zero", 2)] {
+                let to = inv.files[1]
+                    .symbols
+                    .iter()
+                    .find(|s| s.start_line == line)
+                    .unwrap();
+                assert_eq!(targets(from), [&to.id], "{rows:?}");
+            }
+            assert!(inv.files[1].symbols.iter().any(|s| s.name == "secret"));
+            assert!(targets(":Client.hidden").is_empty(), "{rows:?}");
+        }
     }
 
     #[test]

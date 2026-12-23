@@ -15,6 +15,7 @@ macro_rules! re {
         &*RE
     }};
 }
+mod apex;
 mod call_forms;
 mod dart;
 mod erlang;
@@ -25,9 +26,12 @@ mod full_calls;
 mod full_go;
 mod haskell;
 mod julia;
+mod markdown;
 mod ocaml;
+mod powershell;
 pub(crate) mod services;
 pub(crate) mod signature;
+mod sql_tables;
 mod swift_exposure;
 mod vue;
 
@@ -96,7 +100,7 @@ fn stem(path: &str) -> &str {
 // Match the host's jsImporterExtension, including uppercase extensions.
 fn js_importer(path: &str) -> bool {
     let ext = extension(path);
-    ["js", "jsx", "ts", "tsx", "vue"]
+    ["js", "jsx", "ts", "tsx", "ets", "vue"]
         .iter()
         .any(|s| ext.eq_ignore_ascii_case(s))
 }
@@ -163,6 +167,9 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    if inv.full {
+        markdown::resolve(inv, emit);
+    }
     let modules = modules::Modules::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
@@ -174,6 +181,14 @@ pub fn resolve_masked(
     });
     let c = inv.full.then(|| full_c::Index::new(inv));
     let mut failures = Vec::new();
+    if inv.full {
+        let tables = sql_tables::Tables::new(inv);
+        for f in inv.files.iter().filter(|f| !f.skip && f.language == "SQL") {
+            if let Err(failure) = tables.resolve(f, emit) {
+                failures.push(failure);
+            }
+        }
+    }
     use crate::syntax::js_scopes::Scan;
     // Reopened namespaces need a workspace-wide index before the first
     // file emits calls. Keep their imports until that file's turn so its
@@ -243,6 +258,8 @@ pub fn resolve_masked(
     }
 
     let extra = inv.full.then(|| full_calls::Index::new(inv, &vue));
+    let apex = apex::Index::new(inv);
+    let powershell = powershell::Index::new(inv);
     let fsharp = fsharp::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -276,6 +293,14 @@ pub fn resolve_masked(
             pending.flush(index_file - 1, emit);
         }
         if f.skip {
+            continue;
+        }
+        if f.language == "Apex" {
+            apex.resolve(f, emit);
+            continue;
+        }
+        if f.language == "PowerShell" {
+            powershell.resolve(f, emit);
             continue;
         }
         let source = String::from_utf8_lossy(&f.content);
@@ -342,7 +367,9 @@ pub fn resolve_masked(
             py: (f.language == "Python"
                 && (inv.full
                     || source.contains("import")
-                    || f.symbols.iter().any(|s| s.kind == "method")))
+                    || f.symbols
+                        .iter()
+                        .any(|s| matches!(s.kind.as_str(), "method" | "class"))))
             .then(|| crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)),
         };
         let mut renders = js_scans
@@ -386,13 +413,34 @@ pub fn resolve_masked(
             {
                 continue;
             }
-            let range = if (js(&f.language) || matches!(f.language.as_str(), "Julia" | "Dart"))
+            // Preserve package initializer calls and registration evidence
+            // on the file, including multi-name Go declarations.
+            if f.language == "Go" && from.kind == "variable" {
+                continue;
+            }
+            let range = if (js(&f.language) || matches!(f.language.as_str(), "Julia" | "Dart")
+                // The Kotlin class header starts with the class name followed
+                // by '('. Do not read it as a call by its primary constructor.
+                || (f.language == "Kotlin" && from.kind == "method" && from.name == "constructor"))
                 && from.source_start_byte < from.source_end_byte
                 && from.source_end_byte <= source.len()
             {
                 from.source_start_byte..from.source_end_byte
             } else {
-                let Some(&start) = offsets.get(from.relation_start().wrapping_sub(1)) else {
+                // Leave decorators visible to the file scan if syntax recovery
+                // could not build a separate class-body scan.
+                let first = if f.language == "Python"
+                    && from.kind == "class"
+                    && calls
+                        .py
+                        .as_ref()
+                        .is_some_and(|s| s.class_bodies.contains_key(&from.id))
+                {
+                    from.start_line
+                } else {
+                    from.relation_start()
+                };
+                let Some(&start) = offsets.get(first.wrapping_sub(1)) else {
                     continue;
                 };
                 let end = offsets.get(from.end_line).map_or(source.len(), |i| i - 1);
@@ -412,6 +460,10 @@ pub fn resolve_masked(
                 imports.scan(from, block, &global, emit);
             } else if let Some(opens) = &opens {
                 ocaml::scan(from, block, &global, opens, inv.full, emit);
+            } else if f.language == "Python" && from.kind == "class" {
+                if let Some(body) = calls.py.as_ref().and_then(|s| s.class_bodies.get(&from.id)) {
+                    calls.scan_profile(extra.as_ref(), Some(from), body, range.start, emit);
+                }
             } else if !is_type(from) {
                 if let Some(go) = go {
                     go.scan(f, Some(from), block, range.start, emit);
@@ -576,9 +628,9 @@ pub fn resolve_masked(
             });
             // Finish top-level calls (including Vue renders) before class edges.
             vue_renders.flush(emit);
-            if let Some(index) = &extra {
-                index.inheritance(&calls, emit);
-            }
+        }
+        if let Some(index) = &extra {
+            index.inheritance(&calls, emit);
         }
         if inv.full {
             if let Some(owner) = component {
@@ -615,6 +667,31 @@ struct Calls<'a> {
 }
 
 impl Calls<'_> {
+    // Keep fast and full direct calls on the same declaration target.
+    fn direct_candidate(&self, s: &Symbol) -> bool {
+        // C# constructor overloads share their class's name. A new
+        // expression targets the class, not one of these declarations.
+        if s.language == "C#" && s.kind == "method" {
+            return !s
+                .qualified_name
+                .rsplit_once('.')
+                .is_some_and(|(owner, name)| owner.rsplit('.').next() == Some(name));
+        }
+        // Anonymous mixin classes borrow their factory's name for
+        // type edges. A call invokes the enclosing factory itself.
+        if s.language == "TypeScript" && s.kind == "class" {
+            return !self.global.get(s.name.as_str()).is_some_and(|symbols| {
+                symbols.iter().any(|factory| {
+                    factory.kind == "function"
+                        && factory.file_path == s.file_path
+                        && factory.source_start_byte < s.source_start_byte
+                        && s.source_end_byte <= factory.source_end_byte
+                })
+            });
+        }
+        true
+    }
+
     fn scan(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
         let lang = self.source.language.as_str();
         let id = from.map_or(&self.source.id, |s| &s.id);
@@ -633,7 +710,8 @@ impl Calls<'_> {
                 | "Rust"
         );
         let eligible = |s: &&Symbol| {
-            (methods || s.kind != "method")
+            self.direct_candidate(s)
+                && (methods || s.kind != "method")
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
         };

@@ -76,6 +76,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 	if err != nil {
 		return nil
 	}
+	ignores.nested = vendor.byDir
 	headLedger := &repoIgnoreLedger{listingLimit: options.MaxFiles}
 	paths = filterIgnoredPaths(filterVendoredPaths(paths, vendor), ignores, headLedger)
 	if _, warnings := capSourceFiles(paths, options.MaxFiles); len(warnings) != 0 {
@@ -89,7 +90,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 		ledger := &repoIgnoreLedger{listingLimit: options.MaxFiles}
 		// A filesystem fallback cannot establish Git's complete include set.
 		gitListed := false
-		listed, warnings, mounts, err := worktreeSourceListingWithLister(ctx, abs, wt, len(options.IncludeFiles) > 0, ledger,
+		listed, warnings, mounts, err := worktreeSourceListingWithLister(ctx, abs, &wt, len(options.IncludeFiles) > 0, ledger,
 			func(ctx context.Context, repo string) ([]string, error) {
 				paths, err := gitutil.ListWorktreeFiles(ctx, repo)
 				gitListed = err == nil
@@ -143,7 +144,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 	// Policy files can themselves be ignored. Include nested rules that
 	// govern vendored-directory discovery even outside the filtered listing.
 	for path := range blobs {
-		if filepath.Base(path) == ".gitignore" && !check.optional(path) {
+		if (filepath.Base(path) == ".gitignore" || filepath.Base(path) == graphIgnoreFileName) && !check.optional(path) {
 			return nil
 		}
 	}

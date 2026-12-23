@@ -22,12 +22,35 @@ hard link support. For a read-only installation, unpack the full archive.
 After an upgrade, older digest-named copies can be removed when those
 versions are no longer running.
 
+## Rust declaration coverage
+
+Rust indexes Go package variables, Swift protocol requirements, Kotlin
+constructors and TypeScript mixin classes. The Go fallback retains its
+previous extraction. `TestRustMixedLanguageWorkerOrder` verifies these
+records in the Rust stream. The Kotlin
+fixture pins each engine’s complete output.
+
+The provider uses one identity revision for both engines. Revision 23
+invalidates existing snapshots and search caches so the Rust parser
+cannot reuse outdated symbol IDs. Revision numbers can skip values.
+The selected engine also forms part of the cache key.
+
+## Syntax recovery
+
+Rust accepts unnamed C bitfields, Kotlin one-line members and Dart extension
+types. The Go fallback can report syntax errors for these inputs.
+
 ## Build and verify
 
 Use Go 1.27.5 or newer with CGO, stable Rust and Cargo, Python 3.9 or
 newer, Git, and native C and C++ compilers. On Windows amd64 install
 MinGW and the `stable-x86_64-pc-windows-gnu` Rust toolchain. The build
 uses vendored grammars and the Tree-sitter module pinned in `go.mod`.
+Cargo also compiles the PowerShell parser and scanner from
+`tree-sitter-powershell` 0.25.9 (ABI 14). The release includes its
+[upstream license](../rust/graph-core/licenses/tree-sitter-powershell-0.25.9.LICENSE).
+`TestPowerShellEngineProfiles` checks PowerShell extraction in Rust and
+the Go fallback's exclusion of these files.
 
 ```sh
 mise run build

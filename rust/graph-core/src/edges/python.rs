@@ -73,7 +73,7 @@ impl Calls<'_> {
             let name = pieces.next_back().unwrap();
             if name == from.name
                 || self.bindings.contains_key(name)
-                || self.children.contains(&(from.id.as_str(), name))
+                || self.nested_declaration(from, name)
             {
                 continue;
             }
