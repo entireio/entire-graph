@@ -125,6 +125,10 @@ impl Worker {
 }
 struct Wrong {}
 impl Wrong { fn hit(&self){} }
+enum Shape { Circle { r: i32 } }
+impl Shape { fn hit(&self){} }
+struct Circle {}
+impl Circle { fn hit(&self){} }
 struct Job { worker: Worker }
 impl Job {
  fn inside(&self){ self.worker.hit(); }
@@ -132,6 +136,7 @@ impl Job {
  fn literal(&self){ Worker {}.hit(); }
  fn ctor(&self){ Worker::new().hit(); }
  fn local(&self){ let x = Worker::new(); x.hit(); }
+ fn variant_unknown(&self){ let x = Shape::Circle { r: 1 }; x.hit(); }
  fn shadow(&self){ let x = Worker::new(); let x = Wrong {}; x.hit(); }
  fn reverse(&self){ let x = Wrong {}; let x = Worker::new(); x.hit(); }
 }
@@ -692,5 +697,27 @@ function alias_unknown({other: client}){ client.hit(); }",
             ),
         ],
         &[("run", "Worker.hit")],
+    );
+}
+
+#[test]
+fn cpp_inner_local_only_shadows_the_reference_inside_its_block() {
+    check(
+        "C++",
+        &[(
+            "scope.cpp",
+            r#"
+class Worker { public: void hit(){} void done(){} };
+class Wrong { public: void hit(){} void done(){} };
+void run(Worker& item) { { Wrong item; item.hit(); } item.done(); }
+void second(Worker* item) { item->hit(); { Wrong item; item.done(); } }
+"#,
+        )],
+        &[
+            ("run", "Wrong.hit"),
+            ("run", "Worker.done"),
+            ("second", "Worker.hit"),
+            ("second", "Wrong.done"),
+        ],
     );
 }

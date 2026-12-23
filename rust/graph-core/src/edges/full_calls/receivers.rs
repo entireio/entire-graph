@@ -251,7 +251,7 @@ impl<'a> Calls<'a> {
             let raw=c.get(1).unwrap().as_str();
             let receiver=raw.strip_prefix('$').unwrap_or(raw);
             let method=c.get(2).unwrap().as_str();
-            if !receiver.is_empty() && seen.insert((receiver,method)) {
+            if !receiver.is_empty() && (vars.shadows.contains_key(receiver) || seen.insert((receiver,method))) {
                 calls.push(Site { receiver, method, arg_open: Some(c.get(0).unwrap().end()-1), resolved: false });
             }
         }
@@ -438,7 +438,17 @@ impl<'a> Calls<'a> {
                     0.9,
                     "method call on this/self resolved to the enclosing type",
                 )
-            } else if let Some((ty, source)) = variable(name) {
+            } else if let Some((ty, source)) =
+                vars.shadows
+                    .get(name)
+                    .and_then(|bindings| {
+                        bindings.iter().rev().find(|(range, _)| {
+                            call.arg_open.is_some_and(|pos| range.contains(&pos))
+                        })
+                    })
+                    .map(|(_, ty)| (ty.as_str(), Source::Local))
+                    .or_else(|| variable(name))
+            {
                 let Some(owner) = self.nearest(idx, ty, Some(call.method)) else {
                     continue;
                 };

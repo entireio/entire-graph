@@ -273,15 +273,21 @@ impl<'a> Calls<'a> {
                 // Process struct literals and factories together so a
                 // later shadowing declaration wins in either order.
                 for c in re!(
-                    r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*(?:\w+::)*?([A-Z]\w*)\s*(?:(::new)\s*\(|\{)"
+                    r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*((?:\w+::)*)([A-Z]\w*)\s*(?:(::new)\s*\(|\{)"
                 )
                 .captures_iter(block)
                 {
-                    if c.get(3).is_none() {
+                    if c.get(4).is_none() {
+                        // A qualified literal can be an enum variant.
+                        // Its last path component is not a type binding.
+                        if !c[2].is_empty() {
+                            vars.methods.remove(&c[1]);
+                            continue;
+                        }
                         vars.methods
-                            .insert(c[1].into(), (c[2].into(), Source::Local));
+                            .insert(c[1].into(), (c[3].into(), Source::Local));
                     } else if let Some(ty) = self
-                        .nearest(idx, &c[2], None)
+                        .nearest(idx, &c[3], None)
                         .and_then(|t| self.rust_new(idx, t))
                     {
                         vars.methods

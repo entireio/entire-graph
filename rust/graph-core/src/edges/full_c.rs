@@ -260,8 +260,18 @@ impl<'a> Index<'a> {
                 || block.as_bytes().iter().any(u8::is_ascii_uppercase)
                 || block.contains("new"));
         let stripped = fields.then(|| resolver::masked(block));
-        for name in resolver::scan_names(stripped.as_deref().unwrap_or(block), false, false, fields)
-            .into_keys()
+        // The direct scanner already excludes dot-qualified calls. Give
+        // C++ pointer selectors the same treatment so the unqualified
+        // fallback cannot emit a second, unrelated method for p->run().
+        let cpp =
+            (from.language == "C++" && block.contains("->")).then(|| block.replace("->", " ."));
+        for name in resolver::scan_names(
+            stripped.as_deref().or(cpp.as_deref()).unwrap_or(block),
+            false,
+            false,
+            fields,
+        )
+        .into_keys()
         {
             // A nested #define is a child even though it is not callable.
             // Neither its declaration nor its uses name a workspace function.
@@ -325,27 +335,69 @@ impl<'a> Index<'a> {
 // C++ default construction, direct initializers and pointer declarations put
 // the useful type on the left. The generic assignment scanner sees only the
 // right-hand side. Work on already-masked text so comments cannot add types.
-pub(super) fn cpp_locals(block: &str, methods: &mut super::full_calls::variables::Types) {
+pub(super) type Shadows = HashMap<String, Vec<(std::ops::Range<usize>, String)>>;
+
+pub(super) fn cpp_locals(
+    block: &str,
+    methods: &mut super::full_calls::variables::Types,
+) -> Shadows {
     use super::full_calls::variables::Source;
-    let statements = block.replace(';', ";\n");
+    let mut shadows = Shadows::new();
+    let mut scopes = Vec::<Vec<(&str, usize)>>::new();
+    let mut cursor = 0;
     let mut declared = HashMap::new();
-    for c in re!(r"(?m)(?:^|[;{}])[ \t]*(?:(?:const|constexpr|consteval|static|volatile|mutable|thread_local|inline|extern|register|struct|class|typename|unsigned|signed)[ \t]+)*(?:[A-Za-z_][A-Za-z_0-9]*[ \t]*::[ \t]*)*([A-Z][A-Za-z_0-9]*)(?:[ \t]*<[^<>;{}()]*>)?(?:[ \t]*[*&]+[ \t]*|[ \t]+)([A-Za-z_][A-Za-z_0-9]*)[ \t]*(?:;|\(|\{|=[^=])").captures_iter(&statements) {
+    let decl = re!(
+        r"(?m)(?:^|[;{}])[ \t]*(?:(?:const|constexpr|consteval|static|volatile|mutable|thread_local|inline|extern|register|struct|class|typename|unsigned|signed)[ \t]+)*(?:[A-Za-z_][A-Za-z_0-9]*[ \t]*::[ \t]*)*([A-Z][A-Za-z_0-9]*)(?:[ \t]*<[^<>;{}()]*>)?(?:[ \t]*[*&]+[ \t]*|[ \t]+)([A-Za-z_][A-Za-z_0-9]*)[ \t]*(?:;|\(|\{|=[^=])"
+    );
+    // Restart at the delimiter so consecutive declarations keep their
+    // original offsets in the same masked text used by the call scanner.
+    let mut start = 0;
+    let mut advance = |end: usize, scopes: &mut Vec<Vec<(&str, usize)>>, shadows: &mut Shadows| {
+        for (i, b) in block.as_bytes()[cursor..end].iter().enumerate() {
+            match b {
+                b'{' => scopes.push(Vec::new()),
+                b'}' => {
+                    for (name, index) in scopes.pop().unwrap_or_default() {
+                        shadows.get_mut(name).unwrap()[index].0.end = cursor + i;
+                    }
+                }
+                _ => {}
+            }
+        }
+        cursor = end;
+    };
+    while let Some(c) = decl.captures_at(block, start) {
+        start = c.get(0).unwrap().end() - 1;
         let ty = c.get(1).unwrap().as_str();
         let name = c.get(2).unwrap().as_str();
-        let keyword = |word:&str| matches!(word,"NULL"|"TRUE"|"FALSE"|"return");
-        if keyword(ty) || keyword(name) || matches!(methods.get(name),Some((_,Source::Parameter))) {
+        let keyword = |word: &str| matches!(word, "NULL" | "TRUE" | "FALSE" | "return");
+        if keyword(ty) || keyword(name) {
+            continue;
+        }
+        if matches!(methods.get(name), Some((_, Source::Parameter))) {
+            let pos = c.get(2).unwrap().start();
+            advance(pos, &mut scopes, &mut shadows);
+            let entries = shadows.entry(name.to_owned()).or_default();
+            if let Some(scope) = scopes.last_mut() {
+                scope.push((name, entries.len()));
+            }
+            entries.push((pos..block.len(), ty.to_owned()));
             continue;
         }
         let value = declared.entry(name).or_insert(Some(ty));
-        if *value!=Some(ty) {
-            *value=None;
+        if *value != Some(ty) {
+            *value = None;
         }
+    }
+    if !shadows.is_empty() {
+        advance(block.len(), &mut scopes, &mut shadows);
     }
     for (name, ty) in declared {
         if let Some(ty) = ty {
             methods.insert(name.into(), (ty.into(), Source::Local));
         }
     }
+    shadows
 }
 #[cfg(test)]
 mod tests {

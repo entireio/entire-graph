@@ -108,13 +108,14 @@ pub(in crate::edges) fn parameter_types(signature: &str, types: &mut Types) {
 pub(super) struct Variables {
     pub fields: Types,
     pub methods: Types,
+    pub shadows: super::super::full_c::Shadows,
 }
 impl Variables {
     pub(super) fn infer(index: &Index<'_>, from: &Symbol, block: &str) -> Self {
         let (fields, local) = field_types(from, block);
         let mut methods = fields.clone();
+        let mut shadows = HashMap::new();
         if from.language == "C++" {
-            super::super::full_c::cpp_locals(block, &mut methods);
             let args = strip_generics(&from.signature);
             for c in re!(
                 r"(?:\(|,)\s*(?:const\s+)?(?:\w+::)*([A-Za-z_]\w*)\s*(?:const\s*)?[*&]+\s*(\w+)\b"
@@ -123,6 +124,7 @@ impl Variables {
             {
                 methods.insert(c[2].into(), (c[1].into(), Source::Parameter));
             }
+            shadows = super::super::full_c::cpp_locals(block, &mut methods);
         }
         if from.language == "Objective-C" {
             for c in re!(r":\s*\(\s*([A-Z]\w*)\s*\*\s*\)\s*(\w+)").captures_iter(&from.signature) {
@@ -216,7 +218,11 @@ impl Variables {
                 }
             }
         }
-        Self { fields, methods }
+        Self {
+            fields,
+            methods,
+            shadows,
+        }
     }
 }
 
