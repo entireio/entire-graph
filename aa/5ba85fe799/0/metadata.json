@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b",
+  "checkpoint_id": "aa5ba85fe799",
+  "session_id": "01a2a111-5553-7ac2-8d9b-9d36dea59f5c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-23T05:09:05.493426Z",
+  "branch": "codex/3419-aliased-imports",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/rust-preview.md",
+    "internal/sem/rust_engine.go",
+    "internal/sem/rust_engine_test.go",
+    "rust/graph-core/Cargo.lock",
+    "rust/graph-core/Cargo.toml",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/full_calls/python_calls.rs",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/edges/js_maps.rs",
+    "rust/graph-core/src/edges/modules.rs",
+    "rust/graph-core/src/edges/python.rs",
+    "rust/graph-core/src/edges/python_modules.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs",
+    "rust/graph-core/src/syntax/python_scopes.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 5631,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 856591,
+    "output_tokens": 1734,
+    "api_call_count": 7,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 74,
+    "layers": {
+      "betterleaks": 17,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 57,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
