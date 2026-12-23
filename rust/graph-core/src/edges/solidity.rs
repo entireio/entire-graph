@@ -642,6 +642,103 @@ mod tests {
     }
 
     #[test]
+    fn function_pointers_shadow_bare_calls_only_in_their_scope() {
+        let rows = edges(vec![
+            source("Imported.sol", "function imported() pure {}"),
+            source(
+                "Calls.sol",
+                r#"
+                import "./Imported.sol";
+                function free() pure {}
+                function outside(function() internal free) { free(); }
+                contract Calls {
+                    function f() public {}
+                    function run(function() internal f, function() internal imported) internal {
+                        f();
+                        imported();
+                        free();
+                    }
+                    function qualified(function() internal f) internal {
+                        this.f();
+                    }
+                    function nested() internal {
+                        f();
+                        { function() internal f = free; f(); }
+                        f();
+                        imported();
+                    }
+                    function result() internal returns (function() internal f) {
+                        f = free;
+                        f();
+                    }
+                }
+                "#,
+            ),
+        ]);
+        assert_eq!(
+            rows,
+            [
+                "Calls.run CALLS free",
+                "Calls.qualified CALLS Calls.f",
+                "Calls.nested CALLS Calls.f",
+                "Calls.nested CALLS Calls.f",
+                "Calls.nested CALLS imported",
+            ]
+        );
+    }
+
+    #[test]
+    fn local_receiver_hides_import_namespace_until_block_exit() {
+        let rows = edges(vec![
+            source("Lib.sol", "library Util { function save() internal {} }"),
+            source(
+                "App.sol",
+                r#"
+                import "./Lib.sol" as Lib;
+                interface Service { function save() external; }
+                struct Wrapper { Service Util; }
+                function test(Wrapper memory wrapper) {
+                    { Wrapper memory Lib = wrapper; Lib.Util.save(); }
+                    Lib.Util.save();
+                }
+                "#,
+            ),
+        ]);
+        assert_eq!(rows, ["test CALLS Util.save"]);
+    }
+
+    #[test]
+    fn declaration_initializers_and_try_handlers_see_outer_bindings() {
+        let rows = edges(vec![source(
+            "Scopes.sol",
+            r#"
+            contract Scopes {
+                function f() internal returns (function() internal) {}
+                function get() external returns (function() external) {}
+                function init() internal {
+                    function() internal f = f();
+                    f();
+                }
+                function test() internal {
+                    try this.get() returns (function() external f) { f(); }
+                    catch { f(); }
+                    f();
+                }
+            }
+            "#,
+        )]);
+        assert_eq!(
+            rows,
+            [
+                "Scopes.init CALLS Scopes.f",
+                "Scopes.test CALLS Scopes.get",
+                "Scopes.test CALLS Scopes.f",
+                "Scopes.test CALLS Scopes.f",
+            ]
+        );
+    }
+
+    #[test]
     fn unmatched_members_shadow_free_functions_without_blocking_other_names() {
         let rows = edges(vec![
             source(

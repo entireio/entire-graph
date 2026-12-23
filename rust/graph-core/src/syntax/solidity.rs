@@ -181,22 +181,47 @@ fn callable(node: Node, src: &[u8], facts: &mut Facts) {
             .filter(|n| matches!(n.ty(), b"parameter" | b"event_parameter"))
             .count(),
     );
-    let mut locals: Vec<(String, String, usize)> = Vec::new();
+    // Every bare call now needs a binding lookup, even when it names a
+    // method. Restore previous bindings on scope exit without scanning all
+    // earlier locals at each call.
+    struct Binding<'a> {
+        end: usize,
+        id: &'a [u8],
+        previous: Option<&'a [u8]>,
+    }
+    let mut locals = HashMap::new();
+    let mut bindings = Vec::<Binding>::new();
     let mut pending = vec![(node, node.end())];
     while let Some((n, end)) = pending.pop() {
-        while locals.last().is_some_and(|l| l.2 <= n.start()) {
-            locals.pop();
+        while bindings.last().is_some_and(|b| b.end <= n.start()) {
+            let binding = bindings.pop().unwrap();
+            if let Some(ty) = binding.previous {
+                locals.insert(binding.id, ty);
+            } else {
+                locals.remove(binding.id);
+            }
         }
-        let children = n.children();
+        let mut children = n.children();
         let end = match n.ty() {
-            b"block_statement" | b"for_statement" | b"catch_clause" => n.end(),
+            b"block_statement" | b"for_statement" | b"catch_clause" | b"type_name" => n.end(),
+            // Success parameters cannot shadow names in catch handlers.
+            b"try_statement" => n.field(b"body").unwrap_or(n).end(),
+            // The new names are not in scope in their own initializer.
+            b"variable_declaration_statement" => {
+                if let Some(i) = children.iter().position(|c| c.ty() == b"expression") {
+                    children[..=i].rotate_right(1);
+                }
+                end
+            }
             _ => end,
         };
         pending.extend(children.iter().rev().map(|&c| (c, end)));
         let (name, kind) = match n.ty() {
             b"parameter" | b"variable_declaration" => {
                 if let (Some(id), Some(ty)) = (n.field(b"name"), n.field(b"type")) {
-                    locals.push((text(id, src), text(ty, src), end));
+                    let id = id.text(src);
+                    let previous = locals.insert(id, ty.text(src));
+                    bindings.push(Binding { end, id, previous });
                 }
                 continue;
             }
@@ -222,13 +247,18 @@ fn callable(node: Node, src: &[u8], facts: &mut Facts) {
                 else {
                     continue;
                 };
-                let local_type = name.rsplit_once('.').and_then(|(receiver, _)| {
-                    locals
-                        .iter()
-                        .rev()
-                        .find(|l| l.0 == receiver)
-                        .map(|l| l.1.clone())
-                });
+                let local_type = match name.split_once('.') {
+                    Some((receiver, rest)) => match locals.get(receiver.as_bytes()) {
+                        // A local cannot be an imported namespace.
+                        Some(_) if rest.contains('.') => continue,
+                        Some(ty) => Some(String::from_utf8_lossy(ty).into_owned()),
+                        None => None,
+                    },
+                    // Calling a local function pointer is dynamic. Never
+                    // resolve it as a method or a same-named free function.
+                    None if locals.contains_key(name.as_bytes()) => continue,
+                    None => None,
+                };
                 let args = argument_count(&children);
                 (name, Kind::Call { local_type, args })
             }
