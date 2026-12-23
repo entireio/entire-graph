@@ -318,7 +318,7 @@ fn type_parameter<'a>(
     f: &'a File,
     s: &Symbol,
     name: &str,
-    module: bool,
+    assigned: bool,
     state: &mut Generics<'a>,
 ) -> bool {
     if s.language != f.language {
@@ -356,7 +356,7 @@ fn type_parameter<'a>(
     } else {
         generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
     };
-    generics::binds(scopes, at, name, module)
+    generics::binds(scopes, at, name, assigned)
 }
 
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
@@ -472,8 +472,8 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     // `module.Name` beside it still names the imported type, and
                     // a TypeScript `typeof Name` reads the value of that name. A
                     // Python binding the scope walker found, such as a
-                    // function-local import, decides before a module TypeVar
-                    // but not before a PEP 695 parameter.
+                    // function-local import, decides before an enclosing
+                    // TypeVar assignment but not before a PEP 695 parameter.
                     let bound: Vec<_>;
                     if !test
                         && !apex

@@ -606,3 +606,30 @@ def free(x: T) -> T: ...
     want.dedup();
     assert_eq!(edges, want);
 }
+
+#[test]
+fn python_nearer_imports_beat_enclosing_type_var_assignments() {
+    let edges = type_edges(
+        "Python",
+        &[
+            ("models.py", "class T: pass\n"),
+            (
+                "box.py",
+                r#"from typing import TypeVar
+def outer():
+    T = TypeVar("T")
+    def middle():
+        from models import T
+        def inner(x: T) -> T: ...
+        def own[T](x: T) -> T: ...
+    def sibling(x: T) -> T: ...
+"#,
+            ),
+        ],
+    );
+    // `inner` sees middle's import; `sibling` sees outer's TypeVar and `own`
+    // its PEP 695 parameter.
+    let mut want = control("inner", "T", "T");
+    want.dedup();
+    assert_eq!(edges, want);
+}
