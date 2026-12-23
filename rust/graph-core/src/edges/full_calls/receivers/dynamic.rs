@@ -132,7 +132,7 @@ impl Calls<'_> {
                     (parent, 0.85, "PHP parent:: call resolved to the superclass")
                 }
                 _ => {
-                    let Some(ty) = self.nearest(idx, from, class, None) else {
+                    let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                         continue;
                     };
                     (

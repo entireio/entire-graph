@@ -493,6 +493,18 @@ impl<'a> Calls<'a> {
                     continue;
                 };
             let mut resolved = idx.lookup(container, call.method);
+            if from.language == "Java" {
+                let methods = self
+                    .named(call.method)
+                    .filter(|s| s.kind == "method" && s.container_id == container);
+                if methods.clone().nth(1).is_some() {
+                    if let Some(target) = call.overload(idx, from, &stripped, methods) {
+                        resolved = Some((target, false));
+                        reason = "receiver call overload resolved from nested argument return type";
+                        confidence = 0.8;
+                    }
+                }
+            }
             if resolved.is_some() && setters.contains(&(call.receiver, call.method)) {
                 let mut owner = container;
                 for depth in 0..32 {

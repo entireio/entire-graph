@@ -292,7 +292,7 @@ impl<'a> Index<'a> {
                     candidates.filter(|s| path(s) == Some(full.as_str())),
                 );
             }
-            if lang == "Java" && !spelling.contains('.') {
+            if matches!(lang, "Java" | "C#") && !spelling.contains('.') {
                 let enclosing = candidates
                     .clone()
                     .filter(|s| s.file_path == file.path)

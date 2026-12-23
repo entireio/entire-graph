@@ -605,3 +605,55 @@ fn computed_commonjs_require_can_return_a_class() {
     ]);
     targets(&edges, "run", "CALLS", "Item.ts:method:Item.load");
 }
+
+#[test]
+fn import_resolution_keeps_qualified_and_nested_owners() {
+    let edges=fixture(true,&[
+        ("Item.cs","C#","namespace Good { class Item { public void Ping() {} } }"),
+        ("Outer.cs","C#","using Good; class Outer { class Item { public void Ping(){} } void Run(Item x) { x.Ping(); } }"),
+    ]);
+    for kind in ["PARAM_TYPE", "CALLS"] {
+        targets(&edges, "Outer.Run", kind, "Outer.cs");
+    }
+    let edges = fixture(
+        true,
+        &[
+            (
+                "Bad.php",
+                "PHP",
+                "<?php\nnamespace Bad;\nclass Item { static function ping() {} }",
+            ),
+            (
+                "App.php",
+                "PHP",
+                r"<?php
+namespace Good;
+class Item { static function ping() {} }
+namespace App;
+use Bad\Item;
+function run() { \Good\Item::ping(); }",
+            ),
+        ],
+    );
+    targets(&edges, "run", "CALLS", "App.php");
+}
+
+#[test]
+fn imported_static_overload_uses_factory_return_type() {
+    let inv = inventory(true,&[
+        ("Events.java","Java","package good; class Events { static void send(String x) {} static void send(Item x) {} }"),
+        ("Demo.java","Java","package good; class Demo { Item build(){ return null; } void run(){ Events.send(build()); } }"),
+    ]);
+    let expected = inv.files[0]
+        .symbols
+        .iter()
+        .find(|s| s.name == "send" && s.signature.contains("Item"))
+        .unwrap();
+    let mut targets = HashSet::new();
+    super::super::resolve(&inv, &mut |r| {
+        if r.from_id.ends_with("Demo.run") && r.kind == "CALLS" && r.to_id.contains("Events.send") {
+            targets.insert(r.to_id);
+        }
+    });
+    assert_eq!(targets, HashSet::from([expected.id.clone()]));
+}
