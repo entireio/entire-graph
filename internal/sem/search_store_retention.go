@@ -150,6 +150,35 @@ func searchStoreSidecarName(name string) bool {
 	return ok && validSHA256Hex(key)
 }
 
+// storeTrimLikely is only a scheduling hint. Count filenames without
+// opening SQLite or taking a lock. The locked policy below independently
+// checks group membership, size and concurrent publications.
+func storeTrimLikely(directory *os.Root) bool {
+	remaining := resolveSearchStoreKeep()
+	if remaining <= 0 {
+		return false
+	}
+	dir, err := directory.Open(".")
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	for {
+		names, err := dir.Readdirnames(64)
+		for _, name := range names {
+			if searchStoreSidecarName(name) {
+				remaining--
+				if remaining == 0 {
+					return true
+				}
+			}
+		}
+		if err != nil {
+			return false
+		}
+	}
+}
+
 // Before paying for HEAD validation check whether a trim is possible.
 // If the entire group fits, hold the lock through the rename so a
 // concurrent publication cannot invalidate that decision. Otherwise

@@ -16,6 +16,8 @@ import (
 func TestIndexExtractionAcrossCommitsAndBranches(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(searchStoreEnv, "1")
+	// Exercise both the growing cache and a trim while the previous reader is open.
+	t.Setenv(searchStoreKeepEnv, "2")
 	repo, dir := cacheTestRepo(t), t.TempDir()
 	// Span several batches, including unchanged callers whose targets
 	// change when the symbol is renamed, deleted or reintroduced.

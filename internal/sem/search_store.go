@@ -125,7 +125,7 @@ CREATE VIEW brain_symbols_v1 AS SELECT id, kind, name, qualified_name, file_path
  coalesce(json_extract(record,'$.language'),'') language,
  coalesce(json_extract(record,'$.stable_id_version'),'') stable_id_version FROM symbols;
 CREATE VIEW brain_relations_v1 AS SELECT
- (relations.rowid >> 20) + coalesce((SELECT adjustment FROM relation_offsets
+ (relations.rowid >> 36) + coalesce((SELECT adjustment FROM relation_offsets
  WHERE boundary <= relations.rowid ORDER BY boundary DESC LIMIT 1), 0) id,
  from_id, to_id, type, confidence, reason,
  coalesce(json_extract(extra,'$.warning_codes'),'[]') warning_codes FROM relations;
@@ -973,6 +973,17 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	pub := cache.publication
 	directoryPath := filepath.Join(entry.root, filepath.Dir(entry.relative))
 	temporaryPath := filepath.Join(directoryPath, temporaryName)
+	// Prepare the Git metadata check concurrently with a probable delta.
+	// Only the preflight overlaps the write. Read HEAD itself at publication
+	// time, after the transaction and before taking the eviction lock.
+	var validation sync.WaitGroup
+	retentionCtx := ctx
+	if root := cache.Snapshot.Header.RepoRoot; root != "" && pub != nil && !pub.force && pub.marker != "" && storeTrimLikely(directory) {
+		validation.Go(func() {
+			retentionCtx, _ = newGitMetadataValidation(ctx, root)
+		})
+		defer validation.Wait()
+	}
 	stamp := stampSearchEntry(entry, entryDigest)
 	if err := pub.build(ctx, directory, temporary, temporaryName, temporaryPath, entryDigest, stamp, cache); err != nil {
 		return err
@@ -988,7 +999,11 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	// pass in another process can list, then remove, a name this rename has
 	// just replaced. Without the lock the store is still published; only the
 	// eviction is skipped (see search_store_retention.go).
-	retention, lock := lockStorePublication(ctx, directory, directoryPath, temporaryName, store, cache)
+	validation.Wait()
+	if pub == nil || pub.stats.Mode != "incremental" {
+		retentionCtx = ctx
+	}
+	retention, lock := lockStorePublication(retentionCtx, directory, directoryPath, temporaryName, store, cache)
 	defer lock.release()
 	if err := directory.Rename(temporaryName, filepath.Base(store.relative)); err != nil {
 		return err

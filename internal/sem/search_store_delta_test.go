@@ -160,7 +160,13 @@ func TestStoreRowsDuplicateRelations(t *testing.T) {
 		t.Fatal(err)
 	}
 	var previous []byte
-	for n := 0; n < 6; n++ {
+	prior := 0
+	// Repeated prepends followed by a single long run of insertions.
+	for step := range 33 {
+		n := step
+		if step == 32 {
+			n = 256
+		}
 		pub := &storePublication{marker: "test", old: previous}
 		if n != 0 {
 			pub.stats.Mode = "incremental"
@@ -188,7 +194,7 @@ func TestStoreRowsDuplicateRelations(t *testing.T) {
 		if err := tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
-		if n > 0 && (pub.stats.Written != 1 || pub.stats.Kept != n+1 || pub.stats.Deleted != 0) {
+		if n > 0 && (pub.stats.Written != n-prior || pub.stats.Kept != prior+2 || pub.stats.Deleted != 0) {
 			t.Fatalf("insert %d: %+v", n, pub.stats)
 		}
 		ids := publishedRows(t, db, "SELECT id FROM brain_relations_v1 ORDER BY id")
@@ -200,6 +206,7 @@ func TestStoreRowsDuplicateRelations(t *testing.T) {
 				t.Fatalf("non-dense IDs: %v", ids)
 			}
 		}
+		prior = n
 		previous = pub.next
 	}
 }

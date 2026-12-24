@@ -37,28 +37,33 @@ type storePublication struct {
 const (
 	maxStoreManifest = 64 << 20
 	storeRowSize     = 8 + sha256.Size
-	storeRowGap      = 1 << 20 // also used by brain_relations_v1
+	maxStoreRows     = (maxStoreManifest - 128) / storeRowSize
+	storeRowGap      = 1 << 36 // also used by brain_relations_v1
 )
 
 func newStorePublication(opts ProviderSnapshotOptions) *storePublication {
 	p := &storePublication{force: opts.ForceRebuild}
 	if e := opts.extraction; e != nil {
-		key := cacheDigest(sha256.Sum256([]byte(searchStoreVersion + "\x00" + e.entry.relative)))
+		variant := []byte(searchStoreVersion + "\x00" + e.entry.relative)
+		key := cacheDigest(sha256.Sum256(binary.LittleEndian.AppendUint64(variant, storeRowGap)))
 		p.marker = key.String() + ".store-base"
 	}
 	return p
 }
 
 func storeRecordCount(cache *cachedSearchSnapshot) int {
-	stats := cache.Snapshot.Header.Stats
-	return stats.Files + len(cache.Snapshot.Externals) + stats.Symbols + stats.Relations
+	s := &cache.Snapshot
+	if cache.indexSpool.active() {
+		return len(s.Files) + len(s.Externals) + s.Header.Stats.Symbols + s.Header.Stats.Relations
+	}
+	return len(s.Files) + len(s.Externals) + len(s.Symbols) + len(s.Relations)
 }
 
 func (p *storePublication) build(ctx context.Context, root *os.Root, temp *os.File, name, path, entryDigest string, stamp *searchStoreEntryStamp, cache *cachedSearchSnapshot) error {
 	if p != nil {
 		p.stats = IndexStoreStats{Mode: "full"}
 		count := storeRecordCount(cache)
-		if count > (maxStoreManifest-128)/storeRowSize || cache.indexSpool.active() {
+		if count > maxStoreRows || cache.indexSpool.active() {
 			p.marker = ""
 		}
 		if p.marker != "" {
@@ -226,6 +231,7 @@ type storeRows struct {
 	old           []byte
 	positions     map[[sha256.Size]byte]int
 	cursor        int
+	inserting     bool
 	last          int64
 	start         int
 	buf           []byte
@@ -337,11 +343,22 @@ func (r *storeRows) write(ctx context.Context, hash [sha256.Size]byte, values []
 		if !keep {
 			gap := int64(storeRowGap)
 			if r.cursor < len(r.old) {
-				next := int64(binary.LittleEndian.Uint64(r.old[r.cursor:]))
-				gap = max(1, (next-r.last)/2)
+				room := int64(binary.LittleEndian.Uint64(r.old[r.cursor:])) - r.last
+				switch {
+				case r.last == 0 && room > 1<<24:
+					// Leave room for thousands of later prepends.
+					gap = room - (1 << 24)
+				case r.inserting:
+					// Don't halve the gap for every row in a run. Leave
+					// enough positions for the largest possible batch.
+					gap = max(1, room/maxStoreRows)
+				default:
+					gap = max(1, room/2)
+				}
 			}
 			r.last += gap
 		}
+		r.inserting = !keep
 		p.next = binary.LittleEndian.AppendUint64(p.next, uint64(r.last))
 		p.next = append(p.next, hash[:]...)
 		if keep {
