@@ -1,0 +1,20 @@
+stats files=6 parsed=6 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages Python=semantic
+file "Company/Apps/Team/__init__.py" Python
+file "Company/Apps/Team/core.py" Python
+file "Company/Apps/Team/jobs/__init__.py" Python
+file "Company/Apps/Team/jobs/run.py" Python
+file "Company/Apps/__init__.py" Python
+file "Company/__init__.py" Python
+symbol Python:Company/Apps/Team/core.py:function:xyz 1-2 "def xyz()"
+symbol Python:Company/Apps/Team/jobs/run.py:function:go 4-5 "def go()"
+symbol Python:Company/Apps/Team/jobs/run.py:function:go2 7-8 "def go2()"
+CALLS Python:Company/Apps/Team/jobs/run.py:function:go2 -> Python:Company/Apps/Team/core.py:function:xyz import_resolved 0.86 module/symbol
+CALLS Python:Company/Apps/Team/jobs/run.py:function:go -> Python:Company/Apps/Team/core.py:function:xyz import_resolved 0.86 module/symbol
+DATA_FLOWS Python:Company/Apps/Team/core.py:function:xyz -> Python:Company/Apps/Team/jobs/run.py:function:go import_resolved 0.75 module/symbol
+DATA_FLOWS Python:Company/Apps/Team/core.py:function:xyz -> Python:Company/Apps/Team/jobs/run.py:function:go2 import_resolved 0.75 module/symbol
+DEFINES file:Company/Apps/Team/core.py -> Python:Company/Apps/Team/core.py:function:xyz exact 1 file/symbol
+DEFINES file:Company/Apps/Team/jobs/run.py -> Python:Company/Apps/Team/jobs/run.py:function:go exact 1 file/symbol
+DEFINES file:Company/Apps/Team/jobs/run.py -> Python:Company/Apps/Team/jobs/run.py:function:go2 exact 1 file/symbol
+IMPORTS file:Company/Apps/Team/jobs/run.py -> file:Company/Apps/Team/core.py import_resolved 0.95 module/file
+records sha256 a61df05d678a3c970a4a84e340607fef37aa1d88bf5cd51ac424caa56f19e5bd

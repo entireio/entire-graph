@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "widget.js" JavaScript
+symbol JavaScript:widget.js:function:track 1-1 "function track()"
+symbol JavaScript:widget.js:method:window.a2 3-3 "window.a2 = function () { return track(); };" qualified "window.a2"
+symbol JavaScript:widget.js:method:obj.a6 8-8 "obj.a6 = function () { return track(); };" qualified "obj.a6"
+CALLS JavaScript:widget.js:method:obj.a6 -> JavaScript:widget.js:function:track exact 0.92 file/symbol
+CALLS JavaScript:widget.js:method:window.a2 -> JavaScript:widget.js:function:track exact 0.92 file/symbol
+CALLS file:widget.js -> JavaScript:widget.js:function:track exact 0.8 file/symbol
+DATA_FLOWS JavaScript:widget.js:function:track -> JavaScript:widget.js:method:obj.a6 exact 0.75 file/symbol
+DATA_FLOWS JavaScript:widget.js:function:track -> JavaScript:widget.js:method:window.a2 exact 0.75 file/symbol
+DEFINES file:widget.js -> JavaScript:widget.js:function:track exact 1 file/symbol
+DEFINES file:widget.js -> JavaScript:widget.js:method:obj.a6 exact 1 file/symbol
+DEFINES file:widget.js -> JavaScript:widget.js:method:window.a2 exact 1 file/symbol
+records sha256 7273909fa25684a07f453ed2057ae18d97291845478d1829735b38312e200471

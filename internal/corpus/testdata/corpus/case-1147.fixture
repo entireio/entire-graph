@@ -1,0 +1,12 @@
+fixture-archive v1
+file "mod.ts" 20
+export class Foo {}
+
+file "t.ts" 190
+declare function f<T>(): T;
+export function before() {}
+const a = f<typeof import("./mod")>();
+const b = f<import("./mod").Foo>();
+export function after1() {}
+export class After2 { m() {} }
+

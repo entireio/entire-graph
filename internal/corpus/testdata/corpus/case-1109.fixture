@@ -1,0 +1,11 @@
+fixture-archive v1
+file "s.sql" 195
+CREATE TABLE users (id INT);
+CREATE TABLE stats (cnt INT);
+CREATE TRIGGER trg_after AFTER INSERT ON users
+FOR EACH ROW
+BEGIN
+  UPDATE stats SET cnt = cnt + 1;
+END;
+CREATE TABLE after_t (id INT);
+

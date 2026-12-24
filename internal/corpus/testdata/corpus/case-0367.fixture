@@ -1,0 +1,20 @@
+fixture-archive v1
+file "one.ex" 285
+defmodule ChatServer.Channels do
+  def create_channel(attrs) do
+    attrs
+  end
+end
+
+defmodule ChatServer.Api do
+  alias ChatServer.Channels
+
+  def full(attrs) do
+    ChatServer.Channels.create_channel(attrs)
+  end
+
+  def aliased(attrs) do
+    Channels.create_channel(attrs)
+  end
+end
+

@@ -1,0 +1,25 @@
+fixture-archive v1
+file "package.json" 31
+{"name":"root","private":true}
+
+file "packages/app/package.json" 83
+{"name":"@acme/app","version":"1.0.0","dependencies":{"@acme/core":"workspace:*"}}
+
+file "packages/app/src/local.ts" 46
+export function local(): number { return 2; }
+
+file "packages/app/src/main.ts" 141
+import { withCompilerApi } from "@acme/core";
+import { local } from "./local";
+export function run() { return withCompilerApi() + local(); }
+
+file "packages/core/package.json" 62
+{"name":"@acme/core","version":"1.0.0","main":"src/index.ts"}
+
+file "packages/core/src/index.ts" 56
+export function withCompilerApi(): number { return 1; }
+
+file "pnpm-workspace.yaml" 27
+packages:
+  - "packages/*"
+

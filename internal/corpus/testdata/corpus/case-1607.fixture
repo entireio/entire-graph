@@ -1,0 +1,17 @@
+fixture-archive v1
+file "other.py" 46
+def variables_manquantes():
+    return "free"
+
+file "svc.py" 96
+class SearchIndexService:
+    @classmethod
+    def variables_manquantes(cls):
+        return []
+
+file "use.py" 98
+from svc import SearchIndexService
+
+def a():
+    return SearchIndexService.variables_manquantes()
+

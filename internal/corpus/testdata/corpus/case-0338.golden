@@ -1,0 +1,14 @@
+stats files=3 parsed=3 symbols=2 relations=6 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "index.js" JavaScript
+file "thing.js" JavaScript
+file "use.js" JavaScript
+symbol JavaScript:thing.js:function:thing 1-1 "function thing()"
+symbol JavaScript:use.js:function:use 2-2 "function use()"
+CALLS JavaScript:use.js:function:use -> JavaScript:thing.js:function:thing import_resolved 0.86 module/symbol
+DATA_FLOWS JavaScript:thing.js:function:thing -> JavaScript:use.js:function:use import_resolved 0.75 module/symbol
+DEFINES file:thing.js -> JavaScript:thing.js:function:thing exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:use exact 1 file/symbol
+IMPORTS file:index.js -> file:thing.js import_resolved 0.95 module/file
+IMPORTS file:use.js -> file:index.js import_resolved 0.95 module/file
+records sha256 85844500202250bccd8d48347d5489bde898ebfb6b6851093bdebea601d55381

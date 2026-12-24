@@ -1,0 +1,37 @@
+stats files=3 parsed=3 symbols=11 relations=19 partial_failures=0 completeness=ok
+languages Python=semantic
+file "lib.py" Python
+file "m.py" Python
+file "x.py" Python
+external external:import:lib.imported import "lib.imported"
+symbol Python:lib.py:function:imported 1-2 "def imported()"
+symbol Python:m.py:function:handler 1-2 "def handler()"
+symbol Python:m.py:function:cb 4-5 "def cb()"
+symbol Python:m.py:function:use_lambda 7-8 "def use_lambda()"
+symbol Python:m.py:function:factory 10-11 "def factory(handler)"
+symbol Python:m.py:function:factory2 13-16 "def factory2(handler)"
+symbol Python:m.py:function:inner 14-15 "def inner()" in Python:m.py:function:factory2
+symbol Python:m.py:function:kw 18-19 "def kw(*, cb)"
+symbol Python:m.py:function:control 21-22 "def control()"
+symbol Python:x.py:function:outer 3-4 "def outer(imported)"
+symbol Python:x.py:function:ctl 6-7 "def ctl()"
+CALLS Python:m.py:function:control -> Python:m.py:function:handler exact 0.92 file/symbol
+CALLS Python:x.py:function:ctl -> Python:lib.py:function:imported import_resolved 0.86 module/symbol
+CONTAINS Python:m.py:function:factory2 -> Python:m.py:function:inner exact 1 file/symbol
+DATA_FLOWS Python:lib.py:function:imported -> Python:x.py:function:ctl import_resolved 0.75 module/symbol
+DATA_FLOWS Python:m.py:function:handler -> Python:m.py:function:control exact 0.75 file/symbol
+DATA_FLOWS Python:m.py:function:handler -> Python:m.py:function:factory2 exact 0.75 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:imported exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:cb exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:control exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:factory exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:factory2 exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:handler exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:inner exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:kw exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:use_lambda exact 1 file/symbol
+DEFINES file:x.py -> Python:x.py:function:ctl exact 1 file/symbol
+DEFINES file:x.py -> Python:x.py:function:outer exact 1 file/symbol
+IMPORTS file:x.py -> external:import:lib.imported name_only 0.8 external/external
+IMPORTS file:x.py -> file:lib.py import_resolved 0.88 module/file
+records sha256 b3d17d13e22460f305757442914a8a299bbc9e304e70d7e5cbe7d8649df79f15

@@ -1,0 +1,39 @@
+fixture-archive v1
+file "caller.py" 315
+from lib import other
+from external import actual as shadow
+from lib import helper as h2
+
+
+def use_shadow():
+    return shadow()
+
+
+def use_param(helper):
+    return helper()
+
+
+def use_local():
+    other = lambda: 5
+    return other()
+
+
+def bare_unimported():
+    return helper()
+
+
+def control():
+    return other()
+
+file "lib.py" 84
+def shadow():
+    return 1
+
+
+def helper():
+    return 2
+
+
+def other():
+    return 3
+

@@ -1,0 +1,30 @@
+stats files=1 parsed=1 symbols=5 relations=15 partial_failures=0 completeness=ok
+languages YAML=semantic
+file "k8s/deploy.yaml" YAML
+external external:config:kubernetes/apiVersion config "kubernetes/apiVersion"
+external external:config:kubernetes/deployment.web config "kubernetes/deployment.web"
+external external:config:kubernetes/image/nginx:1 config "kubernetes/image/nginx:1"
+external external:config:kubernetes/kind config "kubernetes/kind"
+external external:config:kubernetes/metadata config "kubernetes/metadata"
+external external:config:kubernetes/spec config "kubernetes/spec"
+symbol YAML:k8s/deploy.yaml:resource:Deployment.web 1-12 "kubernetes resource Deployment.web" qualified "Deployment.web"
+symbol YAML:k8s/deploy.yaml:section:apiVersion 1-1 "section apiVersion" in YAML:k8s/deploy.yaml:resource:Deployment.web
+symbol YAML:k8s/deploy.yaml:section:kind 2-2 "section kind" in YAML:k8s/deploy.yaml:resource:Deployment.web
+symbol YAML:k8s/deploy.yaml:section:metadata 3-4 "section metadata" in YAML:k8s/deploy.yaml:resource:Deployment.web
+symbol YAML:k8s/deploy.yaml:section:spec 5-12 "section spec" in YAML:k8s/deploy.yaml:resource:Deployment.web
+CONFIGURES YAML:k8s/deploy.yaml:resource:Deployment.web -> external:config:kubernetes/deployment.web pattern 0.9 external/config
+CONFIGURES YAML:k8s/deploy.yaml:resource:Deployment.web -> external:config:kubernetes/image/nginx:1 pattern 0.82 external/config
+CONFIGURES YAML:k8s/deploy.yaml:section:apiVersion -> external:config:kubernetes/apiVersion pattern 0.75 external/config
+CONFIGURES YAML:k8s/deploy.yaml:section:kind -> external:config:kubernetes/kind pattern 0.75 external/config
+CONFIGURES YAML:k8s/deploy.yaml:section:metadata -> external:config:kubernetes/metadata pattern 0.75 external/config
+CONFIGURES YAML:k8s/deploy.yaml:section:spec -> external:config:kubernetes/spec pattern 0.75 external/config
+CONTAINS YAML:k8s/deploy.yaml:resource:Deployment.web -> YAML:k8s/deploy.yaml:section:apiVersion exact 1 file/symbol
+CONTAINS YAML:k8s/deploy.yaml:resource:Deployment.web -> YAML:k8s/deploy.yaml:section:kind exact 1 file/symbol
+CONTAINS YAML:k8s/deploy.yaml:resource:Deployment.web -> YAML:k8s/deploy.yaml:section:metadata exact 1 file/symbol
+CONTAINS YAML:k8s/deploy.yaml:resource:Deployment.web -> YAML:k8s/deploy.yaml:section:spec exact 1 file/symbol
+DEFINES file:k8s/deploy.yaml -> YAML:k8s/deploy.yaml:resource:Deployment.web exact 1 file/symbol
+DEFINES file:k8s/deploy.yaml -> YAML:k8s/deploy.yaml:section:apiVersion exact 1 file/symbol
+DEFINES file:k8s/deploy.yaml -> YAML:k8s/deploy.yaml:section:kind exact 1 file/symbol
+DEFINES file:k8s/deploy.yaml -> YAML:k8s/deploy.yaml:section:metadata exact 1 file/symbol
+DEFINES file:k8s/deploy.yaml -> YAML:k8s/deploy.yaml:section:spec exact 1 file/symbol
+records sha256 a3c45a6795350500c8b0dd656cd80bb052ed8b01488e91e1d5bb05db1ff32f98

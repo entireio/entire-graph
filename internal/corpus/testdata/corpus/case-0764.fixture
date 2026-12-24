@@ -1,0 +1,28 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "p/p.go" 146
+package p
+
+type Thing struct{}
+
+type Alias = Thing
+
+type ID = string
+
+type Fn = func(int) int
+
+func (a Alias) M() {}
+
+func Use(a Alias, id ID) {}
+
+file "q/q.go" 61
+package q
+
+import "example.com/m/p"
+
+func Take(a p.Alias) {}
+

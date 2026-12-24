@@ -1,0 +1,23 @@
+stats files=5 parsed=5 symbols=6 relations=9 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic Python=semantic TypeScript=semantic
+file "backend/r.go" Go
+file "frontend/c.ts" TypeScript
+file "frontend/h.test.ts" TypeScript
+file "go.mod" Go Module
+file "py/v.py" Python
+symbol Go:backend/r.go:function:renderXLSX 3-7 "func renderXLSX()"
+symbol TypeScript:frontend/c.ts:function:caller 2-2 "function caller()"
+symbol TypeScript:frontend/h.test.ts:function:make 1-1 "function make(x: number)"
+symbol TypeScript:frontend/h.test.ts:function:render 2-2 "function render()"
+symbol Go Module:go.mod:module:x 1-1 "module x"
+symbol Python:py/v.py:function:view 1-2 "def view()"
+CALLS TypeScript:frontend/c.ts:function:caller -> TypeScript:frontend/h.test.ts:function:render import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:frontend/h.test.ts:function:render -> TypeScript:frontend/c.ts:function:caller import_resolved 0.75 module/symbol
+DEFINES file:backend/r.go -> Go:backend/r.go:function:renderXLSX exact 1 file/symbol
+DEFINES file:frontend/c.ts -> TypeScript:frontend/c.ts:function:caller exact 1 file/symbol
+DEFINES file:frontend/h.test.ts -> TypeScript:frontend/h.test.ts:function:make exact 1 file/symbol
+DEFINES file:frontend/h.test.ts -> TypeScript:frontend/h.test.ts:function:render exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:x exact 1 file/symbol
+DEFINES file:py/v.py -> Python:py/v.py:function:view exact 1 file/symbol
+IMPORTS file:frontend/c.ts -> file:frontend/h.test.ts import_resolved 0.95 module/file
+records sha256 6a450593077688e89ab751de646e039b72721138cfcfc5bd60ff17b287621fce

@@ -1,0 +1,17 @@
+fixture-archive v1
+file "ascii.py" 176
+class ToolHandler:
+    def init(self):
+        return 1
+
+    def process(self):
+        return self.init()
+
+
+def strasse():
+    return 1
+
+
+def STRASSE2():
+    return strasse()
+

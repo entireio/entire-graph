@@ -1,0 +1,18 @@
+fixture-archive v1
+file "ItemModel.swift" 152
+final class ItemModel {
+    private let store: Store
+    init(store: Store) { self.store = store }
+    func load() -> [Item] { return store.fetch() }
+}
+
+file "RemoteStore.swift" 119
+struct RemoteStore: Store {
+    func fetch() -> [Item] { return decode() }
+    func decode() -> [Item] { return [] }
+}
+
+file "Store.swift" 57
+struct Item {}
+protocol Store { func fetch() -> [Item] }
+

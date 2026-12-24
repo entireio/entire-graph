@@ -1,0 +1,15 @@
+fixture-archive v1
+file "bindings.ts" 161
+export class Bindings {
+  private m: Record<string, number> = {};
+  set(k: string, v: number) { this.m[k] = v; }
+  uniqueFrob(k: string) { return this.m[k]; }
+}
+
+file "other.ts" 333
+import { Bindings } from './bindings';
+export function f() { const m = new Map<string, number>(); m.set("a", 1); }
+export function g(x: any) { x.set(1, 2); x.uniqueFrob("a"); }
+export function h(arr: Set<number>) { arr.add(1); const s = new Set<string>(); s.set; }
+export function real() { const b = new Bindings(); b.set("a", 1); }
+

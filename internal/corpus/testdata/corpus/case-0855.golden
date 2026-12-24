@@ -1,0 +1,44 @@
+stats files=2 parsed=2 symbols=10 relations=29 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Twins.java" Java
+file "User.java" Java
+symbol Java:Twins.java:class:Twins 2-9 "public class Twins"
+symbol Java:Twins.java:method:Twins.bar 3-3 "public void bar()" qualified "Twins.bar" in Java:Twins.java:class:Twins
+symbol Java:Twins.java:method:Twins._bar 4-4 "private void _bar()" qualified "Twins._bar" in Java:Twins.java:class:Twins
+symbol Java:Twins.java:method:Twins.getId 5-5 "public int getId()" qualified "Twins.getId" in Java:Twins.java:class:Twins
+symbol Java:Twins.java:method:Twins.getID 6-6 "public int getID()" qualified "Twins.getID" in Java:Twins.java:class:Twins
+symbol Java:Twins.java:method:Twins.leafUnder 7-7 "void leafUnder()" qualified "Twins.leafUnder" in Java:Twins.java:class:Twins
+symbol Java:Twins.java:method:Twins.leafCase 8-8 "void leafCase()" qualified "Twins.leafCase" in Java:Twins.java:class:Twins
+symbol Java:User.java:class:User 2-5 "public class User"
+symbol Java:User.java:method:User.a 3-3 "public void a(Twins t)" qualified "User.a" in Java:User.java:class:User
+symbol Java:User.java:method:User.b 4-4 "public void b(Twins t)" qualified "User.b" in Java:User.java:class:User
+CALLS Java:Twins.java:method:Twins._bar -> Java:Twins.java:method:Twins.leafUnder exact 0.92 file/symbol
+CALLS Java:Twins.java:method:Twins.bar -> Java:Twins.java:method:Twins._bar exact 0.92 file/symbol
+CALLS Java:Twins.java:method:Twins.getID -> Java:Twins.java:method:Twins.leafCase exact 0.92 file/symbol
+CALLS Java:Twins.java:method:Twins.getId -> Java:Twins.java:method:Twins.getID exact 0.92 file/symbol
+CALLS Java:User.java:method:User.a -> Java:Twins.java:method:Twins.bar type_inferred 0.83 module/symbol
+CALLS Java:User.java:method:User.b -> Java:Twins.java:method:Twins.getID type_inferred 0.83 module/symbol
+CONTAINS Java:Twins.java:class:Twins -> Java:Twins.java:method:Twins._bar exact 1 file/symbol
+CONTAINS Java:Twins.java:class:Twins -> Java:Twins.java:method:Twins.bar exact 1 file/symbol
+CONTAINS Java:Twins.java:class:Twins -> Java:Twins.java:method:Twins.getID exact 1 file/symbol
+CONTAINS Java:Twins.java:class:Twins -> Java:Twins.java:method:Twins.getId exact 1 file/symbol
+CONTAINS Java:Twins.java:class:Twins -> Java:Twins.java:method:Twins.leafCase exact 1 file/symbol
+CONTAINS Java:Twins.java:class:Twins -> Java:Twins.java:method:Twins.leafUnder exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.a exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.b exact 1 file/symbol
+DATA_FLOWS Java:Twins.java:method:Twins.getID -> Java:Twins.java:method:Twins.getId exact 0.75 file/symbol
+DEFINES file:Twins.java -> Java:Twins.java:class:Twins exact 1 file/symbol
+DEFINES file:Twins.java -> Java:Twins.java:method:Twins._bar exact 1 file/symbol
+DEFINES file:Twins.java -> Java:Twins.java:method:Twins.bar exact 1 file/symbol
+DEFINES file:Twins.java -> Java:Twins.java:method:Twins.getID exact 1 file/symbol
+DEFINES file:Twins.java -> Java:Twins.java:method:Twins.getId exact 1 file/symbol
+DEFINES file:Twins.java -> Java:Twins.java:method:Twins.leafCase exact 1 file/symbol
+DEFINES file:Twins.java -> Java:Twins.java:method:Twins.leafUnder exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:class:User exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.a exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.b exact 1 file/symbol
+PARAM_TYPE Java:User.java:method:User.a -> Java:Twins.java:class:Twins import_resolved 0.85 module/symbol
+PARAM_TYPE Java:User.java:method:User.b -> Java:Twins.java:class:Twins import_resolved 0.85 module/symbol
+USES_TYPE Java:User.java:method:User.a -> Java:Twins.java:class:Twins import_resolved 0.85 module/symbol
+USES_TYPE Java:User.java:method:User.b -> Java:Twins.java:class:Twins import_resolved 0.85 module/symbol
+records sha256 3144f7bb36d045a358cbaafb09a3f16afe957afef80a1fce6a44309b5d96a0be

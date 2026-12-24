@@ -1,0 +1,31 @@
+fixture-archive v1
+file "A.kt" 198
+package p
+
+fun interface Runner { fun run(): Int }
+
+annotation class Tag(val v: String)
+annotation class Other
+
+@Tag("x") @Other class Marked {
+    fun go(): Int = helper()
+}
+
+fun helper(): Int = 1
+
+file "B.swift" 196
+func fetch() async throws -> Int { return 1 }
+
+func caller() async -> Int {
+    let v = try? await fetch()
+    let ok = !(v == nil)
+    return ok ? after() : 0
+}
+
+func after() -> Int { return 2 }
+
+file "C.ts" 215
+type Deep<A, B> = Map<A, Map<B, Array<Map<A, Set<Map<B, Array<Promise<Map<A, B>>>>>>>>>;
+export function mk<A, B>(): Deep<A, B> { return helper2<A, B>(); }
+function helper2<A, B>(): Deep<A, B> { return new Map(); }
+

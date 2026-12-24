@@ -1,0 +1,32 @@
+fixture-archive v1
+file "Cargo.toml" 59
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+
+file "src/lib.rs" 957
+pub struct Engine { pub n: i32 }
+pub struct Wheel { pub n: i32 }
+impl Engine {
+    pub fn new() -> Self { Engine { n: 1 } }
+    pub fn start(&self) -> i32 { self.n }
+}
+impl Wheel {
+    pub fn new() -> Self { Wheel { n: 1 } }
+    pub fn start(&self) -> i32 { self.n }
+}
+pub struct Car { pub engine: Engine, pub wheel: Box<Wheel> }
+impl Car {
+    pub fn drive(&self) -> i32 { self.engine.start() }
+    pub fn roll(&self) -> i32 { self.wheel.start() }
+}
+pub fn by_param(e: &Engine) -> i32 { e.start() }
+pub fn by_let_typed() -> i32 { let w: Wheel = Wheel::new(); w.start() }
+pub fn by_let_ctor() -> i32 { let e = Engine::new(); e.start() }
+pub fn make_wheel() -> Wheel { Wheel::new() }
+pub fn by_fn_ret() -> i32 { let w = make_wheel(); w.start() }
+pub fn try_engine() -> Option<Engine> { Some(Engine::new()) }
+pub fn by_unwrap() -> i32 { let e = try_engine().unwrap(); e.start() }
+pub fn by_closure() -> i32 { let f = |w: &Wheel| w.start(); f(&make_wheel()) }
+

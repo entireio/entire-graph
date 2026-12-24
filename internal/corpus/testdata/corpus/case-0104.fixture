@@ -1,0 +1,14 @@
+fixture-archive v1
+file "m.py" 203
+from dataclasses import dataclass
+class Debt:
+    amount: int = 0
+@dataclass
+class PlanState:
+    debt: Debt
+    debts: list[Debt]
+DebtAlias = Debt
+def pay(d: Debt) -> Debt:
+    x: Debt = d
+    return x
+

@@ -1,0 +1,26 @@
+stats files=1 parsed=1 symbols=7 relations=15 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:function:helper 1-1 "func helper()"
+symbol Swift:a.swift:struct:PlayerScrubber 2-10 "struct PlayerScrubber"
+symbol Swift:a.swift:field:PlayerScrubber.body 3-3 "body Int" qualified "PlayerScrubber.body" in Swift:a.swift:struct:PlayerScrubber
+symbol Swift:a.swift:field:PlayerScrubber.toggled 4-4 "toggled Int" qualified "PlayerScrubber.toggled" in Swift:a.swift:struct:PlayerScrubber
+symbol Swift:a.swift:field:PlayerScrubber.watched 5-7 "watched Int" qualified "PlayerScrubber.watched" in Swift:a.swift:struct:PlayerScrubber
+symbol Swift:a.swift:method:PlayerScrubber.doTap 8-8 "func doTap()" qualified "PlayerScrubber.doTap" in Swift:a.swift:struct:PlayerScrubber
+symbol Swift:a.swift:method:PlayerScrubber.viaMethod 9-9 "func viaMethod()" qualified "PlayerScrubber.viaMethod" in Swift:a.swift:struct:PlayerScrubber
+CALLS Swift:a.swift:field:PlayerScrubber.body -> Swift:a.swift:method:PlayerScrubber.doTap exact 0.92 file/symbol
+CALLS Swift:a.swift:field:PlayerScrubber.watched -> Swift:a.swift:function:helper exact 0.92 file/symbol
+CALLS Swift:a.swift:method:PlayerScrubber.viaMethod -> Swift:a.swift:method:PlayerScrubber.doTap exact 0.92 file/symbol
+CONTAINS Swift:a.swift:struct:PlayerScrubber -> Swift:a.swift:field:PlayerScrubber.body exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:PlayerScrubber -> Swift:a.swift:field:PlayerScrubber.toggled exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:PlayerScrubber -> Swift:a.swift:field:PlayerScrubber.watched exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:PlayerScrubber -> Swift:a.swift:method:PlayerScrubber.doTap exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:PlayerScrubber -> Swift:a.swift:method:PlayerScrubber.viaMethod exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:PlayerScrubber.body exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:PlayerScrubber.toggled exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:PlayerScrubber.watched exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:helper exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:PlayerScrubber.doTap exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:PlayerScrubber.viaMethod exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:PlayerScrubber exact 1 file/symbol
+records sha256 77789927308054c1b49574c1701b3d62cf07fc04e551b2944603606a466619f6

@@ -1,0 +1,13 @@
+fixture-archive v1
+file "Ann.kt" 102
+annotation class Inject
+annotation class Entity(val name: String)
+class Repo { fun find(): Long = 1 }
+
+file "User.kt" 119
+@Entity("u")
+class User(val id: Long, val repo: Repo, plain: Repo2) {
+  @Inject fun go() { repo.find() }
+}
+class Repo2
+

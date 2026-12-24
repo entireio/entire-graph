@@ -1,0 +1,10 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/a.py" 96
+from .absent import helper
+from pkg.absent import other
+
+def f():
+    return helper() + other()
+

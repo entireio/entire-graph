@@ -1,0 +1,56 @@
+stats files=3 parsed=3 symbols=12 relations=36 partial_failures=0 completeness=ok
+languages Python=semantic
+file "repo.py" Python
+file "service.py" Python
+file "task.py" Python
+external external:import:repo.TaskRepository import "repo.TaskRepository"
+external external:import:task.Task import "task.Task"
+symbol Python:repo.py:class:TaskRepository 3-11 "class TaskRepository"
+symbol Python:repo.py:method:TaskRepository.add 4-5 "def add(self, t)" qualified "TaskRepository.add" in Python:repo.py:class:TaskRepository
+symbol Python:repo.py:method:TaskRepository.get 7-8 "def get(self, key) -> Task" qualified "TaskRepository.get" in Python:repo.py:class:TaskRepository
+symbol Python:repo.py:method:TaskRepository.all 10-11 "def all(self)" qualified "TaskRepository.all" in Python:repo.py:class:TaskRepository
+symbol Python:service.py:class:TaskService 3-15 "class TaskService"
+symbol Python:service.py:method:TaskService.__init__ 4-5 "def __init__(self, repository: TaskRepository)" qualified "TaskService.__init__" in Python:service.py:class:TaskService
+symbol Python:service.py:method:TaskService.create_task 7-8 "def create_task(self, t)" qualified "TaskService.create_task" in Python:service.py:class:TaskService
+symbol Python:service.py:method:TaskService.complete_task 10-12 "def complete_task(self, key)" qualified "TaskService.complete_task" in Python:service.py:class:TaskService
+symbol Python:service.py:method:TaskService.pending_tasks 14-15 "def pending_tasks(self)" qualified "TaskService.pending_tasks" in Python:service.py:class:TaskService
+symbol Python:service.py:function:control 17-18 "def control(repository: TaskRepository)"
+symbol Python:task.py:class:Task 1-3 "class Task"
+symbol Python:task.py:method:Task.complete 2-3 "def complete(self)" qualified "Task.complete" in Python:task.py:class:Task
+CALLS Python:service.py:function:control -> Python:repo.py:method:TaskRepository.all type_inferred 0.83 module/symbol
+CALLS Python:service.py:method:TaskService.complete_task -> Python:repo.py:method:TaskRepository.get type_inferred 0.86 module/symbol
+CALLS Python:service.py:method:TaskService.create_task -> Python:repo.py:method:TaskRepository.add type_inferred 0.86 module/symbol
+CALLS Python:service.py:method:TaskService.pending_tasks -> Python:repo.py:method:TaskRepository.all type_inferred 0.86 module/symbol
+CONSTRUCTS Python:repo.py:method:TaskRepository.get -> Python:task.py:class:Task import_resolved 0.86 module/symbol
+CONTAINS Python:repo.py:class:TaskRepository -> Python:repo.py:method:TaskRepository.add exact 1 file/symbol
+CONTAINS Python:repo.py:class:TaskRepository -> Python:repo.py:method:TaskRepository.all exact 1 file/symbol
+CONTAINS Python:repo.py:class:TaskRepository -> Python:repo.py:method:TaskRepository.get exact 1 file/symbol
+CONTAINS Python:service.py:class:TaskService -> Python:service.py:method:TaskService.__init__ exact 1 file/symbol
+CONTAINS Python:service.py:class:TaskService -> Python:service.py:method:TaskService.complete_task exact 1 file/symbol
+CONTAINS Python:service.py:class:TaskService -> Python:service.py:method:TaskService.create_task exact 1 file/symbol
+CONTAINS Python:service.py:class:TaskService -> Python:service.py:method:TaskService.pending_tasks exact 1 file/symbol
+CONTAINS Python:task.py:class:Task -> Python:task.py:method:Task.complete exact 1 file/symbol
+DATA_FLOWS Python:task.py:class:Task -> Python:repo.py:method:TaskRepository.get import_resolved 0.75 module/symbol
+DEFINES file:repo.py -> Python:repo.py:class:TaskRepository exact 1 file/symbol
+DEFINES file:repo.py -> Python:repo.py:method:TaskRepository.add exact 1 file/symbol
+DEFINES file:repo.py -> Python:repo.py:method:TaskRepository.all exact 1 file/symbol
+DEFINES file:repo.py -> Python:repo.py:method:TaskRepository.get exact 1 file/symbol
+DEFINES file:service.py -> Python:service.py:class:TaskService exact 1 file/symbol
+DEFINES file:service.py -> Python:service.py:function:control exact 1 file/symbol
+DEFINES file:service.py -> Python:service.py:method:TaskService.__init__ exact 1 file/symbol
+DEFINES file:service.py -> Python:service.py:method:TaskService.complete_task exact 1 file/symbol
+DEFINES file:service.py -> Python:service.py:method:TaskService.create_task exact 1 file/symbol
+DEFINES file:service.py -> Python:service.py:method:TaskService.pending_tasks exact 1 file/symbol
+DEFINES file:task.py -> Python:task.py:class:Task exact 1 file/symbol
+DEFINES file:task.py -> Python:task.py:method:Task.complete exact 1 file/symbol
+IMPORTS file:repo.py -> external:import:task.Task name_only 0.8 external/external
+IMPORTS file:repo.py -> file:task.py import_resolved 0.88 module/file
+IMPORTS file:service.py -> external:import:repo.TaskRepository name_only 0.8 external/external
+IMPORTS file:service.py -> file:repo.py import_resolved 0.88 module/file
+PARAM_TYPE Python:service.py:function:control -> Python:repo.py:class:TaskRepository import_resolved 0.85 module/symbol
+PARAM_TYPE Python:service.py:method:TaskService.__init__ -> Python:repo.py:class:TaskRepository import_resolved 0.85 module/symbol
+RETURNS_TYPE Python:repo.py:method:TaskRepository.get -> Python:task.py:class:Task import_resolved 0.85 module/symbol
+USES_TYPE Python:repo.py:method:TaskRepository.get -> Python:task.py:class:Task import_resolved 0.85 module/symbol
+USES_TYPE Python:service.py:function:control -> Python:repo.py:class:TaskRepository import_resolved 0.85 module/symbol
+USES_TYPE Python:service.py:method:TaskService.__init__ -> Python:repo.py:class:TaskRepository import_resolved 0.85 module/symbol
+records sha256 b4a2268901b0914f9219c831f986c93ead5c20cacf74da2178f85efaefda7262

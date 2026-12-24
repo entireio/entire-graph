@@ -1,0 +1,19 @@
+fixture-archive v1
+file "Cargo.toml" 59
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+
+file "src/lib.rs" 308
+pub struct Circle { r: f64 }
+impl Circle {
+    pub fn new(r: f64) -> Self { Circle { r } }
+    pub fn scaled(&self, k: f64) -> Self { Circle { r: self.r * k } }
+    pub fn same(a: &Self) -> Self { Self { r: a.r } }
+}
+pub struct Square { s: f64 }
+impl Square {
+    pub fn new(s: f64) -> Self { Self { s } }
+}
+

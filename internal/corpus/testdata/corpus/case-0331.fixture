@@ -1,0 +1,21 @@
+fixture-archive v1
+file "package.json" 31
+{"name":"root","private":true}
+
+file "packages/app/package.json" 82
+{"name":"@acme/app","version":"1.0.0","dependencies":{"@acme/lib":"workspace:*"}}
+
+file "packages/app/src/main.ts" 76
+import { root } from "@acme/lib";
+export function main() { return root(); }
+
+file "packages/lib/package.json" 63
+{"name":"@acme/lib","version":"1.0.0","main":"./src/index.ts"}
+
+file "packages/lib/src/index.ts" 37
+export function root() { return 0; }
+
+file "pnpm-workspace.yaml" 27
+packages:
+  - "packages/*"
+

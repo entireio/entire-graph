@@ -1,0 +1,18 @@
+fixture-archive v1
+file "a.py" 297
+from runner import AgentRunner
+
+class Review:
+    def __init__(self):
+        self.agents = AgentRunner()
+        self.typed: AgentRunner = make()
+    def deep(self, idea):
+        return self.agents.bull_researcher(idea)
+    def deep2(self, idea):
+        return self.typed.bull_researcher(idea)
+
+file "runner.py" 76
+class AgentRunner:
+    def bull_researcher(self, idea):
+        return idea
+

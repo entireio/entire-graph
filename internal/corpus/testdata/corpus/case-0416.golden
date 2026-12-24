@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=5 relations=15 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:struct:Rings 1-1 "struct Rings"
+symbol Swift:a.swift:function:mint 2-2 "func mint() async -> Rings?"
+symbol Swift:a.swift:function:consume 3-3 "func consume(_ r: Rings)"
+symbol Swift:a.swift:function:viaCall 4-8 "func viaCall() async"
+symbol Swift:a.swift:function:tail 9-11 "func tail()"
+ASYNC_CALLS Swift:a.swift:function:viaCall -> Swift:a.swift:function:mint exact 0.85 file/symbol
+CALLS Swift:a.swift:function:tail -> Swift:a.swift:function:consume exact 0.92 file/symbol
+CALLS Swift:a.swift:function:viaCall -> Swift:a.swift:function:consume exact 0.92 file/symbol
+CALLS Swift:a.swift:function:viaCall -> Swift:a.swift:function:mint exact 0.92 file/symbol
+CONSTRUCTS Swift:a.swift:function:mint -> Swift:a.swift:struct:Rings exact 0.92 file/symbol
+CONSTRUCTS Swift:a.swift:function:tail -> Swift:a.swift:struct:Rings exact 0.92 file/symbol
+DATA_FLOWS Swift:a.swift:struct:Rings -> Swift:a.swift:function:mint exact 0.75 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:consume exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:mint exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:tail exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:viaCall exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:Rings exact 1 file/symbol
+PARAM_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:function:mint -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+records sha256 e597bda8b8d1d8e1165aee0cb75a22ec0edc35ab3d62d8252d30cfb09354f8f1

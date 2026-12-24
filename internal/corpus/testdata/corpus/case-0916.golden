@@ -1,0 +1,19 @@
+stats files=4 parsed=4 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "init.lua" Lua
+file "lua/config/assigned.lua" Lua
+file "lua/config/lazy.lua" Lua
+file "lua/config/options.lua" Lua
+external external:import:config.assigned import "config.assigned"
+external external:import:config.lazy import "config.lazy"
+external external:import:config.options import "config.options"
+symbol Lua:lua/config/assigned.lua:function:M.setup 1-2 "function M.setup() end" qualified "M.setup"
+symbol Lua:lua/config/lazy.lua:function:M.setup 1-2 "function M.setup() end" qualified "M.setup"
+symbol Lua:lua/config/options.lua:function:M.setup 1-2 "function M.setup() end" qualified "M.setup"
+DEFINES file:lua/config/assigned.lua -> Lua:lua/config/assigned.lua:function:M.setup exact 1 file/symbol
+DEFINES file:lua/config/lazy.lua -> Lua:lua/config/lazy.lua:function:M.setup exact 1 file/symbol
+DEFINES file:lua/config/options.lua -> Lua:lua/config/options.lua:function:M.setup exact 1 file/symbol
+IMPORTS file:init.lua -> external:import:config.assigned name_only 0.8 external/external
+IMPORTS file:init.lua -> external:import:config.lazy name_only 0.8 external/external
+IMPORTS file:init.lua -> external:import:config.options name_only 0.8 external/external
+records sha256 6141ea4338daaf12413a4cacdc487466f1d35b1065a071e418914c2a79e85dda

@@ -1,0 +1,9 @@
+fixture-archive v1
+file "n.sh" 74
+#!/bin/bash
+outer() {
+  inner() { echo in; }
+  inner
+}
+other() { inner; }
+

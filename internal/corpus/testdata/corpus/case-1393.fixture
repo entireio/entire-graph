@@ -1,0 +1,14 @@
+fixture-archive v1
+file "src/enemy.nim" 85
+proc snapEntityToFloor*(id: int) =
+  echo id
+proc caller*() =
+  snapEntityToFloor(1)
+
+file "src/main.py" 25
+def main():
+    return 1
+
+file "src/ui.html" 58
+<html><body><h1 id="owner_list">Owners</h1></body></html>
+

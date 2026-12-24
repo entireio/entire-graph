@@ -1,0 +1,26 @@
+fixture-archive v1
+file "A.cs" 324
+using System;
+public class Handle {
+    public void Pause() {
+    }
+}
+public class U {
+    public Action Pause;
+    public void Go() {
+        Pause();
+    }
+}
+public class V {
+    public void Go() {
+        Pause();
+    }
+}
+public class Own {
+    public void Pause() {
+    }
+    public void Go() {
+        Pause();
+    }
+}
+

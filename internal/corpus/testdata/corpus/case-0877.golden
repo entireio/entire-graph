@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "t.jl" Julia
+symbol Julia:t.jl:type:Animal 1-1 "abstract type Animal end"
+symbol Julia:t.jl:type:Dog 2-2 "abstract type Dog <: Animal end"
+symbol Julia:t.jl:struct:Cat 3-5 "struct Cat <: Animal"
+symbol Julia:t.jl:struct:Puppy 6-6 "struct Puppy <: Dog"
+DEFINES file:t.jl -> Julia:t.jl:struct:Cat exact 1 file/symbol
+DEFINES file:t.jl -> Julia:t.jl:struct:Puppy exact 1 file/symbol
+DEFINES file:t.jl -> Julia:t.jl:type:Animal exact 1 file/symbol
+DEFINES file:t.jl -> Julia:t.jl:type:Dog exact 1 file/symbol
+EXTENDS Julia:t.jl:struct:Cat -> Julia:t.jl:type:Animal exact 0.9 file/symbol
+EXTENDS Julia:t.jl:struct:Puppy -> Julia:t.jl:type:Dog exact 0.9 file/symbol
+EXTENDS Julia:t.jl:type:Dog -> Julia:t.jl:type:Animal exact 0.9 file/symbol
+INHERITS Julia:t.jl:struct:Cat -> Julia:t.jl:type:Animal exact 0.9 file/symbol
+INHERITS Julia:t.jl:struct:Puppy -> Julia:t.jl:type:Dog exact 0.9 file/symbol
+INHERITS Julia:t.jl:type:Dog -> Julia:t.jl:type:Animal exact 0.9 file/symbol
+records sha256 331df200e900f315e4b631536c5411cd7671480c4f28daac69eada99f21454dd

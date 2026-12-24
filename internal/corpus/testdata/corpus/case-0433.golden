@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "p.sql" SQL
+symbol SQL:p.sql:function:dbo.usp_Run 1-5 "CREATE PROCEDURE dbo.usp_Run @x INT" qualified "dbo.usp_Run"
+DEFINES file:p.sql -> SQL:p.sql:function:dbo.usp_Run exact 1 file/symbol
+records sha256 852e378972a8194f2c326e257e2004c4dbc52e956db3a274e5d0c335c6fcf414

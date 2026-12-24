@@ -1,0 +1,27 @@
+stats files=7 parsed=7 symbols=7 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "build/script.py" Python
+file "coverage/script.py" Python
+file "dist/script.py" Python
+file "out/script.py" Python
+file "src/script.py" Python
+file "src/use.py" Python
+file "target/script.py" Python
+symbol Python:build/script.py:function:fn_build 1-2 "def fn_build()"
+symbol Python:coverage/script.py:function:fn_coverage 1-2 "def fn_coverage()"
+symbol Python:dist/script.py:function:fn_dist 1-2 "def fn_dist()"
+symbol Python:out/script.py:function:fn_out 1-2 "def fn_out()"
+symbol Python:src/script.py:function:fn_src 1-2 "def fn_src()"
+symbol Python:src/use.py:function:use 2-3 "def use()"
+symbol Python:target/script.py:function:fn_target 1-2 "def fn_target()"
+CALLS Python:src/use.py:function:use -> Python:build/script.py:function:fn_build import_resolved 0.86 module/symbol
+DATA_FLOWS Python:build/script.py:function:fn_build -> Python:src/use.py:function:use import_resolved 0.75 module/symbol
+DEFINES file:build/script.py -> Python:build/script.py:function:fn_build exact 1 file/symbol
+DEFINES file:coverage/script.py -> Python:coverage/script.py:function:fn_coverage exact 1 file/symbol
+DEFINES file:dist/script.py -> Python:dist/script.py:function:fn_dist exact 1 file/symbol
+DEFINES file:out/script.py -> Python:out/script.py:function:fn_out exact 1 file/symbol
+DEFINES file:src/script.py -> Python:src/script.py:function:fn_src exact 1 file/symbol
+DEFINES file:src/use.py -> Python:src/use.py:function:use exact 1 file/symbol
+DEFINES file:target/script.py -> Python:target/script.py:function:fn_target exact 1 file/symbol
+IMPORTS file:src/use.py -> file:build/script.py import_resolved 0.88 module/file
+records sha256 79588a816c9521f7f421518a68be529cfc42d69adf4928a9706bfbee4ee9ef06

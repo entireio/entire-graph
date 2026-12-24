@@ -1,0 +1,25 @@
+fixture-archive v1
+file "other.py" 68
+class Beta:
+    @staticmethod
+    def stat(y):
+        return y * 2
+
+file "svc.py" 65
+class Alpha:
+    @staticmethod
+    def stat(y):
+        return y
+
+file "third.py" 57
+class Gamma:
+    def stat(self, y):
+        return y * 3
+
+file "user.py" 63
+from svc import Alpha
+
+
+def caller():
+    return Alpha.stat(3)
+

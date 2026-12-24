@@ -1,0 +1,51 @@
+fixture-archive v1
+file "main.py" 263
+import util
+import util as u
+from pkg import sub
+from util import acquire_lock
+
+def control():
+    return acquire_lock()
+
+def a():
+    return util.resolve_plan()
+
+def b():
+    return u.acquire_lock()
+
+def c():
+    return sub.f()
+
+def d():
+    return util.Maker()
+
+file "other.py" 57
+def f():
+    return 99
+def resolve_plan():
+    return 98
+
+file "pkg/__init__.py" 0
+
+file "pkg/rel.py" 56
+from . import sub
+
+def rel_caller():
+    return sub.f()
+
+file "pkg/sub.py" 22
+def f():
+    return 1
+
+file "util.py" 116
+def resolve_plan():
+    return 1
+
+def acquire_lock():
+    return 2
+
+class Maker:
+    def go(self):
+        return 3
+

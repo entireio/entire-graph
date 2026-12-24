@@ -1,0 +1,39 @@
+fixture-archive v1
+file "a/__init__.py" 0
+
+file "a/prices.py" 37
+class PricePoint:
+    value: int = 0
+
+file "b/__init__.py" 0
+
+file "b/prices.py" 37
+class PricePoint:
+    value: int = 1
+
+file "models.py" 24
+class Request:
+    pass
+
+file "user.py" 290
+from typing import List
+from a.prices import PricePoint
+from fastapi import Request
+
+
+class Holder:
+    point: PricePoint
+    points: List[PricePoint]
+
+
+def take(p: PricePoint) -> PricePoint:
+    return p
+
+
+def handler(req: Request) -> str:
+    return "x"
+
+
+class Sub(PricePoint):
+    pass
+

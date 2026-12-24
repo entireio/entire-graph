@@ -1,0 +1,24 @@
+stats files=2 parsed=2 symbols=5 relations=14 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Client.php" PHP
+file "b.php" PHP
+symbol PHP:Client.php:class:Client 3-3 "class Client"
+symbol PHP:Client.php:method:Client.get 3-3 "public function get(): void" qualified "Client.get" in PHP:Client.php:class:Client
+symbol PHP:b.php:class:B 4-7 "class B"
+symbol PHP:b.php:method:B.f 5-5 "public function f(HttpClient $c): void" qualified "B.f" in PHP:b.php:class:B
+symbol PHP:b.php:method:B.h 6-6 "public function h(): void" qualified "B.h" in PHP:b.php:class:B
+CALLS PHP:b.php:method:B.f -> PHP:Client.php:method:Client.get type_inferred 0.83 module/symbol
+CALLS PHP:b.php:method:B.h -> PHP:Client.php:method:Client.get type_inferred 0.85 module/symbol
+CONSTRUCTS PHP:b.php:method:B.h -> PHP:Client.php:class:Client import_resolved 0.86 module/symbol
+CONTAINS PHP:Client.php:class:Client -> PHP:Client.php:method:Client.get exact 1 file/symbol
+CONTAINS PHP:b.php:class:B -> PHP:b.php:method:B.f exact 1 file/symbol
+CONTAINS PHP:b.php:class:B -> PHP:b.php:method:B.h exact 1 file/symbol
+DEFINES file:Client.php -> PHP:Client.php:class:Client exact 1 file/symbol
+DEFINES file:Client.php -> PHP:Client.php:method:Client.get exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:class:B exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:method:B.f exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:method:B.h exact 1 file/symbol
+IMPORTS file:b.php -> file:Client.php import_resolved 0.87 module/file
+PARAM_TYPE PHP:b.php:method:B.f -> PHP:Client.php:class:Client import_resolved 0.85 module/symbol
+USES_TYPE PHP:b.php:method:B.f -> PHP:Client.php:class:Client import_resolved 0.85 module/symbol
+records sha256 e53b7a670ae54072ff260fd1279662de88b3004b508d14d26cc12d9d630a015f

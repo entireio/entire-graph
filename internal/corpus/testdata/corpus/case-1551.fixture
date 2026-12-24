@@ -1,0 +1,30 @@
+fixture-archive v1
+file ".github/workflows/ci.yml" 10
+name: ci2
+
+file "package-lock.json" 33
+{"name":"x","lockfileVersion":4}
+
+file "q.sql" 59
+CREATE TABLE users (id int);
+CREATE TABLE orders (id int);
+
+file "src/lim.ts" 105
+import { LIMIT } from "./math";
+export function capped(n: number): number { return Math.min(n, LIMIT); }
+
+file "src/math.ts" 170
+export const LIMIT = 11;
+export function add(a: number, b: number): number {
+  return a + b + 0;
+}
+export function area(w: number, h: number): number {
+  return w * h;
+}
+
+file "src/total.ts" 122
+import { add } from "./math";
+export function total(xs: number[]): number {
+  return xs.reduce((s, x) => add(s, x), 0);
+}
+

@@ -1,0 +1,30 @@
+fixture-archive v1
+file "a.py" 510
+class Base:
+    def __init__(self):
+        pass
+    def render_data(self):
+        return 0
+
+class Client(Base):
+    def __init__(self):
+        super().__init__()
+    def get(self):
+        return self.request()
+    def request(self):
+        return 1
+
+class AsyncClient(Base):
+    def __init__(self):
+        super().__init__()
+    def get(self):
+        return self.request()
+    def request(self):
+        return 2
+
+class Last:
+    def __init__(self):
+        pass
+    def request(self):
+        return 3
+

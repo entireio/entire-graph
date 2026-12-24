@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Dart=semantic YAML=semantic
+file "lib/a/util.dart" Dart
+file "lib/b/util.dart" Dart
+file "lib/main/m.dart" Dart
+file "pubspec.yaml" YAML
+symbol Dart:lib/a/util.dart:function:compute 1-1 "int compute()"
+symbol Dart:lib/b/util.dart:function:compute 1-1 "int compute()"
+symbol Dart:lib/main/m.dart:function:run 3-3 "int run()"
+CALLS Dart:lib/main/m.dart:function:run -> Dart:lib/b/util.dart:function:compute import_resolved 0.9 module/symbol
+DEFINES file:lib/a/util.dart -> Dart:lib/a/util.dart:function:compute exact 1 file/symbol
+DEFINES file:lib/b/util.dart -> Dart:lib/b/util.dart:function:compute exact 1 file/symbol
+DEFINES file:lib/main/m.dart -> Dart:lib/main/m.dart:function:run exact 1 file/symbol
+IMPORTS file:lib/main/m.dart -> file:lib/b/util.dart import_resolved 0.9 module/file
+records sha256 b087f8ac9fd81fa002309d4620d4e3f1b56222aa3394def72f3cd16bea05e87b

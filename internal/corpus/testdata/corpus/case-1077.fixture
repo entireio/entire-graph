@@ -1,0 +1,11 @@
+fixture-archive v1
+file "src/lib.rs" 349
+pub struct Celsius(pub f64);
+pub struct Fahrenheit(pub f64);
+pub struct Job;
+pub struct Report;
+impl From<Celsius> for Fahrenheit { fn from(c: Celsius) -> Self { Fahrenheit(c.0) } }
+pub trait Handler: Fn(Job) -> Report {}
+pub trait Conv<T> { fn conv(&self) -> T; }
+impl Conv<Celsius> for Fahrenheit { fn conv(&self) -> Celsius { Celsius(self.0) } }
+

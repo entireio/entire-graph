@@ -1,0 +1,29 @@
+fixture-archive v1
+file "lib/example.dart" 268
+// lib/example.dart
+const int kThreshold = 3;
+
+bool isReady(int count) => count >= kThreshold;
+
+String describe(int count) {
+  final label = isReady(count) ? 'ready' : 'waiting';
+  return label;
+}
+
+class Counter {
+  int value = 0;
+
+  bool ready() => isReady(value);
+}
+
+file "lib/more.dart" 321
+final String kName = 'x';
+var counter = 0;
+int get currentCount => counter;
+set currentCount(int v) { counter = v; }
+typedef Pred = bool Function(int);
+enum Mode { on, off }
+extension IntX on int { bool get even2 => this % 2 == 0; }
+mixin Walks { void walk() {} }
+void useAll() { print(currentCount); currentCount = 2; }
+

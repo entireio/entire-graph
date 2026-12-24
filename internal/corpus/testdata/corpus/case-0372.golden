@@ -1,0 +1,53 @@
+stats files=4 parsed=4 symbols=10 relations=32 partial_failures=0 completeness=ok
+languages Perl=semantic
+file "lib/Animal.pm" Perl
+file "lib/Dog.pm" Perl
+file "lib/Util.pm" Perl
+file "main.pl" Perl
+external external:import:lib import "lib"
+external external:import:parent import "parent"
+external external:import:strict import "strict"
+external external:import:warnings import "warnings"
+symbol Perl:lib/Animal.pm:module:Animal 1-1 "package Animal"
+symbol Perl:lib/Animal.pm:function:Animal.new 5-8 "sub new" qualified "Animal.new" in Perl:lib/Animal.pm:module:Animal
+symbol Perl:lib/Animal.pm:function:Animal.speak 10-13 "sub speak" qualified "Animal.speak" in Perl:lib/Animal.pm:module:Animal
+symbol Perl:lib/Dog.pm:module:Dog 1-1 "package Dog"
+symbol Perl:lib/Dog.pm:function:Dog.speak 7-10 "sub speak" qualified "Dog.speak" in Perl:lib/Dog.pm:module:Dog
+symbol Perl:lib/Dog.pm:function:Dog.fmt 12-15 "sub fmt" qualified "Dog.fmt" in Perl:lib/Dog.pm:module:Dog
+symbol Perl:lib/Util.pm:module:Util 1-1 "package Util"
+symbol Perl:lib/Util.pm:function:Util.helper 4-7 "sub helper" qualified "Util.helper" in Perl:lib/Util.pm:module:Util
+symbol Perl:main.pl:function:main 7-12 "sub main"
+symbol Perl:main.pl:function:local_sub 14-14 "sub local_sub"
+CALLS Perl:lib/Dog.pm:function:Dog.fmt -> Perl:lib/Util.pm:function:Util.helper import_resolved 0.9 module/symbol
+CALLS Perl:lib/Dog.pm:function:Dog.speak -> Perl:lib/Dog.pm:function:Dog.fmt exact 0.92 file/symbol
+CALLS Perl:main.pl:function:main -> Perl:lib/Animal.pm:function:Animal.new name_only 0.68 module/symbol
+CALLS Perl:main.pl:function:main -> Perl:lib/Dog.pm:function:Dog.speak type_inferred 0.76 module/symbol
+CALLS Perl:main.pl:function:main -> Perl:lib/Util.pm:function:Util.helper import_resolved 0.9 module/symbol
+CALLS file:main.pl -> Perl:main.pl:function:main exact 0.8 file/symbol
+CONTAINS Perl:lib/Animal.pm:module:Animal -> Perl:lib/Animal.pm:function:Animal.new exact 1 file/symbol
+CONTAINS Perl:lib/Animal.pm:module:Animal -> Perl:lib/Animal.pm:function:Animal.speak exact 1 file/symbol
+CONTAINS Perl:lib/Dog.pm:module:Dog -> Perl:lib/Dog.pm:function:Dog.fmt exact 1 file/symbol
+CONTAINS Perl:lib/Dog.pm:module:Dog -> Perl:lib/Dog.pm:function:Dog.speak exact 1 file/symbol
+CONTAINS Perl:lib/Util.pm:module:Util -> Perl:lib/Util.pm:function:Util.helper exact 1 file/symbol
+DATA_FLOWS Perl:lib/Dog.pm:function:Dog.fmt -> Perl:lib/Dog.pm:function:Dog.speak exact 0.75 file/symbol
+DEFINES file:lib/Animal.pm -> Perl:lib/Animal.pm:function:Animal.new exact 1 file/symbol
+DEFINES file:lib/Animal.pm -> Perl:lib/Animal.pm:function:Animal.speak exact 1 file/symbol
+DEFINES file:lib/Animal.pm -> Perl:lib/Animal.pm:module:Animal exact 1 file/symbol
+DEFINES file:lib/Dog.pm -> Perl:lib/Dog.pm:function:Dog.fmt exact 1 file/symbol
+DEFINES file:lib/Dog.pm -> Perl:lib/Dog.pm:function:Dog.speak exact 1 file/symbol
+DEFINES file:lib/Dog.pm -> Perl:lib/Dog.pm:module:Dog exact 1 file/symbol
+DEFINES file:lib/Util.pm -> Perl:lib/Util.pm:function:Util.helper exact 1 file/symbol
+DEFINES file:lib/Util.pm -> Perl:lib/Util.pm:module:Util exact 1 file/symbol
+DEFINES file:main.pl -> Perl:main.pl:function:local_sub exact 1 file/symbol
+DEFINES file:main.pl -> Perl:main.pl:function:main exact 1 file/symbol
+IMPORTS file:lib/Animal.pm -> external:import:strict name_only 0.8 external/external
+IMPORTS file:lib/Animal.pm -> external:import:warnings name_only 0.8 external/external
+IMPORTS file:lib/Dog.pm -> external:import:parent name_only 0.8 external/external
+IMPORTS file:lib/Dog.pm -> external:import:strict name_only 0.8 external/external
+IMPORTS file:lib/Dog.pm -> external:import:warnings name_only 0.8 external/external
+IMPORTS file:lib/Dog.pm -> file:lib/Util.pm import_resolved 0.9 module/file
+IMPORTS file:lib/Util.pm -> external:import:strict name_only 0.8 external/external
+IMPORTS file:main.pl -> external:import:lib name_only 0.8 external/external
+IMPORTS file:main.pl -> external:import:strict name_only 0.8 external/external
+IMPORTS file:main.pl -> file:lib/Dog.pm import_resolved 0.9 module/file
+records sha256 ce3016de5d8f7c0f93d6fd6bbd12a55d3f1fadc85f8f0a3b348c598b2265f526

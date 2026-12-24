@@ -1,0 +1,22 @@
+fixture-archive v1
+file "app.py" 167
+from pkg import service
+from other import service as other_service
+
+
+def register(payload):
+    other_service.ping()
+    return service.register_user(payload["name"])
+
+file "other/__init__.py" 0
+
+file "other/service.py" 25
+def ping():
+    return 1
+
+file "pkg/__init__.py" 0
+
+file "pkg/service.py" 41
+def register_user(name):
+    return name
+

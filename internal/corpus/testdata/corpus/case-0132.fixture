@@ -1,0 +1,10 @@
+fixture-archive v1
+file "schema.sql" 460
+CREATE TABLE employees (id int PRIMARY KEY, tenant_id int);
+CREATE TABLE orders (id int PRIMARY KEY, tenant_id int);
+CREATE VIEW active_employees AS SELECT id FROM employees;
+CREATE POLICY tenant_isolation ON employees USING (tenant_id = current_setting('app.tenant')::int);
+CREATE POLICY tenant_isolation ON orders FOR SELECT USING (tenant_id = 1);
+CREATE FUNCTION after_policy() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;
+CREATE TABLE after_table (id int);
+

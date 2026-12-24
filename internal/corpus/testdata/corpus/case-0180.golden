@@ -1,0 +1,19 @@
+stats files=1 parsed=1 symbols=6 relations=9 partial_failures=0 completeness=ok
+languages C=semantic
+file "a.c" C
+symbol C:a.c:function:helper 1-1 "void helper(void)"
+symbol C:a.c:field: 2-2 " : 1 unsigned"
+symbol C:a.c:struct:S 2-2 "struct S"
+symbol C:a.c:field:S.a 2-2 "a : 3 unsigned" qualified "S.a" in C:a.c:struct:S
+symbol C:a.c:field:S.b 2-2 "b : 4 unsigned" qualified "S.b" in C:a.c:struct:S
+symbol C:a.c:function:after 3-3 "void after(void)"
+CALLS C:a.c:function:after -> C:a.c:function:helper exact 0.92 file/symbol
+CONTAINS C:a.c:struct:S -> C:a.c:field:S.a exact 1 file/symbol
+CONTAINS C:a.c:struct:S -> C:a.c:field:S.b exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field: exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field:S.a exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field:S.b exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:after exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:helper exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:struct:S exact 1 file/symbol
+records sha256 5f4564a650ffe5515de4a88e96d8d656e108791e704b1503f22a21119721569d

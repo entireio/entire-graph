@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "bom/src/b.py" Python
+file "crlf/src/b.py" Python
+file "nobom/src/b.py" Python
+symbol Python:bom/src/b.py:function:keep 1-2 "def keep()"
+symbol Python:crlf/src/b.py:function:keep 1-2 "def keep()"
+symbol Python:nobom/src/b.py:function:keep 1-2 "def keep()"
+DEFINES file:bom/src/b.py -> Python:bom/src/b.py:function:keep exact 1 file/symbol
+DEFINES file:crlf/src/b.py -> Python:crlf/src/b.py:function:keep exact 1 file/symbol
+DEFINES file:nobom/src/b.py -> Python:nobom/src/b.py:function:keep exact 1 file/symbol
+records sha256 deb9066ca3ac8dc9cc6981e00db849f2978091bf740a34ce4970e4e52d056c7a

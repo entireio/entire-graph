@@ -1,0 +1,32 @@
+stats files=3 parsed=3 symbols=9 relations=16 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "base_tool.rb" Ruby
+file "get_schema.rb" Ruby
+file "unrelated.rb" Ruby
+external external:import:base_tool import "base_tool"
+symbol Ruby:base_tool.rb:class:BaseTool 1-8 "class BaseTool"
+symbol Ruby:base_tool.rb:method:BaseTool.text_response 2-4 "def self.text_response(x)" qualified "BaseTool.text_response" in Ruby:base_tool.rb:class:BaseTool
+symbol Ruby:base_tool.rb:method:BaseTool.inst_helper 5-7 "def inst_helper" qualified "BaseTool.inst_helper" in Ruby:base_tool.rb:class:BaseTool
+symbol Ruby:get_schema.rb:class:GetSchema 2-9 "class GetSchema < BaseTool"
+symbol Ruby:get_schema.rb:method:GetSchema.call 3-5 "def self.call" qualified "GetSchema.call" in Ruby:get_schema.rb:class:GetSchema
+symbol Ruby:get_schema.rb:method:GetSchema.run 6-8 "def run" qualified "GetSchema.run" in Ruby:get_schema.rb:class:GetSchema
+symbol Ruby:unrelated.rb:class:Unrelated 1-8 "class Unrelated"
+symbol Ruby:unrelated.rb:method:Unrelated.text_response 2-4 "def self.text_response(x)" qualified "Unrelated.text_response" in Ruby:unrelated.rb:class:Unrelated
+symbol Ruby:unrelated.rb:method:Unrelated.inst_helper 5-7 "def inst_helper" qualified "Unrelated.inst_helper" in Ruby:unrelated.rb:class:Unrelated
+CONTAINS Ruby:base_tool.rb:class:BaseTool -> Ruby:base_tool.rb:method:BaseTool.inst_helper exact 1 file/symbol
+CONTAINS Ruby:base_tool.rb:class:BaseTool -> Ruby:base_tool.rb:method:BaseTool.text_response exact 1 file/symbol
+CONTAINS Ruby:get_schema.rb:class:GetSchema -> Ruby:get_schema.rb:method:GetSchema.call exact 1 file/symbol
+CONTAINS Ruby:get_schema.rb:class:GetSchema -> Ruby:get_schema.rb:method:GetSchema.run exact 1 file/symbol
+CONTAINS Ruby:unrelated.rb:class:Unrelated -> Ruby:unrelated.rb:method:Unrelated.inst_helper exact 1 file/symbol
+CONTAINS Ruby:unrelated.rb:class:Unrelated -> Ruby:unrelated.rb:method:Unrelated.text_response exact 1 file/symbol
+DEFINES file:base_tool.rb -> Ruby:base_tool.rb:class:BaseTool exact 1 file/symbol
+DEFINES file:base_tool.rb -> Ruby:base_tool.rb:method:BaseTool.inst_helper exact 1 file/symbol
+DEFINES file:base_tool.rb -> Ruby:base_tool.rb:method:BaseTool.text_response exact 1 file/symbol
+DEFINES file:get_schema.rb -> Ruby:get_schema.rb:class:GetSchema exact 1 file/symbol
+DEFINES file:get_schema.rb -> Ruby:get_schema.rb:method:GetSchema.call exact 1 file/symbol
+DEFINES file:get_schema.rb -> Ruby:get_schema.rb:method:GetSchema.run exact 1 file/symbol
+DEFINES file:unrelated.rb -> Ruby:unrelated.rb:class:Unrelated exact 1 file/symbol
+DEFINES file:unrelated.rb -> Ruby:unrelated.rb:method:Unrelated.inst_helper exact 1 file/symbol
+DEFINES file:unrelated.rb -> Ruby:unrelated.rb:method:Unrelated.text_response exact 1 file/symbol
+IMPORTS file:get_schema.rb -> external:import:base_tool name_only 0.8 external/external
+records sha256 262268ff1f46e3ad30d44de4b2659eda443a3aa3fee1768259b8d1255d5b888d

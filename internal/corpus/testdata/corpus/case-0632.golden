@@ -1,0 +1,16 @@
+stats files=3 parsed=3 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "main.go" Go
+file "other/x.go" Go
+external external:import:context import "context"
+external external:symbol:context.Background symbol "context.Background"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:main.go:function:main 5-8 "func main()"
+symbol Go:other/x.go:function:Background 3-3 "func Background() int"
+CALLS Go:main.go:function:main -> external:symbol:context.Background import_external 0.78 external/external
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:main.go -> Go:main.go:function:main exact 1 file/symbol
+DEFINES file:other/x.go -> Go:other/x.go:function:Background exact 1 file/symbol
+IMPORTS file:main.go -> external:import:context name_only 0.8 external/external
+records sha256 17c8de71061581ec8c7e50b733e30c95896f97149aeac91a2629f11c5389f2c3

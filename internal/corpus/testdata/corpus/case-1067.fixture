@@ -1,0 +1,22 @@
+fixture-archive v1
+file "Cargo.toml" 41
+[package]
+name = "app"
+version = "0.1.0"
+
+file "src/billing.rs" 146
+use crate::model::Invoice;
+use serde::Serialize;
+use std::fs::File;
+pub fn make() -> u32 { let i = Invoice::new(); let f = File::open("x"); i.n }
+
+file "src/lib.rs" 32
+pub mod model;
+pub mod billing;
+
+file "src/model.rs" 135
+pub struct Invoice { pub n: u32 }
+impl Invoice { pub fn new() -> Invoice { Invoice { n: 1 } } }
+pub struct Serialize;
+pub struct File;
+

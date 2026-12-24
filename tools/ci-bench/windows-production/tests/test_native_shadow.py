@@ -75,7 +75,8 @@ class ShadowTests(unittest.TestCase):
             return result
 
     def test_verifies_selected_events_and_complete_binary_on_both_targets(self):
-        for target in targets.TARGETS.values():
+        for name in shadow.NATIVE:
+            target = targets.resolve(name)
             with self.subTest(target=target):
                 self.assertEqual(self.exercise(target), 0)
 

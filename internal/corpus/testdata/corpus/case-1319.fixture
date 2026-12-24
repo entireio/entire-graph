@@ -1,0 +1,26 @@
+fixture-archive v1
+file "ctl/one.py" 30
+def unique_fn():
+    return 3
+
+file "ctl/two.py" 71
+from ctl.one import unique_fn
+def ctl_caller():
+    return unique_fn()
+
+file "other/far.py" 31
+def far():
+    return helper()
+
+file "src/a/user.py" 33
+def use_a():
+    return helper()
+
+file "src/a/util.py" 27
+def helper():
+    return 1
+
+file "src/b/util.py" 27
+def helper():
+    return 2
+

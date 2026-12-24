@@ -1,0 +1,28 @@
+fixture-archive v1
+file "a.py" 23
+class Config:
+    pass
+
+file "b.py" 23
+class Config:
+    pass
+
+file "t.py" 89
+class StreamingResponse:
+    pass
+
+class Local:
+    pass
+
+def same():
+    return Local()
+
+file "use.py" 113
+from fastapi import StreamingResponse
+
+def amb():
+    return Config()
+
+def ext():
+    return StreamingResponse()
+

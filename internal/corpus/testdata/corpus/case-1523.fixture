@@ -1,0 +1,37 @@
+fixture-archive v1
+file "src/main/java/com/acme/store/Other.java" 100
+package com.acme.store;
+public class Other { public void save(String x) {} public void close() {} }
+
+file "src/main/java/com/acme/store/Store.java" 171
+package com.acme.store;
+public class Store {
+  public void save(String x) {}
+  public void save(String x, int n) {}
+  public static Store open() { return new Store(); }
+}
+
+file "src/main/java/com/acme/svc/Svc.java" 976
+package com.acme.svc;
+import com.acme.store.Store;
+import com.acme.store.*;
+import static com.acme.store.Store.open;
+import java.util.List;
+public class Svc implements AutoCloseable {
+  private final Store store;
+  public record Dto(int a) {}
+  public enum Mode implements Runnable { A; public void run() {} }
+  public @interface Marker { String value() default ""; }
+  public Svc(Store store) { this.store = store; }
+  public Svc() { this(open()); }
+  public void put(String x) { store.save(x); decorate(x); }
+  public void put2(String x) { this.store.save(x, 2); }
+  void decorate(String x) {}
+  void render(String s) { render(s, 1); }
+  void render(String s, int n) {}
+  void varargs(Store... ss) { for (Store s : ss) { s.save("a"); } }
+  void twr() throws Exception { try (Other o = new Other()) { o.close(); } catch (RuntimeException e) { e.getMessage(); } }
+  void local() { var v = new Store(); v.save("x"); List<Store> l = null; l.add(v); }
+  public void close() {}
+}
+

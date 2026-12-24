@@ -1,0 +1,29 @@
+stats files=7 parsed=7 symbols=4 relations=15 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "src/barrel2.ts" TypeScript
+file "src/consumer.ts" TypeScript
+file "src/consumer2.ts" TypeScript
+file "src/direct.ts" TypeScript
+file "src/lib/index.ts" TypeScript
+file "src/lib/utils.ts" TypeScript
+file "tsconfig.json" JSON
+symbol TypeScript:src/consumer.ts:function:use1 2-2 "function use1()"
+symbol TypeScript:src/consumer2.ts:function:use2 2-2 "function use2()"
+symbol TypeScript:src/direct.ts:function:use3 2-2 "function use3()"
+symbol TypeScript:src/lib/utils.ts:function:formatDate 1-1 "function formatDate()"
+CALLS TypeScript:src/consumer.ts:function:use1 -> TypeScript:src/lib/utils.ts:function:formatDate import_resolved 0.86 module/symbol
+CALLS TypeScript:src/consumer2.ts:function:use2 -> TypeScript:src/lib/utils.ts:function:formatDate import_resolved 0.86 module/symbol
+CALLS TypeScript:src/direct.ts:function:use3 -> TypeScript:src/lib/utils.ts:function:formatDate import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:src/lib/utils.ts:function:formatDate -> TypeScript:src/consumer.ts:function:use1 import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/lib/utils.ts:function:formatDate -> TypeScript:src/consumer2.ts:function:use2 import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/lib/utils.ts:function:formatDate -> TypeScript:src/direct.ts:function:use3 import_resolved 0.75 module/symbol
+DEFINES file:src/consumer.ts -> TypeScript:src/consumer.ts:function:use1 exact 1 file/symbol
+DEFINES file:src/consumer2.ts -> TypeScript:src/consumer2.ts:function:use2 exact 1 file/symbol
+DEFINES file:src/direct.ts -> TypeScript:src/direct.ts:function:use3 exact 1 file/symbol
+DEFINES file:src/lib/utils.ts -> TypeScript:src/lib/utils.ts:function:formatDate exact 1 file/symbol
+IMPORTS file:src/barrel2.ts -> file:src/lib/index.ts import_resolved 0.9 module/file
+IMPORTS file:src/consumer.ts -> file:src/lib/index.ts import_resolved 0.9 module/file
+IMPORTS file:src/consumer2.ts -> file:src/barrel2.ts import_resolved 0.95 module/file
+IMPORTS file:src/direct.ts -> file:src/lib/utils.ts import_resolved 0.9 module/file
+IMPORTS file:src/lib/index.ts -> file:src/lib/utils.ts import_resolved 0.9 module/file
+records sha256 5bc4c1ce733412519dd4ccefaf68aff02edc00465c4d10e537e54bcc17e89379

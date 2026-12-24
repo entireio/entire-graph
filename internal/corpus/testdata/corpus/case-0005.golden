@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages Markdown=semantic reStructuredText=inventory-only
+file "doc.rst" reStructuredText
+file "notes.md" Markdown
+symbol reStructuredText:doc.rst:document:doc 1-7 "restructuredtext document doc"
+symbol Markdown:notes.md:section:Course-A 1-5 "markdown heading Course A"
+symbol Markdown:notes.md:section:Gradient-descent 2-3 "markdown heading Gradient descent" in Markdown:notes.md:section:Course-A
+symbol Markdown:notes.md:section:Convexity 4-5 "markdown heading Convexity" in Markdown:notes.md:section:Course-A
+CONTAINS Markdown:notes.md:section:Course-A -> Markdown:notes.md:section:Convexity exact 1 file/symbol
+CONTAINS Markdown:notes.md:section:Course-A -> Markdown:notes.md:section:Gradient-descent exact 1 file/symbol
+DEFINES file:doc.rst -> reStructuredText:doc.rst:document:doc exact 1 file/symbol
+DEFINES file:notes.md -> Markdown:notes.md:section:Convexity exact 1 file/symbol
+DEFINES file:notes.md -> Markdown:notes.md:section:Course-A exact 1 file/symbol
+DEFINES file:notes.md -> Markdown:notes.md:section:Gradient-descent exact 1 file/symbol
+X-ENTIRE:REFERENCES Markdown:notes.md:section:Convexity -> Markdown:notes.md:section:Gradient-descent exact 1 file/symbol
+records sha256 e24b0e71f805f5b5c8ce94ef29be3bd138310e1ee1002d25969647dd9547ad94

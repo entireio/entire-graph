@@ -1,0 +1,27 @@
+fixture-archive v1
+file "App.fs" 102
+module App
+
+open Lib
+
+let run () = Lib.double 3
+let run2 () = Inner.inc 4
+let run3 v = v |> Lib.piped
+
+file "Lib.fs" 296
+module Lib
+
+open System
+
+type Color = Red | Green | Blue
+type Point = { X: float; Y: float }
+type DepGraph = Map<string, string list>
+
+let add x y = x + y
+let double (x: int) : int = add x x
+let piped x = x |> double |> add 1
+
+module Inner =
+    let inc x = add x 1
+    let twice x = Inner2.go x
+

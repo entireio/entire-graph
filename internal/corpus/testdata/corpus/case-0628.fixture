@@ -1,0 +1,29 @@
+fixture-archive v1
+file "lib/helpers.ex" 53
+defmodule Helpers do
+  def fmt(x) do
+    x
+  end
+end
+
+file "lib/pair.ex" 206
+defmodule Importer do
+  import Helpers
+
+  def show(x) do
+    fmt(x)
+  end
+
+  defmodule Nested do
+    def inner(x) do
+      fmt(x)
+    end
+  end
+end
+
+defmodule Sibling do
+  def go(x) do
+    fmt(x)
+  end
+end
+

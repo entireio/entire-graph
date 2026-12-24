@@ -1,0 +1,22 @@
+fixture-archive v1
+file "app/MathUtil.java" 93
+package app;
+public class MathUtil { public static int add(int a, int b) { return a + b; } }
+
+file "other/MathUtil.java" 95
+package other;
+public class MathUtil { public static int add(int a, int b) { return a - b; } }
+
+file "web/Ctl.java" 98
+package web;
+import app.MathUtil;
+public class Ctl {
+    int q() { return MathUtil.add(1, 2); }
+}
+
+file "web/User.java" 82
+package web;
+public class User {
+    int q() { return app.MathUtil.add(1, 2); }
+}
+

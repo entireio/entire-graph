@@ -1,0 +1,21 @@
+fixture-archive v1
+file "Shape.swift" 156
+import SwiftUI
+struct Tri: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: rect.origin)
+        return p
+    }
+}
+
+file "build.py" 73
+from pathlib import Path
+
+def out_dir() -> Path:
+    return Path("dist")
+
+file "three.js" 72
+class Path { moveTo(x, y) { return this; } }
+module.exports = { Path };
+

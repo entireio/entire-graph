@@ -1,0 +1,7 @@
+fixture-archive v1
+file "z.ts" 87
+export function outer() {
+  function innerOnly() { return 1; }
+  return innerOnly();
+}
+

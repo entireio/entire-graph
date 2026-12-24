@@ -1,0 +1,71 @@
+fixture-archive v1
+file "src/app/Circle.kt" 432
+package app
+
+class Circle(val r: Double) : Base("circle"), Shape {
+    constructor() : this(1.0)
+
+    companion object {
+        fun unit(): Circle {
+            return Circle(1.0)
+        }
+    }
+
+    override fun area(): Double {
+        return r * r
+    }
+
+    override fun describe(): String {
+        return super.describe() + this.area() + hidden() + topLevel()
+    }
+
+    private fun secret(): Int {
+        return 2
+    }
+}
+
+file "src/app/Main.kt" 129
+package app
+
+import app.Registry
+
+fun main() {
+    val c = Circle(2.0)
+    Registry.register(c)
+    c.area()
+    Circle.unit()
+}
+
+file "src/app/Types.kt" 406
+package app
+
+interface Shape {
+    fun area(): Double
+}
+
+enum class Color { RED, GREEN }
+
+annotation class Marker
+
+open class Base(val name: String) {
+    open fun describe(): String {
+        return name
+    }
+    internal fun hidden(): Int {
+        return 1
+    }
+}
+
+object Registry {
+    fun register(s: Shape) {
+    }
+}
+
+typealias Name = String
+
+val TOP: Int = 3
+
+fun topLevel(): Int {
+    return 1
+}
+

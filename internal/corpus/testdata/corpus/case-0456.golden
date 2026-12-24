@@ -1,0 +1,32 @@
+stats files=5 parsed=5 symbols=6 relations=16 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "src/impl/real.ts" TypeScript
+file "src/rel.ts" TypeScript
+file "src/types/api.d.ts" TypeScript
+file "src/view.ts" TypeScript
+file "tsconfig.json" JSON
+external external:import:#app/types/api import "#app/types/api"
+external external:import:./types/api import "./types/api"
+symbol TypeScript:src/impl/real.ts:function:realFn 1-1 "function realFn(): number"
+symbol TypeScript:src/rel.ts:function:go 3-3 "function go()"
+symbol TypeScript:src/types/api.d.ts:interface:ApiUser 1-1 "interface ApiUser"
+symbol TypeScript:src/types/api.d.ts:field:ApiUser.id 1-1 "id : string" qualified "ApiUser.id" in TypeScript:src/types/api.d.ts:interface:ApiUser
+symbol TypeScript:src/types/api.d.ts:function:fetchUser 2-2 "function fetchUser(id: string): ApiUser"
+symbol TypeScript:src/view.ts:function:show 3-3 "function show(u: ApiUser)"
+CALLS TypeScript:src/rel.ts:function:go -> TypeScript:src/impl/real.ts:function:realFn import_resolved 0.86 module/symbol
+CALLS TypeScript:src/view.ts:function:show -> TypeScript:src/impl/real.ts:function:realFn import_resolved 0.86 module/symbol
+CONTAINS TypeScript:src/types/api.d.ts:interface:ApiUser -> TypeScript:src/types/api.d.ts:field:ApiUser.id exact 1 file/symbol
+DATA_FLOWS TypeScript:src/impl/real.ts:function:realFn -> TypeScript:src/view.ts:function:show import_resolved 0.75 module/symbol
+DEFINES file:src/impl/real.ts -> TypeScript:src/impl/real.ts:function:realFn exact 1 file/symbol
+DEFINES file:src/rel.ts -> TypeScript:src/rel.ts:function:go exact 1 file/symbol
+DEFINES file:src/types/api.d.ts -> TypeScript:src/types/api.d.ts:field:ApiUser.id exact 1 file/symbol
+DEFINES file:src/types/api.d.ts -> TypeScript:src/types/api.d.ts:function:fetchUser exact 1 file/symbol
+DEFINES file:src/types/api.d.ts -> TypeScript:src/types/api.d.ts:interface:ApiUser exact 1 file/symbol
+DEFINES file:src/view.ts -> TypeScript:src/view.ts:function:show exact 1 file/symbol
+IMPORTS file:src/rel.ts -> external:import:./types/api name_only 0.8 external/external
+IMPORTS file:src/rel.ts -> file:src/impl/real.ts import_resolved 0.95 module/file
+IMPORTS file:src/view.ts -> external:import:#app/types/api name_only 0.8 external/external
+IMPORTS file:src/view.ts -> file:src/impl/real.ts import_resolved 0.9 module/file
+RETURNS_TYPE TypeScript:src/types/api.d.ts:function:fetchUser -> TypeScript:src/types/api.d.ts:interface:ApiUser exact 0.85 file/symbol
+USES_TYPE TypeScript:src/types/api.d.ts:function:fetchUser -> TypeScript:src/types/api.d.ts:interface:ApiUser exact 0.85 file/symbol
+records sha256 3255d63f7ba9b173a652671fe25ea211af37f9b2cc27e312aee56c39774f63cc

@@ -1,0 +1,14 @@
+stats files=2 parsed=2 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "src/logger.js" JavaScript
+file "src/use.js" JavaScript
+symbol JavaScript:src/logger.js:class:Logger 1-1 "class Logger"
+symbol JavaScript:src/logger.js:method:Logger.info 1-1 "info(m)" qualified "Logger.info" in JavaScript:src/logger.js:class:Logger
+symbol JavaScript:src/use.js:function:make 2-5 "function make()"
+CALLS JavaScript:src/use.js:function:make -> JavaScript:src/logger.js:method:Logger.info type_inferred 0.85 module/symbol
+CONTAINS JavaScript:src/logger.js:class:Logger -> JavaScript:src/logger.js:method:Logger.info exact 1 file/symbol
+DEFINES file:src/logger.js -> JavaScript:src/logger.js:class:Logger exact 1 file/symbol
+DEFINES file:src/logger.js -> JavaScript:src/logger.js:method:Logger.info exact 1 file/symbol
+DEFINES file:src/use.js -> JavaScript:src/use.js:function:make exact 1 file/symbol
+IMPORTS file:src/use.js -> file:src/logger.js import_resolved 0.95 module/file
+records sha256 8ecac404180388551ed85b644aaf916ebe221ac5033104ed2c000d8f607bb77e

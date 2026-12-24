@@ -1,0 +1,18 @@
+fixture-archive v1
+file "lib/ctl.ex" 114
+defmodule MyApp.Web do
+  alias MyApp.Accounts.User
+  require Logger
+
+  def show(id) do
+    User.get(id)
+  end
+end
+
+file "lib/user.ex" 67
+defmodule MyApp.Accounts.User do
+  def get(id) do
+    id
+  end
+end
+

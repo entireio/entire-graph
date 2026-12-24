@@ -1,0 +1,19 @@
+stats files=1 parsed=1 symbols=4 relations=11 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:class:Base 1-3 "class Base"
+symbol Python:a.py:method:Base.run 2-3 "def run(self)" qualified "Base.run" in Python:a.py:class:Base
+symbol Python:a.py:class:Child 5-8 "class Child(Base)"
+symbol Python:a.py:method:Child.run 6-8 "def run(self)" qualified "Child.run" in Python:a.py:class:Child
+CALLS Python:a.py:method:Child.run -> Python:a.py:method:Base.run exact 0.82 file/symbol
+CONSTRUCTS Python:a.py:method:Child.run -> Python:a.py:class:Base exact 0.92 file/symbol
+CONTAINS Python:a.py:class:Base -> Python:a.py:method:Base.run exact 1 file/symbol
+CONTAINS Python:a.py:class:Child -> Python:a.py:method:Child.run exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:class:Base exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:class:Child exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Base.run exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Child.run exact 1 file/symbol
+EXTENDS Python:a.py:class:Child -> Python:a.py:class:Base exact 0.9 file/symbol
+INHERITS Python:a.py:class:Child -> Python:a.py:class:Base exact 0.9 file/symbol
+OVERRIDES Python:a.py:method:Child.run -> Python:a.py:method:Base.run exact 0.85 module/symbol
+records sha256 3901e7a59b3f81473487710d82e2cff710ddecdf414631031d4ff92c63acec5c

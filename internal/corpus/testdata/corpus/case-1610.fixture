@@ -1,0 +1,33 @@
+fixture-archive v1
+file "other/helper2.ts" 28
+export function helper() {}
+
+file "src/alias.ts" 66
+import { helper as h } from "./lib";
+export function k() { h(); }
+
+file "src/barrel.ts" 32
+export { helper } from "./lib";
+
+file "src/direct.ts" 66
+import { helper } from "./lib";
+export function d() { helper(); }
+
+file "src/lib.ts" 28
+export function helper() {}
+
+file "src/page.ts" 85
+import { useRouter } from "next/navigation";
+export function Page() { useRouter(); }
+
+file "src/shadow.ts" 90
+import { helper } from "./lib";
+export function s() { const helper = () => 1; helper(); }
+
+file "src/viabarrel.ts" 70
+import { helper } from "./barrel";
+export function vb() { helper(); }
+
+file "test/mocks.ts" 43
+export function useRouter() { return {}; }
+

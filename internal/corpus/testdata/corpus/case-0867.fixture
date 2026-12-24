@@ -1,0 +1,26 @@
+fixture-archive v1
+file "Color.java" 106
+package p;
+public enum Color {
+    RED(load());
+    Color(int x) {}
+    static int load() { return 1; }
+}
+
+file "Helper.java" 54
+package p;
+public class Helper { public Helper() {} }
+
+file "JavaVersion.java" 299
+package p;
+public final class JavaVersion {
+    private static final int major = determine();
+    private final Helper h = new Helper();
+    static { boot(); }
+    { inst(); }
+    private static int determine() { return 1; }
+    static void boot() {}
+    void inst() {}
+    void ctl() { boot(); }
+}
+

@@ -1,0 +1,10 @@
+fixture-archive v1
+file "m.dart" 176
+class Base {}
+class Other {}
+abstract class Third<T> {}
+mixin Selectable on Base, Other {}
+mixin Single on Base {}
+mixin Gen on Third<Base>, Other {}
+class Kid extends Base {}
+

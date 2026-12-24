@@ -1,0 +1,59 @@
+stats files=2 parsed=2 symbols=13 relations=38 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "client.py" Python
+external external:import:client.Client import "client.Client"
+external external:import:typing import "typing"
+external external:import:typing.Optional import "typing.Optional"
+symbol Python:a.py:function:ann 4-5 "def ann(c: Client)"
+symbol Python:a.py:function:opt 7-8 "def opt(c: Optional[Client])"
+symbol Python:a.py:function:union 10-11 "def union(c: \"Client | None\")"
+symbol Python:a.py:function:local 13-15 "def local()"
+symbol Python:a.py:function:withb 17-19 "def withb()"
+symbol Python:a.py:function:rebound 21-23 "def rebound(c: Client)"
+symbol Python:a.py:function:outer 25-28 "def outer()"
+symbol Python:a.py:function:inner 26-27 "def inner(c: Client)" in Python:a.py:function:outer
+symbol Python:client.py:class:Client 1-9 "class Client"
+symbol Python:client.py:method:Client.send 2-3 "def send(self)" qualified "Client.send" in Python:client.py:class:Client
+symbol Python:client.py:method:Client.close 4-5 "def close(self)" qualified "Client.close" in Python:client.py:class:Client
+symbol Python:client.py:method:Client.__enter__ 6-7 "def __enter__(self)" qualified "Client.__enter__" in Python:client.py:class:Client
+symbol Python:client.py:method:Client.__exit__ 8-9 "def __exit__(self, *a)" qualified "Client.__exit__" in Python:client.py:class:Client
+CALLS Python:a.py:function:ann -> Python:client.py:method:Client.send type_inferred 0.83 module/symbol
+CALLS Python:a.py:function:inner -> Python:client.py:method:Client.close type_inferred 0.83 module/symbol
+CALLS Python:a.py:function:local -> Python:client.py:method:Client.send type_inferred 0.85 module/symbol
+CALLS Python:a.py:function:rebound -> Python:client.py:method:Client.send type_inferred 0.83 module/symbol
+CONSTRUCTS Python:a.py:function:local -> Python:client.py:class:Client import_resolved 0.86 module/symbol
+CONSTRUCTS Python:a.py:function:withb -> Python:client.py:class:Client import_resolved 0.86 module/symbol
+CONTAINS Python:a.py:function:outer -> Python:a.py:function:inner exact 1 file/symbol
+CONTAINS Python:client.py:class:Client -> Python:client.py:method:Client.__enter__ exact 1 file/symbol
+CONTAINS Python:client.py:class:Client -> Python:client.py:method:Client.__exit__ exact 1 file/symbol
+CONTAINS Python:client.py:class:Client -> Python:client.py:method:Client.close exact 1 file/symbol
+CONTAINS Python:client.py:class:Client -> Python:client.py:method:Client.send exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:ann exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:inner exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:local exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:opt exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:outer exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:rebound exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:union exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:withb exact 1 file/symbol
+DEFINES file:client.py -> Python:client.py:class:Client exact 1 file/symbol
+DEFINES file:client.py -> Python:client.py:method:Client.__enter__ exact 1 file/symbol
+DEFINES file:client.py -> Python:client.py:method:Client.__exit__ exact 1 file/symbol
+DEFINES file:client.py -> Python:client.py:method:Client.close exact 1 file/symbol
+DEFINES file:client.py -> Python:client.py:method:Client.send exact 1 file/symbol
+IMPORTS file:a.py -> external:import:client.Client name_only 0.8 external/external
+IMPORTS file:a.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:a.py -> external:import:typing.Optional name_only 0.8 external/external
+IMPORTS file:a.py -> file:client.py import_resolved 0.88 module/file
+PARAM_TYPE Python:a.py:function:ann -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+PARAM_TYPE Python:a.py:function:inner -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+PARAM_TYPE Python:a.py:function:opt -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+PARAM_TYPE Python:a.py:function:rebound -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+PARAM_TYPE Python:a.py:function:union -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+USES_TYPE Python:a.py:function:ann -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+USES_TYPE Python:a.py:function:inner -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+USES_TYPE Python:a.py:function:opt -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+USES_TYPE Python:a.py:function:rebound -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+USES_TYPE Python:a.py:function:union -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+records sha256 789305360b4d88e9c694d588ee202506fac4b8e3311a232b7971e92cfed22cc2

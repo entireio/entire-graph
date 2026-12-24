@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "packages/web/src/app/page.ts" TypeScript
+file "packages/web/src/lib/format.ts" TypeScript
+file "packages/web/tsconfig.json" JSON
+external external:config:json/compilerOptions config "json/compilerOptions"
+symbol TypeScript:packages/web/src/app/page.ts:function:render 2-2 "function render(): string"
+symbol TypeScript:packages/web/src/lib/format.ts:function:formatMoney 1-1 "function formatMoney(v: number): string"
+symbol JSON:packages/web/tsconfig.json:section:compilerOptions 3-3 "json key compilerOptions"
+CALLS TypeScript:packages/web/src/app/page.ts:function:render -> TypeScript:packages/web/src/lib/format.ts:function:formatMoney import_resolved 0.86 module/symbol
+CONFIGURES JSON:packages/web/tsconfig.json:section:compilerOptions -> external:config:json/compilerOptions pattern 0.65 external/config
+DATA_FLOWS TypeScript:packages/web/src/lib/format.ts:function:formatMoney -> TypeScript:packages/web/src/app/page.ts:function:render import_resolved 0.75 module/symbol
+DEFINES file:packages/web/src/app/page.ts -> TypeScript:packages/web/src/app/page.ts:function:render exact 1 file/symbol
+DEFINES file:packages/web/src/lib/format.ts -> TypeScript:packages/web/src/lib/format.ts:function:formatMoney exact 1 file/symbol
+DEFINES file:packages/web/tsconfig.json -> JSON:packages/web/tsconfig.json:section:compilerOptions exact 1 file/symbol
+IMPORTS file:packages/web/src/app/page.ts -> file:packages/web/src/lib/format.ts import_resolved 0.9 module/file
+records sha256 314239818e96d1e9939f6280c1b77efb27e4ea69749683dcda2d8fa6f9c98bb7

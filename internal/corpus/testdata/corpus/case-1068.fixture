@@ -1,0 +1,22 @@
+fixture-archive v1
+file "Cargo.toml" 41
+[package]
+name = "app"
+version = "0.1.0"
+
+file "src/billing.rs" 72
+use crate::model::Invoice;
+pub fn make(i: Invoice) -> u32 { i.total() }
+
+file "src/lib.rs" 32
+pub mod model;
+pub mod billing;
+
+file "src/model/item.rs" 70
+pub struct Invoice;
+impl Invoice { pub fn total(&self) -> u32 { 1 } }
+
+file "src/model/mod.rs" 33
+mod item;
+pub use item::Invoice;
+

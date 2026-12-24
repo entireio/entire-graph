@@ -1,0 +1,29 @@
+stats files=3 parsed=3 symbols=8 relations=15 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+file "b.php" PHP
+file "c.php" PHP
+symbol PHP:a.php:class:WithHeredoc 3-10 "class WithHeredoc"
+symbol PHP:a.php:method:WithHeredoc.sql 4-8 "public function sql(): string" qualified "WithHeredoc.sql" in PHP:a.php:class:WithHeredoc
+symbol PHP:a.php:method:WithHeredoc.other 9-9 "public function other(): int" qualified "WithHeredoc.other" in PHP:a.php:class:WithHeredoc
+symbol PHP:b.php:class:WithNowdoc 3-10 "class WithNowdoc"
+symbol PHP:b.php:method:WithNowdoc.txt 4-8 "public function txt(): string" qualified "WithNowdoc.txt" in PHP:b.php:class:WithNowdoc
+symbol PHP:b.php:method:WithNowdoc.after 9-9 "public function after(): int" qualified "WithNowdoc.after" in PHP:b.php:class:WithNowdoc
+symbol PHP:c.php:class:Plain 3-5 "class Plain"
+symbol PHP:c.php:method:Plain.p 4-4 "public function p(): int" qualified "Plain.p" in PHP:c.php:class:Plain
+CALLS PHP:c.php:method:Plain.p -> PHP:a.php:method:WithHeredoc.other type_inferred 0.8 module/symbol
+CONSTRUCTS PHP:c.php:method:Plain.p -> PHP:a.php:class:WithHeredoc import_resolved 0.86 module/symbol
+CONTAINS PHP:a.php:class:WithHeredoc -> PHP:a.php:method:WithHeredoc.other exact 1 file/symbol
+CONTAINS PHP:a.php:class:WithHeredoc -> PHP:a.php:method:WithHeredoc.sql exact 1 file/symbol
+CONTAINS PHP:b.php:class:WithNowdoc -> PHP:b.php:method:WithNowdoc.after exact 1 file/symbol
+CONTAINS PHP:b.php:class:WithNowdoc -> PHP:b.php:method:WithNowdoc.txt exact 1 file/symbol
+CONTAINS PHP:c.php:class:Plain -> PHP:c.php:method:Plain.p exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:WithHeredoc exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:WithHeredoc.other exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:WithHeredoc.sql exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:class:WithNowdoc exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:method:WithNowdoc.after exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:method:WithNowdoc.txt exact 1 file/symbol
+DEFINES file:c.php -> PHP:c.php:class:Plain exact 1 file/symbol
+DEFINES file:c.php -> PHP:c.php:method:Plain.p exact 1 file/symbol
+records sha256 ab271052052f5bbd9593e05d34bc3c09b30415b8d421cd0648267594ff3c09b0

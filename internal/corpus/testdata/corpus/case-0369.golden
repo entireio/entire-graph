@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=5 relations=15 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "calc.ex" Elixir
+symbol Elixir:calc.ex:module:Calc 1-8 "defmodule Calc"
+symbol Elixir:calc.ex:method:Calc.add 2-2 "def add(a, b), do: a + b" qualified "Calc.add" in Elixir:calc.ex:module:Calc
+symbol Elixir:calc.ex:method:Calc.line_caller 3-3 "def line_caller(x), do: add(x, 1)" qualified "Calc.line_caller" in Elixir:calc.ex:module:Calc
+symbol Elixir:calc.ex:method:Calc.priv_caller 4-4 "defp priv_caller(x), do: add(x, 3)" qualified "Calc.priv_caller" in Elixir:calc.ex:module:Calc
+symbol Elixir:calc.ex:method:Calc.block_caller 5-7 "def block_caller(x)" qualified "Calc.block_caller" in Elixir:calc.ex:module:Calc
+CALLS Elixir:calc.ex:method:Calc.block_caller -> Elixir:calc.ex:method:Calc.add exact 0.92 file/symbol
+CALLS Elixir:calc.ex:method:Calc.line_caller -> Elixir:calc.ex:method:Calc.add exact 0.92 file/symbol
+CALLS Elixir:calc.ex:method:Calc.priv_caller -> Elixir:calc.ex:method:Calc.add exact 0.92 file/symbol
+CONTAINS Elixir:calc.ex:module:Calc -> Elixir:calc.ex:method:Calc.add exact 1 file/symbol
+CONTAINS Elixir:calc.ex:module:Calc -> Elixir:calc.ex:method:Calc.block_caller exact 1 file/symbol
+CONTAINS Elixir:calc.ex:module:Calc -> Elixir:calc.ex:method:Calc.line_caller exact 1 file/symbol
+CONTAINS Elixir:calc.ex:module:Calc -> Elixir:calc.ex:method:Calc.priv_caller exact 1 file/symbol
+DATA_FLOWS Elixir:calc.ex:method:Calc.block_caller -> Elixir:calc.ex:method:Calc.add exact 0.7 file/symbol
+DATA_FLOWS Elixir:calc.ex:method:Calc.line_caller -> Elixir:calc.ex:method:Calc.add exact 0.7 file/symbol
+DATA_FLOWS Elixir:calc.ex:method:Calc.priv_caller -> Elixir:calc.ex:method:Calc.add exact 0.7 file/symbol
+DEFINES file:calc.ex -> Elixir:calc.ex:method:Calc.add exact 1 file/symbol
+DEFINES file:calc.ex -> Elixir:calc.ex:method:Calc.block_caller exact 1 file/symbol
+DEFINES file:calc.ex -> Elixir:calc.ex:method:Calc.line_caller exact 1 file/symbol
+DEFINES file:calc.ex -> Elixir:calc.ex:method:Calc.priv_caller exact 1 file/symbol
+DEFINES file:calc.ex -> Elixir:calc.ex:module:Calc exact 1 file/symbol
+records sha256 2108864dbb3bd9f447151e0307a9a99c42bd0fcd7ada3b60f9b048231d76c852

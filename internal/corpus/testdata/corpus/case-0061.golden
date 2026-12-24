@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "other.py" Python
+file "src/app.py" Python
+symbol Python:other.py:function:helper 1-2 "def helper()"
+symbol Python:src/app.py:function:helper 1-2 "def helper()"
+symbol Python:src/app.py:function:caller 3-4 "def caller()"
+CALLS Python:src/app.py:function:caller -> Python:src/app.py:function:helper exact 0.92 file/symbol
+DATA_FLOWS Python:src/app.py:function:helper -> Python:src/app.py:function:caller exact 0.75 file/symbol
+DEFINES file:other.py -> Python:other.py:function:helper exact 1 file/symbol
+DEFINES file:src/app.py -> Python:src/app.py:function:caller exact 1 file/symbol
+DEFINES file:src/app.py -> Python:src/app.py:function:helper exact 1 file/symbol
+records sha256 f3596ba343a23be345aa08bf76cefb39869c20a06cfca2c6bcba2542bdf170b2

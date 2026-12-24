@@ -1,0 +1,28 @@
+fixture-archive v1
+file "m.py" 22
+def f():
+    return 1
+
+file "use.py" 260
+from m import f as g
+from m import f
+import functools
+
+def top():
+    return g()
+
+def top_plain():
+    return f()
+
+class K:
+    def meth(self):
+        return g()
+
+    @staticmethod
+    def st():
+        return g()
+
+@functools.cache
+def deco():
+    return g()
+

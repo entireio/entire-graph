@@ -1,0 +1,11 @@
+fixture-archive v1
+file "s.sql" 137
+BEGIN;
+CREATE TABLE before_do (id INT PRIMARY KEY);
+DO $$
+BEGIN
+  PERFORM 1;
+END $$;
+CREATE TABLE after_do (id INT PRIMARY KEY);
+COMMIT;
+

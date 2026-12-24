@@ -1,0 +1,15 @@
+fixture-archive v1
+file "foo.lua" 153
+local Foo = {}
+function Foo.bar()
+  Foo.helper()
+end
+function Foo._bar()
+  Foo.other()
+end
+function Foo.helper()
+end
+function Foo.other()
+end
+return Foo
+

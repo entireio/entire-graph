@@ -1,0 +1,34 @@
+stats files=3 parsed=3 symbols=8 relations=20 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "Ext.scala" Scala
+file "Point.scala" Scala
+file "Use2.scala" Scala
+symbol Scala:Ext.scala:function:norm 3-3 "def norm: Int ="
+symbol Scala:Ext.scala:function:scaled 4-4 "def scaled(k: Int): Point ="
+symbol Scala:Ext.scala:class:Use 6-9 "object Use"
+symbol Scala:Ext.scala:method:Use.run 7-7 "def run(p: Point): Int =" qualified "Use.run" in Scala:Ext.scala:class:Use
+symbol Scala:Ext.scala:method:Use.helper 8-8 "def helper(): Int =" qualified "Use.helper" in Scala:Ext.scala:class:Use
+symbol Scala:Point.scala:class:Point 2-2 "class Point(val x: Int, val y: Int)"
+symbol Scala:Use2.scala:class:Use2 2-4 "object Use2"
+symbol Scala:Use2.scala:method:Use2.run2 3-3 "def run2(p: Point): Point =" qualified "Use2.run2" in Scala:Use2.scala:class:Use2
+CALLS Scala:Ext.scala:method:Use.run -> Scala:Ext.scala:method:Use.helper exact 0.92 file/symbol
+CONSTRUCTS Scala:Ext.scala:function:scaled -> Scala:Point.scala:class:Point name_only 0.68 workspace/symbol
+CONTAINS Scala:Ext.scala:class:Use -> Scala:Ext.scala:method:Use.helper exact 1 file/symbol
+CONTAINS Scala:Ext.scala:class:Use -> Scala:Ext.scala:method:Use.run exact 1 file/symbol
+CONTAINS Scala:Use2.scala:class:Use2 -> Scala:Use2.scala:method:Use2.run2 exact 1 file/symbol
+DEFINES file:Ext.scala -> Scala:Ext.scala:class:Use exact 1 file/symbol
+DEFINES file:Ext.scala -> Scala:Ext.scala:function:norm exact 1 file/symbol
+DEFINES file:Ext.scala -> Scala:Ext.scala:function:scaled exact 1 file/symbol
+DEFINES file:Ext.scala -> Scala:Ext.scala:method:Use.helper exact 1 file/symbol
+DEFINES file:Ext.scala -> Scala:Ext.scala:method:Use.run exact 1 file/symbol
+DEFINES file:Point.scala -> Scala:Point.scala:class:Point exact 1 file/symbol
+DEFINES file:Use2.scala -> Scala:Use2.scala:class:Use2 exact 1 file/symbol
+DEFINES file:Use2.scala -> Scala:Use2.scala:method:Use2.run2 exact 1 file/symbol
+PARAM_TYPE Scala:Ext.scala:method:Use.run -> Scala:Point.scala:class:Point name_only 0.75 module/symbol
+PARAM_TYPE Scala:Use2.scala:method:Use2.run2 -> Scala:Point.scala:class:Point name_only 0.75 module/symbol
+RETURNS_TYPE Scala:Ext.scala:function:scaled -> Scala:Point.scala:class:Point name_only 0.75 module/symbol
+RETURNS_TYPE Scala:Use2.scala:method:Use2.run2 -> Scala:Point.scala:class:Point name_only 0.75 module/symbol
+USES_TYPE Scala:Ext.scala:function:scaled -> Scala:Point.scala:class:Point name_only 0.75 module/symbol
+USES_TYPE Scala:Ext.scala:method:Use.run -> Scala:Point.scala:class:Point name_only 0.75 module/symbol
+USES_TYPE Scala:Use2.scala:method:Use2.run2 -> Scala:Point.scala:class:Point name_only 0.75 module/symbol
+records sha256 4d5fd678c6feca2e0fa849fae0b8777b76e09b8a749024685b91fc49b6feaec1

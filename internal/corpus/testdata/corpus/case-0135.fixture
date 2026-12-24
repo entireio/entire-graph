@@ -1,0 +1,8 @@
+fixture-archive v1
+file "model.sqlx" 77
+config { type: "table", schema: "analytics" }
+SELECT * FROM ${ref("orders")}
+
+file "orders.sql" 30
+CREATE TABLE orders (id int);
+

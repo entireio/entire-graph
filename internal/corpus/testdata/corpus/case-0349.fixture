@@ -1,0 +1,14 @@
+fixture-archive v1
+file "aaa.ts" 85
+export class Animal { other() { return 1; } }
+export interface Walker { w2(): void }
+
+file "base.ts" 87
+export class Animal { speak() { return 1; } }
+export interface Walker { walk(): void }
+
+file "dog.ts" 170
+import * as base from './base';
+export class Dog extends base.Animal implements base.Walker { walk() {} }
+export interface FastWalker extends base.Walker { run(): void }
+

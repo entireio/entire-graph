@@ -1,0 +1,32 @@
+stats files=5 parsed=5 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/mod.py" Python
+file "pkg/sub/__init__.py" Python
+file "pkg/sub/deep.py" Python
+file "use.py" Python
+symbol Python:pkg/mod.py:function:f 1-2 "def f()"
+symbol Python:pkg/mod.py:class:C 4-5 "class C"
+symbol Python:pkg/sub/deep.py:function:g 1-2 "def g()"
+symbol Python:use.py:function:a 6-7 "def a()"
+symbol Python:use.py:function:b 9-10 "def b()"
+symbol Python:use.py:function:c 12-13 "def c()"
+symbol Python:use.py:function:d 15-16 "def d()"
+symbol Python:use.py:function:e 18-19 "def e()"
+CALLS Python:use.py:function:a -> Python:pkg/mod.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:use.py:function:b -> Python:pkg/mod.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:use.py:function:c -> Python:pkg/mod.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:use.py:function:d -> Python:pkg/sub/deep.py:function:g import_resolved 0.86 module/symbol
+CONSTRUCTS Python:use.py:function:e -> Python:pkg/mod.py:class:C import_resolved 0.86 module/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:class:C exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:f exact 1 file/symbol
+DEFINES file:pkg/sub/deep.py -> Python:pkg/sub/deep.py:function:g exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:a exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:b exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:c exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:d exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:e exact 1 file/symbol
+IMPORTS file:use.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:use.py -> file:pkg/mod.py import_resolved 0.88 module/file
+IMPORTS file:use.py -> file:pkg/sub/deep.py import_resolved 0.88 module/file
+records sha256 81d957c54d203d8d4fde154ffb3ab0f9b6dd8a43dafe71b607070c1f13f62ec1

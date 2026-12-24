@@ -1,0 +1,29 @@
+fixture-archive v1
+file "app/InputView.kt" 105
+package app
+
+class InputView {
+    fun updateKeyboardShow(show: Boolean) {
+        println(show)
+    }
+}
+
+file "app/OtherView.kt" 105
+package app
+
+class OtherView {
+    fun updateKeyboardShow(show: Boolean) {
+        println(show)
+    }
+}
+
+file "app/Screen.kt" 122
+package app
+
+class Screen {
+    fun open() {
+        val view = InputView()
+        view.updateKeyboardShow(true)
+    }
+}
+

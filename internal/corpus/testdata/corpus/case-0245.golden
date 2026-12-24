@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "t.py" Python
+symbol Python:t.py:function:tokenize 1-3 "def tokenize(text)"
+DEFINES file:t.py -> Python:t.py:function:tokenize exact 1 file/symbol
+records sha256 9d7e548dbd3c96874c493f9405809abb3e521493eb2a761c1184dd2df809a0c5

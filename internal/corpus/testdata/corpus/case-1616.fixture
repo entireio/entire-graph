@@ -1,0 +1,19 @@
+fixture-archive v1
+file "src/C.php" 180
+<?php
+namespace App;
+use Symfony\Component\Routing\Annotation\Route;
+use App\Mine;
+class C {
+    #[Route('/x')]
+    public function a() {}
+    #[Mine]
+    public function b() {}
+}
+
+file "src/Mine.php" 49
+<?php
+namespace App;
+#[\Attribute]
+class Mine {}
+
