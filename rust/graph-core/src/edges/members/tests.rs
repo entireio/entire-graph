@@ -641,3 +641,49 @@ fn a_same_line_annotation_belongs_to_its_own_declaration() {
     );
     assert_eq!(rows, want(&["C USES_TYPE Mark", "C.walk USES_TYPE Other"]));
 }
+
+// Braces inside an annotation's arguments do not cut the annotation off.
+#[test]
+fn an_annotation_with_braced_arguments_still_relates() {
+    let rows = edges(
+        "Java",
+        &[
+            ("p/Marks.java", "package p;\npublic class Marks {}\n"),
+            ("p/Above.java", "package p;\npublic class Above {}\n"),
+            (
+                "p/C.java",
+                "package p;\npublic class C {\n  @Above\n  @Marks({\"a\"}) void m() {}\n}\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["C.m USES_TYPE Above", "C.m USES_TYPE Marks"]));
+}
+
+// A regular expression literal reads no constant named like its text.
+#[test]
+fn a_regexp_literal_is_no_constant_read() {
+    let rows = edges(
+        "JavaScript",
+        &[(
+            "src/m.js",
+            "export const ERROR = 'error';\nexport function matches(s) { return /ERROR/.test(s); }\nexport function reads() { const n = 4 / 2; return ERROR + n / 1; }\n",
+        )],
+    );
+    assert_eq!(rows, want(&["reads READS_FIELD ERROR"]));
+}
+
+// A decorator parameter of an enclosing function hides the imported one.
+#[test]
+fn a_decorator_parameter_hides_the_import() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/deco.ts", "export function Log(target: any): any { return target; }\n"),
+            (
+                "src/svc.ts",
+                "import { Log } from \"./deco\";\nexport function wrap(Log: any) {\n  @Log\n  class C {}\n  return C;\n}\n@Log\nexport class D {}\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["D CALLS Log"]));
+}

@@ -769,7 +769,30 @@ impl<'p, 'a> Pass<'p, 'a> {
         } else {
             "annotation or attribute applied to the declaration"
         };
+        // A decorator is a value: a parameter or local of a callable around
+        // the declaration with the decorator's name hides the import.
+        let scopes: Vec<&'a Symbol> = if accept == Accept::Decorators {
+            self.f
+                .symbols
+                .iter()
+                .filter(|c| {
+                    matches!(c.kind.as_str(), "function" | "method" | "constructor")
+                        && c.id != s.id
+                        && c.source_start_byte < s.source_start_byte
+                        && s.source_end_byte <= c.source_end_byte
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         for (at, spelling) in names {
+            let root = spelling.split('.').next().unwrap_or(&spelling);
+            if scopes
+                .iter()
+                .any(|scope| shadowed(&self.masked, scope, root, &[]))
+            {
+                continue;
+            }
             if lang == "C#" {
                 let long = format!("{spelling}Attribute");
                 if self.link(s, &long, at, "USES_TYPE", reason, accept, emit) {
@@ -804,9 +827,19 @@ impl<'p, 'a> Pass<'p, 'a> {
         // line ends or opens first: in `@Mark class C { void run() {} }`
         // the annotation belongs to C, not to run.
         let line = self.masked[..start].rfind('\n').map_or(0, |i| i + 1);
-        let mut from = self.masked[line..start]
-            .rfind(['{', '}', ';'])
-            .map_or(line, |i| line + i + 1);
+        // Braces inside an annotation's arguments, `@SuppressWarnings({"a"})`,
+        // do not end a declaration.
+        let mut depth = 0usize;
+        let mut cut = None;
+        for (i, b) in self.masked[line..start].bytes().enumerate() {
+            match b {
+                b'(' => depth += 1,
+                b')' => depth = depth.saturating_sub(1),
+                b'{' | b'}' | b';' if depth == 0 => cut = Some(i),
+                _ => {}
+            }
+        }
+        let mut from = cut.map_or(line, |i| line + i + 1);
         // Whole annotation lines above count only when nothing precedes the
         // declaration on its own line.
         let walk = from == line;
@@ -1578,6 +1611,68 @@ fn depths(text: &str) -> Vec<u16> {
         .collect()
 }
 
+// Blanks the bodies of JavaScript regular expression literals, which the
+// string masker leaves: `/ERROR/.test(s)` reads no binding named ERROR. A
+// slash opens a literal where an operand is expected: after an operator,
+// an opening bracket, a comma, a line start or a keyword such as return.
+fn mask_regexps(masked: String) -> String {
+    let mut bytes = masked.into_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'/' || bytes.get(i + 1).is_some_and(|b| matches!(b, b'/' | b'*')) {
+            i += 1;
+            continue;
+        }
+        // The previous non-blank byte, found without rereading the prefix.
+        let mut k = i;
+        while k > 0 && matches!(bytes[k - 1], b' ' | b'\t' | b'\r') {
+            k -= 1;
+        }
+        let word_start = bytes[..k]
+            .iter()
+            .rposition(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$')))
+            .map_or(0, |p| p + 1);
+        let operand = k == 0
+            || b"(,=:[!&|?{};+-*%<>~^\n".contains(&bytes[k - 1])
+            || matches!(
+                &bytes[word_start..k],
+                b"return" | b"typeof" | b"case" | b"in" | b"of" | b"yield" | b"await" | b"void"
+            );
+        if !operand {
+            i += 1;
+            continue;
+        }
+        // Scan to the closing slash on the same line, outside a class.
+        let mut j = i + 1;
+        let mut class = false;
+        let mut end = None;
+        while j < bytes.len() && bytes[j] != b'\n' {
+            match bytes[j] {
+                b'\\' => j += 1,
+                b'[' => class = true,
+                b']' => class = false,
+                b'/' if !class => {
+                    end = Some(j);
+                    break;
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        let Some(end) = end else {
+            i += 1;
+            continue;
+        };
+        for b in &mut bytes[i + 1..end] {
+            if !matches!(*b, b'\r' | b'\n') {
+                *b = b' ';
+            }
+        }
+        i = end + 1;
+    }
+    String::from_utf8(bytes).unwrap_or_default()
+}
+
 // Source with comments and string bodies blanked, offsets preserved.
 fn mask(language: &str, text: &str) -> String {
     match language {
@@ -1596,6 +1691,7 @@ fn mask(language: &str, text: &str) -> String {
             }
             String::from_utf8(masked).unwrap_or_default()
         }
+        "JavaScript" | "TypeScript" | "Vue" => mask_regexps(resolver::masked(text)),
         _ => resolver::masked(text),
     }
 }
