@@ -149,6 +149,8 @@ type defResponse struct {
 	// SkippedMentions names skipped files that contain the asked-for name
 	// when no declaration matched; see sem.SkippedNameMentions.
 	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
+	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
+	SkippedMentionsTotal int `json:"skipped_mentions_total,omitempty"`
 }
 
 func runDef(ctx context.Context, opts Options, args []string) error {
@@ -222,12 +224,26 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	// endsLine tracks whether the text written so far ends a line, so the warning lines after it start
 	// one even when a tiny budget cut the last answer mid-line.
 	endsLine := true
+	// drift collects the --head drift warnings of every answer, for the text and agent cards'
+	// once-per-invocation warning lines below.
+	var drift []sem.ProviderWarning
+	driftSeen := map[string]bool{}
 	for position, symbol := range symbols {
 		query := flags
 		query.Symbol = symbol
 		response := buildDefResponse(snapshot, query)
 		if len(response.Declarations) == 0 {
-			response.SkippedMentions = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, symbol)
+			response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, symbol)
+		}
+		response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
+		for _, warning := range response.Warnings {
+			if warning.Code != sem.HeadWorktreeDiffersCode && warning.Code != sem.HeadDriftUncheckedCode {
+				continue
+			}
+			if key := warning.Code + "\x00" + warning.FilePath + "\x00" + warning.Detail; !driftSeen[key] {
+				driftSeen[key] = true
+				drift = append(drift, warning)
+			}
 		}
 		response.Overlay = snapshot.Overlay
 		response.IndexCacheHit = cacheHit
@@ -294,7 +310,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	// The text and agent cards report a store this run could not write the way explain's text does: once
 	// per invocation, after every answer and outside --max-context-bytes, which bounds the answers. A
 	// budget that dropped the warning would drop a failure silently. JSON carries it in each answer.
-	if warnings := explainWarnings(rewrites.withWarning(snapshot.Header.Warnings, shownText.String(), false)); len(warnings) > 0 && (flags.Format == "text" || flags.Format == "agent") {
+	if warnings := append(explainWarnings(rewrites.withWarning(snapshot.Header.Warnings, shownText.String(), false)), drift...); len(warnings) > 0 && (flags.Format == "text" || flags.Format == "agent") {
 		var lines []byte
 		if !endsLine {
 			lines = append(lines, '\n')
@@ -1271,7 +1287,7 @@ func renderDefText(response defResponse, limit int) []byte {
 	var buffer strings.Builder
 	if len(response.Declarations) == 0 {
 		writeNoFocusMatch(&buffer, response.Query, "", 0)
-		writeSkippedMentions(&buffer, response.Query, response.SkippedMentions)
+		writeSkippedMentions(&buffer, response.Query, response.SkippedMentions, response.SkippedMentionsTotal)
 		return []byte(buffer.String())
 	}
 	// A fuzzy answer says so, once, above the cards. Silently returning a different symbol's

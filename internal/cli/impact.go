@@ -155,6 +155,11 @@ type impactResponse struct {
 	Completeness           sem.CompletenessReport `json:"completeness"`
 	// CompletenessScope is the query-relative reading of the diagnostics above.
 	CompletenessScope completenessScope `json:"completeness_scope"`
+	// SkippedMentions names files the graph could not see that contain the
+	// asked-for name when no symbol matched; see sem.SkippedNameMentions.
+	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
+	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
+	SkippedMentionsTotal int `json:"skipped_mentions_total,omitempty"`
 }
 
 func runImpact(ctx context.Context, opts Options, args []string) error {
@@ -255,6 +260,10 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 		response.Degenerate, response.DegenerateReason = true, reason
 	}
 	finalizeImpactEvidence(&response, &snapshot.Header)
+	if response.FocusMatchesTotal == 0 {
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol)
+	}
+	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	report.update("Preparing results", "Grouping callers and tests; formatting the summary")
 	queryLatency := time.Since(queryStarted)
 	response.Overlay = snapshot.Overlay
@@ -818,7 +827,8 @@ func formatImpactEntryLocation(entry impactEntry) string {
 	return fmt.Sprintf("%s (%s:%d)", name, path, line)
 }
 
-// impactSectionOf sorts entries deterministically (depth, then file/line/name),
+// impactSectionOf sorts entries deterministically (depth, production before
+// tests, resolved before guessed, then file/line/name),
 // records the pre-cap totals and direction breakdowns, and applies the
 // per-section entry cap.
 func impactSectionOf(entries []impactEntry, limit int) impactSection {
@@ -833,6 +843,14 @@ func impactSectionOf(entries []impactEntry, limit int) impactSection {
 		}
 		if entries[left].Depth != entries[right].Depth {
 			return entries[left].Depth < entries[right].Depth
+		}
+		// Relevance before position, so the cap keeps what is most likely to break: production
+		// code ahead of tests, and a resolved relation ahead of a guessed one.
+		if leftTest, rightTest := endpointIsTest(entries[left].Endpoint), endpointIsTest(entries[right].Endpoint); leftTest != rightTest {
+			return rightTest
+		}
+		if leftRank, rightRank := evidenceOrder(entries[left].EvidenceState), evidenceOrder(entries[right].EvidenceState); leftRank != rightRank {
+			return leftRank < rightRank
 		}
 		if entries[left].Endpoint.FilePath != entries[right].Endpoint.FilePath {
 			return entries[left].Endpoint.FilePath < entries[right].Endpoint.FilePath
@@ -910,9 +928,16 @@ func boundedImpactText(response impactResponse, budget int) []byte {
 		}
 		rendered = reduced.Bytes()
 	}
-	const marker = "!output-truncated; use --format json\n\n"
-	if len(marker) >= budget {
-		return []byte(marker[:budget])
+	// The marker counts the lines it dropped. Its width is reserved for the largest count the
+	// rendering could need, so where the cut lands does not depend on how many lines it removes.
+	totalLines := bytes.Count(rendered, []byte{'\n'})
+	truncationMarker := func(dropped int) string {
+		return fmt.Sprintf("!output-truncated: %d of %d lines dropped; use --format json\n\n", dropped, totalLines)
+	}
+	reserved := len(truncationMarker(totalLines))
+	if reserved >= budget {
+		marker := truncationMarker(totalLines)
+		return []byte(marker[:min(budget, len(marker))])
 	}
 	// Telemetry is last. Drop it before a hard cut so line selection cannot
 	// depend on the measured latency's width.
@@ -920,7 +945,7 @@ func boundedImpactText(response impactResponse, budget int) []byte {
 		rendered = rendered[:footer+1]
 	}
 	cut := -1
-	if window := min(budget-len(marker), len(rendered)); window > 0 {
+	if window := min(budget-reserved, len(rendered)); window > 0 {
 		cut = bytes.LastIndexByte(rendered[:window], '\n')
 	}
 	if cut < 0 {
@@ -928,7 +953,8 @@ func boundedImpactText(response impactResponse, budget int) []byte {
 	} else {
 		cut++
 	}
-	return append(rendered[:cut:cut], marker...)
+	dropped := totalLines - bytes.Count(rendered[:cut], []byte{'\n'})
+	return append(rendered[:cut:cut], truncationMarker(dropped)...)
 }
 
 func capImpactSections(response impactResponse, limit int) impactResponse {
@@ -957,6 +983,7 @@ func writeImpactText(out io.Writer, response impactResponse) {
 	}
 	if response.FocusMatchesTotal == 0 {
 		writeNoFocusMatch(out, response.Query, response.File, response.Line)
+		writeSkippedMentions(out, response.Query, response.SkippedMentions, response.SkippedMentionsTotal)
 		return
 	}
 	if response.FuzzyMatch {
@@ -1013,8 +1040,7 @@ func writeImpactSection(out io.Writer, header string, section impactSection, arr
 		fmt.Fprintf(out, "- %s%s", prefix, formatImpactEntryLocation(entry))
 		annotations := make([]string, 0, 4)
 		if entry.CallSite != nil && entry.CallSite.AdditionalSites > 0 {
-			annotations = append(annotations,
-				fmt.Sprintf("+%d more call site%s", entry.CallSite.AdditionalSites, pluralSuffix(entry.CallSite.AdditionalSites)))
+			annotations = append(annotations, additionalSitesLabel(entry.CallSite))
 		}
 		// CALLS is the section default and DATA_FLOWS is its whole section's
 		// relation, so annotating either would be noise.
@@ -1205,6 +1231,15 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 	if response == nil || response.Focus == nil {
 		return
 	}
+	flagged := flaggedSourceFiles(header.PartialFailures)
+	for _, section := range []*impactSection{&response.Callers, &response.Callees, &response.TypeConsumers,
+		&response.DataFlows, &response.CoChanges, &response.Siblings} {
+		for i := range section.Entries {
+			entry := &section.Entries[i]
+			entry.EvidenceState = capEdgeEvidence(entry.EvidenceState, flagged, response.Focus.FilePath, entry.Endpoint.FilePath)
+			section.EvidenceState = sem.WorstEvidenceState(section.EvidenceState, entry.EvidenceState)
+		}
+	}
 	worst := sem.WorstEvidenceState(
 		response.Callers.EvidenceState, response.Callees.EvidenceState,
 		response.TypeConsumers.EvidenceState, response.DataFlows.EvidenceState,
@@ -1217,12 +1252,22 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 		worst = sem.WorstEvidenceState(worst, sem.EvidenceRequiresVerification)
 	}
 	worst = sem.WorstEvidenceState(worst, header.LanguageEvidenceState(response.Focus.Language))
+	worst = sem.WorstEvidenceState(worst, completenessEvidenceCap(response.CompletenessScope))
 	response.EvidenceState = worst
 	if worst == sem.EvidenceRequiresVerification {
 		name := response.Query
 		if display := endpointDisplayName(*response.Focus); display != "" {
 			name = display
 		}
-		response.EvidenceNote = sem.EvidenceVerificationNote(name)
+		var flaggedAt []string
+		for _, section := range []impactSection{response.Callers, response.Callees, response.TypeConsumers,
+			response.DataFlows, response.CoChanges, response.Siblings} {
+			for _, entry := range section.Entries {
+				if entry.EvidenceState == sem.EvidenceRequiresVerification {
+					flaggedAt = append(flaggedAt, endpointLocation(entry.Endpoint, entry.CallSite))
+				}
+			}
+		}
+		response.EvidenceNote = verificationNote(name, response.CompletenessScope, flaggedAt)
 	}
 }

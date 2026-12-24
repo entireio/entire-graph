@@ -19,6 +19,9 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
     ) {
         return Some("Kustomize");
     }
+    if base == "jenkinsfile" || base.ends_with(".jenkinsfile") {
+        return Some("Groovy");
+    }
     if base.ends_with(".blade.php") {
         return Some("Blade");
     }
@@ -97,6 +100,9 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".haml" => Some("Haml"),
         ".handlebars" => Some("Handlebars"),
         ".hs" | ".hsc" => Some("Haskell"),
+        ".lhs" => Some("Literate Haskell"),
+        ".pks" | ".pkb" => Some("PLSQL"),
+        ".bb" => Some("BitBake"),
         ".ini" => Some("INI"),
         ".idr" | ".lidr" => Some("Idris"),
         ".io" => Some("Io"),
@@ -104,7 +110,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".json5" => Some("JSON5"),
         ".jsp" => Some("JSP"),
         ".java" => Some("Java"),
-        ".js" | ".jsx" | ".mjs" | ".cjs" => Some("JavaScript"),
+        ".js" | ".jsx" | ".mjs" | ".cjs" | ".gs" => Some("JavaScript"),
         ".j2" => Some("Jinja"),
         ".jl" => Some("Julia"),
         ".kt" | ".kts" => Some("Kotlin"),
@@ -120,7 +126,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".csproj" | ".fsproj" | ".vbproj" | ".sln" | ".slnx" => Some("MSBuild Project"),
         ".xaml" => Some("XAML"),
         ".mk" => Some("Make"),
-        ".markdown" | ".md" | ".mdx" => Some("Markdown"),
+        ".markdown" | ".md" | ".mdx" | ".qmd" => Some("Markdown"),
         ".mermaid" => Some("Mermaid"),
         ".mint" => Some("Mint"),
         ".moon" => Some("MoonScript"),
@@ -132,7 +138,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".m" => Some("Objective-C"),
         ".mm" => Some("Objective-C++"),
         ".scad" => Some("OpenSCAD"),
-        ".php" => Some("PHP"),
+        ".php" | ".phtml" => Some("PHP"),
         ".pas" | ".dpr" | ".dpk" | ".lpr" | ".inc" | ".dfm" | ".lfm" => Some("Pascal"),
         ".patch" => Some("Patch"),
         ".pl" | ".pm" => Some("Perl"),
@@ -185,7 +191,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".vh" => Some("Verilog"),
         ".sv" | ".svh" => Some("SystemVerilog"),
         ".vcl" => Some("VCL"),
-        ".vhdl" => Some("VHDL"),
+        ".vhdl" | ".vhd" => Some("VHDL"),
         ".vala" => Some("Vala"),
         ".vim" => Some("Vim Script"),
         ".vb" => Some("Visual Basic .NET"),
