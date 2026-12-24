@@ -1058,12 +1058,22 @@ fn php_enum_mask_rewrites_only_enum_constants() {
             signature.as_bytes()
         );
     }
+    for invalid in [
+        &b"<?php\nenum E {\n    const string A = 'a';\n}\n"[..],
+        b"<?php\nenum E {\n    const A = ;\n}\n",
+    ] {
+        let p = parse("T.php", "PHP", invalid);
+        assert_eq!(p.failures[0].code, "E_PARSE_ERROR", "{p:?}");
+    }
+    // An empty string is a value.
     let p = parse(
-        "T.php",
+        "S.php",
         "PHP",
-        b"<?php\nenum E {\n    const string A = 'a';\n}\n",
+        b"<?php\nenum E {\n    const A = '', B = \"\";\n}\n",
     );
-    assert_eq!(p.failures[0].code, "E_PARSE_ERROR", "{p:?}");
+    assert!(p.failures.is_empty(), "{p:?}");
+    assert_eq!(tests::lookup(&p, "variable", "E.A").signature, "A = ''");
+    assert_eq!(tests::lookup(&p, "variable", "E.B").signature, "B = \"\"");
     let masked = super::mask::php(b"<?php\nenum E {\n    #[A([1])] public const X = [1, 2];\n}\n");
     assert_eq!(
         masked,

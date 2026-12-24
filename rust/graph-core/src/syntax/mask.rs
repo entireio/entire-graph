@@ -1057,20 +1057,10 @@ pub(super) fn php(src: &[u8]) -> Vec<u8> {
         CONST,
         r"(?i)^((?:(?:final|public|protected|private)\s+)*const)\s+[A-Za-z_\x80-\xff][\w\x80-\xff]*\s*="
     );
-    let mut code = crate::c::strip(src);
-    // The C stripper leaves `#` line comments, which may hold a semicolon.
-    let mut i = 0;
-    while i < code.len() {
-        if code[i] == b'#' && code.get(i + 1) != Some(&b'[') {
-            let end = code[i..]
-                .iter()
-                .position(|&c| c == b'\n')
-                .map_or(code.len(), |n| i + n);
-            code[i..end].fill(b' ');
-            i = end;
-        }
-        i += 1;
-    }
+    // Comments are blanked first, so a `#` comment holding a quote or a
+    // semicolon is gone before strings are.
+    let comments = php_blank_comments(src);
+    let code = crate::c::strip(&comments);
     let mut out = src.to_vec();
     // Each byte is scanned once: a match inside an enum already scanned is
     // skipped, and an enum that never closes ends the search.
@@ -1100,7 +1090,7 @@ pub(super) fn php(src: &[u8]) -> Vec<u8> {
                 b'(' | b'[' => nested += 1,
                 b')' | b']' => nested = nested.saturating_sub(1),
                 b';' if depth == 1 => {
-                    php_enum_const(&code[..i], stmt, nested, &CONST, &mut out);
+                    php_enum_const(&code[..i], &comments, stmt, nested, &CONST, &mut out);
                     stmt = i + 1;
                     nested = 0;
                 }
@@ -1111,10 +1101,55 @@ pub(super) fn php(src: &[u8]) -> Vec<u8> {
     out
 }
 
+// A copy of PHP source with its comments blanked, line breaks kept, and
+// its strings kept.
+pub(super) fn php_blank_comments(text: &[u8]) -> Vec<u8> {
+    let line_end = |text: &[u8], from: usize| {
+        text[from..]
+            .iter()
+            .position(|&c| c == b'\n')
+            .map_or(text.len(), |p| from + p)
+    };
+    let mut out = text.to_vec();
+    let mut i = 0;
+    while i < out.len() {
+        let end = match out[i] {
+            quote @ (b'\'' | b'"') => {
+                let mut j = i + 1;
+                while j < out.len() && out[j] != quote {
+                    j += if out[j] == b'\\' { 2 } else { 1 };
+                }
+                i = j + 1;
+                continue;
+            }
+            b'/' if out.get(i + 1) == Some(&b'*') => out[i + 2..]
+                .windows(2)
+                .position(|w| w == b"*/")
+                .map_or(out.len(), |p| i + 2 + p + 2),
+            b'/' if out.get(i + 1) == Some(&b'/') => line_end(&out, i),
+            b'#' if out.get(i + 1) != Some(&b'[') => line_end(&out, i),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        blank(&mut out[i..end]);
+        i = end;
+    }
+    out
+}
+
 // Rewrite the enum member from `at` to the end of `code` when it is a
 // constant whose elements, split at commas outside brackets, each start
 // with `NAME =`.
-fn php_enum_const(code: &[u8], mut at: usize, nested: usize, re: &Regex, out: &mut [u8]) {
+fn php_enum_const(
+    code: &[u8],
+    comments: &[u8],
+    mut at: usize,
+    nested: usize,
+    re: &Regex,
+    out: &mut [u8],
+) {
     while at < code.len() && code[at].is_ascii_whitespace() {
         at += 1
     }
@@ -1140,13 +1175,27 @@ fn php_enum_const(code: &[u8], mut at: usize, nested: usize, re: &Regex, out: &m
         return;
     };
     pattern!(ELEMENT, r"^\s*[A-Za-z_\x80-\xff][\w\x80-\xff]*\s*=");
-    let mut depth = 0usize;
     let value = at + cap.get(0).unwrap().end();
-    for (i, &c) in code[value..].iter().enumerate() {
+    // Each element is `NAME = value` with a value: the strings are blank in
+    // `code`, so read the value from the text with only comments blanked.
+    let (mut depth, mut from) = (0usize, value);
+    for i in value..=code.len() {
+        let c = code.get(i).copied().unwrap_or(b',');
         match c {
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 && !ELEMENT.is_match(&code[value + i + 1..]) => return,
+            b',' if depth == 0 => {
+                if comments[from..i].trim_ascii().is_empty() {
+                    return;
+                }
+                if i == code.len() {
+                    break;
+                }
+                let Some(next) = ELEMENT.find(&code[i + 1..]) else {
+                    return;
+                };
+                from = i + 1 + next.end();
+            }
             _ => {}
         }
     }
