@@ -708,7 +708,19 @@ func secretKey(before string) bool {
 		if !assign {
 			return false
 		}
-		open := strings.LastIndexByte(head, '(')
+		// The computed key's own opening parenthesis, matched over nested
+		// calls: (lower(local.name)) = "…".
+		open, depth := -1, 0
+		for k := len(head) - 1; k >= 0 && open < 0; k-- {
+			switch head[k] {
+			case ')':
+				depth++
+			case '(':
+				if depth--; depth == 0 {
+					open = k
+				}
+			}
+		}
 		prefix := strings.TrimRight(head[:max(open, 0)], " \t")
 		return open >= 0 && (prefix == "" || strings.HasSuffix(prefix, "{") || strings.HasSuffix(prefix, ","))
 	}
