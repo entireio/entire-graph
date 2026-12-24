@@ -112,13 +112,22 @@ fn span(e: &Entity, src: &[u8], starts: &mut Vec<usize>) -> Range<usize> {
 }
 
 // Where the parser's signature ends in the source, matching it from the
-// declaration start while ignoring whitespace on both sides. None when the
-// source does not spell it.
-fn signature_end(src: &[u8], range: &Range<usize>, signature: &str) -> Option<usize> {
+// declaration start while ignoring whitespace on both sides and the source's
+// comments. None when the source does not spell it.
+fn signature_end(
+    src: &[u8],
+    range: &Range<usize>,
+    signature: &str,
+    comments: &[Range<usize>],
+) -> Option<usize> {
     let sig = signature.as_bytes();
     let (mut i, mut j) = (range.start, 0);
     while j < sig.len() {
-        if sig[j].is_ascii_whitespace() {
+        if let Some(comment) = comments.iter().find(|c| c.start == i) {
+            // A comment the parser kept out of its signature, like Go's
+            // `B /* c */ []int`, is skipped like whitespace.
+            i = comment.end;
+        } else if sig[j].is_ascii_whitespace() {
             j += 1;
         } else if i < range.end && src[i].is_ascii_whitespace() {
             i += 1;
@@ -130,6 +139,22 @@ fn signature_end(src: &[u8], range: &Range<usize>, signature: &str) -> Option<us
         }
     }
     (i > range.start).then_some(i)
+}
+
+// The comment spans under `node` that keys leave out (not directives).
+fn comments_in(node: Node, src: &[u8], language: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        if is_comment(n.ty()) {
+            if !directive(n.text(src), n.start(), src, language) {
+                found.push(n.start()..n.end());
+            }
+        } else {
+            stack.extend(n.all_children());
+        }
+    }
+    found
 }
 
 fn is_comment(ty: &[u8]) -> bool {
@@ -521,7 +546,14 @@ fn tree_keys(
                 header: if header_end < range.end {
                     Some(range.start..header_end)
                 } else {
-                    signature_end(src, range, &entity.signature).map(|end| range.start..end)
+                    // Some parsers keep comments in the signature (CUE, R),
+                    // others leave them out (a Go field): try both.
+                    signature_end(src, range, &entity.signature, &[])
+                        .or_else(|| {
+                            let comments = comments_in(outer, src, language);
+                            signature_end(src, range, &entity.signature, &comments)
+                        })
+                        .map(|end| range.start..end)
                 },
                 decorations,
                 extent: extent_start..range.end,
@@ -828,6 +860,7 @@ pub(crate) mod lexical {
                 line: C,
                 block: CB,
                 strings: Q,
+                delimited: &[("{\"", "\"}")],
                 indent: true,
                 lines: true,
                 ..Default::default()
@@ -894,6 +927,7 @@ pub(crate) mod lexical {
             "MSBuild Project" | "XAML" => Syntax {
                 block: HTML,
                 strings: Q,
+                delimited: &[("<![CDATA[", "]]>")],
                 ..Default::default()
             },
             "Liquid" => Syntax {
@@ -1127,6 +1161,10 @@ pub(crate) mod lexical {
                     && !word(src[i])
                     && !bracket(src[i])
                     && !src[i].is_ascii_whitespace()
+                    && !syntax
+                        .delimited
+                        .iter()
+                        .any(|(o, _)| src[i..].starts_with(o.as_bytes()))
                     && !syntax
                         .strings
                         .iter()

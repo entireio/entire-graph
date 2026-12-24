@@ -554,6 +554,8 @@ fn directives_and_markup_text_still_change_a_key() {
         ("Common Lisp", "a.lisp", "(defun f () (list #\\; 1))\n\n(defun g () 2)\n", ("; 1))", "; 2))")),
         ("Common Lisp", "a.lisp", "(defun f () #| outer #| inner |# ; outer |# 1)\n\n(defun g () 2)\n", ("|# 1)", "|# 2)")),
         ("GDScript", "a.gd", "func f():\n\treturn '''\n# old\n'''\n", ("old", "new")),
+        ("MSBuild Project", "a.csproj", "<Project><PropertyGroup><Data><![CDATA[\n<!-- old -->\n]]></Data></PropertyGroup></Project>\n", ("old", "new")),
+        ("DreamMaker", "a.dm", "/proc/f()\n\treturn {\"\n// old\n\"}\n", ("old", "new")),
         ("Groovy", "a.groovy", "class C {\n    String m() {\n        return $/https://one.example/$\n    }\n}\n", ("one.example", "two.example")),
         ("Groovy", "a.groovy", "class C {\n    String m() {\n        return $/ a // one /$\n    }\n}\n", ("one", "two")),
         ("Markdown", "a.md", "# T\n\n## One\n\nUse `<!-- old -->` here.\n", ("old", "new")),
@@ -593,8 +595,10 @@ fn directives_and_markup_text_still_change_a_key() {
     assert_eq!(changed(&replies[0], &replies[1]), Vec::<&str>::new());
 }
 
-// A declaration with no body (a YAML section) keys only the source prefix
-// that spells its signature, so a value edit is a body change.
+// A declaration with no body keeps value edits out of its signature key. A
+// YAML section's signature (`section server`) spells no source, so the
+// parser's signature is compared; a Go field's (`B []int`) does, so the
+// source prefix that spells it is keyed, skipping comments.
 #[test]
 fn bodyless_declarations_report_value_edits_as_body_changes() {
     let base = "server:\n  timeout: 10\n";
@@ -608,4 +612,33 @@ fn bodyless_declarations_report_value_edits_as_body_changes() {
     assert_eq!(replies[0].entities[0].1, "server");
     assert_eq!(old["signature"], new["signature"]);
     assert_ne!(old["body"], new["body"]);
+}
+
+#[test]
+fn bodyless_signature_prefix_ignores_comments_and_keeps_type_edits() {
+    let base = "package p\n\ntype T struct {\n\tB []int\n}\n";
+    let field = |reply: &Reply| {
+        reply
+            .entities
+            .iter()
+            .find(|(kind, _, _)| kind == "field")
+            .unwrap()
+            .2
+            .clone()
+    };
+    let replies = parse(
+        "Go",
+        "a.go",
+        &[
+            base.to_owned(),
+            base.replacen("B []int", "B /* c */ []int", 1),
+            base.replacen("B []int", "B []string", 1),
+        ],
+    );
+    assert_eq!(field(&replies[0]), field(&replies[1]), "comment-only edit");
+    assert_ne!(
+        field(&replies[0])["signature"],
+        field(&replies[2])["signature"],
+        "type edit"
+    );
 }
