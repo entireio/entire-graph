@@ -585,6 +585,17 @@ auto-generated notes on
   one), and resolves a Java or Kotlin interface default method called on an
   implementing class.
 
+- `risk` names the files the graph could not fully read, once per report and
+  whatever the size of the diff, in text under `PARTIAL FAILURES` and in JSON
+  as `partial_failures` (capped at ten, with `partial_failures_omitted`). An
+  entity carries the "evidence may be incomplete" limitation only when a
+  failed file shares its language family or is related to its file; other
+  failures are reported as repository-wide instead of qualifying every entity.
+  The C++ parser now accepts `typedef Array(void) Array;`, a function-like
+  macro in type position, as the C parser does, so tree-sitter's vendored
+  `array.h` headers no longer report `E_PARSE_ERROR`. The streamed snapshot
+  header marks its empty totals with `totals_in_summary: true`.
+
 ## [0.5.0] - 2026-10-23
 
 ### Removed

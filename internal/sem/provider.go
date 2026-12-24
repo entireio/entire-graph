@@ -54,6 +54,10 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 35 invalidates cached snapshots that record a C++ header's
+	// `typedef Array(void) Array;` (a function-like macro in type position)
+	// as a parse failure. The Rust engine now parses it as C does.
+	//
 	// Revision 34 adds symbols for Pascal and Delphi files.
 	//
 	// Revision 33 invalidates cached Rust snapshots that list .cob files
@@ -174,7 +178,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "34"
+	IdentityRevision     = "35"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -400,7 +404,12 @@ type SnapshotHeader struct {
 	PartialFailures  []PartialFailure   `json:"partial_failures"`
 	Stats            ProviderStats      `json:"stats"`
 	Completeness     CompletenessReport `json:"completeness"`
-	BenchmarkProfile string             `json:"benchmark_profile,omitempty"`
+	// TotalsInSummary marks the lean header a stream starts with: its
+	// languages, language_tiers, warnings, partial_failures, stats and
+	// completeness are placeholders until the trailing summary record. A
+	// header merged with that summary leaves it unset.
+	TotalsInSummary  bool   `json:"totals_in_summary,omitempty"`
+	BenchmarkProfile string `json:"benchmark_profile,omitempty"`
 }
 
 // ProfileLimits documents the depth limits the selected profile applies.
@@ -1377,6 +1386,7 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		SkippedRelations: spec.skippedRelationFamilies(),
 		Warnings:         []ProviderWarning{},
 		PartialFailures:  []PartialFailure{},
+		TotalsInSummary:  true,
 	}
 }
 
@@ -1428,6 +1438,7 @@ func BuildProviderSnapshotWithOptions(ctx context.Context, repo, providerVersion
 	snapshot.Header.PartialFailures = summary.PartialFailures
 	snapshot.Header.Stats = summary.Stats
 	snapshot.Header.Completeness = summary.Completeness
+	snapshot.Header.TotalsInSummary = false
 	if options.indexSpool.active() {
 		if err := options.indexSpool.finish(summary.Stats); err != nil {
 			return ProviderSnapshot{}, err

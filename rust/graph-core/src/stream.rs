@@ -62,6 +62,7 @@ impl<W: Write> Stream<W> {
             partial_failures: &'a [Diagnostic],
             stats: Stats,
             completeness: Completeness<'a>,
+            totals_in_summary: bool,
         }
         #[derive(Serialize)]
         struct Limits {
@@ -72,7 +73,7 @@ impl<W: Write> Stream<W> {
             schema_version: "1.6",
             provider: "entire-graph",
             provider_version: "dev",
-            identity_revision: "34",
+            identity_revision: "35",
             repo_root: &inv.root,
             repo_key: &inv.key,
             commit: &inv.commit,
@@ -186,6 +187,7 @@ impl<W: Write> Stream<W> {
             partial_failures: &[],
             stats: Stats::default(),
             completeness: Completeness::default(),
+            totals_in_summary: true,
         })
     }
     pub fn externals(
