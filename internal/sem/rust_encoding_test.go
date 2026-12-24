@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
@@ -475,5 +476,33 @@ func TestGeneratedNoticeIsReadDecoded(t *testing.T) {
 	}
 	if !generated["gen_utf8.go"] || !generated["gen_utf16.go"] {
 		t.Fatalf("generated = %v", generated)
+	}
+}
+
+// The change worker's byte offsets index the decoded text, so the Julia
+// similarity body of a Windows-1252 file is sliced from it: a long accented
+// comment before the function shifts the decoded offsets past the raw ones.
+func TestRustChangeParserSlicesDecodedJulia(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	p, err := newChangeParser(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.abort()
+	body := "function sum_values(x,y)\n x + y\nend"
+	for name, source := range map[string]string{
+		"utf8":   "# " + strings.Repeat("é", 200) + "\n" + body + "\n",
+		"cp1252": string(windows1252(t, "# "+strings.Repeat("é", 200)+"\n"+body+"\n")),
+	} {
+		entities, _, status, err := p.parse(t.Context(), "math.jl", source)
+		if err != nil || status.ParseError || len(entities) != 1 {
+			t.Fatalf("%s: entities = %+v, status = %+v, err = %v", name, entities, status, err)
+		}
+		if got := entities[0].similaritySource; got != body {
+			t.Errorf("%s: similarity source = %q, want %q", name, got, body)
+		}
+	}
+	if err := p.finish(); err != nil {
+		t.Fatal(err)
 	}
 }
