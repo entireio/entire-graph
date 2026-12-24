@@ -372,8 +372,9 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 		// joined by '+', possibly across lines, is one value: it shares the
 		// first literal's binding, and its joined text is judged for shape.
 		pieces := [][2]int{{from, to}}
+		var comments [][2]int
 		if text[i] != '<' {
-			pieces, next = literalRun(text, pieces, next, state)
+			pieces, next, comments = literalRun(text, pieces, next, state)
 		}
 		after := strings.TrimLeft(text[next:min(len(text), next+maxBinding)], " \t\r\n")
 		closes := after != "" && (after[0] == ')' || after[0] == ']')
@@ -401,7 +402,15 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 			state.carry, state.carryDepth = true, len(state.stack)
 		}
 		enclosed := !readKey && (state.enclosingNamed() || state.carry || labelled)
-		for _, piece := range maskRun(text, before, enclosed, pieces) {
+		masked := maskRun(text, before, enclosed, pieces)
+		// A comment the run was joined across is masked on its own terms.
+		for _, c := range comments {
+			if body, commentChanged, _ := source(text[c[0]:c[1]], commentSyntax{}); commentChanged {
+				masked = append(masked, maskedPiece{from: c[0], to: c[1], masked: body})
+			}
+		}
+		sort.Slice(masked, func(a, b int) bool { return masked[a].from < masked[b].from })
+		for _, piece := range masked {
 			out.WriteString(text[start:piece.from])
 			out.WriteString(piece.masked)
 			spans = append(spans, [2]int{piece.from, piece.to})
@@ -1175,13 +1184,17 @@ func bindingWord(prefix string) string {
 const maxRunPieces = 64
 
 // literalRun extends a run of string literals from the literal ending at
-// next: the following literal joins it when only whitespace, line breaks and
-// at most one '+' separate them (a Python string prefix may lead it). It
-// returns the pieces' content spans and the index just past the run.
-func literalRun(text string, pieces [][2]int, next int, state *scanState) ([][2]int, int) {
+// next: the following literal joins it when only whitespace, line breaks,
+// comments and at most one '+' separate them (a Python string prefix may lead
+// it). It returns the pieces' content spans, the bodies of the comments the
+// run was joined across, and the index just past the run.
+func literalRun(text string, pieces [][2]int, next int, state *scanState) ([][2]int, int, [][2]int) {
+	var comments [][2]int
 	for len(pieces) < maxRunPieces {
 		j, plus := next, false
-		for j < len(text) && j-next < maxBinding {
+		limit := min(len(text), next+maxBinding)
+		var gap [][2]int // comments in this gap, kept only if a piece follows
+		for j < limit {
 			switch {
 			case text[j] == ' ' || text[j] == '\t' || text[j] == '\r' || text[j] == '\n':
 				j++
@@ -1190,15 +1203,20 @@ func literalRun(text string, pieces [][2]int, next int, state *scanState) ([][2]
 				plus = true
 				j++
 				continue
-			case state.syntax.slashes && strings.HasPrefix(text[j:], "/*"):
-				// A comment between the pieces, "u:" + /* note */ "pw@h",
-				// is read past when it holds nothing to mask itself.
-				if end := strings.Index(text[j+2:min(len(text), next+maxBinding)], "*/"); end >= 0 && quietComment(text[j+2:j+2+end]) {
+			case state.syntax.slashes && j+2 <= limit && strings.HasPrefix(text[j:], "/*"):
+				// A comment between the pieces, "u:" + /* note */ "pw@h".
+				if end := strings.Index(text[j+2:limit], "*/"); end >= 0 {
+					gap = append(gap, [2]int{j + 2, j + 2 + end})
 					j += 2 + end + 2
 					continue
 				}
 			case state.syntax.slashes && strings.HasPrefix(text[j:], "//") || state.syntax.hash && !state.syntax.guess && text[j] == '#':
-				if end := strings.IndexByte(text[j:min(len(text), next+maxBinding)], '\n'); end >= 0 && quietComment(text[j+1:j+end]) {
+				body := j + 1
+				if text[j] == '/' {
+					body = j + 2
+				}
+				if end := strings.IndexByte(text[j:limit], '\n'); end >= 0 && body <= j+end {
+					gap = append(gap, [2]int{body, j + end})
 					j += end
 					continue
 				}
@@ -1210,22 +1228,16 @@ func literalRun(text string, pieces [][2]int, next int, state *scanState) ([][2]
 			k++
 		}
 		if k >= len(text) || strings.IndexByte("\"'`", text[k]) < 0 || (j == next && k == j) {
-			return pieces, next
+			return pieces, next, comments
 		}
 		from, to, after, ok := literalAt(text, k, state)
 		if !ok {
-			return pieces, next
+			return pieces, next, comments
 		}
 		pieces, next = append(pieces, [2]int{from, to}), after
+		comments = append(comments, gap...)
 	}
-	return pieces, next
-}
-
-// quietComment reports whether a comment's text holds nothing Source would
-// mask, so a literal run may be joined across it.
-func quietComment(body string) bool {
-	_, changed, _ := source(body, commentSyntax{})
-	return !changed
+	return pieces, next, comments
 }
 
 type maskedPiece struct {

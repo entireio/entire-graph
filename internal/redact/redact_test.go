@@ -476,3 +476,17 @@ func encodeCase(text, encoding string) []byte {
 	}
 	panic("unknown encoding " + encoding)
 }
+
+// A comment opener at the edge of the window a literal run looks ahead in
+// must neither panic nor split the value: every gap width around the bound.
+func TestLiteralRunWindowEdge(t *testing.T) {
+	for gap := maxBinding - 4; gap <= maxBinding+4; gap++ {
+		for _, comment := range []string{"/* note */", "// note\n"} {
+			text := `function f(url = "postgres://app:"` + strings.Repeat(" ", gap) + comment + ` "` + password + `@db.example.invalid/x") {}`
+			got, _ := SourceIn("a.js", text)
+			if gap < maxBinding-len(comment) && strings.Contains(got, password) {
+				t.Errorf("gap %d %q: the joined value survives: %s", gap, comment, got)
+			}
+		}
+	}
+}
