@@ -1244,6 +1244,22 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         &[xaml.to_owned(), xaml.replacen("  <B/>", "\n    <B/>", 1)],
     );
     assert_eq!(replies[0].module, replies[1].module);
+    // A capitalised Svelte component is template text, not a script.
+    let svelte = "<Script>// old\n</Script>\n";
+    assert!(reported(
+        "Svelte",
+        "a.svelte",
+        svelte,
+        &svelte.replacen("old", "new", 1)
+    ));
+    // xml:space with whitespace around `=` still preserves whitespace.
+    let xaml = "<Window x:Class=\"A.Main\">\n  <TextBlock xml:space = \"preserve\"><Run Text=\"a\"/> <Run Text=\"b\"/></TextBlock>\n</Window>\n";
+    assert!(reported(
+        "XAML",
+        "a.xaml",
+        xaml,
+        &xaml.replacen("/> <Run", "/><Run", 1)
+    ));
     // Dollar-slashy escapes keep a Groovy literal whole.
     let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
     assert!(reported(

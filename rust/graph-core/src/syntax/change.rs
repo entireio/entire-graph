@@ -148,13 +148,7 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
     bounds.dedup();
     let text_space = match flavor {
         // `xml:space="preserve"` makes whitespace between tags significant.
-        markup::Flavor::Xml
-            if [&b"xml:space=\"preserve\""[..], b"xml:space='preserve'"]
-                .iter()
-                .any(|p| src.windows(p.len()).any(|w| w == *p)) =>
-        {
-            Space::Verbatim
-        }
+        markup::Flavor::Xml if preserves_space(src) => Space::Verbatim,
         markup::Flavor::Xml => Space::BetweenTags,
         markup::Flavor::Vue | markup::Flavor::Svelte | markup::Flavor::Astro => Space::Separator,
         _ => Space::Verbatim,
@@ -270,6 +264,36 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
     }
     flush(&mut out, &mut ws, None);
     Some(out)
+}
+
+// Whether any `xml:space` attribute in an XML file (whitespace allowed
+// around `=`) has a value other than `default`; one that cannot be read
+// counts as preserving.
+fn preserves_space(src: &[u8]) -> bool {
+    let name = b"xml:space";
+    let mut from = 0;
+    while let Some(p) = src[from..].windows(name.len()).position(|w| w == name) {
+        let at = from + p + name.len();
+        from = at;
+        let rest = src[at..].trim_ascii_start();
+        let Some(rest) = rest.strip_prefix(b"=") else {
+            return true;
+        };
+        let rest = rest.trim_ascii_start();
+        let Some((&quote, value)) = rest
+            .split_first()
+            .filter(|(q, _)| matches!(q, b'"' | b'\''))
+        else {
+            return true;
+        };
+        let Some(end) = value.iter().position(|&b| b == quote) else {
+            return true;
+        };
+        if value[..end].trim_ascii() != b"default" {
+            return true;
+        }
+    }
+    false
 }
 
 // Grammar tokens of a script region, in file coordinates: leaves and string
@@ -666,7 +690,6 @@ pub(crate) fn tool_comment(text: &[u8]) -> bool {
         || PRAGMAS.iter().any(|p| p.as_bytes() == word)
 }
 
-// Whether only whitespace and comments separate `end` from `import "C"`.
 // The source after leading whitespace and comments; None inside an
 // unclosed block comment.
 fn skip_go_comments(mut rest: &[u8]) -> Option<&[u8]> {
@@ -684,6 +707,7 @@ fn skip_go_comments(mut rest: &[u8]) -> Option<&[u8]> {
     }
 }
 
+// Whether only whitespace and comments separate `end` from `import "C"`.
 fn cgo_preamble(end: usize, src: &[u8]) -> bool {
     // Past whitespace and comments: `"C"` itself (a comment inside an import
     // group), or `import`, optional whitespace, an optional `(` and more

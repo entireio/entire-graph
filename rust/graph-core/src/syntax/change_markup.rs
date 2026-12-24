@@ -362,7 +362,14 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
             out.tags.push(i..end);
             let closing = rest[1] == b'/';
             let self_closing = src[..end].ends_with(b"/>");
-            let name = String::from_utf8_lossy(tag_name(src, i)).to_ascii_lowercase();
+            // HTML tag names ignore case, but in Vue, Svelte and Astro a
+            // capitalised name (`<Script>`) is a component, not an element.
+            let spelled = String::from_utf8_lossy(tag_name(src, i)).into_owned();
+            let name = if flavor.html() {
+                spelled
+            } else {
+                spelled.to_ascii_lowercase()
+            };
             i = end;
             if !closing
                 && !self_closing
